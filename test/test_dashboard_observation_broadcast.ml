@@ -259,10 +259,6 @@ let test_only_scheduled_writes_publish_schedule_notice () =
       ; payload = Bootstrap
       }
     in
-    let keys = List.map
-      (fun active_only ->
-        Server_dashboard_http_core_cache.scheduled_automation_cache_key ~base_path ~active_only)
-      [false; true] in
     let delivered = Eio.Stream.create 1 in
     Eio.Switch.run (fun sw ->
       let notices = ref 0 in
@@ -275,8 +271,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
       subscribe ~sw (fun event ->
         match observation event with
         | Some { topic = `Scheduled_automation; scope = `Workspace } ->
-            Eio.Stream.add delivered
-              (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) keys)
+            Eio.Stream.add delivered ()
         | Some _ | None -> ());
       Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
       Server_keeper_event_queue_broadcast.install ~sw;
@@ -291,22 +286,25 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed ordinary;
       retire ~keeper_name (cancel ~keeper_name ordinary);
       check int "ordinary queue and reaction writes do not publish a schedule notice" 0 !notices;
+      (* Waits for the notice, so a write that sends none leaves the test
+         standing at its label. *)
       let expect_notice label write =
-        List.iter (fun key -> ignore (Dashboard_cache.get_or_compute key ~ttl:60.0
-          (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old schedule list")))) keys;
         let result = write () in
-        check bool "both owner cache entries retire synchronously" true
-          (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) keys);
-        check bool label true (Eio.Stream.take delivered);
+        (match
+           Eio.Time.with_timeout (Eio.Stdenv.clock env) 5.0 (fun () ->
+             Ok (Eio.Stream.take delivered))
+         with
+         | Ok () -> ()
+         | Error `Timeout -> fail label);
         result
       in
       let alias = Common.masc_dir_from_base_path ~base_path in
-      expect_notice "scheduled stimulus retires both lists before the workspace notice"
+      expect_notice "a scheduled stimulus announces the schedule list"
         (fun () -> Keeper_reaction_ledger.record_event_queue_stimulus ~base_path:alias ~keeper_name stimulus);
-      expect_notice "a scheduled turn started through an alias retires both owner lists"
+      expect_notice "a scheduled turn started through an alias announces the schedule list"
         (fun () -> Keeper_reaction_ledger.record_event_queue_turn_started
             ~base_path:alias ~keeper_name stimulus);
-      expect_notice "scheduled turn finish retires both lists before the workspace notice"
+      expect_notice "a scheduled turn finish announces the schedule list"
         (fun () -> Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path:alias ~keeper_name
           ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed stimulus);
       let target_keeper = "schedule-transfer-target" in
@@ -324,7 +322,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         ; target_trace_id
         }
       in
-      let transfer_receipt = expect_notice "scheduled transfer retires both lists at WAL commit"
+      let transfer_receipt = expect_notice "a scheduled transfer announces the schedule list"
           (fun () ->
             Queue.transfer_pending_accepted_result ~base_path ~keeper_name
               ~applied_at:1236.0 ~transfer ()
@@ -340,7 +338,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         | Ok (First_projection_rejected _) -> fail "test transfer authorization was rejected"
         | Error detail -> fail detail
       in
-      let projected = expect_notice "first target admission retires both lists" project_transfer in
+      let projected = expect_notice "the first target admission announces the schedule list" project_transfer in
       check bool "the first target admission projected the source" true (projected = Transfer_projected);
       check bool "the same target binding is already projected" true (project_transfer () = Transfer_already_projected);
       check int "a target admission replay stays quiet" 6 !notices;

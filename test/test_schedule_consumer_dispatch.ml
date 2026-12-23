@@ -265,22 +265,106 @@ let register_offline_keeper ?proactive_enabled config keeper_name =
        meta)
 ;;
 
-let dashboard_schedule_row_exn dashboard ~schedule_id =
+(* What the schedule screens read about a wake and about a schedule. The tests
+   below ask for all of it, so every row they compare is the same answer. *)
+let schedule_wake_members =
+  {|status attemptId error settlementKind
+    dispatchReceipt {
+      kind keeperName stimulusId occurrenceStatus activationStatus activationReason
+    }
+    keeperReactionEvidence {
+      status keeperName stimulusId turnFinishedDisposition
+      matchedRecordCount quarantinedRecordCount reason
+    }|}
+;;
+
+let schedule_request_members =
+  Printf.sprintf
+    {|scheduleId scheduleInstanceId status nextDueAt
+      runnerHold { occurrenceId dueAt dueAtIso observedAt }
+      keeperQueueEvidence { status keeperName resolvedOwner pendingCount matchedBucket }
+      lastWake { %s }|}
+    schedule_wake_members
+;;
+
+(* Asks [Query.scheduledAutomation] as an operator. *)
+let ask_schedules config arguments =
+  let query =
+    Printf.sprintf
+      {|{ scheduledAutomation%s {
+            __typename
+            ... on ScheduledAutomationPage {
+              runnerStatus requestCount truncated activeOnlySelector pageCursor nextCursor
+              fsm { terminalCount }
+              requests { %s }
+            }
+            ... on ScheduledAutomationDetail { request { %s } wakes { %s } }
+          } }|}
+      (match arguments with
+       | [] -> ""
+       | _ :: _ ->
+         arguments
+         |> List.map (fun (name, value) -> name ^ ": " ^ Yojson.Safe.to_string value)
+         |> String.concat ", "
+         |> Printf.sprintf "(%s)")
+      schedule_request_members schedule_request_members schedule_wake_members
+  in
+  let response =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~query ()
+  in
+  match
+    Yojson.Safe.Util.(
+      Yojson.Safe.from_string response.body |> member "data" |> member "scheduledAutomation")
+  with
+  | `Assoc _ as answer -> answer
+  | _ -> fail ("the schedule query was refused: " ^ response.body)
+;;
+
+let schedule_page ?payload_target ?(active_only = false) ?cursor config =
+  let given name = Option.map (fun value -> name, `String value) in
+  ask_schedules config
+    (List.filter_map Fun.id
+       [ given "payloadTarget" payload_target
+       ; (if active_only then Some ("activeOnly", `Bool true) else None)
+       ; given "cursor" cursor
+       ])
+;;
+
+let schedule_detail config ~schedule_id =
+  ask_schedules config [ "scheduleId", `String schedule_id ]
+;;
+
+let answer_type answer = Yojson.Safe.Util.(answer |> member "__typename" |> to_string)
+let invalid_cursor = "ScheduledAutomationInvalidCursor"
+
+let schedule_row_exn page ~schedule_id =
   let open Yojson.Safe.Util in
   match
-    dashboard
+    page
     |> member "requests"
     |> to_list
     |> List.find_opt (fun row ->
-      String.equal (row |> member "schedule_id" |> to_string) schedule_id)
+      String.equal (row |> member "scheduleId" |> to_string) schedule_id)
   with
   | Some row -> row
-  | None -> fail ("schedule missing from dashboard projection: " ^ schedule_id)
+  | None -> fail ("schedule missing from the page: " ^ schedule_id)
+;;
+
+let last_reaction row =
+  Yojson.Safe.Util.(row |> member "lastWake" |> member "keeperReactionEvidence")
+;;
+
+(* A GraphQL enum word is the contract word in capitals. *)
+let page_runner_status page =
+  let word = Yojson.Safe.Util.(page |> member "runnerStatus" |> to_string) in
+  match Schedule_contract_values.runner_status_of_string (String.lowercase_ascii word) with
+  | Ok status -> status
+  | Error error -> fail (Schedule_contract_values.decode_error_to_string error)
 ;;
 
 let inbox_failures config =
   let open Yojson.Safe.Util in
-  let response = Server_dashboard_schedule_projection.scheduled_automation_failures_json config in
+  let response = Server_dashboard_schedule_failures.to_json config in
   check string "failure selection is available" "ok" (member "status" response |> to_string);
   member "requests" response |> to_list
 ;;
@@ -323,13 +407,6 @@ let keeper_wake_payload_with_result_delivery channel =
   with
   | Ok payload -> payload
   | Error detail -> fail detail
-;;
-
-let unsupported_payload =
-  `Assoc
-    [ "kind", `String "legacy.unsupported_scheduler_payload"
-    ; "body", `Assoc [ "message", `String "This payload is not in the schedule consumer catalog." ]
-    ]
 ;;
 
 let canonical_keeper_wake_receipt_fields () =
@@ -464,18 +541,6 @@ let create_named_keeper_wake_schedule ?recurrence config ~schedule_id ~keeper_na
   | Ok request -> request
   | Error error ->
     fail ("create failed: " ^ Schedule_service.service_error_to_string error)
-;;
-
-let create_unsupported_schedule config =
-  match
-    Schedule_service.create config ~runner_tick_sec ~now:100.0 ~schedule_id:"unsupported-live-sched"
-      ~requested_at:100.0 ~requested_by:(human "operator")
-      ~scheduled_by:(automated "scheduler-agent") ~due_at:200.0
-      ~payload:unsupported_payload ~source:Schedule_domain.Operator_request ()
-  with
-  | Ok request -> request
-  | Error err ->
-    fail ("create failed: " ^ Schedule_service.service_error_to_string err)
 ;;
 
 let create_invalid_keeper_wake_schedule config =
@@ -1452,89 +1517,35 @@ let test_keeper_wake_consumer_records_wake_receipt () =
   ;
   check int "keeper wake does not create board posts" 0
     (List.length (Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ~limit:10 ()));
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
   let open Yojson.Safe.Util in
-  let row = dashboard_schedule_row_exn dashboard ~schedule_id:request.schedule_id in
-    check bool "running one-shot has no next due occurrence" true
-      (row |> member "next_due_at" |> to_option to_float |> Option.is_none);
-    let receipt = row |> member "dispatch_receipt" in
-    check string "receipt recognized" "recognized"
-      (receipt |> member "projection_status" |> to_string);
-    check string "receipt kind" "masc.keeper_wake.enqueued"
-      (receipt |> member "kind" |> to_string);
-    check string "receipt occurrence awaits ack" "awaiting_ack"
-      (receipt |> member "occurrence_status" |> to_string);
-    check string "receipt activation is deferred" "deferred"
-      (receipt |> member "activation_status" |> to_string);
-    check string "receipt activation reason is typed" "owner_unknown"
-      (receipt |> member "activation_reason" |> to_string);
-    check string "receipt queue" "keeper_event_queue"
-      (receipt |> member "queue" |> to_string);
-    check string "receipt stimulus" "schedule_due"
-      (receipt |> member "stimulus" |> to_string);
-    check string "receipt keeper" "schedule-keeper"
-      (receipt |> member "keeper_name" |> to_string);
-    check string "receipt schedule instance" request.schedule_instance_id
-      (receipt |> member "schedule_instance_id" |> to_string);
-    check string "receipt schedule" request.schedule_id
-      (receipt |> member "schedule_id" |> to_string);
-    check string "receipt urgency" "immediate"
-      (receipt |> member "urgency" |> to_string);
-    check string "receipt post id" occurrence_id
-      (receipt |> member "post_id" |> to_string);
-    check string "receipt reaction ledger recorded" "recorded"
-      (receipt |> member "reaction_ledger_status" |> to_string);
-    check string "receipt result policy remains explicit" "none"
-      (receipt |> member "result_delivery_policy" |> to_string);
-    let queue_evidence = row |> member "keeper_queue_evidence" in
-    check string "queue evidence matched" "matched_pending"
-      (queue_evidence |> member "projection_status" |> to_string);
-    check string "queue evidence source" "durable_event_queue_snapshot"
-      (queue_evidence |> member "source" |> to_string);
-    check string "queue evidence keeper" "schedule-keeper"
-      (queue_evidence |> member "keeper_name" |> to_string);
-    check string "queue evidence stimulus" "schedule_due"
-      (queue_evidence |> member "stimulus" |> to_string);
-    check string "queue evidence matched bucket" "pending"
-      (queue_evidence |> member "matched_bucket" |> to_string);
-    check string "queue evidence matched payload" "schedule_due"
-      (queue_evidence |> member "matched_payload_kind" |> to_string);
-    check string "queue evidence matched schedule" request.schedule_id
-      (queue_evidence |> member "matched_schedule_id" |> to_string);
-    check string "queue evidence matched schedule instance"
-      request.schedule_instance_id
-      (queue_evidence |> member "matched_schedule_instance_id" |> to_string);
-    check (float 0.001) "queue evidence wake due_at" request.due_at
-      (queue_evidence |> member "wake_due_at" |> to_float);
-    check string "queue evidence wake digest"
-      (Schedule_domain.payload_digest request.payload)
-      (queue_evidence |> member "wake_payload_digest" |> to_string);
-    check (float 0.001) "queue evidence matched due_at" request.due_at
-      (queue_evidence |> member "matched_due_at" |> to_float);
-    check string "queue evidence matched digest"
-      (Schedule_domain.payload_digest request.payload)
-      (queue_evidence |> member "matched_payload_digest" |> to_string);
-    check int "queue evidence pending count" 1
-      (queue_evidence |> member "pending_count" |> to_int);
-    check int "queue evidence read errors" 0
-      (queue_evidence |> member "read_errors" |> to_list |> List.length)
-  ; let terminal_dashboard =
-      Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    in
-    let terminal_row =
-      dashboard_schedule_row_exn terminal_dashboard ~schedule_id:request.schedule_id
-    in
-    check string "wake receipt succeeded" "succeeded"
-      (terminal_row |> member "last_wake" |> member "status" |> to_string);
-    check string "terminal projection retains recognized receipt" "recognized"
-      (terminal_row
-       |> member "dispatch_receipt"
-       |> member "projection_status"
-       |> to_string);
-    check string "the schedule reached succeeded" "succeeded"
-      (terminal_row |> member "status" |> to_string)
+  let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
+  check string "the schedule reached succeeded" "SUCCEEDED"
+    (row |> member "status" |> to_string);
+  check bool "a finished one-shot has no next due occurrence" true
+    (row |> member "nextDueAt" = `Null);
+  let wake = row |> member "lastWake" in
+  check string "the wake succeeded" "SUCCEEDED" (wake |> member "status" |> to_string);
+  let receipt = wake |> member "dispatchReceipt" in
+  check string "receipt kind" "KEEPER_WAKE_ENQUEUED" (receipt |> member "kind" |> to_string);
+  check string "receipt occurrence awaits ack" "awaiting_ack"
+    (receipt |> member "occurrenceStatus" |> to_string);
+  check string "receipt activation is deferred" "deferred"
+    (receipt |> member "activationStatus" |> to_string);
+  check string "receipt activation reason is typed" "owner_unknown"
+    (receipt |> member "activationReason" |> to_string);
+  check string "receipt keeper" "schedule-keeper"
+    (receipt |> member "keeperName" |> to_string);
+  check string "receipt stimulus is the occurrence" occurrence_id
+    (receipt |> member "stimulusId" |> to_string);
+  let queue_evidence = row |> member "keeperQueueEvidence" in
+  check string "the wake is in its Keeper's queue" "MATCHED_PENDING"
+    (queue_evidence |> member "status" |> to_string);
+  check string "queue evidence keeper" "schedule-keeper"
+    (queue_evidence |> member "keeperName" |> to_string);
+  check string "queue evidence matched bucket" "pending"
+    (queue_evidence |> member "matchedBucket" |> to_string);
+  check int "queue evidence pending count" 1
+    (queue_evidence |> member "pendingCount" |> to_int)
 ;;
 
 let test_routed_schedule_carries_occurrence_destination_to_keeper () =
@@ -1583,18 +1594,28 @@ let test_routed_schedule_carries_occurrence_destination_to_keeper () =
           (Keeper_continuation_channel.same_route channel named)
       | None -> fail "routed schedule payload names no continuation channel")
    | _ -> fail "expected Schedule_due payload");
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let open Yojson.Safe.Util in
-  let row = dashboard_schedule_row_exn dashboard ~schedule_id:request.schedule_id in
-  check string "the schedule FSM reached succeeded" "succeeded"
-    (row |> member "status" |> to_string);
-  check string "dispatch receipt preserves routed result policy" "reply_to_origin"
-    (row
-     |> member "dispatch_receipt"
-     |> member "result_delivery_policy"
-     |> to_string);
+  let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
+  check string "the schedule FSM reached succeeded" "SUCCEEDED"
+    Yojson.Safe.Util.(row |> member "status" |> to_string);
+  match
+    Schedule_store.last_wake_for_schedule_instance
+      (Schedule_store.read_state config)
+      ~schedule_instance_id:request.schedule_instance_id
+      ~schedule_id:request.schedule_id
+  with
+  | Some { detail = Some detail; _ } ->
+    (match Schedule_dispatch_receipt.dispatch_receipt_of_detail detail with
+     | Ok (Schedule_dispatch_receipt.Keeper_wake_enqueued { result_delivery_policy; _ }) ->
+       check bool "dispatch receipt preserves routed result policy" true
+         (result_delivery_policy
+          = Schedule_dispatch_receipt.Keeper_wake_result_delivery_reply_to_origin)
+     | Ok
+         ( Schedule_dispatch_receipt.Lane_act_handed_over _
+         | Schedule_dispatch_receipt.Keeper_receipt_delivered _
+         | Schedule_dispatch_receipt.Patchbay_tick_emitted _ ) ->
+       fail "expected the receipt of an enqueued wake"
+     | Error detail -> fail detail)
+  | Some { detail = None; _ } | None -> fail "the routed wake kept no receipt"
 ;;
 
 (* Each recurrence is its own occurrence with its own identity. While the
@@ -2081,23 +2102,20 @@ let test_cancelled_schedule_enqueued_wake_is_removed_at_cancel_boundary () =
   check int "cancel boundary removes the enqueued wake" 0
     (Keeper_registry_event_queue.snapshot ~base_path keeper_name
      |> Keeper_event_queue.length);
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let row = dashboard_schedule_row_exn dashboard ~schedule_id:request.schedule_id in
+  let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
   let open Yojson.Safe.Util in
-  let queue_evidence = row |> member "keeper_queue_evidence" in
-  (* Cancel propagation: the queue-evidence projection must now report the
-     cancelled schedule with no pending remainder — the enqueued utterance
-     left the durable queue at the cancel boundary. *)
+  let queue_evidence = row |> member "keeperQueueEvidence" in
+  (* Cancel propagation: the queue evidence must now report the cancelled
+     schedule with no pending remainder — the enqueued utterance left the
+     durable queue at the cancel boundary. *)
   check string "cancelled schedule wake has durable cancellation evidence"
-    "matched_terminal_cancelled"
-    (queue_evidence |> member "projection_status" |> to_string);
-  check string "retained classification names the schedule status" "cancelled"
-    (queue_evidence |> member "schedule_status" |> to_string);
+    "MATCHED_TERMINAL_CANCELLED"
+    (queue_evidence |> member "status" |> to_string);
+  check string "the row says the schedule is cancelled" "CANCELLED"
+    (row |> member "status" |> to_string);
   (* The exact retired receipt remains visible after pending removal. *)
   check int "retained wake no longer counts in pending" 0
-    (queue_evidence |> member "pending_count" |> to_int);
+    (queue_evidence |> member "pendingCount" |> to_int);
   (* Disposition at the cancel boundary (task-1198): the in-flight wake row
      itself must be terminal, not left [Wake_running] forever. In this
      scenario the runner already settled the occurrence to [succeeded]
@@ -2190,34 +2208,24 @@ let test_dashboard_drain_committed_before_projection transition () =
   let request = create_keeper_wake_schedule config in
   let occurrence_id = tick_ok config ~now:201.0 |> single_occurrence_id in
   let selection = pending_selection_exn ~base_path ~keeper_name in
-  let label, pending_status, projected_status = match transition with
-    | Completed -> "completed", "terminal_projection_pending", "matched_terminal_completed"
-    | Cancelled -> "cancelled", "terminal_projection_pending", "matched_terminal_cancelled"
-    | Transferred -> "transferred", "transfer_projection_pending", "matched_pending"
+  let pending_status, projected_status = match transition with
+    | Completed -> "TERMINAL_PROJECTION_PENDING", "MATCHED_TERMINAL_COMPLETED"
+    | Cancelled -> "TERMINAL_PROJECTION_PENDING", "MATCHED_TERMINAL_CANCELLED"
+    | Transferred -> "TRANSFER_PROJECTION_PENDING", "MATCHED_PENDING"
   in
-  let page_row () =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    |> fun page -> dashboard_schedule_row_exn page ~schedule_id:request.schedule_id
-  in
+  let page_row () = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
   let open Yojson.Safe.Util in
   let assert_page ~stage ~status row =
-    let queue = row |> member "keeper_queue_evidence" in
     check string (stage ^ " exact durable status") status
-      (queue |> member "projection_status" |> to_string);
-    check string (stage ^ " retains exact source") occurrence_id
-      (queue |> member "post_id" |> to_string);
-    (* These are actual page rows, emitted for the cross-language verification
-       receipt. Frontend evidence is not manufactured by an OCaml fixture. *)
-    Printf.printf "SCHEDULE_DRAIN_PAGE %s %s %s\n%!"
-      label stage (Yojson.Safe.to_string row)
+      (row |> member "keeperQueueEvidence" |> member "status" |> to_string)
   in
   let callback_called = ref false in
   let after_commit _ =
     callback_called := true;
     let row = page_row () in
     assert_page ~stage:"committed" ~status:pending_status row;
-    check string "read-only page does not invent a reaction projection" "matched_stimulus"
-      (row |> member "keeper_reaction_evidence" |> member "projection_status" |> to_string)
+    check string "read-only page does not invent a reaction projection" "MATCHED_STIMULUS"
+      (last_reaction row |> member "status" |> to_string)
   in
   let require_transition = function
     | Error detail -> fail detail
@@ -2290,11 +2298,11 @@ let test_dashboard_drain_committed_before_projection transition () =
     let bytes = In_channel.with_open_bin path In_channel.input_all in
     Fun.protect ~finally:(fun () -> write_file path bytes) (fun () ->
         write_file path "{";
-        assert_page ~stage:"unreadable_receipt" ~status:"read_error" (page_row ())));
+        assert_page ~stage:"unreadable_receipt" ~status:"READ_ERROR" (page_row ())));
   if transition = Transferred then (
     let target = "drain-target" in
     check string "projection follows the actual target owner" "drain-target"
-      (projected |> member "keeper_queue_evidence" |> member "resolved_owner" |> to_string);
+      (projected |> member "keeperQueueEvidence" |> member "resolvedOwner" |> to_string);
     let target_selection = pending_selection_exn ~base_path ~keeper_name:target in
     Keeper_reaction_ledger.record_event_queue_turn_started
       ~base_path ~keeper_name:target target_selection.source;
@@ -2302,22 +2310,18 @@ let test_dashboard_drain_committed_before_projection transition () =
       ~base_path ~keeper_name:target
       ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed
       target_selection.source;
-    let assert_target_reaction row =
-      let evidence = member "keeper_reaction_evidence" row in
+    let assert_target_reaction evidence =
       check string "evidence names the Keeper that ran the wake" target
-        (evidence |> member "keeper_name" |> to_string);
+        (evidence |> member "keeperName" |> to_string);
       check string "the transfer preserves the exact ledger identity" occurrence_id
-        (evidence |> member "stimulus_id" |> to_string);
-      check string "the target's turn is visible" "matched_turn_finished"
-        (evidence |> member "projection_status" |> to_string);
-      check string "the target's failure is visible" "failed"
-        (evidence |> member "turn_finished_disposition" |> to_string)
+        (evidence |> member "stimulusId" |> to_string);
+      check string "the target's turn is visible" "MATCHED_TURN_FINISHED"
+        (evidence |> member "status" |> to_string);
+      check string "the target's failure is visible" "FAILED"
+        (evidence |> member "turnFinishedDisposition" |> to_string)
     in
-    assert_target_reaction (page_row ());
-    let exact =
-      Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
-        config ~now:203.0 ~schedule_id:request.schedule_id
-    in
+    assert_target_reaction (last_reaction (page_row ()));
+    let exact = schedule_detail config ~schedule_id:request.schedule_id in
     (match inbox_failures config with
      | [ row ] ->
        let turn = member "keeper_reaction_evidence" row in
@@ -2332,9 +2336,9 @@ let test_dashboard_drain_committed_before_projection transition () =
        List.iter (omitted turn) [ "keeper_name"; "stimulus_id" ];
        omitted (member "last_wake" row) "detail"
      | _ -> fail "expected a single failed turn after transfer");
-    assert_target_reaction (member "request" exact);
+    assert_target_reaction (last_reaction (member "request" exact));
     match member "wakes" exact |> to_list with
-    | [ wake ] -> assert_target_reaction wake
+    | [ wake ] -> assert_target_reaction (member "keeperReactionEvidence" wake)
     | _ -> fail "expected one retained transferred wake")
 ;;
 
@@ -2372,11 +2376,11 @@ let test_dashboard_resolver_refreshes_target_observed_before_transfer () =
     Keeper_event_queue_persistence.observe_state_result ~base_path ~keeper_name:owner
     |> Result.map_error (fun errors -> Printf.sprintf "owner observation failed: %d" (List.length errors))
   in
-  let observed = Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+  let observed = Schedule_wake_evidence.resolve_with
       ~read_state ~base_path [target_name, occurrence_id; keeper_name, occurrence_id] in
   (match observed with
-   | [ (_, _, Ok (Server_schedule_consumers.Absent_at initially_absent));
-       (_, _, Ok (Server_schedule_consumers.Pending_at { owner; source; source_incarnation })) ] ->
+   | [ (_, _, Ok (Schedule_wake_evidence.Absent_at initially_absent));
+       (_, _, Ok (Schedule_wake_evidence.Pending_at { owner; source; source_incarnation })) ] ->
      check string "target really was observed empty before transfer" target_name initially_absent;
      check string "source follows committed transfer to fresh target" target_name owner;
      check bool "transfer preserves complete exact source" true (source = selection.source);
@@ -2395,7 +2399,7 @@ let test_dashboard_resolver_refreshes_target_observed_before_transfer () =
     cancelled := true;
     source
   in
-  match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+  match Schedule_wake_evidence.resolve_with
           ~check:check_cancel ~read_state:read_source ~base_path [ keeper_name, occurrence_id ] with
   | exception Stop_read -> ()
   | _ -> fail "transfer resolution lost cancellation"
@@ -2419,7 +2423,7 @@ let test_dashboard_cancels_before_next_cached_occurrence () =
     Eio.Cancel.sub (fun cc ->
       Eio.Promise.resolve bind cc;
       Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ (fun ~check ->
-        match Server_schedule_consumers.resolve_keeper_wake_occurrences_with
+        match Schedule_wake_evidence.resolve_with
                 ~check ~read_state ~base_path [ "owner", "first"; "owner", "second" ] with
         | exception (Eio.Cancel.Cancelled _ as exn) -> Atomic.set stopped true; raise exn
         | _ -> fail "the second occurrence was read after cancellation")))
@@ -2861,9 +2865,9 @@ let test_turn_batch_fences_reprioritized_schedule () =
          (List.length (Keeper_event_queue_state.transition_outbox state)));
     List.iter
       (fun (selection : Keeper_event_queue_state.pending_selection) ->
-         match Server_schedule_consumers.resolve_keeper_wake_occurrence
+         match Schedule_wake_evidence.resolve
                  ~base_path ~keeper_name ~stimulus_id:selection.source.post_id with
-         | Ok (Server_schedule_consumers.Terminal_completed_at (owner, _, _)) ->
+         | Ok (Schedule_wake_evidence.Terminal_completed_at (owner, _, _)) ->
            check string "resolution after displacement" keeper_name owner
          | Error detail -> fail detail
          | Ok _ -> fail "lost a completed occurrence after displacement")
@@ -2886,7 +2890,6 @@ let test_turn_batch_fences_reprioritized_schedule () =
 let test_ordinary_admission_respects_schedule_history () =
   let module P = Keeper_event_queue_persistence in
   let module Queue = Keeper_registry_event_queue in
-  let module Consumer = Server_schedule_consumers in
   let require = function Ok x -> x | Error detail -> fail detail in
   let run ~via_alias cancelled =
     with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
@@ -2905,7 +2908,7 @@ let test_ordinary_admission_respects_schedule_history () =
     in
     let finish selection = complete_turn ~base_path ~keeper_name ~applied_at:204.0 selection in
     let check_final base_path =
-      match Consumer.resolve_keeper_wake_occurrence ~base_path ~keeper_name
+      match Schedule_wake_evidence.resolve ~base_path ~keeper_name
               ~stimulus_id:source.post_id with
       | Ok (Terminal_cancelled_at (owner, _, _, Terminal_evidence_recorded)) when cancelled ->
         check string "cancellation belongs to the owner" keeper_name owner
@@ -3781,7 +3784,7 @@ let test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory () =
       let dispatch _ ~now (signal : Schedule_runner.wake_signal)
             (request : Schedule_domain.schedule_request) ~commit_acceptance:_ =
         let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
-        let source = match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+        let source = match Keeper_schedule_input.for_occurrence
               ~request ~occurrence_id ~due_at:request.due_at ~arrived_at:now with
           | Ok (_, source) -> source
           | Error detail -> fail detail in
@@ -3823,7 +3826,7 @@ let with_retry_source f =
       ~payload_digest:(Schedule_domain.payload_digest request.payload)
     |> Schedule_occurrence_id.to_string in
   let keeper_name, source =
-    match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence ~request
+    match Keeper_schedule_input.for_occurrence ~request
         ~occurrence_id:stimulus_id ~due_at:request.due_at ~arrived_at:201. with
     | Ok pair -> pair
     | Error detail -> fail detail in
@@ -3904,7 +3907,7 @@ let test_changed_post () =
     (Result.is_error (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
       ~selection:selected ~applied_at:203. ()));
   check bool "the scheduler also withholds the mismatched identity" true
-    (Result.is_error (Server_schedule_consumers.resolve_keeper_wake_occurrence
+    (Result.is_error (Schedule_wake_evidence.resolve
       ~base_path ~keeper_name ~stimulus_id:altered.post_id))
 
 let test_schedule_admission_address () =
@@ -4007,7 +4010,7 @@ let test_duplicate_pending_priority () =
   check bool "only the independent schedule remains actionable" true
     (List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source)
         view.deliverable = [sibling]);
-  let resolve stimulus_id = Server_schedule_consumers.resolve_keeper_wake_occurrence
+  let resolve stimulus_id = Schedule_wake_evidence.resolve
       ~base_path ~keeper_name ~stimulus_id in
   check bool "duplicate priorities are not one entry" true (Result.is_error (resolve source.post_id));
   (match resolve sibling.post_id with
@@ -4047,10 +4050,9 @@ let test_retry_dashboard_source () =
    | Ok _ -> ()
    | Error detail -> fail detail);
   let status () =
-    let page = Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config in
-    let row = dashboard_schedule_row_exn page ~schedule_id:request.schedule_id in
-    Yojson.Safe.Util.(row |> member "keeper_queue_evidence" |> member "projection_status" |> to_string) in
-  check string "dashboard accepts a changed priority" "matched_pending" (status ());
+    let row = schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id in
+    Yojson.Safe.Util.(row |> member "keeperQueueEvidence" |> member "status" |> to_string) in
+  check string "dashboard accepts a changed priority" "MATCHED_PENDING" (status ());
   let updated = pending_selection_exn ~base_path ~keeper_name in
   let wake = Option.get (Keeper_event_queue.scheduled_wake updated.source) in
   (* Exercise pre-upgrade and damaged queue snapshots independently of
@@ -4072,9 +4074,9 @@ let test_retry_dashboard_source () =
     P.For_testing.reset_snapshot_cache_for_testing ()
   in
   overwrite {wake with occurrence_id = ""};
-  check string "dashboard recognizes pre-upgrade occurrence" "matched_pending" (status ());
+  check string "dashboard recognizes pre-upgrade occurrence" "MATCHED_PENDING" (status ());
   overwrite (new_destination wake);
-  check string "dashboard rejects a changed recipient" "evidence_invalid" (status ())
+  check string "dashboard rejects a changed recipient" "EVIDENCE_INVALID" (status ())
 
 let test_keeper_wake_durable_state_failure_retries_same_occurrence () =
   with_workspace
@@ -4213,15 +4215,15 @@ let test_consumed_occurrence_retry_does_not_enqueue_again () =
   Sys.rename ledger_dir (ledger_dir ^ "-held");
   write_empty_file ledger_dir;
   (match
-     Server_schedule_consumers.resolve_keeper_wake_occurrence
+     Schedule_wake_evidence.resolve
        ~base_path ~keeper_name ~stimulus_id:occurrence_id
    with
-   | Ok (Server_schedule_consumers.Terminal_completed_at _) -> ()
+   | Ok (Schedule_wake_evidence.Terminal_completed_at _) -> ()
    | Ok _ -> fail "the exact-id receipt did not preserve the completed turn"
    | Error detail -> fail detail);
   write_file receipt_path "{";
   (match
-     Server_schedule_consumers.resolve_keeper_wake_occurrence
+     Schedule_wake_evidence.resolve
        ~base_path ~keeper_name ~stimulus_id:occurrence_id
    with
    | Error _ -> ()
@@ -4951,7 +4953,7 @@ let test_interval_retry ~nested () =
   let dispatch _ ~now (signal : Schedule_runner.wake_signal)
         (request : Schedule_domain.schedule_request) ~commit_acceptance:_ =
     let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
-    let source = match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+    let source = match Keeper_schedule_input.for_occurrence
           ~request ~occurrence_id ~due_at:request.due_at ~arrived_at:now with
       | Ok (_, source) -> source
       | Error detail -> fail detail in
@@ -5130,80 +5132,15 @@ let test_keeper_wake_queue_evidence_rejects_stale_occurrence () =
     }
   in
   Keeper_registry_event_queue.enqueue ~base_path keeper_name stale_stimulus;
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
   let open Yojson.Safe.Util in
-  let row =
-    dashboard
-    |> member "requests"
-    |> to_list
-    |> List.find_opt (fun row ->
-      String.equal
-        (row |> member "schedule_id" |> to_string)
-        request.schedule_id)
+  let queue_evidence =
+    schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
+    |> member "keeperQueueEvidence"
   in
-  match row with
-  | None -> fail "keeper wake schedule missing from dashboard projection"
-  | Some row ->
-    let queue_evidence = row |> member "keeper_queue_evidence" in
-    check string "stale occurrence does not match" "not_found"
-      (queue_evidence |> member "projection_status" |> to_string);
-    check (float 0.001) "queue evidence wake due_at" request.due_at
-      (queue_evidence |> member "wake_due_at" |> to_float);
-    check string "queue evidence wake digest"
-      (Schedule_domain.payload_digest request.payload)
-      (queue_evidence |> member "wake_payload_digest" |> to_string);
-    check int "stale occurrence still visible as pending" 1
-      (queue_evidence |> member "pending_count" |> to_int)
-;;
-
-let test_dashboard_live_supported_non_terminal_evidence_matches_supported_request () =
-  with_workspace
-  @@ fun config ->
-  let request = create_keeper_wake_schedule config in
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let open Yojson.Safe.Util in
-  let evidence = dashboard |> member "live_supported_non_terminal_evidence" in
-  check string "live supported evidence matched" "matched_supported_non_terminal"
-    (evidence |> member "projection_status" |> to_string);
-  check string "live supported evidence source" "schedule_store"
-    (evidence |> member "source" |> to_string);
-  check int "one supported request" 1
-    (evidence |> member "supported_request_count" |> to_int);
-  check int "one supported non-terminal request" 1
-    (evidence |> member "supported_non_terminal_count" |> to_int);
-  check int "one supported live request" 1
-    (evidence |> member "supported_live_count" |> to_int);
-  check int "no unsupported requests" 0
-    (evidence |> member "unsupported_request_count" |> to_int);
-  check (list string) "matched schedule ids" [ request.schedule_id ]
-    (evidence |> member "matched_schedule_ids" |> to_list |> List.map to_string)
-;;
-
-let test_dashboard_live_supported_non_terminal_evidence_reports_absent_supported_payloads
-      ()
-  =
-  with_workspace
-  @@ fun config ->
-  ignore (create_unsupported_schedule config : Schedule_domain.schedule_request);
-  let dashboard =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let open Yojson.Safe.Util in
-  let evidence = dashboard |> member "live_supported_non_terminal_evidence" in
-  check string "live supported evidence absent" "no_supported_payload_rows"
-    (evidence |> member "projection_status" |> to_string);
-  check int "no supported requests" 0
-    (evidence |> member "supported_request_count" |> to_int);
-  check int "no supported live requests" 0
-    (evidence |> member "supported_live_count" |> to_int);
-  check int "one unsupported request" 1
-    (evidence |> member "unsupported_request_count" |> to_int);
-  check int "no matched schedule ids" 0
-    (evidence |> member "matched_schedule_ids" |> to_list |> List.length)
+  check string "stale occurrence does not match" "NOT_FOUND"
+    (queue_evidence |> member "status" |> to_string);
+  check int "stale occurrence still visible as pending" 1
+    (queue_evidence |> member "pendingCount" |> to_int)
 ;;
 
  let test_keeper_wake_ledger_failure_is_retryable () =
@@ -5328,19 +5265,17 @@ let test_dashboard_keeps_unattributed_damage_out_of_exact_evidence () =
     ~base_path:config.Workspace_utils.base_path
     ~keeper_name:"schedule-keeper";
   let evidence =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    |> dashboard_schedule_row_exn ~schedule_id:request.schedule_id
-    |> Yojson.Safe.Util.member "keeper_reaction_evidence"
+    last_reaction (schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id)
   in
   let open Yojson.Safe.Util in
   check string
     "dashboard preserves exact occurrence evidence"
-    "matched_stimulus"
-    (evidence |> member "projection_status" |> to_string);
+    "MATCHED_STIMULUS"
+    (evidence |> member "status" |> to_string);
   check int
     "only the identified occurrence row is matched"
     1
-    (evidence |> member "matched_record_count" |> to_int)
+    (evidence |> member "matchedRecordCount" |> to_int)
 ;;
 
 (* #36054: masc_schedule_get returned only the wake's [detail], which dispatch
@@ -5377,11 +5312,11 @@ let test_schedule_get_reads_consumption_next_to_the_dispatch_receipt () =
     Tool_result.data result |> member "last_wake"
   in
   let dashboard_reading () =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    |> dashboard_schedule_row_exn ~schedule_id:request.schedule_id
-    |> member "keeper_reaction_evidence"
-    |> member "projection_status"
+    schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
+    |> last_reaction
+    |> member "status"
     |> to_string
+    |> String.lowercase_ascii
   in
   let check_wake ~stage ~reading wake =
     check bool (stage ^ ": the stored detail is not returned under its storage name")
@@ -5415,9 +5350,8 @@ let test_dashboard_row_names_the_occurrence_the_runner_holds () =
       config
   in
   let runner_hold () =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    |> dashboard_schedule_row_exn ~schedule_id:request.schedule_id
-    |> Yojson.Safe.Util.member "runner_hold"
+    schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id
+    |> Yojson.Safe.Util.member "runnerHold"
   in
   let record (result : Schedule_runner.tick_result) =
     Schedule_runner_status.record_tick_ok ~started_at:0.0 ~finished_at:0.0 result
@@ -5436,13 +5370,13 @@ let test_dashboard_row_names_the_occurrence_the_runner_holds () =
   let open Yojson.Safe.Util in
   let hold = runner_hold () in
   check string "the row names the held occurrence" held_id
-    (hold |> member "occurrence_id" |> to_string);
+    (hold |> member "occurrenceId" |> to_string);
   check bool "the held occurrence is not the pending one" false
     (String.equal held_id (single_occurrence_id first));
   check (float 0.001) "the row carries the held due" 260.0
-    (hold |> member "due_at" |> to_float);
-  check bool "the row carries a non-empty due_at_iso" true
-    (String.trim (hold |> member "due_at_iso" |> to_string) <> "");
+    (hold |> member "dueAt" |> to_float);
+  check bool "the row carries a non-empty dueAtIso" true
+    (String.trim (hold |> member "dueAtIso" |> to_string) <> "");
   Schedule_runner_status.reset_for_test ()
 ;;
 
@@ -5461,25 +5395,13 @@ let test_dashboard_hold_keeps_the_time_a_failed_tick_did_not_refresh () =
       ~recurrence:(Schedule_domain.Interval { interval_sec = 60 })
       config
   in
-  let page () =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-  in
-  let runner_status page =
-    let open Yojson.Safe.Util in
-    let word = page |> member "schedule_runner" |> member "status" |> to_string in
-    match Schedule_contract_values.runner_status_of_string word with
-    | Ok status -> status
-    | Error err -> fail (Schedule_contract_values.decode_error_to_string err)
-  in
   let hold page =
     let open Yojson.Safe.Util in
-    let row = dashboard_schedule_row_exn ~schedule_id:request.schedule_id page in
-    match member "runner_hold" row with
+    match member "runnerHold" (schedule_row_exn ~schedule_id:request.schedule_id page) with
     | `Assoc _ as h ->
-      ( h |> member "occurrence_id" |> to_string
-      , h |> member "observed_at" |> to_float )
+      h |> member "occurrenceId" |> to_string, h |> member "observedAt" |> to_float
     | `Null -> fail "a held row was serialized as null"
-    | other -> fail ("unexpected runner_hold: " ^ Yojson.Safe.to_string other)
+    | other -> fail ("unexpected runnerHold: " ^ Yojson.Safe.to_string other)
   in
   Schedule_runner_status.reset_for_test ();
   (* Times beside the wall clock: the page measures staleness from now, so
@@ -5495,62 +5417,20 @@ let test_dashboard_hold_keeps_the_time_a_failed_tick_did_not_refresh () =
   Schedule_runner_status.record_tick_ok ~started_at:decided_at
     ~finished_at:held_tick_finished_at
     (tick_ok ~clock:(fun () -> decided_at) config ~now:261.0);
-  let before = page () in
+  let before = schedule_page config in
   check bool "the runner status is ok after a successful tick" true
-    (runner_status before = Schedule_contract_values.Runner_ok);
+    (page_runner_status before = Schedule_contract_values.Runner_ok);
   let held_id, before_observed_at = hold before in
   check (float 0.0) "the hold carries the decision timestamp" decided_at before_observed_at;
   Schedule_runner_status.record_tick_error ~started_at:failed_at ~finished_at:failed_at
     "schedule store write failed";
-  let after = page () in
+  let after = schedule_page config in
   let after_id, after_observed_at = hold after in
   check string "the failed tick leaves the hold on the row" held_id after_id;
   check (float 0.0) "with the time the successful tick decided it" decided_at after_observed_at;
   check bool "the page says the runner is degraded" true
-    (runner_status after = Schedule_contract_values.Runner_degraded);
+    (page_runner_status after = Schedule_contract_values.Runner_degraded);
   Schedule_runner_status.reset_for_test ()
-;;
-
-(* #38411: the fleet schedule list is served from a cache that lives for
-   [live_cache_ttl_s], and it carries the runner's status and holds. The runner
-   loop drops that cache once each tick's outcome is on record, so the page
-   read after a tick carries that tick's hold rather than the page cached
-   before the tick ran. *)
-let test_a_runner_tick_refreshes_the_cached_schedule_list () =
-  with_workspace
-  @@ fun config ->
-  ignore (persist_keeper_meta config "schedule-keeper" : Keeper_meta_contract.keeper_meta);
-  let request =
-    create_keeper_wake_schedule
-      ~recurrence:(Schedule_domain.Interval { interval_sec = 60 })
-      config
-  in
-  let at = ref 201.0 in
-  let clock () = !at in
-  let cached_hold () =
-    Server_dashboard_http.dashboard_scheduled_automation_http_json ~config
-    |> dashboard_schedule_row_exn ~schedule_id:request.schedule_id
-    |> Yojson.Safe.Util.member "runner_hold"
-  in
-  Schedule_runner_status.reset_for_test ();
-  Fun.protect
-    ~finally:(fun () ->
-      Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path:config.base_path;
-      Schedule_runner_status.reset_for_test ())
-  @@ fun () ->
-  let state =
-    Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
-      ~state:Server_bootstrap_maintenance.initial_schedule_runner_state
-  in
-  check bool "the first tick dispatches, so the page shows no hold" true
-    (cached_hold () = `Null);
-  at := 261.0;
-  ignore
-    (Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
-       ~state
-     : Server_bootstrap_maintenance.schedule_runner_state);
-  check bool "the page read after the next tick carries the hold it made" true
-    (cached_hold () <> `Null)
 ;;
 
 (* These fixtures run the production runner/store/consumer composition. They
@@ -5614,15 +5494,6 @@ let seed_unsettled_running config ~keeper_name ~now (request : Schedule_domain.s
   staging, snapshot
 ;;
 
-let recovery_cached_status config =
-  let open Yojson.Safe.Util in
-  let page = Server_dashboard_http.dashboard_scheduled_automation_http_json ~config in
-  let word = page |> member "schedule_runner" |> member "status" |> to_string in
-  match Schedule_contract_values.runner_status_of_string word with
-  | Ok status -> status
-  | Error error -> fail ("unrecognised runner status: " ^ word ^ " (" ^ Schedule_contract_values.decode_error_to_string error ^ ")")
-;;
-
 let test_startup_recovery_retries_before_admitting_dispatch () =
   with_workspace @@ fun config ->
   let now = Unix.gettimeofday () in
@@ -5638,9 +5509,7 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
   Unix.mkdir staging 0o755;
   Schedule_runner_status.reset_for_test ();
   Fun.protect ~finally:(fun () ->
-    Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path:config.base_path;
     Schedule_runner_status.reset_for_test ()) @@ fun () ->
-  ignore (recovery_cached_status config);
   let state = Server_bootstrap_maintenance.run_schedule_runner_tick
       ~clock:(fun () -> now) config
       ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
@@ -5649,8 +5518,8 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
   check int "no ordinary tick succeeds while startup is pending" 0 failed.success_count;
   check bool "health's runner status is degraded" true
     (Schedule_runner_status.status ~now failed = Schedule_contract_values.Runner_degraded);
-  check bool "startup failure invalidates the previously cached status" true
-    (recovery_cached_status config = Schedule_contract_values.Runner_degraded);
+  check bool "the page says startup failed" true
+    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   check bool "failed startup does not advance the other due control" true
     ((recovery_request config control).status = Schedule_domain.Scheduled);
   check int "failed startup creates no control dispatch receipt" 0
@@ -5671,8 +5540,8 @@ let test_startup_recovery_retries_before_admitting_dispatch () =
        wake.status = Schedule_contract_values.Wake_failed) recovered_wakes);
   check int "successful recovery enables the normal tick" 1
     (Schedule_runner_status.snapshot ()).success_count;
-  check bool "successful cadence invalidates cached degraded status" true
-    (recovery_cached_status config = Schedule_contract_values.Runner_ok);
+  check bool "the page says the runner recovered" true
+    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_ok);
   (* A later Running occurrence belongs to this active loop. Do not recover
      it again simply because a normal cadence observes it. *)
   pause_recovery_keeper config "recovery-later";
@@ -5694,7 +5563,6 @@ let test_recovery_success_survives_a_normal_tick_crash () =
   Unix.rmdir staging; Sys.remove snapshot;
   Schedule_runner_status.reset_for_test ();
   Fun.protect ~finally:(fun () ->
-    Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path:config.base_path;
     Schedule_runner_status.reset_for_test ()) @@ fun () ->
   let at_normal_tick = ref true in
   let clock () =
@@ -5703,13 +5571,12 @@ let test_recovery_success_survives_a_normal_tick_crash () =
       raise Exit);
     now
   in
-  ignore (recovery_cached_status config);
   let state = Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
       ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
   check bool "the crash occurs after recovery committed Due" false !at_normal_tick;
   check int "normal tick crash is visible" 1 (Schedule_runner_status.snapshot ()).crash_count;
-  check bool "crashed tick invalidates cached runner status" true
-    (recovery_cached_status config = Schedule_contract_values.Runner_degraded);
+  check bool "the page says the tick crashed" true
+    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   pause_recovery_keeper config "after-crash";
   let later = create_named_keeper_wake_schedule config
       ~schedule_id:"after-crash" ~keeper_name:"after-crash" in
@@ -5768,7 +5635,6 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
   Schedule_runner_status.reset_for_test ();
   Fun.protect ~finally:(fun () ->
     if Sys.file_exists staging && Sys.is_directory staging then Unix.rmdir staging;
-    Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path:config.base_path;
     Schedule_runner_status.reset_for_test ()) @@ fun () ->
   let state = Server_bootstrap_maintenance.run_schedule_runner_tick ~clock config
       ~state:Server_bootstrap_maintenance.initial_schedule_runner_state in
@@ -5790,7 +5656,7 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
     (pending_count ());
   let pending_before = Yojson.Safe.to_string (Keeper_event_queue_state.to_yojson (queue_state ())) in
   check bool "unsettled dispatch is visible as degraded" true
-    (recovery_cached_status config = Schedule_contract_values.Runner_degraded);
+    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_degraded);
   Unix.rmdir staging;
   (* A delayed cadence repairs only the returned Retry verdict. It must neither
      run startup recovery nor redispatch this occurrence in the same cadence. *)
@@ -5814,8 +5680,8 @@ let check_maintenance_retains_failed_settlement ~clock_failure =
        (Some (Schedule_domain.wake_attempt_id_to_string id)));
   check string "store-only replay does not mutate the consumer queue" pending_before
     (Yojson.Safe.to_string (Keeper_event_queue_state.to_yojson (queue_state ())));
-  check bool "successful settlement refreshes the degraded cached status" true
-    (recovery_cached_status config = Schedule_contract_values.Runner_ok);
+  check bool "the page says the settlement went through" true
+    (page_runner_status (schedule_page config) = Schedule_contract_values.Runner_ok);
   let repaired_progress = Schedule_runner_status.snapshot () in
   check int "repaired cadence clears pending progress" 0 repaired_progress.pending_settlement_count;
   check int "repaired cadence clears settlement errors" 0 (List.length repaired_progress.settlement_errors);
@@ -5880,9 +5746,7 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
               ] )
         ]);
   let evidence () =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config
-    |> dashboard_schedule_row_exn ~schedule_id:request.schedule_id
-    |> Yojson.Safe.Util.member "keeper_reaction_evidence"
+    last_reaction (schedule_row_exn (schedule_page config) ~schedule_id:request.schedule_id)
   in
   let open Yojson.Safe.Util in
   check int "quarantined evidence does not establish a failed turn" 0
@@ -5890,12 +5754,12 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
   let quarantined = evidence () in
   check string
     "matching semantic-invalid row is quarantined"
-    "quarantined"
-    (quarantined |> member "projection_status" |> to_string);
+    "QUARANTINED"
+    (quarantined |> member "status" |> to_string);
   check int
     "dashboard matching quarantine count"
     1
-    (quarantined |> member "quarantined_record_count" |> to_int);
+    (quarantined |> member "quarantinedRecordCount" |> to_int);
   check string
     "dashboard typed quarantine reason"
     "unknown_reaction_kind"
@@ -5908,8 +5772,8 @@ let test_dashboard_projects_quarantined_and_unreadable_reaction_evidence () =
   let unreadable = evidence () in
   check string
     "storage failure is not projected as empty evidence"
-    "read_error"
-    (unreadable |> member "projection_status" |> to_string);
+    "READ_ERROR"
+    (unreadable |> member "status" |> to_string);
   check bool
     "storage failure reason is explicit"
     true
@@ -6357,11 +6221,10 @@ let test_inbox_failure_selection () =
   check (list string) "all current failures in fleet order, excluding withdrawn schedules"
     ids (List.map (fun row -> member "schedule_id" row |> to_string) rows);
   let id = List.hd ids in
-  let exact = Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
-      config ~now:202.0 ~schedule_id:id in
-  let attempt row = member "last_wake" row |> member "attempt_id" |> to_string in
-  check string "same attempt as the history link" (attempt (member "request" exact))
-    (attempt (List.hd rows))
+  let exact = schedule_detail config ~schedule_id:id in
+  check string "same attempt as the history link"
+    (member "request" exact |> member "lastWake" |> member "attemptId" |> to_string)
+    (List.hd rows |> member "last_wake" |> member "attempt_id" |> to_string)
 ;;
 
 let test_inbox_failure_settlements () =
@@ -6398,7 +6261,7 @@ let test_inbox_failure_settlements () =
 let test_inbox_schedule_store_error () =
   with_workspace @@ fun config ->
   write_file (Filename.concat (Workspace.masc_dir config) "schedules.json") "{invalid";
-  let response = Server_dashboard_schedule_projection.scheduled_automation_failures_json config in
+  let response = Server_dashboard_schedule_failures.to_json config in
   let open Yojson.Safe.Util in
   check string "unreadable store is unknown" "unknown" (member "status" response |> to_string);
   check bool "no successful empty selection" false (member "schedule_store_known" response |> to_bool);
@@ -6417,32 +6280,32 @@ let test_dashboard_schedule_pages_bind_the_selector () =
       schedule_id)
   in
   let open Yojson.Safe.Util in
-  let first = Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config in
+  let first = schedule_page config in
   let rows page =
     page |> member "requests" |> to_list
-    |> List.map (fun row -> row |> member "schedule_id" |> to_string)
+    |> List.map (fun row -> row |> member "scheduleId" |> to_string)
   in
-  let cursor = first |> member "next_cursor" |> to_string in
+  let cursor = first |> member "nextCursor" |> to_string in
   let second =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~cursor config
   in
   check string "second page echoes its cursor" cursor
-    (second |> member "page_cursor" |> to_string);
-  check bool "last page has no successor" true (second |> member "next_cursor" = `Null);
+    (second |> member "pageCursor" |> to_string);
+  check bool "last page has no successor" true (second |> member "nextCursor" = `Null);
   check (list string) "both pages cover each unchanged schedule exactly once"
     (List.sort String.compare expected)
     (List.sort String.compare (rows first @ rows second));
   check int "target page reads only its Keeper" 22
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    (schedule_page
        ~payload_target:"keeper:alpha" config
-     |> member "request_count" |> to_int);
+     |> member "requestCount" |> to_int);
   let wrong_target =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" ~cursor config
   in
-  check string "fleet cursor is refused on a Keeper page" "invalid_cursor"
-    (wrong_target |> member "status" |> to_string);
+  check string "fleet cursor is refused on a Keeper page" invalid_cursor
+    (wrong_target |> answer_type);
   let extra =
     List.init 179 (fun index ->
       let schedule_id = Printf.sprintf "target-extra-%03d" index in
@@ -6454,93 +6317,93 @@ let test_dashboard_schedule_pages_bind_the_selector () =
     List.filteri (fun index _ -> index < 22) expected @ extra |> List.sort String.compare
   in
   let alpha_first =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" config
   in
   check int "a Keeper page is capped at 200" 200 (List.length (rows alpha_first));
-  let alpha_cursor = alpha_first |> member "next_cursor" |> to_string in
+  let alpha_cursor = alpha_first |> member "nextCursor" |> to_string in
   let alpha_second =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" ~cursor:alpha_cursor config
   in
   check (list string) "201 target rows traverse the boundary exactly once"
     alpha_expected (List.sort String.compare (rows alpha_first @ rows alpha_second));
   let wrong_keeper =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:beta" ~cursor:alpha_cursor config
   in
-  check string "a cursor cannot cross Keeper targets" "invalid_cursor"
-    (wrong_keeper |> member "status" |> to_string);
+  check string "a cursor cannot cross Keeper targets" invalid_cursor
+    (wrong_keeper |> answer_type);
   let active_first =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~active_only:true config
   in
   check int "an active-only page is capped at 200" 200 (List.length (rows active_first));
-  let active_cursor = active_first |> member "next_cursor" |> to_string in
+  let active_cursor = active_first |> member "nextCursor" |> to_string in
   let active_second =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~active_only:true ~cursor:active_cursor config
   in
   check (list string) "204 active rows traverse the boundary exactly once"
     (List.sort String.compare (expected @ extra))
     (List.sort String.compare (rows active_first @ rows active_second));
-  check string "an active-only cursor does not continue the fleet list" "invalid_cursor"
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+  check string "an active-only cursor does not continue the fleet list" invalid_cursor
+    (schedule_page
        ~cursor:active_cursor config
-     |> member "status" |> to_string);
-  check string "and a fleet cursor does not continue the active-only list" "invalid_cursor"
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+     |> answer_type);
+  check string "and a fleet cursor does not continue the active-only list" invalid_cursor
+    (schedule_page
        ~active_only:true ~cursor config
-     |> member "status" |> to_string);
+     |> answer_type);
   (* Every schedule here is still going to run, so alpha's active-only list is
      alpha's list: the same 201 rows under another selector pair. *)
   let both_first =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" ~active_only:true config
   in
-  let both_cursor = both_first |> member "next_cursor" |> to_string in
+  let both_cursor = both_first |> member "nextCursor" |> to_string in
   let both_second =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" ~active_only:true ~cursor:both_cursor config
   in
   check (list string) "a cursor of both selectors continues the list of both"
     alpha_expected (List.sort String.compare (rows both_first @ rows both_second));
-  check string "and not the Keeper list without the active-only selector" "invalid_cursor"
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+  check string "and not the Keeper list without the active-only selector" invalid_cursor
+    (schedule_page
        ~payload_target:"keeper:alpha" ~cursor:both_cursor config
-     |> member "status" |> to_string);
-  check string "nor the active-only list without the Keeper" "invalid_cursor"
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+     |> answer_type);
+  check string "nor the active-only list without the Keeper" invalid_cursor
+    (schedule_page
        ~active_only:true ~cursor:both_cursor config
-     |> member "status" |> to_string);
+     |> answer_type);
   check string "a Keeper cursor does not continue that Keeper's active-only list"
-    "invalid_cursor"
-    (Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    invalid_cursor
+    (schedule_page
        ~payload_target:"keeper:alpha" ~active_only:true ~cursor:alpha_cursor config
-     |> member "status" |> to_string);
+     |> answer_type);
   (* The cursor is URL-safe base64 of a JSON object. Version 1 carried no
      selector for the active-only list; a cursor written by hand at this
      version is read, so the two refusals below are for the version. *)
-  let fleet_status_for fields =
+  let answer_to_cursor fields =
     let cursor =
       Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
         (Yojson.Safe.to_string (`Assoc fields))
     in
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json ~cursor config
-    |> member "status" |> to_string
+    schedule_page ~cursor config
+    |> answer_type
   in
   let page_key =
     [ "active", `Bool true; "due_at", `Float 200.0; "schedule_id", `String "page-schedule-00" ]
   in
-  check string "a fleet cursor at this version is read" "ok"
-    (fleet_status_for
+  check string "a fleet cursor at this version is read" "ScheduledAutomationPage"
+    (answer_to_cursor
        ([ "version", `Int 2; "target", `Null; "active_only", `Bool false ] @ page_key));
-  check string "the same cursor at version 1 is refused" "invalid_cursor"
-    (fleet_status_for
+  check string "the same cursor at version 1 is refused" invalid_cursor
+    (answer_to_cursor
        ([ "version", `Int 1; "target", `Null; "active_only", `Bool false ] @ page_key));
   check string "and so is a version 1 cursor as it was issued, with no active-only field"
-    "invalid_cursor"
-    (fleet_status_for ([ "version", `Int 1; "target", `Null ] @ page_key));
+    invalid_cursor
+    (answer_to_cursor ([ "version", `Int 1; "target", `Null ] @ page_key));
   let tail_id = match rows alpha_second with
     | [id] -> id
     | _ -> fail "expected one row after the Keeper's first page" in
@@ -6553,17 +6416,17 @@ let test_dashboard_schedule_pages_bind_the_selector () =
    | Ok _ -> ()
    | Error error -> fail (Schedule_service.service_error_to_string error));
   let moved =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:"keeper:alpha" ~cursor:alpha_cursor config
   in
   check (list string) "moving the tail before the cursor may leave an empty page" [] (rows moved);
-  check bool "an empty page has no next cursor" true (moved |> member "next_cursor" = `Null);
+  check bool "an empty page has no next cursor" true (moved |> member "nextCursor" = `Null);
   let invalid =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~cursor:"not-a-page" config
   in
-  check string "malformed cursor is not an empty page" "invalid_cursor"
-    (invalid |> member "status" |> to_string)
+  check string "malformed cursor is not an empty page" invalid_cursor
+    (invalid |> answer_type)
 ;;
 
 (* The fleet page holds the 20 soonest schedules. Once polling schedules took
@@ -6592,32 +6455,32 @@ let test_dashboard_schedule_page_can_hold_only_active_schedules () =
   let open Yojson.Safe.Util in
   let rows page =
     page |> member "requests" |> to_list
-    |> List.map (fun row -> row |> member "schedule_id" |> to_string)
+    |> List.map (fun row -> row |> member "scheduleId" |> to_string)
   in
-  let fleet = Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config in
+  let fleet = schedule_page config in
   check int "the fleet page is cut at its cap" 20 (List.length (rows fleet));
-  check int "and counts the ended schedule" 26 (fleet |> member "request_count" |> to_int);
+  check int "and counts the ended schedule" 26 (fleet |> member "requestCount" |> to_int);
   check bool "and says it is no active-only page" false
-    (fleet |> member "active_only_selector" |> to_bool);
+    (fleet |> member "activeOnlySelector" |> to_bool);
   let active_page =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~active_only:true config
   in
   check (list string) "the active-only page holds every active schedule"
     (List.sort String.compare active) (List.sort String.compare (rows active_page));
   check bool "and says what it is narrowed to" true
-    (active_page |> member "active_only_selector" |> to_bool);
+    (active_page |> member "activeOnlySelector" |> to_bool);
   check int "its counts are the selection's" 25
-    (active_page |> member "request_count" |> to_int);
+    (active_page |> member "requestCount" |> to_int);
   check int "which holds no ended schedule" 0
-    (active_page |> member "fsm" |> member "terminal_count" |> to_int);
+    (active_page |> member "fsm" |> member "terminalCount" |> to_int);
   check bool "nothing is left out" false (active_page |> member "truncated" |> to_bool);
-  check bool "so there is no next page" true (active_page |> member "next_cursor" = `Null);
+  check bool "so there is no next page" true (active_page |> member "nextCursor" = `Null);
   (* Every schedule here is alpha's, the ended one included. *)
   let count ?active_only target =
-    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+    schedule_page
       ~payload_target:target ?active_only config
-    |> member "request_count" |> to_int
+    |> member "requestCount" |> to_int
   in
   check int "a Keeper page counts that Keeper's ended schedule" 26 (count "keeper:alpha");
   check int "the two selectors combine: its active-only page leaves the ended one out" 25
@@ -6812,12 +6675,6 @@ let () =
             (test_dashboard_drain_committed_before_projection Transferred)
         ; test_case "keeper wake queue evidence rejects stale occurrence" `Quick
             test_keeper_wake_queue_evidence_rejects_stale_occurrence
-        ; test_case "dashboard live supported non-terminal evidence matches supported request"
-            `Quick
-            test_dashboard_live_supported_non_terminal_evidence_matches_supported_request
-        ; test_case "dashboard live supported non-terminal evidence reports absent supported payloads"
-            `Quick
-            test_dashboard_live_supported_non_terminal_evidence_reports_absent_supported_payloads
         ; test_case "keeper wake ledger failure is retryable" `Quick
             test_keeper_wake_ledger_failure_is_retryable
         ; test_case "unattributed ledger damage does not block occurrences" `Quick
@@ -6839,8 +6696,6 @@ let () =
             test_maintenance_retains_failed_settlement_until_storage_recovers
         ; test_case "maintenance retains pending through finish and post-tick clock failures" `Quick
             test_maintenance_retains_pending_across_finish_and_post_tick_clock_failures
-        ; test_case "a runner tick refreshes the cached schedule list" `Quick
-            test_a_runner_tick_refreshes_the_cached_schedule_list
         ; test_case "cached owner resolution observes cancellation between occurrences" `Quick
             test_dashboard_cancels_before_next_cached_occurrence
         ; test_case "inbox respects interruption, withdrawal and orphan settlements" `Quick

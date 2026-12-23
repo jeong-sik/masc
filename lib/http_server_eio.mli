@@ -510,11 +510,6 @@ module Router : sig
       -> (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
-    val with_tool_observation_auth
-      :  tool_name:string
-      -> (state -> Httpun.Request.t -> Http_reqd.t -> unit)
-      -> request_handler
-
     (** The [string] handed to the handler is the principal that authorised the
         tool call. *)
     val with_tool_actor_auth
@@ -589,7 +584,6 @@ module Router : sig
       | Token_permission : Masc_domain.permission -> token_handler auth
       | Private_token_permission : Masc_domain.permission -> token_handler auth
       | Tool : { tool_name : string } -> state_handler auth
-      | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
       | Tool_principal : { tool_name : string } -> principal_handler auth
           (** The access of [Tool_actor]. The handler gets the principal

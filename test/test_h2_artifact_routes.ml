@@ -204,10 +204,9 @@ let shares = "/api/v1/published-artifact-shares"
 let test_schedule_workspace_read_h1_h2 () =
   with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->
     let root = Filename.concat base_path ".masc" in
-    let endpoint = "/api/v1/dashboard/scheduled-automation" in
+    let failures = "/api/v1/dashboard/scheduled-automation/failures" in
     let query base root = "?expected_base_path=" ^ Uri.pct_encode base
       ^ "&expected_masc_root=" ^ Uri.pct_encode root in
-    let failures = endpoint ^ "/failures" in
     pair_status "anonymous schedule failures" 401 (both gateway failures);
     pair_status "foreign schedule failures" 409
       (both gateway ~auth:admin (failures ^ query "/foreign-workspace" root));
@@ -220,17 +219,9 @@ let test_schedule_workspace_read_h1_h2 () =
         (field_string "schema" (json reply));
       check_json "no failures in new workspace" (`List []) (member "requests" (json reply)))
       [fst inbox; snd inbox];
-    let matched = both gateway ~auth:admin (endpoint ^ query base_path root) in
-    pair_status "matching schedule workspace" 200 matched;
-    List.iter (fun reply ->
-      check (option string) "schedule read attests its workspace"
-        (Some "matched-v1") (header "x-masc-workspace-read" reply))
-      [fst matched; snd matched];
-    pair_status "foreign schedule workspace" 409
-      (both gateway ~auth:admin (endpoint ^ query "/foreign-workspace" root));
     pair_status "partial schedule workspace" 400
       (both gateway ~auth:admin
-         (endpoint ^ "?expected_base_path=" ^ Uri.pct_encode base_path)))
+         (failures ^ "?expected_base_path=" ^ Uri.pct_encode base_path)))
 
 let test_goal_planning_workspace_read_h1_h2 () =
   with_gateway (fun ~base_path ~worker:_ ~player:_ ~admin ~admin_actor:_ gateway ->

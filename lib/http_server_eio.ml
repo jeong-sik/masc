@@ -708,11 +708,6 @@ module Router = struct
       -> (state -> Httpun.Request.t -> Http_reqd.t -> unit)
       -> request_handler
 
-    val with_tool_observation_auth
-      :  tool_name:string
-      -> (state -> Httpun.Request.t -> Http_reqd.t -> unit)
-      -> request_handler
-
     val with_tool_actor_auth
       :  tool_name:string
       -> (state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
@@ -756,7 +751,6 @@ module Router = struct
       | Token_permission : Masc_domain.permission -> token_handler auth
       | Private_token_permission : Masc_domain.permission -> token_handler auth
       | Tool : { tool_name : string } -> state_handler auth
-      | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
       | Tool_principal : { tool_name : string } -> principal_handler auth
       | Self_authenticated :
@@ -811,7 +805,6 @@ module Router = struct
       | Token_permission : Masc_domain.permission -> token_handler auth
       | Private_token_permission : Masc_domain.permission -> token_handler auth
       | Tool : { tool_name : string } -> state_handler auth
-      | Tool_observation : { tool_name : string } -> state_handler auth
       | Tool_actor : { tool_name : string } -> actor_handler auth
       | Tool_principal : { tool_name : string } -> principal_handler auth
       | Self_authenticated :
@@ -829,7 +822,6 @@ module Router = struct
       | Private_token_permission permission ->
         Route_access.Private_token_permission permission
       | Tool { tool_name } -> Route_access.Tool { tool_name }
-      | Tool_observation { tool_name } -> Route_access.Tool_observation { tool_name }
       | Tool_actor { tool_name } -> Route_access.Tool_actor { tool_name }
       | Tool_principal { tool_name } -> Route_access.Tool_actor { tool_name }
       | Self_authenticated reason -> Route_access.Self_authenticated reason
@@ -857,7 +849,6 @@ module Router = struct
       | Private_token_permission permission ->
         W.with_private_token_permission_auth ~permission handler
       | Tool { tool_name } -> W.with_tool_auth ~tool_name handler
-      | Tool_observation { tool_name } -> W.with_tool_observation_auth ~tool_name handler
       | Tool_actor { tool_name } -> W.with_tool_actor_auth ~tool_name handler
       | Tool_principal { tool_name } -> W.with_tool_principal_auth ~tool_name handler
 

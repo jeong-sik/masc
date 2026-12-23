@@ -23,18 +23,6 @@ type payload_view =
   ; body : (string * Yojson.Safe.t) list
   }
 
-type unsupported_kind_count =
-  { raw_kind : string
-  ; count : int
-  }
-
-type support_summary =
-  { supported_kinds : string list
-  ; unsupported_request_count : int
-  ; unsupported_kinds : unsupported_kind_count list
-  ; unknown_request_count : int
-  }
-
 open Result.Syntax
 
 let known_kind_to_string = function
@@ -45,7 +33,6 @@ let known_kind_to_string = function
 let dispatch_tool_name = known_kind_to_string
 
 let known_kinds = [ Keeper_wake; Lane_act ]
-let supported_payload_kinds = List.map known_kind_to_string known_kinds
 let keeper_wake_kind = known_kind_to_string Keeper_wake
 let lane_act_kind = known_kind_to_string Lane_act
 
@@ -568,83 +555,6 @@ let dispatch_tool_for_request_result request =
   match dispatch_view_detailed request with
   | Ok (kind, _) -> Ok (dispatch_tool_name kind)
   | Error err -> Error err
-;;
-
-let known_kind_contract_to_yojson kind =
-  match kind with
-  | Keeper_wake | Lane_act ->
-    `Assoc
-      [ "kind", `String (known_kind_to_string kind)
-      ; "creation_contract", `String "per_kind_validator_required"
-      ; "dispatch_contract", `String "consumer_supported"
-      ]
-;;
-
-let supported_contracts_to_yojson () =
-  `List (List.map known_kind_contract_to_yojson known_kinds)
-;;
-
-let support_summary schedules =
-  let bump kind counts =
-    let rec loop acc = function
-      | [] -> List.rev ((kind, 1) :: acc)
-      | (existing, count) :: rest when String.equal existing kind ->
-        List.rev_append acc ((existing, count + 1) :: rest)
-      | item :: rest -> loop (item :: acc) rest
-    in
-    loop [] counts
-  in
-  let unsupported_request_count, unknown_request_count, unsupported_kinds =
-    List.fold_left
-      (fun (unsupported_count, unknown_count, kind_counts)
-        (request : Schedule_domain.schedule_request) ->
-         match support_status request with
-         | Supported -> unsupported_count, unknown_count, kind_counts
-         | Unsupported ->
-           (match kind request with
-            | Some raw_kind ->
-              unsupported_count + 1, unknown_count, bump raw_kind kind_counts
-            | None -> unsupported_count, unknown_count + 1, kind_counts)
-         | Unknown -> unsupported_count, unknown_count + 1, kind_counts)
-      (0, 0, [])
-      schedules
-  in
-  let unsupported_kinds =
-    unsupported_kinds
-    |> List.sort (fun (left_kind, left_count) (right_kind, right_count) ->
-      match Int.compare right_count left_count with
-      | 0 -> String.compare left_kind right_kind
-      | order -> order)
-    |> List.map (fun (raw_kind, count) -> { raw_kind; count })
-  in
-  let supported_kinds = List.sort_uniq String.compare supported_payload_kinds in
-  { supported_kinds
-  ; unsupported_request_count
-  ; unsupported_kinds
-  ; unknown_request_count
-  }
-;;
-
-let support_summary_yojson summary =
-  `Assoc
-    [ ( "supported_kinds"
-      , `List
-          (List.map (fun raw_kind -> `String raw_kind) summary.supported_kinds)
-      )
-    ; "supported_contracts", supported_contracts_to_yojson ()
-    ; "unsupported_request_count", `Int summary.unsupported_request_count
-    ; ( "unsupported_kinds"
-      , `List
-          (List.map
-             (fun { raw_kind; count } ->
-                `Assoc [ "kind", `String raw_kind; "count", `Int count ])
-             summary.unsupported_kinds) )
-    ; "unknown_request_count", `Int summary.unknown_request_count
-    ]
-;;
-
-let support_summary_to_yojson schedules =
-  schedules |> support_summary |> support_summary_yojson
 ;;
 
 let truncate_summary text =

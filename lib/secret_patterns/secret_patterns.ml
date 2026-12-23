@@ -286,7 +286,7 @@ let url_credential_re = Re.compile url_credential
 let ascii_alnum = Re.alt [ Re.rg 'a' 'z'; Re.rg 'A' 'Z'; Re.rg '0' '9' ]
 
 let sk_prefixes = [ "sk-" ]
-let sk = Re.seq [Re.bow; Re.alt (List.map Re.str sk_prefixes); Re.rep1 (Re.alt [ascii_alnum; Re.char '-'])]
+let sk = Re.seq [Re.bow; Re.alt (List.map Re.str sk_prefixes); Re.rep1 (Re.alt [ascii_alnum; Re.set "_-"])]
 let sk_re = Re.compile sk
 
 let stripe_key_prefixes = [ "sk_live_"; "sk_test_"; "rk_live_" ]
@@ -321,7 +321,7 @@ let slack_token =
   Re.seq
     [ Re.bow
     ; Re.alt (List.map Re.str slack_token_prefixes)
-    ; Re.rep1 (Re.alt [ ascii_alnum; Re.char '-' ])
+    ; Re.rep1 (Re.alt [ ascii_alnum; Re.set "_-" ])
     ]
 let slack_token_re = Re.compile slack_token
 
@@ -520,8 +520,8 @@ let replace_groups ?(replacement = "[REDACTED]") ?prefix_group matches pieces =
   in
   normalize_pieces (List.rev_append reversed remaining)
 
-let replace_matches ?replacement ?prefix_group pattern pieces =
-  replace_groups ?replacement ?prefix_group
+let replace_matches ?replacement pattern pieces =
+  replace_groups ?replacement
     (Re.all pattern (with_ascii_words (render_pieces pieces)))
     pieces
 
@@ -542,8 +542,9 @@ let mask_matches pattern pieces =
     [task-XXXX] reference). [bow] rejects that match because [sk-] is preceded
     by the identifier char 'a'. [Re.bow]/[eow] are zero-width assertions, so
     [Re.replace_string] preserves the boundary character (=, space, quote)
-    automatically. The [sk-] body allows [-] so modern [sk-proj-...] keys are
-    matched in one shot instead of leaving a [-abc...] tail. [AKIA]/[ASIA] are
+    automatically. The [sk-] body allows [-] and [_]: Anthropic and OpenAI
+    project keys are written with both, and a body that ended at one of them
+    left the rest of the key in the open behind the mask. [AKIA]/[ASIA] are
     anchored at both ends so a 17-char run is not truncated to its first 16 chars. *)
 let secret_res =
   [ url_credential_re
@@ -610,8 +611,15 @@ let sensitive_header_re =
 
 let redact_pieces pieces =
   let pieces = mask_matches pem_private_key_re pieces in
-  let pieces = replace_matches ~prefix_group:1 sensitive_header_re pieces in
-  if has_any_secret (render_pieces pieces)
+  let text = with_ascii_words (render_pieces pieces) in
+  let headers = Re.all sensitive_header_re text in
+  let pieces = replace_groups ~prefix_group:1 headers pieces in
+  let text =
+    match headers with
+    | [] -> text
+    | _ :: _ -> with_ascii_words (render_pieces pieces)
+  in
+  if Re.execp any_secret_re text
   then List.fold_left (fun pieces pattern -> replace_matches pattern pieces) pieces secret_res
   else pieces
 
@@ -646,7 +654,7 @@ let is_ascii_alnum = function
    [with_ascii_words], so the decisions of the stream agree with the masks. *)
 let is_word_char c = Char.equal c '_' || is_ascii_alnum c
 
-let is_sk_body c = is_ascii_alnum c || Char.equal c '-'
+let is_sk_body c = is_ascii_alnum c || Char.equal c '-' || Char.equal c '_'
 let is_stripe_body c = is_ascii_alnum c || Char.equal c '_'
 let is_token_dot_body c =
   is_ascii_alnum c || Char.equal c '_' || Char.equal c '-' || Char.equal c '.'
@@ -1067,8 +1075,9 @@ let redact_url_query_secrets (text : string) : string =
 ;;
 
 let redact_structural_values ?(replacement = "[REDACTED]") text =
-  let pieces = copied_text text in
-  let pieces = replace_matches ~replacement pem_private_key_re pieces in
+  let pieces =
+    replace_groups ~replacement (Re.all pem_private_key_re text) (copied_text text)
+  in
   if has_any_secret (render_pieces pieces)
   then
     List.fold_left

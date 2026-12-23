@@ -256,8 +256,8 @@ let test_token_incremental_source_spans_and_utf8 () =
    character stays whole, in one pass and when the text arrives byte by byte. *)
 let test_a_character_right_against_a_token () =
   let tokens =
-    [ "sk-abc-123"; "sk_" ^ "test_abc123"; "xoxb-" ^ "1-abc"; "ghp_abcDEF123"; "mpat_id.0af3"
-    ; "AKIA" ^ "IOSFODNN7EXAMPLE"; "ASIA" ^ "IOSFODNN7EXAMPLE" ]
+    [ "sk-abc-123"; "sk-" ^ "ant-api03-ab_cd-ef_12"; "sk_" ^ "test_abc123"; "xoxb-" ^ "1-abc"
+    ; "ghp_abcDEF123"; "mpat_id.0af3"; "AKIA" ^ "IOSFODNN7EXAMPLE"; "ASIA" ^ "IOSFODNN7EXAMPLE" ]
   in
   let in_front = [ "값 "; "통"; "ª"; "º" ] in
   let behind = [ "…"; "이에요"; "·끝"; "é"; "“인용”" ] in

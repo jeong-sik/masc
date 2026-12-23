@@ -1153,6 +1153,7 @@ let test_token_incremental_exhaustive_exact_secrets () =
 let test_token_incremental_exhaustive_structural_patterns () =
   let cases =
     [ "sk-proj token", "use " ^ "sk-" ^ "proj-secret1234 now", [ "proj-secret1234" ]
+    ; "sk- token with _", "use " ^ "sk-" ^ "ant-api03-ab_cd-secret1234 now", [ "secret1234" ]
     ; "stripe live", "key=" ^ "sk_" ^ "live_secret1234!", [ "live_secret1234" ]
     ; "stripe test", "key=" ^ "sk_" ^ "test_secret1234!", [ "test_secret1234" ]
     ; "stripe restricted", "key=" ^ "rk_" ^ "live_secret1234!", [ "live_secret1234" ]

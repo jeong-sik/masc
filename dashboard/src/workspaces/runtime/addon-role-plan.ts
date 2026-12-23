@@ -225,7 +225,7 @@ export function assignment(
     if (pinned === wasPinned && !reapprove && voters.length === original.length && voters.every((s, i) => sameSlots(s, original[i]!))) continue
     if (!voters.length || voters.length > role.seats.length) return invalid()
     if (role.seats.slice(0, Math.max(voters.length, original.length)).some(key => routes.get(key)?.order)) {
-      problems.push(role.title + '의 단계별 모델 순서는 런타임 설정에서 변경해 주세요.')
+      problems.push(role.title + '의 단계별 모델 순서는 모델 화면에서 바꾸세요.')
       continue
     }
     const team = voters.length > 1

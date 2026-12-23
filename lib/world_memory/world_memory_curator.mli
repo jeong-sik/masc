@@ -34,17 +34,6 @@ val fold_shared_claims_sync
   -> now:float
   -> (world_edge list * bool, World_memory_store.store_error) result
 
-(** Declaratively supersede or molt an existing world fact with a replacement,
-    recording a typed [Supersedes] edge and updating the immutable world digest. *)
-val supersede_fact_sync
-  :  base_path:string
-  -> now:float
-  -> actor:string
-  -> old_fact_id:string
-  -> new_fact_id:string
-  -> reason:string
-  -> (world_digest, World_memory_store.store_error) result
-
 (** Scan workspace Wiki pages, published workspace artifacts, and built-in MCP
     resources into the unified [world_index] table and commit an updated
     world digest. Returns the number of indexed entries and the latest digest. *)

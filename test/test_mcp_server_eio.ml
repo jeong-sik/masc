@@ -4866,7 +4866,6 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let module Resource = Masc.Mcp_server_eio_resource in
   let module WM_types = Masc.World_memory_types in
   let module WM_store = Masc.World_memory_store in
-  let module WM_curator = Masc.World_memory_curator in
   let base_path = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -4951,9 +4950,15 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
        ~lifecycle:Working
      |> Result.get_ok);
   ignore
-    (WM_curator.supersede_fact_sync ~base_path ~now:13.0 ~actor:"world_curator"
-       ~old_fact_id:obsolete_id ~new_fact_id:shared_id ~reason:"superseded"
+    (WM_store.transition_fact_lifecycle ~base_path ~now:13.0 ~actor:"world_curator"
+       ~fact_id:obsolete_id ~to_lifecycle:Superseded ~reason:"superseded"
      |> Result.get_ok);
+  ignore
+    (WM_store.add_edge ~base_path ~now:13.0 ~actor:"world_curator"
+       ~from_fact_id:shared_id ~to_fact_id:obsolete_id ~kind:Supersedes ~reason:"superseded"
+     |> Result.get_ok);
+  ignore
+    (WM_store.commit_digest ~base_path ~now:14.0 ~actor:"world_curator" () |> Result.get_ok);
 
   let read_direct ?caller id_num uri =
     Resource.handle_read_resource_eio ?caller state (`Int id_num)

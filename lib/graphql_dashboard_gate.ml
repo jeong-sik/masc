@@ -12,10 +12,9 @@ module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
-(* Whose rows a caller gets. One that may decide a request sees every Keeper's
-   and what each request would run. Anyone else sees the rows of the Keepers it
-   may read, without the input: the tool calls a request carries are shown to
-   admins alone, as [Query.keeperToolCalls] shows them. *)
+(* Whose rows a caller gets. One that may decide requests sees every Keeper's:
+   an admin does not read a person's own Keeper, and still decides what that
+   Keeper asks. Anyone else sees the rows of the Keepers it may read. *)
 type reader =
   | Decides_requests
   | Reads_keepers of (string -> bool)
@@ -128,7 +127,6 @@ type pending_item =
   { entry : Rules_types.pending_approval
   ; waiting_sec : float
   ; waits_for_person : bool
-  ; input : Yojson.Safe.t option (* [None]: this reader is not shown it *)
   }
 
 type queue_unavailable =
@@ -616,15 +614,13 @@ let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
-    let shown, input =
+    let shown =
       match reader with
-      | Decides_requests ->
-        entries, fun (entry : Rules_types.pending_approval) -> Some entry.input
+      | Decides_requests -> entries
       | Reads_keepers reads_keeper ->
-        ( List.filter
-            (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
-            entries
-        , fun _ -> None )
+        List.filter
+          (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
+          entries
     in
     let items =
       List.map
@@ -632,7 +628,6 @@ let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
            { entry
            ; waiting_sec = now_ts -. entry.requested_at
            ; waits_for_person = waits_for_person entry
-           ; input = input entry
            })
         shown
     in
@@ -730,11 +725,15 @@ let capture_audit_stamps ~audit_dir ~month_dir ~today_path =
   dir_stamp, month_stamp, today_stamp
 ;;
 
+let unread_history detail : Audit.read_error =
+  { stage = Audit.List_recent_resolved; detail }
+;;
+
 let decode_history (history : (Audit.resolved_history, Audit.read_error) result) :
     (resolved_ready, Audit.read_error) result =
   Result.bind history (fun (history : Audit.resolved_history) ->
     match decode_resolved_rows history.resolved_rows with
-    | Error detail -> Error { Audit.stage = Audit.List_recent_resolved; detail }
+    | Error detail -> Error (unread_history detail)
     | Ok items ->
       Ok
         { items
@@ -775,7 +774,7 @@ let read_recent_resolved_of ~(config : Workspace.config) ~now_ts ~limit ~window_
   in
   let history =
     match names with
-    | Error detail -> Error { Audit.stage = Audit.List_recent_resolved; detail }
+    | Error detail -> Error (unread_history detail)
     | Ok names ->
       let keepers = List.filter reads_keeper names in
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1648,14 +1647,15 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : pending_item) ->
               wrap_channel p.entry.continuation_channel)
         ; Schema.field "inputJson"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : pending_item) -> Option.map Yojson.Safe.to_string p.input)
-        ; Schema.field "inputPreview"
-            ~typ:Schema.string
+            ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              Option.map Keeper_approval_queue_projection.input_preview_of_json p.input)
+              Yojson.Safe.to_string p.entry.input)
+        ; Schema.field "inputPreview"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) ->
+              Keeper_approval_queue_projection.input_preview_of_json p.entry.input)
         ; Schema.field "summaryStatus"
             ~typ:(Schema.non_null summary_status_typ)
             ~args:Arg.[]

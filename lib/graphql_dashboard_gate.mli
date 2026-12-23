@@ -9,12 +9,11 @@
 (** Whose rows an answer holds. *)
 type reader =
   | Decides_requests
-      (** Every Keeper's requests, decisions and rules, and the input of each
-          request. *)
+      (** Every Keeper's requests, decisions and rules. *)
   | Reads_keepers of (string -> bool)
       (** The requests, decisions and rules of the Keepers the function lets
-          the caller read. A request's [inputJson] and [inputPreview] are null,
-          and the history page counts these Keepers' decisions alone. *)
+          the caller read. The history page counts these Keepers' decisions
+          alone. *)
 
 type authorized =
   { config : Workspace.config

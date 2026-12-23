@@ -1950,9 +1950,7 @@ export function InboxTab(props: WorkspaceViewProps) {
               </ul>
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
-            ${selectedEntry.item.inputPreview === null ? html`
-              <p className="wk-notice">요청 내용은 승인할 수 있는 사람에게만 보입니다.</p>
-            ` : html`
+            ${selectedEntry.item.inputPreview && html`
               <${ApprovalInputPreview} key=${selectedEntry.key}
                 source=${selectedEntry.item.inputPreview}
                 label="입력 페이로드"

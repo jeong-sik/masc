@@ -1115,8 +1115,8 @@ type DashboardGatePendingApproval {
   goalId: String
   origin: DashboardGateApprovalOrigin!
   continuationChannel: DashboardGateContinuationChannel!
-  inputJson: String
-  inputPreview: String
+  inputJson: String!
+  inputPreview: String!
   summaryStatus: DashboardGateSummaryStatus!
   exactAttempt: DashboardGateExactAttempt!
   summaryAttemptDisposition: DashboardGateSummaryAttemptDisposition!

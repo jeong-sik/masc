@@ -192,7 +192,7 @@ let test_authz_allows_worker_denies_player_and_narrowed () =
 ;;
 
 (* A caller that may not resolve a request gets the rows of the Keepers it may
-   read, without what a request would run. *)
+   read. *)
 let test_a_reader_sees_its_own_keepers_rows () =
   with_workspace @@ fun ~base_path ~config ->
   let mine = "mine-keeper" and other = "other-keeper" in
@@ -232,7 +232,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
   let query =
     {|{ dashboardGate {
           approvalQueue { ... on DashboardGateApprovalQueueReady {
-            items { keeperName inputJson inputPreview } } }
+            items { keeperName } } }
           recentResolved { ... on DashboardGateRecentResolvedReady {
             items { keeperName } page { returned matched } } }
           approvalRules { ... on DashboardGateApprovalRulesReady { rules { keeperName } } }
@@ -248,26 +248,23 @@ let test_a_reader_sees_its_own_keepers_rows () =
     in
     [ names "approvalQueue" "items"; names "recentResolved" "items"; names "approvalRules" "rules" ]
   in
-  let inputs gate =
-    gate |> member "approvalQueue" |> member "items" |> to_list
-    |> List.concat_map (fun row -> [ member "inputJson" row; member "inputPreview" row ])
-  in
   let reads_keeper = String.equal mine in
+  let read_by_operator () = gate (exec_ok ~config ~reads_keeper query) in
+  (* First, so the reader below comes after a full answer was cached. *)
+  Alcotest.(check (list (list string)))
+    "a caller that resolves requests gets every Keeper's"
+    [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
+    (rows (read_by_operator ()));
   let read_by_worker =
     gate (exec_ok ~config ~caller:(worker_caller ()) ~reads_keeper query)
   in
   Alcotest.(check (list (list string)))
     "a reader gets the rows of its Keeper" [ [ mine ]; [ mine ]; [ mine ] ] (rows read_by_worker);
-  Alcotest.(check bool) "and not what the request would run" true
-    (List.for_all (( = ) `Null) (inputs read_by_worker));
   Alcotest.(check int) "the history counts its Keeper's decisions alone" 1
     (read_by_worker |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
-  let read_by_operator = gate (exec_ok ~config ~reads_keeper query) in
   Alcotest.(check (list (list string)))
-    "a caller that resolves requests gets every Keeper's" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
-    (rows read_by_operator);
-  Alcotest.(check bool) "with what each would run" true
-    (List.for_all (function `String text -> text <> "" | _ -> false) (inputs read_by_operator));
+    "and still does after a reader's answer" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
+    (rows (read_by_operator ()));
   Alcotest.(check int) "a reader nobody can judge is refused" 1
     (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
 ;;
@@ -877,7 +874,7 @@ let () =
             "authz allows Worker, denies Player and narrowed without CanReadState"
             `Quick
             test_authz_allows_worker_denies_player_and_narrowed
-        ; Alcotest.test_case "a reader sees its own Keepers' rows without their input" `Quick
+        ; Alcotest.test_case "a reader sees the rows of the Keepers it may read" `Quick
             test_a_reader_sees_its_own_keepers_rows
         ; Alcotest.test_case
             "modes, invalidation, invalid mode sanitization, and judge lane"

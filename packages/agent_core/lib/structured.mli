@@ -1,46 +1,9 @@
-(** Structured output helpers.
-
-    Direct extraction prefers provider-native JSON schema output via
-    {!Llm_provider.Complete}.
-
-    @stability Evolving
-    @since 0.93.1 *)
+(** Reads the JSON answer out of a provider response. *)
 
 open Types
 
-(** {1 Schema} *)
-
-type 'a schema =
-  { params : tool_param list
-  ; parse : Yojson.Safe.t -> ('a, string) result
-  }
-
-(** Return the object JSON schema used for provider-native structured output. *)
-val schema_to_json_schema : _ schema -> Yojson.Safe.t
-
-(** {1 Direct extraction} *)
-
-(** Uses provider-native JSON schema output when the resolved provider kind
-    is wired for it. Unsupported providers fail fast. *)
-val extract
-  :  sw:Eio.Switch.t
-  -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
-  -> provider_config:Llm_provider.Provider_config.t
-  -> config:agent_config
-  -> schema:'a schema
-  -> string
-  -> ('a, Error.t) result
-
-(** {1 Response inspection} *)
-
-(** Shape requirement for extracting a provider-native structured-output JSON
-    payload from an API response. *)
-type response_json_shape =
-  | Any_json
-  | Object_json
-
-type 'a response_outcome =
-  | Ready of 'a
+type response_outcome =
+  | Ready of Yojson.Safe.t
   | Awaiting_tool_results
   | Refused of Error.structured_refusal
   | Truncated of Error.structured_truncation
@@ -52,13 +15,4 @@ type 'a response_outcome =
     cannot be accepted as JSON success. A terminal payload requires exactly
     one [Text] block, including when an extra block contains only whitespace;
     thinking and tool-result blocks are excluded. No tool is executed here. *)
-val inspect_response_json :
-  ?shape:response_json_shape -> api_response -> Yojson.Safe.t response_outcome
-
-(** Parse an already received response with a typed schema. Post-response JSON
-    and schema failures retain bounded private model-output evidence in
-    {!Error.StructuredOutputParseError}. No public text projection includes it. *)
-val extract_response
-  :  schema:'a schema
-  -> api_response
-  -> ('a, Error.t) result
+val inspect_response_json : api_response -> response_outcome

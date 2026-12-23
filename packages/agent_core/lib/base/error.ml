@@ -108,9 +108,7 @@ type structured_failure =
   | Empty_response
   | Multiple_text_blocks
   | Invalid_json
-  | Expected_object
   | Schema_rejected
-  | Schema_type_mismatch
 
 type structured_refusal = Policy_refusal | Content_filtered
 type structured_truncation = Token_limit | Repetition_limit | Context_limit
@@ -304,9 +302,7 @@ let structured_failure_label = function
   | Empty_response -> "empty_response"
   | Multiple_text_blocks -> "multiple_text_blocks"
   | Invalid_json -> "invalid_json"
-  | Expected_object -> "expected_object"
   | Schema_rejected -> "schema_rejected"
-  | Schema_type_mismatch -> "schema_type_mismatch"
 ;;
 
 let structured_response_state_label = function

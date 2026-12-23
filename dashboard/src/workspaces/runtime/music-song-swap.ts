@@ -8,15 +8,21 @@ interface PlayedEvent {
   readonly isMetronome: boolean
 }
 
-/** A song in the player: its events, the time of each, and how far they have been played. */
-interface PlayedSong {
+/** What the player goes through: events, the time of each, and how far they have been played. */
+export interface PlayedPart {
   synthData: readonly PlayedEvent[]
-  readonly division: number
-  readonly tempoChanges: readonly { readonly ticks: number }[]
-  readonly playbackRangeStartTime: number
-  readonly playbackRangeEndTime: number
+  readonly endTime: number
   currentTime: number
   eventIndex: number
+}
+
+/** A song in the player. */
+interface PlayedSong extends PlayedPart {
+  readonly division: number
+  readonly endTick: number
+  readonly tempoChanges: readonly { readonly bpm: number; readonly ticks: number; readonly time: number }[]
+  readonly playbackRangeStartTime: number
+  readonly playbackRangeEndTime: number
 }
 
 // What alphaTab starts a channel with.
@@ -26,19 +32,27 @@ const NO_PARAMETER = 0xffff
 export interface PlayerParts {
   readonly sequencer: {
     readonly _mainState: PlayedSong
+    /** What is played now: the song, or something in its place. */
+    _currentState: PlayedPart
     readonly isFinished: boolean
+    readonly metronomeChannel: number
     mainPlaybackRange: AlphaTabNs.synth.PlaybackRange | null
+    playbackSpeed: number
     loadMidi(file: AlphaTabNs.midi.MidiFile): void
     fillMidiEventQueue(): void
     _tickPositionToTimePositionWithSpeed(song: Pick<PlayedSong, 'division' | 'tempoChanges'>, tick: number, speed: number): number
   }
   readonly synthesizer: {
-    readonly _channels: { readonly channelList: readonly { midiRpn: number; midiData: number }[] } | null
+    readonly _channels: { readonly channelList: readonly { mixVolume: number; midiRpn: number; midiData: number }[] } | null
     readonly _voices: readonly { playingChannel: number }[]
+    dispatchEvent(event: PlayedEvent): void
     processMidiMessage(event: MidiEvent): void
     channelSetTuning(channel: number, semitones: number): void
     channelNoteOff(channel: number, key: number): void
     noteOffAll(immediate: boolean): void
+    _metronomeChannel: number
+    setupMetronomeChannel(channel: number): void
+    channelSetPresetNumber(channel: number, preset: number, isDrums: boolean): void
   }
   readonly _notPlayedSamples: number
   _checkReadyForPlayback(): void

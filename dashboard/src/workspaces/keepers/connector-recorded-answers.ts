@@ -5,6 +5,7 @@ import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { apiGet } from '../../core/transport'
 import { html } from '../../lib/html'
 import { isRecord } from '../../lib/type-guards'
+import { AskFollowup } from './connector-ask-followup'
 import type { TimelineAsk } from './connector-questions'
 
 type Selection = { kind: 'wrote' | 'skipped' } | { kind: 'chose'; ids: readonly string[] }
@@ -86,5 +87,6 @@ export function RecordedAnswers({ ask, personal }: { ask: TimelineAsk; personal:
         </details>`}
       </div>`
     })}
+    ${answeredAt !== null && html`<${AskFollowup} id=${ask.id} />`}
   </div>`
 }

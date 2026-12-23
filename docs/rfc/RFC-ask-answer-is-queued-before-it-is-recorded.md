@@ -119,7 +119,7 @@ D1 에서는 포인터가 답보다 먼저 생긴다. 그래서 intake 가 잠�
 - 대시보드가 이 500 을 따로 받는 경로(`dashboard/src/api/keeper-asks.ts:47-90`)와 그 결과를 쓰는 곳.
 - `Keeper_ask_answer_wake.mli:148` 의 "No timer, history cap, second answer store or outbox." 계약 문장. 지킬 대상이 없어진다.
 
-남기는 것은 `observe_followup` 이다. 이것은 반응 원장을 증거로만 읽는다(`keeper_ask_answer_wake.ml:190-229`).
+남기는 것은 `Keeper_ask_followup` 이다. 이것은 반응 원장을 증거로만 읽는다.
 
 ### D4. 종료 작업이 intake 를 쥐고 있을 때
 

@@ -494,11 +494,35 @@ let test_approval_requires_one_current_source () =
     dispatch live `Publish)
 ;;
 
+let test_archived_status () =
+  with_workspace (fun config ->
+    let task =
+      make_task ~id:"task-1"
+        ~status:(D.Done { assignee = owner; completed_at = now; notes = None })
+    in
+    let row = D.task_to_yojson task in
+    let read rows =
+      Workspace_utils.write_json config (Workspace_utils.archive_path config)
+        (`Assoc [ "tasks", `List rows ]);
+      Workspace_task_id.read_archived_task_status_r config ~task_id:task.id
+    in
+    let other = `Assoc [ "id", `String "task-900"; "status", `String "damaged" ] in
+    Alcotest.(check bool) "another Task's damaged row does not hide this one" true
+      (match read [ other; row ] with Ok (Some _) -> true | Ok None | Error _ -> false);
+    Alcotest.(check bool) "absent" true
+      (match read [ other ] with Ok None -> true | Ok (Some _) | Error _ -> false);
+    Alcotest.(check bool) "a repeated id says neither" true
+      (Result.is_error (read [ row; row ]));
+    Alcotest.(check bool) "a row without an id may be this one" true
+      (Result.is_error (read [ `Assoc [ "status", `String "done" ] ])))
+;;
+
 let () =
   Alcotest.run "task identity"
     [ "backlog", [
         Alcotest.test_case "ambiguous rows cannot authorize a write" `Quick
           test_ambiguous_task_is_not_a_transition_target;
+        Alcotest.test_case "archived status" `Quick test_archived_status;
         Alcotest.test_case "aliases cannot authorize claims or reruns" `Quick
           test_alias_and_predecessor;
         Alcotest.test_case "wire identity cannot disappear on decode" `Quick test_wire_identity;

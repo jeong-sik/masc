@@ -53,16 +53,3 @@ let ask_resolution_json = function
 let ask_row_is_open = function
   | Keeper_ask.Open -> true
   | Keeper_ask.Answered_by _ | Keeper_ask.Withdrawn_because _ -> false
-
-let ask_row_json ~keeper_name (ask_id, ((a : Keeper_ask.ask), resolution)) =
-  `Assoc
-    [
-      ("keeper", `String keeper_name);
-      ("ask_id", `String ask_id);
-      ("asked_at", `Float a.asked_at);
-      ("source_turn_ref", match a.source_turn_ref with
-        | None -> `Null | Some reference -> Ids.Turn_ref.to_yojson reference);
-      ("context", match a.context with None -> `Null | Some text -> `String text);
-      ("questions", `List (List.map ask_question_json a.questions));
-      ("resolution", ask_resolution_json resolution);
-    ]

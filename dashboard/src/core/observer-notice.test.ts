@@ -41,7 +41,7 @@ describe('readNotice', () => {
     ['the runtime document topic, which also moves the Models screen and names the models on the account list', topic('runtime_resolved'), ['runtime_resolved', 'model_settings', 'provider_accounts']],
     ['the account list topic', topic('provider_accounts'), ['provider_accounts']],
     ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
-    ['the Keeper turns topic', topic('keeper_turns'), ['connector_turns']],
+    ['the Keeper turns topic', topic('keeper_turns'), ['connector_turns', 'ask_followup']],
     ['a change no read here answers to', topic('keeper_sandbox'), []],
     // The raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],

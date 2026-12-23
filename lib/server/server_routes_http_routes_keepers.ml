@@ -304,10 +304,6 @@ let add_routes ~sw ~clock router =
 
   |> Server_connector_inputs.add_routes
 
-  (* What one Keeper is waiting on a human for. *)
-  |> Server_route.get (Server_route.Tool { tool_name = "masc_ask_status" }) "/api/v1/keepers/asks" (fun state request reqd ->
-         Server_routes_http_keeper_asks.handle_keeper_asks_list ~sw ~clock state request reqd)
-
   (* Answers a Keeper's question. D4: Person Keeper Owner-only (Admin DENIED);
      Operator Keeper Admin-only. *)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/ask-answer"

@@ -31,8 +31,11 @@ status: reference
     `configuredKeeperNames` includes every discovered Keeper name, including
     declarations whose group could not be read. A parsed group is shown even
     when the declaration still needs instructions before execution.
-- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`, `GET /api/v1/keepers/asks`
-  - Keeper fleet inventory, live chat stream, and pending asks
+- `GET /api/v1/gate/keepers`, `POST /api/v1/keepers/chat/stream`
+  - Keeper fleet inventory and live chat stream
+- `GET /graphql?query=...` (`Query.keeperAsks`)
+  - Questions Keepers asked a person. An answered one also says how far the
+    turn that took the answer has gone and what its tool calls returned.
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
 - `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`

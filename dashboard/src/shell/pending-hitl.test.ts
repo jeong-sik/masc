@@ -1,16 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  decodeKeeperAsksWire,
-  isOpenKeeperAskRow,
-} from './hitl-decoders'
-import {
   hitlSourceStatus,
-  parseKeeperAsksPayload,
   pendingApprovals,
   refreshPendingHitl,
   resetShellStateForTests,
   submitFastToolApproval,
-} from '../shell/shell-state'
+} from './shell-state'
 import { authSession, resetAuthStateForTests } from '../core/auth'
 import {
   gqlDashboardGateQueueData,
@@ -19,36 +14,8 @@ import {
 } from '../test-support/gate-graphql'
 import { keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
 
-describe('Shared HITL wire decoders (SSOT)', () => {
-  it('filters answered/resolved/closed/withdrawn/expired asks via closed-set SSOT', () => {
-    expect(isOpenKeeperAskRow({ ask_id: 'a1' })).toBe(true)
-    expect(isOpenKeeperAskRow({ ask_id: 'a2', state: 'open' })).toBe(true)
-    expect(isOpenKeeperAskRow({ ask_id: 'a3', resolution: { state: 'open' } })).toBe(true)
-    expect(isOpenKeeperAskRow({ ask_id: 'a4', resolution: { state: 'answered' } })).toBe(false)
-    expect(isOpenKeeperAskRow({ ask_id: 'a5', resolution: { state: 'withdrawn' } })).toBe(false)
-    expect(isOpenKeeperAskRow({ ask_id: 'a6', state: 'CLOSED' })).toBe(false)
-    expect(isOpenKeeperAskRow({ ask_id: 'a7', state: 'expired' })).toBe(false)
-
-    const openShellAsks = parseKeeperAsksPayload(
-      {
-        asks: [
-          { ask_id: 'open-1', keeper: 'alpha', question: 'Deploy?' },
-          { ask_id: 'done-1', keeper: 'alpha', question: 'Done', resolution: { state: 'answered' } },
-          { ask_id: 'exp-1', keeper: 'alpha', question: 'Old', state: 'expired' },
-        ],
-      },
-      'ws-1',
-    )
-    expect(openShellAsks.map((a) => a.askId)).toEqual(['open-1'])
-  })
-
-  it('enforces strict Channel Gate queue contract across Inbox and Shell and rejects unconfirmed fast approvals', async () => {
-    expect(decodeKeeperAsksWire({ asks: [{ ask_id: 'a1', keeper: 'k1', questions: [{ question_id: 'q1', prompt: 'ok?' }] }, { ask_id: 'a2' }] })).toMatchObject({
-      ok: true,
-      asks: [{ askId: 'a1', keeper: 'k1', promptSummary: 'ok?' }],
-    })
-    expect(decodeKeeperAsksWire({ open: [] }).ok).toBe(false)
-
+describe('pending approvals in the Shell', () => {
+  it('fails the gate source on a row without its fields, and keeps an approval the server did not confirm', async () => {
     resetAuthStateForTests()
     resetShellStateForTests()
     authSession.value = {

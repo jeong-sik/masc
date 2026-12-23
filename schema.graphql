@@ -2775,6 +2775,8 @@ type KeeperAsk implements Node {
 type KeeperAskAnswered {
   answeredAt: Float!
   answeredQuestionIds: [String!]!
+  turn: KeeperAskTurn
+  toolResults: KeeperAskToolResults
 }
 
 type KeeperAskChoice {
@@ -2824,6 +2826,32 @@ enum KeeperAskScope {
 type KeeperAskSourceTurnRef {
   traceId: String!
   absoluteTurn: Int!
+}
+
+type KeeperAskToolCall {
+  tool: String!
+  at: Float!
+}
+
+type KeeperAskToolResults {
+  succeeded: Int!
+  failed: Int!
+  unconfirmed: Int!
+  latest: KeeperAskToolCall
+}
+
+type KeeperAskTurn {
+  state: KeeperAskTurnState!
+  at: Float
+  disposition: ScheduleTurnDisposition
+}
+
+enum KeeperAskTurnState {
+  NOT_STARTED
+  TAKEN_WITHOUT_TURN
+  STARTED
+  FINISHED
+  CANCELLED
 }
 
 type KeeperAskWithdrawn {

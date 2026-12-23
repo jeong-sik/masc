@@ -945,6 +945,8 @@ class RadioWorker:
         self.briefs = air.briefs
         self.briefs.allow_youtube = search.allow_youtube
         self.max_reply_bytes = max_reply_bytes
+        # Set once the host has every answer it needs before it offers our tools.
+        self.host_has_tools = asyncio.Event()
 
     @property
     def hub(self) -> BroadcastHub:
@@ -3427,6 +3429,8 @@ class RadioWorker:
                 return tool_result(self.snapshot(args), summary="Radio air state")
             if name == "lane_tool_effects":
                 fields(args)
+                # The host asks this last. With this answer it offers the tools.
+                after_send(self.host_has_tools.set)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
             if operator:
                 fields(args, OPERATOR["required"])
@@ -4209,6 +4213,12 @@ async def run_station(args, sock):
                 receiver=receiver,
             )
 
+        async def call_keepers():
+            # A presenter called earlier spends the turn without a radio tool
+            # and comes back minutes later. The outbox keeps the call.
+            await worker.host_has_tools.wait()
+            await signal_loop(air, workspace, args.masc_port, args.installation)
+
         tasks = [
             asyncio.create_task(air_loop(air)),
             asyncio.create_task(daily_loop(air, args.data_dir)),
@@ -4218,7 +4228,7 @@ async def run_station(args, sock):
             asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(traffic_loop(air, args.data_dir)),
             asyncio.create_task(reserve_loop(air, args.data_dir)),
-            asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
+            asyncio.create_task(call_keepers()),
             asyncio.create_task(listener_loop(air)),
         ]
         if getattr(args, "dialogue_chime", False):

@@ -437,6 +437,10 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 `readOnlyHint = true`와 두 연결의 비공개 `lane_tool_effects` 응답에서 확인한
 `reads_only` 선언이 모두 필요하다. 설치가 사라졌거나 이름이 충돌하면 호출을 넘기지 않는다.
 
+호스트는 연결할 때 `initialize`, `tools/list`, `lane_tool_effects` 순서로 묻고 답을 다 받은 뒤에
+도구를 Keeper에게 내준다. 스스로 Keeper를 부르는 작업자는 `lane_tool_effects`에 답한 다음부터
+부른다. 그보다 먼저 부르면 그 턴에는 이 패키지의 도구가 없다.
+
 조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
 새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면
 원래 동작을 실행하지 않고 조회 내용을 돌려준다. Keeper는 대기열을 확인하고 필요할 때만

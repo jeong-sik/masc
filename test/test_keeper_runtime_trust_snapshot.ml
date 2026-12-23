@@ -482,6 +482,21 @@ let test_conflicting_review () =
     (member "latest_receipt" full |> member "operator_disposition_reason" |> to_string)
 ;;
 
+let test_legacy_review_diagnostic () =
+  let module Terminal = Masc.Keeper_turn_terminal in
+  let check label expected fields =
+    let row = `Assoc (("next_action", `String "review_effect_before_retry") :: fields) in
+    let receipt_review = Keeper_terminal_reason.Terminal_effect_failed, "held" in
+    Alcotest.(check bool) label expected (Option.is_some (Terminal.of_json ~receipt_review row))
+  in
+  let code = "code", `String "held" in
+  check "the receipt can explain the original diagnostic" true [ code ];
+  check "a disposition alone cannot stand in for the diagnostic" false [ "disposition", `String "held" ];
+  check "duplicate originals" false [ code; code ];
+  check "the redundant disposition must still agree" false [ code; "disposition", `String "success" ];
+  check "the receipt and original must agree" false [ "code", `String "different" ]
+;;
+
 let test_legacy_review ~same_code ~same_turn ~duplicate () =
   let name = "legacy-review" in
   with_turn_sources name @@ fun config trace append observe ->
@@ -2398,6 +2413,7 @@ let () =
         ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
         ; Alcotest.test_case "conflicting setup and effect evidence" `Quick test_conflicting_review
         ; Alcotest.test_case "retired receipt is a local issue" `Quick test_retired_receipt_is_local
+        ; Alcotest.test_case "legacy review has one matching diagnostic" `Quick test_legacy_review_diagnostic
         ; Alcotest.test_case "legacy review meets matching receipt" `Quick
             (test_legacy_review ~same_code:true ~same_turn:true ~duplicate:`None)
         ; Alcotest.test_case "legacy review and another code" `Quick

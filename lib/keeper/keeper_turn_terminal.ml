@@ -144,20 +144,20 @@ let of_json ?receipt_review json =
       List.filter_map (fun (k, value) -> if String.equal key k then Some value else None) fields
     | _ -> []
   in
-  let reviewed reason expected_code =
-    match values "code", values "disposition" with
-    | [ `String code ], [ `String disposition ]
-      when String.equal code disposition
-           && Option.fold ~none:true ~some:(String.equal code) expected_code
-           && compatible_diagnostic reason code ->
+  let codes, dispositions = values "code", values "disposition" in
+  let reviewed reason code =
+    if compatible_diagnostic reason code then
       Some (of_disposition ~source ?summary
               (Keeper_turn_disposition.Effect_review_required { reason; code }))
-    | _ -> None
+    else None
   in
   match values "effect_review_reason" with
   | [ `String name ] ->
-    Option.bind (Keeper_terminal_reason.effect_review_reason_of_wire name)
-      (fun reason -> reviewed reason None)
+    (match codes, dispositions with
+     | [ `String code ], [ `String disposition ] when String.equal code disposition ->
+       Option.bind (Keeper_terminal_reason.effect_review_reason_of_wire name)
+         (fun reason -> reviewed reason code)
+     | _ -> None)
   | _ :: _ -> None
   | [] ->
     (* Prior writers recorded the action but no reason. Check cardinality
@@ -168,13 +168,18 @@ let of_json ?receipt_review json =
         match values "next_action" with
         | [] | [ `Null ] -> Some (of_code ~source ?summary wire)
         | [ `String action ] when String.equal action Keeper_turn_disposition.effect_review_action ->
-          Option.bind receipt_review (fun (reason, code) -> reviewed reason (Some code))
+          (* Old writers could omit the repeated disposition. Require
+             the original diagnostic and an agreeing, typed receipt. *)
+          (match codes, receipt_review with
+           | [ `String code ], Some (reason, expected) when String.equal code expected ->
+             reviewed reason code
+           | _ -> None)
         | [ `String action ] ->
           let next_action = if String.trim action = "" then None else Some action in
           Some (of_code ~source ?summary ?next_action wire)
         | _ -> None
     in
-    match values "code", values "disposition" with
+    match codes, dispositions with
     | [ `String wire ], [] | [], [ `String wire ] -> ordinary wire
     | [ `String wire ], [ `String disposition ] when String.equal wire disposition ->
       ordinary wire

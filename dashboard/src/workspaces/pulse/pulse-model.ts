@@ -33,8 +33,8 @@ import type {
   PulseShellSnapshot,
 } from './types'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
+import { TURN_SLOT_SECONDS } from '../keepers/turn-context'
 
-const TURN_SLOT_SECONDS = 1800
 const HANDOFF_MENTION_RE = /@([a-zA-Z0-9_-]{2,48})/g
 
 export interface CompactNumber {

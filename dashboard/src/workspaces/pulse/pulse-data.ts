@@ -84,7 +84,6 @@ import type {
   PulseKeeperRow,
   PulseShellSnapshot,
   PulseTurnFailureStreak,
-  PulseTurnSlot,
   PulseWorldMemoryDigest,
 } from './types'
 
@@ -253,10 +252,6 @@ async function fetchPulseShell(signal: AbortSignal): Promise<Result<PulseShellSn
   return mapRelayPulseShell(res.value.dashboardShell)
 }
 
-function decodeTurnSlots(raw: unknown): { known_since: number; slots: PulseTurnSlot[] } | null {
-  return decodeValidatedTurnSlots(raw, { requireStartsAt: true })
-}
-
 export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
   const rec = isRecord(raw) ? raw : {}
   const list = Array.isArray(rec.keepers) ? rec.keepers : []
@@ -304,7 +299,7 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
       turn_failure_streak: decodeTurnFailureStreak(item.turn_failure_streak),
       runtime_lane_failures: decodeKeeperLaneFailures(item.runtime_lane_observation),
       last_failure: lastFailure,
-      recent_turns: decodeTurnSlots(item.recent_turns),
+      recent_turns: decodeValidatedTurnSlots(item.recent_turns),
       directory_issue: issue,
     })
   }
@@ -513,7 +508,7 @@ export function mapRelayPulseKeepers(
           : null
         const laneObs = parseJsonStringOrNull(item.runtimeLaneObservationJson)
         const recentTurns = item.recentTurns
-          ? decodeTurnSlots({
+          ? decodeValidatedTurnSlots({
               known_since: item.recentTurns.knownSince,
               slots: item.recentTurns.slots.map((slot) => ({
                 starts_at: slot.startsAt,

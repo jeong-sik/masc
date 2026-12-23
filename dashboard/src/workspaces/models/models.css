@@ -27,6 +27,7 @@
 .mdl-headline { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); color: var(--fg-2); }
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
 .mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
+.mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
 .mdl-head-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
 .mdl-columns {

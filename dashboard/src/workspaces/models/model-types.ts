@@ -10,7 +10,6 @@ import type { modelsScreenStep_step$data } from '../../__generated__/modelsScree
 
 export type ModelSettings = modelsScreenQuery$data['modelSettings']
 export type ModelService = ModelSettings['services'][number]
-export type ModelOffer = ModelService['offers'][number]
 export type ModelOrder = ModelSettings['orders'][number]
 
 /** Orders, jobs and media seats read a step through one fragment. */
@@ -27,23 +26,6 @@ export type ModelMediaSeat = ModelSettings['media'][number]
 export type ChainRef =
   | { readonly kind: 'order'; readonly name: string }
   | { readonly kind: 'job'; readonly name: string }
-
-export type SeatName = 'reads_images' | 'makes_images'
-
-/** The name a write gives a media seat, or `null` for a seat this build does not know. */
-export function seatName(seat: ModelMediaSeat['seat']): SeatName | null {
-  switch (seat) {
-    case 'READS_IMAGES':
-      return 'reads_images'
-    case 'MAKES_IMAGES':
-      return 'makes_images'
-    default: {
-      const unnamed: '%future added value' = seat
-      void unnamed
-      return null
-    }
-  }
-}
 
 export function serviceNamed(settings: ModelSettings, name: string): ModelService | undefined {
   return settings.services.find((service) => service.name === name)
@@ -107,8 +89,9 @@ export const isAwaited = (settings: ModelSettings, order: string): boolean =>
   settings.keepers.some((keeper) => keeper.order === order || keeper.next?.order === order)
 
 /**
- * The call that answers the turns an order gets now. A turn that comes from another order goes past the steps that take
- * less context than that one, so where no Keeper is on the order itself, the turn is asked where it comes to.
+ * The call that answers the turns an order gets now, of the two the server names: the one for a turn that starts here,
+ * and the one of a Keeper whose turn comes from another order. That turn goes past the steps that take less context
+ * than its own order, so where no Keeper is on this one, its answer is the one that is given.
  */
 export function answersIn(settings: ModelSettings, { name, answersNow }: ModelOrder): ModelOrder['answersNow'] {
   if (!answersNow || keepersOf(settings, name).length > 0) return answersNow
@@ -129,8 +112,23 @@ export function followersOf(settings: ModelSettings, order: string): readonly Mo
   return settings.defaultOrder === order ? followingJobs(settings) : []
 }
 
+/** Why the server answers no Keeper and does no job: it refuses the settings, or has not read them yet. */
+export type Halt = { readonly kind: 'refused'; readonly why: string } | { readonly kind: 'unread' }
+
+/** `null` while the server runs some settings, and before anything is given a model: the page asks for that instead. */
+export function haltOf({ running, refusal, orders, keepers }: ModelSettings): Halt | null {
+  if (running || (orders.length === 0 && !keepers.some(({ outsideOrders }) => outsideOrders))) return null
+  return typeof refusal === 'string' ? { kind: 'refused', why: refusal } : { kind: 'unread' }
+}
+
 /** Whether a Keeper walks an order. Of one that still has a model or a list set the old way, the server says nothing. */
 export const walksAnOrder = (keeper: ModelKeeper): boolean => typeof keeper.order === 'string'
 
+/** Whether a Keeper has no model at all, neither from an order nor set the old way. */
+export const hasNoModel = (keeper: ModelKeeper): boolean => !walksAnOrder(keeper) && !keeper.outsideOrders
+
+/** Whether the server says who answers it. Where nobody of its order can, something that is no order may. */
+export const isToldOf = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.outsideOrders
+
 /** Nobody answers its next turn. */
-export const isStuck = (keeper: ModelKeeper): boolean => walksAnOrder(keeper) && !keeper.next
+export const isStuck = (keeper: ModelKeeper): boolean => isToldOf(keeper) && !keeper.next

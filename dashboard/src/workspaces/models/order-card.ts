@@ -3,16 +3,16 @@
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { Chain } from './chain'
-import { answersIn, followersOf, isAwaited, keepersOf, orderNamed, type ModelOrder } from './model-types'
+import { answersIn, followersOf, isAwaited, keepersOf, type ModelOrder } from './model-types'
 import { useModels } from './models-view'
 import { OrderKeepers } from './order-keepers'
 import { stepState } from './standing-words'
 import { clockWords, say, tokenWords } from './words'
 
-/** What the server says of an order nobody can answer. `null` while somebody can, or while it has not answered yet. */
+/** What the server says of an order nobody can answer. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
   const { stored, now } = useModels()
-  if (order.answersNow || order.steps.length === 0) return null
+  if (order.answersNow || order.steps.length === 0 || !stored.running) return null
   const back = typeof order.resumesAt === 'number' ? clockWords(order.resumesAt, now) : null
   const asks = order.steps.map((step) => stepState(stored, step, now)).find((state) => state.tone === 'bad')
   return html`
@@ -24,18 +24,14 @@ function StuckLine({ order }: { readonly order: ModelOrder }) {
 }
 
 /**
- * The orders in use that the spare one is no help to: a turn does not go on to a
- * model that takes less context than it may have used. While another step can take
- * the turn, nothing is lost, and only the reason of a Keeper says so.
+ * The orders in use whose turns do not go on to the spare one, since a model of it takes less context than such a turn
+ * may have used. While a turn goes on to one of them, only the reason of a Keeper says which it goes past.
  */
 function SpareLine({ order }: { readonly order: ModelOrder }) {
   const { stored } = useModels()
-  const spare = stored.spareOrder === order.name ? orderNamed(stored, order.name) : undefined
-  if (!spare) return null
-  const canTake = (unreached: readonly number[]) =>
-    spare.steps.some((step, index) => !unreached.includes(index) && !step.refusal && step.calls.some((call) => call.enabled))
+  if (stored.spareOrder !== order.name) return null
   const left = stored.orders
-    .filter(({ name, spareUnreached }) => spareUnreached.length > 0 && !canTake(spareUnreached) && keepersOf(stored, name).length > 0)
+    .filter(({ name, spareUnreached, goesOnToSpare }) => spareUnreached.length > 0 && !goesOnToSpare && keepersOf(stored, name).length > 0)
     .map(({ name }) => name)
   return left.length > 0 && html`
     <p className="mdl-hint" data-tone="rest">${say(

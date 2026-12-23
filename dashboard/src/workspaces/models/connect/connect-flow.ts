@@ -7,6 +7,7 @@
  */
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
+import type { BilingualCopy } from '../../../lib/copy'
 import type { ModelSettings } from '../model-types'
 import type { ModelPlace } from '../parts'
 import type { Refusal } from '../refusals'
@@ -186,7 +187,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     return account?.name === name ? account : { name, connected: null, put: null, first: null, check: ASKING }
   }
 
-  async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: readonly ModelPlace[]): Promise<UndrawnAnswer<readonly string[], Refusal>> {
+  async function disconnect(settings: ModelSettings, { name, put }: RowAccount, agreed: readonly ModelPlace[]): Promise<UndrawnAnswer<readonly BilingualCopy[], Refusal>> {
     const answer = await server.save(settings.revision, takingOut(settings, name, put, agreed))
     switch (answer.kind) {
       case 'saved':

@@ -141,7 +141,7 @@ function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) 
     <${Closing} ms=${out === null ? shownFor(undo) : null}>
       <div>
         <p ref=${isAsked ? takeFocus : undefined} tabIndex=${isAsked ? -1 : undefined}>${out ? lateWords(out) : sentenceOf(stored, undo)}</p>
-        ${warnings.length > 0 && html`<p className="mdl-hint">${outcome?.kind === 'saved' ? say('다만:', 'But:') : say('저장했습니다. 다만:', 'Saved, but:')} ${warnings.join(' ')}</p>`}
+        ${warnings.length > 0 && html`<p className="mdl-hint">${outcome?.kind === 'saved' ? say('다만:', 'But:') : say('저장했습니다. 다만:', 'Saved, but:')} ${warnings.map((words) => resolveCopy(words)).join(' ')}</p>`}
       </div>
       ${isUnheard(out)
         ? html`<${ReadAgain} />`

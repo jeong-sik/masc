@@ -61,7 +61,7 @@ export interface Unsaved {
 interface Saved {
   /** The settings it was saved onto. */
   readonly onto: ModelSettings
-  readonly warnings: readonly string[]
+  readonly warnings: readonly BilingualCopy[]
   /** Empty when there is no way back. */
   readonly changes: UndoChanges
   readonly before: Held

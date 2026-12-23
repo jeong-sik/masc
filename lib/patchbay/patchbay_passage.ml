@@ -555,10 +555,29 @@ let fold_delivered_rows rows ~init ~f =
     (fun (keeper, event_id) (_ : row_cable list) acc -> f acc ~keeper ~event_id)
     rows init
 
-type waiting = { rows : int; oldest_at : float }
+type queued_row = {
+  keeper : string;
+  event_id : string;
+  arrived_at : float;
+  turn_started_at : float option;
+}
+
+type turn = { worker : string; started_at : float }
+type waiting = { rows : int; oldest_at : float; turns : turn list }
+
+(* A Keeper runs one turn at a time, so two rows one Keeper's turn took name
+   the same turn. *)
+let merge_turns (a : turn list) (b : turn list) =
+  List.sort_uniq
+    (fun (a : turn) (b : turn) -> String.compare a.worker b.worker)
+    (List.rev_append a b)
 
 let merge_waiting (a : waiting) (b : waiting) =
-  { rows = a.rows + b.rows; oldest_at = Float.min a.oldest_at b.oldest_at }
+  {
+    rows = a.rows + b.rows;
+    oldest_at = Float.min a.oldest_at b.oldest_at;
+    turns = merge_turns a.turns b.turns;
+  }
 
 (* One row counts once for a cable id, at the earliest line the id has for
    it. *)
@@ -581,11 +600,22 @@ type waitings = (Patchbay_signal.cable_ends * waiting) list Cable_map.t
 let no_waiting = Cable_map.empty
 
 let waiting_by_cable rows ~pending =
-  List.fold_left
-    (fun acc row ->
-      match Row_map.find_opt row rows with
+  let pending =
+    List.fold_left
+      (fun held (row : queued_row) ->
+        Row_map.add (row.keeper, row.event_id) row held)
+      Row_map.empty pending
+  in
+  Row_map.fold
+    (fun key (row : queued_row) acc ->
+      match Row_map.find_opt key rows with
       | None -> acc
       | Some cables ->
+          let turns =
+            match row.turn_started_at with
+            | None -> []
+            | Some started_at -> [ { worker = row.keeper; started_at } ]
+          in
           Cable_map.fold
             (fun cable (line : row_cable) acc ->
               Cable_map.update cable
@@ -594,11 +624,10 @@ let waiting_by_cable rows ~pending =
                     (add_at_ends ~merge:merge_waiting
                        (Option.value held ~default:[])
                        line.row_ends
-                       { rows = 1; oldest_at = line.row_at }))
+                       { rows = 1; oldest_at = line.row_at; turns }))
                 acc)
             (earliest_by_cable cables) acc)
-    Cable_map.empty
-    (List.sort_uniq Pair.compare pending)
+    pending Cable_map.empty
 
 let waiting_at waitings ~patch_id ~cable_id ~ends =
   find_at_ends (under waitings ~patch_id ~cable_id) ends

@@ -5718,9 +5718,15 @@ type PatchbayCablePassageLinesUnreadable {
   detail: String!
 }
 
+type PatchbayCableTurn {
+  keeperName: String!
+  startedAt: Float!
+}
+
 type PatchbayCableWaiting {
   rowCount: Int!
   oldestAt: Float
+  turns: [PatchbayCableTurn!]!
 }
 
 type PatchbayCheckRun {

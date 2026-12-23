@@ -19,6 +19,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SUITE = ROOT / "proofs/trpg_rules"
+LAWS = ROOT / "lib/trpg_rules_laws"
 PACKAGE = ROOT / "addons/trpg-table"
 # The flags the verifier compiles an extraction with (proofs/verify.sh).
 FLAGS = ("-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a")
@@ -331,8 +332,8 @@ class TrpgRulesComparisonTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         build = Path(temp.name)
-        for name in ("trpg_rules_laws.mli", "trpg_rules_laws.ml", "table_driver.ml"):
-            shutil.copyfile(SUITE / name, build / name)
+        for path in (LAWS / "trpg_rules_laws.mli", LAWS / "trpg_rules_laws.ml", SUITE / "table_driver.ml"):
+            shutil.copyfile(path, build / path.name)
         subprocess.run([compiler, *FLAGS, "trpg_rules_laws.mli", "trpg_rules_laws.ml", "table_driver.ml",
                         "-o", "driver"], cwd=build, check=True, capture_output=True)
         cls.driver = build / "driver"

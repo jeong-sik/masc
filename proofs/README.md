@@ -9,11 +9,9 @@ OCaml via `ExtrOcamlBasic`.
   `proofs` from OCaml source discovery so ordinary `opam` / `dune` / release
   builds never require a Rocq toolchain.
 - Extracted zero-dependency OCaml modules are committed beside their callers
-  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). A suite
-  whose callers are not OCaml names its own directory as the target and
-  keeps the extraction beside the proof, out of every build
-  (`proofs/trpg_rules/trpg_rules_laws.{ml,mli}`). A test then compares the
-  extraction with those callers.
+  under `lib/` (for example `lib/goal/goal_phase_laws.{ml,mli}`). While the
+  callers of a suite are not OCaml, a test compares the extraction with them
+  (`scripts/ci/tests/test_rocq_trpg_rules.py`).
 - `bash proofs/verify.sh` performs five checks for each suite. The reference
   container is the official `rocq/rocq-prover` image pinned by digest:
   Rocq 9.3.1, rocq-stdlib 9.2.0 and OCaml 5.3.0. It is published for
@@ -137,6 +135,7 @@ the product.
 | [`trpg_rules`](trpg_rules/) | [TRPG rulesets](#trpg-rulesets) compares the extracted decisions with `rules.py`, `rulesets.py` and `rounds.py` in `addons/trpg-table`. |
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
+| [`trpg_turns`](trpg_turns/) | Whose turn it is at a TRPG table. A seat that is told it is its turn can declare, nobody waits for a character that is down, and a campaign that goes on always waits for somebody. What a call writes is read back, a round is counted once, and a campaign ends only as it was decided. Extracted to `lib/trpg_turn_laws/trpg_turn_laws.{ml,mli}`; no worker calls it yet. |
 | [`record_reading`](record_reading/) | Which record an add-on reads next. Reading ends when every granted source was read to its end with every file its commits name. Each file is asked for once. A new session starts where the latest one that asked its questions stopped, unless the host refused that place. Extracted to `lib/record_reading_laws/record_reading_laws.{ml,mli}`; [`lib/addon_records/addon_records_read.ml`](../lib/addon_records/addon_records_read.ml) opens the earlier sessions one by one and writes the request. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 | [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
@@ -2694,8 +2693,8 @@ were (L4 for choices). R5 assumes each seat declares once in a round and a
 seat that rolls stands when it rolls. The choices RFC has the package's log
 reader refuse a round that breaks either.
 
-The worker is Python, so no OCaml calls the extraction.
-`scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
+The worker is Python, so no OCaml calls the extraction in
+`lib/trpg_rules_laws` yet. `scripts/ci/tests/test_rocq_trpg_rules.py` builds it with
 [`table_driver.ml`](trpg_rules/table_driver.ml) and asks it and `rules.py`
 the same questions for every shipped ruleset, a variant of each whose floor
 decides the most hit points, and `sound` with every ruleset one number away

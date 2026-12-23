@@ -58,8 +58,20 @@ val current : base_path:string -> binding -> bool
     compares endpoints and does not lock the registry. *)
 
 val registered : base_path:string -> string list
-(** The Keepers the workspace's registry holds: the ones a pulse gives a
-    writer (RFC librarian-call-only-proposes §8.6). *)
+(** The Keepers the workspace's registry holds. {!pulse} gives the
+    operator's a writer (RFC librarian-call-only-proposes §8.6). *)
+
+val pulse : base_path:string -> unit
+(** One pulse for the workspace's table: every {!registered} Keeper of the
+    operator's has its writer and is told to look again, and the writer of a
+    Keeper that left the registry is retired (§9.5). The maintenance tick of
+    every server calls it. A reader whose question got no answer rests until
+    something asks it again (§7.5), and only the pulse comes regularly.
+
+    A person's Keeper is left out: a writer asks with the operator's
+    accounts, and §8.6 gives such a Keeper none. The end of its turn still
+    makes one. While the records that say whose a Keeper is cannot be read,
+    no Keeper is told. With no table there is nothing to tell. *)
 
 val follow_declaration
   :  sw:Eio.Switch.t

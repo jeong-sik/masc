@@ -1198,6 +1198,7 @@ let runtime_changes ~current_assignments ~current_lanes ~assignments ~lanes =
 type restore_error =
   | Settings_not_saved of Runtime.models_edit_error
   | Restore_failed of string
+  | Restore_unfinished of string
 
 let restore_error_to_string = function
   | Settings_not_saved (Models_refused refusals) ->
@@ -1205,6 +1206,12 @@ let restore_error_to_string = function
   | Settings_not_saved (Models_source_conflict _) ->
     "runtime.toml changed while the preset was being restored; restore it again"
   | Settings_not_saved (Models_edit_failed detail) | Restore_failed detail -> detail
+  | Restore_unfinished detail ->
+    Printf.sprintf
+      "runtime.toml was replaced, and the restore ended after that: %s. %s holds the state \
+       from before"
+      detail
+      autosave_name
 ;;
 
 let restore_runtime ~commit runtime (target : snapshot) =
@@ -1254,11 +1261,11 @@ let restore_locked_with_config_commit ~commit ~base_path name =
      refuse a restore. A refusal puts the last autosave back, and so does an
      exception, unless the file was replaced before it. The lock around this
      holds a cancellation off until the autosave is where it belongs. *)
+  let replaced = ref false in
+  let commit = commit ~on_replaced:(fun () -> replaced := true) in
   let* runtime_result =
     with_staged_preset ~base_path current (fun ~staged ~target:place ->
       put_in_place ~staged ~target:place;
-      let replaced = ref false in
-      let commit = commit ~on_replaced:(fun () -> replaced := true) in
       let put_back () =
         if not !replaced then put_in_place ~staged:place ~target:staged
       in
@@ -1270,9 +1277,15 @@ let restore_locked_with_config_commit ~commit ~base_path name =
       | exception raised ->
         let backtrace = Printexc.get_raw_backtrace () in
         put_back ();
-        Printexc.raise_with_backtrace raised backtrace)
-    |> Result.map_error create_error_to_string
-    |> or_failed
+        let again () = Printexc.raise_with_backtrace raised backtrace in
+        (match raised with
+         | Sys_error _ | Unix.Unix_error _ | Eio.Cancel.Cancelled _ -> again ()
+         | _ when !replaced -> Ok (Error (Restore_unfinished (Printexc.to_string raised)))
+         | _ -> again ()))
+    |> Result.map_error (function
+      | Failed { reason; name = _ } when !replaced -> Restore_unfinished reason
+      | (Failed _ | Invalid_name _ | Already_exists _) as error ->
+        Restore_failed (create_error_to_string error))
     |> Result.join
   in
   let prompt_overrides_result = restore_prompt_overrides ~base_path target.prompt_overrides in

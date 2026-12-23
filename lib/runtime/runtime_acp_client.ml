@@ -3787,7 +3787,7 @@ let read_ndjson_line ~max_bytes reader =
 ;;
 
 let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
-    ?muse_home ?(private_home = false) ?(remove_with_host = []) ?(on_host_event = ignore) () =
+    ?muse_home ?(keeps_session = false) ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -3842,7 +3842,7 @@ let start ?(on_initialize_error = ignore) ~sw ~proc_mgr ~clock ?fs ~(config : co
         native_posture
     in
     let own_home client =
-      if not private_home
+      if keeps_session
       then Ok (env, None, None, None)
       else
         let* home = create_isolated_workspace ~sw ~prefix:"client-home" () in

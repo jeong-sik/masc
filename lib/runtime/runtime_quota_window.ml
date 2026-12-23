@@ -478,11 +478,12 @@ let scope_of_codex_home =
   official_client_scope ~client:Codex_client Runtime_official_account.Codex
 ;;
 
-let scope_of_acp_driver ~driver =
+let scope_of_acp_client ~driver ~strip_env =
   let client = Acp_client driver in
   (* The folder a host started now would read its sign-in from. *)
   let operator_folder acp_client =
-    Result.to_option (Runtime_acp_home.folder ~env:(Unix.environment ()) acp_client)
+    let env = Runtime_acp_client.official_client_environment ~driver ~extra_strip_env:strip_env in
+    Result.to_option (Runtime_acp_home.folder ~env acp_client)
   in
   let home_opt =
     match driver with

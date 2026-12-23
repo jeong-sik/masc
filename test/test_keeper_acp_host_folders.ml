@@ -938,6 +938,34 @@ let test_recovered_session host_switch () =
           (Result.get_ok outcome.result).session_resumed)))
 ;;
 
+(* A review, a walk or a fork continues no session, also one its own name
+   left in the store, and leaves that session to the Keeper's next turn. *)
+let test_a_sessionless_run_continues_no_session host_switch () =
+  let keeper_name = "continues-none-" ^ host_switch_name host_switch in
+  with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
+    Eio_main.run (fun env ->
+      let calls ?input_source check_attempt =
+        let closed =
+          run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
+            ~posture:Runtime_native_tools.Native_none ~scenario:"recover" ?input_source
+            ~check_attempt host_switch
+        in
+        check string "evicted between turns" "closed" (outcome_label closed);
+        let calls = List.map fst (events cwd_marker) in
+        Unix.unlink (cwd_marker ^ ".events");
+        calls
+      in
+      let started = [ "initialize"; "session/new"; "session/prompt" ] in
+      check (list string) "a Keeper's first turn" started (calls expect_answer);
+      check (list string) "a review starts its own session" started
+        (calls ~input_source:Keeper_request_source.(Sessionless Completion_review)
+           (fun outcome ->
+              expect_answer outcome;
+              check bool "and settles none" true (Option.is_none outcome.settled_session)));
+      check bool "the Keeper's next turn asks for its session" true
+        (List.mem "session/resume" (calls expect_answer))))
+;;
+
 (* A deferred tool stops the host. The agent settles its prompt with a
    429 only when it sees the cancel notification. The selected result
    and its timestamp must both belong to the stop. *)
@@ -1088,6 +1116,8 @@ let () =
                 (test_an_isolated_host_folder_left_is_named host_switch)
             ; test_case "a sessionless run saves in a home of its own" `Quick
                 (test_a_sessionless_run_saves_in_a_home_of_its_own host_switch)
+            ; test_case "a sessionless run continues no session" `Quick
+                (test_a_sessionless_run_continues_no_session host_switch)
             ; test_case "the Keeper's folder stays" `Quick
                 (test_the_keepers_folder_stays host_switch)
             ; test_case "the next Muse Code host runs in the same folder" `Quick

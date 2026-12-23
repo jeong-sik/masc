@@ -113,7 +113,12 @@ kimi 2.10.1 과 vibe-acp 3.1.0 을 ACP 로 띄워 쟀다. 질문과 답에 표�
 | Vibe, `VIBE_HOME` 을 새 폴더로 | 그 폴더의 `logs/session` 뿐 |
 | 위 둘을 끝에 SIGKILL 로 | 그 폴더 안에만 |
 | Vibe, 세션 저장을 끄는 설정(`VIBE_SESSION_LOGGING__ENABLED=false`) | 보통 종료와 SIGTERM 뒤에는 없다. SIGKILL 뒤에는 임시 폴더에 남는다 |
+| Vibe, 새 `VIBE_HOME` 에 운영자 설정이 `save_dir` 로 다른 폴더를 적음 | 운영자가 적은 폴더 |
+| 바로 위에 `VIBE_SESSION_LOGGING__SAVE_DIR` 로 새 폴더를 줌 | 새 폴더 안에만 |
+| Vibe, 운영자 설정이 `enabled = false`, 환경 변수로 `true` 와 새 폴더를 줌, SIGKILL | 새 폴더 안에만 |
 
+- Vibe 설정이 `system_prompt_id` 로 운영자가 만든 프롬프트를 가리키면 `prompts` 폴더가 없는 홈에서는 세션이 열리지 않는다. 그 폴더를 링크하면 열린다.
+- 띄운 프로세스를 SIGKILL 로 죽이면 다섯 클라이언트(agy, grok, kimi, muse, vibe-acp) 모두 1.2초 안에 스스로 끝났다. 쉬고 있을 때 쟀다. 그래서 다음 서버의 청소가 산 클라이언트의 홈을 지우지 않는다.
 - 둘 다 설정 파일을 링크로 둬도 읽는다. Vibe 는 링크로 둔 `.env` 의 키로 모델을 불렀다.
 - 운영자의 `AGENTS.md` 는 링크하지 않았고, Vibe 가 모델에 보낸 요청에도 없었다.
 - Vibe 의 브라우저 로그인은 OS 키링에 있고 홈 경로를 쓰지 않는다. Kimi 의 로그인은 `credentials` 와 `oauth` 폴더에 있다. 폴더째 링크로 두므로 갱신한 토큰도 운영자의 폴더에 적힌다. 둘 다 코드로 확인했고 진짜 로그인으로는 재지 않았다.
@@ -142,11 +147,14 @@ kimi 2.10.1 과 vibe-acp 3.1.0 을 ACP 로 띄워 쟀다. 질문과 답에 표�
 - Keeper TOML 에 적은 `none` 은 다르다. 보통 턴은 저장된 대화를 이어 가야 하는데 격리 스레드는 이어 갈 수 없다. 그 턴은 지금처럼 `read` 로 돈다.
 - 런타임 검증은 격리 스레드를 요구하지 않는다. 0.179.0 보다 오래된 Codex 도 보통 턴은 돌린다. 검증은 보통 턴을 대신해 묻는다.
 
-Kimi Code 와 Mistral Vibe 는 이어 갈 대화가 없는 실행(fork, 패치 walk, 과제 완료 검토)에서 그 실행만의 홈을 받는다(`Runtime_acp_home`).
+Kimi Code 와 Mistral Vibe 는 띄울 때마다 그 호스트만의 홈을 받는다(`Runtime_acp_home`). 대화를 이어 갈 Keeper 턴만 `keeps_session` 으로 운영자의 홈을 달라고 한다. 말하지 않은 호출자는 아무것도 남기지 않는다. fork, 패치 walk, 과제 완료 검토, Fusion, 계정 점검이 그렇다.
 
-- 홈에는 운영자의 설정과 로그인으로 가는 링크만 둔다. Kimi 는 `config.toml`, `credentials`, `oauth`, `device_id` 이고 Vibe 는 `config.toml`, `.env` 다.
+- 홈에는 운영자의 설정과 로그인으로 가는 링크만 둔다. Kimi 는 `config.toml`, `credentials`, `oauth`, `device_id` 이고 Vibe 는 `config.toml`, `.env`, `prompts` 다.
+- Vibe 에는 세션을 저장할 폴더도 환경 변수로 준다. 운영자 설정이 다른 폴더를 적어도 새 홈에 저장한다(§3.5).
 - 호스트 프로세스가 끝나면 홈을 지운다. 서버가 강제로 죽어 남은 홈은 다음 서버가 시작할 때 지운다. 폴더 이름에 서버의 프로세스 번호가 있다(`Runtime_process_folder`).
 - 보통 턴은 지금처럼 운영자의 홈을 쓴다. 저장된 대화를 이어 가야 한다.
+- 이어 갈 대화가 없는 실행은 저장된 세션이 있어도 새로 시작하고, 끝나도 세션을 적지 않는다. Claude Code 와 Codex 도 같다.
+- 폴더를 남겨 두는 과제 완료 검토도 실행이 끝나면 호스트를 닫는다. 검토 글이 호스트의 홈과 함께 사라진다.
 - 사용량 화면이 계정을 가르는 값도 같은 모듈에서 폴더를 읽는다(`Runtime_quota_window`).
 
 ## 5. 다른 방법

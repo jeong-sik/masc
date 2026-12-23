@@ -957,7 +957,7 @@ val start
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
   -> ?muse_home:string
-  -> ?private_home:bool
+  -> ?keeps_session:bool
   -> ?remove_with_host:string list
   -> ?on_host_event:(host_event -> unit)
   -> unit
@@ -1005,16 +1005,16 @@ val start
     [Invalid_config] with nothing spawned. Other drivers ignore
     [muse_home].
 
-    A Kimi Code or Mistral Vibe host saves its session in the operator's own
-    folder, where a later start can load it. With [private_home] (default
-    [false]) it saves in a folder made for this host
-    ({!Runtime_acp_home}), so the session ends with the host. A folder
-    that cannot be prepared returns [Invalid_config] with nothing spawned.
-    Other drivers ignore [private_home].
+    A Kimi Code or Mistral Vibe host saves its session in a folder made for
+    this host ({!Runtime_acp_home}), so the session ends with the host. A
+    folder that cannot be prepared returns [Invalid_config] with nothing
+    spawned. With [keeps_session] (default [false]) it saves in the operator's
+    own folder, where a later start can load it. Other drivers ignore
+    [keeps_session].
 
     The folders made for one host are its [--gemini-dir] (Antigravity), the
     [HOME] made for a Grok Build host or a Muse Code host given no
-    [muse_home], the folder of [private_home], and [remove_with_host],
+    [muse_home], the folder a session that is not kept is saved in, and [remove_with_host],
     folders the caller made for this host alone. Once the host's fiber has reaped the child (or never spawned
     it), they are removed, the result goes to [on_host_event] as
     [Host_ended], and only then can {!close_awaiting_reap} return it. A host

@@ -1044,7 +1044,7 @@ let spawn_persistent_entry
       ~agent_compaction
       ~git_author_environment
       ~muse_home
-      ~private_home
+      ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -1110,7 +1110,7 @@ let spawn_persistent_entry
                    ~mcp_server
                    ~native_posture
                    ?muse_home
-                   ~private_home
+                   ~keeps_session
                    ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
                    ~on_host_event:(observe_host ~keeper_name:key.keeper_name)
                    ())
@@ -1177,7 +1177,7 @@ let acquire_persistent_entry
       ~agent_compaction
       ~git_author_environment
       ~muse_home
-      ~private_home
+      ~keeps_session
       ~(config : Runtime_execution.acp_client)
   : (pool_entry, Acp.error) result
   =
@@ -1207,7 +1207,7 @@ let acquire_persistent_entry
         ~agent_compaction
         ~git_author_environment
         ~muse_home
-        ~private_home
+        ~keeps_session
         ~config
     in
     let winner =
@@ -2762,12 +2762,13 @@ let run_without_lifecycle
       , (Keeper_acp_pool.Keeper_folder _ | Keeper_acp_pool.Isolated_per_spawn) ) -> Ok []
   in
   let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
-  (* No later run resumes a sessionless input, so no client saves it in the
-     operator's folder. Claude Code and Codex save none of it either. *)
-  let private_home =
+  (* As on Claude Code and Codex, a sessionless input starts a session of its
+     own whatever the store holds, and settles none. The host of Kimi Code
+     and Mistral Vibe keeps none either, so no later host could load it. *)
+  let claim_session, keeps_session =
     match input_source with
-    | Keeper_request_source.Sessionless _ -> true
-    | Keeper_request_source.Keeper_history _ -> false
+    | Keeper_request_source.Sessionless _ -> Claim.Unsaved, false
+    | Keeper_request_source.Keeper_history _ -> Claim.Saved, true
   in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture
@@ -2899,7 +2900,11 @@ let run_without_lifecycle
       force_fresh_retry
       || rollover_marker_matches ~base_path ~keeper_id:keeper_name ~runtime_id ~session_id
   in
-  let is_resume = Option.is_some claim_plan.previous_settlement && not planned_fresh_rollover in
+  let is_resume =
+    keeps_session
+    && Option.is_some claim_plan.previous_settlement
+    && not planned_fresh_rollover
+  in
   let raw_prepared_messages = prepared.messages in
   (* Only history enters the range projection. Each cut reserves the
      results in the form that the same run will append afterwards. *)
@@ -3141,7 +3146,7 @@ let run_without_lifecycle
     }
   in
   let* claim =
-    Claim.take found ~session:Claim.Saved ~tool_surface_sha256 ~context_frontier ~raw_trace_run
+    Claim.take found ~session:claim_session ~tool_surface_sha256 ~context_frontier ~raw_trace_run
   in
   let started_at = Time_compat.now () in
   (* The point at which the host compacts during a turn, against the same limit
@@ -3822,7 +3827,7 @@ let run_without_lifecycle
           ~pinned_tool_specs
           ~git_author_environment
           ~muse_home
-          ~private_home
+          ~keeps_session
           ~config
         |> Result.map_error start_failure
       in
@@ -3878,7 +3883,7 @@ let run_without_lifecycle
             ~mcp_server
             ~native_posture
             ?muse_home
-            ~private_home
+            ~keeps_session
             ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
             ~on_host_event:(observe_host ~keeper_name)
             ()

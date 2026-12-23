@@ -374,6 +374,11 @@ let install () =
         | Ok () ->
         Option.iter Eio.Switch.check sw;
         Eio.Switch.run (fun review_sw ->
+          (* A cleanup that fails is logged and does not undo the review that
+             already finished. *)
+          let left detail =
+            Log.Keeper.error ~keeper_name "completion review cleanup: %s" detail
+          in
           let review_root = match execution_owner with
             | Some owner ->
               (match Fs_compat.get_fs_opt () with
@@ -384,18 +389,18 @@ let install () =
                          { detail = "review journal filesystem is unavailable" }))
                | Some fs ->
                  Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 Eio.Path.(fs / owner.session_root);
+                 Eio.Switch.on_release review_sw (fun () ->
+                   Keeper_isolated_walk.release_review_host ~keeper_name
+                   |> Result.iter_error (fun failure ->
+                     left (Keeper_isolated_walk.cleanup_failure_to_string failure)));
                  Ok owner.session_root)
             | None ->
               let root = Runtime_process_folder.create ~purpose:"completion-review" in
               (* The review's official client makes its private folders under
                  the user config directory, named for this root
-                 ([Keeper_native_cwd.base_folder]). A cleanup that fails is
-                 logged and does not undo the review that already finished;
-                 what stayed is left with the root. *)
+                 ([Keeper_native_cwd.base_folder]). What a failed cleanup
+                 leaves stays with the root. *)
               let release () =
-                let left detail =
-                  Log.Keeper.error ~keeper_name "completion review cleanup: %s" detail
-                in
                 match Unix.realpath root with
                 | exception Unix.Unix_error (error, _, _) ->
                   left (Printf.sprintf "%s: %s" root (Unix.error_message error))

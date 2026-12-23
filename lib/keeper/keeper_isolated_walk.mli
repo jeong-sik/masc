@@ -54,6 +54,12 @@ val remove_config_folders :
   config_dir:string option -> resolved_walk_base ->
   (unit, removal_error * removal_error list) result
 
+val release_review_host : keeper_name:string -> (unit, cleanup_failure) result
+(** Closes every ACP host started under [keeper_name]. A completion review
+    that keeps its folder for a later attempt still ends its host with the
+    run: no later run resumes the session, and the review's text is in the
+    host's own folder until the host ends. *)
+
 val release_review_folders :
   config_dir:string option -> keeper_name:string -> canonical_base:string ->
   (unit, cleanup_failure) result

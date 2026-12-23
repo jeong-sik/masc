@@ -300,6 +300,11 @@ let evicted evict =
     Error (Eviction_failed (Close_raised (Printexc.to_string exn)))
 ;;
 
+let release_review_host ~keeper_name =
+  Eio.Cancel.protect (fun () ->
+    evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+;;
+
 (* A completion review's temporary root has no walk base, but its official
    client makes the same private folders, named for the root, and an ACP host
    of the review stays pooled under the review's own name after the turn. The

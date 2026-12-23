@@ -100,6 +100,7 @@
 .mdl-option[data-active="true"], button.mdl-option:hover { background: var(--button-ghost-bg-hover); }
 .mdl-option:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--selection-bg); }
 .mdl-option-name { overflow-wrap: anywhere; }
+.mdl-option[data-more="true"] > .mdl-option-name { color: var(--info-fg); }
 .mdl-option-side { display: inline-flex; flex: none; align-items: center; gap: var(--sp-1); color: var(--fg-3); font-size: var(--fs-11); }
 
 /* ── The fields of a step ── */

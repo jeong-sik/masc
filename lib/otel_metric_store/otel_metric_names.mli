@@ -81,10 +81,6 @@ val metric_keeper_waiting_keeper_count : string
     cardinality. *)
 val metric_schedule_payload_unsupported_total : string
 
-(** Counter for bind-required guard rejects. Labels: [tool],
-    [agent_name], and [reason]. *)
-val metric_tool_bind_required_guard : string
-
 (** Counter for [Keeper_tool_call_log] async write-queue overflow drops.
     No labels. *)
 val metric_keeper_tool_call_log_queue_dropped : string

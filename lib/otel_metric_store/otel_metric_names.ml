@@ -44,9 +44,6 @@ let metric_keeper_waiting_keeper_count = "masc_keeper_waiting_keeper_count"
 let metric_schedule_payload_unsupported_total =
   Otel_metric_store_core.declare_counter "masc_schedule_payload_unsupported_total"
 
-let metric_tool_bind_required_guard =
-  Otel_metric_store_core.declare_counter "masc_tool_bind_required_guard_total"
-
 (* keeper_tool_call_log async append queue overflow.
    Counts full-I/O tool-call records dropped because the bounded
    best-effort queue is full. No labels (single source). *)

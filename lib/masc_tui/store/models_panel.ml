@@ -220,7 +220,7 @@ let account_menu settings (service : service) (account : account) =
     if service.undecided then []
     else if Option.is_some account.place then
       [
-        item ~ko:"이름을 적은 순서에서만 쓰기" ~en:"Use only where it is named"
+        item ~ko:"평소에는 빼 두기" ~en:"Keep it aside"
           (Save (Keep_aside { service = service.name; account = name }));
       ]
     else
@@ -235,7 +235,7 @@ let account_menu settings (service : service) (account : account) =
   placed
   @ [
       item ~ko:"이름 바꾸기" ~en:"Rename" (Write (Label_of_account name));
-      value settings ~ko:"한 번에 부르는 수" ~en:"Calls at once" (Calls_of_account name);
+      value settings ~ko:"동시에 부르는 수" ~en:"Calls at once" (Calls_of_account name);
       (if account.enabled then item ~ko:"끄기" ~en:"Turn off" (turn false)
        else item ~ko:"켜기" ~en:"Turn on" (turn true));
     ]

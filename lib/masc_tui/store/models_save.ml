@@ -219,7 +219,12 @@ let with_what_it_took (settings : Wire_models.t) action ~before ~saved_as t =
   let took =
     match action with
     | (Change _ | Connect _) when not (String.equal settings.revision saved_as) -> []
-    | Change edit -> Models_beyond.has_narrowed edit ~before settings
+    | Change edit ->
+        Models_beyond.has_narrowed edit ~before settings
+        @ (Models_movers.have_lost edit ~before settings
+          |> Option.map (Models_movers.says Did)
+          |> Option.to_list)
+        @ Option.to_list (Models_movers.says_emptied (Models_movers.emptied ~before settings))
     | Connect _ -> Models_beyond.narrowed_by_an_account ~before settings
     | Take_back | Read_file -> []
   in

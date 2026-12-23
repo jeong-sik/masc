@@ -56,8 +56,11 @@ val suggest :
 
 val items : Wire_models.t -> t -> item list
 
-val unfit : Wire_models.t -> t -> service list
-(** The services whose model of the typed name cannot do the work. *)
+val unfit : Wire_models.t -> t -> unfit list
+(** The model of the typed name, where it cannot do the work. *)
+
+val finds_nothing : Wire_models.t -> t -> bool
+(** Something was typed that names no model, not even one that cannot do the work. *)
 
 val under_cursor : Wire_models.t -> t -> item option
 
@@ -88,14 +91,18 @@ val manner : t -> line -> manner option
 val keeps_manner : t -> line -> spec -> bool
 (** Whether it is what the step asks for now. *)
 
-val nobody_says : line -> bool
-(** Whether neither the catalog nor the server says how hard the model can
-    think. An official client judges that for itself. *)
+type unsaid =
+  | By_nobody  (** Neither the catalog nor a server says it. *)
+  | Not_by_every_account  (** A step can call one that does not. *)
+
+val unsaid_efforts : t -> line -> unsaid option
+(** Why it is open how hard the model can think. An official client judges that for
+    itself. *)
 
 val efforts_to_state : Wire_models.t -> t -> line -> effort list option
 (** What a person says with the choice: that the model takes every effort that
-    was offered. [None] when no effort goes out with the line, and where somebody
-    says which ones it takes. *)
+    was offered. [None] when no effort goes out with the line, and where it is said
+    which ones it takes. *)
 
 val said_of_images : line -> bool option
 (** Whether the model reads them, as far as anybody says. *)
@@ -143,7 +150,7 @@ val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
 
 val listed_as : t -> line -> Wire_model_listing.model option
-(** What a server said of the model, whether or not the catalog knows it. *)
+(** As {!Models_items.said_of}. *)
 
 (** {1 Moving and writing} *)
 

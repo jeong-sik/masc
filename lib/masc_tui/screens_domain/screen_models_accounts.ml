@@ -41,7 +41,7 @@ let at_the_end view (service : service) (account : account) =
   in
   let aside =
     if is_aside service account then
-      [ Say.make ~ko:"이름을 적은 순서에서만 씁니다" ~en:"Used only where it is named" ]
+      [ Say.make ~ko:"평소에는 빼 둡니다" ~en:"Kept aside" ]
     else []
   in
   let refused = Option.to_list (Models_standing.refused ~clock:view.clock account) in
@@ -196,7 +196,7 @@ let lines view =
   let logins = login_width view ~labels ~bars services in
   let of_service = service_lines view ~labels ~logins ~bars in
   let head =
-    title view ~ko:"계정" ~en:"Accounts"
+    title view ~ko:"함께 쓰는 모델 계정" ~en:"Shared model accounts"
       ~about:
         (match List.filter Models_rows.takes_turns services with
          | [] -> []

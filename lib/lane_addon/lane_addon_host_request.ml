@@ -53,87 +53,79 @@ let text fields key =
   | Some _ | None -> Error (key ^ " requires a non-blank string")
 
 let read_records fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key [ "kind"; "request_id"; "source_id"; "after"; "since" ])) fields with
-  | Some (key, _) -> Error ("a read_records request has no key " ^ key)
-  | None ->
-    let* request_id = text fields "request_id" in
-    let* source_id = text fields "source_id" in
-    let* after =
-      match List.assoc_opt "after" fields with
-      | None | Some `Null -> Ok None
-      | Some (`String cursor) -> Ok (Some cursor)
-      | Some _ -> Error "after must be a cursor string or null"
-    in
-    let* since =
-      match List.assoc_opt "since" fields with
-      | None | Some `Null -> Ok None
-      | Some (`Int at) when at >= 0 -> Ok (Some (Float.of_int at))
-      | Some (`Float at) when Float.is_finite at && at >= 0. -> Ok (Some at)
-      | Some _ -> Error "since must be a Unix time from 0, or null"
-    in
-    let* start =
-      match after, since with
-      | None, None -> Ok Lane_addon_records.From_beginning
-      | Some cursor, None -> Ok (Lane_addon_records.After cursor)
-      | None, Some at -> Ok (Lane_addon_records.Since at)
-      | Some _, Some _ -> Error "a read_records request names after or since, not both"
-    in
-    Ok (Read_records { request_id; source_id; start })
+  let* () = Json_decode_fields.object_members ~context:"read_records request"
+    ~required:[ "kind"; "request_id"; "source_id" ] ~optional:[ "after"; "since" ] fields in
+  let* request_id = text fields "request_id" in
+  let* source_id = text fields "source_id" in
+  let* after =
+    match List.assoc_opt "after" fields with
+    | None | Some `Null -> Ok None
+    | Some (`String cursor) -> Ok (Some cursor)
+    | Some _ -> Error "after must be a cursor string or null"
+  in
+  let* since =
+    match List.assoc_opt "since" fields with
+    | None | Some `Null -> Ok None
+    | Some (`Int at) when at >= 0 -> Ok (Some (Float.of_int at))
+    | Some (`Float at) when Float.is_finite at && at >= 0. -> Ok (Some at)
+    | Some _ -> Error "since must be a Unix time from 0, or null"
+  in
+  let* start =
+    match after, since with
+    | None, None -> Ok Lane_addon_records.From_beginning
+    | Some cursor, None -> Ok (Lane_addon_records.After cursor)
+    | None, Some at -> Ok (Lane_addon_records.Since at)
+    | Some _, Some _ -> Error "a read_records request names after or since, not both"
+  in
+  Ok (Read_records { request_id; source_id; start })
 
 let read_file fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key [ "kind"; "request_id"; "source_id"; "commit"; "path" ])) fields with
-  | Some (key, _) -> Error ("a read_file request has no key " ^ key)
-  | None ->
-    let* request_id = text fields "request_id" in
-    let* source_id = text fields "source_id" in
-    let* commit = text fields "commit" in
-    let* path = text fields "path" in
-    Ok (Read_file { request_id; source_id; commit; path })
+  let* () = Json_decode_fields.object_members ~context:"read_file request"
+    ~required:[ "kind"; "request_id"; "source_id"; "commit"; "path" ] fields in
+  let* request_id = text fields "request_id" in
+  let* source_id = text fields "source_id" in
+  let* commit = text fields "commit" in
+  let* path = text fields "path" in
+  Ok (Read_file { request_id; source_id; commit; path })
 
 let read_result fields =
-  let keys = ["kind"; "request_id"; "original_request_id"; "source_id"; "sha256"; "offset"] in
-  if List.sort String.compare (List.map fst fields) <> List.sort String.compare keys then
-    Error "read_result requires exactly kind, request_id, original_request_id, source_id, sha256 and offset"
-  else
-    let* request_id = text fields "request_id" in
-    let* original_request_id = text fields "original_request_id" in
-    let* source_id = match List.assoc_opt "source_id" fields with
-      | Some `Null -> Ok None
-      | Some (`String source) when String.trim source <> "" -> Ok (Some source)
-      | Some _ | None -> Error "source_id must name the original source or be null for source-free requests" in
-    let* sha256 = text fields "sha256" in
-    let* () = if String.length sha256 = 64 && String.for_all
-        (function '0'..'9' | 'a'..'f' -> true | _ -> false) sha256 then Ok ()
-      else Error "sha256 requires the advertised lowercase SHA-256" in
-    let* offset = match List.assoc_opt "offset" fields with
-      | Some (`Int offset) when offset >= 0 -> Ok offset
-      | Some _ | None -> Error "offset must be a nonnegative integer" in
-    Ok (Read_result {request_id; original_request_id; source_id; sha256; offset})
+  let* () = Json_decode_fields.object_members ~context:"read_result request"
+    ~required:[ "kind"; "request_id"; "original_request_id"; "source_id"; "sha256"; "offset" ] fields in
+  let* request_id = text fields "request_id" in
+  let* original_request_id = text fields "original_request_id" in
+  let* source_id = match List.assoc_opt "source_id" fields with
+    | Some `Null -> Ok None
+    | Some (`String source) when String.trim source <> "" -> Ok (Some source)
+    | Some _ | None -> Error "source_id must name the original source or be null for source-free requests" in
+  let* sha256 = text fields "sha256" in
+  let* () = if String.length sha256 = 64 && String.for_all
+      (function '0'..'9' | 'a'..'f' -> true | _ -> false) sha256 then Ok ()
+    else Error "sha256 requires the advertised lowercase SHA-256" in
+  let* offset = match List.assoc_opt "offset" fields with
+    | Some (`Int offset) when offset >= 0 -> Ok offset
+    | Some _ | None -> Error "offset must be a nonnegative integer" in
+  Ok (Read_result {request_id; original_request_id; source_id; sha256; offset})
 
 let ask fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key [ "kind"; "request_id"; "questions"; "context" ])) fields with
-  | Some (key, _) -> Error ("an ask request has no key " ^ key)
-  | None ->
-    let* request_id = text fields "request_id" in
-    let* questions =
-      Lane_addon_asks.questions_of_json (Option.value (List.assoc_opt "questions" fields) ~default:`Null)
-    in
-    let* context =
-      match List.assoc_opt "context" fields with
-      | None | Some `Null -> Ok None
-      | Some (`String context) -> Ok (Some context)
-      | Some _ -> Error "context must be a string or null"
-    in
-    Ok (Ask { request_id; questions; context })
+  let* () = Json_decode_fields.object_members ~context:"ask request"
+    ~required:[ "kind"; "request_id"; "questions" ] ~optional:[ "context" ] fields in
+  let* request_id = text fields "request_id" in
+  let* questions = Lane_addon_asks.questions_of_json (List.assoc "questions" fields) in
+  let* context =
+    match List.assoc_opt "context" fields with
+    | None | Some `Null -> Ok None
+    | Some (`String context) -> Ok (Some context)
+    | Some _ -> Error "context must be a string or null"
+  in
+  Ok (Ask { request_id; questions; context })
 
 let withdraw_ask fields =
-  match List.find_opt (fun (key, _) -> not (List.mem key [ "kind"; "request_id"; "ask_id"; "reason" ])) fields with
-  | Some (key, _) -> Error ("a withdraw_ask request has no key " ^ key)
-  | None ->
-    let* request_id = text fields "request_id" in
-    let* ask_id = text fields "ask_id" in
-    let* reason = text fields "reason" in
-    Ok (Withdraw_ask { request_id; ask_id; reason })
+  let* () = Json_decode_fields.object_members ~context:"withdraw_ask request"
+    ~required:[ "kind"; "request_id"; "ask_id"; "reason" ] fields in
+  let* request_id = text fields "request_id" in
+  let* ask_id = text fields "ask_id" in
+  let* reason = text fields "reason" in
+  Ok (Withdraw_ask { request_id; ask_id; reason })
 
 let request_of_json = function
   | `Assoc fields as json ->

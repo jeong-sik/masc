@@ -27,16 +27,12 @@ let request_to_json {id; operation} =
 ;;
 
 let parse fields =
-  let keys = List.map fst fields in
   let text key = match List.assoc_opt key fields with
     | Some (`String s) when String.trim s <> "" -> Ok s
     | Some _ | None -> Error (key ^ " must be a non-blank string")
   in
-  let only extra =
-    let allowed = "kind" :: "request_id" :: extra in
-    if List.length keys = List.length (List.sort_uniq String.compare keys)
-       && List.for_all (fun key -> List.mem key allowed) keys
-    then Ok () else Error "unexpected or duplicate storage request field"
+  let only optional =
+    Json_decode_fields.object_members ~context:"storage request" ~required:["kind"; "request_id"] ~optional fields
   in
   let location extra =
     let* () = only ("storage" :: "directory" :: extra) in

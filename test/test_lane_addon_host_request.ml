@@ -55,6 +55,7 @@ let test_a_read_request_is_strict () =
    | Ok _ | Error _ -> fail "a whole-second time must decode");
   List.iter (fun (label, fields) -> check bool label true (Result.is_error (Host.listing_of_json (read fields))))
     [ "an unknown key", [ "request_id", `String "r"; "source_id", `String "board"; "limit", `Int 5 ]
+    ; "a repeated key", [ "request_id", `String "r"; "source_id", `String "board"; "source_id", `String "other" ]
     ; "a cursor that is not a string", [ "request_id", `String "r"; "source_id", `String "board"; "after", `Int 3 ]
     ; "a cursor and a time", [ "request_id", `String "r"; "source_id", `String "board"; "after", `String "c"
                              ; "since", `Float 1.5e9 ]
@@ -71,6 +72,9 @@ let test_a_file_request_is_strict () =
   (match Host.listing_of_json (file [ "request_id", `String "f"; "source_id", `String "repo"; "commit", `String "abc"; "path", `String "a.md" ]) with
    | Ok [ Host.Read_file { path; _ } ] -> check string "the path" "a.md" path
    | Ok _ | Error _ -> fail "a file request must decode");
+  check bool "a repeated path is refused" true
+    (Result.is_error (Host.listing_of_json (file [ "request_id", `String "f"; "source_id", `String "repo"; "commit", `String "abc"
+                                                 ; "path", `String "a.md"; "path", `String "b.md" ])));
   check bool "no path is refused" true
     (Result.is_error (Host.listing_of_json (file [ "request_id", `String "f"; "source_id", `String "repo"; "commit", `String "abc" ])))
 
@@ -85,6 +89,10 @@ let test_question_requests_are_strict () =
    | Ok _ | Error _ -> fail "an ask and a withdrawal must decode");
   List.iter (fun (label, item) -> check bool label true (Result.is_error (Host.listing_of_json (listing [ item ]))))
     [ "an ask without questions", `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [] ]
+    ; "an ask with a repeated context", `Assoc [ "kind", `String "ask"; "request_id", `String "a"; "questions", `List [ question ]
+                                               ; "context", `String "one"; "context", `String "two" ]
+    ; "a withdrawal with a repeated reason", `Assoc [ "kind", `String "withdraw_ask"; "request_id", `String "w"; "ask_id", `String "a"
+                                                    ; "reason", `String "one"; "reason", `String "two" ]
     ; "a question nobody can answer", `Assoc [ "kind", `String "ask"; "request_id", `String "a"
                                              ; "questions", `List [ `Assoc [ "question_id", `String "q"; "header", `String "H"; "prompt", `String "P"
                                                                           ; "choices", `List []; "mode", `String "single"

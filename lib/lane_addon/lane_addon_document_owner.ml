@@ -28,8 +28,9 @@ let encode ~root ~source_path owner =
     "keeper",keeper; "revision",revision]) ^ "\n"
 let decode_row ~root ~source_path row = match Yojson.Safe.from_string row with
   | exception Yojson.Json_error message -> Error message
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-      = ["keeper";"revision";"root";"source_path"] ->
+  | json ->
+      let* fields = Json_decode_fields.object_fields ~context:"declaration ownership row"
+        ~required:["root";"source_path";"keeper";"revision"] json in
       if List.assoc "root" fields <> `String root
          || List.assoc "source_path" fields <> `String source_path
       then Error "a row names another declaration"
@@ -38,7 +39,6 @@ let decode_row ~root ~source_path row = match Yojson.Safe.from_string row with
        | `String keeper, revision when String.trim keeper <> "" ->
            let* revision = digest revision in Ok (Some {keeper;revision})
        | _ -> Error "a row names neither an owner nor nobody")
-  | _ -> Error "a row has another shape than this build writes"
 let incomplete = "the last row is incomplete"
 let unreadable ~path message =
   Printf.sprintf "declaration ownership record %s: %s" path message

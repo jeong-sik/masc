@@ -39,11 +39,6 @@ let field key json = let* fields = object_ json in
 let text = function `String value when String.trim value<>"" -> Ok value | _ -> Error "expected non-blank text"
 let integer = function `Int value when value>=0 -> Ok value | _ -> Error "expected nonnegative sequence"
 let get key parse json = let* value = field key json in parse value
-let exact allowed json = let* fields = object_ json in
-  let names = List.map fst fields in
-  if List.length names<>List.length (List.sort_uniq String.compare names)
-    || List.exists (fun key -> not (List.mem key allowed)) names
-  then Error "unknown or duplicate subscription field" else Ok ()
 let rec array parse = function
   | `List [] -> Ok []
   | `List (value::rest) -> let* value = parse value in let* rest = array parse (`List rest) in Ok (value::rest)
@@ -66,15 +61,16 @@ let json s = `Assoc ["keeper_name",`String s.keeper_name;"run_id",`String s.run_
   "installation_id",`String s.installation_id;"output_id",`String s.output_id;
   "wake",`Bool s.wake]
 let decode_identity value =
-  let* () = exact ["keeper_name";"run_id";"installation_id";"output_id"] value in
+  let* _ = Json_decode_fields.object_fields ~context:"subscription identity"
+    ~required:["keeper_name";"run_id";"installation_id";"output_id"] value in
   let* keeper_name = get "keeper_name" text value in let* run_id = get "run_id" text value in
   let* installation_id = get "installation_id" text value in let* output_id = get "output_id" text value in
   Ok {keeper_name;run_id;installation_id;output_id;wake=false}
 let decode value =
-  let* () = exact ["keeper_name";"run_id";"installation_id";"output_id";"wake"] value in
+  let* fields = Json_decode_fields.object_fields ~context:"subscription"
+    ~required:["keeper_name";"run_id";"installation_id";"output_id"] ~optional:["wake"] value in
   let* keeper_name = get "keeper_name" text value in let* run_id = get "run_id" text value in
   let* installation_id = get "installation_id" text value in let* output_id = get "output_id" text value in
-  let* fields = object_ value in
   let* wake = match List.assoc_opt "wake" fields with
     | None -> Ok false
     | Some (`Bool b) -> Ok b
@@ -181,7 +177,8 @@ type cursor = {instance_id:string;sequence:int;receipt:Yojson.Safe.t}
 type cursor_verification = Visible | Durable
 let cursor_payload s bytes =
   let value=Yojson.Safe.from_string bytes in
-  let* () = exact ["subscription";"instance_id";"sequence";"output_sha256"] value in
+  let* _ = Json_decode_fields.object_fields ~context:"subscription cursor"
+    ~required:["subscription";"instance_id";"sequence";"output_sha256"] value in
   let* owner = get "subscription" decode_identity value in
   let* () = if compare_subscription owner s = 0 then Ok () else Error "cursor belongs to another subscription" in
   let* instance_id = get "instance_id" text value in let* sequence = get "sequence" integer value in
@@ -437,8 +434,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
   let* subscriptions,revision = load config in
   (* Read and Acknowledge differ in the fields they accept and in whether the
      request carries a receipt. The rest is shared. *)
-  let reader ~scope ~allowed ~request =
-    let* ()=exact allowed args in
+  let reader ~scope ~required ~request =
+    let* _=Json_decode_fields.object_fields ~context:"subscription reader request" ~required args in
     let* s =
       match Runtime_account_access.keeper_access_environment () with
       | Runtime_account_access.Test_operator_access ->
@@ -557,11 +554,11 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
                    "detail",`String detail])))
   in
   match operation with
-  | Inspect -> let* ()=exact [] args in
+  | Inspect -> let* _=Json_decode_fields.object_fields ~context:"subscription inspection" ~required:[] args in
       Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config subscriptions revision)
   | Save ->
-      let* ()=exact ["expected_source_revision";"subscriptions"] args in
-      let* fields=object_ args in
+      let* fields=Json_decode_fields.object_fields ~context:"subscription save" ~required:["subscriptions"]
+        ~optional:["expected_source_revision"] args in
       let expected=match List.assoc_opt "expected_source_revision" fields with None->`Null|Some value->value in
       let actual=match revision with None->`Null|Some s->`String s in
       if expected<>actual then Error "subscription configuration revision conflict" else
@@ -665,10 +662,10 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
       Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)))
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
-        ~allowed:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
+        ~required:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)
   | Acknowledge ->
       reader ~scope:Keeper_access_scope.Private_mutate
-        ~allowed:["run_id";"installation_id";"output_id";"receipt"]
+        ~required:["run_id";"installation_id";"output_id";"receipt"]
         ~request:(fun () -> field "receipt" args |> Result.map (fun receipt -> Acknowledging receipt)))))
   in
   (match operation, result with
@@ -699,9 +696,7 @@ let operation_of_args args = get "operation" (function
 let handle_with ~io ?access ?keeper_caller ~config ~caller args =
   let* operation = operation_of_args args in
   let* fields = object_ args in
-  if List.length fields<>List.length (List.sort_uniq String.compare (List.map fst fields))
-  then Error "duplicate subscription request field"
-  else dispatch_with ~io ?access ?keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
+  dispatch_with ~io ?access ?keeper_caller ~config ~caller ~operation (`Assoc (List.remove_assoc "operation" fields))
 
 let handle ?access ?keeper_caller ~config ~caller args =
   handle_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller args

@@ -21,13 +21,16 @@ let failure (result : Mcp_protocol.Mcp_types.tool_result) =
   match result.is_error, result._meta with
   | Some true, Some (`Assoc fields) ->
       (match List.filter (fun (name, _) -> name = key) fields with
-       | [_, `Assoc fields] when List.length fields = 2 ->
-           (match List.assoc_opt "class" fields, List.assoc_opt "effect" fields with
-            | Some (`String class_), Some (`String disposition) ->
-                (match Tool_result.tool_failure_class_of_string class_,
-                       Tool_result.failure_effect_disposition_of_string disposition with
-                 | Some class_, Some disposition -> class_, disposition
-                 | _ -> unknown)
-            | _ -> unknown)
+       | [_, record] ->
+           (match Json_decode_fields.object_fields ~context:"Lane failure" ~required:["class"; "effect"] record with
+            | Error _ -> unknown
+            | Ok fields ->
+                (match List.assoc "class" fields, List.assoc "effect" fields with
+                 | `String class_, `String disposition ->
+                     (match Tool_result.tool_failure_class_of_string class_,
+                            Tool_result.failure_effect_disposition_of_string disposition with
+                      | Some class_, Some disposition -> class_, disposition
+                      | _ -> unknown)
+                 | _ -> unknown))
        | _ -> unknown)
   | _ -> unknown

@@ -2,4 +2,4 @@
 (library
  (name lane_addon_tool_result)
  (public_name masc.lane_addon_tool_result)
- (libraries masc.tool_types mcp_protocol yojson))
+ (libraries masc.json_field masc.tool_types mcp_protocol yojson))

@@ -429,9 +429,11 @@ let tell answer =
        print_endline
          (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.")
      else
-       Printf.eprintf
-         "The running server could not ask this account (%s).\n%!"
-         (String.concat ", " (refusal_codes answer)));
+       match refusal_codes answer with
+       | [] -> prerr_endline "The running server could not ask this account and gave no reason."
+       | codes ->
+         Printf.eprintf "The running server could not ask this account (%s).\n%!"
+           (String.concat ", " codes));
   usable
 ;;
 
@@ -539,5 +541,9 @@ let cmd ~base_path ~port =
         "Ask each step of the request on standard input one short question, and print a line \
          for each answer."
         check
+    ; subcommand
+        "check-default"
+        "Ask the configured default order until an account answers, without changing settings."
+        (fun base_path port -> last_check ~base_path ~port)
     ]
 ;;

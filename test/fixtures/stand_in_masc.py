@@ -33,7 +33,7 @@ def found(workspace):
             if account['enabled'] and account['service'] == step['service']
             and account['name'] in step.get('accounts', [account['name']])])
     here = {row['service'] for row in workspace['found'] if row['source'] == 'OWN_LOGIN'}
-    services = [dict(row, signedIn=row['service'] in here if row['installed'] else None)
+    services = [dict(row, signedIn=row.get('signedIn', row['service'] in here if row['installed'] else None))
                 for row in workspace['services']]
     say(dict({key: workspace[key] for key in ('accounts', 'found', 'jobs')}, services=services,
              revision=workspace['revision'], default=default))

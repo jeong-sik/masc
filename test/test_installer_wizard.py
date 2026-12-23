@@ -326,8 +326,9 @@ else:
                 ('auto', '', [key, other_key], 0, None, 0),
                 ('1', '', [key, other_key], 0, None, 1),
                 # Several, and Keepers call one of them already.
-                ('1', '', [login, other_login], 0, None, 0),
-                ('1', '', [login, key], 0, None, 0),
+                ('1', '', [login, other_login], 0, 'check-default', 0),
+                ('1', '', [login, key], 0, 'check-default', 0),
+                ('1', '', [login, key], 1, 'check-default', 1),
                 ('auto', '', [server], 0, None, 0),
                 ('auto', '', [key], 1, 'deepseek', 0),
                 ('auto', 'codex', [login, key], 0, 'codex', 0),
@@ -344,7 +345,9 @@ else:
                         + 'plan_model_step\nfinish_model_step\n')
                     self.assertEqual(result.returncode, code, result.stderr)
                     called = json.loads(receipt.read_text())[:3] if receipt.exists() else None
-                    self.assertEqual(called, connected and ['setup', '--connect', connected])
+                    expected = (['models', 'check-default', '--base-path'] if connected == 'check-default'
+                                else connected and ['setup', '--connect', connected])
+                    self.assertEqual(called, expected)
 
     def test_a_workspace_that_was_here_keeps_its_models_unless_the_run_asks(self):
         for provider, seed, step, code in (('', 1, 'none', 0), ('codex', 1, 'connect', 0), ('codex', 0, None, 1)):

@@ -5,6 +5,7 @@ let of_string = Runtime_account_email_text.of_string
 let to_string = Runtime_account_email_text.to_string
 
 type missing =
+  | Source_absent
   | Source_unavailable
   | Source_unrecognized
   | Not_reported
@@ -13,6 +14,7 @@ type missing =
 [@@deriving enumerate]
 
 let missing_to_string = function
+  | Source_absent -> "the client's login file does not exist"
   | Source_unavailable -> "the client's login file could not be read"
   | Source_unrecognized -> "the client's login file has an unrecognized shape"
   | Not_reported -> "the client's login file names no account email"
@@ -21,6 +23,7 @@ let missing_to_string = function
     "the client runs on a credential from its environment, not on its login file's account"
 
 let missing_to_wire = function
+  | Source_absent -> "source_absent"
   | Source_unavailable -> "source_unavailable"
   | Source_unrecognized -> "source_unrecognized"
   | Not_reported -> "not_reported"
@@ -242,6 +245,7 @@ let read_login_file path parse =
   match
     Eio_guard.run_in_systhread ~label:"account-email" (fun () ->
       match (Unix.stat path).st_kind with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error Source_absent
       | Unix.S_REG ->
         (match Fs_compat.load_file_opt path with
          | Some bytes -> parse bytes

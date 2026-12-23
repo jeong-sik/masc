@@ -115,8 +115,8 @@ let own_login config logins (service : Services.t) =
          (* The file of the settings, which a sign-out leaves without an
             account. *)
          | Claude_code | Acp _ | Http _ -> Signed_out)
-      | [ (_, Error Source_unavailable) ] -> Signed_out
-      | [ (_, Error Source_unrecognized) ] | [] | _ :: _ :: _ -> Unread)
+      | [ (_, Error Source_absent) ] -> Signed_out
+      | [ (_, Error (Source_unavailable | Source_unrecognized)) ] | [] | _ :: _ :: _ -> Unread)
   | Some _ | None -> Unread
 ;;
 

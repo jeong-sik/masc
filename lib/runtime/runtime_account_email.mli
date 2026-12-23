@@ -21,6 +21,7 @@ type t = Runtime_account_email_text.t
 val to_string : t -> string
 
 type missing =
+  | Source_absent  (** the login file path does not exist *)
   | Source_unavailable  (** the login file could not be read *)
   | Source_unrecognized  (** not the document shape this reader knows *)
   | Not_reported  (** the document names no email for this account *)

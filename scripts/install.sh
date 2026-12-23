@@ -185,6 +185,9 @@ print(", ".join(row["label"] for row in here) or "no login and no key")') || ret
     log "found here: $here"
     if [ -z "$service" ] && [ -n "$called" ]; then
       log "Keepers already call $called; connect another with --provider, or in a terminal with masc setup"
+      if [ "${MASC_INSTALL_NO_PING:-}" != 1 ]; then
+        "$DEST" models check-default --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || return 1
+      fi
       MODEL_STEP=connected
       return 0
     elif [ -z "$service" ]; then

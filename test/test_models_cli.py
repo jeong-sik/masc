@@ -156,6 +156,18 @@ class Commands(unittest.TestCase):
             ['LOGIN', True, True, 'claude-code', {'model': 'claude-opus-5-6', 'effort': 'high'}])
         self.assertEqual([services['codex'][key] for key in ('installed', 'signedIn')], [False, None])
 
+    def test_login_file_absence_and_read_failure_have_different_states(self):
+        path = self.root / 'home/.claude.json'
+        path.unlink()
+
+        def claude_signed_in():
+            return next(row['signedIn'] for row in self.found()['services']
+                        if row['service'] == 'claude-code')
+
+        self.assertIs(claude_signed_in(), False)
+        path.mkdir()
+        self.assertIsNone(claude_signed_in())
+
     def test_a_default_that_is_no_order_is_not_a_new_workspace(self):
         # An order put in its place would change what every Keeper calls.
         for default, refusals in (('default = "mian"', [dict(code='order_absent', order='mian')]), ('', [])):

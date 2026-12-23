@@ -46,7 +46,6 @@ describe('keeper chat delivery provenance', () => {
     [{ kind: 'operation', operation_id: 'kmsg-1' }, { kind: 'settled_failure' }],
     [checkpointKey, { kind: 'tool_call', execution_id: 'exec-3', ordinal: 0 }],
     [nativeKey, { kind: 'tool_delivery', ordinal: 2 }],
-    [{ kind: 'fusion_run', request_id: 'fusion-1' }, { kind: 'terminal_result' }],
     [{ kind: 'connector_message', event_id: 'original-event-1' }, { kind: 'accepted_user' }],
     [{ kind: 'workspace_message', request_id: 'workspace-message-1' }, {
       kind: 'tool_call',

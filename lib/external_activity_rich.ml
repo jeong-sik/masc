@@ -82,7 +82,7 @@ let public_block = function
       `Assoc (["t", `String "image"; "url", `String url]
         @ Json_util.string_field_if_present "label" cap))
   | Code { source = None; _ } | Voice _ | Attach _
-  | Svg _ | Trace _ | Thinking _ | Status _ | Fusion _ -> None
+  | Svg _ | Trace _ | Thinking _ | Status _ -> None
 ;;
 
 let rec after ~prefix body =
@@ -161,7 +161,7 @@ let media ~base_path ~keeper (row : Chat.chat_message) =
           (fun id -> entry ~id ~name ~mime_type ~size)
       | Attach _ | Text _ | Heading _ | Table _ | Chart _ | Image _ | Link _ | Voice _
       | Code _ | Mermaid _ | Unordered_list _ | Callout _ | Svg _ | Status _ | Trace _
-      | Thinking _ | Fusion _ -> None) in
+      | Thinking _ -> None) in
   let rec unique seen = function
     | [] -> []
     | (id, _) :: rest when List.mem id seen -> unique seen rest

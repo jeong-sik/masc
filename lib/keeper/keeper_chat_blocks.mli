@@ -8,10 +8,9 @@
     Supported shapes:
     - Explicit server-provided dashboard blocks round-trip through the
       codec: p, h4, ul, callout, table, code, mermaid, svg, voice, attach,
-      image, link, and fusion. Thinking carries assistant
-      reasoning content (empty string for a signature-only [RedactedThinking]) so
-      reload can restore the dashboard thinking UI; [parse_text_to_blocks]
-      never produces one.
+      image, and link. Thinking carries assistant reasoning content (empty
+      string for a signature-only [RedactedThinking]) so reload can restore the
+      dashboard thinking UI; [parse_text_to_blocks] never produces one.
     - A rectangular pipe table with a single header and text cells becomes a
       Table. Retain Markdown for links, images and multi-header tables.
     - Matched fenced code blocks become code blocks with escaped HTML and raw source.
@@ -106,16 +105,6 @@ type attach_block = {
   mime_type : string option;
   size_bytes : int option;
   kind : string option;
-}
-
-(** A reference from a keeper chat message to a fusion deliberation's board
-    post. Carries only ids — the dashboard lazy-fetches the board
-    post by [board_post_id] and renders the panel answers + judge synthesis
-    from its [meta_json]. Kept out of [content] so the keeper observation
-    projection (which reads role/content only) is not polluted. *)
-type fusion_block = {
-  board_post_id : string;
-  run_id : string;
 }
 
 type status_kind =
@@ -216,8 +205,8 @@ type trace_block =
     thinking/reasoning text (empty string for a signature-only [RedactedThinking]);
     [redacted] marks that case so the dashboard renders a placeholder rather
     than an empty card. Not produced by [parse_text_to_blocks] — text-only
-    input — and kept out of [content] so the role/content observation
-    projection is not polluted, mirroring [fusion_block].
+    input — and kept out of [content] so the keeper observation projection,
+    which reads role and content only, is not polluted.
 
     [block_to_yojson]/[block_of_yojson] enforce [redacted = true ==> content
     = ""] at both the encode and decode boundary, so a caller building or a
@@ -275,7 +264,6 @@ type chat_block =
   | Attach of attach_block
   | Image of image_block
   | Link of link_block
-  | Fusion of fusion_block
   | Status of status_block
   | Trace of trace_block
   | Thinking of thinking_block

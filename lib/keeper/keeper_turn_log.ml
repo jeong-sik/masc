@@ -92,7 +92,6 @@ type stimulus =
       }
   | Bootstrap
   | Tool_result of { receipt : string }
-  | Fusion of { run : string }
   | Schedule of
       { schedule : string
       ; occurrence : string

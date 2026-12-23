@@ -727,8 +727,7 @@ let owner_speaker : Store.speaker =
   { speaker_id = None; speaker_name = None; speaker_authority = Store.Owner }
 
 (* The recent conversation a direct turn shows names each user line's writer.
-   A Fusion judgement is anyone's: its row keeps no record of what the
-   deliberation read. The Keeper's own lines and tool names add none (RFC
+   The Keeper's own lines and tool names add none (RFC
    a-turn-that-read-others-text-asks-before-acting-outward §3.5, §7 item 8). *)
 let test_the_recent_conversation_names_its_user_lines_writers () =
   let module MS = Masc.Keeper_world_observation_message_scope in
@@ -761,10 +760,6 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     ; sender_workspace_id = Some "T1"
     }
   in
-  let fusion_line =
-    delivered (D.Fusion_run (request_id "fusion-1"))
-      (msg ~ts:4.0 ~role:Store.Role.Assistant "Fusion deliberation: ship it")
-  in
   let reply_line =
     delivered (D.Operation (request_id "kmsg-1")) (msg ~ts:3.0 ~role:Store.Role.Assistant "답")
   in
@@ -778,7 +773,6 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
     [ owner_line (Some person) "질문"
     ; slack_line
     ; reply_line
-    ; fusion_line
     ; tool_line
     ; msg ~ts:6.0 ~speaker:keeper_speaker ~role:Store.Role.User "from a keeper"
     ; owner_line None "no sender"
@@ -786,12 +780,11 @@ let test_the_recent_conversation_names_its_user_lines_writers () =
   in
   let lines = MS.recent_direct_conversation_of_messages rows in
   check (list string) "every line is shown"
-    [ "user"; "user"; "assistant"; "assistant"; "tool_call"; "user"; "user" ]
+    [ "user"; "user"; "assistant"; "tool_call"; "user"; "user" ]
     (List.map (fun (line : MS.recent_direct_line) -> MS.direct_line_role_to_label line.role) lines);
   check (list string) "the writers, in order"
     [ shown (L.Masc_person person)
     ; shown (L.Slack_account (Some "T1", "U1"))
-    ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ; shown L.Unknown_writer
     ]

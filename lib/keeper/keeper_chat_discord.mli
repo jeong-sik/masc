@@ -167,9 +167,9 @@ module For_testing : sig
   val rich_embeds_of_text : string -> Discord_rest_client.embed list
   (** Project text-derived server chat blocks into Discord embeds. Text,
       list/callout/table, trace, and thinking blocks are omitted because
-      the text message already carries the reply. Image/link/audio/fusion
-      cards use existing channel-native projection paths; code and Mermaid
-      are rendered into embeds for richer Discord delivery. *)
+      the text message already carries the reply. Image/link/audio cards use
+      existing channel-native projection paths; code and Mermaid are rendered
+      into embeds for richer Discord delivery. *)
 
   val adapter_loop :
     ?authorize:Discord_rest_client.authorization ->

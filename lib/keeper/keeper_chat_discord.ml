@@ -160,7 +160,6 @@ let rich_embed_of_chat_block = function
   | Keeper_chat_blocks.Svg _
   | Keeper_chat_blocks.Voice _
   | Keeper_chat_blocks.Attach _
-  | Keeper_chat_blocks.Fusion _
   | Keeper_chat_blocks.Status _
   | Keeper_chat_blocks.Trace _
   | Keeper_chat_blocks.Thinking _ -> None

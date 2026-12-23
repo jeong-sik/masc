@@ -3466,7 +3466,7 @@ let operation_slot (row : chat_message) =
   match row.provenance with
   | Some { delivery_key = Operation id; transcript_slot } ->
       Some (Request_id.to_string id, transcript_slot)
-  | Some { delivery_key = (Operation_checkpoint _ | Operation_native _ | Fusion_run _
+  | Some { delivery_key = (Operation_checkpoint _ | Operation_native _
                          | Workspace_message _ | Connector_message _ | Approval_lifecycle _
                          | Autonomous_turn _ | Operator_reply _); _ } | None -> None
 
@@ -3495,7 +3495,7 @@ let tool_operation (row : chat_message) =
       | Operation_checkpoint { operation_id = id; _ }
       | Operation_native { operation_id = id; _ } ->
           Some (Request_id.to_string id)
-      | Fusion_run _ | Workspace_message _ | Connector_message _
+      | Workspace_message _ | Connector_message _
       | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ ->
           None)
   | Some { transcript_slot = (Accepted_user | Terminal_result | Settled_failure

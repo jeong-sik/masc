@@ -56,7 +56,7 @@ Keeper chat preserves the provider stream order and renders interleaved:
 - images, audio, voice, MIDI, video, 9-format documents (`DocumentPreviewCard`
   + app-level lazy `DocumentPageViewerModal`), unified `MediaLightbox`, and
   other multimodal parts;
-- Job, Fusion, and Gate references;
+- Job and Gate references;
 - errors and cancellation.
 
 The UI does not reconstruct this order from timestamps or string prefixes. It
@@ -130,7 +130,7 @@ snapshots; it must not create a second mutable SSOT.
 The dashboard exposes turn duration, time-to-first-token, token throughput,
 provider/model, canonical IDE execution identities, Skill catalog and tool
 execution telemetry, `/health` process identity (`pid`, RSS memory, build
-identity), tool latency, Job/Fusion/Gate latency, queue position, failures, and
+identity), tool latency, Job/Gate latency, queue position, failures, and
 correlation ids. Metrics explain behavior; they do not authorize it.
 
 All error surfaces include a typed code and trace/correlation where available.

@@ -2,10 +2,8 @@
 
 open Result.Syntax
 
-let is_blank s = String.trim s = ""
-
 let answer_source_id ~ask_id ~answered_at =
-  if is_blank ask_id || not (Float.is_finite answered_at) then None
+  if String_util.is_blank ask_id || not (Float.is_finite answered_at) then None
   else Some (Yojson.Safe.to_string (`List [`String ask_id; `Float answered_at]))
 
 (* {1 Choices} *)
@@ -21,8 +19,8 @@ type choice = {
 }
 
 let choice ~choice_id ~label ?description () =
-  if is_blank choice_id then Error Choice_id_blank
-  else if is_blank label then Error Choice_label_blank
+  if String_util.is_blank choice_id then Error Choice_id_blank
+  else if String_util.is_blank label then Error Choice_label_blank
   else Ok { choice_id; label; description }
 
 (* {1 Questions} *)
@@ -63,9 +61,9 @@ let duplicates_of ids =
   go [] [] ids
 
 let question ~question_id ~header ~prompt ~choices ~mode ~free_text =
-  if is_blank question_id then Error Question_id_blank
-  else if is_blank header then Error Header_blank
-  else if is_blank prompt then Error Prompt_blank
+  if String_util.is_blank question_id then Error Question_id_blank
+  else if String_util.is_blank header then Error Header_blank
+  else if String_util.is_blank prompt then Error Prompt_blank
   else
     let answerable =
       match (choices, free_text) with
@@ -123,8 +121,8 @@ let check_discord_origin continuation discord_origin =
 
 let ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref ?task_id ?goal_id
     ~continuation ?discord_origin ~asked_at () =
-  if is_blank ask_id then Error Ask_id_blank
-  else if is_blank keeper_name then Error Keeper_name_blank
+  if String_util.is_blank ask_id then Error Ask_id_blank
+  else if String_util.is_blank keeper_name then Error Keeper_name_blank
   else if questions = [] then Error No_questions
   else
     match duplicates_of (List.map (fun q -> q.question_id) questions) with
@@ -201,7 +199,7 @@ let validate_response (q : question) response =
       (* Choices are suggestions to a human, not a restriction on their answer.
          The question's free_text field describes the author's offered input;
          an operator can always supply an alternative in their own words. *)
-      if is_blank text then [ Free_text_blank { question_id = q.question_id } ] else []
+      if String_util.is_blank text then [ Free_text_blank { question_id = q.question_id } ] else []
   | Chose { choice_ids } -> validate_chose q choice_ids
 
 let parse_question_answers ~questions ~submissions =

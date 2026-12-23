@@ -30,7 +30,7 @@ let unavailable_reason_of_state = function
 
 let unavailable_reason () = unavailable_reason_of_state (connector_state ())
 
-let configure_file_token value = Atomic.set file_token (Env_config_core.trim_opt value)
+let configure_file_token value = Atomic.set file_token (String_util.option_trim value)
 
 let credential_source_to_string = function
   | `File -> "file"
@@ -42,7 +42,7 @@ let raw_token_with_source () =
   match Atomic.get file_token with
   | Some token -> Some token, `File
   | None ->
-    (match Env_config_core.raw_value_opt "TELEGRAM_BOT_TOKEN" |> Env_config_core.trim_opt with
+    (match Env_config_core.raw_value_opt "TELEGRAM_BOT_TOKEN" |> String_util.option_trim with
      | Some token -> Some token, `Env
      | None -> None, `None)
 ;;

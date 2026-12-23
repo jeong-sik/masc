@@ -25,13 +25,6 @@ type scope_classification =
   | Active of t
   | Retired of retired_scope
 
-let is_lowercase_sha256_hex s =
-  String.length s = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       s
 ;;
 
 let hashed_retired_scope ~prefix ~make stored =
@@ -39,7 +32,7 @@ let hashed_retired_scope ~prefix ~make stored =
   then (
     let plen = String.length prefix in
     let scope_hash = String.sub stored plen (String.length stored - plen) in
-    if is_lowercase_sha256_hex scope_hash then Some (make scope_hash) else None)
+    if String_util.is_lowercase_sha256_hex scope_hash then Some (make scope_hash) else None)
   else None
 ;;
 

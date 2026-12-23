@@ -71,14 +71,8 @@ let classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at =
 
 let parse_diff_query ~scope ~keeper ~window ~from_rev ~to_rev =
   let open Result.Syntax in
-  let trim_opt = function
-    | None -> None
-    | Some s ->
-      let t = String.trim s in
-      if String.equal t "" then None else Some t
-  in
   let* parsed_scope =
-    match trim_opt scope, trim_opt keeper with
+    match String_util.option_trim scope, String_util.option_trim keeper with
     | None, None -> Error ("scope", "scope parameter is required (world or keeper name)")
     | Some "world", None -> Ok Scope_world
     | Some "world", Some _ -> Error ("keeper", "keeper parameter is not valid when scope=world")
@@ -100,7 +94,7 @@ let parse_diff_query ~scope ~keeper ~window ~from_rev ~to_rev =
       else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
   in
   let* parsed_range =
-    match trim_opt window, trim_opt from_rev, trim_opt to_rev with
+    match String_util.option_trim window, String_util.option_trim from_rev, String_util.option_trim to_rev with
     | None, None, None -> Ok (Range_window Window_24h)
     | Some w, None, None ->
       (match window_of_string w with

@@ -21,8 +21,6 @@ type t = {
   warning : string option;
 }
 
-let trim_opt = Env_config_core.trim_opt
-
 let strip_trailing_slashes path =
   let rec loop idx =
     if idx <= 1 then String.sub path 0 idx
@@ -45,7 +43,7 @@ let dir_exists path =
 
 let resolution_source_opt ?resolution_source () =
   match resolution_source with
-  | Some raw -> trim_opt (Some raw)
+  | Some raw -> String_util.option_trim (Some raw)
   | None -> Option.map Workspace_root.source_label (Workspace_root.adopted_source ())
 
 let unix_error_to_string err op arg =

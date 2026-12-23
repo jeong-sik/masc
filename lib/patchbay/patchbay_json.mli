@@ -32,8 +32,6 @@ val check_allowed_fields :
 val require_field :
   ctx:string -> (string * 'a) list -> string -> ('a, string) result
 
-val is_blank : string -> bool
-
 val require_string :
   ctx:string -> (string * Yojson.Safe.t) list -> string -> (string, string) result
 

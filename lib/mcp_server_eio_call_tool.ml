@@ -178,12 +178,6 @@ module For_testing = struct
     record_mcp_server_operation_duration_sample
 end
 
-let nonempty_string_opt = function
-  | Some value ->
-      let trimmed = String.trim value in
-      if trimmed = "" then None else Some trimmed
-  | None -> None
-
 type keeper_runtime_mcp_log_context = {
   keeper_name : string;
   agent_name : string option;
@@ -212,7 +206,7 @@ let runtime_mcp_keeper_log_context_of_entry
     match Json_util.get_string_nonempty arguments "session_id" with
     | Some _ as session_id -> session_id
     | None ->
-        (match nonempty_string_opt mcp_session_id with
+        (match String_util.option_trim mcp_session_id with
          | Some _ as session_id -> session_id
          | None -> Some trace_id)
   in
@@ -714,7 +708,7 @@ let handle_call_tool_eio ~execute_tool_eio ~maybe_emit_resource_notifications
   let telemetry_session_id =
     match Json_util.get_string_nonempty arguments "session_id" with
     | Some _ as session_id -> session_id
-    | None -> nonempty_string_opt mcp_session_id
+    | None -> String_util.option_trim mcp_session_id
   in
   let telemetry_operation_id = Json_util.get_string_nonempty arguments "operation_id" in
   let telemetry_worker_run_id = Json_util.get_string_nonempty arguments "worker_run_id" in

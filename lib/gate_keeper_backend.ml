@@ -16,11 +16,6 @@ type connector_delivery =
   ; fork_candidate : Keeper_fork_dialogue.address option
   }
 
-let non_empty_opt value =
-  match String.trim value with
-  | "" -> None
-  | trimmed -> Some trimmed
-
 (* ── Dispatch ────────────────────────────────────────────────── *)
 
 let normalized_context_value value =
@@ -164,7 +159,7 @@ let metadata_value key metadata =
   | None -> None
 
 let assoc_string_if_present key value =
-  match non_empty_opt value with
+  match String_util.trim_nonempty value with
   | None -> []
   | Some value -> [ (key, value) ]
 
@@ -182,7 +177,7 @@ let gate_address ~channel ~channel_workspace_id ?conversation_id
 let surface_for_channel_context ~channel ~channel_workspace_id ?conversation_id
     ?external_message_id () =
   let label =
-    match non_empty_opt channel with
+    match String_util.trim_nonempty channel with
     | Some lane -> lane
     | None -> "gate"
   in
@@ -197,7 +192,7 @@ let conversation_id_for_channel_context ~channel ~channel_workspace_id ~metadata
   match metadata_value "conversation_id" metadata with
   | Some value -> Some value
   | None ->
-    (match non_empty_opt channel, non_empty_opt channel_workspace_id with
+    (match String_util.trim_nonempty channel, String_util.trim_nonempty channel_workspace_id with
      | Some lane, Some workspace_id ->
        Some (Printf.sprintf "gate:%s:workspace:%s" lane workspace_id)
      | _ -> None)
@@ -205,7 +200,7 @@ let conversation_id_for_channel_context ~channel ~channel_workspace_id ~metadata
 let external_message_id_for_channel_context ~idempotency_key ~metadata =
   match metadata_value "external_message_id" metadata with
   | Some value -> Some value
-  | None -> non_empty_opt idempotency_key
+  | None -> String_util.trim_nonempty idempotency_key
 
 let reconcile_delivery_metadata key expected metadata =
   let observed =
@@ -240,7 +235,7 @@ let reconcile_delivery_metadata key expected metadata =
    wiring defect, so intake fails closed instead of silently picking one —
    the same discipline as {!reconcile_delivery_metadata}. *)
 let reconcile_gate_workspace_id ~channel_workspace_id ~workspace_id =
-  match non_empty_opt channel_workspace_id, workspace_id with
+  match String_util.trim_nonempty channel_workspace_id, workspace_id with
   | None, None -> Ok ()
   | Some gate, Some typed when String.equal gate typed -> Ok ()
   | Some gate, Some typed ->
@@ -275,7 +270,7 @@ let surface_context_for_metadata ~channel metadata =
   | None -> None
   | Some viewing_context ->
     let label =
-      match non_empty_opt channel with
+      match String_util.trim_nonempty channel with
       | Some lane -> lane
       | None -> "connector"
     in
@@ -480,11 +475,11 @@ let accept_connector_source ~model_choice ~delivery ~clock:_ ~config ~channel ~c
                ; destination_type = "keeper"
                ; destination_id = keeper_name
                ; channel
-               ; actor_id = non_empty_opt channel_user_id
+               ; actor_id = String_util.trim_nonempty channel_user_id
                ; status
                ; modalities =
                    (match delivery.attachments with [] -> [ "text" ] | _ -> [ "text"; "image" ])
-               ; transport = non_empty_opt channel
+               ; transport = String_util.trim_nonempty channel
                ; metadata = receipt_metadata fields metadata
                }
              in
@@ -511,7 +506,7 @@ let accept_connector_with_model ~model_choice ~delivery =
 let dispatch ~clock ~config ~channel
     ~channel_user_id ~channel_user_name ~channel_workspace_id ~keeper_name
     ~idempotency_key ~metadata ~content =
-  let workspace_id = non_empty_opt channel_workspace_id in
+  let workspace_id = String_util.trim_nonempty channel_workspace_id in
   let conversation_id =
     conversation_id_for_channel_context
       ~channel
@@ -530,7 +525,7 @@ let dispatch ~clock ~config ~channel
       ()
   in
   let gate_channel =
-    match non_empty_opt channel with
+    match String_util.trim_nonempty channel with
     | Some lane -> lane
     | None -> "gate"
   in

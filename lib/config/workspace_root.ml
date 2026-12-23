@@ -28,13 +28,6 @@ type error =
       }
   | Unanchored of { source : source; requested : string }
 
-let present value =
-  match value with
-  | None -> None
-  | Some raw ->
-    let trimmed = String.trim raw in
-    if String.equal trimmed "" then None else Some trimmed
-
 let absolute ~cwd path =
   if not (Filename.is_relative path) then Some path
   else Option.map (fun cwd -> Filename.concat cwd path) cwd
@@ -76,7 +69,7 @@ let inferred observation =
   | Some _ | None -> inferred_recorded observation
 
 let resolve observation =
-  match present observation.flag with
+  match String_util.option_trim observation.flag with
   | Some raw -> chosen observation Flag raw
   | None -> inferred observation
 

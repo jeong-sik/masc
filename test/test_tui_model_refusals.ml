@@ -70,6 +70,14 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
   | Count_missing { provider_id; _ } -> Count_missing { account = provider_id }
   | Deadline_missing { provider_id; _ } -> Deadline_missing { account = provider_id }
   | Limit_missing job -> Limit_missing { job = Standalone_lane.to_id job }
+  | Differs_only_in_case { named; name = written; known } ->
+      let named : Answer.named =
+        match named with
+        | Order -> Order_name
+        | Account -> Account_name
+        | Model service -> Model_name { service = name service }
+      in
+      Differs_only_in_case { named; name = written; known }
   | Step_at_fault (Service_table_unknown service) ->
       Unknown_service { place = { owner = None; step = None }; service = name service }
   | Step_at_fault (Job_unanswered { owner = job; _ }) ->
@@ -135,6 +143,9 @@ let refusals : Edit.refusal list =
     Count_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
     Deadline_missing { owner = review; slot_id = "own.small"; provider_id = "own" };
     Limit_missing Librarian_memory;
+    Differs_only_in_case { named = Order; name = "Main"; known = "main" };
+    Differs_only_in_case { named = Account; name = "Own"; known = "own" };
+    Differs_only_in_case { named = Model http; name = "Small"; known = "small" };
     Step_at_fault (Service_table_unknown http);
     Step_at_fault (Job_unanswered { owner = review; waiting = [ http ] });
     at main Unknown_service;

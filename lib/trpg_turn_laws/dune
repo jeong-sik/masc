@@ -1,0 +1,10 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted rules for whose turn it is at a TRPG table, what each act
+;; writes, and which lines the log takes
+;; (proofs/trpg_turns/TrpgTurnLaws.v).
+
+(library
+ (name masc_trpg_turn_laws)
+ (public_name masc.trpg_turn_laws)
+ (wrapped false))

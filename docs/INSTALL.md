@@ -811,7 +811,9 @@ booting.
 
 To go from `v0.88.0` to `v0.89.0`, follow
 [the ordered upgrade guide (Korean)](guides/upgrade-0.88-to-0.89.ko.md). Some of
-its steps work only while the old server is still running.
+its steps work only while the old server is still running. To go from `v0.89.0` to
+`v0.90.0`, [move the model settings to orders (Korean)](guides/upgrade-0.89-to-0.90.ko.md)
+first.
 
 Before upgrading past `v0.88.0`, remove
 `full_health_refresh_timeout_sec` and `full_health_critical_failure_threshold`

@@ -68,7 +68,7 @@ Keeper 목록의 정렬과 보기(`submit_keeper_preference`)는 runtime.toml �
 - 언어·candle 은 닫힌 타입으로, board 정렬은 서버의 `Board_dispatch.sort_order` 로 읽는다. 테마 이름은 열린 이름이라 문자열로 받고, `null` 은 저장한 테마를 지운다. 비었거나 앞뒤에 공백이 붙은 이름은 받지 않는다.
 - 편집 결과가 지금 파일과 같으면(같은 chat 을 다시 열거나, 이미 끈 도움말 안내) 서버는 쓰지 않는다. audit 도 알림도 없고, 응답은 `state: "unchanged"` 다. 비교는 읽을 때와 같은 쓰기 잠금 안에서 한다(`Runtime.edit_config_text_if_changed`).
 - 서버는 `Runtime.edit_config_text` 로 `tui` 이름공간만 고친다. 그래서 `commit_config_text_locked` 를 지나고, `runtime_config_changed` 가 나간다. audit 에는 `tui_preference` 로 남는다. `tui` 키는 Skill catalog 가 읽지 않으므로 skill catalog 를 다시 만들지 않는다. TUI 가 직접 쓸 때도 그랬다.
-- 응답은 변경과 commit receipt(`source_revision`, `durability`, `ignored_legacy_keys` 등)다. 파일 원문은 싣지 않는다.
+- 응답은 변경과 commit receipt(`source_revision`, `durability`, `warnings` 등)다. 파일 원문은 싣지 않는다.
 - TUI 의 `Runtime.edit_config_text` 호출은 모두 지운다.
 - TUI 는 시작할 때 `[tui]` 도 서버에서 읽는다(`GET /api/v1/tui/preferences`). 쓰는 곳과 읽는 곳이 서버 하나라서, 두 프로세스가 runtime.toml 을 서로 다른 경로로 찾아도 TUI 는 서버가 쓴 값을 읽는다. 읽기 권한은 `CanReadState` 다.
 - 쓰기 권한은 `CanAdmin` 그대로다. runtime.toml 은 서버 설정 파일이라서다. 운영자가 Worker 로 좁힌 TUI 는 고른 값을 화면에는 바로 쓰고, 저장하지 못했다는 안내를 한 번 보여 준다.

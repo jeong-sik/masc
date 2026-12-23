@@ -24,7 +24,7 @@ related: ["keeper-events-reach-their-readers"]
 
 ## 1. 지금
 
-1. 배정은 runtime.toml `[runtime.assignments]` 의 `<keeper> = "<순서 이름>"` 줄이다. 런타임 id 도 받는다. 둘 중 무엇도 아닌 값은 설정 검증에서 거절된다(`Runtime.load_list`, `lib/runtime/runtime.mli:388`).
+1. 배정은 runtime.toml `[runtime.assignments]` 의 `<keeper> = "<순서 이름>"` 줄이다. 파일에 없는 순서의 이름은 설정 검증에서 거절된다(`Order_not_declared`, `lib/runtime/runtime_config_validation.ml`).
 2. 배정을 쓰는 길은 넷이고, 모두 CanAdmin 이다.
    - `POST /api/v1/runtime/models`: 「모델」 화면이 부른다(`lib/server/server_routes_http_routes_runtime_models.ml`).
    - `POST /api/v1/runtime/config/raw`: 원문 저장(`lib/server/server_routes_http_routes_runtime_config.ml`).
@@ -43,10 +43,9 @@ related: ["keeper-events-reach-their-readers"]
    - 그 안에서 `Runtime.keeper_assignment_revision` 이 지금 배정을, `Runtime.commit_keeper_assignment` 가 새 배정을 쓴다.
    - commit 은 그 Keeper 줄만 바꾼다. 다른 배정이 달라지는 편집은 거절한다(`lib/runtime/runtime_config_text.ml:52-59`).
    - commit 은 설정을 검증하고 원자적으로 쓰고 catalogue 를 publish 한다. publish 를 보고 대시보드 명단 갱신 신호가 나간다(`Server_runtime_assignment_broadcast`).
-7. 값이 그 Keeper 에 맞는지는 `Runtime.resolve_assignment_for_keeper` 가 타입으로 답한다(`lib/runtime/runtime.mli:908`).
-   - `` `Lane `` 은 고를 수 있는 값, `` `Unavailable `` 은 선언은 됐지만 모델 카탈로그 행이 없는 값, `` `Missing `` 은 선언되지 않았거나 그 Keeper 의 범위 밖인 값이다.
-   - 운영자 Keeper 에는 사람의 런타임이 `` `Missing `` 이다.
-   - 고를 수 있는 값은 `Runtime.lanes`(순서의 이름)와 `Runtime.get_runtime_ids`(런타임 id)로 읽는다.
+7. 고를 수 있는 순서는 `Runtime.keeper_assignment_orders` 가 준다. 파일이 선언한 순서의 이름이다.
+   - 그 이름이 그 Keeper 에 맞는지는 `Runtime.resolve_assignment_for_keeper` 가 타입으로 답한다. `` `Lane `` 이면 고를 수 있다.
+   - 등록되지 않은 Keeper 에는 모든 이름이 `` `Missing `` 이다.
 8. MCP 로 지금 배정을 읽는 길은 `masc_keeper_status` 의 `context_budget.runtime_id` 하나다. 선언된 런타임 목록을 읽는 MCP 도구는 없다.
 9. 공개 MCP 도구는 권한 거절에 MCP 감사 기록을 남기지 않는다(`lib/mcp_server_eio_execute.ml:228`, 공개가 아닌 도구만 남긴다).
 
@@ -74,12 +73,12 @@ related: ["keeper-events-reach-their-readers"]
 ### D2. 도구 모양
 
 - 이름: `masc_keeper_runtime_assign`. 공개 MCP 표면(`Tool_catalog_surfaces.public_mcp_surface_tools`)에 넣는다.
-- 인자: `name`(운영자 Keeper), `runtime_id`(`[runtime.assignments]` 가 받는 값. 순서의 이름이나 런타임 id 다).
+- 인자: `name`(운영자 Keeper), `runtime_id`(`[runtime.assignments]` 가 받는 값. 순서의 이름이다).
 - handler 는 Keeper 판정이 넘긴 이름(`judged_keeper`)만 쓴다. 판정이 이름을 넘기지 않으면(`name` 이 빠진 호출) 거절한다.
-- 쓰기 전에 `resolve_assignment_for_keeper ~keeper_name runtime_id` 로 확인한다.
-  - `` `Lane `` 이면 쓴다.
-  - `` `Unavailable `` 이면 쓰지 않고 `runtime_unavailable` 로 거절한다.
-  - `` `Missing `` 이면 쓰지 않고 `unknown_runtime` 으로 거절한다. 응답에 그 Keeper 가 고를 수 있는 값의 목록을 싣는다. 목록은 `lanes` 와 `get_runtime_ids` 의 id 중 같은 함수가 `` `Lane `` 으로 답한 것이다. 목록을 읽는 다른 MCP 도구가 없어서다.
+- 쓰기 전에 `runtime_id` 가 그 Keeper 가 고를 수 있는 순서에 있는지 확인한다.
+  - 목록은 `keeper_assignment_orders` 의 이름 중 `resolve_assignment_for_keeper` 가 `` `Lane `` 으로 답한 것이다.
+  - 목록에 있으면 쓴다.
+  - 없으면 쓰지 않고 `unknown_runtime` 으로 거절한다. 응답에 그 목록을 싣는다. 목록을 읽는 다른 MCP 도구가 없어서다.
   - writer 의 검증 오류 글자를 분류하지 않는다.
 - 쓰기는 `with_keeper_assignment_transaction` 안에서 한다. 같은 transaction 에서 `keeper_assignment_revision` 으로 이전 배정을 읽고 `commit_keeper_assignment` 로 쓴다. `masc_keeper_up` 과 같은 길이다.
 - 성공 응답: `keeper`, `previous`(명시 배정이 없으면 null), `runtime_id`, `applied`. 이미 같은 값이면 commit 이 `Assignment_unchanged` 로 답하고 `applied = false` 다.
@@ -89,7 +88,7 @@ related: ["keeper-events-reach-their-readers"]
 
 - Skill snapshot 은 다시 내지 않는다. 배정 줄은 Skill 선언이 아니다. 같은 commit 을 쓰는 `masc_keeper_up` 과 대시보드 Keeper 설정 저장도 내지 않는다(§1-2).
 - 감사 기록은 도구가 남긴다. handler 에 닿은 호출마다 `Audit_log.RuntimeConfigWrite` 한 줄이다.
-  - 상세: `keeper`, `previous`, `runtime_id`, 결과(`committed`, `unchanged`, `unknown_runtime`, `runtime_unavailable`, 쓰기 실패).
+  - 상세: `keeper`, `previous`, `runtime_id`, 결과(`committed`, `unchanged`, `unknown_runtime`, 읽기 실패, 쓰기 실패).
   - `Audit_log.log_action` 은 `Workspace.config` 를 받아서 도구 문맥에서 부를 수 있다.
 - handler 에 닿기 전 권한 거절은 감사 기록이 없다. `masc_keeper_msg` 와 같다(§1-9).
 - 처음 안은 HTTP 길의 저장 뒤 함수를 `lib/server` 밖으로 내려 같이 쓰는 것이었다. 내리려면 서버 상태와 서버 전용 모듈(`Server_dashboard_runtime_request`, `Server_skill_write_audit`)까지 갈라야 한다. 같은 commit 을 쓰는 다른 두 길도 그 함수를 쓰지 않으므로 하나로 모이지도 않는다.
@@ -113,8 +112,8 @@ related: ["keeper-events-reach-their-readers"]
 - 쓰기는 임시 runtime.toml 로 본다.
   - 그 Keeper 줄만 바뀌고 다른 줄은 그대로다.
   - 같은 값이면 `applied = false` 이고 파일 revision 이 그대로다.
-  - 없는 id 는 `unknown_runtime` 과 목록을 돌려주고 파일은 그대로다. 목록에 사람의 런타임이 없다.
-  - 모델 카탈로그 행이 없는 id 는 `runtime_unavailable` 이고 파일은 그대로다.
+  - 없는 순서의 이름은 `unknown_runtime` 과 목록을 돌려주고 파일은 그대로다. 목록은 파일이 선언한 순서뿐이다.
+  - 칸이 만드는 런타임 id 도 `unknown_runtime` 이고 파일은 그대로다.
 - 감사: 결과마다 `RuntimeConfigWrite` 한 줄이 남는다.
 
 ## 5. 층

@@ -567,7 +567,7 @@ COMMIT;
 - 서버 환경의 `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`: 빼도 된다.
 - runtime.toml 의 `slack.poll_enabled`, `slack.poll_interval_sec` 줄: 남아 있어도 무시한다.
 - `<base>/.masc/keepers/<keeper>/slack-guests/`: 옛 손님 받은편지함과 손님 대화다. 지워도 된다. 업그레이드할 때 답하지 않은 손님 말은 답을 받지 않는다.
-- runtime.toml 의 `[slack_guests]` 표: 남아 있어도 무시한다.
+- runtime.toml 의 `[slack_guests]` 표: 지운다. 남아 있으면 서버가 설정 파일을 거절하고 Keeper 없이 뜬다.
 
 ## 안 될 때
 

@@ -480,7 +480,7 @@ Exact lane   확인된 계정 없음 x
   - CLI slot 의 답과 429 는 `exact_lane_slots.ml` 이 적는다.
   - HTTP slot 의 답은 `runtime_exact_lane_backpressure.ml` 이 적는다.
   - 그래서 런타임의 `standing` 에는 Librarian 의 호출 결과가 들어간다.
-- 화면은 Exact lane 을 모른다. resolved 문서의 `lanes` 는 `[runtime.lanes]` 와 Keeper 배정이 만든 lane 만 싣는다(`server_dashboard_runtime_resolved_json.ml` 의 `dispatchable_lanes`). 그래서 둘이 틀린다.
+- 화면은 Exact lane 을 모른다. resolved 문서의 `lanes` 는 `[runtime.orders]` 의 순서와 Keeper 배정이 만든 lane 만 싣는다(`Runtime_dispatch_lanes.dispatchable_lanes`). 그래서 둘이 틀린다.
   - Exact lane 만 쓰는 계정은 Librarian 이 계속 불러도 「lane에 안 넣은 계정」에 접힌다(D8).
   - D2 의 「확인된 계정 없음」은 Keeper 만 센다. Librarian lane 에 확인된 계정이 없어도 화면에 나오지 않는다.
 - 서버는 resolved 문서에 `exact_lanes` 를 더한다.

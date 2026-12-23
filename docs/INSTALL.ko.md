@@ -742,7 +742,8 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 
 `v0.88.0`에서 `v0.89.0`으로 올릴 때는
 [순서대로 따라 하는 업그레이드 안내](guides/upgrade-0.88-to-0.89.ko.md)를 보세요.
-옛 서버가 도는 동안에만 할 수 있는 단계가 있습니다.
+옛 서버가 도는 동안에만 할 수 있는 단계가 있습니다. `v0.89.0`에서 `v0.90.0`으로 올릴 때는
+[모델 설정을 순서로 옮기는 안내](guides/upgrade-0.89-to-0.90.ko.md)를 보세요.
 
 `v0.88.0`보다 새 버전으로 올리기 전에 `runtime.toml`의 `[maintenance]` 절에서
 `full_health_refresh_timeout_sec`와 `full_health_critical_failure_threshold`를

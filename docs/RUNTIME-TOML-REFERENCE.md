@@ -32,13 +32,8 @@ Related documents, so this one does not repeat them:
   [guides/minimax-responses.md](guides/minimax-responses.md)
 - Environment variables the server reads at boot: [ENV-CONTRACT.md](ENV-CONTRACT.md)
 
-An unknown key in any of these tables refuses the file. The server also reads files
-that say which model answers in `[models]`, `[<account>.<model>]` and `[runtime.lanes]`
-tables. Their keys, and what refuses them, are in
-[this page as of 0.88.0](https://github.com/jeong-sik/masc/blob/v0.88.0/docs/RUNTIME-TOML-REFERENCE.md);
-the `[model_sets.<name>]` table an account takes with `model-set` is in that version's
-[config/runtime.toml](https://github.com/jeong-sik/masc/blob/v0.88.0/config/runtime.toml).
-The readers are
+An unknown key in any of these tables refuses the file, and so does a table that
+nothing reads: a top-level one, or one under `[runtime]`. The readers are
 `lib/runtime/runtime_toml_providers.ml` (§2), `runtime_toml_services.ml` (§3),
 `runtime_toml_orders.ml` (§4 to §6) and `runtime_toml.ml` (§5, §6); the ranges of
 numbers are in `runtime_number_key.ml`, and what each protocol can carry in
@@ -71,8 +66,7 @@ Everywhere else a written `kind` is refused — see §9.
 
 One table is one account: one login, one key or one server. The id is the
 operator's to choose, and the other tables name the account by it. Two logins at
-one service are two tables. An id that is also a top-level table of this file
-(`runtime`, `exec`, `voice`, …) is refused (#39539).
+one service are two tables.
 
 ### Required
 
@@ -1054,14 +1048,14 @@ one it cannot read, comes up without Keepers and says why (`Model setup required
 the owner can still change the settings. The first save that is accepted starts the
 Keepers at once: one on the Models screen, one with `masc models connect`, or one of the
 whole file. When the file was corrected in an editor instead, choose **Read it now** on
-the Models screen, run `masc setup` or `masc runtime-resume` once, or restart the server.
+the Models screen, run `masc setup` once, or restart the server.
 
 **By every read of the file**
 
 | Written | Refused because |
 | --- | --- |
+| a top-level table, or a table or a key of `[runtime]`, that nothing reads | the message says where an account, a model that answers and a model no catalog describes are written |
 | an unknown key in a table of §2 to §6 | only declared names are accepted |
-| account id naming a top-level table of this file | reserved name (#39539) |
 | `kind` on a catalogued account | the catalog row owns that fact |
 | `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on an official client | it speaks no HTTP dialect |
@@ -1084,10 +1078,10 @@ the Models screen, run `masc setup` or `masc runtime-resume` once, or restart th
 | `effort` and `thinking` that say the opposite; `thinking` at an official client | one of the two would win without a word; a client takes levels only |
 | a step value its place or its service cannot carry | the request has no field for it (§4) |
 | an order without a name or without steps, or with no step that an account that is on answers | nobody to call |
-| no `[runtime].default`; a `default`, a `spare` or an assignment whose name nothing has | a Keeper without an order has nobody to call |
+| no `[runtime].default` | a Keeper without an order has nobody to call |
+| a `default`, a `spare` or an assignment that names no order of the file | the message says where the name is and which orders there are |
 | `[runtime].max-context` in a file without steps | there is no window to narrow |
 | an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |
-| `slots` or `thinking` beside `steps` in a job's table | a step names its model and says how it thinks |
 | an official client in a step of a job that is on, whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the job cannot bound the client processes it starts (§6) |
 | the step of a media seat that no account that is on answers | nobody to call |
 
@@ -1104,7 +1098,7 @@ the Models screen, run `masc setup` or `masc runtime-resume` once, or restart th
 | a window under 100000 at Claude Code | the client takes no less |
 | a model that cannot do the job, or that nothing says reads or makes images | §5, §6 |
 | `steps` of a job that is on that no account that is on answers | nobody to call |
-| a Fusion seat whose name nothing in the file has | each run of that preset would fail there |
+| a Fusion seat that names no order of the file | each run of that preset would fail there |
 | an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
 | a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
 
@@ -1156,7 +1150,7 @@ This example does not install it or establish a working DOCX route.
 Omitting the section or writing `media_readers = []` declares no readers. An
 array of inline tables is equivalent to the array-of-tables form. A singleton
 table such as `[media_readers.docx]`, unknown keys/kinds/adapters, wrong field
-types and duplicate IDs are refused. `media_readers` is a reserved provider ID.
+types and duplicate IDs are refused.
 
 Different IDs may declare the same kind and MIME. Every row remains present;
 list order confers no priority. A later request owner must pin an explicit

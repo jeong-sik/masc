@@ -420,8 +420,7 @@ signed in: its Invites, Allowlist and Members tabs
   Codex for its native tools.
 - The models are the ones the catalog lists for the service of the provider,
   and the ones the table of that service describes
-  (`[runtime.services.<service>.models."<model>"]`). A model that only
-  `[models.<id>]` describes is not offered.
+  (`[runtime.services.<service>.models."<model>"]`).
 - A model that a check would refuse is left out: one that calls no tools, one
   whose context window nobody states or is smaller than its client takes, and
   one whose table states what its client never reads. The `max-context` of the

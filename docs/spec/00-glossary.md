@@ -565,7 +565,7 @@ status: reference
   적은 HTTP 계정에만 붙는다. 그 값이 없거나 공식 클라이언트 계정이면 설정을 읽을 때 거절한다.
   같은 `admission-account`를 적은 계정은 자리 수와 연속 한도를 같게 선언해야 하고, 다르면 설정
   저장과 로드에서 거절한다. 두 값을 바꿔 저장하면 실행 중인 서버에 바로 반영된다. 파일을 편집기로
-  직접 고쳤으면 모델 화면의 **다시 읽기**, `masc runtime-resume`, 서버 다시 시작 가운데 하나를 해야
+  직접 고쳤으면 모델 화면의 **다시 읽기**, `masc setup`, 서버 다시 시작 가운데 하나를 해야
   반영된다. 자리가 늘면 기다리던 요청이 바로 허가를 받고, 줄면 쓰는 요청 수가 새 자리 수 아래로 내려갈 때까지 새 허가를 내주지 않는다.
   줄을 선 요청은 기다림이 끝날 때 `masc.provider_admission.waited` 이벤트를 하나 남긴다.
   기다림은 제공자가 보낸 429 관측인 Runtime Rate Limit이나 후보 실패 분류의
@@ -2888,12 +2888,10 @@ status: reference
   → [Fusion_judge_parse](../../lib/fusion_core/fusion_judge_parse.mli)
 
 **Fusion Route (경로 이름)**
-: Fusion 자리에 적히는 순서의 이름. Keeper 배정과 같은 규칙(`Runtime.resolve_assignment`)으로
-  푼다. 한 자리는 그 순서의 계정과 칸을 차례로 부르고 처음 쓸 수 있는
-  답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 순서 대신 런타임 id 를
-  적으면 그 런타임 하나만 부른다. 적힌 이름이 순서도 런타임도 아니면 `Unknown_route`, 런타임의
-  카탈로그 행이 없으면 `Route_unavailable` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이
-  선언한 순서여야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
+: Fusion 자리에 적히는 순서의 이름. 한 자리는 그 순서의 계정과 칸을 차례로 부르고 처음 쓸 수 있는
+  답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 같은 파일에
+  없는 순서의 이름을 새로 적으면 저장이 거절된다. 실행할 때 그 이름의 순서가 없으면
+  `Unknown_route` typed 실패다.
   용어집 `Exact-output route`(Librarian 같은 단독 모델 작업의 목적별 실행 경로)와 다른
   층이다 — 이쪽은 **Model Order**를 지목한다.
   → [Fusion_seat](../../lib/fusion/fusion_seat.mli)

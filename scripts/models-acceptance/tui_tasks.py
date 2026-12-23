@@ -237,7 +237,8 @@ def disconnect(at: Models, want: Want) -> Mapping[str, object]:
     shown = [lost()]
     if at.save(lambda: at.person.press("enter")).status == 400:
         shown.append(lost())
-        at.save(lambda: at.person.press("enter"))
+        # Steps go too, and that is agreed to with a key of its own.
+        at.save(lambda: at.person.press("s"))
     return {"shown": shown}
 
 
@@ -258,14 +259,14 @@ def on_no_order(at: Models, want: Want) -> Mapping[str, object]:
 
 def first_order(at: Models, want: Want) -> None:
     at.person.press("n")
-    # The order takes the name of its model.
+    # Without a name it is called main.
     at.person.press("enter")
     at.pick(want["model"])
 
 
 def everybody_over(at: Models, want: Want) -> None:
     first_order(at, want)
-    at.everybody(want["model"])
+    at.everybody("main")
 
 
 def everybody_back(at: Models, want: Want) -> None:

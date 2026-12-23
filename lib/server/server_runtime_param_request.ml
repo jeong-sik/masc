@@ -20,34 +20,18 @@ type error =
   | Missing_value
   | Duplicate_value
 
-type field =
-  | Absent
-  | Present of Yojson.Safe.t
-  | Duplicate
-
-let field name fields =
-  match
-    List.filter_map
-      (fun (key, value) -> if String.equal key name then Some value else None)
-      fields
-  with
-  | [] -> Absent
-  | [ value ] -> Present value
-  | _ :: _ :: _ -> Duplicate
-;;
-
 let param_key_of_fields fields =
-  match field "param_key" fields with
-  | Absent -> Error Missing_param_key
+  match String_assoc.find "param_key" fields with
+  | String_assoc.Missing -> Error Missing_param_key
   | Duplicate -> Error Duplicate_param_key
-  | Present (`String param_key) ->
+  | One (`String param_key) ->
     let canonical = String.trim param_key in
     if String.equal canonical ""
     then Error Empty_param_key
     else if not (String.equal canonical param_key)
     then Error Param_key_has_surrounding_whitespace
     else Ok param_key
-  | Present _ -> Error Param_key_must_be_string
+  | One _ -> Error Param_key_must_be_string
 ;;
 
 let decode_json decode_fields = function
@@ -70,10 +54,10 @@ let decode_set body =
   decode_body
     (fun fields ->
        let* param_key = param_key_of_fields fields in
-       match field "value" fields with
-       | Absent -> Error Missing_value
+       match String_assoc.find "value" fields with
+       | String_assoc.Missing -> Error Missing_value
        | Duplicate -> Error Duplicate_value
-       | Present value -> Ok { param_key; value })
+       | One value -> Ok { param_key; value })
     body
 ;;
 

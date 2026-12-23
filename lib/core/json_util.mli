@@ -1,5 +1,8 @@
 (** JSON utilities for MASC *)
 
+val parse : string -> (Yojson.Safe.t, string) result
+(** ["invalid JSON: <detail>"] for a text that is not JSON. *)
+
 (** Field extraction with type coercion *)
 
 val get_string : Yojson.Safe.t -> string -> string option

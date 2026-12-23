@@ -1,4 +1,3 @@
-module Http = Http_server_eio
 module Receipt = Runtime_setup_login_receipt
 module Addition = Runtime_account_addition
 module Setup_actions = Server_runtime_setup_actions
@@ -8,18 +7,16 @@ open Result.Syntax
 let models_prefix = "/api/v1/setup/host-accounts/models/"
 
 let respond ~status ~request reqd message =
-  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
-    (Server_refusal.json message) reqd
+  Server_no_store.json request reqd ~status (Server_refusal.json message)
 
 (* An addition is refused only before runtime.toml is replaced:
    [Runtime.edit_config_text] fails before its rename, and a refusal raised in
    the edit stops it before the commit. *)
 let refuse ~status ~request reqd message =
-  Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
+  Server_no_store.json request reqd ~status
     (Server_refusal.json
        ~code:(Server_refusal.Code.Runtime_config Server_refusal.Code.Runtime_config_not_written)
        message)
-    reqd
 
 let setup_error error =
   let status = match error with
@@ -67,7 +64,7 @@ let models ~base_path request reqd =
   in
   match answer with
   | Ok json ->
-    Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ] json reqd
+    Server_no_store.json request reqd json
   | Error (status, message) -> respond ~status ~request reqd message
 
 let parse body =
@@ -171,14 +168,13 @@ let commit state ~actor ~body ~account_home addition request reqd =
          Server_runtime_config_editor.audit_runtime_config_write state actor ~path:observation.path
            ~receipt ~skill_application ~operation ~text:observation.source_text
            ~outcome:Audit_log.Success ());
-       Http.Response.json_value ~request ~extra_headers:[ "cache-control", "no-store" ]
+       Server_no_store.json request reqd
          (`Assoc
             [ "ok", `Bool true
             ; "provider_id", `String (Addition.provider_id addition)
             ; "runtime_ids", `List (List.map (fun id -> `String id) (Addition.runtime_ids addition))
             ; "commit", Runtime.config_commit_receipt_to_yojson receipt
-            ])
-         reqd)
+            ]))
 
 let add state ~actor ~body request reqd =
   let base_path = (Mcp_server.workspace_config state).Workspace.base_path in

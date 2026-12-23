@@ -3,8 +3,7 @@ module Ingress = Lane_webhook_ingress
 let prefix = "/api/v1/lane-webhooks/"
 let evidence_path = "/api/v1/lane-webhook-receipts/"
 
-let reply request reqd status value =
-  H.Response.json_value ~request ~status ~extra_headers:["cache-control","no-store"] value reqd
+let reply request reqd status value = Server_no_store.json request reqd ~status value
 
 let failure request reqd status detail = reply request reqd status (Server_refusal.json detail)
 let tail ~prefix request =
@@ -263,10 +262,6 @@ let personal_calls state _actor request reqd =
     in
     parse None None (read_query request))
 
-let respond_no_store ?(status = `OK) request reqd json =
-  Server_auth.respond_no_store_json_value
-    ~cors:(Server_auth.admitted_cors_headers request) ~status request reqd json
-
 let binding_schema_flags = function
   | Some (`Assoc root) ->
       let props =
@@ -393,7 +388,7 @@ let list_webhooks state _actor request reqd =
     | _ :: _ -> Error "invalid installation_id query parameter"
   in
   match filter_result with
-  | Error detail -> respond_no_store ~status:`Bad_request request reqd (Server_refusal.json detail)
+  | Error detail -> Server_no_store.json_with_cors ~status:`Bad_request request reqd (Server_refusal.json detail)
   | Ok installation_filter ->
       let config = Mcp_server.workspace_config state in
       let base_path = config.Workspace.base_path in
@@ -424,7 +419,7 @@ let list_webhooks state _actor request reqd =
           (declaration_webhooks_json ~base_path ~can_provision_installation ~can_provision_keeper)
           matching
       in
-      respond_no_store ~status:`OK request reqd
+      Server_no_store.json_with_cors ~status:`OK request reqd
         (`Assoc [
           "complete", `Bool snapshot.complete;
           "declarations", `List declarations;
@@ -456,15 +451,15 @@ let provision_installation_credential state _actor request reqd =
   H.Request.read_body_async_with_limit reqd ~max_bytes:max_credential_body_bytes
     ~on_error:(function
       | H.Request.Too_large _ ->
-          respond_no_store ~status:`Payload_too_large request reqd
+          Server_no_store.json_with_cors ~status:`Payload_too_large request reqd
             (`Assoc ["error", `String "request too large"])
       | Internal _ ->
-          respond_no_store ~status:`Bad_request request reqd
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd
             (`Assoc ["error", `String "request body unavailable"]))
     ~on_body:(fun body ->
       match parse_credential_body body with
       | Error reason ->
-          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
       | Ok (installation_id, binding_id, expected_source_revision, key) ->
           let config = Mcp_server.workspace_config state in
           match
@@ -473,7 +468,7 @@ let provision_installation_credential state _actor request reqd =
           with
           | Ok () ->
               Lane_addon_runtime.nudge_configuration ~config;
-              respond_no_store ~status:`OK request reqd
+              Server_no_store.json_with_cors ~status:`OK request reqd
                 (`Assoc [
                   "state", `String "provisioned";
                   "installation_id", `String installation_id;
@@ -491,7 +486,7 @@ let provision_installation_credential state _actor request reqd =
                 | Declaration_changed -> `Conflict, Lane_webhook_grant.error_to_string error
                 | Storage_unavailable -> `Service_unavailable, Lane_webhook_grant.error_to_string error
               in
-              respond_no_store ~status request reqd (`Assoc ["error", `String detail]))
+              Server_no_store.json_with_cors ~status request reqd (`Assoc ["error", `String detail]))
 
 let parse_poke_body body =
   let open Result.Syntax in
@@ -531,15 +526,15 @@ let poke_inbound_webhook state _actor request reqd =
   H.Request.read_body_async_with_limit reqd ~max_bytes:max_credential_body_bytes
     ~on_error:(function
       | H.Request.Too_large _ ->
-          respond_no_store ~status:`Payload_too_large request reqd
+          Server_no_store.json_with_cors ~status:`Payload_too_large request reqd
             (`Assoc ["error", `String "request too large"])
       | Internal _ ->
-          respond_no_store ~status:`Bad_request request reqd
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd
             (`Assoc ["error", `String "request body unavailable"]))
     ~on_body:(fun body ->
       match parse_poke_body body with
       | Error reason ->
-          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
       | Ok (installation_id, binding_id, expected_source_revision, payload) ->
           let config = Mcp_server.workspace_config state in
           match
@@ -552,29 +547,29 @@ let poke_inbound_webhook state _actor request reqd =
                 | Lane_webhook_ingress_store.Retained -> "retained"
                 | Already_retained -> "already_retained"
               in
-              respond_no_store ~status:`Accepted request reqd
+              Server_no_store.json_with_cors ~status:`Accepted request reqd
                 (`Assoc [
                   "event_id", `String event_id;
                   "state", `String state_str;
                   "offered", `Bool (match handoff with Lane_webhook_ingress_store.Offer -> true | Keep -> false);
                 ])
           | Error Ingress.Binding_not_found ->
-              respond_no_store ~status:`Not_found request reqd
+              Server_no_store.json_with_cors ~status:`Not_found request reqd
                 (`Assoc ["error", `String "inbound webhook binding unavailable"])
           | Error Authentication_failed ->
-              respond_no_store ~status:`Forbidden request reqd
+              Server_no_store.json_with_cors ~status:`Forbidden request reqd
                 (`Assoc ["error", `String "not authorized to trigger this webhook binding"])
           | Error (Invalid_payload detail) ->
-              respond_no_store ~status:`Bad_request request reqd
+              Server_no_store.json_with_cors ~status:`Bad_request request reqd
                 (`Assoc ["error", `String detail])
           | Error Declaration_changed ->
-              respond_no_store ~status:`Conflict request reqd
+              Server_no_store.json_with_cors ~status:`Conflict request reqd
                 (`Assoc ["code", `String "declaration_changed"; "error", `String "webhook declaration changed"])
           | Error Delivery_conflict ->
-              respond_no_store ~status:`Conflict request reqd
+              Server_no_store.json_with_cors ~status:`Conflict request reqd
                 (`Assoc ["error", `String "delivery conflict"])
           | Error Service_unavailable ->
-              respond_no_store ~status:`Service_unavailable request reqd
+              Server_no_store.json_with_cors ~status:`Service_unavailable request reqd
                 (`Assoc ["error", `String "webhook credential or storage unavailable; save a signing key first"]))
 
 let parse_tunnel_start_body body =
@@ -599,25 +594,25 @@ let webhook_tunnel_status _state _actor request reqd =
     Systhread_host.run ~label:"webhook-tunnel-status" (fun () ->
       Server_webhook_tunnel.status_json ())
   in
-  respond_no_store ~status:`OK request reqd payload
+  Server_no_store.json_with_cors ~status:`OK request reqd payload
 
 let start_webhook_tunnel _state _actor request reqd =
   H.Request.read_body_async_with_limit reqd ~max_bytes:max_tunnel_body_bytes
     ~on_error:(function
       | H.Request.Too_large _ ->
-          respond_no_store ~status:`Payload_too_large request reqd
+          Server_no_store.json_with_cors ~status:`Payload_too_large request reqd
             (`Assoc ["error", `String "request too large"])
       | Internal _ ->
-          respond_no_store ~status:`Bad_request request reqd
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd
             (`Assoc ["error", `String "request body unavailable"]))
     ~on_body:(fun body ->
       match parse_tunnel_start_body body with
       | Error reason ->
-          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
       | Ok provider ->
           (match Server_webhook_listener.ensure ~receive with
            | Error reason ->
-               respond_no_store ~status:`Service_unavailable request reqd (`Assoc ["error", `String reason])
+               Server_no_store.json_with_cors ~status:`Service_unavailable request reqd (`Assoc ["error", `String reason])
            | Ok local_target ->
                let outcome, status =
                  Systhread_host.run ~label:"webhook-tunnel-start" (fun () ->
@@ -625,7 +620,7 @@ let start_webhook_tunnel _state _actor request reqd =
                    res, Server_webhook_tunnel.status_json ())
                in
                (match outcome with
-                | Ok () -> respond_no_store ~status:`OK request reqd status
+                | Ok () -> Server_no_store.json_with_cors ~status:`OK request reqd status
                 | Error err ->
                     let http_status =
                       match err with
@@ -636,7 +631,7 @@ let start_webhook_tunnel _state _actor request reqd =
                       | Server_webhook_tunnel.Binary_not_found _
                       | Server_webhook_tunnel.Start_failed _ -> `Service_unavailable
                     in
-                    respond_no_store ~status:http_status request reqd
+                    Server_no_store.json_with_cors ~status:http_status request reqd
                       (`Assoc [
                         "error", `String (Server_webhook_tunnel.start_error_to_string err);
                         "tunnel", status;
@@ -648,7 +643,7 @@ let stop_webhook_tunnel _state _actor request reqd =
       Server_webhook_tunnel.stop ();
       Server_webhook_tunnel.status_json ())
   in
-  respond_no_store ~status:`OK request reqd status
+  Server_no_store.json_with_cors ~status:`OK request reqd status
 
 let caller_mutable_keepers config =
   let candidates =
@@ -689,7 +684,7 @@ let remote_webhook_targets state _actor request reqd =
     loop None None query
   in
   match parse_query with
-  | Error detail -> respond_no_store ~status:`Bad_request request reqd (Server_refusal.json detail)
+  | Error detail -> Server_no_store.json_with_cors ~status:`Bad_request request reqd (Server_refusal.json detail)
   | Ok (protocol, linear_keeper_for_teams) ->
       let config = Mcp_server.workspace_config state in
       let keepers = caller_mutable_keepers config in
@@ -697,7 +692,7 @@ let remote_webhook_targets state _actor request reqd =
         Server_webhook_remote_register.targets_json
           ~config ~protocol ~keepers ~linear_keeper_for_teams ()
       in
-      respond_no_store ~status:`OK request reqd payload
+      Server_no_store.json_with_cors ~status:`OK request reqd payload
 
 type parsed_remote_register =
   | Register_github of {
@@ -823,15 +818,15 @@ let register_remote_webhook state _actor request reqd =
   H.Request.read_body_async_with_limit reqd ~max_bytes:max_remote_register_body_bytes
     ~on_error:(function
       | H.Request.Too_large _ ->
-          respond_no_store ~status:`Payload_too_large request reqd
+          Server_no_store.json_with_cors ~status:`Payload_too_large request reqd
             (`Assoc ["error", `String "request too large"])
       | Internal _ ->
-          respond_no_store ~status:`Bad_request request reqd
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd
             (`Assoc ["error", `String "request body unavailable"]))
     ~on_body:(fun body ->
       match parse_remote_register_body body with
       | Error reason ->
-          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+          Server_no_store.json_with_cors ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
       | Ok parsed ->
           let config = Mcp_server.workspace_config state in
           let result =
@@ -847,7 +842,7 @@ let register_remote_webhook state _actor request reqd =
           in
           match result with
           | Ok receipt ->
-              respond_no_store ~status:`Created request reqd
+              Server_no_store.json_with_cors ~status:`Created request reqd
                 (Server_webhook_remote_register.receipt_to_json receipt)
           | Error err ->
               let http_status, extra_fields =
@@ -865,7 +860,7 @@ let register_remote_webhook state _actor request reqd =
                     `Bad_gateway, ["remote_status", `Int status]
                 | Server_webhook_remote_register.Transport_failed _ -> `Bad_gateway, []
               in
-              respond_no_store ~status:http_status request reqd
+              Server_no_store.json_with_cors ~status:http_status request reqd
                 (`Assoc (("error", `String (Server_webhook_remote_register.register_error_to_string err)) :: extra_fields)))
 
 let add_routes router =

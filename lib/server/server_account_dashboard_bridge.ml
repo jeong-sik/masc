@@ -192,8 +192,7 @@ let handle_direct_request_peers ~login request reqd =
          Server_auth_context.visible_keeper_names ~state caller
          |> List.map (fun name -> `String name)
        in
-       Server_auth.respond_no_store_json_value
-         ~cors:(Server_auth.admitted_cors_headers request) request reqd
+       Server_no_store.json_with_cors request reqd
          (`Assoc
             [ "schema", `String "masc.keeper_direct_request_peers.v1"
             ; "keepers", `List keepers

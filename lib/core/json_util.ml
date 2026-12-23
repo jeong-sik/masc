@@ -11,6 +11,11 @@
     ]}
 *)
 
+let parse text =
+  match Yojson.Safe.from_string text with
+  | json -> Ok json
+  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
+
 (** Field extraction with type coercion *)
 
 let get_string : Yojson.Safe.t -> string -> string option = fun json key ->

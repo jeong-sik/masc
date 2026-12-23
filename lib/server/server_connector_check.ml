@@ -184,8 +184,7 @@ let check clients target =
 
 let handle ~parse ~target_keeper ~run engine _actor request reqd =
   let respond status json =
-    Server_auth.respond_no_store_json_value ~cors:(Server_auth.admitted_cors_headers request)
-      ~status request reqd json in
+    Server_no_store.json_with_cors ~status request reqd json in
   let fail status message = respond status (Channel_gate.error_json message) in
   let denied () = fail `Forbidden "connector check requires an administrator session" in
   match Access.current () with

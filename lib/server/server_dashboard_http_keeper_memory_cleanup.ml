@@ -1,6 +1,5 @@
 (** Admin-only exact cleanup boundaries for Keeper-owned derived state. *)
 
-module Http = Http_server_eio
 module Context = Keeper_librarian_context
 module Unwritable = Keeper_tool_memory_validation
 
@@ -45,14 +44,8 @@ type working_context_request =
   ; source_references : string list
   }
 
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error ("missing field: " ^ name)
-;;
-
 let nonempty_trimmed_string name fields =
-  let* value = field name fields in
+  let* value = Server_request_fields.member name fields in
   match value with
   | `String value
     when value <> "" && String.equal value (String.trim value) ->
@@ -61,7 +54,7 @@ let nonempty_trimmed_string name fields =
 ;;
 
 let positive_int name fields =
-  let* value = field name fields in
+  let* value = Server_request_fields.member name fields in
   match value with
   | `Int value when value > 0 -> Ok value
   | _ -> Error (name ^ " must be a positive integer")
@@ -77,20 +70,14 @@ let snapshot_sha256 fields =
 ;;
 
 let list_field name fields =
-  let* value = field name fields in
+  let* value = Server_request_fields.member name fields in
   match value with
   | `List values -> Ok values
   | _ -> Error (name ^ " must be an array")
 ;;
 
-let parse_json body =
-  match Yojson.Safe.from_string body with
-  | json -> Ok json
-  | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
-;;
-
 let parse_current_memory_request body =
-  let* json = parse_json body in
+  let* json = Json_util.parse body in
   let* fields =
     Json_decode_fields.object_fields
       ~context:"request"
@@ -131,7 +118,7 @@ let parse_current_memory_request body =
 ;;
 
 let parse_working_context_request body =
-  let* json = parse_json body in
+  let* json = Json_util.parse body in
   let* fields =
     Json_decode_fields.object_fields
       ~context:"request"
@@ -181,17 +168,8 @@ let parse_working_context_request body =
       }
 ;;
 
-let respond request reqd ?(status = `OK) json =
-  Http.Response.json_value
-    ~status
-    ~request
-    ~extra_headers:[ "cache-control", "no-store" ]
-    json
-    reqd
-;;
-
 let respond_error request reqd ~status ~(code : Server_refusal.Code.t) detail =
-  respond
+  Server_no_store.json
     request
     reqd
     ~status
@@ -314,7 +292,7 @@ let handle_current_memory state ~actor request reqd keeper_name body =
       (List.length parsed.retractions);
     (match outcome.stopped with
      | None ->
-       respond
+       Server_no_store.json
          request
          reqd
          (`Assoc
@@ -324,7 +302,7 @@ let handle_current_memory state ~actor request reqd keeper_name body =
             ; answered
             ])
      | Some (({ memory_id; reason = (_ : string) } : retraction), why) ->
-       respond
+       Server_no_store.json
          request
          reqd
          ~status:(status_of_unwritable why)
@@ -395,7 +373,7 @@ let handle_working_context state ~actor request reqd keeper_name body =
             snapshot
         with
         | Ok () ->
-          respond
+          Server_no_store.json
             request
             reqd
             (receipt [ "recall_projection", `String "published" ])
@@ -408,7 +386,7 @@ let handle_working_context state ~actor request reqd keeper_name body =
             "working context cleanup committed but recall publication failed; read side remains fail-closed plan_id=%s: %s"
             parsed.plan_id
             publish_error;
-          respond
+          Server_no_store.json
             request
             reqd
             (receipt
@@ -449,7 +427,7 @@ let handle_working_context state ~actor request reqd keeper_name body =
          | None -> `Null, `Null
          | Some (generation, revision) -> `String generation, `Int revision
        in
-       respond
+       Server_no_store.json
          request
          reqd
          ~status:`Conflict

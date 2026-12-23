@@ -3,6 +3,8 @@
 module Http = Http_server_eio
 module Execute = Server_dashboard_http_keeper_event_queue_operator_execute
 
+module Fields = Server_request_fields
+
 open Result.Syntax
 let schema = "keeper_event_queue.operator.request.v2"
 let result_schema = "keeper_event_queue.operator.result.v1"
@@ -41,21 +43,8 @@ type request = Execute.request =
       ; urgency : Keeper_event_queue.urgency
       }
 
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error ("missing field: " ^ name)
-;;
-
-let string_field name fields =
-  let* value = field name fields in
-  match value with
-  | `String value -> Ok value
-  | _ -> Error (name ^ " must be a string")
-;;
-
 let source_incarnation fields =
-  let* value = string_field "source_incarnation" fields in
+  let* value = Fields.string "source_incarnation" fields in
   match Int64.of_string_opt value with
   | Some incarnation when Int64.compare incarnation 0L >= 0 ->
     Ok incarnation
@@ -64,41 +53,32 @@ let source_incarnation fields =
 ;;
 
 let source_ref fields =
-  let* value = string_field "source_ref" fields in
-  if String.length value = 64
-     && String.for_all
-          (function
-            | '0' .. '9' | 'a' .. 'f' -> true
-            | _ -> false)
-          value
+  let* value = Fields.string "source_ref" fields in
+  if String_util.is_lowercase_sha256_hex value
   then Ok value
   else Error "source_ref must be exactly 64 lowercase hexadecimal characters"
 ;;
 
 let operator_operation_id fields =
-  let* operation_id = string_field "operator_operation_id" fields in
-  if operation_id = ""
-     || not (String.equal operation_id (String.trim operation_id))
-  then Error "operator_operation_id must be non-empty and trimmed"
-  else Ok operation_id
+  Fields.trimmed_string "operator_operation_id" fields
 ;;
 
 let parse body =
   let* fields =
-    match Yojson.Safe.from_string body with
+    let* value = Json_util.parse body in
+    match value with
     | `Assoc fields -> Ok fields
     | value ->
       Error
         (Printf.sprintf
            "request body must be an object, received %s"
            (Json_util.kind_name value))
-    | exception Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
   in
-  let* request_schema = string_field "schema" fields in
+  let* request_schema = Fields.string "schema" fields in
   if not (String.equal request_schema schema)
   then Error ("unsupported schema: " ^ request_schema)
   else
-    let* action = string_field "action" fields in
+    let* action = Fields.string "action" fields in
     let* source_ref = source_ref fields in
     let* source_incarnation = source_incarnation fields in
     let common =
@@ -117,10 +97,7 @@ let parse body =
           fields
       in
       let* operator_operation_id = operator_operation_id fields in
-      let* reason = string_field "reason" fields in
-      if reason = "" || not (String.equal reason (String.trim reason))
-      then Error "reason must be non-empty and trimmed"
-      else
+      let* reason = Fields.trimmed_string "reason" fields in
         Ok
           (Cancel
              { source_ref
@@ -136,7 +113,7 @@ let parse body =
           fields
       in
       let* operator_operation_id = operator_operation_id fields in
-      let* target_keeper = string_field "target_keeper" fields in
+      let* target_keeper = Fields.string "target_keeper" fields in
       if not (Keeper_config.validate_name target_keeper)
       then Error "target_keeper is invalid"
       else
@@ -154,7 +131,7 @@ let parse body =
           ~required:("urgency" :: common)
           fields
       in
-      let* urgency_value = string_field "urgency" fields in
+      let* urgency_value = Fields.string "urgency" fields in
       let* urgency = Keeper_event_queue.urgency_of_string urgency_value in
       Ok
         (Reprioritize

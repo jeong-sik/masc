@@ -6,6 +6,8 @@
 module Http = Http_server_eio
 module Execute = Server_dashboard_http_keeper_event_queue_operator_execute
 
+module Fields = Server_request_fields
+
 open Result.Syntax
 let schema = "keeper_event_queue.bulk.request.v2"
 let result_schema = "keeper_event_queue.bulk.result.v2"
@@ -46,19 +48,6 @@ type row_result =
   ; response : Yojson.Safe.t option
   }
 
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error ("missing field: " ^ name)
-;;
-
-let string_field name fields =
-  let* value = field name fields in
-  match value with
-  | `String value -> Ok value
-  | _ -> Error (name ^ " must be a string")
-;;
-
 let optional_strings name fields =
   match List.assoc_opt name fields with
   | None -> Ok None
@@ -94,9 +83,9 @@ let parse_selection value : (selection, string) result =
       ~required:[ "keeper_name"; "source_ref"; "source_incarnation" ]
       value
   in
-  let* keeper_name = string_field "keeper_name" fields in
-  let* source_ref = string_field "source_ref" fields in
-  let* incarnation = string_field "source_incarnation" fields in
+  let* keeper_name = Fields.string "keeper_name" fields in
+  let* source_ref = Fields.string "source_ref" fields in
+  let* incarnation = Fields.string "source_incarnation" fields in
   let* source_incarnation =
     match Int64.of_string_opt incarnation with
     | Some value when Int64.compare value 0L >= 0
@@ -105,8 +94,7 @@ let parse_selection value : (selection, string) result =
   in
   if not (Keeper_config.validate_name keeper_name)
   then Error "invalid keeper_name"
-  else if String.length source_ref <> 64
-          || not (String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) source_ref)
+  else if not (String_util.is_lowercase_sha256_hex source_ref)
   then Error "source_ref must be exactly 64 lowercase hexadecimal characters"
   else Ok { keeper_name; source_ref; source_incarnation }
 ;;
@@ -138,21 +126,18 @@ let parse_selections = function
 ;;
 
 let parse body =
-  let* value =
-    try Ok (Yojson.Safe.from_string body)
-    with Yojson.Json_error detail -> Error ("invalid JSON: " ^ detail)
-  in
+  let* value = Json_util.parse body in
   let* fields =
     match value with
     | `Assoc fields -> Ok fields
     | _ -> Error "expected an object"
   in
-  let* request_schema = string_field "schema" fields in
+  let* request_schema = Fields.string "schema" fields in
   if not (String.equal request_schema schema)
   then Error ("unsupported schema: " ^ request_schema)
   else
-    let* action = string_field "action" fields in
-    let* filter_value = field "filter" fields in
+    let* action = Fields.string "action" fields in
+    let* filter_value = Fields.member "filter" fields in
     let* filter = parse_filter filter_value in
     match action with
     | "preview" ->
@@ -170,11 +155,8 @@ let parse body =
           ~required:[ "schema"; "action"; "filter"; "reason"; "selections" ]
           fields
       in
-      let* reason = string_field "reason" fields in
-      if reason = "" || not (String.equal reason (String.trim reason))
-      then Error "reason must be non-empty and trimmed"
-      else
-        let* selection_values = field "selections" fields in
+      let* reason = Fields.trimmed_string "reason" fields in
+        let* selection_values = Fields.member "selections" fields in
         let* selections = parse_selections selection_values in
         Ok (Cancel { filter; reason; selections })
     | _ -> Error ("unknown event queue bulk action: " ^ action)

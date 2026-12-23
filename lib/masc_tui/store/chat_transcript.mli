@@ -17,7 +17,7 @@ val prompt_diff_rows :
   width:int ->
   lang:Say.lang ->
   selected_block:Prompt_block_id.t option ->
-  Wire_keeper_context.prompt_diff ->
+  Wire_prompt_capture.prompt_diff ->
   (Keeper_context_store.prompt_diff_line_tone * string) list
 (** Redact each whole logical line before wrapping it for display and scrolling. *)
 
@@ -321,7 +321,7 @@ val max_scroll_for_model_in :
 
 val flattened_tool_call_lines :
   Keeper_context_store.keeper_state ->
-  Wire_keeper_context.tool_call_entry ->
+  Wire_keeper_tool_calls.tool_call_entry ->
   Masc_tui_ui.Json_tree.line list
 (** Cached unfolded + secret-scrubbed + flattened {!Masc_tui_ui.Json_tree.line}
     rows for the selected tool call, shared between scroll clamping and frame

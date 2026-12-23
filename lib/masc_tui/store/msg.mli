@@ -306,19 +306,19 @@ type http_reply =
   (* Keeper Context & Tool Calls *)
   | Reply_keeper_context_turn_records of {
       keeper : string;
-      result : (Wire_keeper_context.turn_records_page, http_error) result;
+      result : (Wire_turn_records.turn_records_page, http_error) result;
     }
   | Reply_keeper_provider_input of {
       keeper : string;
       turn_ref : string;
-      result : (Wire_keeper_context.provider_input_manifest, http_error) result;
+      result : (Wire_turn_records.provider_input_manifest, http_error) result;
     }
   | Reply_keeper_provider_input_part of {
       keeper : string;
       turn_ref : string;
       index : int;
       result :
-        (Wire_keeper_context.provider_input_part_content, http_error) result;
+        (Wire_turn_records.provider_input_part_content, http_error) result;
     }
   | Reply_keeper_cache_outcome of {
       keeper : string;
@@ -327,66 +327,66 @@ type http_reply =
     }
   | Reply_keeper_next_request of {
       keeper : string;
-      result : (Wire_keeper_context.next_request_forecast, http_error) result;
+      result : (Wire_turn_forecast.next_request_forecast, http_error) result;
     }
   | Reply_keeper_prompt_captures of {
       keeper : string;
-      result : (Wire_keeper_context.prompt_capture_index, http_error) result;
+      result : (Wire_prompt_capture.prompt_capture_index, http_error) result;
     }
   | Reply_keeper_prompt_capture of {
       keeper : string;
       turn_ref : string;
-      result : (Wire_keeper_context.prompt_capture, http_error) result;
+      result : (Wire_prompt_capture.prompt_capture, http_error) result;
     }
   | Reply_keeper_prompt_diff of {
       keeper : string;
       from_ref : string;
       to_ref : string;
-      result : (Wire_keeper_context.prompt_diff, http_error) result;
+      result : (Wire_prompt_capture.prompt_diff, http_error) result;
     }
   | Reply_keeper_turn_transcript of {
       keeper : string;
       turn_ref : string;
-      result : (Wire_keeper_context.turn_transcript, http_error) result;
+      result : (Wire_turn_records.turn_transcript, http_error) result;
     }
   | Reply_keeper_tool_stats of {
       keeper : string;
-      result : (Wire_keeper_context.keeper_tool_stats, http_error) result;
+      result : (Wire_keeper_tool_calls.keeper_tool_stats, http_error) result;
     }
   | Reply_keeper_tool_calls of {
       keeper : string;
       turn_ref : string option;
-      result : (Wire_keeper_context.keeper_tool_calls_page, http_error) result;
+      result : (Wire_keeper_tool_calls.keeper_tool_calls_page, http_error) result;
     }
   | Reply_keeper_tool_result of {
       keeper : string;
       execution_id : string;
-      result : (Wire_keeper_context.tool_result_response, http_error) result;
+      result : (Wire_keeper_tool_calls.tool_result_response, http_error) result;
     }
   | Reply_keeper_turn_flow of {
       generation : int;
       keeper : string;
       turn_ref : string;
-      result : (Wire_keeper_context.turn_flow, http_error) result;
+      result : (Wire_turn_records.turn_flow, http_error) result;
     }
   | Reply_keeper_checkpoints of {
       keeper : string;
       result :
-        (Wire_keeper_context.keeper_checkpoints_inventory, http_error) result;
+        (Wire_keeper_checkpoints.keeper_checkpoints_inventory, http_error) result;
     }
   | Reply_keeper_checkpoint_purge of {
       keeper : string;
-      result : (Wire_keeper_context.checkpoint_purge_result, http_error) result;
+      result : (Wire_keeper_checkpoints.checkpoint_purge_result, http_error) result;
     }
   | Reply_keeper_checkpoint_delete of {
       keeper : string;
-      result : (Wire_keeper_context.checkpoint_delete_result, http_error) result;
+      result : (Wire_keeper_checkpoints.checkpoint_delete_result, http_error) result;
     }
   | Reply_keeper_operator_note_loaded of {
       keeper : string;
       modal_prefill_id : int option;
       requested_at : Clock.Mono.t;
-      result : (Wire_keeper_context.keeper_operator_note, http_error) result;
+      result : (Wire_keeper_control.keeper_operator_note, http_error) result;
     }
   | Reply_discord_reply of {
       request : Wire_discord_reply.request;
@@ -396,7 +396,7 @@ type http_reply =
   | Reply_keeper_operator_note_saved of {
       keeper : string;
       modal_submission_id : int option;
-      result : (Wire_keeper_context.keeper_operator_note, http_error) result;
+      result : (Wire_keeper_control.keeper_operator_note, http_error) result;
     }
   | Reply_keeper_control of {
       keeper : string;
@@ -557,11 +557,11 @@ type http_reply =
     }
   | Reply_keeper_metrics of {
       keeper : string;
-      result : (Wire_keeper_context.keeper_metrics_snapshot, http_error) result;
+      result : (Wire_keeper_metrics.keeper_metrics_snapshot, http_error) result;
     }
   | Reply_keeper_sandbox_logs of {
       keeper : string;
-      result : (Wire_keeper_context.keeper_sandbox_logs, http_error) result;
+      result : (Wire_keeper_metrics.keeper_sandbox_logs, http_error) result;
     }
   | Reply_workspace_children of {
       scope : Wire_infra.workspace_scope;
@@ -626,21 +626,21 @@ type http_reply =
       result : (Wire_keeper_memory_journal.keeper_memory_journal, http_error) result;
     }
   | Reply_oauth_providers of
-      (Wire_keeper_context.oauth_providers_snapshot, http_error) result
+      (Wire_keeper_oauth.oauth_providers_snapshot, http_error) result
   | Reply_oauth_attached_tools of {
       keeper : string;
       result :
-        (Wire_keeper_context.oauth_attached_tools_snapshot, http_error) result;
+        (Wire_keeper_oauth.oauth_attached_tools_snapshot, http_error) result;
     }
   | Reply_oauth_attempt_status of {
       keeper : string;
       provider : string;
       attempt_id : string;
-      result : (Wire_keeper_context.oauth_attempt_status, http_error) result;
+      result : (Wire_keeper_oauth.oauth_attempt_status, http_error) result;
     }
   | Reply_oauth_login of {
       keeper : string;
-      result : (Wire_keeper_context.oauth_login_result, http_error) result;
+      result : (Wire_keeper_oauth.oauth_login_result, http_error) result;
     }
   | Reply_oauth_mutation of {
       keeper : string;
@@ -662,12 +662,12 @@ type http_reply =
   | Reply_github_identity of {
       keeper : string;
       result :
-        (Wire_keeper_context.github_identity_observation, http_error) result;
+        (Wire_keeper_oauth.github_identity_observation, http_error) result;
     }
   | Reply_github_token_save of {
       keeper : string;
       result :
-        (Wire_keeper_context.github_identity_observation, http_error) result;
+        (Wire_keeper_oauth.github_identity_observation, http_error) result;
     }
   | Reply_addon_package_catalog of
       (Wire_runtime.addon_package_catalog, http_error) result
@@ -913,7 +913,7 @@ type t =
   | Github_login_done of {
       epoch : Epoch.t;
       keeper : string;
-      observation : Wire_keeper_context.github_identity_observation option;
+      observation : Wire_keeper_oauth.github_identity_observation option;
       error : string option;
     }
   | Setup_login_output of {

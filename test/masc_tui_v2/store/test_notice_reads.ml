@@ -1265,7 +1265,7 @@ let test_keeper_costs_notice_leaves_a_hidden_slot_for_the_plan () =
   Alcotest.(check bool) "the Pulse plan reads the stale costs" true
     (get_count is_keeper_costs (View_fetches.fetches_for_current_view pulse) > 0)
 
-let keeper_metrics_snapshot keeper : Wire_keeper_context.keeper_metrics_snapshot =
+let keeper_metrics_snapshot keeper : Wire_keeper_metrics.keeper_metrics_snapshot =
   {
     keeper;
     sample_points = 0;

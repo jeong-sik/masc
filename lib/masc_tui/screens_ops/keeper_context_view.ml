@@ -27,10 +27,10 @@ let format_ms_float_opt = function
 
 (* The glyph and tone of a recorded call's outcome. *)
 let call_outcome_mark = function
-  | Wire_keeper_context.Succeeded -> ("✓", Theme.Status_ok)
-  | Wire_keeper_context.Deferred -> ("◐", Theme.Status_attention)
-  | Wire_keeper_context.Failed -> ("✕", Theme.Status_critical)
-  | Wire_keeper_context.Unsettled | Wire_keeper_context.Malformed ->
+  | Wire_keeper_tool_calls.Succeeded -> ("✓", Theme.Status_ok)
+  | Wire_keeper_tool_calls.Deferred -> ("◐", Theme.Status_attention)
+  | Wire_keeper_tool_calls.Failed -> ("✕", Theme.Status_critical)
+  | Wire_keeper_tool_calls.Unsettled | Wire_keeper_tool_calls.Malformed ->
       ("?", Theme.Status_historical)
 
 let draw_auth_denied_notice grid ~(rect : Rect.t) ~(theme : Theme.t)
@@ -401,7 +401,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         | Some page when List.length page.entries >= 2 && !y < bot ->
             let samples =
               List.rev page.entries
-              |> List.map (fun (e : Wire_keeper_context.turn_record_entry) ->
+              |> List.map (fun (e : Wire_turn_records.turn_record_entry) ->
                      match Keeper_context_usage.request_input e.record.usage with
                      | Some n when n > 0 -> Chart.Series.Value (float_of_int n)
                      | Some _ -> Chart.Series.Zero
@@ -579,24 +579,24 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let push st_t txt = acc := (st_t, txt) :: !acc in
                 let walk_s =
                   match fc.walk with
-                  | Wire_keeper_context.Walk_order { lane_id; declared } ->
+                  | Wire_turn_forecast.Walk_order { lane_id; declared } ->
                       let order = String.concat " → " declared in
                       Ops_common.say model
                         ~ko:(Printf.sprintf "레인 %s [%s]" lane_id order)
                         ~en:(Printf.sprintf "Lane %s [%s]" lane_id order)
-                  | Wire_keeper_context.Walk_refused reason ->
+                  | Wire_turn_forecast.Walk_refused reason ->
                       Ops_common.say model
                         ~ko:(Printf.sprintf "탐색 거부됨: %s" reason)
                         ~en:(Printf.sprintf "Walk refused: %s" reason)
                 in
                 push (Typography.structure ~bg ~bold:true theme) walk_s;
                 List.iter
-                  (fun (cand : Wire_keeper_context.forecast_candidate) ->
+                  (fun (cand : Wire_turn_forecast.forecast_candidate) ->
                     let rest_s, rest_tok =
                       match cand.place.rest with
-                      | Wire_keeper_context.Forecast_serving ->
+                      | Wire_turn_forecast.Forecast_serving ->
                           ("serving", Theme.Status_ok)
-                      | Wire_keeper_context.Forecast_resting
+                      | Wire_turn_forecast.Forecast_resting
                           { release_at_unix; release_basis } ->
                           let eta =
                             Ops_common.format_due_delta
@@ -610,8 +610,8 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                     in
                     let parts_err =
                       match cand.parts with
-                      | Wire_keeper_context.Forecast_parts_ok _ -> ""
-                      | Wire_keeper_context.Forecast_parts_error e ->
+                      | Wire_turn_forecast.Forecast_parts_ok _ -> ""
+                      | Wire_turn_forecast.Forecast_parts_error e ->
                           " · parts err: " ^ e
                     in
                     let carried_s =
@@ -750,20 +750,20 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
         sec_hdr ~ko:"인테이크 · 페일오버 흐름 (runtime-trace)"
           ~en:"Intake · Failover Flow (runtime-trace)";
         let selected_flow = Keeper_context_store.turn_flow_for_selected_turn st in
-        let older = Option.bind selected_flow (fun flow -> flow.Wire_keeper_context.older_cursor) in
+        let older = Option.bind selected_flow (fun flow -> flow.Wire_turn_records.older_cursor) in
         let hints = (if Option.is_some older then [Ops_common.say model ~ko:"( 이전 기록" ~en:"( older records"] else [])
             @ (if st.newer_flow_pages <> [] then [Ops_common.say model ~ko:") 다음 기록" ~en:") newer records"] else []) in
         if hints <> [] then push (Typography.structure ~bg theme) (String.concat " · " hints);
         (match selected_flow with
         | Some flow ->
             (match flow.intake with
-            | Wire_keeper_context.Intake_observed { channel; sources } ->
+            | Wire_turn_records.Intake_observed { channel; sources } ->
                 let ch_s = Option.value ~default:"—" channel in
                 push (Typography.status ~bg ~bold:true theme Theme.Status_ok)
                   (Printf.sprintf "  Intake observed · channel=%s · %d stimuli"
                      ch_s (List.length sources));
                 List.iter
-                  (fun (src : Wire_keeper_context.turn_intake_source) ->
+                  (fun (src : Wire_turn_records.turn_intake_source) ->
                     let kind_s = Option.value ~default:"stimulus" src.source_kind in
                     push (Typography.structure ~bg theme)
                       (Printf.sprintf "    • [%s] %s · snap=%s · rev=%s" kind_s
@@ -774,26 +774,26 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   push (Typography.whisper ~bg theme)
                     (Printf.sprintf "    (+%d more stimuli)"
                        (List.length sources - 8))
-            | Wire_keeper_context.Intake_not_recorded reason ->
+            | Wire_turn_records.Intake_not_recorded reason ->
                 push (Typography.whisper ~bg theme)
                   ("  Intake not recorded: " ^ reason)
-            | Wire_keeper_context.Intake_unavailable reason ->
+            | Wire_turn_records.Intake_unavailable reason ->
                 push (Typography.status ~bg theme Theme.Status_attention)
                   ("  Intake unavailable: " ^ reason)
-            | Wire_keeper_context.Intake_ambiguous n ->
+            | Wire_turn_records.Intake_ambiguous n ->
                 push (Typography.status ~bg theme Theme.Status_critical)
                   (Printf.sprintf "  Intake ambiguous: %d turn_started rows" n));
             (match flow.outcomes with
-            | Wire_keeper_context.Outcomes_observed
+            | Wire_turn_records.Outcomes_observed
                 { coverage_state; rows_inspected; sources; _ } ->
                 push (Typography.whisper ~bg theme)
                   (Printf.sprintf "  Outcomes (%s · %d rows · %d sources)"
                      coverage_state rows_inspected (List.length sources));
                 List.iter
-                  (fun (so : Wire_keeper_context.turn_source_outcome) ->
+                  (fun (so : Wire_turn_records.turn_source_outcome) ->
                     let rkinds =
                       List.map
-                        (fun (rc : Wire_keeper_context.turn_source_receipt) ->
+                        (fun (rc : Wire_turn_records.turn_source_receipt) ->
                           rc.kind)
                         so.receipts
                     in
@@ -808,7 +808,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   push (Typography.whisper ~bg theme)
                     (Printf.sprintf "    (+%d more outcome sources)"
                        (List.length sources - 6))
-            | Wire_keeper_context.Outcomes_unavailable reason ->
+            | Wire_turn_records.Outcomes_unavailable reason ->
                 push (Typography.whisper ~bg theme)
                   ("  Outcomes unavailable: " ^ reason));
             if flow.events <> [] then begin
@@ -816,7 +816,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (Printf.sprintf "  Runtime trace events (%d):"
                    (List.length flow.events));
               List.iter
-                (fun (ev : Wire_keeper_context.turn_flow_event) ->
+                (fun (ev : Wire_turn_records.turn_flow_event) ->
                   let rt = Option.value ~default:"—" ev.runtime_id in
                   let act =
                     match (ev.routing_action, ev.routing_reason) with
@@ -827,10 +827,10 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let tok, status_s =
                     match ev.status with
-                    | Wire_keeper_context.Flow_ok s -> (Theme.Status_ok, s)
-                    | Wire_keeper_context.Flow_failed s ->
+                    | Wire_turn_records.Flow_ok s -> (Theme.Status_ok, s)
+                    | Wire_turn_records.Flow_failed s ->
                         (Theme.Status_critical, s)
-                    | Wire_keeper_context.Flow_active s ->
+                    | Wire_turn_records.Flow_active s ->
                         (Theme.Status_active, s)
                   in
                   push (Typography.status ~bg theme tok)
@@ -885,14 +885,14 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~en:"Parallel Tool Batches · Call Latency";
             let max_dur =
               List.fold_left
-                (fun acc (c : Wire_keeper_context.tool_call_entry) ->
+                (fun acc (c : Wire_keeper_tool_calls.tool_call_entry) ->
                   match c.duration_ms with
                   | Some ms -> Float.max acc ms
                   | None -> acc)
                 1.0 calls
             in
             List.iter
-              (fun (c : Wire_keeper_context.tool_call_entry) ->
+              (fun (c : Wire_keeper_tool_calls.tool_call_entry) ->
                 let batch_s =
                   match (c.batch_index, c.batch_size) with
                   | Some bi, Some bs -> Printf.sprintf "[B%d ×%d] " bi bs
@@ -901,7 +901,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let mode_s =
                   match c.execution_mode with
                   | Some m ->
-                      " (" ^ Wire_keeper_context.tool_execution_mode_label m ^ ")"
+                      " (" ^ Wire_keeper_tool_calls.tool_execution_mode_label m ^ ")"
                   | None -> ""
                 in
                 let bar_w =
@@ -917,10 +917,10 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 in
                 let tok =
                   match c.outcome with
-                  | Wire_keeper_context.Succeeded -> Theme.Status_ok
-                  | Wire_keeper_context.Failed -> Theme.Status_critical
-                  | Wire_keeper_context.Deferred | Wire_keeper_context.Unsettled
-                  | Wire_keeper_context.Malformed ->
+                  | Wire_keeper_tool_calls.Succeeded -> Theme.Status_ok
+                  | Wire_keeper_tool_calls.Failed -> Theme.Status_critical
+                  | Wire_keeper_tool_calls.Deferred | Wire_keeper_tool_calls.Unsettled
+                  | Wire_keeper_tool_calls.Malformed ->
                       Theme.Status_attention
                 in
                 push (Typography.status ~bg theme tok)
@@ -983,7 +983,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               ("  err: " ^ err))
           mo.read_errors;
         List.iter
-          (fun (f : Wire_keeper_context.memory_os_fact_item) ->
+          (fun (f : Wire_turn_records.memory_os_fact_item) ->
             let claim_clean =
               Ops_common.scrub_secrets_in_text f.claim
               |> String.map (function '\n' | '\r' -> ' ' | c -> c)
@@ -1027,7 +1027,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
              (Printf.sprintf "  Checkpoint: %s · history=%d · errors=%d" cur_s
                 (List.length inv.history) (List.length inv.history_errors));
            List.iter
-             (fun (h : Wire_keeper_context.checkpoint_summary) ->
+             (fun (h : Wire_keeper_checkpoints.checkpoint_summary) ->
                push (Typography.whisper ~bg theme)
                  (Printf.sprintf "    hist: %s (%d msgs, %s)" h.snapshot_id
                     (Option.value ~default:0 h.message_count)
@@ -1040,7 +1040,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                (Printf.sprintf "    (+%d more history snapshots)"
                   (List.length inv.history - 4));
            List.iter
-             (fun (e : Wire_keeper_context.checkpoint_summary) ->
+             (fun (e : Wire_keeper_checkpoints.checkpoint_summary) ->
                push (Typography.status ~bg theme Theme.Status_critical)
                  (Printf.sprintf "    err [%s]: %s (%s)" e.snapshot_id
                     (Option.value ~default:"error" e.error_kind)
@@ -1228,14 +1228,14 @@ let draw_exact_input_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let rows =
             List.map
-              (fun (p : Wire_keeper_context.provider_input_part) ->
+              (fun (p : Wire_turn_records.provider_input_part) ->
                 let kind_s, tok =
                   match p.part_kind with
-                  | Wire_keeper_context.Part_system_prompt ->
+                  | Wire_turn_records.Part_system_prompt ->
                       ("System_prompt", Theme.Status_active)
-                  | Wire_keeper_context.Part_message { role } ->
+                  | Wire_turn_records.Part_message { role } ->
                       (Printf.sprintf "Message(%s)" role, Theme.Status_ok)
-                  | Wire_keeper_context.Part_tool_schema { name } ->
+                  | Wire_turn_records.Part_tool_schema { name } ->
                       (Printf.sprintf "Tool(%s)" name, Theme.Status_ai)
                 in
                 {
@@ -1540,7 +1540,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               section
                 (Ops_common.say model ~ko:"사용자 입력 (User)" ~en:"User Input");
               List.iter
-                (fun (l : Wire_keeper_context.transcript_line) ->
+                (fun (l : Wire_turn_records.transcript_line) ->
                   let safe = Ops_common.scrub_secrets_in_text l.content in
                   List.iter
                     (fun ln -> push (Typography.structure ~bg theme) ("  " ^ ln))
@@ -1553,7 +1553,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
               section
                 (Ops_common.say model ~ko:"키퍼 응답 (Assistant)" ~en:"Assistant Reply");
               List.iter
-                (fun (l : Wire_keeper_context.transcript_line) ->
+                (fun (l : Wire_turn_records.transcript_line) ->
                   let safe = Ops_common.scrub_secrets_in_text l.content in
                   List.iter
                     (fun ln -> push (Typography.primary ~bg theme) ("  " ^ ln))
@@ -1591,14 +1591,14 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                  ~ko:"  이 턴의 도구 호출 조회가 거부됐습니다"
                  ~en:"  Access to this turn's tool calls was denied")
           else
-            let ev_tbl : (string, Wire_keeper_context.tool_call_entry) Hashtbl.t
+            let ev_tbl : (string, Wire_keeper_tool_calls.tool_call_entry) Hashtbl.t
                 =
               Hashtbl.create 16
             in
             (match Keeper_context_store.call_evidence_for_selected_turn st with
             | Some calls ->
                 List.iter
-                  (fun (c : Wire_keeper_context.tool_call_entry) ->
+                  (fun (c : Wire_keeper_tool_calls.tool_call_entry) ->
                     match c.execution_id with
                     | Some eid -> Hashtbl.replace ev_tbl eid c
                     | None -> ())
@@ -1611,7 +1611,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 | Some c ->
                     let st_lbl, tok = call_outcome_mark c.outcome in
                     let disp =
-                      " · " ^ Wire_keeper_context.tool_call_outcome_label c.outcome
+                      " · " ^ Wire_keeper_tool_calls.tool_call_outcome_label c.outcome
                     in
                     let dur =
                       match c.duration_ms with
@@ -1778,7 +1778,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some stats ->
           let tot_fail =
             List.fold_left
-              (fun acc (t : Wire_keeper_context.keeper_tool_stat_row) ->
+              (fun acc (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
                 acc + t.failure_count)
               0 stats.tools
           in
@@ -1789,7 +1789,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let top_str =
             stats.tools |> List.take 3
-            |> List.map (fun (t : Wire_keeper_context.keeper_tool_stat_row) ->
+            |> List.map (fun (t : Wire_keeper_tool_calls.keeper_tool_stat_row) ->
                    Printf.sprintf "%s(%d)" t.name t.call_count)
             |> String.concat " "
           in
@@ -1814,7 +1814,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             let samples =
               Array.of_list
                 (List.map
-                   (fun (b : Wire_keeper_context.keeper_tool_hourly_bucket) ->
+                   (fun (b : Wire_keeper_tool_calls.keeper_tool_hourly_bucket) ->
                      if b.call_count <= 0 then Chart.Series.Zero
                      else Chart.Series.Value (float_of_int b.call_count))
                    stats.timeline)
@@ -1924,7 +1924,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let rows =
             List.mapi
-              (fun idx (c : Wire_keeper_context.tool_call_entry) ->
+              (fun idx (c : Wire_keeper_tool_calls.tool_call_entry) ->
                 let hhmm =
                   Ops_common.format_hhmm ~tz_offset_sec:model.tz_offset_sec
                     c.ts_unix
@@ -1990,12 +1990,12 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 let ry = ref right_r.y and rbot = Rect.bottom right_r in
                 let disp_s =
                   let outcome =
-                    Wire_keeper_context.tool_call_outcome_label call.outcome
+                    Wire_keeper_tool_calls.tool_call_outcome_label call.outcome
                   in
                   match call.failure_class with
                   | Some fc ->
                       Printf.sprintf "%s (%s)" outcome
-                        (Wire_keeper_context.tool_failure_class_label fc)
+                        (Wire_keeper_tool_calls.tool_failure_class_label fc)
                   | None -> outcome
                 in
                 let right_hdr_style =
@@ -2018,7 +2018,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let mode_s =
                     match
-                      ( Option.map Wire_keeper_context.tool_execution_mode_label
+                      ( Option.map Wire_keeper_tool_calls.tool_execution_mode_label
                           call.execution_mode
                       , call.batch_index
                       , call.batch_size )
@@ -2045,7 +2045,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                     match (inflight, res_obs) with
                     | ( true
                       , Observed.Value
-                          { data = Wire_keeper_context.Tool_result_page p; _ } ) ->
+                          { data = Wire_keeper_tool_calls.Tool_result_page p; _ } ) ->
                         let loaded =
                           Int.max (String.length p.content) p.next_offset
                         in
@@ -2059,8 +2059,8 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       , ( Observed.Value
                             {
                               data =
-                                ( Wire_keeper_context.Tool_result_pending
-                                | Wire_keeper_context.Tool_result_unavailable _ );
+                                ( Wire_keeper_tool_calls.Tool_result_pending
+                                | Wire_keeper_tool_calls.Tool_result_unavailable _ );
                               _;
                             }
                         | Observed.Loading _
@@ -2073,7 +2073,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                              ~en:"Loading result…")
                     | ( false
                       , Observed.Value
-                          { data = Wire_keeper_context.Tool_result_page p; _ } ) -> (
+                          { data = Wire_keeper_tool_calls.Tool_result_page p; _ } ) -> (
                         let loaded =
                           Int.max (String.length p.content) p.next_offset
                         in
@@ -2138,7 +2138,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                                     ~en:"Loaded all")))
                     | ( false
                       , Observed.Value
-                          { data = Wire_keeper_context.Tool_result_pending; _ } ) ->
+                          { data = Wire_keeper_tool_calls.Tool_result_pending; _ } ) ->
                         Some
                           (Ops_common.say model
                              ~ko:"결과 대기 · [Enter/Space] 재조회"
@@ -2147,11 +2147,11 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                       , Observed.Value
                           {
                             data =
-                              Wire_keeper_context.Tool_result_unavailable reason;
+                              Wire_keeper_tool_calls.Tool_result_unavailable reason;
                             _;
                           } ) ->
                         let why =
-                          Wire_keeper_context.tool_result_unavailable_say reason
+                          Wire_keeper_tool_calls.tool_result_unavailable_say reason
                         in
                         Some
                           (Ops_common.say model ~ko:("결과 없음: " ^ why.Say.ko)
@@ -2217,7 +2217,7 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                           | ( false
                             , Observed.Value
                                 {
-                                  data = Wire_keeper_context.Tool_result_page p;
+                                  data = Wire_keeper_tool_calls.Tool_result_page p;
                                   _;
                                 } ) -> (
                               match page_err with
@@ -2240,8 +2240,8 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                             , ( Observed.Value
                                   {
                                     data =
-                                      ( Wire_keeper_context.Tool_result_pending
-                                      | Wire_keeper_context.Tool_result_unavailable _ );
+                                      ( Wire_keeper_tool_calls.Tool_result_pending
+                                      | Wire_keeper_tool_calls.Tool_result_unavailable _ );
                                     _;
                                   }
                               | Observed.Absent ) ) ->

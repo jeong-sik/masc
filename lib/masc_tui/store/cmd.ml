@@ -410,7 +410,7 @@ type post_request =
   | Post_oauth_identity_refresh of {
       keeper : string;
       provider : string;
-      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+      account : string;  (** {!Wire_keeper_oauth.default_account} is sent as no account. *)
     }
   | Post_oauth_identity_switch of {
       keeper : string;
@@ -499,7 +499,7 @@ type post_request =
     }
   | Post_keeper_directive of {
       keeper : string;
-      directive : Wire_keeper_context.keeper_directive;
+      directive : Wire_keeper_control.keeper_directive;
       expected_workspace : Wire_work.expected_workspace;
     }
   | Post_keeper_checkpoints of {
@@ -850,30 +850,30 @@ let get_request_path = function
   | Get_keeper_memory_health { keeper } ->
       Wire_keeper_memory_health.keeper_memory_health_path ?keeper ()
   | Get_keeper_context_turn_records { keeper; limit; turn_ref } ->
-      Wire_keeper_context.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
+      Wire_turn_records.keeper_turn_records_path ~keeper ?limit ?turn_ref ()
   | Get_keeper_provider_input { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_provider_input_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_provider_input_path ~keeper ~turn_ref
   | Get_keeper_provider_input_part { keeper; turn_ref; index } ->
-      Wire_keeper_context.keeper_provider_input_part_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_provider_input_part_path ~keeper ~turn_ref
         ~index
   | Get_keeper_cache_outcome { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_cache_outcome_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_cache_outcome_path ~keeper ~turn_ref
   | Get_keeper_next_request { keeper } ->
-      Wire_keeper_context.keeper_next_request_path ~keeper
+      Wire_turn_forecast.keeper_next_request_path ~keeper
   | Get_keeper_prompt_captures { keeper; limit } ->
-      Wire_keeper_context.keeper_prompt_captures_path ~keeper ~limit
+      Wire_prompt_capture.keeper_prompt_captures_path ~keeper ~limit
   | Get_keeper_prompt_capture { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_prompt_capture_path ~keeper ~turn_ref
+      Wire_prompt_capture.keeper_prompt_capture_path ~keeper ~turn_ref
   | Get_keeper_prompt_diff { keeper; from_ref; to_ref } ->
-      Wire_keeper_context.keeper_prompt_diff_path ~keeper ~from_ref ~to_ref
+      Wire_prompt_capture.keeper_prompt_diff_path ~keeper ~from_ref ~to_ref
   | Get_keeper_turn_transcript { keeper; turn_ref } ->
-      Wire_keeper_context.keeper_turn_transcript_path ~keeper ~turn_ref
+      Wire_turn_records.keeper_turn_transcript_path ~keeper ~turn_ref
   | Get_keeper_tool_stats { keeper; window_hours } ->
-      Wire_keeper_context.keeper_tool_stats_path ~keeper ?window_hours ()
+      Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper ?window_hours ()
   | Get_keeper_tool_calls { keeper; limit; execution_ids; turn_ref = _ } ->
-      Wire_keeper_context.keeper_tool_calls_path ~keeper ?limit ?execution_ids ()
+      Wire_keeper_tool_calls.keeper_tool_calls_path ~keeper ?limit ?execution_ids ()
   | Get_keeper_tool_result { keeper; execution_id; offset; max_bytes; source_id } ->
-      Wire_keeper_context.keeper_tool_result_path ~keeper ~execution_id ?offset
+      Wire_keeper_tool_calls.keeper_tool_result_path ~keeper ~execution_id ?offset
         ?max_bytes ?source_id ()
   | Get_keeper_costs { window_minutes } ->
       Wire_runtime.keeper_costs_path ~window_minutes
@@ -919,9 +919,9 @@ let get_request_path = function
       Wire_infra.activity_events_path ?limit ?after_seq ()
   | Get_keeper_runtime_trace { keeper; limit } ->
       Wire_infra.keeper_runtime_trace_path ~keeper ?limit ()
-  | Get_keeper_metrics { keeper } -> Wire_keeper_context.keeper_metrics_path ~keeper
+  | Get_keeper_metrics { keeper } -> Wire_keeper_metrics.keeper_metrics_path ~keeper
   | Get_keeper_sandbox_logs { keeper; tail } ->
-      Wire_keeper_context.keeper_sandbox_logs_path ~keeper ?tail ()
+      Wire_keeper_metrics.keeper_sandbox_logs_path ~keeper ?tail ()
   | Get_workspace_children { scope; dir } ->
       Wire_infra.workspace_children_path ~scope ~path:dir ()
   | Get_workspace_files { scope } -> Wire_infra.workspace_files_path ~scope ()
@@ -940,26 +940,26 @@ let get_request_path = function
   | Get_workspace_memory_context -> Wire_workspace_memory.workspace_memory_context_path
   | Get_keeper_memory_journal { keeper; limit } ->
       Wire_keeper_memory_journal.keeper_memory_journal_path ~keeper ?limit ~activity:true ()
-  | Get_oauth_providers -> Wire_keeper_context.oauth_providers_path
+  | Get_oauth_providers -> Wire_keeper_oauth.oauth_providers_path
   | Get_oauth_attached_tools { keeper } ->
-      Wire_keeper_context.oauth_attached_tools_path ~keeper
+      Wire_keeper_oauth.oauth_attached_tools_path ~keeper
   | Get_oauth_attempt_status { keeper; provider; attempt_id } ->
-      Wire_keeper_context.oauth_attempt_status_path ~keeper ~provider ~attempt_id
+      Wire_keeper_oauth.oauth_attempt_status_path ~keeper ~provider ~attempt_id
   | Get_keeper_personal_memory { keeper; generation = _ } ->
       Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
-      Wire_keeper_context.github_identity_path ~keeper
+      Wire_keeper_oauth.github_identity_path ~keeper
   | Get_addon_package_catalog -> Wire_runtime.lane_addon_package_catalog_path ()
   | Get_addon_package_preview { manifest_path } ->
       Wire_runtime.lane_addon_package_preview_path ~manifest_path
   | Get_connector_names { connector; scope } ->
       Wire_runtime.connector_names_path ~connector ~scope
   | Get_keeper_turn_flow { keeper; trace_id; turn_id; cursor; _ } ->
-      Wire_keeper_context.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
+      Wire_turn_records.keeper_turn_flow_path ~keeper ~trace_id ~turn_id ?cursor ()
   | Get_keeper_checkpoints { keeper } ->
-      Wire_keeper_context.keeper_checkpoints_read_path ~keeper
+      Wire_keeper_checkpoints.keeper_checkpoints_read_path ~keeper
   | Get_keeper_operator_note { keeper; _ } ->
-      Wire_keeper_context.keeper_operator_note_path ~keeper
+      Wire_keeper_control.keeper_operator_note_path ~keeper
   | Get_tool_approval_modes -> Wire_work.tool_approval_modes_path
   | Get_late_approval_attempts -> Wire_work.hitl_late_approval_attempts_path
   | Get_tool_quality { window_hours } ->
@@ -1041,17 +1041,17 @@ let post_request_path = function
   | Post_task_cancel _ -> "/api/v1/dashboard/tasks/cancel"
   | Post_harness_overrule _ -> "/api/v1/dashboard/harness-label"
   | Post_browser_tabs _ -> Wire_runtime.browser_lane_read_path
-  | Post_oauth_login { keeper; _ } -> Wire_keeper_context.oauth_login_path ~keeper
+  | Post_oauth_login { keeper; _ } -> Wire_keeper_oauth.oauth_login_path ~keeper
   | Post_oauth_identity_refresh { keeper; _ } ->
-      Wire_keeper_context.oauth_identity_refresh_path ~keeper
+      Wire_keeper_oauth.oauth_identity_refresh_path ~keeper
   | Post_oauth_identity_switch { keeper; _ } ->
-      Wire_keeper_context.oauth_identity_switch_path ~keeper
-  | Post_oauth_disconnect _ -> Wire_keeper_context.oauth_disconnect_path
+      Wire_keeper_oauth.oauth_identity_switch_path ~keeper
+  | Post_oauth_disconnect _ -> Wire_keeper_oauth.oauth_disconnect_path
   | Post_memory_scene (request, _) -> Wire_wardrobe.scene_path request
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_path ~keeper:request.keeper
   | Post_github_token { keeper; _ } ->
-      Wire_keeper_context.github_token_path ~keeper
+      Wire_keeper_oauth.github_token_path ~keeper
   | Post_task_create _
   | Post_task_transition _
   | Post_goal_upsert _ ->
@@ -1069,20 +1069,20 @@ let post_request_path = function
   | Post_lane_addon_ask_answer _ -> Wire_runtime.lane_addon_ask_answer_path
   | Post_keeper_control_lifecycle { keeper; action; _ } -> (
       match action with
-      | `Boot -> Wire_keeper_context.keeper_boot_path ~keeper
-      | `Up -> Wire_keeper_context.keeper_up_path ~keeper
-      | `Shutdown -> Wire_keeper_context.keeper_shutdown_path ~keeper
-      | `Reset -> Wire_keeper_context.keeper_reset_path ~keeper)
+      | `Boot -> Wire_keeper_control.keeper_boot_path ~keeper
+      | `Up -> Wire_keeper_control.keeper_up_path ~keeper
+      | `Shutdown -> Wire_keeper_control.keeper_shutdown_path ~keeper
+      | `Reset -> Wire_keeper_control.keeper_reset_path ~keeper)
   | Post_keeper_clear { keeper; _ } ->
-      Wire_keeper_context.keeper_clear_path ~keeper
+      Wire_keeper_control.keeper_clear_path ~keeper
   | Post_keeper_directive { keeper; _ } ->
-      Wire_keeper_context.keeper_directive_path ~keeper
+      Wire_keeper_control.keeper_directive_path ~keeper
   | Post_keeper_checkpoints { keeper; _ } ->
-      Wire_keeper_context.keeper_checkpoints_path ~keeper
+      Wire_keeper_checkpoints.keeper_checkpoints_path ~keeper
   | Post_discord_reply { request; _ } -> Wire_discord_reply.path request
   | Post_keeper_operator_note { keeper; _ } ->
-      Wire_keeper_context.keeper_operator_note_path ~keeper
-  | Post_keeper_run_next _ -> Wire_keeper_context.keeper_run_next_path
+      Wire_keeper_control.keeper_operator_note_path ~keeper
+  | Post_keeper_run_next _ -> Wire_keeper_control.keeper_run_next_path
   | Post_gate_resolution_policy _ -> Wire_work.gate_resolve_path
   | Post_gate_mode { external_lane = false; _ } -> Wire_work.gate_mode_path
   | Post_gate_mode { external_lane = true; _ } ->
@@ -1359,20 +1359,20 @@ let post_request_body = function
   | Post_browser_tabs { client_id } ->
       Wire_runtime.encode_browser_tabs_request ~client_id
   | Post_oauth_login { provider; _ } ->
-      Wire_keeper_context.encode_oauth_provider_body ~provider
-        ~account:Wire_keeper_context.default_account
+      Wire_keeper_oauth.encode_oauth_provider_body ~provider
+        ~account:Wire_keeper_oauth.default_account
   | Post_oauth_identity_refresh { provider; account; _ } ->
-      Wire_keeper_context.encode_oauth_provider_body ~provider ~account
+      Wire_keeper_oauth.encode_oauth_provider_body ~provider ~account
   | Post_oauth_identity_switch { provider; enabled; _ } ->
-      Wire_keeper_context.encode_oauth_switch_body ~provider ~enabled
+      Wire_keeper_oauth.encode_oauth_switch_body ~provider ~enabled
   | Post_oauth_disconnect { keeper; provider; account } ->
-      Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider ~account
+      Wire_keeper_oauth.encode_oauth_disconnect_body ~keeper ~provider ~account
   | Post_memory_scene (request, revision) ->
       `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->
       Wire_personal_memory.retraction_body request
   | Post_github_token { token; hostname; _ } ->
-      Wire_keeper_context.encode_github_token_body ~token ?hostname ()
+      Wire_keeper_oauth.encode_github_token_body ~token ?hostname ()
   | Post_task_create { title; priority; description; goal_id; expected_workspace } ->
       let arguments =
         Wire_work.encode_task_create ~title ~priority ?description ?goal_id
@@ -1425,25 +1425,25 @@ let post_request_body = function
       Wire_runtime.encode_lane_addon_ask_answer ~declaration_id ~ask_id
         ~answers ()
   | Post_keeper_control_lifecycle { action = `Up; expected_workspace; _ } ->
-      Wire_keeper_context.encode_keeper_up_body ?expected_workspace ()
+      Wire_keeper_control.encode_keeper_up_body ?expected_workspace ()
   | Post_keeper_control_lifecycle { action = `Boot | `Shutdown | `Reset; _ } ->
       `Assoc []
   | Post_keeper_clear { reason; preserve_system_prompt; _ } ->
-      Wire_keeper_context.encode_keeper_clear_body ~reason ~preserve_system_prompt
+      Wire_keeper_control.encode_keeper_clear_body ~reason ~preserve_system_prompt
   | Post_keeper_directive { directive; expected_workspace; _ } ->
-      Wire_keeper_context.encode_keeper_directive_body ~expected_workspace
+      Wire_keeper_control.encode_keeper_directive_body ~expected_workspace
         directive
   | Post_keeper_checkpoints { action = `Preview_purge; _ } ->
-      Wire_keeper_context.encode_checkpoint_purge_body ~apply:false
+      Wire_keeper_checkpoints.encode_checkpoint_purge_body ~apply:false
   | Post_keeper_checkpoints { action = `Apply_purge; _ } ->
-      Wire_keeper_context.encode_checkpoint_purge_body ~apply:true
+      Wire_keeper_checkpoints.encode_checkpoint_purge_body ~apply:true
   | Post_keeper_checkpoints { action = `Delete_history snapshot_ids; _ } ->
-      Wire_keeper_context.encode_checkpoint_delete_history_body ~snapshot_ids
+      Wire_keeper_checkpoints.encode_checkpoint_delete_history_body ~snapshot_ids
   | Post_discord_reply { request; workspace } -> Wire_discord_reply.encode ~workspace request
   | Post_keeper_operator_note { text; _ } ->
-      Wire_keeper_context.encode_operator_note_body ~text
+      Wire_keeper_control.encode_operator_note_body ~text
   | Post_keeper_run_next { keeper; request_id; interrupt_token } ->
-      Wire_keeper_context.encode_keeper_run_next_body ~keeper ~request_id
+      Wire_keeper_control.encode_keeper_run_next_body ~keeper ~request_id
         ?interrupt_token ()
   | Post_gate_resolution_policy
       { id; approved; reason; remember_rule; rule_expires_at; expected_workspace }

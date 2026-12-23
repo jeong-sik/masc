@@ -52,7 +52,7 @@ type memory_left_row =
 
 type memory_turn_read =
   | Turn_loading | Turn_absent | Turn_failed of string
-  | Turn_read of Wire_keeper_context.turn_transcript
+  | Turn_read of Wire_turn_records.turn_transcript
 
 type memory_fact_row =
   | Fact_ordinary of {
@@ -2024,7 +2024,7 @@ let project_memory_reading_lines ~theme ~width ~lang ~now_unix entry =
                              | Say.Lang_en -> "Returned by %d searches") turn.searches);
            let message group lines = if lines <> [] then begin
              push_section group;
-             List.iter (fun (line : Wire_keeper_context.transcript_line) -> push_markdown line.content) lines
+             List.iter (fun (line : Wire_turn_records.transcript_line) -> push_markdown line.content) lines
            end in
            (match transcript with
             | Turn_loading -> push_wrapped ~tone:(Reading_whisper { italic = false })
@@ -3404,7 +3404,7 @@ let filtered_memory_fact_rows ?captures ~keeper t =
             in
             let index = Memory_turns.index ~keeper t.memory_turn_window captures in
             let scoped_counts = Option.fold ~none:false
-              ~some:(fun (page : Wire_keeper_context.prompt_capture_index) -> String.equal page.pci_keeper keeper && page.pci_entries <> []) captures
+              ~some:(fun (page : Wire_prompt_capture.prompt_capture_index) -> String.equal page.pci_keeper keeper && page.pci_entries <> []) captures
               && Memory_turns.measured_searches mf.search_history in
             let rank (fact : Wire_keeper_memory.keeper_ordinary_fact) =
               let turns = Memory_turns.of_fact index fact in

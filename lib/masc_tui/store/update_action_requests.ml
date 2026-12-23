@@ -153,7 +153,7 @@ let refresh ~now (m : Model.t) =
                       epoch = next.epoch;
                       req =
                         Cmd.Post_oauth_identity_refresh
-                          { keeper; provider; account = Wire_keeper_context.default_account };
+                          { keeper; provider; account = Wire_keeper_oauth.default_account };
                     };
                 ],
                 None )
@@ -167,7 +167,7 @@ let refresh ~now (m : Model.t) =
                           {
                             keeper;
                             provider;
-                            account = Wire_keeper_context.oauth_account_name account;
+                            account = Wire_keeper_oauth.oauth_account_name account;
                           };
                     };
                 ],
@@ -495,11 +495,11 @@ let unbind_connector ~now (m : Model.t) =
                _;
              }) ->
           unbind_oauth ~now ~keeper ~provider
-            ~account:Wire_keeper_context.default_account ~named:provider m
+            ~account:Wire_keeper_oauth.default_account ~named:provider m
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-          let account = Wire_keeper_context.oauth_account_name account in
+          let account = Wire_keeper_oauth.oauth_account_name account in
           unbind_oauth ~now ~keeper ~provider ~account
-            ~named:(Wire_keeper_context.account_scoped ~provider ~account) m
+            ~named:(Wire_keeper_oauth.account_scoped ~provider ~account) m
       (* The service's row reaches [default] alone: with account rows, each
          account is disconnected from its own row. *)
       | Some
@@ -878,8 +878,8 @@ let account_login ~now (m : Model.t) =
       match Update_nav.selected_identity_entry m ~name:keeper with
       | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-          let account = Wire_keeper_context.oauth_account_name account in
-          if String.equal account Wire_keeper_context.default_account then
+          let account = Wire_keeper_oauth.oauth_account_name account in
+          if String.equal account Wire_keeper_oauth.default_account then
             default_login provider
           else
             (* The pending login and its status reads carry no account yet, so
@@ -889,11 +889,11 @@ let account_login ~now (m : Model.t) =
                    ~ko:
                      (Printf.sprintf
                         "%s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
-                        (Wire_keeper_context.account_scoped ~provider ~account))
+                        (Wire_keeper_oauth.account_scoped ~provider ~account))
                    ~en:
                      (Printf.sprintf
                         "Log in %s from the OAuth card of the Keeper's settings in the dashboard"
-                        (Wire_keeper_context.account_scoped ~provider ~account)))
+                        (Wire_keeper_oauth.account_scoped ~provider ~account)))
                 m
             , [] )
       | Some Update_nav.Identity_github ->
@@ -932,7 +932,7 @@ let poll_account_login ~now (m : Model.t) =
         Keeper_context_store.get_keeper ~keeper m.keeper_context
       in
       match ks.oauth_pending_login with
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:("OAuth 시도 상태 조회: " ^ ex.attempt_id)
@@ -951,7 +951,7 @@ let poll_account_login ~now (m : Model.t) =
                       };
                 };
             ] )
-      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+      | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct _; _ }
       | None ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make ~ko:"진행 중인 OAuth 로그인이 없습니다 ([l] 시작)"

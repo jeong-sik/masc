@@ -224,7 +224,7 @@ OpenClaw 는 「연결해 줘」라는 말에 같은 턴에서 로그인 링크�
   - 처음에는 Figma 가 `-32603` 「The MCP server is only available if your active tab is a design or FigJam file.」로 거절했다. 카탈로그는 쓰이지 않았다. Design 파일 탭을 앞에 둔 뒤 붙었다.
   - 공유 정의로 바꾼 CLI 로 같은 서버(손으로 JSON 을 만들던 빌드)에 다시 붙였다. `tools: 10` 으로 읽었다. 없는 Keeper 는 서버가 403 「caller is not authorized for this Keeper」로 거절했고, 명령은 그 문장을 찍었다. `Bad/Name` 은 보내기 전에 거절했다.
 - 남은 것:
-  - TUI(`masc_tui_protocol` 의 `Wire_keeper_context.decode_oauth_login_result`)는 이 답을 따로 읽는다. 모르는 값을 기본값으로 바꾼다. `tool_count` 가 없으면 0, `message` 가 없으면 "Connected", `provider_label` 이 없으면 서비스 id, `authorize_url` 이 없으면 무조건 붙음으로 읽는다. `masc_tui_protocol` 은 `masc.keeper_identity` 에 기대지 않고, TUI store 가 그 타입을 쓴다. 그래서 따로 옮긴다.
+  - TUI(`masc_tui_protocol` 의 `Wire_keeper_oauth.decode_oauth_login_result`)는 이 답을 따로 읽는다. 모르는 값을 기본값으로 바꾼다. `tool_count` 가 없으면 0, `message` 가 없으면 "Connected", `provider_label` 이 없으면 서비스 id, `authorize_url` 이 없으면 무조건 붙음으로 읽는다. `masc_tui_protocol` 은 `masc.keeper_identity` 에 기대지 않고, TUI store 가 그 타입을 쓴다. 그래서 따로 옮긴다.
   - 대시보드(`dashboard/src/core/keeper-oauth-flow.ts`)도 이 답을 따로 읽는다. 칸 이름은 시험이 문자열로 못 박는다.
   - 서버에는 `"error"` 를 손으로 적는 거절 답이 아직 많다. 읽는 쪽은 칸 이름이 같으니 그대로 읽는다. 쓰는 쪽을 `Server_refusal.json` 으로 모으는 일은 따로 한다.
 

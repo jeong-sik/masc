@@ -677,8 +677,8 @@ let wrap_prefixed_lines ~width ~prefix text =
 
 let tool_call_tree_cache_mu = Stdlib.Mutex.create ()
 let tool_call_tree_cache :
-    (Wire_keeper_context.tool_call_entry
-     * Wire_keeper_context.tool_result_response option
+    (Wire_keeper_tool_calls.tool_call_entry
+     * Wire_keeper_tool_calls.tool_result_response option
      * Json_tree.line list)
     option
     ref =
@@ -850,7 +850,7 @@ let same_tool_result_opt a b =
   | None, Some _ | Some _, None -> false
 
 let flattened_tool_call_lines (st : Keeper_context_store.keeper_state)
-    (call : Wire_keeper_context.tool_call_entry) : Json_tree.line list =
+    (call : Wire_keeper_tool_calls.tool_call_entry) : Json_tree.line list =
   let res_opt = Keeper_context_store.tool_result_for_selected_call st in
   let cached =
     Stdlib.Mutex.protect tool_call_tree_cache_mu (fun () ->
@@ -865,21 +865,21 @@ let flattened_tool_call_lines (st : Keeper_context_store.keeper_state)
   | None ->
       let output_json =
         match res_opt with
-        | Some (Wire_keeper_context.Tool_result_page p) -> (
+        | Some (Wire_keeper_tool_calls.Tool_result_page p) -> (
             match Yojson.Safe.from_string p.content with
-            | j -> Wire_keeper_context.unfold_json_strings j
+            | j -> Wire_keeper_tool_calls.unfold_json_strings j
             | exception Yojson.Json_error _ -> `String p.content)
-        | Some Wire_keeper_context.Tool_result_pending ->
+        | Some Wire_keeper_tool_calls.Tool_result_pending ->
             `String "(tool result pending)"
-        | Some (Wire_keeper_context.Tool_result_unavailable r) ->
-            let say = Wire_keeper_context.tool_result_unavailable_say r in
+        | Some (Wire_keeper_tool_calls.Tool_result_unavailable r) ->
+            let say = Wire_keeper_tool_calls.tool_result_unavailable_say r in
             `String ("(unavailable: " ^ say.Say.en ^ ")")
         | None -> (
             match Yojson.Safe.from_string call.output with
-            | j -> Wire_keeper_context.unfold_json_strings j
+            | j -> Wire_keeper_tool_calls.unfold_json_strings j
             | exception Yojson.Json_error _ -> `String call.output)
       in
-      let unfolded_in = Wire_keeper_context.unfold_json_strings call.input in
+      let unfolded_in = Wire_keeper_tool_calls.unfold_json_strings call.input in
       let tree_json =
         scrub_json_secrets
           (`Assoc [ ("input", unfolded_in); ("output", output_json) ])
@@ -2550,7 +2550,7 @@ let project_tool_details ~(tools_mode : Slash.tools_mode) ~args ~inline_result
             in
             match obs with
             | Observed.Value
-                { data = Wire_keeper_context.Tool_result_page p; _ } ->
+                { data = Wire_keeper_tool_calls.Tool_result_page p; _ } ->
                 let loaded =
                   Int.max (String.length p.content) p.next_offset
                 in
@@ -2709,7 +2709,7 @@ let project_tool_details ~(tools_mode : Slash.tools_mode) ~args ~inline_result
                 in
                 (p.is_error, payload_or_empty p.content @ progress_notice)
             | Observed.Value
-                { data = Wire_keeper_context.Tool_result_pending; _ } -> (
+                { data = Wire_keeper_tool_calls.Tool_result_pending; _ } -> (
                 match inline_opt with
                 | Some r -> (false, [ Tool_section_payload { raw = r; tools_mode } ])
                 | None ->
@@ -2736,7 +2736,7 @@ let project_tool_details ~(tools_mode : Slash.tools_mode) ~args ~inline_result
                             };
                         ] ))
             | Observed.Value
-                { data = Wire_keeper_context.Tool_result_unavailable reason; _ } -> (
+                { data = Wire_keeper_tool_calls.Tool_result_unavailable reason; _ } -> (
                 match inline_opt with
                 | Some r -> (false, [ Tool_section_payload { raw = r; tools_mode } ])
                 | None ->
@@ -2757,7 +2757,7 @@ let project_tool_details ~(tools_mode : Slash.tools_mode) ~args ~inline_result
                           Tool_section_notice
                             {
                               text =
-                                Wire_keeper_context.tool_result_unavailable_say
+                                Wire_keeper_tool_calls.tool_result_unavailable_say
                                   reason;
                               tone = None;
                             };

@@ -38,7 +38,7 @@ type memory_left_row =
 
 type memory_turn_read =
   | Turn_loading | Turn_absent | Turn_failed of string
-  | Turn_read of Wire_keeper_context.turn_transcript
+  | Turn_read of Wire_turn_records.turn_transcript
 
 type memory_fact_row =
   | Fact_ordinary of {
@@ -697,18 +697,18 @@ val selected_activity_event : t -> Wire_keeper_memory.memory_activity_event opti
     Clean hook for PR 2 Pele Card ([.]) and Formation Tree ([Ctrl+O]). *)
 
 val filtered_memory_fact_rows :
-  ?captures:Wire_keeper_context.prompt_capture_index ->
+  ?captures:Wire_prompt_capture.prompt_capture_index ->
   keeper:string -> t -> memory_fact_row list
 
 val selected_memory_fact_row :
-  ?captures:Wire_keeper_context.prompt_capture_index ->
+  ?captures:Wire_prompt_capture.prompt_capture_index ->
   keeper:string -> t -> memory_fact_row option
 
 val retain_memory_fact_selection :
   keeper:string ->
   previous:t ->
-  previous_captures:Wire_keeper_context.prompt_capture_index option ->
-  captures:Wire_keeper_context.prompt_capture_index option ->
+  previous_captures:Wire_prompt_capture.prompt_capture_index option ->
+  captures:Wire_prompt_capture.prompt_capture_index option ->
   t -> t
 (** Relocate the selected row after its Keeper's facts or captured turns
     change. If the row disappeared, select the nearest remaining index. *)

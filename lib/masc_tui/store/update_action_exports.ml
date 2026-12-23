@@ -82,9 +82,9 @@ let copy_selected ~now (m : Model.t) =
     | Some code -> Some code
     | None -> (
         match ks.oauth_pending_login with
-        | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+        | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
             Some ex.authorize_url
-        | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_direct _; _ }
+        | Some { Keeper_context_store.login = Wire_keeper_oauth.Oauth_login_direct _; _ }
         | None ->
             Some name)
   in
@@ -726,11 +726,11 @@ let open_external ~now (m : Model.t) =
                         match ks.oauth_pending_login with
                         | Some
                             { Keeper_context_store.login =
-                                Wire_keeper_context.Oauth_login_exchange ex; _ } ->
+                                Wire_keeper_oauth.Oauth_login_exchange ex; _ } ->
                             Some ex.authorize_url
                         | Some
                             { Keeper_context_store.login =
-                                Wire_keeper_context.Oauth_login_direct _; _ }
+                                Wire_keeper_oauth.Oauth_login_direct _; _ }
                         | None ->
                             None)
                   in

@@ -7606,7 +7606,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "runtime trace id" "tr-9" rtrace.trace_id;
   let kslog =
     expect_ok "decode_keeper_sandbox_logs"
-      (Wire_keeper_context.decode_keeper_sandbox_logs
+      (Wire_keeper_metrics.decode_keeper_sandbox_logs
          (parse_json {|{ "keeper": "alpha", "backend": "microvm", "state": "ok", "tail": 200, "instances": [{ "instance_id": "vm-1", "instance_name": "alpha-vm", "running": true, "stdout": "ready\n", "stderr": "" }] }|}))
   in
   Alcotest.(check int) "1 sandbox log instance" 1 (List.length kslog.instances);
@@ -7845,66 +7845,66 @@ let test_wave3_live_wire_codecs () =
   (* Surface 5: Keeper Identity (OAuth + GitHub), Addon Package Catalog/Preview, Connector Names *)
   let op =
     expect_ok "decode_oauth_providers (live on_file)"
-      (Wire_keeper_context.decode_oauth_providers
+      (Wire_keeper_oauth.decode_oauth_providers
          (parse_json {|{ "callback": { "url": "http://127.0.0.1:8935/oauth/cb" }, "providers": [{ "id": "slack", "label": "Slack", "app_state": { "kind": "on_file" } }] }|}))
   in
   Alcotest.(check int) "1 oauth provider" 1 (List.length op.providers);
   let oa =
     expect_ok "decode_oauth_attached_tools (live on_file)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "provider_label": "Slack", "attached": true, "app_state": { "kind": "on_file" }, "enabled": true, "tools": ["slack_post"] }] }|}))
   in
   Alcotest.(check int) "1 attached provider" 1 (List.length oa.providers);
   let oa_accounts =
     expect_ok "decode_oauth_attached_tools (accounts)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "default", "tool_count": 2, "discovered_at": 1.0 }, { "account": "work", "problem": "unreadable" }] }] }|}))
   in
   let accounts_of json =
     List.concat_map
-      (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+      (fun (p : Wire_keeper_oauth.oauth_attached_provider) ->
         match p.accounts with
-        | Wire_keeper_context.Accounts_unlisted problem -> [ "unlisted:" ^ problem ]
-        | Wire_keeper_context.Accounts_listed accounts ->
+        | Wire_keeper_oauth.Accounts_unlisted problem -> [ "unlisted:" ^ problem ]
+        | Wire_keeper_oauth.Accounts_listed accounts ->
             List.map
               (function
-                | Wire_keeper_context.Account_held { account; tool_count } ->
+                | Wire_keeper_oauth.Account_held { account; tool_count } ->
                     Printf.sprintf "%s:%d" account tool_count
-                | Wire_keeper_context.Account_unreadable { account; problem } ->
+                | Wire_keeper_oauth.Account_unreadable { account; problem } ->
                     account ^ ":" ^ problem)
               accounts)
-      json.Wire_keeper_context.providers
+      json.Wire_keeper_oauth.providers
   in
   Alcotest.(check (list string)) "each account is read with its state"
     [ "default:2"; "work:unreadable" ] (accounts_of oa_accounts);
   let oa_unlisted =
     expect_ok "decode_oauth_attached_tools (accounts_problem)"
-      (Wire_keeper_context.decode_oauth_attached_tools
+      (Wire_keeper_oauth.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts_problem": "permission denied" }] }|}))
   in
   Alcotest.(check (list string)) "an unlisted account folder is not read as no accounts"
     [ "unlisted:permission denied" ] (accounts_of oa_unlisted);
   Alcotest.(check bool) "an account item with neither tool count nor problem is refused" true
     (Result.is_error
-       (Wire_keeper_context.decode_oauth_attached_tools
+       (Wire_keeper_oauth.decode_oauth_attached_tools
           (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "work" }] }] }|})));
   Alcotest.(check (list string)) "an account is sent only when it is not default"
     [ {|{"provider":"google"}|}; {|{"provider":"google","account":"work"}|} ]
     (List.map
        (fun account ->
          Yojson.Safe.to_string
-           (Wire_keeper_context.encode_oauth_provider_body ~provider:"google" ~account))
+           (Wire_keeper_oauth.encode_oauth_provider_body ~provider:"google" ~account))
        [ "default"; "work" ]);
   let ost =
     expect_ok "decode_oauth_attempt_status"
-      (Wire_keeper_context.decode_oauth_attempt_status
+      (Wire_keeper_oauth.decode_oauth_attempt_status
          (parse_json {|{ "kind": "awaiting_consent", "expires_in": 590.0 }|}))
   in
   Alcotest.(check string) "oauth attempt kind" "awaiting_consent" ost.kind;
   Alcotest.(check (option (float 0.))) "seconds of consent left" (Some 590.0) ost.expires_in;
   let ghi =
     expect_ok "decode_github_identity (live host_process_credential_only)"
-      (Wire_keeper_context.decode_github_identity
+      (Wire_keeper_oauth.decode_github_identity
          (parse_json {|{ "keeper": "alpha", "hostname": "github.com", "config_dir": "/tmp/gh", "projected_token_env_names": ["GH_TOKEN"], "stored": { "authenticated": true, "login": "bot-alpha", "scopes": ["repo"] }, "effective": { "authenticated": true, "login": "bot-alpha", "scopes": ["repo"] }, "effective_probe_scope": "host_process_credential_only", "checked_at_unix": 1795254000.0 }|}))
   in
   Alcotest.(check (option string)) "github login" (Some "bot-alpha") ghi.effective.login;
@@ -7970,7 +7970,7 @@ let test_wave3_live_wire_codecs () =
       : string);
   ignore
     (expect_err "decode_github_identity malformed non-object rejected"
-       (Wire_keeper_context.decode_github_identity (parse_json "42"))
+       (Wire_keeper_oauth.decode_github_identity (parse_json "42"))
       : string)
 
 let test_ui_bus_concurrent_no_lost_wakeup () =
@@ -8846,7 +8846,7 @@ let test_wave4_layer1_wire_codecs () =
   (* 2. Turn Flow decoder validates exact turn identity and decodes intake + outcomes *)
   let flow =
     expect_ok "decode_turn_flow observed"
-      (Wire_keeper_context.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+      (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
          ~turn_id:4
          (parse_json
             {|{
@@ -8921,22 +8921,22 @@ let test_wave4_layer1_wire_codecs () =
   Alcotest.(check (option string)) "earlier page boundary" (Some "previous/window") flow.older_cursor;
   Alcotest.(check string) "cursor survives request encoding"
     "/api/v1/keepers/alpha/runtime-trace?trace_id=tr-1&turn_id=4&limit=500&cursor=previous%2Fwindow"
-    (Wire_keeper_context.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
+    (Wire_turn_records.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
        ?cursor:flow.older_cursor ());
   (match flow.intake with
-  | Wire_keeper_context.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
+  | Wire_turn_records.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
       Alcotest.(check string) "stimulus_id" "stim-1" s.stimulus_id
   | _ -> Alcotest.fail "expected Intake_observed");
   ignore
     (expect_err "decode_turn_flow rejects wrong turn_id"
-       (Wire_keeper_context.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+       (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
           ~turn_id:99
           (parse_json {|{"keeper":"alpha","trace_id":"tr-1","turn_id":4}|}))
       : string);
   (* 3. Checkpoints inventory + purge + operator note + directive/clear encoders *)
   let inv =
     expect_ok "decode_keeper_checkpoints_inventory"
-      (Wire_keeper_context.decode_keeper_checkpoints_inventory
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints_inventory
          (parse_json
             {|{
               "keeper": "alpha",
@@ -8958,7 +8958,7 @@ let test_wave4_layer1_wire_codecs () =
   Alcotest.(check string) "ckpt status" "available" inv.current_status;
   let del_res =
     expect_ok "decode_checkpoint_delete_result server keys"
-      (Wire_keeper_context.decode_checkpoint_delete_result
+      (Wire_keeper_checkpoints.decode_checkpoint_delete_result
          (parse_json
             {|{
               "deleted_snapshot_ids": ["snap-1", "snap-2"],
@@ -8975,7 +8975,7 @@ let test_wave4_layer1_wire_codecs () =
     del_res.refused;
   let note =
     expect_ok "decode_keeper_operator_note"
-      (Wire_keeper_context.decode_keeper_operator_note ~keeper:"alpha"
+      (Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
          (parse_json
             {|{
               "keeper": "alpha",
@@ -8994,8 +8994,8 @@ let test_wave4_layer1_wire_codecs () =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in
   let dir_json =
-    Wire_keeper_context.encode_keeper_directive_body ~expected_workspace:ws
-      (Wire_keeper_context.Directive_resume { operator_operation_id = "op-uuid-1" })
+    Wire_keeper_control.encode_keeper_directive_body ~expected_workspace:ws
+      (Wire_keeper_control.Directive_resume { operator_operation_id = "op-uuid-1" })
     |> Yojson.Safe.to_string
   in
   Alcotest.(check bool) "resume body carries operator_operation_id" true
@@ -9198,7 +9198,7 @@ let test_keeper_turn_records_wire () =
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
 
 let test_keeper_checkpoints_wire () =
-  let path = Wire_keeper_context.keeper_checkpoints_read_path in
+  let path = Wire_keeper_checkpoints.keeper_checkpoints_read_path in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
   Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
@@ -9208,7 +9208,7 @@ let test_keeper_checkpoints_wire () =
        (path ~keeper:" alpha "));
   Alcotest.(check string) "a purge or delete still POSTs to the route"
     "/api/v1/keepers/alpha/checkpoints"
-    (Wire_keeper_context.keeper_checkpoints_path ~keeper:"alpha");
+    (Wire_keeper_checkpoints.keeper_checkpoints_path ~keeper:"alpha");
   let summary ~id ~kind ~size =
     Printf.sprintf
       {|{"snapshotId":"%s","sourceKind":"%s","createdAt":1795252000.5,"messageCount":42,"systemPromptPresent":true,"latestPreview":"hello","sizeBytes":%s}|}
@@ -9225,7 +9225,7 @@ let test_keeper_checkpoints_wire () =
   in
   let decoded =
     expect_ok "decode_keeper_checkpoints"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"AVAILABLE"
             ~current:(summary ~id:"tr-1.json" ~kind:"AGENT_CORE_CURRENT" ~size:"8192")
             ~current_error:"null"
@@ -9238,7 +9238,7 @@ let test_keeper_checkpoints_wire () =
                   ~detail:{|"invalid checkpoint"|}
               ^ "}")))
   in
-  let expected : Wire_keeper_context.keeper_checkpoints_inventory =
+  let expected : Wire_keeper_checkpoints.keeper_checkpoints_inventory =
     {
       keeper = "alpha";
       trace_id = "tr-1";
@@ -9298,7 +9298,7 @@ let test_keeper_checkpoints_wire () =
     (decoded = expected);
   let missing =
     expect_ok "an absent canonical"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"MISSING" ~current:"null" ~current_error:"null"
             ~history:"" ~history_errors:""))
   in
@@ -9309,7 +9309,7 @@ let test_keeper_checkpoints_wire () =
      missing.current_error_detail);
   let unavailable =
     expect_ok "an unreadable canonical"
-      (Wire_keeper_context.decode_keeper_checkpoints
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints
          (answer ~current_status:"UNAVAILABLE" ~current:"null"
             ~current_error:
               (load_error ~status:"UNAVAILABLE" ~kind:"SUPERSEDED_VERSION"
@@ -9322,7 +9322,7 @@ let test_keeper_checkpoints_wire () =
     (unavailable.current_status, unavailable.current_error_kind,
      unavailable.current_error_detail);
   let refuses name json =
-    match Wire_keeper_context.decode_keeper_checkpoints json with
+    match Wire_keeper_checkpoints.decode_keeper_checkpoints json with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail (name ^ " must not decode")
   in
@@ -9353,7 +9353,7 @@ let test_keeper_checkpoints_wire () =
     (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
 
 let test_keeper_metrics_wire () =
-  let path = Wire_keeper_context.keeper_metrics_path in
+  let path = Wire_keeper_metrics.keeper_metrics_path in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" (path ~keeper:"alpha"));
   Alcotest.(check bool) "the trimmed Keeper travels as a variable" true
@@ -9375,7 +9375,7 @@ let test_keeper_metrics_wire () =
   in
   let decoded =
     expect_ok "decode_keeper_metrics"
-      (Wire_keeper_context.decode_keeper_metrics
+      (Wire_keeper_metrics.decode_keeper_metrics
          (answer
             ~series:
               (point ~channel:"REACTIVE" ~cost:"0.02" ~message_count:"7"
@@ -9384,7 +9384,7 @@ let test_keeper_metrics_wire () =
                   ~message_count:"null")
             ()))
   in
-  let expected : Wire_keeper_context.keeper_metrics_snapshot =
+  let expected : Wire_keeper_metrics.keeper_metrics_snapshot =
     {
       keeper = "alpha";
       sample_points = 5;
@@ -9426,14 +9426,14 @@ let test_keeper_metrics_wire () =
     (decoded = expected);
   let empty =
     expect_ok "an empty window"
-      (Wire_keeper_context.decode_keeper_metrics
+      (Wire_keeper_metrics.decode_keeper_metrics
          (answer ~samples:0 ~top_tools:"" ~series:"" ()))
   in
   Alcotest.(check (triple int int int)) "an empty window has no points"
     (0, 0, 0)
     (empty.sample_points, List.length empty.series, List.length empty.top_tools);
   let refuses name json =
-    match Wire_keeper_context.decode_keeper_metrics json with
+    match Wire_keeper_metrics.decode_keeper_metrics json with
     | Error _ -> ()
     | Ok _ -> Alcotest.fail (name ^ " must not decode")
   in
@@ -9447,7 +9447,7 @@ let test_keeper_metrics_wire () =
     (answer ~top_tools:{|{"tool":" ","count":1}|} ~series:"" ())
 
 let test_keeper_tool_stats_wire () =
-  let path = Wire_keeper_context.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
+  let path = Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper:" alpha " ~window_hours:500 () in
   Alcotest.(check bool) "the read is a GET of /graphql" true
     (String.starts_with ~prefix:"/graphql?query=" path);
   Alcotest.(check bool) "the trimmed keeper name and the clamped window travel as variables" true
@@ -9461,16 +9461,16 @@ let test_keeper_tool_stats_wire () =
        ~suffix:
          ("&variables="
           ^ Wire_common.percent_encode {|{"keeper":"alpha","windowHours":24}|})
-       (Wire_keeper_context.keeper_tool_stats_path ~keeper:"alpha" ()));
+       (Wire_keeper_tool_calls.keeper_tool_stats_path ~keeper:"alpha" ()));
   let stats =
     expect_ok "decode_keeper_tool_stats"
-      (Wire_keeper_context.decode_keeper_tool_stats
+      (Wire_keeper_tool_calls.decode_keeper_tool_stats
          (parse_json
             {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":24,"totalEntries":18,"health":"fresh","staleReason":null,
                "tools":[{"name":"masc_board_post","callCount":10,"successCount":9,"failureCount":1,"avgDurationMs":42,"p95DurationMs":110,"maxDurationMs":200,"lastUsedAt":"2026-11-23T05:00:00Z"}],
                "timeline":[{"hour":"2026-11-23T05:00:00Z","callCount":6,"errorCount":1}]}}}|}))
   in
-  let expected : Wire_keeper_context.keeper_tool_stats =
+  let expected : Wire_keeper_tool_calls.keeper_tool_stats =
     { keeper = "alpha"
     ; window_hours = 24
     ; total_entries = 18
@@ -9492,7 +9492,7 @@ let test_keeper_tool_stats_wire () =
   Alcotest.(check bool) "the statistics decode as the server answers them" true
     (stats = expected);
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":0,"health":"coverage_gap","staleReason":"store behind",
              "tools":[],"timeline":[]}}}|})
@@ -9500,14 +9500,14 @@ let test_keeper_tool_stats_wire () =
    | Ok { health = Some "coverage_gap"; stale_reason = Some "store behind"; tools = []; _ } -> ()
    | Ok _ | Error _ -> Alcotest.fail "a stale source decodes with its reason");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":-1,"health":"fresh","staleReason":null,"tools":[],"timeline":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a negative total must not decode");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,
              "tools":[{"name":" ","callCount":1,"successCount":1,"failureCount":0,"avgDurationMs":1,"p95DurationMs":1,"maxDurationMs":1,"lastUsedAt":""}],"timeline":[]}}}|})
@@ -9515,14 +9515,14 @@ let test_keeper_tool_stats_wire () =
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a blank tool name must not decode");
   (match
-     Wire_keeper_context.decode_keeper_tool_stats
+     Wire_keeper_tool_calls.decode_keeper_tool_stats
        (parse_json
           {|{"data":{"keeperToolStats":{"keeper":"alpha","windowHours":1,"totalEntries":1,"health":"fresh","staleReason":null,"tools":[]}}}|})
    with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "a missing timeline must not read as an empty one");
   match
-    Wire_keeper_context.decode_keeper_tool_stats
+    Wire_keeper_tool_calls.decode_keeper_tool_stats
       (parse_json {|{"errors":[{"message":"caller is not authorized for this Keeper"}]}|})
   with
   | Error _ -> ()
@@ -10547,12 +10547,12 @@ let test_keeper_lifecycle_wire_codecs () =
 let test_unfold_json_strings_bounded () =
   (* 1. Shallow JSON-in-string unfolds cleanly. *)
   let shallow = `Assoc [ ("payload", `String {|{"ok":true}|}) ] in
-  (match Wire_keeper_context.unfold_json_strings shallow with
+  (match Wire_keeper_tool_calls.unfold_json_strings shallow with
   | `Assoc [ ("payload", `Assoc [ ("ok", `Bool true) ]) ] -> ()
   | _ -> Alcotest.fail "expected shallow JSON string to unfold");
   (* 2. Oversized JSON-in-string (>128 KB) stays untouched as a String. *)
   let big_inner = {|{"blob":"|} ^ String.make 140_000 'a' ^ {|"}|} in
-  (match Wire_keeper_context.unfold_json_strings (`String big_inner) with
+  (match Wire_keeper_tool_calls.unfold_json_strings (`String big_inner) with
   | `String s -> Alcotest.(check int) "oversized string preserved" (String.length big_inner) (String.length s)
   | _ -> Alcotest.fail "expected oversized JSON string to remain folded");
   (* 3. Deeply nested JSON-in-string stops unfolding past depth cap. *)
@@ -10571,12 +10571,12 @@ let test_unfold_json_strings_bounded () =
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> 0
   in
   Alcotest.(check bool) "deep nested unfold bounded by depth cap" true
-    (max_depth (Wire_keeper_context.unfold_json_strings deep) <= 5);
+    (max_depth (Wire_keeper_tool_calls.unfold_json_strings deep) <= 5);
   (* 4. Wide list of >64 JSON strings stops unfolding once budget is spent. *)
   let many =
     `List (List.init 80 (fun i -> `String (Printf.sprintf {|{"i":%d}|} i)))
   in
-  match Wire_keeper_context.unfold_json_strings many with
+  match Wire_keeper_tool_calls.unfold_json_strings many with
   | `List items ->
       let unfolded_count =
         List.fold_left
@@ -11407,23 +11407,23 @@ let test_r2_pr7_closed_sum_decoders () =
   | Wire_fleet.Action_none | Wire_fleet.Action_other _ ->
       Alcotest.fail "expected Action_direct_message");
 
-  (* 2. Wire_keeper_context turn_flow_status *)
-  (match Wire_keeper_context.turn_flow_status_of_string "Succeeded" with
-  | Wire_keeper_context.Flow_ok "Succeeded" -> ()
-  | Wire_keeper_context.Flow_ok _
-  | Wire_keeper_context.Flow_failed _
-  | Wire_keeper_context.Flow_active _ ->
+  (* 2. Turn flow status *)
+  (match Wire_turn_records.turn_flow_status_of_string "Succeeded" with
+  | Wire_turn_records.Flow_ok "Succeeded" -> ()
+  | Wire_turn_records.Flow_ok _
+  | Wire_turn_records.Flow_failed _
+  | Wire_turn_records.Flow_active _ ->
       Alcotest.fail "expected Flow_ok");
-  (match Wire_keeper_context.turn_flow_status_of_string "error" with
-  | Wire_keeper_context.Flow_failed "error" -> ()
-  | Wire_keeper_context.Flow_ok _
-  | Wire_keeper_context.Flow_failed _
-  | Wire_keeper_context.Flow_active _ ->
+  (match Wire_turn_records.turn_flow_status_of_string "error" with
+  | Wire_turn_records.Flow_failed "error" -> ()
+  | Wire_turn_records.Flow_ok _
+  | Wire_turn_records.Flow_failed _
+  | Wire_turn_records.Flow_active _ ->
       Alcotest.fail "expected Flow_failed");
   Alcotest.(check string) "turn_flow_status preserves original raw text"
     "running"
-    (Wire_keeper_context.turn_flow_status_to_string
-       (Wire_keeper_context.turn_flow_status_of_string "running"));
+    (Wire_turn_records.turn_flow_status_to_string
+       (Wire_turn_records.turn_flow_status_of_string "running"));
 
   (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
   Alcotest.(check bool) "a binding decodes with its provider and model" true

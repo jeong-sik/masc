@@ -2936,7 +2936,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let kc2 =
     Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
       ~execution_id:eid
-      (Wire_keeper_context.Tool_result_page
+      (Wire_keeper_tool_calls.Tool_result_page
          {
            keeper;
            execution_id = eid;
@@ -2961,7 +2961,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let kc3 =
     Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
       ~execution_id:eid
-      (Wire_keeper_context.Tool_result_page
+      (Wire_keeper_tool_calls.Tool_result_page
          {
            keeper;
            execution_id = eid;
@@ -3053,7 +3053,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       keeper_context =
         Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
           ~execution_id:"ex-live-1"
-          (Wire_keeper_context.Tool_result_page
+          (Wire_keeper_tool_calls.Tool_result_page
              {
                keeper;
                execution_id = "ex-live-1";
@@ -3080,7 +3080,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   Alcotest.(check bool) "live hydrated card renders hydrated Result content" true
     (contains_sub ~needle:"HYDRATED_LIVE_RESULT_BODY" txt_live_hydrated);
   (* 2. Keeper_tool_calls after tool_stats loads *)
-  let call_row : Wire_keeper_context.tool_call_entry =
+  let call_row : Wire_keeper_tool_calls.tool_call_entry =
     {
       ts_unix = now_unix -. 10.0;
       tool = "bash";
@@ -3088,7 +3088,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       tool_use_id = Some "tu-p1";
       turn_kind = Some "direct";
       duration_ms = Some 55.0;
-      outcome = Wire_keeper_context.Succeeded;
+      outcome = Wire_keeper_tool_calls.Succeeded;
       failure_class = None;
       execution_mode = None;
       batch_index = None;
@@ -3140,7 +3140,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     kc_calls_only
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"exec-page-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "exec-page-1";
@@ -3330,7 +3330,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     m_live_hydrated.keeper_context
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-hist-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-hist-1";
@@ -3349,7 +3349,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
             })
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-trace-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-trace-1";
@@ -3509,7 +3509,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     Keeper_context_store.empty
     |> Keeper_context_store.apply_tool_result ~observed_at:now_mono ~keeper
          ~execution_id:"ex-live-1"
-         (Wire_keeper_context.Tool_result_page
+         (Wire_keeper_tool_calls.Tool_result_page
             {
               keeper;
               execution_id = "ex-live-1";

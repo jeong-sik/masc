@@ -1,0 +1,43 @@
+(** Wire codecs of what an operator does to a Keeper: start, stop, clear, a directive, a note. *)
+
+val keeper_operator_note_path : keeper:string -> string
+val keeper_boot_path : keeper:string -> string
+val keeper_up_path : keeper:string -> string
+val keeper_shutdown_path : keeper:string -> string
+val keeper_reset_path : keeper:string -> string
+val keeper_clear_path : keeper:string -> string
+val keeper_directive_path : keeper:string -> string
+val keeper_run_next_path : string
+
+type keeper_operator_note = {
+  keeper : string;
+  pending : bool;
+  text : string;
+  created_at : float;
+  created_by : string;
+  consumed_at : float option;
+  consumed_turn : int option;
+}
+
+type keeper_directive =
+  | Directive_pause
+  | Directive_wakeup
+  | Directive_resume of { operator_operation_id : string }
+val decode_keeper_operator_note :
+  keeper:string -> Yojson.Safe.t -> (keeper_operator_note, string) result
+
+val encode_keeper_up_body :
+  ?expected_workspace:Wire_work.expected_workspace -> unit -> Yojson.Safe.t
+val encode_keeper_clear_body :
+  reason:string -> preserve_system_prompt:bool -> Yojson.Safe.t
+val encode_keeper_directive_body :
+  expected_workspace:Wire_work.expected_workspace ->
+  keeper_directive ->
+  Yojson.Safe.t
+val encode_operator_note_body : text:string -> Yojson.Safe.t
+val encode_keeper_run_next_body :
+  keeper:string ->
+  request_id:string ->
+  ?interrupt_token:string ->
+  unit ->
+  Yojson.Safe.t

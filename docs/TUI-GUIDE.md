@@ -554,7 +554,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
    | `m` | Replace this model everywhere it is used |
-   | `d` | Take the model or the account out, or remove the order |
+   | `d` | Take the model out, disconnect the account, or remove the order |
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |

@@ -62,7 +62,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
-  on "a" ~ko:"계정 연결" ~en:"Connect an account" Models_connect_keys.look
+  on "a" ~ko:"계정 연결" ~en:"Connect account" Models_connect_keys.look
 
 let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let keepers =
@@ -84,7 +84,15 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
         (Tab, quiet (Models_store.jump 1)); (Back_tab, quiet (Models_store.jump (-1)));
       ]
   in
-  undo store @ (connect :: new_order :: keepers) @ [ part ]
+  (* While nothing is chosen, that is what the line of keys begins with. *)
+  let lines =
+    match store.place.row with
+    | None -> []
+    | Some _ -> [ Models_line_keys.another_line ]
+  in
+  (* A narrow screen has no room for the last ones, so first comes how to get
+     about. *)
+  lines @ (part :: undo store) @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

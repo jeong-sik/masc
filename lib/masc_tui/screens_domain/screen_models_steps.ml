@@ -59,20 +59,25 @@ let own_accounts view (step : step) =
 (* What the next turn has to do with a step. *)
 type turn = Waits | Answers | Tries_again
 
-(* The first way to say it that fits, or else the shortest. *)
+(* The first way to say it that fits, or else the last. *)
 let rec fitting ~room = function
   | [] -> []
-  | [ _ ] as shortest -> shortest
-  | way :: shorter -> if T.width [ way ] <= room then [ way ] else fitting ~room shorter
+  | [ last ] -> last
+  | way :: shorter -> if T.width way <= room then way else fitting ~room shorter
 
-(* What the step does now, and what is said of it after that where there is
-   room: its service, and the accounts it names. *)
+let rec one_after_another : T.piece list -> T.piece list = function
+  | ([] | [ _ ]) as pieces -> pieces
+  | piece :: rest -> piece :: T.then_ :: one_after_another rest
+
+(* Its service where that has no place of its own, what the step does now, and the
+   accounts it names. When there is no room for all, what it does stays. *)
 let state view columns turn ~room (step : step) =
   let service =
     match columns.service with
-    | Some _ -> None
-    | None -> Some (Models_words.service view.settings step.spec.service)
+    | Some _ -> []
+    | None -> [ T.text Faint (Models_words.service view.settings step.spec.service) ]
   in
+  let own = List.map (T.text Faint) (Option.to_list (own_accounts view step)) in
   let ink, ways =
     match turn with
     | Answers -> (T.Accent, [ Say.make ~ko:"지금 답합니다" ~en:"Answering now" ])
@@ -87,10 +92,15 @@ let state view columns turn ~room (step : step) =
         let tone, ways = Models_standing.step ~clock:view.clock view.settings step in
         (ink_of tone, ways)
   in
-  let now =
-    fitting ~room (List.map (fun way -> T.text ink (Say.resolve view.lang way)) ways)
-  in
-  (now, List.filter_map Fun.id [ service; own_accounts view step ])
+  let says way = T.text ink (Say.resolve view.lang way) in
+  (match ways with
+   | [] -> [ service @ own; service; [] ]
+   | _ :: _ ->
+       List.concat_map
+         (fun way -> [ service @ (says way :: own); service @ [ says way ] ])
+         ways
+       @ List.map (fun way -> [ says way ]) ways)
+  |> List.map one_after_another |> fitting ~room
 
 let step_line view columns row ~number ~turn (step : step) =
   let { model; service; dots = dot_width } = columns in
@@ -129,12 +139,8 @@ let step_line view columns row ~number ~turn (step : step) =
         [ T.gap margin; number; T.gap 2 ]; name; [ T.gap 2 ]; service; dots; [ T.gap 2 ];
       ]
   in
-  let now, said = state view columns turn ~room:(view.width - T.width before) step in
-  let after said =
-    let said = T.text Faint (String.concat Masc_tui_ui.Typography.sep_dot said) in
-    if now = [] then [ said ] else [ T.then_; said ]
-  in
-  selectable view row (roomiest view (before @ now) (List.map after (shorter said)))
+  let after = state view columns turn ~room:(view.width - T.width before) step in
+  selectable view row (T.line (before @ after))
 
 let numbered turn index =
   let ink : T.ink =

@@ -151,6 +151,9 @@ let account settings name =
 
 let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」") names)
 
+let spread_over_accounts =
+  Say.make ~ko:"Keeper를 이 계정들에 나눠 둡니다." ~en:"Keepers are spread over these accounts."
+
 let choose_again =
   Say.make ~ko:"고르던 것이 없어졌습니다. ↑↓ 로 다시 고르세요."
     ~en:"What you had chosen is gone. Choose again with ↑↓."
@@ -202,6 +205,12 @@ let tokens count =
   else if count >= thousand then
     Printf.sprintf "%.0fk" (Float.of_int count /. Float.of_int thousand)
   else string_of_int count
+
+(* The particle goes by how the last letter is read. *)
+let to_tokens count =
+  if count >= million then tokens count ^ "으로"
+  else if count >= thousand then tokens count ^ "로"
+  else tokens count ^ " 토큰으로"
 
 let rec without_last_zeros digits =
   let last = String.length digits - 1 in

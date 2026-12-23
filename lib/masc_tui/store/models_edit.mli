@@ -145,6 +145,12 @@ val place : Wire_models.t -> at -> int option
 (** Where the step is now: its own place, or wherever a step that says the
     same is when another one is there. *)
 
+val number : Wire_models.t -> at -> int
+(** The same, counted from 1. The place it had when the step is gone. *)
+
+val target : int -> direction -> int
+(** Where what has this number goes. *)
+
 val number_now : Wire_models.t -> t -> owner -> int -> int
 (** Where a step of the list the change leaves is in the list as it is, both counted
     from 0. A step the change adds comes after the last one. *)
@@ -155,3 +161,6 @@ val takes_away : t -> at -> bool
 val account_order : service -> string list
 (** The accounts the service's steps call, in order. While nobody has set an
     order it is the accounts that are on, as they are listed. *)
+
+val account_number : Wire_models.t -> service:string -> account:string -> int option
+(** Where the account is in that order, counted from 1. *)

@@ -93,7 +93,7 @@ let check store settings (check : Models_check.t) =
       List.map and_stops (get_in settings check @ take_back store check @ [ closes ]);
     ]
 
-(* {1 Taking an account out} *)
+(* {1 Disconnecting an account} *)
 
 let disconnect ~account (cost : Models_panel.cost) =
   let take_out ~with_steps ~ko ~en =
@@ -104,7 +104,8 @@ let disconnect ~account (cost : Models_panel.cost) =
   in
   let keep = close ~ko:"그대로 두기" ~en:"Keep it" in
   match cost with
-  | Not_asked -> [ take_out ~with_steps:false ~ko:"빼기" ~en:"Take it out"; keep ]
+  | Not_asked -> [ take_out ~with_steps:false ~ko:"연결 끊기" ~en:"Disconnect"; keep ]
   | Steps _ ->
-      [ take_out ~with_steps:true ~ko:"칸도 같이 빼기" ~en:"Take the steps out too"; keep ]
+      [ take_out ~with_steps:true ~ko:"칸도 지우고 연결 끊기"
+          ~en:"Disconnect and remove the steps"; keep ]
   | Whole_orders _ -> [ close ~ko:"닫기" ~en:"Close" ]

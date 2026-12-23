@@ -7,8 +7,8 @@ let ip raw =
 ;;
 
 let refusal raw =
-  Masc.Outbound_address.ip_refusal (ip raw)
-  |> Option.map Masc.Outbound_address.refusal_to_string
+  Public_address.ip_refusal (ip raw)
+  |> Option.map Public_address.refusal_to_string
 ;;
 
 let test_private_and_public_addresses () =

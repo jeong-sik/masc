@@ -714,7 +714,7 @@ let test_s3_bucket_lifecycle_and_exchange ~base_path ~root ~path:_ =
   let transport : S3_client.transport =
     { resolve =
         (fun _uri ->
-          if !refuse_host then Error (Masc.Outbound_address.Refused_address Masc.Outbound_address.Private_network)
+          if !refuse_host then Error (Masc.Outbound_address.Refused_address Public_address.Private_network)
           else Ok [ Eio.Net.Ipaddr.of_raw "\001\001\001\001" ])
     ; now = (fun () -> Some fixed_now)
     ; send =

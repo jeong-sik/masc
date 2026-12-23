@@ -158,12 +158,12 @@ let validate_remote_download_url url =
       else (
         match Ipaddr.of_string host with
         | Ok ip ->
-          (match Outbound_address.ip_refusal ip with
+          (match Public_address.ip_refusal ip with
            | Some refusal ->
              Error
                (Printf.sprintf
                   "remote image URL host is disallowed (%s)"
-                  (Outbound_address.refusal_to_string refusal))
+                  (Public_address.refusal_to_string refusal))
            | None -> Ok ())
         | Error _ -> Ok ()))
   | Some scheme, _ ->

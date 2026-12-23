@@ -12,6 +12,7 @@
 
 module AQ = Masc.Keeper_approval_queue
 module Gate = Masc.Keeper_gate
+module Grant = Masc.Keeper_approval_queue_grant
 module Mode = Masc.Keeper_gate_mode
 module Rule_types = Keeper_approval_queue_rules_types
 
@@ -170,17 +171,18 @@ let human_request config keeper_name =
   let base_path = config.Masc.Workspace.base_path in
   let input = `Assoc [ "call", `String "publish"; "writers", `List [ `String "first" ] ] in
   let route = Keeper_continuation_channel.dashboard ~thread_id:"original" |> get Fun.id in
-  { (request ~base_path ~keeper_name ~operation:Gate.outside_text_gate_operation input) with
+  { (request ~base_path ~keeper_name ~operation:(Gate.scoped_review_operation Person_only) input) with
     continuation_channel = Some route }
 ;;
 
 let eligibility current = if current then Gate.Eligible else Gate.Ineligible
+let by_reviewer answer = answer = Grant.Answered_by_person "reviewer"
 
 let ask (call : Gate.request) =
-  let authorize ~reviewer ~approved_input =
-    eligibility (String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input call.input)
+  let authorize ~answer ~approved_input =
+    eligibility (by_reviewer answer && Yojson.Safe.equal approved_input call.input)
   in
-  match Gate.decide_human ~authorize call with
+  match Gate.decide_review ~authorize call with
   | Ok (Gate.Deferred { approval_id; reason = Gate.Human_requested; _ }) -> approval_id
   | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
   | Ok (Deferred _ | Allow _) | Error _ -> Alcotest.fail "a human decision was required"
@@ -217,7 +219,7 @@ let test_human_scope_survives_modes_and_restart () =
     let base_path = call.base_path in
     let ordinary = workspace_write ~base_path ~keeper_name in
     ignore (Mode.set config ~actor:"operator" Mode.Always_allow |> get Fun.id);
-    (match Gate.decide_human ~authorize:(fun ~reviewer:_ ~approved_input:_ -> Gate.Eligible) ordinary with
+    (match Gate.decide_review ~authorize:(fun ~answer:_ ~approved_input:_ -> Gate.Eligible) ordinary with
      | Error Gate.Wrong_operation -> ()
      | _ -> Alcotest.fail "ordinary work must keep its own policy");
     let refused = function
@@ -268,16 +270,16 @@ let test_human_scope_survives_modes_and_restart () =
              ~operation:call.operation ~input:call.input () with
      | Error Gate.Carried_grant_not_matching -> ()
      | _ -> Alcotest.fail "a carried grant cannot bypass the review");
-    let authorize ~reviewer ~approved_input =
-      eligibility (String.equal "reviewer" reviewer && Yojson.Safe.equal approved_input call.input)
+    let authorize ~answer ~approved_input =
+      eligibility (by_reviewer answer && Yojson.Safe.equal approved_input call.input)
     in
     let live = { call with input = `Assoc [ "call", `String "publish"; "writers", `List [] ] } in
-    (match Gate.decide_human ~authorize ~cycle_grant live with
+    (match Gate.decide_review ~authorize ~cycle_grant live with
      | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
        Alcotest.(check string) "the committed resolution" id receipt
      | _ -> Alcotest.fail "the reviewed call did not run");
     let spent cycle_grant =
-      match Gate.decide_human ~authorize ~cycle_grant live with
+      match Gate.decide_review ~authorize ~cycle_grant live with
       | Error Gate.Approval_not_applicable -> ()
       | _ -> Alcotest.fail "a spent review cannot run or ask twice"
     in
@@ -298,9 +300,9 @@ let test_human_scope_rechecks_before_release () =
       { call with continuation_channel =
           Some (Keeper_continuation_channel.dashboard ~thread_id:"other" |> get Fun.id) }
     in
-    let never ~reviewer:_ ~approved_input:_ = Alcotest.fail "wrong route reached the reviewer" in
+    let never ~answer:_ ~approved_input:_ = Alcotest.fail "wrong route reached the reviewer" in
     let refused route cycle_grant =
-      match Gate.decide_human ~authorize:never ~cycle_grant route with
+      match Gate.decide_review ~authorize:never ~cycle_grant route with
       | Error Gate.Approval_not_applicable -> ()
       | _ -> Alcotest.fail "a changed route cannot use the original decision"
     in
@@ -308,14 +310,14 @@ let test_human_scope_rechecks_before_release () =
     refused changed (human_grant changed id);
     refused { call with keeper_name = "another" } cycle_grant;
     let denied authorize =
-      match Gate.decide_human ~cycle_grant ~authorize call with
+      match Gate.decide_review ~cycle_grant ~authorize call with
       | Error Gate.Authority_changed -> ()
       | _ -> Alcotest.fail "the caller no longer authorizes the review"
     in
-    denied (fun ~reviewer:_ ~approved_input:_ -> Gate.Ineligible);
+    denied (fun ~answer:_ ~approved_input:_ -> Gate.Ineligible);
     (* A reentrant read proves that the policy does not hold the store
        lock. Revocation between durable consumption and release still wins. *)
-    denied (fun ~reviewer:_ ~approved_input:_ ->
+    denied (fun ~answer:_ ~approved_input:_ ->
       match AQ.approved_resolution_state ~base_path ~id with
       | Ok Masc.Keeper_approval_queue_result.Resolution_unconsumed -> Gate.Eligible
       | Ok Resolution_consumed -> Gate.Ineligible
@@ -329,18 +331,18 @@ let test_human_review_unverified_after_consume () =
     let base_path = call.base_path in
     let id = ask call in
     resolve_human ~base_path id;
-    let authorize ~reviewer:_ ~approved_input:_ =
+    let authorize ~answer:_ ~approved_input:_ =
       match AQ.approved_resolution_state ~base_path ~id with
       | Ok Resolution_unconsumed -> Gate.Eligible
       | Ok Resolution_consumed -> Gate.Unverified
       | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.grant_error_to_string error)
     in
-    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant call id) call with
+    (match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
      | Error Gate.Authority_unverified -> ()
      | _ -> Alcotest.fail "an uncertain final check must withhold the effect");
     reload base_path;
-    let recovered ~reviewer:_ ~approved_input:_ = Gate.Eligible in
-    match Gate.decide_human ~authorize:recovered ~cycle_grant:(human_grant call id) call with
+    let recovered ~answer:_ ~approved_input:_ = Gate.Eligible in
+    match Gate.decide_review ~authorize:recovered ~cycle_grant:(human_grant call id) call with
     | Error Gate.Approval_not_applicable -> ()
     | _ -> Alcotest.fail "the committed consume cannot be reversed")
 ;;
@@ -352,13 +354,13 @@ let test_human_replaces_an_obsolete_decision () =
     let original = ask call in
     resolve_human ~base_path original;
     reload base_path;
-    let no_longer_current ~reviewer ~approved_input =
-      Alcotest.(check string) "the reviewer from the decision" "reviewer" reviewer;
+    let no_longer_current ~answer ~approved_input =
+      Alcotest.(check bool) "the reviewer from the decision" true (by_reviewer answer);
       Alcotest.(check bool) "same request" true (Yojson.Safe.equal call.input approved_input);
       Gate.Ineligible
     in
     let retry () =
-      match Gate.decide_human ~authorize:no_longer_current call with
+      match Gate.decide_review ~authorize:no_longer_current call with
       | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) -> approval_id
       | Ok _ | Error _ -> Alcotest.fail "the current manager needs a pending question"
     in
@@ -368,12 +370,12 @@ let test_human_replaces_an_obsolete_decision () =
     reload base_path;
     Alcotest.(check string) "one replacement after reload" next (retry ());
     check_untouched "visible in the pending queue" (pending ~base_path next);
-    let approve ~reviewer:_ ~approved_input:_ = Gate.Eligible in
-    (match Gate.decide_human ~cycle_grant:(human_grant call original) ~authorize:approve call with
+    let approve ~answer:_ ~approved_input:_ = Gate.Eligible in
+    (match Gate.decide_review ~cycle_grant:(human_grant call original) ~authorize:approve call with
      | Error Gate.Approval_not_applicable -> ()
      | Ok _ | Error _ -> Alcotest.fail "the retired review cannot be spent later");
     resolve_human ~base_path next;
-    match Gate.decide_human ~cycle_grant:(human_grant call next) ~authorize:approve call with
+    match Gate.decide_review ~cycle_grant:(human_grant call next) ~authorize:approve call with
     | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
       Alcotest.(check string) "only the new review" next id
     | Ok _ | Error _ -> Alcotest.fail "expected the replacement decision")
@@ -418,11 +420,11 @@ let test_human_slack_registration_survives_restart () =
       | None -> Alcotest.fail "no wake for the approved Slack request"
     in
     let grant () = Gate.cycle_grant_of_resolution resolution |> Option.get in
-    let authorize ~reviewer ~approved_input =
-      eligibility (String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input call.input)
+    let authorize ~answer ~approved_input =
+      eligibility (by_reviewer answer && Yojson.Safe.equal approved_input call.input)
     in
     let run route =
-      Gate.decide_human ~authorize ~cycle_grant:(grant ())
+      Gate.decide_review ~authorize ~cycle_grant:(grant ())
         { call with continuation_channel = Some route }
     in
     let refused route =
@@ -494,17 +496,17 @@ let test_human_wake_settlement () =
      | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
     let changed = { call with input =
       `Assoc [ "call", `String "publish"; "writers", `List [`String "first"; `String "new"] ] } in
-    let authorize ~reviewer ~approved_input =
-      eligibility (String.equal "reviewer" reviewer && Yojson.Safe.equal changed.input approved_input)
+    let authorize ~answer ~approved_input =
+      eligibility (by_reviewer answer && Yojson.Safe.equal changed.input approved_input)
     in
-    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant call first) changed with
+    (match Gate.decide_review ~authorize ~cycle_grant:(human_grant call first) changed with
      | Error Authority_changed -> ()
      | _ -> Alcotest.fail "the writers changed");
     let next = ask changed in
     resolve_human ~base_path next;
     settle AQ.ensure_settled_continuation_chat_projection first;
     ignore (first_wake next);
-    (match Gate.decide_human ~authorize ~cycle_grant:(human_grant changed next) changed with
+    (match Gate.decide_review ~authorize ~cycle_grant:(human_grant changed next) changed with
      | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
        Alcotest.(check string) "only the new decision authorizes the effect" next id
      | _ -> Alcotest.fail "the new call cannot run");
@@ -578,11 +580,12 @@ let test_dashboard_review_checks_the_pending_keeper () =
     check_untouched "expired browser session" (pending ~base_path expires);
     denied admin id;
     reload base_path;
-    let authorize ~reviewer ~approved_input =
-      Alcotest.(check string) "reviewed by the authenticated session" (F.admin_actor fx) reviewer;
+    let authorize ~answer ~approved_input =
+      Alcotest.(check bool) "reviewed by the authenticated session" true
+        (answer = Grant.Answered_by_person (F.admin_actor fx));
       eligibility (Yojson.Safe.equal approved_input call.input)
     in
-    match Gate.decide_human ~authorize ~cycle_grant:(human_grant call id) call with
+    match Gate.decide_review ~authorize ~cycle_grant:(human_grant call id) call with
     | Ok (Gate.Allow { source = One_shot_resolution receipt; _ }) ->
       Alcotest.(check string) "the authorized request reached execution" id receipt
     | _ -> Alcotest.fail "the signed-in operator's decision was lost")
@@ -597,16 +600,16 @@ let test_human_replacement_during_review ~authorized () =
     let replacement = ref None in
     (* A second submission closes the old review before the first
        authorization check returns. Only the new question can be answered. *)
-    let authorize ~reviewer:_ ~approved_input:_ =
-      let expired ~reviewer:_ ~approved_input:_ = Gate.Ineligible in
-      match Gate.decide_human ~authorize:expired call with
+    let authorize ~answer:_ ~approved_input:_ =
+      let expired ~answer:_ ~approved_input:_ = Gate.Ineligible in
+      match Gate.decide_review ~authorize:expired call with
       | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) ->
         replacement := Some approval_id;
         eligibility authorized
       | Ok _ | Error _ -> Alcotest.fail "the competing submission should replace the review"
     in
     let waiting =
-      match Gate.decide_human ~authorize call with
+      match Gate.decide_review ~authorize call with
       | Ok (Gate.Deferred { approval_id; reason = Human_requested; _ }) -> approval_id
       | Ok _ | Error _ -> Alcotest.fail "wait for the competing submission's question"
     in
@@ -637,26 +640,140 @@ let test_human_duplicate_wake_during_review ~resuming () =
     let wake () =
       Gate.cycle_grant_of_resolution resolution |> Option.get
     in
-    let matches ~reviewer ~approved_input =
-      eligibility (String.equal "reviewer" reviewer && Yojson.Safe.equal call.input approved_input)
+    let matches ~answer ~approved_input =
+      eligibility (by_reviewer answer && Yojson.Safe.equal call.input approved_input)
     in
     let executions = ref 0 in
     (* The first check yields while a second wake spends the approval. *)
-    let authorize ~reviewer ~approved_input =
-      match Gate.decide_human ~cycle_grant:(wake ()) ~authorize:matches call with
+    let authorize ~answer ~approved_input =
+      match Gate.decide_review ~cycle_grant:(wake ()) ~authorize:matches call with
       | Ok (Gate.Allow { source = One_shot_resolution _; _ }) ->
         incr executions;
-        matches ~reviewer ~approved_input
+        matches ~answer ~approved_input
       | _ -> Alcotest.fail "the competing wake should spend this review"
     in
     let cycle_grant = if resuming then Some (wake ()) else None in
-    match Gate.decide_human ?cycle_grant ~authorize call with
+    match Gate.decide_review ?cycle_grant ~authorize call with
     | Error Gate.Approval_not_applicable ->
       Alcotest.(check int) "the competing wake released one effect" 1 !executions;
       reload base_path;
       Alcotest.(check int) "no new question after execution" 0
         (List.length (AQ.list_pending_entries_for_workspace ~base_path |> get storage_error))
     | Error _ | Ok _ -> Alcotest.fail "a spent review cannot be executed or awaited")
+;;
+
+(* The same review, asked while the Gate mode lets the judge answer first. *)
+let judged_request config keeper_name =
+  { (human_request config keeper_name) with
+    operation = Gate.scoped_review_operation Judge_first }
+;;
+
+let park (call : Gate.request) =
+  match Gate.decide_review ~authorize:(fun ~answer:_ ~approved_input:_ -> Gate.Ineligible) call with
+  | Ok (Gate.Deferred { approval_id; _ }) -> approval_id
+  | Ok (Unavailable why) -> Alcotest.fail (Gate.unavailable_reason_to_string why)
+  | Ok (Allow _) | Error _ -> Alcotest.fail "the review needs an answer"
+;;
+
+let judge_approves ~base_path id =
+  ignore
+    (AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+       ~source:Rule_types.Auto_judge ~created_by:"auto_judge:run" ()
+     |> get AQ.resolve_error_to_string)
+;;
+
+(* No server root switch runs here, so a judge that is started marks its row
+   as unable to start. A row nobody asked it for keeps its first shape. *)
+let reached_the_judge (entry : Rule_types.pending_approval) =
+  match entry.summary_attempt_disposition with
+  | Summary_attempt_pre_worker_unavailable _ -> true
+  | _ -> false
+;;
+
+let test_judge_is_asked_where_the_mode_lets_it () =
+  List.iter
+    (fun (mode, asked) ->
+      with_workspace (fun config keeper_name ->
+        ignore (Mode.set config ~actor:"operator" mode |> get Fun.id);
+        let call = judged_request config keeper_name in
+        let base_path = call.base_path in
+        let entry = pending ~base_path (park call) in
+        Alcotest.(check bool) (Mode.to_string mode ^ " asks the judge") asked
+          (reached_the_judge entry);
+        check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry;
+        let another = `Assoc [ "call", `String "another" ] in
+        let person =
+          pending ~base_path (park { (human_request config keeper_name) with input = another })
+        in
+        check_untouched "a person-only review" person))
+    [ Mode.Auto_judge, true; Always_allow, true; Manual, false ]
+;;
+
+(* A row that waited for a person under Manual goes to the judge when the mode
+   lets it, and the same call under the other operation is the same question. *)
+let test_mode_change_moves_the_waiting_row () =
+  with_workspace (fun config keeper_name ->
+    let set mode = ignore (Mode.set config ~actor:"operator" mode |> get Fun.id) in
+    let call = judged_request config keeper_name in
+    let base_path = call.base_path in
+    let recover () = ignore (Gate.request_operator_auto_judge_recovery ~base_path |> get Fun.id) in
+    set Mode.Always_allow;
+    recover ();
+    set Mode.Manual;
+    let id = park call in
+    check_untouched "Manual leaves it to a person" (pending ~base_path id);
+    Alcotest.(check string) "one call has one question" id
+      (park (human_request config keeper_name));
+    set Mode.Always_allow;
+    recover ();
+    let entry = pending ~base_path id in
+    Alcotest.(check bool) "Always Allow asks the judge" true (reached_the_judge entry);
+    check_waits_for_person ~base_path "a judge that cannot start leaves a person" entry)
+;;
+
+let test_judge_answer_runs_once () =
+  with_workspace (fun config keeper_name ->
+    ignore (Mode.set config ~actor:"operator" Mode.Always_allow |> get Fun.id);
+    let call = judged_request config keeper_name in
+    let base_path = call.base_path in
+    let id = park call in
+    (match AQ.resolve_with_policy ~base_path ~id ~decision:Rule_types.Decision.Approve
+             ~source:Rule_types.Always_allowed ~created_by:"rule" () with
+     | Error (AQ.Human_resolution_required _) -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a remembered rule cannot answer a review");
+    judge_approves ~base_path id;
+    reload base_path;
+    let decide authorize = Gate.decide_review ~cycle_grant:(human_grant call id) ~authorize call in
+    (* The caller rechecks the judge's authority: a guest who wrote since, or
+       a mode set to Manual, makes it ineligible. *)
+    (match decide (fun ~answer ~approved_input:_ ->
+       eligibility (answer <> Grant.Answered_by_judge)) with
+     | Error Gate.Authority_changed -> ()
+     | Ok _ | Error _ -> Alcotest.fail "a judge without authority released the call");
+    let judge ~answer ~approved_input =
+      eligibility (answer = Grant.Answered_by_judge
+                   && Yojson.Safe.equal approved_input call.input)
+    in
+    (match decide judge with
+     | Ok (Gate.Allow { source = One_shot_resolution used; _ }) ->
+       Alcotest.(check string) "the judge's answer" id used
+     | Ok _ | Error _ -> Alcotest.fail "the judge's answer did not release the call");
+    match decide judge with
+    | Error Gate.Approval_not_applicable -> ()
+    | Ok _ | Error _ -> Alcotest.fail "one answer released two calls")
+;;
+
+let test_a_person_answers_what_the_judge_left () =
+  with_workspace (fun config keeper_name ->
+    let call = judged_request config keeper_name in
+    let base_path = call.base_path in
+    let id = park call in
+    resolve_human ~base_path id;
+    match Gate.decide_review ~cycle_grant:(human_grant call id) call
+            ~authorize:(fun ~answer ~approved_input:_ -> eligibility (by_reviewer answer)) with
+    | Ok (Gate.Allow { source = One_shot_resolution used; _ }) ->
+      Alcotest.(check string) "the person's answer" id used
+    | Ok _ | Error _ -> Alcotest.fail "a person could not answer the judge's row")
 ;;
 
 let () =
@@ -684,6 +801,14 @@ let () =
             (test_human_replacement_during_review ~authorized:false)
         ; Alcotest.test_case "a successful check notices a concurrent replacement" `Quick
             (test_human_replacement_during_review ~authorized:true) ] )
+    ; ( "scoped review the judge may answer"
+      , [ Alcotest.test_case "every mode but Manual asks the judge" `Quick
+            test_judge_is_asked_where_the_mode_lets_it
+        ; Alcotest.test_case "a mode change moves the row that waits" `Quick
+            test_mode_change_moves_the_waiting_row
+        ; Alcotest.test_case "the judge's answer runs one call" `Quick test_judge_answer_runs_once
+        ; Alcotest.test_case "a person answers what the judge left" `Quick
+            test_a_person_answers_what_the_judge_left ] )
     ; ( "external services lane in Manual"
       , [ Alcotest.test_case "workspace drain" `Quick test_workspace_drain_leaves_the_external_call
         ; Alcotest.test_case "boot recovery" `Quick test_boot_recovery_leaves_the_external_call

@@ -219,7 +219,9 @@ let test_approval_template_keeps_the_existing_channel_routes () =
     Alcotest.(check (list string)) "all outward effects" (names V.effect_name V.outward_effects)
       (names V.effect_name row.rule_ask);
     Alcotest.(check (list string)) "channel, web and add-on writers"
-      (names V.standing (Outside_text_laws.Web :: Addon_outside :: V.channel_writers))
+      (names V.standing
+         (Outside_text_laws.Web :: Addon_outside
+          :: List.filter (fun writer -> writer <> Outside_text_laws.Unknown) V.channel_writers))
       (names V.standing row.rule_writers)
   | Some _ | None -> Alcotest.fail "expected the standalone approval template with one row"
 

@@ -26,6 +26,7 @@ import type {
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
 import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
+import type { OutsideTextQuestion } from './outside-text-question'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
@@ -1011,6 +1012,8 @@ export interface GatePendingItem {
   readonly id: string
   readonly keeper: string
   readonly toolName: string
+  /** Set when a Patchbay rule holds the call because of text others wrote. */
+  readonly outsideText: OutsideTextQuestion | null
   readonly inputPreview: string | null
   readonly waitingSec: number | null
   /** Unix seconds when the row began to wait, from the row's own `requested_at`.

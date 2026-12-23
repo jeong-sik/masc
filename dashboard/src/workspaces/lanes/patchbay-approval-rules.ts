@@ -1,28 +1,13 @@
 import { useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import type { PatchbayOutsideTextRule as Rule, PatchbaySnapshot } from './patchbay-model'
+import { approvalRuleLabel as label } from './patchbay-approval-labels'
 import { channelWriterLabels } from './patchbay-channel-writers'
 import './patchbay-approval-rules.css'
 
 type Policy = NonNullable<PatchbaySnapshot['outsideTextPolicy']>
 type Field = 'writers' | 'ask'
 
-// Only the labels live here. The server supplies the choices and decides
-// whether an effect can be held for approval.
-const labels: Readonly<Record<string, string>> = {
-  ...channelWriterLabels,
-  web: '웹',
-  addon_outside: '외부 애드온',
-  workspace_file: '작업 공간 파일',
-  posts_elsewhere: '다른 대화에 게시',
-  hands_off: '다른 주체에게 위임',
-  persists: '저장하거나 변경',
-  writes_outside: '외부 서비스 변경',
-  sends_to_network: '네트워크 요청',
-  runs_code: '코드 실행',
-}
-
-const label = (name: string) => labels[name] ?? name
 const display = (values: readonly string[]) => values.map(label).join(' · ')
 
 export function approvalSummary(rule: Rule) {

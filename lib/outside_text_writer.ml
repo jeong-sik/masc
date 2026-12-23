@@ -223,25 +223,34 @@ let writer_label = function
   | Standing standing -> Outside_text_vocabulary.standing standing
 ;;
 
-let identity_to_json : identity -> Yojson.Safe.t = function
-  | Laws.Slack_account (team, user) ->
-    let team = match team with Some team -> `String team | None -> `Null in
-    `Assoc [ "kind", `String "slack_account"; "team", team; "user", `String user ]
-  | Laws.Discord_account user ->
-    `Assoc [ "kind", `String "discord_account"; "user", `String user ]
-  | Laws.Masc_person person ->
-    `Assoc
-      [ "kind", `String "masc_person"
-      ; "person", `String (Authz_types.User_id.to_string person)
-      ]
-  | Laws.Operator_console -> `Assoc [ "kind", `String "operator_console" ]
-  | Laws.Bot_app app -> `Assoc [ "kind", `String "bot_app"; "app", `String app ]
-  | Laws.Web_domain domain -> `Assoc [ "kind", `String "web_domain"; "domain", `String domain ]
-  | Laws.Addon_output (package, output) ->
-    `Assoc
-      [ "kind", `String "addon_output"; "package", `String package; "output", `String output ]
-  | Laws.Workspace -> `Assoc [ "kind", `String "workspace" ]
-  | Laws.Unknown_writer -> `Assoc [ "kind", `String "unknown" ]
+let identity_kind : identity -> string = function
+  | Laws.Slack_account _ -> "slack_account"
+  | Laws.Discord_account _ -> "discord_account"
+  | Laws.Masc_person _ -> "masc_person"
+  | Laws.Operator_console -> "operator_console"
+  | Laws.Bot_app _ -> "bot_app"
+  | Laws.Web_domain _ -> "web_domain"
+  | Laws.Addon_output _ -> "addon_output"
+  | Laws.Workspace -> "workspace"
+  | Laws.Unknown_writer -> "unknown"
+;;
+
+let identity_to_json (identity : identity) : Yojson.Safe.t =
+  let fields : (string * Yojson.Safe.t) list =
+    match identity with
+    | Laws.Slack_account (team, user) ->
+      let team = match team with Some team -> `String team | None -> `Null in
+      [ "team", team; "user", `String user ]
+    | Laws.Discord_account user -> [ "user", `String user ]
+    | Laws.Masc_person person ->
+      [ "person", `String (Authz_types.User_id.to_string person) ]
+    | Laws.Bot_app app -> [ "app", `String app ]
+    | Laws.Web_domain domain -> [ "domain", `String domain ]
+    | Laws.Addon_output (package, output) ->
+      [ "package", `String package; "output", `String output ]
+    | Laws.Operator_console | Laws.Workspace | Laws.Unknown_writer -> []
+  in
+  `Assoc (("kind", `String (identity_kind identity)) :: fields)
 ;;
 
 let identity_of_json (json : Yojson.Safe.t) : (identity, string) result =

@@ -486,10 +486,12 @@ thread can see the reply.
 - Use [connector-path](../config/patch-templates/connector-path.toml) to
   select writers and apply a Gate condition before admission or delivery.
 - Use [outside-text-guard](../config/patch-templates/outside-text-guard.toml)
-  to require a human decision for selected effects. The host checks all
-  writers retained in the session and the actual tool arguments. A rule on
-  any enabled patch can require approval. Other calls follow the existing
-  tool policy.
+  to require approval for selected effects. The host checks all writers
+  retained in the session and the actual tool arguments. A rule on any
+  enabled patch can require approval. The workspace approval mode decides who
+  answers: a person in `Manual`, the Auto Judge first in `Auto` and
+  `Always allow`. A guest's text always goes to a person. Other calls follow
+  the existing tool policy.
 - Use [connector-path-reviewed](../config/patch-templates/connector-path-reviewed.toml)
   to review the outgoing text, blocks and attachment descriptions together.
   This review cannot authorize a tool. Only the final released content goes

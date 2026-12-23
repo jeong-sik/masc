@@ -8616,7 +8616,7 @@ let preset_detail_found_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_saved_settings)
       ; (* The jobs whose settings a restore takes out of runtime.toml. Null when
-           the file could not be read: savedSettings says why. *)
+           the file could not be read, or has a job in a form no save takes out. *)
         Schema.field "jobsBackToDefault"
           ~typ:(Schema.list (Schema.non_null preset_job_back_to_default_typ))
           ~args:Arg.[]

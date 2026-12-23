@@ -6004,6 +6004,7 @@
 (include stanzas/test_operator_quiz_log.inc)
 (include stanzas/test_trpg_table_asks.inc)
 (include stanzas/test_trpg_table_log.inc)
+(include stanzas/test_trpg_table_play.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)

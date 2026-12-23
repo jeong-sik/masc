@@ -510,9 +510,11 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
 
 - Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`). The file loads without one, but the account then has no key: the server sends it no call and goes on to the next account of the order, and says which account needs a key (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
   An uncatalogued provider with no credentials still loads — with an empty
-  key, which is what a keyless local endpoint needs. The refusal for a
-  credential-less uncatalogued provider happens at model discovery
-  (`resolve_api_key`), not at load.
+  key, which is what a keyless local endpoint needs — and model discovery
+  (`Runtime_model_discovery.resolve_credential`) likewise queries an
+  uncatalogued endpoint with an empty key when no credential is declared
+  (a catalogued provider whose catalog row requires a key still refuses
+  discovery without one).
 - `env`: the first non-empty variable is used. `OLLAMA_CLOUD_API_KEY` also
   falls back to `OLLAMA_API_KEY`.
 - `file`: must be absolute, owned by the current user, with no group/other
@@ -576,7 +578,7 @@ bindings and lanes.
 | `preserve-thinking` | bool | absent | replay policy for prior-turn reasoning |
 | `streaming` | bool | `true` | |
 | `temperature`, `top-p`, `top-k`, `min-p` | float/int | absent | sampling; `top-k`/`min-p` are validated against the declared capabilities |
-| `reasoning-effort` | `low`\|`medium`\|`high`\|`xhigh`\|`max` | absent | |
+| `reasoning-effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | absent | |
 | `reasoning-uncontrolled` | bool | `false` | send no reasoning control, including the enable or disable `thinking-support` would ask for; **cannot** coexist with `reasoning-effort` (load error) |
 
 ### `[models.<id>.capabilities]`
@@ -588,7 +590,8 @@ different from an unwritten key (#37435).
 - `thinking-control-format`: `none`, `thinking-object`,
   `thinking-object-adaptive`, `thinking-object-only`,
   `chat-template-kwargs`, `chat-template-token`, `ollama-think`,
-  `reasoning-effort`. `thinking-control-token` (the token string) requires
+  `reasoning-effort`, `reasoning-effort-default-on`, `reasoning-enabled`.
+  `thinking-control-token` (the token string) requires
   `chat-template-token`.
 - `accepted-reasoning-efforts`: array of the levels the model takes. A step that
   asks for another is refused.
@@ -607,7 +610,8 @@ different from an unwritten key (#37435).
   warning).
 - Feature booleans: `supports-tool-choice`, `supports-required-tool-choice`,
   `supports-named-tool-choice`, `supports-parallel-tool-calls`,
-  `supports-image-input`, `supports-document-input`, `supports-audio-input`, `supports-video-input`,
+  `supports-image-input`, `supports-image-output`, `supports-document-input`,
+  `supports-audio-input`, `supports-video-input`,
   `supports-multimodal-inputs`, `supports-response-format-json`,
   `supports-structured-output`, `supports-system-prompt`,
   `supports-assistant-prefill`, `supports-prompt-caching`, `supports-top-k`,
@@ -962,9 +966,11 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses a change that comes to this, and a server that comes up goes on without the lane (§7) |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
-Discovery (not load-time): an uncatalogued provider with no credentials
-loads with an empty key, but model discovery (`resolve_api_key`) refuses
-it — nothing has said a key is unnecessary.
+Discovery (not load-time): `Runtime_model_discovery.resolve_credential`
+queries an uncatalogued endpoint (`Anonymous_endpoint`) with an empty key
+when no credential is declared, and refuses discovery with
+`Credential_unavailable` when an explicit credential cannot be resolved or a
+catalogued keyed provider (`Named_provider`) has no available key.
 
 Runtime (not load-time): an exact-output slot whose provider lacks
 `exact-body-timeout-s` is refused at plan admission with `Missing_deadline`

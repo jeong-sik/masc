@@ -105,8 +105,8 @@ affected changes again. GitHub evaluates repository rules during the operation.
 Non-native Ready PRs targeting `main` have GitHub **Auto-merge enabled by
 default** on creation/Ready transitions and subsequent review/lifecycle events.
 The UI reservation waits for GitHub's `main` ruleset approval rule (currently
-one non-author approval, `dismiss_stale_reviews_on_push`, required `changes`
-and `type-check`, squash-only); no one needs to click the button. Drafts arm
+one non-author approval, `dismiss_stale_reviews_on_push`, required `changes`,
+`type-check` and `rocq-proofs`, squash-only); no one needs to click the button. Drafts arm
 when marked Ready. Release branches stay manual.
 Before extending an auto-merge-enabled standalone PR into a native stack or
 retargeting its base, disable that reservation first. Native stack members use the whole-scope

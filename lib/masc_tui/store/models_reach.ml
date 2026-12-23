@@ -8,6 +8,12 @@ let keepers count =
     ~ko:(Printf.sprintf "Keeper %d명" count)
     ~en:(if count = 1 then "1 Keeper" else Printf.sprintf "%d Keepers" count)
 
+let moved_keepers = function
+  | [ name ] -> Say.make ~ko:(name ^ " Keeper를") ~en:name
+  | names ->
+      let who = keepers (List.length names) in
+      Say.make ~ko:(who.ko ^ "을") ~en:who.en
+
 let keepers_stay =
   Say.make ~ko:"Keeper는 그대로 있습니다. w 로 옮기세요."
     ~en:"Your Keepers stay where they are. Move them with w."
@@ -247,30 +253,6 @@ let left_behind settings choice line =
                  (String.concat ", " accounts));
         ]
 
-(* What is written down of a model is one for all that call it. *)
-let shared_facts settings (choice : Models_choice.t) line =
-  let service = (Models_items.service_of line).name and model = Models_items.model_of line in
-  let is_here owner =
-    match choice.purpose with
-    | Change { owner = here; _ } | Add here -> owner = here
-    | First_of _ | Everywhere _ | Describe _ -> false
-  in
-  let elsewhere =
-    (places settings ~service ~model).owners
-    |> List.filter (fun owner -> not (is_here owner))
-    |> List.map Models_words.owner
-  in
-  if elsewhere = [] || not (Models_decision.says_facts settings choice line) then []
-  else
-    let names = Models_words.places elsewhere in
-    [
-      Say.make
-        ~ko:
-          (Printf.sprintf "이 모델을 부르는 다른 %d곳도 같이 바뀝니다: %s."
-             (List.length elsewhere) names.ko)
-        ~en:(Printf.sprintf "This changes the model for %s too." names.en);
-    ]
-
 (* What the steps say of how hard to reason has no meaning for a model that lets
    nobody choose it. *)
 let effort_goes settings (choice : Models_choice.t) line =
@@ -347,7 +329,7 @@ let choice settings (choice : Models_choice.t) line =
     | (Change _ | Add _ | First_of _ | Everywhere _), None ->
         settles (Models_items.service_of line)
   in
-  let shared = shared_facts settings choice line in
+  let shared = Models_beyond.shared settings choice line in
   let step = step settings ~elsewhere:(shared <> []) in
   let reaches =
     match choice.purpose with

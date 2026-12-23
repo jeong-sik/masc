@@ -386,6 +386,8 @@ module KeeperMemoryOs = struct
   let facts_max_bytes_toml_key = "memory_os.facts_max_bytes"
   let read_max_turns_env_key = "MASC_KEEPER_MEMORY_OS_READ_MAX_TURNS"
   let read_max_turns_toml_key = "memory_os.read_max_turns"
+  let digest_max_bytes_env_key = "MASC_KEEPER_MEMORY_OS_DIGEST_MAX_BYTES"
+  let digest_max_bytes_toml_key = "memory_os.digest_max_bytes"
 
   let positive_count name ~default =
     let check value =
@@ -422,6 +424,12 @@ module KeeperMemoryOs = struct
     positive_count
       read_max_turns_env_key
       ~default:(Shipped_runtime_toml.int read_max_turns_toml_key)
+  ;;
+
+  let digest_max_bytes () =
+    positive_count
+      digest_max_bytes_env_key
+      ~default:(Shipped_runtime_toml.int digest_max_bytes_toml_key)
   ;;
 
   let get_bool_logged name ~default =

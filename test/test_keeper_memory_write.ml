@@ -3988,7 +3988,7 @@ let test_automatic_recall_versions_only_the_ordinary_facts_that_fit () =
     { (fact "rollout requires an overnight hold") with
       category = Constraint; first_seen = 100.0; last_seen = 100.0 }
   in
-  let overflow = fact ("oversized claim " ^ String.make Digest.default_max_rendered_bytes 'x') in
+  let overflow = fact ("oversized claim " ^ String.make (Digest.max_rendered_bytes ()) 'x') in
   let personal =
     { (fact "personal deployment note") with basis = personal_memory_fixture_basis () }
   in

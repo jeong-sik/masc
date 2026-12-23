@@ -67,7 +67,7 @@ let render ~facts =
         fragment Prompt_names.keeper_patch_walk_memory_header
           [ "fact_count", string_of_int (List.length claims) ]
       in
-      lines ~max_bytes:Keeper_memory_digest.default_max_rendered_bytes ~header claims
+      lines ~max_bytes:(Keeper_memory_digest.max_rendered_bytes ()) ~header claims
       |> List.map escaped
       |> String.concat "\n"
       |> Printf.sprintf "%s\n%s" header

@@ -100,4 +100,4 @@ let inventory_hash ~ceilings inventory =
     let fields=if List.exists (fun (c:ceiling) -> c.file=file.relative && c.size<=s.file_size) ceilings
       then identity else identity @ ["size",`Int s.file_size;"modified",`Float s.modified_at;"changed",`Float s.changed_at] in
     `Assoc fields) (prefix ~ceilings inventory.files) in
-  hash (Yojson.Safe.to_string (`List (inventory.roots @ rows)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string (`List (inventory.roots @ rows)))

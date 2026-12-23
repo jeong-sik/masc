@@ -31,7 +31,7 @@ let backend env base_path calls : R.For_testing.backend = {
       ~on_authority ~is_live_instance:_ ~on_created ->
     let owner = Option.to_result ~none:"actual package requires persistent state" state_owner |> get in
     let state = Filename.concat base_path
-      ("worker-state-" ^ Lane_addon_store.digest (Lane_addon_worker_state.identity owner)) in
+      ("worker-state-" ^ Agent_core_sha256.hex (Lane_addon_worker_state.identity owner)) in
     Fs_compat.mkdir_p state;
     let contract = P.contract_of_package package |> Result.map_error protocol_error |> get in
     let protocol = P.create ~instance_id ~contract () in

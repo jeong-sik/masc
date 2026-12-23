@@ -3036,7 +3036,7 @@ pool-wait = "pool_lane"
   let checkpoint =
     Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "pool-wait" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "pool-wait")
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "pool-wait")
     |> Result.get_ok
   in
   let observed =

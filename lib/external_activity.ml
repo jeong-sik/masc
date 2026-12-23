@@ -60,7 +60,7 @@ let keeper name =
 
 let digest values =
   let bytes = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) values)) in
-  Agent_core_sha256.(to_hex (digest_string bytes))
+  Agent_core_sha256.hex bytes
 
 let scope = function
   | Installation -> "installation"

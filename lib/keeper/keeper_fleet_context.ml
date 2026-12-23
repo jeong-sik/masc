@@ -13,8 +13,7 @@ type t =
    shortened text must never hide a fresh announcement. The section includes
    the producer's message ids, so equal prose on a new event is still new. *)
 let key = "masc.fleet_messages.v1"
-let sha text = Agent_core_sha256.(digest_string text |> to_hex)
-let binding section_digest text = sha (section_digest ^ text)
+let binding section_digest text = Agent_core_sha256.hex (section_digest ^ text)
 
 let single_text = function
   | [ Types.Text text ] -> Some text
@@ -47,7 +46,7 @@ let fleet_section assembly =
     let dynamic = List.filter (fun (id, _) ->
       Prompt_block_id.equal id Prompt_block_id.Dynamic_context) assembly.blocks in
     (match dynamic with
-     | [ _ ] -> Some (partition, sha section.section_text)
+     | [ _ ] -> Some (partition, Agent_core_sha256.hex section.section_text)
      | [] | _ :: _ :: _ -> None)
 ;;
 
@@ -63,7 +62,7 @@ let omit_list assembly partition =
       ~existing_extra_system_context:None ~blocks
   in
   let _, outside = Assembly.split_outside_context reduced in
-  outside, { Turn_record.block = Dynamic_context; bytes = String.length text; digest = sha text }
+  outside, { Turn_record.block = Dynamic_context; bytes = String.length text; digest = Agent_core_sha256.hex text }
 ;;
 
 let project ~assembly messages =

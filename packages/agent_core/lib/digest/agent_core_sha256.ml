@@ -57,3 +57,5 @@ let equal = D.equal
 let to_hex = D.to_hex
 let consistent_of_hex_opt = D.consistent_of_hex_opt
 let to_raw_string = D.to_raw_string
+
+let hex text = to_hex (digest_string text)

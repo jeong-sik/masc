@@ -90,7 +90,7 @@ let binding fixture (decl : Runtime_schema.media_reader_decl) =
 
 let context () =
   let admitted = strings (Keeper_approval_origin.admitted_source
-      ~snapshot_ref:(Store.digest "fixture intake") ~admitted_revision:3L ~board_post_id:None) in
+      ~snapshot_ref:(Agent_core_sha256.hex "fixture intake") ~admitted_revision:3L ~board_post_id:None) in
   let origin = strings (Keeper_approval_origin.admitted_sources ~sources:[admitted]
       ~turn_ref:(Ids.Turn_ref.make ~trace_id:"media-fixture" ~absolute_turn:7)) in
   { Keeper_gate.turn_id=Some 7; origin; snapshot=`Assoc ["captured", `List [`String "first"; `Int 2]] }
@@ -150,7 +150,7 @@ let test_complete_round_trip () = with_fixture @@ fun fixture ->
   let body_path = Filename.concat (Store.root fixture.store)
       (Store.tool_request_body_path ~scope:Owner.scope ~request_digest:record.request_digest) in
   let body_bytes = load body_path in
-  check string "actual canonical body digest" (Original.original_digest value) (Store.digest body_bytes);
+  check string "actual canonical body digest" (Original.original_digest value) (Agent_core_sha256.hex body_bytes);
   let disk = Yojson.Safe.from_string body_bytes in
   json_equal "integral host budget is stored as an integer" (`Int 15) (at ["capture"; "launch"; "budget_sec"] disk);
   let restored = original (Original.restore record) in
@@ -352,7 +352,7 @@ let test_store_corruption_refuses () =
        let entries = strings (Store.tool_request_owner_inventory fixture.store ~scope:Owner.scope) in
        let name = match entries with [name,_] -> name | [] | _ :: _ :: _ -> fail "expected one actual record" in
        let path = Filename.concat (Filename.concat (Filename.concat (Store.root fixture.store)
-           Store.tool_request_owners_directory) (Store.digest Owner.scope)) name in
+           Store.tool_request_owners_directory) (Agent_core_sha256.hex Owner.scope)) name in
        if fault = Malformed then save path "{"
        else (Unix.unlink path; Unix.mkdir path 0o700));
     rejects (fault_label fault ^ " cannot become an empty inventory") (Owner.discover_subject ~store:fixture.store fixture.subject);

@@ -178,8 +178,8 @@ let test_strict_load_rejects_invalid_or_tampered_history () = with_store (fun ro
 
 let test_missing_original_cannot_be_recreated_by_update () = with_store (fun root store ->
   let pending = dispatch store in
-  let directory = Filename.concat (Filename.concat root "tool-request-owners") (Store.digest scope) in
-  Sys.remove (Filename.concat directory (Store.digest request_id ^ ".json"));
+  let directory = Filename.concat (Filename.concat root "tool-request-owners") (Agent_core_sha256.hex scope) in
+  Sys.remove (Filename.concat directory (Agent_core_sha256.hex request_id ^ ".json"));
   (match advance store pending (Progress.Execution_observed (Progress.Outcome_unknown (evidence "lost reply"))) with
    | Error Owner.State_conflict -> ()
    | Error (Owner.Ownership_error _ | Owner.Invalid_transition _)
@@ -219,7 +219,7 @@ let test_fiber_with_a_domain_pool_loads_the_same_record () = with_store (fun roo
   let inside = on_fiber_with_pool (fun () -> load store) in
   Alcotest.check json "request" outside.request inside.request;
   Alcotest.(check string) "digest" outside.request_digest inside.request_digest;
-  let bodies = Filename.concat (Filename.concat root "tool-request-bodies") (Store.digest scope) in
+  let bodies = Filename.concat (Filename.concat root "tool-request-bodies") (Agent_core_sha256.hex scope) in
   let body = Filename.concat bodies (outside.request_digest ^ ".json") in
   Out_channel.with_open_bin body (fun channel -> Out_channel.output_string channel "{\"input\":\"another\"}");
   let error value = match value with
@@ -308,8 +308,8 @@ let test_observer_lost_ack_never_republishes_or_changes_input () = with_store (f
   let start=receipt 12. (`Assoc ["input",request]) in
   let prepared=observe store pending (Receipt.Intended (Receipt.Registration,start)) in
   let recorded=observe store prepared (Receipt.Recorded (Receipt.Registration,start.digest)) in
-  let path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Store.digest scope))
-      (Store.digest request_id ^ ".json") in
+  let path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Agent_core_sha256.hex scope))
+      (Agent_core_sha256.hex request_id ^ ".json") in
   let bytes=Fs_compat.load_file path and identity=Unix.stat path in
   (match updated (advance store prepared (Progress.Observer (Receipt.Recorded (Receipt.Registration,start.digest)))) with
    | Owner.Already_stored record -> check_events "lost original ACK is acknowledged" (events recorded) record
@@ -335,7 +335,7 @@ let test_observer_completion_needs_original_terminal_and_keeps_refusal_chain () 
   let refused=stored store pending (Progress.Refused {stage=Progress.Execution;evidence=evidence "size_refused"}) in
   let prepared=observe store refused (Receipt.Intended (Receipt.Completion,terminal)) in
   let linked=stored store prepared (Progress.Successor_intended
-      {request_id="original-child";request_digest=Store.digest "original child request"}) in
+      {request_id="original-child";request_digest=Agent_core_sha256.hex "original child request"}) in
   let linked=stored store linked (Progress.Successor_observed "original-child") in
   let registered=observe store linked (Receipt.Recorded (Receipt.Registration,start.digest)) in
   let complete=observe store registered (Receipt.Recorded (Receipt.Completion,terminal.digest)) in
@@ -411,8 +411,8 @@ let test_typed_receipt_sharing_and_strict_replay () =
   match Progress.append registered (Progress.Observer (Receipt.Recorded (Receipt.Registration," "))) with
   | Error _ -> () | Ok _ -> Alcotest.fail "blank acknowledgement bypassed validation"
 
-let record_path root = Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Store.digest scope))
-    (Store.digest request_id ^ ".json")
+let record_path root = Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Agent_core_sha256.hex scope))
+    (Agent_core_sha256.hex request_id ^ ".json")
 let body_path root = Filename.concat root
     (Store.tool_request_body_path ~scope ~request_digest:(get (Owner.request_digest request)))
 let save path bytes = get (Fs_compat.save_file_atomic_strict path bytes)
@@ -441,7 +441,7 @@ let test_progress_rewrites_only_the_record_and_its_size_ignores_the_request () =
 
 let test_an_interrupted_retain_is_completed_by_the_next_retain () = with_store (fun root store ->
   let bytes = Yojson.Safe.to_string (get (Lane_addon_action.canonical request)) in
-  get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
+  get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.hex bytes) bytes);
   let body = body_path root in
   let identity = Unix.stat body in
   Alcotest.(check bool) "a body no record names is not an original request" true
@@ -454,7 +454,7 @@ let test_an_interrupted_retain_is_completed_by_the_next_retain () = with_store (
 
 let test_a_corrupted_orphan_body_cannot_be_published_by_retain () = with_store (fun root store ->
   let bytes = Yojson.Safe.to_string (get (Lane_addon_action.canonical request)) in
-  get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
+  get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.hex bytes) bytes);
   let body = body_path root in
   let corrupted = "changed before any record named it" in
   save body corrupted;
@@ -492,8 +492,8 @@ let test_a_record_without_its_body_is_an_error_not_absence () = with_store (fun 
   save body (original ^ " ");
   refused "a changed body";
   save body original;
-  let named bytes = get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
-    get (Store.save_tool_request_owner store ~scope ~request_id (replace "request_digest" (`String (Store.digest bytes)) wire)) in
+  let named bytes = get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.hex bytes) bytes);
+    get (Store.save_tool_request_owner store ~scope ~request_id (replace "request_digest" (`String (Agent_core_sha256.hex bytes)) wire)) in
   named {|{"z":1,"a":2}|};
   refused "a body that is not canonical JSON";
   named (Yojson.Safe.to_string (`Assoc ["input",`String "another captured input"]));
@@ -578,8 +578,8 @@ let test_conflicted_replacement_survives_partial_child_publication () = with_sto
   let child=some (owned (Owner.load ~store:(Store.create ~root) ~scope:child_scope ~request_id:intended.request_id)) in
   Alcotest.check json "actual retained child matches the whole immutable intent" intended.request child.request;
   let acknowledged=stored store reopened (Progress.Replacement_observed child.request_id) in
-  let path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Store.digest scope))
-    (Store.digest request_id ^ ".json") in
+  let path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Agent_core_sha256.hex scope))
+    (Agent_core_sha256.hex request_id ^ ".json") in
   let bytes=Fs_compat.load_file path and identity=Unix.stat path in
   (match updated (advance store reopened (Progress.Replacement_observed child.request_id)) with
    | Owner.Already_stored record -> check_events "lost child publication ACK is idempotent" (events acknowledged) record
@@ -588,8 +588,8 @@ let test_conflicted_replacement_survives_partial_child_publication () = with_sto
   Alcotest.(check bool) "lost ACK keeps original parent bytes and inode" true
     (bytes=Fs_compat.load_file path && identity.st_ino=current.st_ino && identity.st_dev=current.st_dev);
   let completed=observe store acknowledged (Receipt.Recorded (Receipt.Completion,terminal.digest)) in
-  let child_path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Store.digest child_scope))
-    (Store.digest intended.request_id ^ ".json") in
+  let child_path=Filename.concat (Filename.concat (Filename.concat root "tool-request-owners") (Agent_core_sha256.hex child_scope))
+    (Agent_core_sha256.hex intended.request_id ^ ".json") in
   Sys.remove child_path;
   let restored=load (Store.create ~root) in
   Alcotest.(check bool) "missing once-published child does not erase the parent's exact confirmed identity" true
@@ -828,7 +828,7 @@ let test_approval_facts_preserve_every_execution_phase () =
   let judged = dispatch @ [Progress.Judgment_retained judgment] in
   let committing = judged @ [Progress.Commit_intended {before;after}] in
   let refused = dispatch @ [Progress.Refused {stage=Progress.Execution;evidence=evidence "refused"}] in
-  let successor : Progress.successor = {request_id="original-successor";request_digest=Store.digest "child"} in
+  let successor : Progress.successor = {request_id="original-successor";request_digest=Agent_core_sha256.hex "child"} in
   let histories =
     ["captured",[];
      "admission declined before send",dispatch @ [Progress.Admission_declined (evidence "not sent")];
@@ -874,7 +874,7 @@ let test_approval_order_and_rebinding_refuse () =
   refuse intended (Progress.Approval_intended intent);
   refuse intended (Progress.Approval_intended other_intent);
   refuse intended (Progress.Approval_wait_retained other_wait);
-  let wrong_hash = Store.digest "a different approval input" in
+  let wrong_hash = Agent_core_sha256.hex "a different approval input" in
   Alcotest.(check bool) "fixture changes only the wait input hash" false
     (String.equal wrong_hash (Approval.wait_input_hash wait));
   let mismatched = get (Approval.wait_of_json
@@ -910,7 +910,7 @@ let test_approval_wire_refuses_malformed_or_mismatched_facts () =
   let malformed =
     [[linked];[intended;intended];[intended;linked;linked];[intended;other_link];
      [intended;replace "wait"
-       (replace "input_hash" (`String (Store.digest "different wire input")) wait_json) linked];
+       (replace "input_hash" (`String (Agent_core_sha256.hex "different wire input")) wait_json) linked];
      [duplicate intended];[replace "intent" (duplicate intent_json) intended];
      [intended;replace "wait" (duplicate wait_json) linked];
      [`Assoc ["event",`String "approval_intended"]];
@@ -929,7 +929,7 @@ let test_transport_fact_is_orthogonal () =
   let judged = dispatch @ [Progress.Judgment_retained judgment] in
   let committing = judged @ [Progress.Commit_intended {before;after}] in
   let refused = dispatch @ [Progress.Refused {stage=Execution;evidence=evidence "refused"}] in
-  let successor : Progress.successor = {request_id="transport-child";request_digest=Store.digest "child"} in
+  let successor : Progress.successor = {request_id="transport-child";request_digest=Agent_core_sha256.hex "child"} in
   let histories = [ []; dispatch; judged; committing;
     dispatch @ [Progress.Admission_declined `Null];
     committing @ [Progress.Commit_uncertain `Null];

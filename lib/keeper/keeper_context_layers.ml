@@ -142,14 +142,13 @@ type rendered = { text : string; spans : span list }
 type prepared_content = { content_text : string; content_sha256 : string; content_rows : section_rows }
 type section = { section_source : source; section_text : string; section_rows : section_rows }
 
-let hash text = Agent_core_sha256.(digest_string text |> to_hex)
-let prepare_content text = {content_text=text;content_sha256=hash text;content_rows=Whole_section}
+let prepare_content text = {content_text=text;content_sha256=Agent_core_sha256.hex text;content_rows=Whole_section}
 let prepare_rows ~head ~rows ~tail =
   let content_text = head ^ String.concat "" rows ^ tail in
   let content_rows = match rows with
     | [] -> Whole_section
     | _ :: _ -> Head_and_rows { head; rows; tail } in
-  {content_text;content_sha256=hash content_text;content_rows}
+  {content_text;content_sha256=Agent_core_sha256.hex content_text;content_rows}
 let text rendered = rendered.text
 let prepared_span source offset content =
   {source;offset;bytes=String.length content.content_text;sha256=content.content_sha256;
@@ -318,6 +317,6 @@ let receipt_to_json rendered =
       `Assoc ["kind", `String "unattributed"; "reason", `String (unattributed_name reason)] in
   `Assoc ["schema", `String "masc.dynamic-context-partition.v1";
     "scope", `String "renderer_raw_utf8_not_delivery";
-    "bytes", `Int (String.length rendered.text); "sha256", `String (hash rendered.text);
+    "bytes", `Int (String.length rendered.text); "sha256", `String (Agent_core_sha256.hex rendered.text);
     "spans", `List (List.map (fun span -> `Assoc ["source", source_json span.source;
       "offset", `Int span.offset; "bytes", `Int span.bytes; "sha256", `String span.sha256]) rendered.spans)]

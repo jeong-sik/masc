@@ -95,7 +95,7 @@ let shared_producer_requires_subscription_owner_for_read_and_ack () = with_works
     (Result.is_ok (S.handle ~access:Lane_addon_sources.Operator_configuration
       ~config ~caller:"researcher" read));
   let cursor_path = Filename.concat (Filename.concat (Store.root retained) "subscriptions")
-    (Store.digest (Yojson.Safe.to_string subscription) ^ ".json") in
+    (Agent_core_sha256.hex (Yojson.Safe.to_string subscription) ^ ".json") in
   let acknowledge = `Assoc (("operation",`String "acknowledge")
     :: ("receipt",receipt first) :: selection) in
   check bool "attributed name cannot acknowledge the owner's shared cursor" true
@@ -218,7 +218,7 @@ let cursor_identity_and_incomplete_source () = with_workspace (fun config ->
     (member "complete" first |> Yojson.Safe.Util.to_bool);
   ignore(ack config (receipt first) |> ok);
   let cursor_path=Filename.concat (Filename.concat (Store.root retained) "subscriptions")
-    (Store.digest (Yojson.Safe.to_string subscription) ^ ".json") in
+    (Agent_core_sha256.hex (Yojson.Safe.to_string subscription) ^ ".json") in
   let saved=Fs_compat.load_file cursor_path in
   let replace key value json = match json with
     | `Assoc fields -> `Assoc ((key,value)::List.remove_assoc key fields)
@@ -255,7 +255,7 @@ let producer_phase_preserves_position () = with_workspace (fun config ->
   let _acknowledged = ack config (receipt first) |> ok in
   let second = call config "researcher" (args "read") |> ok in
   let cursor_path = Filename.concat (Filename.concat (Store.root retained) "subscriptions")
-    (Store.digest (Yojson.Safe.to_string subscription) ^ ".json") in
+    (Agent_core_sha256.hex (Yojson.Safe.to_string subscription) ^ ".json") in
   let saved_cursor = Fs_compat.load_file cursor_path in
   List.iter (fun phase ->
     producer ~phase retained "instance-1" 2;
@@ -302,7 +302,7 @@ let cursor_publication_requires_durable_visibility () = with_workspace (fun conf
   let first=call config "researcher" (args "read") |> ok in
   let first_receipt=receipt first in
   let cursor_path=Filename.concat (Filename.concat (Store.root retained) "subscriptions")
-    (Store.digest (Yojson.Safe.to_string subscription) ^ ".json") in
+    (Agent_core_sha256.hex (Yojson.Safe.to_string subscription) ^ ".json") in
   let staged ~before path bytes =
     Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
       ~sync_file:(fun path -> if before then raise (Unix.Unix_error (Unix.EIO,"fsync",path))

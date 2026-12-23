@@ -30,7 +30,7 @@ let strip_trailing_underscores s =
 ;;
 
 let remap_with_digest ~max_len id =
-  let full_hex = Agent_core_sha256.(to_hex (digest_string id)) in
+  let full_hex = Agent_core_sha256.hex id in
   let digest = String.sub full_hex 0 digest_hex_length in
   let prefix_budget = max_len - 1 - digest_hex_length in
   let take_len = Int.min (String.length id) prefix_budget in

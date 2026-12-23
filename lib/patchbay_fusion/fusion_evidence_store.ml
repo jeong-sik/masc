@@ -7,9 +7,6 @@ let require_non_blank ~field s =
   then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
   else Ok ()
 
-let sha256_hex data =
-  data |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
-
 let is_run_id_char c =
   (c >= 'a' && c <= 'z')
   || (c >= 'A' && c <= 'Z')
@@ -412,7 +409,7 @@ let write_terminal ~masc_dir (record : terminal_record) =
   let canonical_json =
     Yojson.Safe.to_string (terminal_record_to_yojson record) ^ "\n"
   in
-  let revision_digest = sha256_hex canonical_json in
+  let revision_digest = Agent_core_sha256.hex canonical_json in
   match Fs_compat.load_file_opt path with
   | Some existing ->
     if String.equal existing canonical_json
@@ -423,7 +420,7 @@ let write_terminal ~masc_dir (record : terminal_record) =
            "immutable fusion evidence conflict for run_id %s (existing digest \
             %s <> requested digest %s)"
            record.run_id
-           (sha256_hex existing)
+           (Agent_core_sha256.hex existing)
            revision_digest)
   | None ->
     Fs_compat.mkdir_p (evidence_dir ~masc_dir);
@@ -441,7 +438,7 @@ let read_terminal_opt ~masc_dir ~run_id ?expected_digest () =
   match Fs_compat.load_file_opt path with
   | None -> Ok None
   | Some raw ->
-    let actual_digest = sha256_hex raw in
+    let actual_digest = Agent_core_sha256.hex raw in
     let* () =
       match expected_digest with
       | None -> Ok ()

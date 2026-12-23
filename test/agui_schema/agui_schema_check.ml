@@ -185,7 +185,7 @@ let report results =
 let run schema_path source_path frames_path =
   let* expected = source_sha256 source_path in
   let* schema_bytes = read_file schema_path in
-  let actual = Agent_core_sha256.(to_hex (digest_string schema_bytes)) in
+  let actual = Agent_core_sha256.hex schema_bytes in
   let* () =
     if String.equal (String.lowercase_ascii expected) actual then Ok ()
     else errorf "%s hashes to %s, %s records %s" schema_path actual source_path expected

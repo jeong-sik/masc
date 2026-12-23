@@ -22,7 +22,7 @@ let summary (row:Store.row) (latest:Store.attempt) =
     | Cloud_event context ->
         let name = Cloud.source context in
         let key = Yojson.Safe.to_string (`List [`String row.origin.installation_id;
-          `String row.origin.binding_id; `String name]) |> Patchbay_addon_chain.sha256_hex in
+          `String row.origin.binding_id; `String name]) |> Agent_core_sha256.hex in
         let mode = match Cloud.mode context with Structured -> "structured" | Binary -> "binary" in
         let at = match Cloud.occurred_at context with Some value -> `Float value | None -> `Null in
         ["cloud_event", `Assoc ["mode",`String mode; "type",label (Cloud.event_type context);

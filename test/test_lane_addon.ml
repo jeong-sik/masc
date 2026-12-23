@@ -105,7 +105,7 @@ let make_backend ?observe_step () =
         await_exit = (fun () -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-                resource = Lifecycle.Container_resource (Store.digest instance_id);
+                resource = Lifecycle.Container_resource (Agent_core_sha256.hex instance_id);
         (* A package that waits on the host lists no requests; its host cycle
            only ends with the observation every cycle ends with. *)
         host = (if package.id = "declared-read-host" then
@@ -174,10 +174,10 @@ let make_backend ?observe_step () =
           if package.id = "stop-retry" && count = 1 then Error (Masc.Lane_addon_lifecycle.Cleanup_unconfirmed "cleanup refused")
           else if package.id = "stop-cut-short" && count = 1 then Eio.Fiber.await_cancel ()
           else
-            proven ~engine (fun () -> Fake.remove state.world (Store.digest instance_id); Ok ())
+            proven ~engine (fun () -> Fake.remove state.world (Agent_core_sha256.hex instance_id); Ok ())
             |> Result.map (fun () ->
               if not !stopped then (stopped := true; Eio.Promise.resolve release ());
-              Lifecycle.Released {engine;container_id=Some (Store.digest instance_id)}))
+              Lifecycle.Released {engine;container_id=Some (Agent_core_sha256.hex instance_id)}))
       } in
       if package.id = "start-error" then Error (Masc.Lane_addon_lifecycle.Worker_failed "startup unavailable")
       else if package.id = "start-gated" then begin
@@ -190,8 +190,8 @@ let make_backend ?observe_step () =
         (match on_authority (Lifecycle.Container_authority {runtime=container.runtime;engine}) with
          | Ok () -> ()
          | Error detail -> fail ("engine persistence: " ^ detail));
-        ignore (Fake.add (Fake.current state.world) ~id:(Store.digest instance_id)
-          ~name:("masc-lane-" ^ Store.digest instance_id)
+        ignore (Fake.add (Fake.current state.world) ~id:(Agent_core_sha256.hex instance_id)
+          ~name:("masc-lane-" ^ Agent_core_sha256.hex instance_id)
           ~labels:["masc.lane.instance", instance_id] ());
         on_created connection;
         if package.id = "start-hang" then
@@ -209,7 +209,7 @@ let make_backend ?observe_step () =
       | Lifecycle.Container_authority {engine;runtime=_},(None | Some (Lifecycle.Container_resource _)) ->
       let container_id = Option.bind resource Lifecycle.container_id in
       match container_id with
-      | Some id when id = Store.digest instance_id ->
+      | Some id when id = Agent_core_sha256.hex instance_id ->
           proven ~engine (fun () -> Fake.remove state.world id; Ok ())
           |> Result.map (fun () -> state.recovery := (instance_id, id) :: !(state.recovery);
               Lifecycle.Released {engine;container_id=Some id})
@@ -681,7 +681,7 @@ let test_evidence_is_optional_retained_and_delivery_is_only_acceptance () =
       (member "row_ids" frozen = `List [`String selected]);
     let evidence = member "evidence" frozen in
     let bytes = In_channel.with_open_bin (text "path" evidence) In_channel.input_all in
-    check string "frozen bytes match evidence digest" (text "sha256" evidence) (Store.digest bytes);
+    check string "frozen bytes match evidence digest" (text "sha256" evidence) (Agent_core_sha256.hex bytes);
     let bundle = Yojson.Safe.from_string bytes in
     check string "package revision pinned in bundle" "fixture-1"
       (bundle |> member "binding" |> member "package" |> text "revision");
@@ -758,7 +758,7 @@ let test_retained_record_is_released_only_by_its_recorded_engine () =
     let id = attach config dir "good" in
     await clock (fun () -> int "observation_seq" (instance config id) = 1);
     let captured = instance config id in
-    let container = Store.digest id in
+    let container = Agent_core_sha256.hex id in
     detach config id; await_phase clock config id "detached";
     (* The earlier release is taken back: the container is on its engine again. *)
     ignore (Fake.add (Fake.current state.world) ~id:container ~name:("masc-lane-" ^ container)
@@ -1272,7 +1272,7 @@ let test_mcp_attribution_does_not_authorize_private_lane () =
     let row_id = member "rows" owner_view |> Yojson.Safe.Util.to_list
       |> List.hd |> text "id" in
     let state = Mcp_server_eio.For_testing.create_state ~base_path:config.base_path () in
-    let session_id = "untrusted-lane-" ^ Store.digest dir in
+    let session_id = "untrusted-lane-" ^ Agent_core_sha256.hex dir in
     Fun.protect ~finally:(fun () -> Client_registry_eio.unregister_mcp_session session_id)
       (fun () ->
         (* A Worker no Keeper owns: it may name the owner, not act as it. *)
@@ -1389,10 +1389,10 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
       Fs_compat.mkdir_p (Filename.dirname path);
       Fs_compat.save_file path (Yojson.Safe.to_string (Keeper_meta_json.meta_to_json meta)) in
     register owner; register foreign;
-    let anonymous_session = "lane-anonymous-" ^ Store.digest dir in
-    let owner_session = "lane-owner-" ^ Store.digest dir in
-    let foreign_session = "lane-foreign-" ^ Store.digest dir in
-    let operator_session = "lane-operator-" ^ Store.digest dir in
+    let anonymous_session = "lane-anonymous-" ^ Agent_core_sha256.hex dir in
+    let owner_session = "lane-owner-" ^ Agent_core_sha256.hex dir in
+    let foreign_session = "lane-foreign-" ^ Agent_core_sha256.hex dir in
+    let operator_session = "lane-operator-" ^ Agent_core_sha256.hex dir in
     Fun.protect ~finally:(fun () ->
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
@@ -1589,7 +1589,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     (`Assoc ["instance_id",`String id]) |> unwrap);
   await_phase clock config id "detached";
   unwrap (Store.remove_binding store ~instance_id:id);
-  remove_tree (Filename.concat store_root (Filename.concat "observations" (Store.digest id)));
+  remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
   Runtime.For_testing.reset ();
   Runtime.register_fleet_backend {
     snapshot=(fun ~config:_ ~caller:_ ~access:_ -> fail "cached private retry must retain its accepted audience");
@@ -1745,7 +1745,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
       detach config id; await_phase clock config id "detached";
       let store_root=Filename.concat (Workspace.masc_dir config) "lane-addons" in
       unwrap (Store.remove_binding (Store.create ~root:store_root) ~instance_id:id);
-      remove_tree (Filename.concat store_root (Filename.concat "observations" (Store.digest id)));
+      remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
       Runtime.For_testing.reset (); sender_authority:=Masc.Lane_addon_broadcast_delivery.External_sender; roster:=["keeper-a";"keeper-b";"new-keeper"]; failed:=false; install ();
       let recovered=send () in
       check bool "restart reconciles receipt after original source disappears" true

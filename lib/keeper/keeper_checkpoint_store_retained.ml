@@ -78,7 +78,7 @@ let decode_superseded_retained_bytes
   in
   let actual_sha256 =
     offload_checkpoint_cpu (fun () ->
-      Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes)
+      Agent_core_sha256.hex bytes)
   in
   if not (String.equal actual_sha256 reference.sha256)
   then parse_error "superseded retained checkpoint digest mismatch"

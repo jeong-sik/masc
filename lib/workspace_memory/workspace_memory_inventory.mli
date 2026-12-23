@@ -38,8 +38,6 @@ type keeper =
           that a missing claim lost all support. *)
   }
 
-val claim_sha256 : string -> string
-
 (** A missing Keeper or file is a confirmed absence. An unavailable
     store cannot retire any support. After a cut, ordinary claims
     need positive evidence of departure scoped to this Keeper. *)

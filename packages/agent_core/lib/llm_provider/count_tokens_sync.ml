@@ -17,13 +17,6 @@ include Measurement_types
 type count_dispatch_error =
   | Count_failed of Input_token_count.error * measurement_transport_stage
 
-let transport_error_stage = function
-  | Http_client.Before_dispatch_error error -> Measurement_before_dispatch, error
-  | Http_client.Dispatch_started_error error -> Measurement_dispatch_started, error
-  | Http_client.Response_received_error { status; error } ->
-    Measurement_response_received status, error
-;;
-
 let post_count_request
       ?connection_cache
       ?clock

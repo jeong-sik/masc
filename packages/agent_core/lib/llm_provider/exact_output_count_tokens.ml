@@ -38,13 +38,6 @@ let supports_completion_request_measurement (config : Provider_config.t) =
   Measurement_types.supports_exact_artifact_measurement config
 ;;
 
-let transport_error_stage = function
-  | Http_client.Before_dispatch_error error -> Measurement_before_dispatch, error
-  | Http_client.Dispatch_started_error error -> Measurement_dispatch_started, error
-  | Http_client.Response_received_error { status; error } ->
-    Measurement_response_received status, error
-;;
-
 let count_tokens_body_of_generation_artifact generation_artifact =
   let generation_only_field = function
     | "max_tokens" | "stream" | "temperature" | "top_p" | "top_k" -> true

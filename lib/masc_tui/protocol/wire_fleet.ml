@@ -3752,7 +3752,7 @@ let decode_model_content_activity value =
         let* _ = required_nonblank_string value "provider_message_id" in
         Ok ("provider_message_id" :: fields)
   in
-  let* () = require_exact_object_fields "model content activity" fields value in
+  let* _ = object_fields ~context:"model content activity" ~required:fields value in
   let* content_generation = required_nonnegative_int_field value "generation" in
   let* stream_scope = required_nonnegative_int_field value "stream_scope" in
   let* block_index = required_nonnegative_int_field value "block_index" in

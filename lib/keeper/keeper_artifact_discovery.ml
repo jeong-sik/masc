@@ -5,8 +5,7 @@ type cursor = { after_id : string; snapshot : string }
 type query = { text : string; cursor : cursor option }
 
 let fields ~context allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context ~required:[] ~optional:allowed json
 
 let cursor_of_json json =
   let* fields = fields ~context:"artifact search cursor" ["after_id"; "snapshot"] json in

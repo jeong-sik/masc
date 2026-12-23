@@ -484,8 +484,7 @@ let replace_block_in blocks updated =
 (* Strict JSON codecs *)
 
 let exact_object allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context:"artifact draft object" ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context:"artifact draft object" ~required:[] ~optional:allowed json
 
 let req_string key fields =
   match List.assoc_opt key fields with

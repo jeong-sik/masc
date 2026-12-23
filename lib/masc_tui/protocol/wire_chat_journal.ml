@@ -89,9 +89,9 @@ let path ~keeper ~operation_id ~from =
 
 (* Keeper_chat_events.response_identity_of_json: exactly the two indexes. *)
 let decode_response_owner ~owner_field json =
-  let* () =
-    require_exact_object_fields owner_field
-      [ "content_generation"; "stream_scope" ]
+  let* _ =
+    object_fields ~context:owner_field
+      ~required:[ "content_generation"; "stream_scope" ]
       json
   in
   let* content_generation =

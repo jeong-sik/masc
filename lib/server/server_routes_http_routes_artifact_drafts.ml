@@ -46,8 +46,7 @@ let max_safe_int =
   else Int64.to_int 9_007_199_254_740_991L
 
 let exact_fields allowed json =
-  Json_decode_fields.Typed.exact_object_fields ~context:"draft request" ~allowed json
-  |> Result.map_error Json_decode_fields.decode_error_to_string
+  Json_decode_fields.object_fields ~context:"draft request" ~required:[] ~optional:allowed json
 
 let opt_nonblank key fields =
   match List.assoc_opt key fields with
@@ -225,9 +224,10 @@ let open_draft ?is_keeper ~config ~actor ~body () =
   | Ok json ->
     let parsed =
       let* _fields =
-        Json_decode_fields.Typed.exact_object_fields
+        Json_decode_fields.Typed.object_fields
           ~context:"draft open request"
-          ~allowed:[ "artifact_id"; "revision" ]
+          ~required:[]
+          ~optional:[ "artifact_id"; "revision" ]
           json
       in
       let* artifact_id =
@@ -339,9 +339,10 @@ let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
       let is_keeper = resolve_is_keeper ?is_keeper config in
       let parsed =
         let* _fields =
-          Json_decode_fields.Typed.exact_object_fields
+          Json_decode_fields.Typed.object_fields
             ~context:"draft discussion request"
-            ~allowed:[ "target"; "request" ]
+            ~required:[]
+            ~optional:[ "target"; "request" ]
             json
         in
         let* target_json =
@@ -436,9 +437,10 @@ let publish ~config ~actor ~artifact_id ~body =
     | Ok json ->
       let parsed =
         let* fields =
-          Json_decode_fields.Typed.exact_object_fields
+          Json_decode_fields.Typed.object_fields
             ~context:"draft publish request"
-            ~allowed:
+            ~required:[]
+            ~optional:
               [ "target"
               ; "draft_revision"
               ; "title"

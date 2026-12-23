@@ -7680,6 +7680,38 @@ module Retained_overflow = struct
   let read path = In_channel.with_open_bin path In_channel.input_all
 end
 
+(* A Start's prompt holds the bundle once, ahead of the history envelope, and
+   its system prompt holds none of it (RFC
+   retained-results-carrier-shrinks-to-an-address 5.6). *)
+let test_a_start_sends_retained_results_once_ahead_of_its_history () =
+  let module R = Retained_overflow in
+  let base_path = temp_workspace () in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    R.retain base_path;
+    let system_marker = Filename.concat base_path "carrier-history-system"
+    and prompt_marker = Filename.concat base_path "carrier-history-input" in
+    with_fixture ~system_marker ~prompt_marker
+      [Emit (assistant ~turn_id:"carrier-history" "CONTINUED");
+       Emit (result ~turn_id:"carrier-history" "CONTINUED")]
+      (fun cli_path ->
+        match run_keeper_turn ~initial_messages:[Agent_core.Types.user_msg "EARLIER_MESSAGE"]
+                ~base_path ~cli_path ~goal:"Continue from the retained results" () with
+        | Ok _ -> ()
+        | Error error -> fail (Agent_core.Error.to_string error));
+    let sent = content_of_wire_message (String.trim (R.read prompt_marker)) in
+    List.iter (fun index ->
+      check int ("the prompt holds receipt " ^ string_of_int index ^ " once") 2
+        (List.length (Astring.String.cuts ~sep:(R.label index) sent))) R.indices;
+    (match Astring.String.cut ~sep:"\n\n{\"schema\":\"masc.claude-code.initial-turn.v2\"" sent with
+     | None -> fail "the Start sent no history envelope after the retained results"
+     | Some (before, envelope) ->
+       check bool "every receipt is ahead of the history" true (R.carries_each before);
+       check bool "the history envelope holds no receipt" true (R.carries_none envelope);
+       check bool "the history envelope holds the earlier message" true
+         (String_util.contains_substring envelope "EARLIER_MESSAGE"));
+    check bool "the system prompt holds no receipt" true (R.carries_none (R.read system_marker)))
+;;
+
 (* #49634: retained receipts outgrew the window and every request was refused.
    The first typed overflow switches the run's carrier to the address form and
    the run sends again at the same capacity; the Completed turn acknowledges
@@ -8406,6 +8438,8 @@ let () =
            test_original_outbox_result_is_delivered_on_start_and_resume;
          test_case "real Keeper acceptance rejection preserves loaded and new originals" `Quick
            test_rejecting_keeper_accept_preserves_loaded_and_new_originals;
+         test_case "a Start sends retained results once ahead of its history" `Quick
+           test_a_start_sends_retained_results_once_ahead_of_its_history;
          test_case "retained receipts go by address after an overflow" `Quick
            test_retained_receipts_go_by_address_after_an_overflow;
          test_case "a Resume overflow restarts with the address form" `Quick

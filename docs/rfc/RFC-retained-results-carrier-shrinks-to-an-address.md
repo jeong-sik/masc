@@ -233,7 +233,7 @@ official client 세 runtime(Claude Code, Codex, Antigravity)은 세션 기록이
 - 새 durable 상태는 없다. 읽는 것은 session store가 이미 쓰는 recovery 기록이다.
 - 왜 필요한가
   - 효과나 응답 뒤에 온 크기 거절은 같은 run에서 다시 보내지 않는다. Gate continuation의 resume도 다시 보내지 않는다(§5.4). hook이 불리지 않으니 꼴이 바뀔 기회가 없다.
-  - Claude Code는 창이 큰 모델에서 큰 묶음을 받아들인 뒤 턴 안에서 무너진다. Start의 묶음은 system prompt에 실리고, client는 system prompt를 압축하지 못한다. client는 `Autocompact is thrashing`으로 끝내고, MASC는 이것을 `context_window_exceeded_after_observed_activity`로 받는다.
+  - Claude Code는 창이 큰 모델에서 큰 묶음을 받아들인 뒤 턴 안에서 무너진다. 그때 Start의 묶음은 system prompt에 실렸고(2026-12-23에 옮겼다, §5.6), client는 system prompt를 압축하지 못한다. client는 `Autocompact is thrashing`으로 끝내고, MASC는 이것을 `context_window_exceeded_after_observed_activity`로 받는다.
   - 다음 턴은 그 세션을 대신한다. `Inline`으로 시작하면 같은 묶음에 실패한 턴이 더한 receipt까지 싣는다.
 - 잰 값 (운영 기록을 읽기만 했다. 2026-11-25 ~ 11-28)
   - Claude Code fresh Start 3,106건 가운데 system prompt가 700 KB 이상인 것은 47건이다. 그중 38건이 `Effect_fenced`를 대신하는 Start였다.
@@ -267,7 +267,10 @@ Claude Code Start의 묶음은 system prompt 파일이 아니라 첫 prompt에 �
   - 자리를 옮기면 기준값이 필요 없다. 창에 들어가면 client가 압축할 수 있고, 안 들어가면 효과 전 거절이라 §5.1의 hook이 꼴을 바꾼다.
 - 남는 대가
   - 턴 도중에 압축되면 receipt 원문은 요약으로 바뀐다. 그 턴에 새로 얻은 도구 결과와 같고, Resume에 실은 묶음과도 같다. `Completed`가 아니면 다음 run이 원문을 다시 싣는다.
+  - `By_address` 글도 같이 옮겨진다. 이 글은 짧아서 자리를 옮길 크기 이유가 없지만, 턴 도중에 압축되면 blob 주소와 「끝난 효과를 반복하지 말라」는 안내가 요약으로 바뀔 수 있다. Resume에서도 그렇다. 꼴마다 자리를 나누지 않는다.
   - 창에 들어가는 큰 묶음은 압축될 때까지 요청마다 다시 읽힌다. 전에도 그랬다.
+  - prompt 속 `@경로`는 client가 파일 첨부로 읽는다. `Native_none`(기본값) 턴은 이 기능을 끄므로 묶음 속 `@경로`도 글자로 남는다. `Native_read`·`Native_full` 턴은 작업 폴더 안 파일만 첨부된다. 그 Keeper의 내장 읽기 도구가 이미 읽을 수 있는 파일이다. Start의 history와 Resume의 묶음도 전부터 같다.
+    - 2026-12-23에 Claude Code 2.1.357을 `--tools Read,Glob,Grep`과 `blockReadsOutsideWorkingDirectories`로 띄우고 로컬 대역 서버로 쟀다. 작업 폴더 밖의 절대 경로, `../` 경로, 밖을 가리키는 심볼릭 링크는 요청에 실리지 않았다. 그 설정을 뺀 대조 실행에서는 밖의 파일이 실렸다.
 
 ## 6. ACK와 reader
 

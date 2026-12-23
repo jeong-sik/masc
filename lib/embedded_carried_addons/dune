@@ -11,6 +11,7 @@
   embedded_camera
   embedded_operator_quiz
   embedded_signal_triggers
+  embedded_trpg_table
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -123,6 +124,23 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/signal-triggers))))
+
+; The trpg-table package runs on the host as `masc-addon-worker trpg-table`.
+; The host reads its manifest, the two exact-output schemas the manifest names
+; and the player's Skill; the worker carries its own prompts, rulesets and
+; page, and the README stays out.
+
+(rule
+ (target embedded_trpg_table.ml)
+ (deps
+  (sandbox always)
+  ../../addons/trpg-table/lane.toml
+  (glob_files ../../addons/trpg-table/schemas/*.json)
+  (glob_files_rec ../../addons/trpg-table/skills/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/trpg-table))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

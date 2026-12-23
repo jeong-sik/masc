@@ -38,9 +38,10 @@ val configure_lock_wait : Sqlite3.db -> (unit, string) result
 val set_journal : Sqlite3.db -> journal -> (unit, journal_error) result
 (** On a writer connection, runs [PRAGMA journal_mode] for [journal] and reads
     SQLite's reply. [Ok ()] only when the reply names [journal]. While another
-    connection writes, it waits as long as this connection's [busy_timeout]
-    allows. Call it outside a transaction: SQLite refuses to change the mode
-    inside one. *)
+    connection holds the file, it waits as long as this connection's
+    [busy_timeout] allows in all, then fails with SQLite's BUSY. No transaction
+    is left open. Call it outside a transaction: SQLite refuses to change the
+    mode inside one. *)
 
 val open_reader : t -> string -> (Sqlite3.db, string) result
 (** Opens the existing file at the path to read it. A missing file is an

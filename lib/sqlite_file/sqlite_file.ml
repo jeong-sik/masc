@@ -60,7 +60,7 @@ let exec db sql =
 
 type pragma_reply =
   | Mode_in_force of string
-  | Writer_active
+  | Locked of string
   | Refused of string
 
 let journal_pragma db sql =
@@ -71,7 +71,7 @@ let journal_pragma db sql =
     let reply =
       match Sqlite3.step stmt with
       | rc when rc = Sqlite3.Rc.ROW -> Mode_in_force (Sqlite3.column_text stmt 0)
-      | rc when rc = Sqlite3.Rc.BUSY -> Writer_active
+      | rc when rc = Sqlite3.Rc.BUSY -> Locked (failure db sql rc)
       | rc -> Refused (failure db sql rc)
       | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
         Refused (sql ^ ": " ^ detail)
@@ -80,21 +80,67 @@ let journal_pragma db sql =
     (match reply with
      | Mode_in_force _ when not (Sqlite3.Rc.is_success finalized) ->
        Refused (failure db sql finalized)
-     | Mode_in_force _ | Writer_active | Refused _ -> reply)
+     | Mode_in_force _ | Locked _ | Refused _ -> reply)
 ;;
+
+let lock_wait_ms db =
+  let sql = "PRAGMA busy_timeout" in
+  match Sqlite3.prepare db sql with
+  | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (sql ^ ": " ^ detail)
+  | stmt ->
+    let answer =
+      match Sqlite3.step stmt with
+      | rc when rc = Sqlite3.Rc.ROW -> Ok (Sqlite3.column_int stmt 0)
+      | rc -> Error (failure db sql rc)
+      | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
+        Error (sql ^ ": " ^ detail)
+    in
+    ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t);
+    answer
+;;
+
+(* Between two questions while the file stays locked by a connection that is
+   not writing: BEGIN IMMEDIATE does not wait for that one. *)
+let ask_again_after_s = 0.01
 
 (* The pragma that changes the mode reads the file first and only then takes the
    write lock, and SQLite does not wait for a lock it wants to raise: with
    another writer active the pragma answers BUSY at once, whatever busy_timeout
-   says. BEGIN IMMEDIATE does wait, so that writer's end is awaited there. *)
-let rec set_journal db journal =
-  match journal_pragma db (journal_mode_sql journal) with
-  | Mode_in_force reply -> confirm journal reply
-  | Refused detail -> Error (Journal_pragma_failed detail)
-  | Writer_active ->
-    (match Result.bind (exec db "BEGIN IMMEDIATE") (fun () -> exec db "COMMIT") with
-     | Ok () -> set_journal db journal
-     | Error detail -> Error (Journal_pragma_failed detail))
+   says. BEGIN IMMEDIATE does wait, so that writer's end is awaited there. It is
+   rolled back, because a COMMIT can itself be BUSY and leave the transaction
+   open.
+
+   A connection that only reads, or only holds a WAL file open, also makes the
+   pragma BUSY and may stay for good. So one deadline covers every question, and
+   each wait gets what is left of it. *)
+let set_journal db journal =
+  match lock_wait_ms db with
+  | Error detail -> Error (Journal_pragma_failed detail)
+  | Ok wait_ms ->
+    let started = Mtime_clock.counter () in
+    let left_ms () =
+      wait_ms - int_of_float (Mtime.Span.to_float_ns (Mtime_clock.count started) /. 1e6)
+    in
+    let rec ask () =
+      match journal_pragma db (journal_mode_sql journal) with
+      | Mode_in_force reply -> confirm journal reply
+      | Refused detail -> Error (Journal_pragma_failed detail)
+      | Locked detail ->
+        let left = left_ms () in
+        if left <= 0
+        then Error (Journal_pragma_failed detail)
+        else (
+          Sqlite3.busy_timeout db left;
+          match
+            Result.bind (exec db "BEGIN IMMEDIATE") (fun () -> exec db "ROLLBACK")
+          with
+          | Error detail -> Error (Journal_pragma_failed detail)
+          | Ok () ->
+            Thread.delay ask_again_after_s;
+            Sqlite3.busy_timeout db (max 0 (left_ms ()));
+            ask ())
+    in
+    Fun.protect ~finally:(fun () -> Sqlite3.busy_timeout db wait_ms) ask
 ;;
 
 let open_mode = function

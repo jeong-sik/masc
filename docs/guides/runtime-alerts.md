@@ -17,6 +17,14 @@ The list holds these kinds of alert.
   an assignment may call, spare candidates included, rests until a time its
   provider stated. It clears when a candidate can be called again or when the
   Keepers move to another assignment.
+- `verifier_lane_blocked`: every slot on the verification lane
+  (`verifier_exact`) is blocked — either every configured slot was rejected at
+  admission, every admitted slot rests on a stated wait or quota window or uses
+  an account that needs a person, or a verification run failed across every
+  admitted slot without a verdict (for example, when a model does not take tools
+  or an official client needs an update). It clears when a slot becomes callable
+  again, when an observed block clears on a verdict, account sign-in or
+  `runtime.toml` save, or when the lane has no configured slots.
 - `outside_mac_login`: official clients that keep their sign-in in the
   keychain, such as Claude Code, report that they are not signed in, and no
   open Mac login holds the server. macOS ties a process to the login it was
@@ -38,7 +46,7 @@ server sees them again. The list does not report them as cleared.
 
 | Where | What it shows | What it needs |
 |---|---|---|
-| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account or the assignment. A server outside the Mac's login may not be able to post `outside_mac_login` here; the dashboard shows it. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
+| The server's desktop | A notice when an alert appears or clears. At start, a notice for each alert that already holds. A click opens the dashboard screen that shows the account, the assignment or the lane. A server outside the Mac's login may not be able to post `outside_mac_login` here; the dashboard shows it. | macOS with `terminal-notifier` on the server's `PATH`, or `osascript`, whose notices take no click |
 | Dashboard | **Runtime** rows in the top bar's notifications, and a browser notification when the browser allows it | An Admin session |
 | A watcher you run | `GET /api/v1/runtime/alerts` | An Admin session |
 
@@ -62,6 +70,13 @@ server sees them again. The list does not report them as cleared.
       "keepers": ["…"]
     },
     {
+      "kind": "verifier_lane_blocked",
+      "lane_id": "verifier_exact",
+      "slot_ids": ["…"],
+      "release_at": null,
+      "release_runtime_id": null
+    },
+    {
       "kind": "outside_mac_login",
       "runtime_ids": ["…"]
     }
@@ -73,11 +88,17 @@ server sees them again. The list does not report them as cleared.
   or `home_unusable`.
 - `runtime_ids` names the runtimes that use the account, as `runtime.toml`
   names them. `scope_id` is an opaque id.
+- `lane_id` names the verification lane (`verifier_exact`) and `slot_ids` lists
+  the slot runtime ids on that lane (the admitted slots, or the rejected slots
+  when none was admitted).
 - `release_at` is Unix seconds: the earliest release a provider stated.
-  `release_runtime_id` names the candidate that releases then.
-- An alert is named by its subject: `scope_id` or `assignment_id`. When the
-  cause, the release or the Keepers change, it is still the same alert. A list
-  holds `outside_mac_login` at most once.
+  `release_runtime_id` names the candidate that releases then. On
+  `verifier_lane_blocked`, both fields are `null` when no slot has a stated
+  release time (for example, when slots were rejected at admission, an account
+  needs a person, or a run failed across all slots).
+- An alert is named by its subject: `scope_id`, `assignment_id` or `lane_id`.
+  When the cause, the release, the Keepers or the slots change, it is still the
+  same alert. A list holds `outside_mac_login` at most once.
 - `instance_id` names the server process and workspace that answered. A new
   value means the server restarted or the workspace changed. Treat that list
   as new and report what it holds once.
@@ -129,13 +150,24 @@ fi
 jq -nr --slurpfile seen "$SEEN" --slurpfile read "$body" '
   def key: if .kind == "account_needs_person"
            then "account:" + .scope_id
+           elif .kind == "verifier_lane_blocked"
+           then "verifier_lane:" + .lane_id
            elif .kind == "outside_mac_login" then "mac_login"
-           else "assignment:" + .assignment_id end;
+           elif .kind == "no_callable_candidate"
+           then "assignment:" + .assignment_id
+           else "unknown:" + (.kind // "none") end;
   def line: if .kind == "account_needs_person"
             then "account \(.runtime_ids | join(", ")): \(.cause)"
+            elif .kind == "verifier_lane_blocked"
+            then "verifier lane \(.lane_id) (\(.slot_ids | join(", "))): every slot is blocked"
+                 + (if .release_runtime_id != null and .release_at != null
+                    then "; \(.release_runtime_id) back at \(.release_at | floor | todateiso8601)"
+                    else "" end)
             elif .kind == "outside_mac_login"
             then "restart MASC from a new terminal on the Mac itself: it cannot read the sign-ins of \(.runtime_ids | join(", "))"
-            else "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))" end;
+            elif .kind == "no_callable_candidate"
+            then "assignment \(.assignment_id): no candidate for \(.keepers | join(", "))"
+            else "\(.kind // "unknown"): \(tojson)" end;
   $seen[0] as $before | $read[0] as $after |
   if $before.instance_id != $after.instance_id then
     $after.alerts[] | "open: " + line

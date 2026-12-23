@@ -82,9 +82,9 @@ let to_json state =
           "id", `String state.id; "snapshot", snapshot_to_json state.snapshot;
           "latest", Option.fold ~none:`Null ~some:receipt_to_json state.latest]
 
-let fields names = function
-  | `Assoc values when List.sort String.compare (List.map fst values) = List.sort String.compare names -> Ok values
-  | _ -> Error (Invalid "invalid or duplicate share fields")
+let fields required json =
+  Json_decode_fields.object_fields ~context:"published artifact share" ~required json
+  |> Result.map_error (fun detail -> Invalid detail)
 
 let string name values = match List.assoc name values with
   | `String value -> Ok value
@@ -122,12 +122,13 @@ let receipt_of_json json =
     outcome; publication_matches } in
   if valid_receipt receipt then Ok receipt else Error (Invalid "invalid share receipt")
 
-let of_json = function
-  | `Assoc values when List.sort String.compare (List.map fst values) = ["id"; "shared"] ->
+let of_json json = match json with
+  | `Assoc values when not (List.mem_assoc "schema" values) ->
+    let* values = fields ["id"; "shared"] json in
     let* id = string "id" values in
     let* shared = boolean "shared" values in
     initial ~id ~shared
-  | json ->
+  | _ ->
     let* values = fields ["schema"; "id"; "snapshot"; "latest"] json in
     let* () = match List.assoc "schema" values with
       | `String "masc.published_artifact_share.v3" -> Ok ()

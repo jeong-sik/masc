@@ -27,6 +27,7 @@ export type ScoreProfileChoice = 'score-tab' | 'tab' | 'score'
 const MIN_SCORE_WIDTH_PX = 560
 const RESIZE_DEBOUNCE_MS = 140
 const SYNTH_BUFFER_MS = 320
+const SYNTH_SAMPLE_RATE = 44_100
 const AUDIO_CHUNK_FRAMES = 4096
 const AUDIO_SCHEDULE_AHEAD_SEC = 0.25
 const AUDIO_PUMP_INTERVAL_MS = 45
@@ -649,11 +650,11 @@ class SimpleEmitterOfT<T> {
   }
 }
 
-function resolveAudioContextCtor(): (new () => AudioContext) | null {
+function resolveAudioContextCtor(): (new (options: AudioContextOptions) => AudioContext) | null {
   if (typeof window === 'undefined') return null
   const w = window as unknown as {
-    AudioContext?: new () => AudioContext
-    webkitAudioContext?: new () => AudioContext
+    AudioContext?: new (options: AudioContextOptions) => AudioContext
+    webkitAudioContext?: new (options: AudioContextOptions) => AudioContext
   }
   return w.AudioContext ?? w.webkitAudioContext ?? null
 }
@@ -675,12 +676,12 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   private destroyed = false
   private nextScheduleTime = 0
   private pumpTimer: number | null = null
-  private activeSources = new Set<AudioBufferSourceNode>()
-  private targetBufferFrames = 44100 * 0.35
+  // The pieces at the speakers, first to last, and when each begins.
+  private activeSources = new Map<AudioBufferSourceNode, { readonly at: number; readonly samples: Float32Array }>()
+  private targetBufferFrames = SYNTH_SAMPLE_RATE * 0.35
 
-  get sampleRate(): number {
-    return this.ctx?.sampleRate ?? 44100
-  }
+  // The synth takes this rate when it is made, before there is a context.
+  readonly sampleRate = SYNTH_SAMPLE_RATE
 
   open(bufferTimeInMilliseconds: number): void {
     const AudioCtx = resolveAudioContextCtor()
@@ -688,7 +689,8 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       throw new Error('이 환경에서는 Web Audio API(AudioContext)를 사용할 수 없습니다.')
     }
     if (!this.ctx) {
-      this.ctx = new AudioCtx()
+      // Speakers often run at another rate. The browser converts to it.
+      this.ctx = new AudioCtx({ sampleRate: this.sampleRate })
     }
     this.targetBufferFrames = Math.max(
       AUDIO_CHUNK_FRAMES * 2,
@@ -698,18 +700,14 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
   }
 
   activate(): void {
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume()
-    }
+    void this.ctx?.resume().catch(this.unlessClosed)
   }
 
   play(): void {
     if (this.destroyed || !this.ctx) return
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume()
-    }
+    void this.ctx.resume().catch(this.unlessClosed)
     this.playing = true
-    this.nextScheduleTime = Math.max(this.ctx.currentTime + 0.03, this.nextScheduleTime)
+    this.nextScheduleTime = this.ctx.currentTime + 0.03
     this.requestMoreSamples()
     this.scheduleLoop()
     if (this.pumpTimer === null && typeof window !== 'undefined') {
@@ -723,7 +721,20 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       window.clearInterval(this.pumpTimer)
       this.pumpTimer = null
     }
+    // Play goes on where the sound stopped: what was not heard goes back in front of the rest.
+    // Firefox does not always resume a context that was suspended.
+    const now = this.ctx?.currentTime ?? 0
+    const pieces = [...this.activeSources.values()]
     this.stopActiveSources()
+    let heardFrames = 0
+    const unheard = pieces.map(({ at, samples }) => {
+      const heard = Math.min(Math.max(Math.round((now - at) * this.sampleRate), 0), samples.length / 2)
+      heardFrames += heard
+      this.queuedFrames += samples.length / 2 - heard
+      return samples.subarray(heard * 2)
+    })
+    this.sampleQueue = [...unheard, ...this.sampleQueue]
+    if (heardFrames > 0) this.samplesPlayed.trigger(heardFrames)
   }
 
   addSamples(samples: Float32Array): void {
@@ -743,9 +754,8 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
 
   destroy(): void {
     this.destroyed = true
+    this.resetSamples()
     this.pause()
-    this.sampleQueue = []
-    this.queuedFrames = 0
     if (this.ctx) {
       const toClose = this.ctx
       this.ctx = null
@@ -765,8 +775,15 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
     return null
   }
 
+  // A browser rejects a resume that is under way when the context closes.
+  private readonly unlessClosed = (error: unknown): void => {
+    if (!this.destroyed) throw error
+  }
+
   private stopActiveSources(): void {
-    for (const src of this.activeSources) {
+    for (const src of this.activeSources.keys()) {
+      // A piece that ends counts as played. One that is taken back does not.
+      src.onended = null
       try {
         src.stop()
         src.disconnect()
@@ -835,7 +852,7 @@ export class WebAudioSynthOutput implements AlphaTabNs.synth.ISynthOutput {
       const source = this.ctx.createBufferSource()
       source.buffer = audioBuffer
       source.connect(this.ctx.destination)
-      this.activeSources.add(source)
+      this.activeSources.set(source, { at: this.nextScheduleTime, samples: interleaved })
       source.onended = () => {
         this.activeSources.delete(source)
         if (!this.destroyed) {

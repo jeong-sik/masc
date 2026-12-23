@@ -1,3 +1,4 @@
+import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -22,7 +23,6 @@ import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
-  isKeeperToolApprovalsRead,
   keeperToolApprovalsData,
   type KeeperToolApprovalWaitFields,
 } from '../../test-support/keeper-tool-approvals'
@@ -40,6 +40,7 @@ import {
 } from './pulse-model'
 import {
   decodePulseKeepers,
+  PULSE_NOTICE_DELAY_MS,
   loadPulseBundle,
   loadPulseKeepersAfterChange,
   loadPulseSourcesAfterChange,
@@ -521,6 +522,19 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(restGroup.failedTurnsInWindow).toBe(5)
   })
 
+  it('prioritizes the active review over a previous receipt without rewriting the receipt', () => {
+    const active = makeKeeper({
+      name: 'check-effect', health: 'failing',
+      attention: { state: 'blocked', summary: 'check the published result' },
+      last_failure: { cause: 'effect_review_required', at_unix: 3 },
+      operator_disposition: 'operator_action_required', operator_disposition_reason: 'config_invalid',
+    })
+    const [row] = buildAttentionQueue({ approvals: [], asks: [], keepers: [active] })
+    expect(row?.detail).toContain('실행 결과 확인')
+    expect(row?.detail).not.toContain('operator_action_required')
+    expect(row?.raw).toMatchObject({ operator_disposition_reason: 'config_invalid' })
+  })
+
   it('says how many turns in a row a failing Keeper has failed, ahead of the cause', () => {
     const now = 1_780_000_000
     const failing = makeKeeper({
@@ -642,6 +656,7 @@ describe('PulseWorkspace DOM Integration', () => {
 
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     resetShellStateForTests()
   })
@@ -810,6 +825,7 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             boardPosts: {
               posts: [{
+                id: btoa('BoardPost:b1'),
                 postId: 'b1',
                 title: 'Review handoff',
                 body: 'Over to @e-masc-the-leader',
@@ -837,7 +853,7 @@ describe('PulseWorkspace DOM Integration', () => {
           }),
         })
       }
-      if (url.startsWith('/graphql')) {
+      if (operation === 'PulseGoalsQuery') {
         return json({
           data: {
             goals: {
@@ -857,7 +873,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      return json({})
+      return quietPulseResponse(input, init)
     })
     vi.stubGlobal('fetch', mockFetch)
     pendingApprovals.value = [heldCall({ askedAt: Date.now() / 1000 - 15 })]
@@ -936,6 +952,7 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             boardPosts: {
               posts: [{
+                id: btoa('BoardPost:b1'),
                 postId: 'b1',
                 title: `Handoff ${revision}`,
                 body: 'Over to @code-reviewer-uncle',
@@ -945,52 +962,6 @@ describe('PulseWorkspace DOM Integration', () => {
                 replyCount: 2,
                 metaJson: null,
               }],
-            },
-          },
-        })
-      }
-      if (isKeeperToolApprovalsRead(path)) return json({ data: keeperToolApprovalsData() })
-      if (operation === 'KeeperAsksOpenQuery') {
-        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
-      }
-      if (isRuntimeResolvedGqlUrl(path)) {
-        return json(runtimeResolvedGqlBody({
-          generated_at: '2026-12-02T00:00:00Z',
-          config_path: 'config/runtime.toml',
-          default_runtime_id: 'openai.gpt5',
-          default_route: 'default',
-          lanes: [],
-          runtimes: [],
-          assignments: [],
-        }))
-      }
-      if (isRuntimeAccountsGqlUrl(path)) {
-        return json(runtimeAccountsGqlBody([], 1_795_200_000))
-      }
-      if (operation === 'PulseDataRuntimeMetricsQuery') {
-        return json({
-          data: {
-            runtimeMetrics: {
-              __typename: 'RuntimeMetricsReady',
-              observedAt: 1_795_200_000,
-              windowMinutes: 1440,
-              bucketMinutes: 60,
-              attributedEntries: 0,
-              attributedReadings: 0,
-              unattributedEntries: 0,
-              runtimes: [],
-            },
-          },
-        })
-      }
-      if (operation === 'PulseDataWorldMemoryQuery') {
-        return json({
-          data: {
-            worldMemory: {
-              state: 'MISSING',
-              digest: null,
-              claims: [],
-              conflicts: [],
             },
           },
         })
@@ -1025,46 +996,27 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      // The refresh button also asks the shell to read its three queues again.
-      if (operation === 'DashboardGateQueueQuery') {
-        return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
-      }
-      if (path.startsWith('/graphql')) {
-        if (operation === 'PulseGoalsQuery') {
-          return unavailable === 'all' ? fail() : json({
-            data: {
-              goals: {
-                __typename: 'GoalsSnapshot',
-                pendingApprovalsTotal: 0,
-                goals: [{
-                  id: 'R29hbDpnMQ==',
-                  goalId: 'g1',
-                  title: `Goal ${revision}`,
-                  phase: { kind: 'EXECUTING' },
-                  updatedAt: '2026-12-07T00:00:00Z',
-                  linkedTaskSummary: { total: 0, done: 0, awaitingVerification: 0 },
-                  pendingApprovalCount: 0,
-                  linkedKeeperNames: [],
-                }],
-              },
-            },
-          })
-        }
-        return json({
+      if (operation === 'PulseGoalsQuery') {
+        return unavailable === 'all' ? fail() : json({
           data: {
-            planning: { __typename: 'PlanningSnapshot', goals: [] },
-            verificationRequests: {
-              truncated: false,
-              backlogError: null,
-              backlogRecovery: null,
-              awaitingUnresolvedTotal: 0,
-              unreadableTotal: 0,
-              requests: [],
+            goals: {
+              __typename: 'GoalsSnapshot',
+              pendingApprovalsTotal: 0,
+              goals: [{
+                id: 'R29hbDpnMQ==',
+                goalId: 'g1',
+                title: `Goal ${revision}`,
+                phase: { kind: 'EXECUTING' },
+                updatedAt: '2026-12-07T00:00:00Z',
+                linkedTaskSummary: { total: 0, done: 0, awaitingVerification: 0 },
+                pendingApprovalCount: 0,
+                linkedKeeperNames: [],
+              }],
             },
           },
         })
       }
-      return json({})
+      return quietPulseResponse(input, init)
     }))
 
     const { container, getAllByText, getByRole, findByRole } = render(
@@ -1108,12 +1060,9 @@ describe('PulseWorkspace DOM Integration', () => {
     const requestedUrls: string[] = []
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         requestedUrls.push(String(input))
-        return new Response(JSON.stringify({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return quietPulseResponse(input, init)
       }),
     )
 
@@ -1132,13 +1081,8 @@ describe('PulseWorkspace DOM Integration', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        const body = graphqlOperation(url, init) === 'PulseDataKeepersQuery'
-          ? (keeperReads.push(url), makeKeepersRosterGqlEnvelope({ keepers: [] }))
-          : { keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }
-        return new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        if (graphqlOperation(url, init) === 'PulseDataKeepersQuery') keeperReads.push(url)
+        return quietPulseResponse(input, init)
       }),
     )
     const freshAsked = (url: string): unknown =>
@@ -1190,10 +1134,7 @@ describe('PulseWorkspace DOM Integration', () => {
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           )
         }
-        return new Response(JSON.stringify({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        return quietPulseResponse(input, init)
       }),
     )
 
@@ -1261,7 +1202,7 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
-      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+      return quietPulseResponse(input, init)
     })
     vi.stubGlobal('fetch', mockFetch)
 
@@ -1312,14 +1253,7 @@ describe('PulseWorkspace DOM Integration', () => {
       askedAt: askedAt - (600 - index * 10),
       timeoutSec: 3600,
     }))
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const json = (data: unknown) =>
-        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-      if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
-      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
-    }))
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => quietPulseResponse(input, init)))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
@@ -1358,23 +1292,6 @@ describe('PulseWorkspace DOM Integration', () => {
     verificationsRejected24h: null,
     goalsCompleted24h: null,
   }
-  // A window with no verdict: what Query.taskLoop answers for a quiet workspace.
-  const QUIET_LOOP = {
-    __typename: 'TaskLoopSnapshot',
-    windowDays: 1,
-    generatedAt: '2026-12-06T00:00:00Z',
-    windowStart: '2026-12-05T00:00:00Z',
-    windowEnd: '2026-12-06T00:00:00Z',
-    approved: 0,
-    rejected: 0,
-    submitToVerdict: null,
-    verdictsWithoutSubmission: 0,
-    rejectionToNextMove: null,
-    rejectionToResubmission: null,
-    afterRejection: { resubmitted: 0, released: 0, cancelled: 0, completed: 0, unanswered: 0 },
-    unreadableRows: 0,
-  }
-
   const queueFetch = (own: {
     readonly pending?: readonly KeeperToolApprovalWaitFields[]
     readonly asks?: readonly unknown[]
@@ -1413,38 +1330,14 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
-      if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
+      if (operation === 'KeeperToolApprovalsQuery') return json({ data: keeperToolApprovalsData(own.pending) })
       if (operation === 'KeeperAsksOpenQuery') {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: own.asks ?? [] } } })
       }
-      if (operation === 'PulseDataBoardPostsQuery') {
-        return json({ data: { boardPosts: { posts: [] } } })
+      if (operation === 'pulseTaskLoopQuery' && own.taskLoop) {
+        return json({ data: { taskLoop: own.taskLoop } })
       }
-      if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
-      if (operation === 'DashboardGateQueueQuery') {
-        return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
-      }
-      if (url.includes('/graphql')) {
-        if (operation === 'pulseTaskLoopQuery') {
-          return json({ data: { taskLoop: own.taskLoop ?? QUIET_LOOP } })
-        }
-        return json({
-          data: {
-            planning: { __typename: 'PlanningSnapshot', goals: [] },
-            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
-            verificationRequests: {
-              truncated: false,
-              backlogError: null,
-              backlogRecovery: null,
-              awaitingUnresolvedTotal: 0,
-              unreadableTotal: 0,
-              requests: [],
-            },
-          },
-        })
-      }
-      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+      return quietPulseResponse(input, init)
     })
 
   const heldGate = (id: string, phase: string, requestedAt: number) => ({
@@ -1594,7 +1487,7 @@ describe('PulseWorkspace DOM Integration', () => {
           knownSince: [{ keeper: 'alpha', knownSince: windowStart }], hiddenKeepers: 0,
         } } })
       }
-      return others(input)
+      return others(input, init)
     }))
     const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const chip = (): HTMLButtonElement | null =>
@@ -1760,19 +1653,19 @@ describe('PulseWorkspace DOM Integration', () => {
     const empty = (): Element | null => view.container.querySelector('[data-testid="pulse-attn-empty"]')
     await waitFor(() => expect(empty()).not.toBeNull())
 
-    pendingGateApprovals.value = [heldGate('gate-1', 'blocked', Date.now() / 1000 - 30)]
+    act(() => { pendingGateApprovals.value = [heldGate('gate-1', 'blocked', Date.now() / 1000 - 30)] })
     await waitFor(() => expect(titles()).toEqual(['⚠ Channel Gate 승인 요청 · masc_git_push']))
     expect(empty()).toBeNull()
 
     // A row Auto Judge is deciding is not in the list, and the queue says one is elsewhere.
-    pendingGateApprovals.value = [heldGate('gate-1', 'judging', Date.now() / 1000 - 30)]
+    act(() => { pendingGateApprovals.value = [heldGate('gate-1', 'judging', Date.now() / 1000 - 30)] })
     await waitFor(() => expect(titles()).toEqual([]))
     const gateElsewhere = view.container.querySelector('[data-attention-elsewhere="true"]')
     expect(gateElsewhere?.textContent?.trim()).toBe('판정 대기 1건')
     expect(gateElsewhere?.getAttribute('title'))
       .toBe('목록 밖: 판정 중인 Channel Gate 1건 (Inbox · Tasks 에 있음)')
 
-    pendingGateApprovals.value = []
+    act(() => { pendingGateApprovals.value = [] })
     await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())
     expect(titles()).toEqual([])
     expect(empty()?.textContent).toBe('처리가 필요한 대기 항목이 없습니다.')
@@ -1801,13 +1694,13 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
     // The read came back without that queue: now it is unchecked.
-    hitlLoading.value = false
+    act(() => { hitlLoading.value = false })
     await waitFor(() => expect(unchecked()).toContain('Channel Gate (조회 대기)'))
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
     // Once the shell has read all five, the queue shows a concise empty message.
-    hitlSourceStatus.value = SHELL_SOURCES_READ
+    act(() => { hitlSourceStatus.value = SHELL_SOURCES_READ })
     await waitFor(() =>
       expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')?.textContent)
         .toBe('처리가 필요한 대기 항목이 없습니다.'))
@@ -1825,8 +1718,10 @@ describe('PulseWorkspace DOM Integration', () => {
         question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
       }],
       asks: [{
+        id: btoa('KeeperAsk:sample-keeper/ask-1'),
         askId: 'ask-1',
         keeperName: 'sample-keeper',
+        pushedToOperator: null,
         askedAt: nowSec - 60,
         context: null,
         returnsTo: 'KEEPER',
@@ -1893,7 +1788,7 @@ describe('PulseWorkspace DOM Integration', () => {
 
   // The server refuses both Admin reads with 403; the whoami the transport
   // sends on a 403 answers with `whoamiRole` for the same account.
-  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker') => vi.fn(async (input: RequestInfo | URL) => {
+  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker') => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const json = (data: unknown, status = 200) =>
       new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
@@ -1903,8 +1798,7 @@ describe('PulseWorkspace DOM Integration', () => {
     if (isRuntimeAccountsGqlUrl(url)) {
       return json(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
-    if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
-    return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+    return quietPulseResponse(input, init)
   })
 
   it('shows a 403 to an Admin session as a failed accounts read while the role re-check keeps Admin', async () => {
@@ -1949,7 +1843,7 @@ describe('PulseWorkspace DOM Integration', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      return quietPulseResponse(input, init)
     }))
 
     const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -2036,7 +1930,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+      return quietPulseResponse(input, init)
     }))
 
     await loadPulseBundle('manual')
@@ -2144,15 +2038,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.includes('/graphql')) {
-        return json({
-          data: {
-            planning: { __typename: 'PlanningSnapshot', goals: [] },
-            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
-          },
-        })
-      }
-      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+      return quietPulseResponse(input, init)
     }))
 
     try {
@@ -2163,21 +2049,27 @@ describe('PulseWorkspace DOM Integration', () => {
       })
       expect(taskLoopCalls).toBe(1)
 
-      // Unrelated SSE topics: board, keeper_turn, candle -> 0 taskLoop refetches
-      emitObserverFrame({ id: 'b1', event: 'board', data: { topic: 'board' }, raw: '{}' })
-      emitObserverFrame({ id: 'k1', event: 'keeper_turn', data: { topic: 'keeper_turn' }, raw: '{}' })
-      emitObserverFrame({ id: 'c1', event: 'candle', data: { topic: 'candle' }, raw: '{}' })
-      await new Promise((r) => setTimeout(r, 550))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const synced = vi.spyOn(observer, 'markViewSynced')
+      await act(async () => {
+        emitObserverFrame({ id: 'b1', event: 'board', data: { topic: 'board' }, raw: '{}' })
+        emitObserverFrame({ id: 'k1', event: 'keeper_turn', data: { topic: 'keeper_turn' }, raw: '{}' })
+        emitObserverFrame({ id: 'c1', event: 'candle', data: { topic: 'candle' }, raw: '{}' })
+        await vi.advanceTimersByTimeAsync(PULSE_NOTICE_DELAY_MS)
+      })
+      // A refresh actually ran, without reading Task Loop.
+      expect(synced).toHaveBeenCalled()
       expect(taskLoopCalls).toBe(1)
 
-      // Task SSE topic -> exactly 1 taskLoop refetch
-      emitObserverFrame({ id: 't1', event: 'task', data: { topic: 'task' }, raw: '{}' })
-      await waitFor(() => {
-        expect(taskLoopCalls).toBe(2)
-        expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
-          .toBe('승인 7 · 반려 0 (반려 0%)')
+      await act(async () => {
+        emitObserverFrame({ id: 't1', event: 'task', data: { topic: 'task' }, raw: '{}' })
+        await vi.advanceTimersByTimeAsync(PULSE_NOTICE_DELAY_MS)
       })
+      expect(taskLoopCalls).toBe(2)
+      expect(view.container.querySelector('[data-loop-row="verdicts"] .pulse-kv-v')?.textContent)
+        .toBe('승인 7 · 반려 0 (반려 0%)')
     } finally {
+      vi.useRealTimers()
       spy.mockRestore()
     }
   })
@@ -2225,15 +2117,7 @@ describe('PulseWorkspace DOM Integration', () => {
         if (taskLoopCalls === 3) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
         return json({ data: { taskLoop: taskLoopOf(taskLoopCalls + 1) } })
       }
-      if (url.includes('/graphql')) {
-        return json({
-          data: {
-            planning: { __typename: 'PlanningSnapshot', goals: [] },
-            goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
-          },
-        })
-      }
-      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+      return quietPulseResponse(input, init)
     }))
 
     const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
@@ -2251,12 +2135,18 @@ describe('PulseWorkspace DOM Integration', () => {
     // The button reads the card too, and says so until that read ends: the
     // rest of the screen answers well within the time the label stays up.
     const refreshButton = view.container.querySelector('button.refresh-btn') as HTMLButtonElement
-    fireEvent.click(refreshButton)
-    await waitFor(() => expect(taskLoopCalls).toBe(3))
-    await new Promise((resolve) => setTimeout(resolve, REFRESH_MIN_BUSY_MS + 300))
-    expect(refreshButton.textContent?.trim()).toBe(REFRESH_BUSY_LABEL)
-
-    resolveManualRead(json({ data: { taskLoop: taskLoopOf(9) } }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => {
+        fireEvent.click(refreshButton)
+        await vi.advanceTimersByTimeAsync(REFRESH_MIN_BUSY_MS)
+      })
+      expect(taskLoopCalls).toBe(3)
+      expect(refreshButton.textContent?.trim()).toBe(REFRESH_BUSY_LABEL)
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(async () => { resolveManualRead(json({ data: { taskLoop: taskLoopOf(9) } })) })
     await waitFor(() => expect(verdicts()).toBe('승인 9 · 반려 0 (반려 0%)'))
     await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
   })
@@ -2307,6 +2197,7 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             boardPosts: {
               posts: [{
+                id: btoa('BoardPost:post-succ-1'),
                 postId: 'post-succ-1',
                 title: 'Succession handoff',
                 body: 'Handing off to @beta',
@@ -2320,7 +2211,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+      return quietPulseResponse(input, init)
     }))
 
     await loadPulseBundle('manual')
@@ -2425,7 +2316,7 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
-      return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+      return quietPulseResponse(input, init)
     }))
 
     const onNavigate = vi.fn()
@@ -2518,7 +2409,7 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
-      return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+      return quietPulseResponse(input, init)
     }))
 
     const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)

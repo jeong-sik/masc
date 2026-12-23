@@ -70,14 +70,14 @@ let failure_code failure = Contract.code_name (failure_tag failure)
 
 let failure_message = function
   | Unavailable (Missing_credential _) ->
-    "The selected runtime's configured credential is unavailable."
+    "The credential configured for this model is unavailable."
   | Unavailable (Invalid_credential _) ->
-    "The selected runtime's declared credential could not be used."
+    "The credential declared for this model could not be used."
   | Unavailable Unsupported_runtime ->
     "This transport has no readiness tool roundtrip yet."
   | Unavailable Tools_not_declared -> "This model binding does not declare tool calling."
   | Unavailable (Invalid_configuration _) ->
-    "The selected runtime configuration is invalid."
+    "The settings of this model are invalid."
   | Unavailable (Client_not_authenticated _) ->
     "The configured client reports no sign-in. Sign in with the client itself, or \
      export its credential variables."
@@ -85,34 +85,34 @@ let failure_message = function
   | Unavailable (Account_not_authorized _) ->
     "This process may not start the client on this account for the check."
   | Rate_limited _ ->
-    "The provider is rate limiting this account (a request limit or usage window). \
+    "The service is rate limiting this account (a request limit or usage window). \
      The configuration is fine; wait and retry, or continue with another connection."
   | Quota_exhausted _ ->
     "The account's quota, balance or plan usage window is used up. A usage window can \
      take hours or days to reopen and a balance needs a billing change; choose another \
      connection or configure later."
   | Provider_overloaded _ ->
-    "The provider is overloaded or returned a server error. The problem is on the \
-     provider's side; retry shortly or choose another connection."
+    "The service is overloaded or returned a server error. The problem is on the \
+     service's side; retry shortly or choose another connection."
   | Provider_auth_refused _ ->
-    "The provider refused the credential or account access. Check the API key or \
+    "The service refused the credential or account access. Check the API key or \
      sign-in, and whether the account can use this model."
   | Key_refused _ ->
-    "The provider refused the API key of this account. Check at the provider that the \
+    "The service refused the API key of this account. Check at the service that the \
      key is still valid: a key that was revoked, disabled or mistyped is refused this way."
   | Provider_unreachable _ ->
-    "The provider could not be reached. Check the endpoint URL, proxy and network."
+    "The service could not be reached. Check the endpoint URL, proxy and network."
   | Model_not_found _ ->
     "The endpoint does not serve this model. Check the model name against the \
      endpoint's model list, or choose the model again."
   | Provider_rejected _ ->
     "The selected model request failed; check model access, endpoint and authentication."
-  | Timed_out -> "The selected runtime did not finish verification before its deadline."
+  | Timed_out -> "The model did not finish the check before its deadline."
   | Tool_not_called -> "The model answered without calling the readiness tool."
   | Tool_result_not_consumed ->
     "The model did not return the challenge from the actual tool result."
   | Empty_response -> "The selected model returned no assistant response."
-  | Model_unreported -> "The runtime returned no observed model identity."
+  | Model_unreported -> "The answer did not name the model that gave it."
 ;;
 
 (* The client already wrote an account of what it looked for and did not find;

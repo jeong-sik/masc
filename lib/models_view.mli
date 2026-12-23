@@ -45,6 +45,11 @@ type order =
         stated at which a turn is answered. [None] too when that takes a
         person. *)
   ; fusion_seats : string list
+  ; goes_on_to_spare : bool
+    (** Whether a turn that nobody here answers goes on in the spare order.
+        [false] when there is none, for the spare order itself, when it has
+        nobody for this one but those already called here, and while the server
+        runs none of these settings ({!file}). *)
   ; spare_unreached : int list
     (** The steps of the spare order, from 0, that a turn of this one does not
         go on into: a model there has a narrower window than those here. *)
@@ -52,8 +57,12 @@ type order =
 
 (** What a job that is on goes without. No account coming back brings it. *)
 type job_lack =
-  | Output_limit  (** It runs only with an output limit of its own. *)
-  | Model  (** Nobody chose one, and the default is no order to follow. *)
+  | Output_limit
+    (** It runs only with an output limit of its own. With one it calls the
+        model it names, or the default order. *)
+  | Model
+    (** Nobody chose one, and the default is no order to follow. An output limit
+        it goes without too is told once it has a model. *)
   | Able_account
     (** No account of its steps does this job: it is off, it does not say how
         many calls it takes at once or how long an answer may take, or its
@@ -110,29 +119,60 @@ type answer =
 type turn_start =
   { order : string
   ; next : place option
-    (** Where a new turn is answered, in the spare order when nobody of its own
-        can be called. As {!order.answers_now}. *)
+    (** Who answers a new turn: in the spare order when nobody of its own can be
+        called. As {!order.answers_now}. [None] when nobody can be called, or
+        when the first one called is in no order of these. *)
+  ; next_after : place list
+    (** Whom the turn calls when [next] fails it, and then when each of these
+        does, in turn and in the spare order too. An account that waits for a
+        time its provider stated or for a person is not among them. A failure
+        can say more than that it failed: when it is of an account that has used
+        up what it may, the other steps on that account are not called before the
+        time it states, or are called last when it states none. *)
+  ; leaves_orders : bool
+    (** Whether the turn also calls what no order of these has, first or later:
+        the spare is then a lane or one runtime. Nothing is said of who that is. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   ; skipped : skip list
-    (** What it passes over to get to [next], and every account when there is
-        none. *)
+    (** What it passes over to get to the one it calls first, and every account
+        when it calls nobody. One it only calls last, for what this Keeper or MASC saw of it, is
+        in [next_after] too. *)
   }
+
+(** What a Keeper calls, by its own assignment or the default of these
+    settings. *)
+type given =
+  | Order of turn_start
+  | Outside_orders
+    (** No order of these: a lane or one runtime. It may well be answered;
+        nothing is said of who does. In a text the server refuses it can be a
+        name that nothing has. *)
+  | Nothing  (** There is no default either, so nobody answers it. *)
 
 type keeper =
   { name : string
   ; follows_default : bool
-  ; start : turn_start option
-    (** [None] when it is given something that is not an order: a lane or one
-        runtime. It may well be answered; nothing is said of who does. *)
+  ; given : given
   ; last_answered : answer option
   }
+
+(** What the server does with the text on disk. *)
+type file =
+  | Runs  (** It runs it. So too when the disk does not answer. *)
+  | Runs_another of Runtime.config_source_revision
+    (** This is the one it would run. A save with no change reads it in. *)
+  | Would_run of Runtime.config_source_revision
+    (** It runs none, so no Keeper and no job runs. It would run this one, and a
+        save with no change reads it in. *)
+  | Refused of string
+    (** It runs none, and this is why not this one either: a save has to correct
+        it. Of a text that does not parse there is nothing
+        to show, and {!load} says why instead. *)
 
 type t =
   { revision : Runtime.config_source_revision
     (** The text these settings were read from. *)
-  ; changed_revision : Runtime.config_source_revision option
-    (** The text on disk, when the server runs another one or, before it runs any,
-        when it would load this one. A save with no change reads it in. *)
+  ; file : file
   ; context_cap : int option
   ; default_order : string option
   ; spare_order : string option

@@ -10,13 +10,17 @@ type raw =
       * Keeper_execution_receipt.operator_disposition_reason)
         option
   ; status_attention : Keeper_attention_reason.t option
-  ; terminal_next_human_action : string option
+  ; terminal : Keeper_turn_terminal.t option
+  ; turn_issue : Keeper_runtime_trust_turn.issue option
   }
 
 type disposition_reason =
   | Healthy
+  | Trace_changed
   | Approval_queue_unreadable
   | Pending_operator_decision
+  | Invalid_turn of Keeper_runtime_trust_turn.issue
+  | Decision_effect_review
   | Runtime_blocker of Keeper_status_bridge_blocker.runtime_blocker_class
   | Keeper_dashboard_worker_exception
   | Receipt_reason of Keeper_execution_receipt.operator_disposition_reason
@@ -33,6 +37,7 @@ let runtime_blocker_reason_to_wire
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
+  | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
   | Blocked_by_exception
   | Blocked_by_operator_interrupt
@@ -42,8 +47,11 @@ let runtime_blocker_reason_to_wire
 
 let disposition_reason_to_wire = function
   | Healthy -> "healthy"
+  | Trace_changed -> "trace_changed"
   | Approval_queue_unreadable -> "approval_queue_unavailable"
   | Pending_operator_decision -> "pending_operator_decision"
+  | Invalid_turn issue -> Keeper_runtime_trust_turn.issue_to_wire issue
+  | Decision_effect_review -> Keeper_turn_disposition.effect_review_kind
   | Runtime_blocker blocker_class -> runtime_blocker_reason_to_wire blocker_class
   | Keeper_dashboard_worker_exception -> "keeper_dashboard_worker_exception"
   | Receipt_reason reason -> Keeper_execution_receipt.operator_disposition_reason_to_string reason
@@ -80,7 +88,12 @@ let fallback_disposition raw =
   | Approval_queue_available _ ->
     (match raw.runtime_blocker_class with
      | Some blocker_class -> Keeper_trust_disposition.Alert, Runtime_blocker blocker_class
-     | None -> Keeper_trust_disposition.Pass, Healthy)
+     | None ->
+       match Option.bind raw.terminal Keeper_runtime_trust_turn.effect_review, raw.turn_issue with
+       | Some _, _ ->
+         Keeper_trust_disposition.Alert, Decision_effect_review
+       | None, Some issue -> Keeper_trust_disposition.Degraded, Invalid_turn issue
+       | None, None -> Keeper_trust_disposition.Pass, Healthy)
 ;;
 
 (* The verdict a shown receipt stands for. A passing receipt reads as healthy
@@ -107,7 +120,10 @@ let receipt_disposition kind reason =
    blocker follows a fenced turn and a soft failure the Keeper retries. Any
    kind picked here would be a guess, so the fallback reports none. *)
 let effective_disposition raw ~fallback_disposition ~fallback_reason =
-  match raw.approval_queue, raw.receipt_operator_disposition with
+  let supported =
+    Keeper_runtime_trust_turn.supported_disposition raw.turn_issue raw.receipt_operator_disposition
+  in
+  match raw.approval_queue, supported with
   | ( Approval_queue_available 0
     , (Some (operator_disposition, operator_reason) as receipt_operator_disposition) )
     ->
@@ -117,6 +133,16 @@ let effective_disposition raw ~fallback_disposition ~fallback_reason =
     disposition, disposition_reason, receipt_operator_disposition
   | Approval_queue_unavailable, _
   | Approval_queue_available _, _ -> fallback_disposition, fallback_reason, None
+;;
+
+let changed_trace =
+  { disposition = Keeper_trust_disposition.Degraded
+  ; disposition_reason = Trace_changed
+  ; receipt_operator_disposition = None
+  ; needs_attention = true
+  ; attention_reason = Some (Disposition_attention Trace_changed)
+  ; next_human_action = None
+  }
 ;;
 
 let decide raw =
@@ -137,7 +163,14 @@ let decide raw =
   let next_human_action =
     match raw.status_attention with
     | Some reason -> Some (Keeper_attention_reason.next_human_action reason)
-    | None when needs_attention -> raw.terminal_next_human_action
+    | None when needs_attention ->
+      (match disposition_reason with
+       | Invalid_turn _ -> None
+       | Healthy | Trace_changed | Approval_queue_unreadable | Pending_operator_decision
+       | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
+       | Receipt_reason _ ->
+         Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition
+           ~terminal:raw.terminal)
     | None -> None
   in
   { disposition

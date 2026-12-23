@@ -71,6 +71,9 @@ type difficulty = { narrowed : Laws.design; checks : Laws.range }
 val difficulty_of_json : Yojson.Safe.t -> string -> (difficulty, [> Trpg_json.log_error ]) result
 val difficulty_to_json : difficulty -> Yojson.Safe.t
 
+val widest : t -> difficulty
+(** The ruleset's own numbers, which a proposal may narrow. *)
+
 val narrow : t -> difficulty -> (t, string) result
 (** The ruleset played by these numbers. They must lie in its own; the error
     names the first field that does not. *)

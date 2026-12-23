@@ -30,16 +30,27 @@ val timeline_event_json :
   unit ->
   Yojson.Safe.t
 
-val tool_call_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+type timeline_call
+val tool_time : Yojson.Safe.t -> float option
+(** The unique, representable tool timestamp used for both identity and display. *)
+
+val timeline_call : Yojson.Safe.t -> (timeline_call, string) result
+(** Retain only timeline fields and the explicit Keeper and trace identity.
+    Raw inputs, outputs and private envelope references are excluded. *)
 
 val live_pending_approval_timeline_event :
   Yojson.Safe.t -> Yojson.Safe.t option
 
 val approval_event_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 
+val decision_time : Yojson.Safe.t -> float option
+val receipt_time : Yojson.Safe.t -> float option
+
+val decision_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
+
 val transition_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
 
-val receipt_timeline_event : Yojson.Safe.t -> Yojson.Safe.t option
+val receipt_timeline_event : ?next_human_action:string -> Yojson.Safe.t -> Yojson.Safe.t option
 
 val blocker_timeline_event :
   ?task_id:string ->
@@ -52,6 +63,10 @@ val blocker_timeline_event :
   ?observation_only:bool ->
   unit ->
   Yojson.Safe.t option
+
+val tool_call_for_status : Yojson.Safe.t -> Yojson.Safe.t
+(** Project a ledger row for the status tool. Apply this to the chosen
+    row before exposing it, regardless of which ledger reader supplied it. *)
 
 val latest_tool_call_json : keeper_name:string -> Yojson.Safe.t option
 (** Status projection of the latest call. Private received-MCP envelope
@@ -66,6 +81,14 @@ val pending_approval_json_with_reader :
   keeper_name:string ->
   (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result
 
-val sort_timeline_events : Yojson.Safe.t list -> Yojson.Safe.t list
+val sort_timeline_events :
+  ?completed_turn:Yojson.Safe.t list ->
+  ?tool_calls:timeline_call list ->
+  Yojson.Safe.t list ->
+  Yojson.Safe.t list
+(** Merge the completed turn, ledger calls (oldest first) and
+    other events. A terminal event precedes the last call it completed
+    in descending order. Only explicit trace and Keeper turn numbers
+    can establish this relation. Preserve every event's timestamp. *)
 
 val latest_causal_from_timeline : Yojson.Safe.t -> Yojson.Safe.t

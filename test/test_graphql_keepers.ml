@@ -154,6 +154,78 @@ let seed_persisted_keeper ~base_path ~config ?group name =
   seed_declaration ~base_path ?group name;
   seed_persisted_snapshot ~config name
 
+let test_roster_receipt_and_live_action () =
+  with_workspace @@ fun ~base_path ~config ->
+  let name = "receipt-action" in
+  seed_persisted_keeper ~base_path ~config name;
+  let meta = ok_or_fail "roster meta"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
+  ignore (Keeper_registry.For_testing.register ~base_path name meta);
+  Keeper_registry.set_failure_reason ~base_path name
+    (Some (Keeper_registry.Turn_effect_review
+       { reason = Terminal_effect_failed; code = "opaque"; runtime_id = None; detail = "fixture" }));
+  let receipt = Keeper_types_support.keeper_execution_receipt_store config name in
+  let append reason =
+    Dated_jsonl.append receipt
+      (`Assoc [ "trace_id", `String "prior"; "turn_count", `Int 42
+              ; "ended_at", `String "2026-10-20T00:00:00Z"
+              ; "operator_disposition", `String "retry_later"
+              ; "operator_disposition_reason", `String reason
+              ; "runtime", `Assoc [ "lane_evidence", `Null ] ])
+  in
+  let open Yojson.Safe.Util in
+  let observation () =
+    let result = exec_ok ~config
+      {|query { keepers(fresh: true, name: "receipt-action") {
+           members { observation { ... on KeeperRosterReady {
+             operatorDisposition operatorDispositionReason receiptDisposition { kind reason }
+             attention { state summary }
+           } } }
+         } }|} in
+    Alcotest.(check (list string)) "query resolves" [] (error_messages result);
+    result |> member "data" |> member "keepers" |> member "members" |> index 0
+      |> member "observation"
+  in
+  let read ~review () =
+    let row = observation () in
+    Alcotest.(check (option string)) "current review"
+      (if review then Some "effect_review_required" else None)
+      (row |> member "operatorDisposition" |> to_string_option);
+    Alcotest.(check (option string)) "current reason"
+      (if review then Some "terminal_effect_failed" else None)
+      (row |> member "operatorDispositionReason" |> to_string_option);
+    row |> member "receiptDisposition"
+  in
+  Alcotest.(check bool) "no recorded action" true (read ~review:true () = `Null);
+  append "provider_runtime_error";
+  let recorded = read ~review:true () in
+  Alcotest.(check string) "recorded kind" "RETRY_LATER" (member "kind" recorded |> to_string);
+  Alcotest.(check string) "recorded reason" "PROVIDER_RUNTIME_ERROR"
+    (member "reason" recorded |> to_string);
+  Keeper_registry.set_failure_reason ~base_path name None;
+  Alcotest.(check bool) "the old receipt remains history when the current failure clears"
+    true (read ~review:false () = recorded);
+  append "healthy";
+  Alcotest.(check bool) "contradictory evidence" true (read ~review:false () = `Null);
+  Dated_jsonl.append receipt
+    (`Assoc [ "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+            ; "turn_count", `Int 43; "ended_at", `String "2026-10-20T00:00:01Z"
+            ; "operator_disposition", `String "pass"; "operator_disposition_reason", `String "healthy" ]);
+  let action row = row |> member "operatorDisposition" |> to_string_option in
+  Alcotest.(check (option string)) "verified pass" (Some "pass") (action (observation ()));
+  let decisions = Keeper_types_support.keeper_decision_log_path config name in
+  mkdir_p decisions;
+  let partial = observation () in
+  Alcotest.(check (option string)) "unverified pass" None (action partial);
+  Alcotest.(check string) "receipt history stays intact" "PASS"
+    (partial |> member "receiptDisposition" |> member "kind" |> to_string);
+  Alcotest.(check string) "attention distinguishes a read failure" "BLOCKED"
+    (partial |> member "attention" |> member "state" |> to_string);
+  Alcotest.(check bool) "the read failure has a summary" true
+    (Option.is_some (partial |> member "attention" |> member "summary" |> to_string_option));
+  Unix.rmdir decisions;
+  Alcotest.(check (option string)) "verified on repair" (Some "pass") (action (observation ()))
+
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->
   Alcotest.(check bool)
@@ -1377,6 +1449,8 @@ let () =
     [ ( "keepers"
       , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
             `Quick test_field_permissions_and_denied_callers
+        ; Alcotest.test_case "receipt disposition and current action"
+            `Quick test_roster_receipt_and_live_action
         ; Alcotest.test_case "only census errors mark the roster unavailable"
             `Quick test_keeper_roster_read_error
         ; Alcotest.test_case

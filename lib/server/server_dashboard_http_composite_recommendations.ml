@@ -13,79 +13,37 @@ let fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution =
     ]
 ;;
 
-let fleet_fsm_message_payload ~keeper_name ~reason ~snapshot ~execution =
-  let open Result.Syntax in
-  let+ message = Prompt_registry.render_prompt_template Prompt_names.keeper_fleet_diagnose
-    ["keeper_name", keeper_name; "reason", reason] |> Result.map String.trim in
-  match
-    fleet_fsm_action_payload ~keeper_name ~kind:"diagnose" ~reason ~snapshot ~execution
-  with
-  | `Assoc fields ->
-    `Assoc (fields @ [ "direct_reply", `Bool true; "message", `String message ])
-  | other -> other
-;;
-
 let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attention =
-  let idle_attention = attention.cra_idle_attention in
+  let execution =
+    match attention.cra_blocker_source with
+    | Some (Registry_failure | Turn_decision | Turn_evidence _ | Runtime_fault _) -> `Null
+    | Some Execution_receipt | None -> if attention.cra_execution_current then execution else `Null
+  in
   let reason = Option.value ~default:"runtime_attention" attention.cra_reason in
-  let make action severity reason suggested_payload : Operator_digest_types.recommended_action =
-    { action; target_id = Some keeper_name; severity; reason; suggested_payload }
+  let make action severity kind action_reason : Operator_digest_types.recommended_action =
+    let suggested_payload = fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution in
+    { action; target_id = Some keeper_name; severity; reason = action_reason; suggested_payload }
   in
-  let probe action_reason =
-    Ok (make
-      Operator_action_catalog.Keeper_probe
-      Operator_digest_types.Sev_warn
-      action_reason
-      (fleet_fsm_action_payload ~keeper_name ~kind:"probe" ~reason ~snapshot ~execution))
-  in
-  let message action_reason =
-    fleet_fsm_message_payload ~keeper_name ~reason:action_reason ~snapshot ~execution
-    |> Result.map (make Operator_action_catalog.Keeper_message
-         Operator_digest_types.Sev_warn action_reason)
-  in
-  let recover action_reason =
-    Ok (make
-      Operator_action_catalog.Keeper_recover
-      Operator_digest_types.Sev_bad
-      action_reason
-      (fleet_fsm_action_payload
-         ~keeper_name
-         ~kind:"recover"
-         ~reason:action_reason
-         ~snapshot
-         ~execution))
-  in
+  (* Sending a message invokes another turn. None of these observations
+     authorizes a diagnostic turn, including a broken configuration. *)
+  let probe = make Operator_action_catalog.Keeper_probe Operator_digest_types.Sev_warn "probe" in
+  let recover = make Operator_action_catalog.Keeper_recover Operator_digest_types.Sev_bad "recover" in
   let actions =
-    if not attention.cra_needs_attention
-    then []
-    else if composite_execution_config_blocked execution
-    then
-      [ probe ("Inspect configuration/auth blocker: " ^ reason)
-      ; message ("Resolve configuration/auth blocker: " ^ reason)
-      ]
-    else if attention.cra_fiber_stop_requested
-    then
-      [ probe ("Inspect stop-requested keeper shutdown: " ^ reason)
-      ; message ("Confirm keeper shutdown or supervisor reap: " ^ reason)
-      ]
-    else if idle_attention
-    then
-      [ probe ("Inspect idle composite: " ^ reason)
-      ; message ("Diagnose idle composite trigger gap: " ^ reason)
-      ]
-    else
-      [ probe ("Refresh stale runtime evidence: " ^ reason)
-      ; recover ("Controlled keeper recovery for runtime stall: " ^ reason)
+    match attention.cra_response with
+    | No_response -> []
+    | Inspect_effect -> [ probe Keeper_turn_disposition.effect_review_action ]
+    | Inspect_operator_action -> [ probe reason ]
+    | Inspect_setup -> [ probe ("Inspect configuration and authorization: " ^ reason) ]
+    | Inspect_stop -> [ probe ("Inspect Keeper shutdown: " ^ reason) ]
+    | Inspect_idle -> [ probe ("Check pending work and skip reasons: " ^ reason) ]
+    | Inspect_mismatch -> [ probe ("Refresh the Keeper lifecycle: " ^ reason) ]
+    | Inspect_stall ->
+      [ probe ("Inspect the Keeper crash: " ^ reason)
+      ; recover ("Request recovery after the Keeper crash: " ^ reason)
       ]
   in
   `List
     (actions
-     |> List.filter_map (function
-       | Ok action -> Some action
-       | Error detail ->
-         Log.Keeper.warn ~keeper_name
-           "Fleet diagnostic recommendation unavailable: %s" detail;
-         None)
      |> Operator_digest_types.dedup_recommendations
      |> List.map (Operator_digest_types.recommended_action_to_yojson ~actor:"fleet_fsm"))
 ;;

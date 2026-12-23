@@ -510,13 +510,13 @@ let apply_http_reply ~now (m : Model.t) reply =
       (_, Error (Msg.Http_error { status = 403; _ } as err)) ->
       handle_ma_own_provider_forbidden ~now
         ~source:(Health.Source_runtime "provider_accounts")
-        ~context:(Say.make ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch")
+        ~context:(Say.make ~ko:"내 계정 조회" ~en:"Your accounts fetch")
         ~toast:
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"프로바이더 조회 권한 부족 (HTTP 403) — read_state 스코프가 필요합니다"
-                 ~en:"Own-provider read denied (HTTP 403) — PAT lacks read_state scope"
+                 ~ko:"내 계정을 읽을 권한이 없습니다 (HTTP 403) — read_state 스코프가 필요합니다"
+                 ~en:"Your accounts cannot be read (HTTP 403) — PAT lacks read_state scope"
              ))
         err m
   | Msg.Reply_auth_provider_accounts (_, Error err) ->
@@ -532,7 +532,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               };
           })
         ~source:(Health.Source_runtime "provider_accounts")
-        ~ko:"프로바이더 계정 조회" ~en:"Provider accounts fetch" err
+        ~ko:"내 계정 조회" ~en:"Your accounts fetch" err
   | Msg.Reply_auth_integrations (generation, _) when generation <> m.account.integrations_generation ->
       m, []
   | Msg.Reply_auth_integrations (_, Ok snap) ->
@@ -597,8 +597,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               ~source:(Health.Source_runtime "provider_verify")
               ~context:
                 (Say.make
-                   ~ko:("프로바이더 검증: " ^ provider_account_id)
-                   ~en:("Verify provider account: " ^ provider_account_id))
+                   ~ko:("계정 검증: " ^ provider_account_id)
+                   ~en:("Check account: " ^ provider_account_id))
               ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
               err m
         | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
@@ -607,8 +607,8 @@ let apply_http_reply ~now (m : Model.t) reply =
               record_http_incident ~now ~source:(Health.Source_runtime "provider_verify")
                 ~context:
                   (Say.make
-                     ~ko:("프로바이더 검증: " ^ provider_account_id)
-                     ~en:("Verify provider account: " ^ provider_account_id))
+                     ~ko:("계정 검증: " ^ provider_account_id)
+                     ~en:("Check account: " ^ provider_account_id))
                 err m
             in
             ( Model.with_toast ~now ~level:Model.Toast_error
@@ -845,18 +845,18 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Wire_personal_keepers.Record_assigned ->
             Say.make
               ~ko:
-                (Printf.sprintf "런타임 배정됨: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "모델 연결됨: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
               ~en:
-                (Printf.sprintf "Runtime assigned: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "Model connected: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
         | Wire_personal_keepers.Record_assign_existing ->
             Say.make
               ~ko:
-                (Printf.sprintf "이미 배정된 런타임: %s -> %s" assigned.keeper_id
+                (Printf.sprintf "이미 연결된 모델: %s -> %s" assigned.keeper_id
                    assigned.runtime_id)
               ~en:
-                (Printf.sprintf "Runtime already assigned: %s -> %s"
+                (Printf.sprintf "Model already connected: %s -> %s"
                    assigned.keeper_id assigned.runtime_id)
       in
       let personal_keepers =
@@ -880,8 +880,8 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "personal_keepers")
         ~context:
           (Say.make
-             ~ko:("런타임 배정: " ^ keeper_id)
-             ~en:("Assign runtime: " ^ keeper_id))
+             ~ko:("모델 연결: " ^ keeper_id)
+             ~en:("Connect model: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
   | Msg.Reply_auth_keeper_assign
@@ -891,8 +891,8 @@ let apply_http_reply ~now (m : Model.t) reply =
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("런타임 배정: " ^ keeper_id)
-               ~en:("Assign runtime: " ^ keeper_id))
+               ~ko:("모델 연결: " ^ keeper_id)
+               ~en:("Connect model: " ^ keeper_id))
           err m
       in
       let refresh_cmds =

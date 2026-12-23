@@ -4,7 +4,7 @@
  * connector-activity-is-read-as-posts-and-threads §3.1, §3.6).
  */
 
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { useFragment } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import type {
@@ -78,7 +78,8 @@ function absenceWords(reason: Extract<Turn['closing'], { readonly __typename: 'K
   }
 }
 
-function Closing({ closing }: Pick<Turn, 'closing'>) {
+/** Drawn once for each post: a page that joins the list would measure every folded text in it again. */
+const Closing = memo(function Closing({ closing }: Pick<Turn, 'closing'>) {
   switch (closing.__typename) {
     case 'KeeperTurnClosingText':
       return html`<${Clamped} className="cf-text"><${ConnectorProse} source=${closing.text} outline=${false} /><//>`
@@ -91,7 +92,7 @@ function Closing({ closing }: Pick<Turn, 'closing'>) {
       return html`<p className="cf-quiet">이 화면이 모르는 글입니다 (${unnamed}).</p>`
     }
   }
-}
+})
 
 export function FeedPost({ turn, now, personal, nameOf, onKeeper, lead, fresh, children }: {
   readonly turn: ConnectorFeedPost_turn$key

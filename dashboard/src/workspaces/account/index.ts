@@ -4,7 +4,7 @@
  * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
- * - `signed_in`: Profile & Sessions, Personal Access Tokens and Provider Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
  * - `unavailable`: explicit error & retry bootstrap
  */
@@ -290,7 +290,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                   <section className="ap-card" role="status" data-testid="account-role-restricted">
                     <h2 className="ap-card-title">멤버 전용 영역</h2>
                     <p className="ap-muted">
-                      현재 역할(<code className="mono">${session.role}</code>)은 ${activeTab === 'pats' ? 'Personal Access Token' : '제공자 계정'}을 관리할 수 없습니다.
+                      현재 역할(<code className="mono">${session.role}</code>)은 ${activeTab === 'pats' ? 'Personal Access Token' : '모델 계정'}을 관리할 수 없습니다.
                     </p>
                     <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.accountProfile)}>
                       Profile로 돌아가기

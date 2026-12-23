@@ -2214,13 +2214,17 @@ let native_result result = Result.map_error (fun error ->
    per instance. The host never removes them. *)
 let kept_files_dirname = "kept-files"
 let native_kept_root store = Filename.concat (Lane_addon_store.root store) kept_files_dirname
+type browser_cleanup = admission:Native_addon_lease.t -> directory:string -> kept_root:string ->
+  (Browser_addon_socket.cleanup_result, string) result
+let browser_cleanup_key : browser_cleanup Eio.Fiber.key = Eio.Fiber.create_key ()
 let native_settlement ~store claim =
+  let cleanup = Option.value ~default:Browser_addon_socket.cleanup (Eio.Fiber.get browser_cleanup_key) in
   let* status = offload (fun () -> Native_addon_lease.status claim) |> native_result in
   match status with
   | Native_addon_lease.Settled ->
       (match Native_addon_lease.directories claim with
        | directory::_ ->
-           let* result = offload (fun () -> Browser_addon_socket.cleanup ~admission:claim ~directory
+           let* result = offload (fun () -> cleanup ~admission:claim ~directory
                ~kept_root:(native_kept_root store))
              |> Result.map_error (fun detail -> Lifecycle.Cleanup_unconfirmed detail) in
            (match result with
@@ -2385,6 +2389,14 @@ let backend ~store ~artifact_store () = match !override with
                   |> Result.map_error (fun detail -> Lifecycle.Worker_failed detail) in
             let* admission = prepare_native ~store ~installation_id ~instance_id ~cleanup_context ~is_live_instance in
             let retire () = offload (fun () -> Native_addon_lease.retire admission) |> native_result in
+            (* A stop that comes before the worker answers its start ends that
+               start, and then both settle this one allocation. Together, one
+               removes the directory while the other reads it, and a stop that
+               finds it gone in the middle reports a failure nothing retries.
+               One at a time, the second finds the released record. *)
+            let settling = Eio.Mutex.create () in
+            let settle () = Eio.Mutex.use_ro settling (fun () -> native_settlement ~store admission) in
+            let settled () = Result.map (fun (_ : Browser_addon_socket.settlement) -> ()) (settle ()) in
             (try
             Eio.Switch.check sw;
             let* () = match on_authority (Lifecycle.Native_admission {installation_id}) with
@@ -2398,7 +2410,7 @@ let backend ~store ~artifact_store () = match !override with
                   (match Eio.Cancel.protect (fun () -> offload (fun () -> Browser_addon_socket.acquire ~admission ~directory)) with
                    | Ok socket -> Ok (Some socket)
                    | Error detail -> let* ()=retire () in
-                       let* ()=native_settled ~store admission in Error (Lifecycle.Worker_failed detail)) in
+                       let* ()=settled () in Error (Lifecycle.Worker_failed detail)) in
             let command=match socket with None -> command | Some socket ->
               {command with arguments=command.arguments @ Browser_addon_socket.arguments socket
                 ~max_message_bytes:(Lane_addon_types.max_reply_bytes package)
@@ -2416,7 +2428,7 @@ let backend ~store ~artifact_store () = match !override with
                 Option.iter Browser_addon_client.revoke !browser_client;
                 let* _receipt=Lane_addon_native_worker.stop worker
                   |> Result.map_error (fun error -> Lifecycle.Cleanup_unconfirmed (Lane_addon_native_worker.error_to_string error)) in
-                let* settlement=native_settlement ~store admission in
+                let* settlement=settle () in
                 let receipt=native_release ~installation_id ~instance_id settlement in
                 combined_release:=Some receipt;Ok receipt in
             let wrap ~ready worker =
@@ -2488,7 +2500,7 @@ let backend ~store ~artifact_store () = match !override with
                     | Error detail -> let* _receipt=stop_worker worker in
                         Error (Lifecycle.Worker_failed detail))
                | Error error -> let* () = retire () in
-                   let* () = native_settled ~store admission in
+                   let* () = settled () in
                    Error (match error with
                     | Lane_addon_native_worker.Cleanup_unconfirmed detail -> Lifecycle.Cleanup_unconfirmed detail
                     | (Invalid_specification _ | Start_failed _ | Admission _ | Protocol _ | Stopped) as error ->
@@ -2497,7 +2509,7 @@ let backend ~store ~artifact_store () = match !override with
                Eio.Cancel.protect (fun () ->
                  match retire () with
                  | Error failure -> Log.Misc.error "Cancelled native retirement: %s" (Lifecycle.failure_detail failure)
-                 | Ok () -> match native_settled ~store admission with
+                 | Ok () -> match settled () with
                    | Ok () -> ()
                    | Error failure -> Log.Misc.error "Cancelled native resources remain retained: %s" (Lifecycle.failure_detail failure));
                raise exn)
@@ -6960,6 +6972,7 @@ module For_testing = struct
     tool_change_handler:=handler;
     Fun.protect ~finally:(fun () -> tool_change_handler:=previous) f
   let with_cleanup_writer writer f = Eio.Fiber.with_binding cleanup_writer_key writer f
+  let with_browser_cleanup cleanup f = Eio.Fiber.with_binding browser_cleanup_key cleanup f
   let with_declaration_writer writer f = Eio.Fiber.with_binding declaration_writer_key writer f
   type nonrec host_port = host_port = {
     list_requests : after:string option -> (Yojson.Safe.t, string) result;

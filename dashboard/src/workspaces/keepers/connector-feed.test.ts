@@ -8,7 +8,7 @@ import { connectorTimelinePath, connectorTimelineTarget, type ConnectorTimelineT
 import { resolveRoute } from '../../routes/router'
 import { renderInShell } from '../../test-support/relay-shell'
 import { ConnectorFeed } from './connector-feed'
-import { NEWS_DELAY_MS, waitingPosts } from './connector-feed-read'
+import { NEWS_DELAY_MS } from './connector-feed-read'
 
 const frameListeners = vi.hoisted(() => new Set<(frame: ObserverFrame) => void>())
 vi.mock('../../core/observer', async () => ({
@@ -63,25 +63,36 @@ interface PageFixture {
   readonly turns: readonly TurnFixture[]
   /** The cursor of a page before this one. */
   readonly next?: string
+  /** Newer posts are left out of a page that was asked for above a cursor. */
+  readonly parted?: boolean
   readonly lookedBackTo?: number
   /** Keepers whose records were not read to the end, and why. */
   readonly unread?: readonly (readonly [keeperName: string, detail: string])[]
 }
 
-/** Answers each read from `pages`, by the cursor it asks after and the Keepers it names. */
-function serve(answer: (variables: { after?: string | null; keepers?: string[] | null }) => PageFixture | Response | Promise<PageFixture>) {
-  const asked: { after?: string | null; keepers?: string[] | null }[] = []
+interface Asked {
+  readonly after?: string | null
+  readonly before?: string | null
+  readonly keepers?: string[] | null
+}
+
+/** Answers each read, by the cursor it asks after or before and the Keepers it names. */
+function serve(answer: (variables: Asked) => PageFixture | Response | Promise<PageFixture>) {
+  const asked: Asked[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost')
     if (!url.searchParams.get('operationName')?.startsWith('ConnectorFeed')) return Response.json({})
-    const variables = JSON.parse(url.searchParams.get('variables') ?? '{}') as (typeof asked)[number]
+    const variables = JSON.parse(url.searchParams.get('variables') ?? '{}') as Asked
     asked.push(variables)
     const page = await answer(variables)
     if (page instanceof Response) return page
     const oldest = page.turns.at(-1)?.at ?? 0
     return Response.json({ data: { connectorTurns: {
       edges: page.turns.map(edge),
-      pageInfo: { endCursor: page.next ?? null, hasNextPage: page.next !== undefined },
+      pageInfo: {
+        startCursor: page.turns[0] ? `cursor-${page.turns[0].at}` : page.next ?? null, hasPreviousPage: page.parted ?? false,
+        endCursor: page.next ?? null, hasNextPage: page.next !== undefined,
+      },
       lookedBackTo: DAY + (page.lookedBackTo ?? oldest), hiddenKeepers: 0,
       unread: (page.unread ?? []).map(([keeperName, detail]) => ({ keeperName, detail })),
     } } })
@@ -435,22 +446,82 @@ describe('connector feed', () => {
     expect(list(view).queryByText('글을 불러오는 중…')).toBeNull()
   })
 
-  it('counts the posts that came, and leaves the list alone until the reader asks for them', async () => {
-    let turns: readonly TurnFixture[] = [{ at: 100 }]
-    serve(() => ({ turns }))
+  it('puts the posts that came above the list once the reader asks for them, and keeps the ones below', async () => {
+    let above: PageFixture = { turns: [] }
+    const asked = serve(({ after, before }) => before != null ? above
+      : after != null ? { turns: [{ at: 50 }] } : { turns: [{ at: 100 }], next: 'page-2' })
+    const scrolled = vi.fn()
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    Element.prototype.scrollTo = scrolled
     const view = feed()
-    await view.findByText('post 100')
+    fireEvent.click(await older(view))
+    await view.findByText('post 50')
     await finishTurn()
     expect(view.queryByRole('button', { name: /보기$/ })).toBeNull()
 
-    turns = [{ at: 300 }, { at: 200 }, { at: 100 }]
+    above = { turns: [{ at: 300, keeper: 'beta' }, { at: 200 }] }
     await finishTurn()
-    const waiting = await view.findByRole('button', { name: '새 글 2개 보기' })
-    expect(texts(list(view))).toEqual(['post 100'])
+    const waiting = await view.findByRole('button', { name: /새 글 2개 보기$/ })
+    expect(texts(list(view))).toEqual(['post 100', 'post 50'])
+    expect(scrolled).not.toHaveBeenCalled()
     fireEvent.click(waiting)
-    await view.findByText('post 300')
-    expect(texts(list(view))).toEqual(['post 300', 'post 200', 'post 100'])
+    expect(texts(list(view))).toEqual(['post 300', 'post 200', 'post 100', 'post 50'])
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'smooth' })
     expect(view.queryByRole('button', { name: /보기$/ })).toBeNull()
+
+    above = { turns: [{ at: 400 }] }
+    await finishTurn()
+    await view.findByRole('button', { name: /새 글 1개 보기$/ })
+    expect(asked.map(({ after, before }) => after ?? before ?? null))
+      .toEqual([null, 'page-2', 'cursor-100', 'cursor-100', 'cursor-300'])
+  })
+
+  it('reads the newest page again when more posts came than join the list', async () => {
+    let came = false
+    const asked = serve(({ before }) => before != null ? { turns: [{ at: 200 }], parted: true }
+      : came ? { turns: [{ at: 900 }, { at: 800 }], next: 'page-2' } : { turns: [{ at: 100 }] })
+    const view = feed()
+    await view.findByText('post 100')
+    came = true
+    await finishTurn()
+    const waiting = await view.findByRole('button', { name: /새 글 1개 이상 보기$/ })
+    // Another page above would not reach the newest one either.
+    await finishTurn()
+    expect(asked).toHaveLength(2)
+    fireEvent.click(waiting)
+    await view.findByText('post 900')
+    expect(texts(list(view))).toEqual(['post 900', 'post 800'])
+  })
+
+  it('opens again where the reader left it, and asks only for what came above', async () => {
+    const asked = serve(({ before }) => before != null ? { turns: [{ at: 400 }] } : { turns: [{ at: 300 }, { at: 200 }, { at: 100 }] })
+    // Every card is 100 high, below a pane whose top is at 10.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const pane = this.closest('.md-master')
+      const cards = [...pane?.querySelectorAll('[data-card]') ?? []]
+      const top = this === pane ? 10 : 10 + cards.indexOf(this) * 100 - (pane?.scrollTop ?? 0)
+      return { top, bottom: top + 100 } as DOMRect
+    })
+    const pane = (view: View) => view.container.querySelector('.md-master')!
+    const first = feed()
+    await first.findByText('post 300')
+    pane(first).scrollTop = 130
+    first.unmount()
+
+    const second = feed()
+    expect(texts(list(second))).toEqual(['post 300', 'post 200', 'post 100'])
+    expect(pane(second).scrollTop).toBe(130)
+    await second.findByRole('button', { name: /새 글 1개 보기$/ })
+    expect(pane(second).scrollTop).toBe(130)
+    expect(asked.map(({ before }) => before ?? null)).toEqual([null, 'cursor-300'])
+
+    // From the top it is read anew.
+    pane(second).scrollTop = 0
+    second.unmount()
+    const third = feed()
+    await waitFor(() => expect(asked).toHaveLength(3))
+    expect(asked[2]!.before ?? null).toBeNull()
+    await waitFor(() => expect(texts(list(third))).toEqual(['post 300', 'post 200', 'post 100']))
   })
 
   it('says when it cannot tell whether newer posts came, and keeps the list', async () => {
@@ -553,21 +624,6 @@ describe('connector feed', () => {
     await readAgain(view)
     await view.findByRole('alert')
     expect(view.queryByText('post 100')).toBeNull()
-  })
-})
-
-describe('posts the list does not have', () => {
-  const ids = (count: number, from = 0) => Array.from({ length: count }, (_, n) => `turn-${from + n}`)
-
-  it.each([
-    ['none when the list has them all', ids(50), ids(50), { count: 0, more: false }],
-    ['the ones above the list', ids(50), ids(50, 2), { count: 2, more: false }],
-    ['one between two loaded posts', ['a', 'late', 'b'], ['a', 'b'], { count: 1, more: false }],
-    ['not the ones after the last loaded post', ['a', 'b', 'older'], ['a', 'b'], { count: 0, more: false }],
-    ['at least a page when no loaded post is on it', ids(50), ids(50, 100), { count: 50, more: true }],
-    ['every one when the list is empty', ['a'], [], { count: 1, more: false }],
-  ])('counts %s', (_what, newest, loaded, expected) => {
-    expect(waitingPosts(newest, new Set(loaded))).toEqual(expected)
   })
 })
 

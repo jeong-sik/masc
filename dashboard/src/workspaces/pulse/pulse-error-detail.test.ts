@@ -1,3 +1,6 @@
+import { quietPulseResponse } from '../../test-support/pulse-graphql'
+import type { KeepersApiToolApprovalModesQuery$data } from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import {
   isKeepersRosterGqlUrl,
@@ -197,6 +200,15 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(items[0]!.runtime_lane_failures![0]!.provider).toBe('gemini.gemini-api')
     expect(items[0]!.runtime_lane_failures![0]!.attempt).toBe(0)
 
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (graphqlOperation(input, init) === 'KeepersApiToolApprovalModesQuery') {
+        const data: KeepersApiToolApprovalModesQuery$data = {
+          keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null },
+        }
+        return Response.json({ data })
+      }
+      return new Response(null, { status: 404 })
+    }))
     const hdr = render(
       html`<${KeeperHeader}
         keeper=${items[0]!}
@@ -221,17 +233,18 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     hdr.unmount()
   })
 
-  it('pulse preview render shows byte-verified keeper error without JSON dump and move route stays canonical', async () => {
+  it.each(['provider', 'effect_review_required'])('shows %s evidence and the current action in the preview and keeps the canonical route', async (cause) => {
+    const review = cause === 'effect_review_required'
+    const summary = review
+      ? 'Check the result before another attempt'
+      : 'Provider runtime error from vibe_acp (rate_limited): quota exhausted'
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         const json = (data: unknown) =>
           new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-        if (url.includes('/api/v1/dashboard/shell')) {
-          return json({ counts: { keepers: 1, configured_keepers: 1 }, groups: [] })
-        }
-        if (isKeepersRosterGqlUrl(url)) {
+        if (isKeepersRosterGqlUrl(url, init)) {
           return json(makeKeepersRosterGqlEnvelope({
             keepers: [
               {
@@ -239,13 +252,13 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
                 status: 'running',
                 phase: 'running',
                 health: 'failing',
-                attention: { state: 'blocked', summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted' },
+                attention: { state: 'blocked', summary },
                 paused: false,
                 keepalive_running: true,
                 runtime_id: 'vibe_acp',
-                runtime_blocker_summary: 'Provider runtime error from vibe_acp (rate_limited): quota exhausted',
-                runtime_blocker_signature: 'rate_limited: quota exhausted',
-                runtime_blocker_class: 'provider_runtime_error',
+                runtime_blocker_summary: summary,
+                runtime_blocker_signature: review ? null : 'rate_limited: quota exhausted',
+                runtime_blocker_class: review ? cause : 'provider_runtime_error',
                 runtime_lane_observation: {
                   evidence: {
                     failures: [
@@ -260,12 +273,14 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
                     terminal: { kind: 'not_observed' },
                   },
                 },
-                last_failure: { cause: 'provider', at_unix: 1_700_000_050 },
+                last_failure: { cause, at_unix: 1_700_000_050 },
+                operator_disposition: review ? 'operator_action_required' : null,
+                operator_disposition_reason: review ? 'config_invalid' : null,
               },
             ],
           }))
         }
-        return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+        return quietPulseResponse(input, init)
       }),
     )
 
@@ -276,7 +291,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     )
     await waitFor(() => {
       expect(getAllByRole('button', { name: '미리보기' }).length).toBeGreaterThan(0)
-      expect(container.textContent).toContain('Provider runtime error from vibe_acp')
+      expect(container.textContent).toContain(summary)
     })
 
     // Click 미리보기 on keeper_failure — payload must carry structured render
@@ -293,8 +308,15 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     expect(typeof payload.render).toBe('function')
     // Rendered drawer content must contain byte-verified fields (summary, provider, attempt)
     const rendered = render(html`<div>${payload.render!()}</div>`)
-    expect(rendered.container.textContent).toContain('Provider runtime error from vibe_acp (rate_limited): quota exhausted')
-    expect(rendered.container.textContent).toContain('rate_limited: quota exhausted')
+    expect(rendered.container.textContent).toContain(summary)
+    if (review) {
+      const action = rendered.container.querySelector('.pulse-keeper-error-next')?.textContent
+      expect(action).toContain('실행 결과 확인')
+      expect(action).toContain('반영됐는지 확인')
+      expect(action).not.toContain('config_invalid')
+    } else {
+      expect(rendered.container.textContent).toContain('rate_limited: quota exhausted')
+    }
     expect(rendered.container.textContent).toContain('vibe_acp')
     expect(rendered.container.textContent).toContain('attempt 2')
     rendered.unmount()

@@ -415,7 +415,8 @@ module Dashboard : sig
 
   val keeper_action_stale_sec : unit -> float
   (** [dashboard.keeper_action_stale_sec]: seconds without a Keeper action
-      before the execution surface reports it stale. *)
+      before the execution surface reports it stale or a waiting Keeper
+      with pending work warrants a diagnostic probe. *)
 
   val access_change_ring_entries_env : string
   val access_change_ring_entries_toml_key : string

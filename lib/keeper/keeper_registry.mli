@@ -441,6 +441,7 @@ val count_running : ?base_path:string -> unit -> int
 
 module For_testing : sig
   val finish_unregistration_cleanup : base_path:string -> (unit -> unit) -> unit
+
   (** Test-only bypass: install an entry without validation so tests can seed
       corrupted registry state. *)
   val unsafe_put_entry :
@@ -550,6 +551,9 @@ val wakeup_cadence_sleeper_exact :
 (** Fiber-level health based on Promise resolution state.
     Returns Fiber_unknown if the keeper is not registered. *)
 val fiber_health_of : base_path:string -> string -> fiber_health
+
+val fiber_health_of_entry : registry_entry option -> fiber_health
+(** Inspect the exact entry a caller observed, including absence. *)
 
 
 (** Reset tracking state (tool usage + board cursor) of this lane's entry,

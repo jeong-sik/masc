@@ -34,9 +34,17 @@ export function keeperToolApprovalWait(overrides: KeeperToolApprovalWaitFields =
   }
 }
 
+// The compiler adds Node.id to the normalization selection even when a
+// component does not read it. Include it only on the transport payload.
+function approvalNode(fields: KeeperToolApprovalWaitFields) {
+  const wait = keeperToolApprovalWait(fields)
+  const id = Buffer.from(`KeeperToolApproval:${wait.approvalId}`).toString('base64')
+  return { ...wait, id }
+}
+
 /** The `data` of a `/graphql` answer that lists `waits`. */
 export function keeperToolApprovalsData(waits: readonly KeeperToolApprovalWaitFields[] = []): {
   keeperToolApprovals: readonly Wait[]
 } {
-  return { keeperToolApprovals: waits.map((wait) => keeperToolApprovalWait(wait)) }
+  return { keeperToolApprovals: waits.map(approvalNode) }
 }

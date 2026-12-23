@@ -16,22 +16,123 @@ let fits_tail row =
   Fact_cell_laws.decision_visible
     decision_window_bytes decision_window_lines (String.length row)
 
+let unique_member key = function
+  | `Assoc fields ->
+    let rec search = function
+      | [] -> None
+      | (name, value) :: rest ->
+        if not (String.equal name key) then search rest
+        else if List.mem_assoc key rest then None
+        else Some value
+    in
+    search fields
+  | _ -> None
+;;
+
+let turn_number key json =
+  match unique_member key json with
+  | Some (`Int n) when n >= 0 -> Some n
+  | _ -> None
+;;
+
+let unique_string key json =
+  match unique_member key json with
+  | Some (`String value) when String.trim value <> "" -> Some value
+  | _ -> None
+;;
+
+let trace_id = unique_string "trace_id"
+
+(* A turn, a tool call, a memory lookup and a later evaluation share
+   this file. Only a turn can replace a turn. Older rows lack [event]. *)
+let is_turn fields json =
+  let identified () =
+    Option.is_some (turn_number "turn_id" json)
+    || (match unique_member "terminal_reason" json with
+        | Some (`Assoc _) -> true
+        | _ -> false)
+  in
+  match unique_member "event" json with
+  | Some (`String "turn") -> identified ()
+  | None when not (List.mem_assoc "event" fields) -> identified ()
+  | None | Some _ -> false
+;;
+
+type observation =
+  { turn : Yojson.Safe.t option
+  ; activity : (float * int option) option
+  }
+
+let empty = { turn = None; activity = None }
+
+let time json =
+  match unique_member "ts_unix" json with
+  | Some (`Float ts) when Float.is_finite ts -> Some ts
+  | Some (`Int n) -> Some (float_of_int n)
+  | Some _ | None -> None
+;;
+
+let of_turn json =
+  { turn = Some json
+  ; activity = Option.map (fun ts -> ts, turn_number "turn_id" json) (time json)
+  }
+;;
+
 type decision_line =
   | Decision_row of Yojson.Safe.t
+  | Tool_call of float
+  | Other_event
   | Not_json of string
   | Not_an_object
 
 let decision_line line =
   match Yojson.Safe.from_string line with
-  | `Assoc _ as json -> Decision_row json
+  | `Assoc fields as json ->
+    if is_turn fields json then Decision_row json
+    else (
+      match unique_member "event" json with
+      | Some (`String "tool_exec") ->
+        (match time json with Some ts -> Tool_call ts | None -> Other_event)
+      | Some _ | None -> Other_event)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Not_an_object
   | exception Yojson.Json_error detail -> Not_json detail
+;;
+
+(* The two observations have independent stopping points. An untimed
+   turn still supplies the verdict. Only the row with the clock can
+   supply the turn ID of that activity. *)
+let observe_lines ~on_invalid lines =
+  let rec scan last observed = function
+    | [] -> observed
+    | line :: rest ->
+      let next =
+        match decision_line line with
+        | Decision_row json ->
+          let row = of_turn json in
+          let first a b = match a with Some _ -> a | None -> b in
+          { turn = first observed.turn row.turn; activity = first observed.activity row.activity }
+        | Tool_call ts ->
+          if Option.is_some observed.activity then observed
+          else { observed with activity = Some (ts, None) }
+        | Other_event -> observed
+        | Not_json detail ->
+          on_invalid ~last (Some detail);
+          observed
+        | Not_an_object ->
+          on_invalid ~last None;
+          observed
+      in
+      if Option.is_some next.turn && Option.is_some next.activity then next
+      else scan false next rest
+  in
+  scan true empty (List.rev lines)
+;;
 
 (* One cell for each decision record, under the name the file system gives
    the file. A record's writers and readers each make their path from the
    workspace and the Keeper's name, and the cell is asked for every time: no
    one holds it. *)
-let cells : Yojson.Safe.t option Fact_cell.t File_system_named.t =
+let cells : observation Fact_cell.t File_system_named.t =
   File_system_named.create Fact_cell.make
 
 let absolute path =
@@ -53,16 +154,21 @@ type appended =
   | To_the_file_there
   | After_a_rotation
 
-(* The value after [row] was appended, whatever it was before: the row is the
-   record's last line. [None] when the row is not one a read is sure to
-   answer with. *)
-let decision_after row =
+(* A new turn without a clock may displace the last activity beyond
+   either tail boundary. Re-read in that case. With no prior activity,
+   or on a fresh file, the turn is sufficient to answer both questions. *)
+let decision_after appended row previous =
   if not (fits_tail row)
   then None
   else (
     match decision_line row with
-    | Decision_row json -> Some (Some json)
-    | Not_json _ | Not_an_object -> None)
+    | Decision_row json ->
+      let current = of_turn json in
+      (match appended, current.activity, previous.activity with
+       | To_the_file_there, None, Some _ -> None
+       | To_the_file_there, Some _, _ | To_the_file_there, None, None
+       | After_a_rotation, _, _ -> Some current)
+    | Tool_call _ | Other_event | Not_json _ | Not_an_object -> None)
 
 let appending_decision ~path ~row append =
   Jsonl_row.require_single row;
@@ -86,7 +192,7 @@ let appending_decision ~path ~row append =
     (match appended with
      | After_a_rotation -> File_system_named.removed cells
      | To_the_file_there -> ());
-    Fact_cell.settle cell seen ~step:(fun _ -> decision_after row);
+    Fact_cell.settle cell seen ~step:(decision_after appended row);
     (match cell_the_file_has_now () with
      | None -> ()
      | Some now ->
@@ -96,3 +202,46 @@ let appending_decision ~path ~row append =
 let decision_records_removed () =
   File_system_named.removed cells;
   List.iter Fact_cell.forget (File_system_named.entries cells)
+
+let belongs_to_trace ~trace_id:expected = function
+  | `Assoc fields as json ->
+    (match trace_id json with
+     | Some id -> String.equal id expected
+     | None -> not (List.mem_assoc "trace_id" fields))
+  | _ -> false
+;;
+
+type reference_turn =
+  | Other_trace
+  | During of { number : int; started_at : float }
+  | After of { number : int; ended_at : float }
+
+let belongs_to_turn ~trace_id:expected ~reference ~number_key ~observed_at row =
+  let by_time () =
+    match reference with
+    | None -> true
+    | Some Other_trace -> false
+    | Some (During { started_at = boundary; _ } | After { ended_at = boundary; _ }) ->
+      Option.exists (fun at -> Float.is_finite at && at >= boundary) (observed_at row)
+  in
+  belongs_to_trace ~trace_id:expected row &&
+  match turn_number number_key row with
+  | Some n ->
+    let matches =
+      match reference with
+      | Some Other_trace -> false
+      | Some (During { number; _ }) -> n = number
+      | Some (After { number; _ }) -> n >= number
+      | None -> true
+    in
+    matches && (Option.is_some (trace_id row) || by_time ())
+  | None ->
+    (* [unique_member] rejects a repeated key even when its copies agree. *)
+    let unnumbered =
+      match row with
+      | `Assoc fields ->
+        not (List.mem_assoc number_key fields) || unique_member number_key row = Some `Null
+      | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false
+    in
+    unnumbered && by_time ()
+;;

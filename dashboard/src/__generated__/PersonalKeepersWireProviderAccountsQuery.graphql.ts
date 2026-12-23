@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<3a9b1b209fda6c25e002a732dcf38667>>
- * @relayHash 5664ecdf5e9ac7310da0db434f34c7a3
+ * @generated SignedSource<<9e9f8f9d4b6200b371ddadbe788b311f>>
+ * @relayHash cbe9e2bccfc06513c03a390f0969dbe9
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID f5e507794bfbe4a2e41d8c562c068a0203ab12315c498f101bdfa19131e9b48a
+// @relayRequestID d66c69f053033576d5b5a0f76ee768bd8a74cac50fe63c1a71c802af0fde20ba
 
 import { ConcreteRequest } from 'relay-runtime';
 export type ProviderAccountBlocked = "REMOVAL_HOME_NOT_REMOVED" | "REMOVAL_KEY_NOT_REMOVED" | "REMOVAL_START_GIVEN_UP" | "REPLACEMENT_START_GIVEN_UP" | "%future added value";
@@ -24,19 +24,12 @@ export type PersonalKeepersWireProviderAccountsQuery$data = {
       readonly providerAccountId: string;
     }>;
     readonly runtimes: ReadonlyArray<{
-      readonly model: {
-        readonly __typename: "ProviderRuntimeModelKnown";
-        readonly model: string;
-      } | {
-        readonly __typename: "ProviderRuntimeModelUnread";
-        readonly reason: ProviderRuntimeUnread;
-      } | {
-        // This will never be '%other', but we need some
-        // value in case none of the concrete values match.
-        readonly __typename: "%other";
-      };
+      readonly effort: string | null | undefined;
+      readonly model: string;
       readonly providerAccountId: string;
       readonly runtimeId: string;
+      readonly thinking: boolean | null | undefined;
+      readonly unread: ProviderRuntimeUnread | null | undefined;
     }>;
   };
 };
@@ -114,47 +107,29 @@ v1 = [
           {
             "alias": null,
             "args": null,
-            "concreteType": null,
-            "kind": "LinkedField",
+            "kind": "ScalarField",
             "name": "model",
-            "plural": false,
-            "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "__typename",
-                "storageKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "model",
-                    "storageKey": null
-                  }
-                ],
-                "type": "ProviderRuntimeModelKnown",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "reason",
-                    "storageKey": null
-                  }
-                ],
-                "type": "ProviderRuntimeModelUnread",
-                "abstractKey": null
-              }
-            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "effort",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "thinking",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unread",
             "storageKey": null
           }
         ],
@@ -182,16 +157,16 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "5664ecdf5e9ac7310da0db434f34c7a3",
-    "id": "f5e507794bfbe4a2e41d8c562c068a0203ab12315c498f101bdfa19131e9b48a",
+    "cacheID": "cbe9e2bccfc06513c03a390f0969dbe9",
+    "id": "d66c69f053033576d5b5a0f76ee768bd8a74cac50fe63c1a71c802af0fde20ba",
     "metadata": {},
     "name": "PersonalKeepersWireProviderAccountsQuery",
     "operationKind": "query",
-    "text": "query PersonalKeepersWireProviderAccountsQuery {\n  providerAccounts {\n    accounts {\n      providerAccountId\n      integrationId\n      kind\n      blocked\n    }\n    runtimes {\n      runtimeId\n      providerAccountId\n      model {\n        __typename\n        ... on ProviderRuntimeModelKnown {\n          model\n        }\n        ... on ProviderRuntimeModelUnread {\n          reason\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query PersonalKeepersWireProviderAccountsQuery {\n  providerAccounts {\n    accounts {\n      providerAccountId\n      integrationId\n      kind\n      blocked\n    }\n    runtimes {\n      runtimeId\n      providerAccountId\n      model\n      effort\n      thinking\n      unread\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "84a8d7868a4b39a52adc2633dfa32db7";
+(node as any).hash = "b6daf87a6bb5ba54192f10eb280c64ed";
 
 export default node;

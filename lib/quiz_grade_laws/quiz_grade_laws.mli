@@ -1,7 +1,30 @@
 
+val negb : bool -> bool
+
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+
+
+val add : int -> int -> int
+
+module Nat :
+ sig
+  val leb : int -> int -> bool
+
+  val ltb : int -> int -> bool
+ end
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
+val firstn : int -> 'a1 list -> 'a1 list
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type verdict =
 | Correct
@@ -67,6 +90,8 @@ val is_waited_for : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 line list -> bool
 
 val wants_a_grade : 'a1 response -> 'a2 line list -> bool
 
+val unheard : 'a1 line list -> bool
+
 type asked =
 | It_waits
 | It_failed
@@ -94,3 +119,42 @@ val is_a_try : verdict -> bool
 val owed : verdict list -> bool
 
 val streak : verdict list -> int
+
+type tally = { right_ones : int; wrong_ones : int; left_out_ones : int;
+               waiting_ones : int; void_ones : int }
+
+val tallied : verdict list -> tally
+
+val in_the_score : tally -> int
+
+val later : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool
+
+val first_on_a_later_day :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * verdict) list -> verdict option
+
+val after_a_miss : ('a1 -> 'a1 -> bool) -> ('a1 * verdict) list -> bool option
+
+val recovered : ('a1 -> 'a1 -> bool) -> ('a1 * verdict) list -> bool option
+
+val in_window : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> 'a1 -> bool
+
+val scored_in :
+  ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> ('a2 * ('a1 * verdict)) list
+  -> ('a2 * verdict) list
+
+val one_more :
+  ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 * int) list -> ('a1 * int) list
+
+val misses_by_topic :
+  ('a1 -> 'a1 -> bool) -> ('a1 * verdict) list -> ('a1 * int) list
+
+val goes_first : ('a1 -> 'a1 -> bool) -> ('a1 * int) -> ('a1 * int) -> bool
+
+val put :
+  ('a1 -> 'a1 -> bool) -> ('a1 * int) -> ('a1 * int) list -> ('a1 * int) list
+
+val sorted : ('a1 -> 'a1 -> bool) -> ('a1 * int) list -> ('a1 * int) list
+
+val most_missed :
+  ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> int -> ('a1 * verdict) list
+  -> ('a1 * int) list

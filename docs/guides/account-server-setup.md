@@ -428,6 +428,12 @@ signed in: its Invites, Allowlist and Members tabs
   provider and `[runtime].max-context` bound the window. An order can state its
   own in place of the second, and a person has no order. The orders of the
   operator do not change this list.
+- Each model comes with `efforts`, how hard it can think: the ones it takes,
+  an empty list where there is none to pick, and `null` where nobody says which
+  it takes. A `null` is only for an official client, which is handed whatever
+  the person picks. Over HTTP a check refuses an effort until the table of the
+  service lists it (`accepted-reasoning-efforts`), so the list is empty until
+  then. `thinking_switch` says whether thinking can be turned on and off.
 - A check that passes records the model the person asked for, with its
   effort, as a Runtime of theirs. That Runtime keeps its model when the
   operator edits an order.
@@ -436,7 +442,7 @@ signed in: its Invites, Allowlist and Members tabs
   prints it.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
-- Account → 제공자 계정 (`/dashboard#/account/providers`) lists the
+- Account → 모델 계정 (`/dashboard#/account/providers`) lists the
   subscriptions a signed-in person may connect, with a button for each way
   the server offers (a login through the official client, an API key), above
   the accounts the person holds.

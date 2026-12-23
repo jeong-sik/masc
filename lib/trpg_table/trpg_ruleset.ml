@@ -255,6 +255,13 @@ let difficulty_to_json { narrowed; checks } : Yojson.Safe.t =
     "scene_hp", range_json narrowed.design_scene_hp;
   ]
 
+let widest ruleset =
+  let numbers = ruleset.numbers in
+  { checks = ruleset.difficulty;
+    narrowed = { Laws.design_goal_track = numbers.goal_track; design_danger_track = numbers.danger_track;
+                 design_idle_track = numbers.idle_track; design_option_gain = numbers.option_gain;
+                 design_option_danger = numbers.option_danger; design_scene_hp = numbers.scene_hp } }
+
 let narrow ruleset { narrowed; checks } =
   let numbers = ruleset.numbers in
   let fits (range : Laws.range) bounds = Laws.upright range && Laws.within range bounds in

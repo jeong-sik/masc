@@ -106,10 +106,9 @@ let deliver_drafts store sessions (session : Session.t) ~request_id body questio
   let known item_id = List.find_opt (fun (item : Grading.item) -> String.equal item.item_id item_id) history in
   let session_id = session.session_id in
   let ask_id = session_id ^ "-ask" in
-  let* drafts = Masc_result_list.map (fun (index, value) ->
+  let* drafts = Masc_result_list.mapi (fun index value ->
       Result.map_error (fun detail -> `Invalid_result (Printf.sprintf
-          "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value))
-      (List.mapi (fun index value -> index, value) questions) in
+          "question %d does not have the author schema's shape: %s" index detail)) (Draft.of_json value)) questions in
   let look index draft = match Draft.check draft ~material:payload.material ~known with
     | Error reason -> Course.Unfit reason
     | Ok { sources; reask } ->

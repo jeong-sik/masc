@@ -1297,17 +1297,21 @@ let collect_locations store stmt =
   loop []
 ;;
 
+let select_with_stmt store stmt ~keeper_name ~n =
+  let* () =
+    match keeper_name with
+    | Some name ->
+      let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
+      bind_int store.db ~operation:"bind select" stmt 2 n
+    | None -> bind_int store.db ~operation:"bind select" stmt 1 n
+  in
+  collect_locations store stmt
+;;
+
 let select_locations store ~keeper_name ~n =
   let filtered = Option.is_some keeper_name in
   with_stmt store.db ~operation:"select rows" (select_sql ~filtered) (fun stmt ->
-    let* () =
-      match keeper_name with
-      | Some name ->
-        let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
-        bind_int store.db ~operation:"bind select" stmt 2 n
-      | None -> bind_int store.db ~operation:"bind select" stmt 1 n
-    in
-    collect_locations store stmt)
+    select_with_stmt store stmt ~keeper_name ~n)
 ;;
 
 (* The oldest row the index still holds, across every Keeper: retention
@@ -1439,6 +1443,18 @@ let tool_in_row_start start =
   | exception Yojson.Json_error _ -> None
 ;;
 
+(* Failures in the caller's initializer, selector or projection say
+   nothing about the ledger and must never trigger an index rebuild. *)
+exception Projection_raised of exn * Printexc.raw_backtrace
+
+let[@inline] project f =
+  match f () with
+  | value -> value
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+    let trace = Printexc.get_raw_backtrace () in
+    raise_notrace (Projection_raised (exn, trace))
+;;
+
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
    bodies of the whole selection at once. Rows that follow each other in one
@@ -1449,7 +1465,7 @@ let tool_in_row_start start =
    wanted 184 of 4,973 rows. Parsing every one of them whole, each through its
    own open, kept the other readers of the ledger waiting for up to 4.6 s. *)
 let map_locations ?(wants = Fun.const true) ~files ~f locations =
-  let refused = Option.fold ~none:false ~some:(fun tool -> not (wants tool)) in
+  let refused = Option.fold ~none:false ~some:(fun tool -> not (project (fun () -> wants tool))) in
   let rec rows_of_file channel ~path acc = function
     | ((row_path, offset, length, _, _, _) as location) :: rest
       when String.equal row_path path ->
@@ -1461,7 +1477,7 @@ let map_locations ?(wants = Fun.const true) ~files ~f locations =
         if refused (tool_of_row json)
         then rows_of_file channel ~path acc rest
         else (
-          match f location json with
+          match project (fun () -> f location json) with
           | Some value -> rows_of_file channel ~path (value :: acc) rest
           | None -> rows_of_file channel ~path acc rest)
     | ([] | _ :: _) as rest -> Ok (acc, rest)
@@ -1574,10 +1590,34 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         match attempt () with
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
-    with Continuity_unavailable detail -> Error detail)
+    with
+    | Continuity_unavailable detail -> Error detail
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
 let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
+
+let latest_by_keeper ~store ~keeper_names ~project =
+  match List.sort_uniq String.compare keeper_names with
+  | [] -> Ok (fun ~keeper_name:_ -> None)
+  | names ->
+    with_index ~store ~read:(fun ~files index ->
+      with_stmt index.db ~operation:"select latest calls" (select_sql ~filtered:true)
+        (fun stmt ->
+          let rec collect rows = function
+            | [] -> Ok (fun ~keeper_name -> String_map.find_opt keeper_name rows)
+            | name :: rest ->
+              reset_stmt stmt;
+              let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
+              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
+              let rows = match values with
+                | [] -> rows
+                | value :: _ -> String_map.add name value rows
+              in
+              collect rows rest
+          in
+          collect String_map.empty names))
+;;
 
 let recent_rows_with ~on_scan ~store ?keeper_name ~n () =
   if n <= 0 then Ok []
@@ -1638,7 +1678,7 @@ let fold_spans ~store ~start ~wants ~f =
   in
   let* folded = with_index ~store ~read:(fun ~files index ->
     let* ledger_from = select_oldest_ts index in
-    let spans, init = start ~ledger_from in
+    let spans, init = project (fun () -> start ~ledger_from) in
     match List.find_map refused spans with
     (* A window that cannot be read says nothing about the index, and an
        [Error] of this read would delete it. *)

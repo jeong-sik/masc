@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<13c556fe4241a6101fec7c92b653adab>>
+ * @generated SignedSource<<3c33243b2be958b29d72d609a9372499>>
  * @lightSyntaxTransform
  */
 
@@ -53,7 +53,6 @@ export type ConnectorFeed_turns$data = {
       };
     }>;
     readonly hiddenKeepers: number;
-    readonly lookedBackTo: number | null | undefined;
     readonly pageInfo: {
       readonly endCursor: string | null | undefined;
       readonly hasNextPage: boolean;
@@ -94,21 +93,31 @@ return {
     {
       "defaultValue": null,
       "kind": "LocalArgument",
+      "name": "before"
+    },
+    {
+      "defaultValue": null,
+      "kind": "LocalArgument",
       "name": "first"
     },
     {
       "defaultValue": null,
       "kind": "LocalArgument",
       "name": "keepers"
+    },
+    {
+      "defaultValue": null,
+      "kind": "LocalArgument",
+      "name": "last"
     }
   ],
   "kind": "Fragment",
   "metadata": {
     "connection": [
       {
-        "count": "first",
-        "cursor": "after",
-        "direction": "forward",
+        "count": null,
+        "cursor": null,
+        "direction": "bidirectional",
         "path": [
           "connectorTurns"
         ]
@@ -350,15 +359,22 @@ return {
               "kind": "ScalarField",
               "name": "hasNextPage",
               "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "hasPreviousPage",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "startCursor",
+              "storageKey": null
             }
           ],
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "lookedBackTo",
           "storageKey": null
         },
         {
@@ -377,6 +393,6 @@ return {
 };
 })();
 
-(node as any).hash = "38513e617e3035bc851b34eafb573d01";
+(node as any).hash = "c3df3874074be2955d6d81ce4564aa69";
 
 export default node;

@@ -212,11 +212,11 @@ let registry_failure_reason_of_internal_error ~detail = function
      no effect may earn the marker: with [Effect_attempted] or
      [Observation_unavailable] a tool may have run, and a retry could repeat
      it. Those, and a fenced failure whose cause is not an empty turn, map to
-     [None] like before and keep the fallback wire reading. *)
+     [None] here so the typed review disposition below takes over. *)
   | (Keeper_internal_error.Provider_attempt_effect_fenced { effect_disposition; cause; _ }
     | Keeper_internal_error.Tool_correction_lost { effect_disposition; cause; _ }) as err ->
-    (match effect_disposition, Keeper_internal_error.fenced_cause_empty_no_progress cause with
-     | Keeper_provider_attempt_effect_core.No_effect_observed, Some true ->
+    if Keeper_terminal_reason.fenced_empty_without_effect ~effect_disposition ~cause
+    then
        Some
          (Keeper_registry.Provider_runtime_error
             { code = Keeper_internal_error.kind_of_masc_internal_error err
@@ -227,10 +227,7 @@ let registry_failure_reason_of_internal_error ~detail = function
             ; fenced_empty_turn_runtime =
                 Some (Keeper_internal_error.runtime_id_of_masc_internal_error err)
             })
-     | ( Keeper_provider_attempt_effect_core.No_effect_observed
-       | Keeper_provider_attempt_effect_core.Effect_attempted
-       | Keeper_provider_attempt_effect_core.Observation_unavailable ),
-       (Some true | Some false | None) -> None)
+    else None
   | Keeper_internal_error.Resumable_cli_session _
       | Keeper_internal_error.Accept_rejected _
       (* Typed [Internal_*] variants are not runtime-exhaustion reasons; they
@@ -246,12 +243,6 @@ let registry_failure_reason_of_internal_error ~detail = function
       | Keeper_internal_error.Gate_replay_repair_required _
       | Keeper_internal_error.Provider_paths_waiting _ ->
     None
-;;
-
-let registry_failure_reason_of_raw_error ~detail raw_error =
-  Option.bind
-    (Keeper_internal_error.classify_masc_internal_error_of_string raw_error)
-    (registry_failure_reason_of_internal_error ~detail)
 ;;
 
 (* What the registry says for a provider configuration failure whose own
@@ -272,6 +263,17 @@ let registry_failure_reason_of_terminal_reason
     match terminal_error_origin with
     | Terminal_error_from { runtime_id; attempt = _ } -> Some runtime_id
     | Terminal_error_not_from_a_candidate -> None
+  in
+  let internal_error =
+    match core_error with
+    | Some error -> Keeper_internal_error.classify_masc_internal_error error
+    | None -> Keeper_internal_error.classify_masc_internal_error_of_string raw_error
+  in
+  let effect_detail error =
+    if Keeper_internal_error.wire_kind_of_masc_internal_error error
+       = Keeper_internal_error.Wire_terminal_effect_failed
+    then Keeper_internal_error.summary_of_masc_internal_error error
+    else Keeper_internal_error.fenced_attempt_summary error
   in
   let detail =
     match core_error with
@@ -298,11 +300,7 @@ let registry_failure_reason_of_terminal_reason
          | Agent_core.Error.Internal_carried _ ) as error) ->
       (* A fence's raw error is a JSON envelope whose cause comes last, so a
          prefix preview shows only the repeated fields and cuts the cause. *)
-      (match
-         Option.bind
-           (Keeper_internal_error.classify_masc_internal_error error)
-           Keeper_internal_error.fenced_attempt_summary
-       with
+      (match Option.bind internal_error effect_detail with
        | Some summary -> Keeper_types_profile.short_preview summary
        | None ->
          (match Keeper_account_refusal.of_core_error error with
@@ -381,17 +379,16 @@ let registry_failure_reason_of_terminal_reason
   | Some _ as reason -> reason
   | None ->
   let internal_failure =
-    match core_error with
-    | Some error ->
-      Option.bind
-        (Keeper_internal_error.classify_masc_internal_error error)
-        (registry_failure_reason_of_internal_error ~detail)
-    | None -> registry_failure_reason_of_raw_error ~detail raw_error
+    Option.bind internal_error (registry_failure_reason_of_internal_error ~detail)
   in
   match internal_failure with
   | Some _ as reason -> reason
   | None ->
   match terminal_reason.disposition with
+  | Keeper_turn_disposition.Effect_review_required { reason; code } ->
+    Some
+      (Keeper_registry.Turn_effect_review
+         { reason; code; detail; runtime_id = failed_runtime_id })
   | Keeper_turn_disposition.Provider_error c ->
     Some
       (Keeper_registry.Provider_runtime_error

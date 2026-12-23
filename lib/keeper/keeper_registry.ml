@@ -304,10 +304,7 @@ let exact_update_succeeded entry ~site = function
 
 let set_failure_reason_exact entry ~site reason =
   update_entry_exact entry (fun latest ->
-    { latest with
-      last_failure_reason = reason
-    ; last_failure_at = Option.map (fun _ -> Time_compat.now ()) reason
-    })
+    Keeper_registry_error_tracking.with_failure_reason latest reason)
   |> exact_update_succeeded entry ~site
 ;;
 
@@ -525,8 +522,7 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
              | (Keeper_state_machine.Offline | Keeper_state_machine.Draining | Keeper_state_machine.Paused | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed | Keeper_state_machine.Restarting) as phase -> Cadence_sleeper_inactive phase))))
 ;;
 
-let fiber_health_of ~base_path name =
-  match StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry) with
+let fiber_health_of_entry = function
   | None -> Fiber_unknown
   | Some entry ->
     (match entry.phase with
@@ -541,6 +537,11 @@ let fiber_health_of ~base_path name =
           if lane_has_exited entry then Fiber_unknown else Fiber_alive
         | Some (`Crashed _) ->
           if not (lane_has_exited entry) then Fiber_alive else Fiber_zombie))
+;;
+
+let fiber_health_of ~base_path name =
+  StringMap.find_opt (registry_key ~base_path name) (Atomic.get registry)
+  |> fiber_health_of_entry
 ;;
 
 let crash_log_of ~base_path name =

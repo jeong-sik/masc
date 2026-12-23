@@ -34,6 +34,14 @@ type failure_reason = Keeper_registry_types_failure.failure_reason =
           adapter, or runtime fails before useful keeper progress. A later
           idle watchdog should preserve this root cause instead of recasting
           the keeper as generically stale. *)
+  | Turn_effect_review of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : string
+      ; runtime_id : string option
+      ; detail : string
+      }
+  (** A new turn may run while a person checks the previous attempt's effect.
+      [code] is the original terminal code. [detail] is for display only. *)
   | Turn_configuration_error of
       { code : string
       ; field : string option
@@ -355,6 +363,11 @@ type registry_entry = {
   last_error : string option;
   last_failure_reason : failure_reason option;
   last_failure_at : float option;
+  failure_precedes_turn : (Keeper_id.Trace_id.t * int) option;
+      (** The last turn that began with this failure already present.
+          A new or repeated report clears this witness. Only a receipt
+          for the same trace and turn can use it to supersede a failure
+          before the registry has published the turn's outcome. *)
   turn_failure_streak : turn_failure_streak option;
       (** Every lane's failed turn advances it; every lane's successful turn
           and an operator clear remove it. Never touched by heartbeats. *)
@@ -419,9 +432,6 @@ type registry_entry = {
           reason strings ([keeper_paused], [reactive_disabled],
           [scheduled_autonomous_disabled]) from the last skip;
           [None] until the first skip is observed. *)
-      (** Explicit KMC projection owned by the runtime, not derived from
-          parent phase on read. This lets the observer surface
-          [done] without guessing from conditions. *)
 }
 
 and turn_observation = {

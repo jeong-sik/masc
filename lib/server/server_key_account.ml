@@ -180,7 +180,7 @@ let key_target config ~integration_id =
       (refused
          R.Bad_request_400
          ~code:Server_refusal.Code.(Key_account Unknown_integration)
-         "This workspace declares no provider of this id.")
+         "This workspace has no service of this id.")
   | Some provider when http_takes_key provider -> Ok Runtime_key_account_files.No_home
   | Some (_ : Runtime_schema.provider) ->
     (match Person_login_target.person_client config ~integration_id:id with
@@ -365,7 +365,7 @@ let register ~person ~base_path ~body =
        refused
          R.Service_unavailable_503
          ~code:Server_refusal.Code.(Key_account Configuration_unavailable)
-         "The providers of this workspace could not be read, so no key was taken."
+         "The services of this workspace could not be read, so no key was taken."
      | Ok config ->
        (match key_target config ~integration_id with
         | Error answer -> answer

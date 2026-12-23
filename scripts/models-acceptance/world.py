@@ -1,0 +1,382 @@
+"""The made-up workspace every task starts from.
+
+One Claude Code subscription that is resting, one Codex subscription that
+answers and one that is signed out, a GLM key that asks to come back later, an
+OpenRouter key that is refused, and a server of our own. Eight Keepers on
+three orders. Nothing here is anybody's: names, mails and keys are invented.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import time
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from provider import Key, Provider
+
+# What one task needs in the settings file besides the workspace all start from, by its folder and the provider's port.
+type Adds = Callable[[Path, int], str]
+
+HERE = Path(__file__).resolve().parent
+CLAUDE_RESTS_FOR_S = 2 * 3600 + 600
+GLM_RETRY_AFTER_S = 1800
+SANDBOX_IMAGE = "masc-acceptance-base:latest"
+
+KEEPERS: Mapping[str, str | None] = {
+    "planner": None, "writer": None, "triage": None, "release-notes": None, "scheduler": None,
+    "code-reviewer": "review", "novelist": "review", "discord-host": "quick",
+}
+
+ORDERS = """
+[runtime]
+default = "main"
+spare = "last-resort"
+max-context = 400000
+
+[runtime.assignments]
+code-reviewer = "review"
+novelist = "review"
+discord-host = "quick"
+
+# Most Keepers are on this one.
+[runtime.orders.main] # looked over on Mondays
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5", effort = "high" },
+  { service = "glm-coding", model = "glm-5.4" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+] # the last one answers at night
+
+[runtime.orders.review]
+steps = [
+  { service = "codex", model = "gpt-6.3-astra", effort = "high" },
+  { service = "claude-code", model = "claude-opus-5-5", effort = "max" },
+]
+
+[runtime.orders.quick]
+max-context = 200000
+steps = [
+  { service = "openrouter", model = "deepseek/deepseek-v4-flash" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "low", accounts = ["codex-b"] },
+  { service = "claude-code", model = "claude-opus-5-5", effort = "low" },
+  { service = "studio-box", model = "Inkling-2-Mini" },
+]
+
+[runtime.orders.last-resort]
+steps = [
+  { service = "studio-box", model = "Inkling-2-Base" },
+]
+
+[runtime.services.codex]
+accounts = ["codex-a", "codex-b"]
+
+[runtime.services.studio-box.models."Inkling-2-Mini"]
+max-context = 131072
+tools-support = true
+thinking-support = false
+
+[runtime.services.studio-box.models."Inkling-2-Base"]
+max-context = 1000000
+tools-support = true
+thinking-support = false
+
+[runtime.exact_output_lanes.hitl_auto_judge]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-5", effort = "medium" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "low" },
+]
+max_output_tokens = 8192
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Login:
+    email: str
+    organization: str
+    person: str
+    says: str = "answers"
+    resets_at: int = 0
+
+    def as_json(self) -> str:
+        return json.dumps({"email": self.email, "organization": self.organization,
+                           "person": self.person, "says": self.says, "resets_at": self.resets_at})
+
+
+@dataclass(frozen=True, slots=True)
+class World:
+    root: Path
+    base: Path
+    state: Path
+    bin: Path
+    home: Path
+    claude_rests_until: int
+    provider: Provider
+    # What the screens call each account, by its name in the settings.
+    labels: Mapping[str, str]
+    glm_retry_after_s: int = GLM_RETRY_AFTER_S
+    env: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def settings(self) -> Path:
+        return self.base / ".masc/config/runtime.toml"
+
+    def cli_calls(self) -> tuple[dict[str, Any], ...]:
+        log = self.state / "cli.jsonl"
+        if not log.exists():
+            return ()
+        return tuple(json.loads(line) for line in log.read_text().splitlines())
+
+
+def private_folder(path: Path) -> Path:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def private_file(path: Path, text: str) -> Path:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+def claude_login(home: Path, login: Login) -> None:
+    """What `claude auth login` leaves in an account folder."""
+    private_folder(home)
+    private_file(home / ".claude.json", json.dumps({"oauthAccount": {
+        "emailAddress": login.email, "organizationUuid": login.organization,
+        "accountUuid": login.person, "organizationType": "claude_max"}}))
+    private_file(home / ".credentials.json", json.dumps({"claudeAiOauth": {
+        "accessToken": "stand-in", "refreshToken": "stand-in", "expiresAt": 4102444800000,
+        "scopes": ["user:inference", "user:profile"], "subscriptionType": "max"}}))
+    private_file(home / "stand-in.json", login.as_json())
+
+
+def codex_login(home: Path, login: Login) -> None:
+    """What `codex login` leaves in an account folder."""
+    def part(value: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    private_folder(home)
+    claims = {"email": login.email, "https://api.openai.com/auth": {
+        "chatgpt_plan_type": "pro", "chatgpt_account_id": login.organization,
+        "chatgpt_user_id": login.person}}
+    token = ".".join((part({"alg": "none"}), part(claims), "stand-in"))
+    private_file(home / "auth.json", json.dumps({"tokens": {
+        "id_token": token, "access_token": "stand-in", "refresh_token": "stand-in",
+        "account_id": login.organization}, "last_refresh": "2026-12-22T00:00:00Z"}))
+    private_file(home / "stand-in.json", login.as_json())
+
+
+# The clock of the server, of the browser and of whoever reads a time off a screen.
+TIMEZONE = "Asia/Seoul"
+
+
+def clock(at: float) -> str:
+    return datetime.fromtimestamp(at, ZoneInfo(TIMEZONE)).strftime("%H:%M")
+
+
+def accounts(root: Path, port: int) -> str:
+    keys, homes = root / "keys", root / "homes"
+    return f"""
+[providers.claude-a]
+display-name = "Claude A"
+protocol = "claude-code"
+command = "claude"
+account-home = "{homes / "claude-a"}"
+max-concurrent = 2
+
+[providers.codex-a]
+display-name = "Codex A"
+protocol = "codex-app-server"
+command = "codex"
+account-home = "{homes / "codex-a"}"
+max-concurrent = 2
+
+[providers.codex-b]
+display-name = "Codex B"
+protocol = "codex-app-server"
+command = "codex"
+account-home = "{homes / "codex-b"}"
+max-concurrent = 2
+
+[providers.glm-a]
+display-name = "GLM A"
+protocol = "openai-compatible-http"
+catalog-provider = "glm-coding"
+endpoint = "http://127.0.0.1:{port}/glm-a/api/coding/paas/v4"
+exact-body-timeout-s = 120.0
+max-concurrent = 4
+
+[providers.glm-a.credentials]
+type = "file"
+path = "{keys / "glm-a"}"
+
+[providers.router-a]
+display-name = "OpenRouter A"
+protocol = "openai-compatible-http"
+catalog-provider = "openrouter"
+endpoint = "http://127.0.0.1:{port}/router-a/api/v1"
+exact-body-timeout-s = 120.0
+
+[providers.router-a.credentials]
+type = "file"
+path = "{keys / "router-a"}"
+
+[providers.studio-box]
+display-name = "Studio box"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:{port}/studio-box/v1"
+exact-body-timeout-s = 120.0
+
+[providers.studio-box.credentials]
+type = "file"
+path = "{keys / "studio-box"}"
+"""
+
+
+def kept_aside(root: Path, port: int) -> str:
+    """A second server of our own that is kept aside, with a step in two orders.
+
+    Only the step of `drafts` names it. Nobody answers the one of `attic`, and the settings do not say that it goes
+    with the account all the same: its service is not in the catalog, and is gone with its last account.
+    """
+    return f"""
+[runtime.orders.attic]
+steps = [
+  {{ service = "codex", model = "gpt-6.2-sol", effort = "low" }},
+  {{ service = "attic-box", model = "Inkling-2-Base" }},
+]
+
+[runtime.orders.drafts]
+steps = [
+  {{ service = "attic-box", model = "Inkling-2-Base", accounts = ["attic-box"] }},
+  {{ service = "codex", model = "gpt-6.2-sol", effort = "low" }},
+]
+
+[runtime.services.attic-box]
+accounts = []
+
+[runtime.services.attic-box.models."Inkling-2-Base"]
+max-context = 1000000
+tools-support = true
+thinking-support = false
+
+[providers.attic-box]
+display-name = "Attic box"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:{port}/attic-box/v1"
+exact-body-timeout-s = 120.0
+
+[providers.attic-box.credentials]
+type = "file"
+path = "{root / "keys" / "studio-box"}"
+"""
+
+
+def before_the_models(seed: str) -> str:
+    """The seeded settings without their models: all that stands before the first account or order."""
+    head = re.search(r"(?m)^\[(runtime|providers\.[^\]]+)\]\s*$", seed)
+    if head is None:
+        raise RuntimeError("the seeded settings have no [runtime] table")
+    return seed[:head.start()].rstrip() + "\n"
+
+
+def install_programs(bin_dir: Path, state: Path) -> None:
+    source = (HERE / "stand_in_cli.py").read_text().replace("@STATE_DIR@", str(state))
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    # A page a person would see is written down instead: there is no browser beside a terminal here.
+    opener = f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{state / "opened.txt"}"\n'
+    for name, words in {"claude": source, "codex": source, "open": opener, "xdg-open": opener}.items():
+        program = bin_dir / name
+        program.write_text(words)
+        program.chmod(0o755)
+
+
+def next_claude_login(state: Path, code: str | None = None) -> Path:
+    """Who signs in next. With a `code` the program goes on only once that is typed."""
+    login = json.loads(Login("claude-new@example.com", "org-claude-new", "person-new").as_json())
+    return private_file(state / "next-claude-login.json", json.dumps({**login, "code": code}))
+
+
+def keeper_meta(repo: Path, name: str) -> str:
+    meta = json.loads((repo / "test/fixtures/item-http/keeper.json").read_text())
+    meta.update(name=name, trace_id=f"trace-{name}", instructions="Stand-in Keeper.",
+                paused=False)
+    return json.dumps(meta) + "\n"
+
+
+def make(root: Path, repo: Path, provider: Provider, adds: Adds | None = None) -> World:
+    """The files that do not need the server binary. `run.py` seeds the rest first."""
+    base, state, home = root / "workspace", root / "state", root / "home"
+    for folder in (state, home, root / "keys", root / "homes"):
+        private_folder(folder)
+    install_programs(root / "bin", state)
+    rests_until = int(time.time()) + CLAUDE_RESTS_FOR_S
+    claude_login(root / "homes/claude-a", Login("claude-a@example.com", "org-claude-a", "person-a",
+                                                "rests", rests_until))
+    codex_login(root / "homes/codex-a", Login("codex-a@example.com", "org-codex-a", "person-a"))
+    codex_login(root / "homes/codex-b", Login("codex-b@example.com", "org-codex-b", "person-b",
+                                              "signed_out"))
+    next_claude_login(state)
+    private_file(state / "next-codex-login.json",
+                 Login("codex-new@example.com", "org-codex-new", "person-new").as_json())
+    keys = {"glm-a": Key("glm-a", "glm", "busy", GLM_RETRY_AFTER_S),
+            "router-a": Key("router-a", "openrouter", "refused"),
+            "studio-box": Key("studio-box", "own"),
+            "kimi-new": Key("kimi-new", "kimi"),
+            "glm-new": Key("glm-new", "glm")}
+    for name in ("glm-a", "router-a", "studio-box"):
+        private_file(root / "keys" / name, f"stand-in-key-{name}\n")
+    provider.set_keys({f"stand-in-key-{name}": key for name, key in keys.items()})
+    config = base / ".masc/config"
+    settings = config / "runtime.toml"
+    settings.write_text(before_the_models(settings.read_text()) + ORDERS
+                        + accounts(root, provider.port)
+                        + (adds(root, provider.port) if adds else ""))
+    labels = {name: str(account.get("display-name", name))
+              for name, account in tomllib.loads(settings.read_text())["providers"].items()}
+    (config / "sandbox-image-builds.toml").write_text(
+        f'[images.base.docker]\nreference = "{SANDBOX_IMAGE}"\n')
+    shutil.rmtree(config / "keepers", ignore_errors=True)
+    for name in KEEPERS:
+        toml = config / "keepers" / f"{name}.toml"
+        toml.parent.mkdir(parents=True, exist_ok=True)
+        toml.write_text('[keeper]\nsandbox_profile = "docker"\nsandbox_image = "base"\n'
+                        'activation_mode = "on_demand"\n'
+                        'instructions = "Stand-in Keeper for measuring a screen."\n')
+        meta = base / ".masc/keepers" / f"{name}.json"
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text(keeper_meta(repo, name))
+    return World(root=root, base=base, state=state, bin=root / "bin", home=home,
+                 claude_rests_until=rests_until, provider=provider, labels=labels)
+
+
+def server_environment(world: World, assets: Path) -> dict[str, str]:
+    """Only what the server needs. Nothing of the caller's tokens reaches it."""
+    kept = {name: os.environ[name] for name in ("LANG", "LC_ALL", "LD_LIBRARY_PATH")
+            if name in os.environ}
+    private_folder(world.root / "xdg")
+    (world.root / "tmp").mkdir(exist_ok=True)
+    return {**kept, "PATH": f"{world.bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": str(world.home), "XDG_CONFIG_HOME": str(world.root / "xdg"),
+            "TMPDIR": str(world.root / "tmp"), "TZ": TIMEZONE,
+            "MASC_ASSETS_DIR": str(assets), "MASC_HOST": "127.0.0.1",
+            # Off, no Keeper is brought up at the start, and a message to one waits for ever. These Keepers are
+            # on_demand: they take no turn of their own.
+            "MASC_KEEPER_AUTONOMOUS_ENABLED": "1", "MASC_OTEL_ENABLED": "0"}
+
+
+def tui_environment(world: World) -> dict[str, str]:
+    """A terminal of 256 colours. masc_tui signs in by itself, with the key file of the workspace."""
+    return {"PATH": f"{world.bin}:/usr/bin:/bin", "HOME": str(world.home), "XDG_CONFIG_HOME": str(world.root / "xdg"),
+            "TMPDIR": str(world.root / "tmp"), "TERM": "xterm-256color", "LANG": "C.UTF-8", "TZ": TIMEZONE}

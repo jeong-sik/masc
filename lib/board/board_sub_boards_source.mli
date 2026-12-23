@@ -3,24 +3,8 @@
 open Board_types
 
 type read =
-  | Complete of {
-      observation : sub_boards_source_observation;
-      rows : sub_board list;
-      diagnostics : sub_boards_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Partial of {
-      observation : sub_boards_source_observation;
-      rows : sub_board list;
-      errors : sub_boards_row_error list;
-      diagnostics : sub_boards_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Unavailable of {
-      failure : sub_boards_source_failure;
-      diagnostics : sub_boards_source_diagnostic list;
-      seen : Source_file.seen;
-    }
+  (sub_boards_source_observation, sub_board, sub_boards_row_error,
+   sub_boards_source_diagnostic, sub_boards_source_failure) Board_source_read.t
 
 val read : store -> read
 val publish_read : store -> read -> unit

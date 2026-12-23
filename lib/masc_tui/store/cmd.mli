@@ -121,6 +121,8 @@ type get_request =
   | Get_runtime_metrics
   | Get_runtime_resolved
   | Get_model_settings
+  | Get_model_connections
+  | Get_model_login of { attempt : int; login : string }
   | Get_runtime_accounts
       (** The operator's accounts and their usage windows. Admin only. *)
   | Get_runtime_config_raw
@@ -283,6 +285,21 @@ type post_request =
       expected_revision : string;
       changes : Wire_models_write.changes;
     }
+  | Post_model_account_key of {
+      attempt : int;
+      account : string;
+      key : string;
+      revision : string;  (** of the settings the account was seen in *)
+    }
+  | Post_model_login of {
+      attempt : int;  (** the start of the login, as {!Stream_model_login} *)
+      login : string;
+      request : Wire_model_login.request;
+    }
+  | Post_model_login_removal of { attempt : int; service : string; login : string }
+      (** of a login no account is on *)
+  | Post_model_listing of { account : string }
+      (** has the server of the account say which models it has *)
   | Post_setup_account_key of {
       integration_id : string;
       key : string;
@@ -659,6 +676,14 @@ type stream_post_request =
       is_btw : bool;
     }
   | Stream_github_login of { keeper : string }
+  | Stream_model_login of {
+      attempt : int;  (** what the stream says carries it back *)
+      start : Wire_model_login.start;
+    }
+  | Stream_model_check of {
+      attempt : int;
+      steps : Wire_models.spec list;
+    }
 
 type voice_cmd =
   | Start_ptt of { device : string option }
@@ -718,6 +743,9 @@ type t =
       chart : Masc_tui_ui.Memory_lineage.multi_diagram;
     }
   | Cancel_memory_diagram
+  | Hang_up_models
+      (** on the last {!Stream_model_login} or {!Stream_model_check}; starting
+          another one does so too *)
   | Fetch_artifact_and_copy of {
       epoch : Epoch.t;
       id : string;

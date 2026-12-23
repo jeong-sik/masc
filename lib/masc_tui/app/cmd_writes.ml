@@ -169,25 +169,29 @@ let execute_post t ~epoch req =
                   Error (Executor_http.msg_error_of_http err)
             in
             Some (Msg.Reply_memory_act { keeper; result })
-        | Cmd.Post_models _ ->
-            let ep = Atomic.get t.Executor_state.endpoint in
-            let body_str = Yojson.Safe.to_string body in
+        | Cmd.Post_models { changes; _ } ->
             let result =
-              match Executor_http.post_raw_for ~wait t ~body:body_str ep ~path with
-              | Ok raw -> Executor_http.decode_raw_json t ~decode:Wire_models_answer.decode_saved raw
-              | Error (Http_client.Http_error { body = declined; _ } as err) -> (
-                  match
-                    Executor_http.decode_raw_json t ~decode:Wire_models_answer.decode_declined declined
-                  with
-                  | Ok answer -> Ok answer
-                  | Error _ -> Error (Executor_http.msg_error_of_http err))
-              | Error
-                  (( Http_client.Transport _
-                   | Http_client.Workspace_mismatch _
-                   | Http_client.Decode_error _ ) as err) ->
-                  Error (Executor_http.msg_error_of_http err)
+              Executor_http.post_with_refusals ~wait t ~path ~body
+                ~decode:(Wire_models_answer.decode_saved changes)
+                ~decode_declined:Wire_models_answer.decode_declined
             in
             Some (Msg.Reply_models result)
+        | Cmd.Post_model_listing { account } ->
+            let result =
+              Executor_http.post_with_refusals ~wait t ~path ~body
+                ~decode:Wire_model_listing.decode
+                ~decode_declined:Wire_model_listing.decode_declined
+            in
+            Some (Msg.Reply_model_listing { account; result })
+        | Cmd.Post_model_account_key { attempt; _ } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_model_account_key { attempt; result })
+        | Cmd.Post_model_login { attempt; request; _ } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_model_login { attempt; request; result })
+        | Cmd.Post_model_login_removal { attempt; service; login = _ } ->
+            let result = post_ack t ~path ~body in
+            Some (Msg.Reply_model_login_removal { attempt; service; result })
         | Cmd.Post_setup_account_key { integration_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_account_key { integration_id; result })

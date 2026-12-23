@@ -785,6 +785,18 @@ let rec execute_get t ~epoch req =
                 (fetch_and_decode_get t ~path ~decode:Wire_models_read.decode)
             in
             Msg.Http_reply { epoch; reply }
+        | Cmd.Get_model_connections ->
+            let reply =
+              Msg.Reply_model_connections
+                (fetch_and_decode_get t ~path ~decode:Wire_model_connections.decode)
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_model_login { attempt; login } ->
+            let result =
+              fetch_and_decode_get t ~path ~decode:Wire_model_login.decode_state
+            in
+            Msg.Http_reply
+              { epoch; reply = Msg.Reply_model_login_state { attempt; login; result } }
         | Cmd.Get_runtime_accounts ->
             let reply =
               Msg.Reply_runtime_accounts

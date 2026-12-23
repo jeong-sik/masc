@@ -29,7 +29,7 @@ let classify (r : R.t) =
    where no receipt is, across processes too. *)
 let claim ~masc_dir ~key ~policy ~(input : R.input) ~now =
   let* () =
-    if J.is_blank input.subject_key || J.is_blank input.text
+    if String_util.is_blank input.subject_key || String_util.is_blank input.text
     then Error (E.Bad_input "a walk's subject and input text must not be blank")
     else Io.check_time ~what:"claim time" now
   in
@@ -59,7 +59,7 @@ let check_recipients recipients =
   let rec go seen = function
     | [] -> Ok ()
     | r :: rest ->
-      if J.is_blank r
+      if String_util.is_blank r
       then Error (E.Bad_input "a walk recipient must not be blank")
       else if List.mem r seen
       then Error (E.Bad_input (Printf.sprintf "walk recipient %S is listed twice" r))
@@ -70,7 +70,7 @@ let check_recipients recipients =
 let settle ~masc_dir ~key ~result ~recipients ~wiring_rev ~now =
   let receipt_id = K.receipt_id key in
   let* () =
-    if J.is_blank wiring_rev
+    if String_util.is_blank wiring_rev
     then Error (E.Bad_input "walk wiring_rev must not be blank")
     else check_recipients recipients
   in

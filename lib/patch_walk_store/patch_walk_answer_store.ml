@@ -114,7 +114,7 @@ let read ~masc_dir r =
         else Error (E.Digest_mismatch { path; expected = r.digest; actual }))
 
 let write ~masc_dir ~key ~input_rev ~policy ~body ~review =
-  if J.is_blank input_rev
+  if String_util.is_blank input_rev
   then Error (E.Bad_input "walk answer input_rev must not be blank")
   else if not (review_fits ~policy review)
   then

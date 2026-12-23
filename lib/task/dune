@@ -66,6 +66,7 @@
   masc.agent_core
   ; anti_rationalization reads the Domain A model-absence classifier
   ; (Keeper_runtime_failure_route.core_error_is_model_absent).
-  masc.keeper_runtime)
+  masc.keeper_runtime
+  masc.string_util)
  (preprocess
   (pps ppx_deriving_yojson ppx_enumerate)))

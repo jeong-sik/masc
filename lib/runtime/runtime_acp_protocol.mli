@@ -299,6 +299,4 @@ val config_snapshot : Yojson.Safe.t -> config_option list option
 
 val parse_config_options : Yojson.Safe.t -> config_option list
 
-val trim_nonempty_opt : string option -> string option
-
 val first_non_empty_json_string : string list -> Yojson.Safe.t -> string option

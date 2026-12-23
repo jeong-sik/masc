@@ -131,7 +131,7 @@ module String_opt_knob = struct
     { env_name; default_display; category; description }
   ;;
 
-  let get t = Env_config_core.trim_opt (Env_config_core.raw_value_opt (env_name t))
+  let get t = String_util.option_trim (Env_config_core.raw_value_opt (env_name t))
 end
 
 module Float_knob = struct

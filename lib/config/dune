@@ -55,4 +55,5 @@
   otoml
   uri
   ipaddr
-  unix))
+  unix
+  masc.string_util))

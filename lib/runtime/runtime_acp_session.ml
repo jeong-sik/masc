@@ -266,7 +266,7 @@ let find_model_option ~driver options =
 ;;
 
 let option_model (option : Runtime_acp_protocol.config_option) =
-  Runtime_acp_protocol.trim_nonempty_opt (Some option.Runtime_acp_protocol.current_value)
+  String_util.option_trim (Some option.Runtime_acp_protocol.current_value)
 ;;
 
 (* No model entry leaves the observation alone. A model entry with

@@ -378,15 +378,10 @@ let config_snapshot json =
 
 let parse_config_options json = Option.value (config_snapshot json) ~default:[]
 
-let trim_nonempty_opt = function
-  | Some s ->
-    let trimmed = String.trim s in
-    if trimmed = "" then None else Some trimmed
-  | None -> None
 ;;
 
 let first_non_empty_json_string keys json =
   List.find_map
-    (fun key -> trim_nonempty_opt (json_string_opt key json))
+    (fun key -> String_util.option_trim (json_string_opt key json))
     keys
 ;;

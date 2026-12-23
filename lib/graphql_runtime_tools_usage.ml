@@ -4,9 +4,6 @@ module Usage = Runtime_provider_usage_window
 module Kept = Dated_jsonl_kept_days
 open Result.Syntax
 
-let non_blank text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
 
 (* ------------------------------------------------------------------------- *)
 (* Server-owned reader hooks (zero circular dependency on masc.server)       *)
@@ -920,7 +917,7 @@ let make_fields (type ctx window_kind)
         let* auth =
           authorize info.ctx ~parent:"Query" ~field:"dashboardTools"
         in
-        let keeper = Option.bind keeper non_blank in
+        let keeper = Option.bind keeper String_util.trim_nonempty in
         read_dashboard_tools ~auth ~keeper)
   ; Schema.io_field "providerUsageHistory"
       ~typ:(Schema.non_null history_result_typ)

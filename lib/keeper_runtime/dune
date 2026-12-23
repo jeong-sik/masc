@@ -104,4 +104,5 @@
   uri
   uuidm
   unix
-  yojson))
+  yojson
+  masc.string_util))

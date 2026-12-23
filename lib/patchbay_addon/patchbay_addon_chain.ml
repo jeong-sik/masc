@@ -6,10 +6,8 @@ let schema_version = 3
 let request_id_prefix = "patchbay:"
 let request_id_hex_len = 64
 
-let is_blank s = String.length (String.trim s) = 0
-
 let require_non_blank ~field s =
-  if is_blank s
+  if String_util.is_blank s
   then Error (Printf.sprintf "%s must not be empty or whitespace-only" field)
   else Ok ()
 

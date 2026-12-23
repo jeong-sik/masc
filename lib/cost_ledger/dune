@@ -11,4 +11,5 @@
   dated_jsonl
   masc_core
   masc_types
-  yojson))
+  yojson
+  masc.string_util))

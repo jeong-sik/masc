@@ -57,24 +57,18 @@ let format_registration_failure = function
     in
     cause, guidance_of_refusal_reason reason
 
-let non_blank_trimmed = function
-  | Some value ->
-    let trimmed = String.trim value in
-    if String.equal trimmed "" then None else Some trimmed
-  | None -> None
-
 let quote_utf8 value = Yojson.Safe.to_string (`String value)
 
 let registration_context ?provider_label ?client_name ?redirect_uri () =
   let subject =
-    match non_blank_trimmed provider_label with
+    match String_util.option_trim provider_label with
     | Some label -> " for " ^ label
     | None -> ""
   in
   let pairs =
     List.filter_map Fun.id
-      [ Option.map (fun name -> "client_name=" ^ quote_utf8 name) (non_blank_trimmed client_name)
-      ; Option.map (fun uri -> "redirect_uri=" ^ quote_utf8 uri) (non_blank_trimmed redirect_uri)
+      [ Option.map (fun name -> "client_name=" ^ quote_utf8 name) (String_util.option_trim client_name)
+      ; Option.map (fun uri -> "redirect_uri=" ^ quote_utf8 uri) (String_util.option_trim redirect_uri)
       ]
   in
   let details =

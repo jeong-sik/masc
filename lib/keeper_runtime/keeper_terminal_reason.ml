@@ -111,38 +111,10 @@ let effect_review_reason_of_wire name =
     [ Provider_attempt_effect_fenced; Tool_correction_lost; Terminal_effect_failed ]
 ;;
 
-let terminal_effect_call_prefix =
-  effect_review_reason_to_wire Terminal_effect_failed ^ ":tool_use_id="
-;;
-
-let terminal_durability_call_prefix = "agent_error_terminal_tool_durability_failed:tool_use_id="
-let effect_field = ",effect_disposition="
-
-let terminal_call_code prefix id effect_disposition =
+let terminal_call_code kind id effect_disposition =
   let disposition = Keeper_internal_error.failure_effect_disposition_of_core effect_disposition in
-  prefix ^ id ^ effect_field ^ Tool_result.failure_effect_disposition_to_string disposition
-;;
-
-(* The ID is opaque, so delimit the last field from the right. This
-   validates the diagnostic of an explicit review, never infers a cause. *)
-let terminal_call_matches code =
-  match String.rindex_opt code ',' with
-  | None -> false
-  | Some at ->
-    let starts prefix = at >= String.length prefix && String.starts_with ~prefix code in
-    let value = at + String.length effect_field in
-    (starts terminal_effect_call_prefix || starts terminal_durability_call_prefix)
-    && value <= String.length code
-    && String.equal (String.sub code at (String.length effect_field)) effect_field
-    && Option.is_some (Tool_result.failure_effect_disposition_of_string
-                         (String.sub code value (String.length code - value)))
-;;
-
-let matches_effect_review_code reason ~code =
-  String.equal code (effect_review_reason_to_wire reason)
-  || match reason with
-     | Terminal_effect_failed -> terminal_call_matches code
-     | Tool_correction_lost | Provider_attempt_effect_fenced -> false
+  Printf.sprintf "%s:tool_use_id=%s,effect_disposition=%s"
+    kind id (Tool_result.failure_effect_disposition_to_string disposition)
 ;;
 
 let agent_error_code = function
@@ -154,10 +126,11 @@ let agent_error_code = function
     Printf.sprintf "agent_error_hook_execution_failed:hook=%s,stage=%s" hook_name stage
   | Agent_core.Error.TerminalToolEffectFailed
       { tool_use_id; effect_disposition; detail = _ } ->
-    terminal_call_code terminal_effect_call_prefix tool_use_id effect_disposition
+    terminal_call_code (effect_review_reason_to_wire Terminal_effect_failed)
+      tool_use_id effect_disposition
   | Agent_core.Error.TerminalToolDurabilityFailed
       { invocation; effect_disposition; detail = _ } ->
-    terminal_call_code terminal_durability_call_prefix
+    terminal_call_code "agent_error_terminal_tool_durability_failed"
       (Agent_core.Tool_contract.Invocation.tool_use_id invocation) effect_disposition
   | Agent_core.Error.InputRequired { request_id; question = _; _ } ->
     Printf.sprintf "agent_error_input_required:request_id=%s" request_id

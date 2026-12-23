@@ -76,6 +76,12 @@ function serviceHead(service: ModelService, now: number): string {
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */
 const asOffer = (listed: ListedModel): ModelOffer => ({ ...listed, takesTools: listed.takesTools ?? true, makesImages: null, described: false })
 
+/** As the server has it for a step that can come to either account: where one of them does not say, no list is of both. A model that takes none on one takes none. */
+const effortsOfBoth = (one: ListedModel['efforts'], other: ListedModel['efforts']): ListedModel['efforts'] =>
+  one && other ? one.filter((effort) => other.includes(effort)) : (one ?? other)?.length === 0 ? [] : null
+
+const isEffortKnown = ({ efforts, isEffortKnownToSome }: ListedModel): boolean => efforts !== null || isEffortKnownToSome === true
+
 /** What two accounts say of one model, as far as both let a call go: either of them can be the one that answers. */
 function bothSay(one: ListedModel, other: ListedModel): ListedModel {
   const both = (a: boolean | null, b: boolean | null) => (a === false || b === false ? false : a === null || b === null ? null : true)
@@ -84,8 +90,9 @@ function bothSay(one: ListedModel, other: ListedModel): ListedModel {
     window: one.window === null || other.window === null ? one.window ?? other.window : Math.min(one.window, other.window),
     takesTools: both(one.takesTools, other.takesTools),
     takesImages: both(one.takesImages, other.takesImages),
-    efforts: one.efforts && other.efforts && one.efforts.filter((effort) => other.efforts?.includes(effort)),
+    efforts: effortsOfBoth(one.efforts, other.efforts),
     thinkingSwitch: one.thinkingSwitch && other.thinkingSwitch,
+    isEffortKnownToSome: isEffortKnown(one) || isEffortKnown(other),
   }
 }
 

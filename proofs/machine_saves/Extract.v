@@ -1,5 +1,4 @@
-(** The machines call this for a restore, a delete, a new save and a page of the
-    list. A number of saves becomes an OCaml [int]. Disabling Extraction
+(** The machines call this for a restore, a delete, a save and a page of the list. A number of saves becomes an OCaml [int]. Disabling Extraction
     Optimize keeps every constructor named in each match. *)
 
 From Stdlib Require Import ExtrOcamlBasic.
@@ -11,4 +10,4 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "machine_saves_laws.ml"
-  restore_call delete_call room_for page.
+  restore_call delete_call save_call room_for page.

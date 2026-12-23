@@ -28,11 +28,12 @@ Inductive refusal (text : Type) :=
   | Not_of_a_restore (which : text)
   | Not_of_a_list (which : text)
   | Not_of_a_delete (which : word text)
+  | Not_of_a_save (which : word text)
   | Names_nothing
   | Names_several.
 Arguments Pages_a_list {text}. Arguments Goes_with_a_slot {text}. Arguments Not_of_a_restore {text}.
-Arguments Not_of_a_list {text}. Arguments Not_of_a_delete {text}. Arguments Names_nothing {text}.
-Arguments Names_several {text}.
+Arguments Not_of_a_list {text}. Arguments Not_of_a_delete {text}. Arguments Not_of_a_save {text}.
+Arguments Names_nothing {text}. Arguments Names_several {text}.
 
 Inductive restore_asked (text value : Type) :=
   | Restores (named : value)
@@ -44,6 +45,12 @@ Inductive delete_asked (text value : Type) :=
   | Deletes (named : value)
   | Delete_refused (why : refusal text).
 Arguments Deletes {text value}. Arguments Delete_refused {text value}.
+
+(** [Saves_as None]: the machine's own name for a save that nobody named. *)
+Inductive save_asked (text value : Type) :=
+  | Saves_as (named : option value)
+  | Save_refused (why : refusal text).
+Arguments Saves_as {text value}. Arguments Save_refused {text value}.
 
 Section Calls.
 Context {text value : Type}.
@@ -89,6 +96,12 @@ Definition stray_in_a_delete (one : word text) : option (refusal text) :=
   | Cursor | Limit | Beside_a_slot _ | Unknown_word _ => Some (Not_of_a_delete one)
   end.
 
+Definition stray_in_a_save (one : word text) : option (refusal text) :=
+  match one with
+  | Slot => None
+  | Cursor | Limit | Beside_a_slot _ | Unknown_word _ => Some (Not_of_a_save one)
+  end.
+
 (** A restore replaces the game that everybody watches. Without a slot the call
     only lists what there is. *)
 Definition restore_call (words : list (word text * value)) : restore_asked text value :=
@@ -113,6 +126,17 @@ Definition delete_call (words : list (word text * value)) : delete_asked text va
     | [] => Delete_refused Names_nothing
     | [(_, named)] => Deletes named
     | _ :: _ :: _ => Delete_refused Names_several
+    end
+  end.
+
+Definition save_call (words : list (word text * value)) : save_asked text value :=
+  match first_refused stray_in_a_save words with
+  | Some why => Save_refused why
+  | None =>
+    match words with
+    | [] => Saves_as None
+    | [(_, named)] => Saves_as (Some named)
+    | _ :: _ :: _ => Save_refused Names_several
     end
   end.
 
@@ -151,19 +175,35 @@ Proof.
   - destruct (first_refused stray_in_a_list words); discriminate H.
 Qed.
 
+(** A save goes under the name that the call gives. It goes under the machine's
+    own name only when the call says nothing at all. *)
+Theorem a_save_goes_where_the_call_said :
+  forall words named, save_call words = Saves_as named ->
+    words = match named with Some its => [(Slot, its)] | None => [] end.
+Proof.
+  intros words named H. unfold save_call in H.
+  destruct (first_refused stray_in_a_save words) eqn:F; [discriminate H|].
+  destruct words as [|(one, its) [|other rest]]; try discriminate H; injection H as <-; [reflexivity|].
+  pose proof (nothing_strays _ _ F one its (or_introl eq_refl)) as S.
+  destruct one; try discriminate S. reflexivity.
+Qed.
+
 (** A word that nobody knows is said to the caller. The call then deletes,
-    restores and lists nothing. *)
+    restores, lists and saves nothing. *)
 Theorem a_word_that_nobody_knows_stops_the_call :
   forall words which its, In (Unknown_word which, its) words ->
-    (exists why, restore_call words = Restore_refused why) /\ exists why, delete_call words = Delete_refused why.
+    (exists why, restore_call words = Restore_refused why) /\ (exists why, delete_call words = Delete_refused why)
+    /\ exists why, save_call words = Save_refused why.
 Proof.
-  intros words which its I. split.
+  intros words which its I. split; [|split].
   - unfold restore_call. destruct (value_of is_slot words).
     + destruct (first_refused stray_in_a_restore words) as [why|] eqn:F; [exists why; reflexivity|].
       pose proof (nothing_strays _ _ F _ _ I) as S. discriminate S.
     + destruct (first_refused stray_in_a_list words) as [why|] eqn:F; [exists why; reflexivity|].
       pose proof (nothing_strays _ _ F _ _ I) as S. discriminate S.
   - unfold delete_call. destruct (first_refused stray_in_a_delete words) as [why|] eqn:F; [exists why; reflexivity|].
+    pose proof (nothing_strays _ _ F _ _ I) as S. discriminate S.
+  - unfold save_call. destruct (first_refused stray_in_a_save words) as [why|] eqn:F; [exists why; reflexivity|].
     pose proof (nothing_strays _ _ F _ _ I) as S. discriminate S.
 Qed.
 

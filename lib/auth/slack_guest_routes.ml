@@ -47,7 +47,6 @@ let invitation_id_member = "invitation_id"
 let issued_at_member = "issued_at_ms"
 let state_member = "state"
 let error_member = "error"
-let patches_refused_code = "guest_path_patches_refused"
 
 (* ---- answers ---- *)
 
@@ -167,16 +166,19 @@ let path_refusal_to_string = function
     "the patch that opens the Keeper to its guests was not saved; the server log says why"
 ;;
 
+let issue_refused status ~code text =
+  R.json status [ error_member, `String text; code_member, `String code ]
+;;
+
 let path_refused engine_name refusal =
   match refusal with
   | Not_the_granter -> refused R.Forbidden_403 (not_allowed engine_name)
   | Patches_refused ->
-    R.json
-      R.Conflict_409
-      [ error_member, `String (path_refusal_to_string refusal)
-      ; code_member, `String patches_refused_code
-      ]
-  | Patch_not_saved -> refused R.Internal_error_500 (path_refusal_to_string refusal)
+    issue_refused R.Conflict_409 ~code:"guest_path_patches_refused"
+      (path_refusal_to_string refusal)
+  | Patch_not_saved ->
+    issue_refused R.Internal_error_500 ~code:"guest_path_patch_not_saved"
+      (path_refusal_to_string refusal)
 ;;
 
 (* ---- reading a request ---- *)
@@ -335,9 +337,8 @@ let as_owner t request ~parse =
    name, or for a Keeper its person may not change. *)
 let code t request ~body =
   let changed () =
-    R.json R.Service_unavailable_503
-      [ code_member, `String "slack_owner_installation_changed"
-      ; error_member, `String "이 Keeper의 Slack 앱 연결과 주인 인증을 확인한 뒤 코드를 다시 발급해 주세요." ]
+    issue_refused R.Service_unavailable_503 ~code:"slack_owner_installation_changed"
+      "이 Keeper의 Slack 앱 연결과 주인 인증을 확인한 뒤 코드를 다시 발급해 주세요."
   in
   let authorize () =
     let* session, state, engine, () = acting_on t request ~parse:(fun () -> code_request body) in
@@ -362,7 +363,8 @@ let code t request ~body =
     else
       Slack_guest_codes.issue t.codes ~now:(t.login.R.now ()) ~owner_link ~author ~engine_name
       |> Result.map_error (fun _ ->
-        refused R.Internal_error_500 "could not allocate a Slack invitation reference")
+        issue_refused R.Internal_error_500 ~code:"guest_invitation_reference_failed"
+          "could not allocate a Slack invitation reference")
   in
   match issue () with
   | Error answer -> answer

@@ -81,5 +81,9 @@ val revoke
     A 400 for a body that does not parse, and a 403 for a Keeper the person
     may not change, whether the Keeper is there or not. Only an authenticated
     owner with a matching installation may open the guest path. A refusal
-    prevents issue. The registration must still match after the path opens. *)
+    prevents issue. The registration must still match after the path opens.
+
+    On HTTP 500, [code] names a confirmed refusal before issuance only for
+    [guest_path_patch_not_saved] and [guest_invitation_reference_failed].
+    Without a receipt, read the list before making another invitation. *)
 val code : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

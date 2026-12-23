@@ -76,6 +76,16 @@ const PATCHES_REFUSED =
  * A fresh list can show the resulting state but cannot identify which
  * reference belongs to an issuance whose answer was lost. */
 export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: ApiError) {
+  // Only the issuer can confirm that it stopped before creating the invitation.
+  // A proxy error or an interrupted revocation can follow a committed change.
+  if (act === 'code' && error.kind === 'server' && error.status === 500) {
+    switch (error.code) {
+      case 'guest_path_patch_not_saved':
+        return { reload: false, message: '손님 요청 경로를 저장하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 패치베이 설정과 서버 로그 확인을 요청하세요.' }
+      case 'guest_invitation_reference_failed':
+        return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
+    }
+  }
   const message = slackGuestFailureWords(act, error)
   if (error.kind === 'forbidden' || error.kind === 'not_found'
     || error.code === 'slack_owner_installation_changed') {

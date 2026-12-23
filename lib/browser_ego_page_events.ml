@@ -189,10 +189,6 @@ type request = { method_ : string; url : string; url_cut : bool; timestamp : int
 type log = { requests : request list; dropped : int; malformed : int; last_malformed : string option; full_buffer_reads : int }
 
 let shape what = Error ("ego answered " ^ what ^ " in another shape")
-let fields_are expected fields =
-  let keys = List.map fst fields in
-  List.length keys = List.length (List.sort_uniq String.compare keys)
-  && List.sort String.compare keys = List.sort String.compare expected
 
 let names_of = function
   | `Assoc ["names",`List items;"total",`Int total] | `Assoc ["total",`Int total;"names",`List items]
@@ -231,20 +227,20 @@ let request_of = function
        let* url = redacted_url ~cut:url_cut url in
        let* request_headers = names_of headers in
        let* outcome = match state with
-         | "pending" when fields_are common fields -> Ok Pending
-         | "responded" when fields_are (common @ ["status";"mimeType";"responseHeaders"]) fields ->
+         | "pending" when String_assoc.keys_are common fields -> Ok Pending
+         | "responded" when String_assoc.keys_are (common @ ["status";"mimeType";"responseHeaders"]) fields ->
            (match field "status", field "mimeType", field "responseHeaders" with
             | Some (`Int status), Some (`String mime_type), Some headers ->
               let* response_headers = names_of headers in
               Ok (Responded {status; mime_type; response_headers})
             | _ -> shape "a responded request")
-         | "completed" when fields_are (common @ ["status";"mimeType";"bytesReceived";"responseHeaders"]) fields ->
+         | "completed" when String_assoc.keys_are (common @ ["status";"mimeType";"bytesReceived";"responseHeaders"]) fields ->
            (match field "status", field "mimeType", field "bytesReceived", field "responseHeaders" with
             | Some (`Int status), Some (`String mime_type), Some (`Int bytes_received), Some headers when bytes_received >= 0 ->
               let* response_headers = names_of headers in
               Ok (Completed {status; mime_type; bytes_received; response_headers})
             | _ -> shape "a completed request")
-         | "failed" when fields_are (common @ ["error"]) fields ->
+         | "failed" when String_assoc.keys_are (common @ ["error"]) fields ->
            (match field "error" with Some (`String reason) -> Ok (Failed reason) | _ -> shape "a failed request")
          | _ -> shape "a request state" in
        Ok {method_; url; url_cut; timestamp; request_headers; outcome}
@@ -252,12 +248,12 @@ let request_of = function
   | _ -> shape "a request"
 
 let of_json = function
-  | `Assoc fields when fields_are ["requests";"dropped";"malformedEvents";"fullBufferReads"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["requests";"dropped";"malformedEvents";"fullBufferReads"] fields ->
     (match List.assoc "requests" fields, List.assoc "dropped" fields, List.assoc "malformedEvents" fields,
            List.assoc "fullBufferReads" fields with
      | `List rows, `Int dropped, `Assoc malformed, `Int full_buffer_reads
        when List.length rows <= requests_limit && dropped >= 0 && full_buffer_reads >= 0
-            && fields_are ["count";"last"] malformed ->
+            && String_assoc.keys_are ["count";"last"] malformed ->
        let* malformed, last_malformed = match List.assoc "count" malformed, List.assoc "last" malformed with
          | `Int count, `Null when count = 0 -> Ok (count, None)
          | `Int count, `String reason when count > 0 -> Ok (count, Some reason)

@@ -4240,6 +4240,7 @@
 (include stanzas/test_tui_graphql_keepers_roster.inc)
 (include stanzas/test_tui_graphql_model_settings.inc)
 (include stanzas/test_tui_model_changes.inc)
+(include stanzas/test_tui_model_refusals.inc)
 (include stanzas/test_tui_graphql_preset_and_lane_runs.inc)
 (include stanzas/test_tui_graphql_sandboxes_and_tools.inc)
 

@@ -4,11 +4,48 @@ open Masc_tui_protocol
 let source = Health.Source_runtime "models"
 let with_models models (m : Model.t) = { m with runtime = { m.runtime with models } }
 
-let command (m : Model.t) : Models_save.request -> Cmd.t = function
-  | Read -> Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_model_settings }
-  | Write { expected_revision; changes } ->
-      Cmd.Http_post
-        { epoch = m.epoch; req = Cmd.Post_models { expected_revision; changes } }
+(* A client draws its questions for a screen this high, and the window shows
+   the end of it. *)
+let login_rows = 24
+
+(* The gap before a line of the window, and one column after it. *)
+let columns_beside_a_line = 3
+
+(* No wider than the window, so that no line of the client is cut. *)
+let login_columns (m : Model.t) =
+  match Model.pane_rects m with
+  | body :: _ -> body.w - columns_beside_a_line
+  | [] -> m.viewport.cols
+
+let command (m : Model.t) : Models_request.t -> Cmd.t =
+  let epoch = m.epoch in
+  let get req = Cmd.Http_get { epoch; req } in
+  let post req = Cmd.Http_post { epoch; req } in
+  let follow req = Cmd.Http_post_stream { epoch; req } in
+  function
+  | Settings Read -> get Cmd.Get_model_settings
+  | Settings (Write { expected_revision; changes }) ->
+      post (Cmd.Post_models { expected_revision; changes })
+  | Connections -> get Cmd.Get_model_connections
+  | Ask { attempt; steps } -> follow (Cmd.Stream_model_check { attempt; steps })
+  | Sign_in { attempt; into } ->
+      let start : Wire_model_login.start =
+        { into; rows = login_rows; columns = login_columns m }
+      in
+      follow (Cmd.Stream_model_login { attempt; start })
+  | Hang_up -> Cmd.Hang_up_models
+  | Write_to_login { attempt; login; input } ->
+      post (Cmd.Post_model_login { attempt; login; request = Write input })
+  | Look_up_login { attempt; login } -> get (Cmd.Get_model_login { attempt; login })
+  | Stop_login { attempt; login } ->
+      post (Cmd.Post_model_login { attempt; login; request = Stop })
+  | Replace_key { attempt; account; key; revision } ->
+      post (Cmd.Post_model_account_key { attempt; account; key; revision })
+  | Remove_login { attempt; service; login } ->
+      post (Cmd.Post_model_login_removal { attempt; service; login })
+  | List_models { account } -> post (Cmd.Post_model_listing { account })
+  | Open_page page -> Cmd.Open_external_url page
+  | Copy text -> Cmd.Copy_clipboard text
 
 let act (models, requests) (m : Model.t) =
   let m = with_models models m in
@@ -18,7 +55,7 @@ let act (models, requests) (m : Model.t) =
 
 let read_when_shown (m : Model.t) =
   if Model.models_in_front m && Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
-  then (m, [ command m Read ])
+  then (m, [ command m (Settings Read) ])
   else (m, [])
 
 let changed (m : Model.t) =
@@ -49,10 +86,10 @@ let arrived ~now result (m : Model.t) =
 
 (* {1 Saving} *)
 
-(* Whether the server may have saved the change although it did not say so. A
-   request that never reached the server, or that it declined before looking
-   at the change, saved nothing. *)
-let may_be_saved (err : Msg.http_error) =
+(* Whether the server may have done what it was asked although it did not say so.
+   With a request that never reached it, or that it declined before looking at what
+   was in it, it did nothing. *)
+let may_be_done (err : Msg.http_error) =
   match err with
   | Workspace_mismatch _
   | Transport
@@ -75,7 +112,7 @@ let answered ~now result (m : Model.t) =
   | Ok answer -> act (Models_store.answered (Ok answer) m.runtime.models) m
   | Error err ->
       let failure : Models_save.failure =
-        { reason = Msg.http_error_summary err; may_be_saved = may_be_saved err }
+        { reason = Msg.http_error_reason err; may_be_saved = may_be_done err }
       in
       let models, requests =
         Models_store.answered (Error failure) m.runtime.models
@@ -86,12 +123,81 @@ let answered ~now result (m : Model.t) =
       in
       (m, cmds @ List.map (command m) requests)
 
+(* {1 Connecting an account} *)
+
+(* Puts what came of a request into the window that waits for it, and notes
+   what went wrong. *)
+let take ~now ~ko ~en (step : ('a, Say.t) result -> Models_joining.step) result
+    (m : Model.t) =
+  match result with
+  | Ok answer -> act (step (Ok answer) m.runtime.models) m
+  | Error err ->
+      let reason = Msg.http_error_reason err in
+      let m, cmds = act (step (Error reason) m.runtime.models) m in
+      let m, more = Update_reply_failure.err_reply ~now ~source ~ko ~en ~fail:Fun.id err m in
+      (m, cmds @ more)
+
+let connections ~now =
+  take ~now ~ko:"연결할 계정 찾기" ~en:"Finding accounts to connect"
+    Models_joining.connections
+
+let key_replaced ~now ~attempt =
+  take ~now ~ko:"계정 키 바꾸기" ~en:"Replacing the key of an account"
+    (Models_joining.key_replaced ~attempt)
+
+(* A login that is not stopped here ends when the server sees that nobody
+   follows it. *)
+let login_took ~now ~attempt (request : Wire_model_login.request) result m =
+  match request with
+  | Stop -> (m, [])
+  | Write input ->
+      take ~now ~ko:"로그인 창에 쓰기" ~en:"Writing to a login"
+        (Models_joining.login_took ~attempt input) result m
+
+let login_known ~now ~attempt ~login =
+  take ~now ~ko:"로그인 상태 확인" ~en:"Looking a login up"
+    (Models_joining.login_known ~attempt ~login)
+
+let login_removed ~now ~attempt ~service (result : (unit, Msg.http_error) result) =
+  let result =
+    match result with
+    (* It was gone before this. *)
+    | Ok () | Error (Http_error { status = 404; _ }) -> Ok ()
+    | Error
+        ((Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _) as err) ->
+        Error err
+  in
+  take ~now ~ko:"남은 로그인 지우기" ~en:"Removing a login"
+    (Models_joining.login_removed ~attempt ~service)
+    result
+
+let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
+  match news with
+  | Login_told told -> act (Models_joining.login_told ~attempt told m.runtime.models) m
+  | Login_ended result ->
+      take ~now ~ko:"계정 로그인" ~en:"Signing in to an account"
+        (Models_joining.login_ended ~attempt) result m
+  | Check_told event -> act (Models_joining.check_told ~attempt event m.runtime.models) m
+  | Check_ended result ->
+      let may_be_asked =
+        match result with Ok () -> true | Error err -> may_be_done err
+      in
+      take ~now ~ko:"모델 불러 보기" ~en:"Asking models for an answer"
+        (Models_joining.check_ended ~attempt ~may_be_asked)
+        result m
+
+let listed ~now ~account =
+  take ~now ~ko:"서버의 모델 목록 묻기" ~en:"Asking a server for its models"
+    (Models_joining.listed ~account)
+
+(* {1 The rest} *)
+
 let in_workspace (identity : Wire_common.workspace_identity) (m : Model.t) =
   with_models (Models_store.in_workspace identity m.runtime.models) m
 
 let lost (m : Model.t) =
   let reason = Say.make ~ko:"연결이 바뀌었습니다" ~en:"The connection changed" in
-  with_models (Models_store.lost ~reason m.runtime.models) m
+  with_models (Models_joining.lost ~reason m.runtime.models) m
 
 (* {1 Keys} *)
 

@@ -256,7 +256,7 @@ val sign_in_in_mac_keychain : scope -> bool
 (** Whether [scope] is an official client that keeps its sign-in in the Mac's
     keychain, which a process outside the open Mac login cannot read. Codex
     keeps its sign-in in a file, so its refusal is about the account. A client
-    whose store is not established, such as Antigravity, answers [false]. *)
+    whose store is not established answers [false]. *)
 
 (** Where a scope's credential lives, for the admin account read. It names a
     reference (a row id, an environment variable, a file, a client home),

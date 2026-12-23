@@ -158,9 +158,8 @@ let profiles_of same_profile =
     (match one.space with
      | Some p ->
        let (_, its) = p in
-       if existsb (same_profile its) (profiles_of0 rest)
-       then profiles_of0 rest
-       else its :: (profiles_of0 rest)
+       let others = profiles_of0 rest in
+       if existsb (same_profile its) others then others else its :: others
      | None -> profiles_of0 rest)
   in profiles_of0
 

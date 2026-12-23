@@ -1,8 +1,6 @@
 /**
- * Single SSOT Registry for all Global & Contextual Dashboard Keyboard Shortcuts.
- *
- * Powers both the accessible `?` Shortcut Help Modal and bilingual `ko` | `en`
- * documentation without duplicating key bindings across components.
+ * The text of the `?` shortcut help. No key is dispatched from here: each screen matches its own
+ * keys, and some that work inside one panel only (image zoom, wiki save) are not listed.
  */
 
 import { type BilingualCopy, type UiLang, resolveCopy } from '../lib/copy'

@@ -1709,9 +1709,9 @@ let carried_addon_setup_cmd =
          ; `P
              "dos-machine-host and msx-machine-host run on the host. They are written only \
               with --host-packages, which an install passes when it put their workers \
-              beside this masc. webhook, camera, operator-quiz and signal-triggers also \
-              run on the host; their worker, masc-addon-worker, is installed with every \
-              masc, so they are written without --host-packages. \
+              beside this masc. webhook, camera, operator-quiz, signal-triggers and \
+              trpg-table also run on the host; their worker, masc-addon-worker, is \
+              installed with every masc, so they are written without --host-packages. \
               A declaration that names one finds its worker beside masc."
          ; `P
              "A declaration uses one of these packages with package = \"<name>\". This \
@@ -1719,7 +1719,7 @@ let carried_addon_setup_cmd =
               stop the others, and the exit status is 1 when any failed."
          ; `P
              "--declared installs the packages the workspace's Lane declarations name \
-              with package, and always the four masc-addon-worker runs, so a module \
+              with package, and always the ones masc-addon-worker runs, so a module \
               made in the Dashboard finds its package. The release installer runs it \
               so on every install."
          ; `P
@@ -1740,7 +1740,7 @@ let carried_addon_setup_cmd =
           & flag
           & info [ "declared" ]
               ~doc:"Install the packages the workspace's Lane declarations name with package, \
-                    and the four masc-addon-worker runs.")
+                    and the ones masc-addon-worker runs.")
       $ Arg.(
           value
           & flag

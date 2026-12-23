@@ -70,15 +70,15 @@ masc 서버가 이 패키지를 같이 가지고 있습니다. 따로 받을 것
 ### 2. 낭독 모델 정하기
 
 `runtime.toml` 에 표 둘을 넣습니다. `narrate` 는 장면을 쓰고, `draw` 는 장면의 그림을 그립니다. 같은 모델을 써도 됩니다.
-`<runtime id>.<model id>` 자리에는 이 작업 공간의 runtime 과 모델 이름을 씁니다.
+`<service>` 와 `<model>` 자리에는 이 작업 공간의 서비스와 모델 이름을 씁니다.
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.trpg-table.draw]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 32768
 ```
 

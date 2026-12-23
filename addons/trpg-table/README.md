@@ -426,11 +426,11 @@ same model may do both:
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.trpg-table.draw]
-slots = ["<runtime id>.<model id>"]
+steps = [{ service = "<service>", model = "<model>" }]
 max_output_tokens = 32768
 ```
 

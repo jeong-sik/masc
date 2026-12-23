@@ -45,15 +45,16 @@ let open_now (store : Models_store.t) =
 let sent =
   Alcotest.list
     (Alcotest.testable
-       (fun ppf (request : Models_save.request) ->
+       (fun ppf (request : Models_request.t) ->
          match request with
-         | Read -> Format.pp_print_string ppf "read the settings"
-         | Write { expected_revision; changes } ->
-             Yojson.Safe.pretty_print ppf (body ~expected_revision changes))
+         | Settings Read -> Format.pp_print_string ppf "read the settings"
+         | Settings (Write { expected_revision; changes }) ->
+             Yojson.Safe.pretty_print ppf (body ~expected_revision changes)
+         | _ -> Format.pp_print_string ppf "something that is not about the settings")
        ( = ))
 
-let writes changes : Models_save.request list =
-  [ Write { expected_revision = "r1"; changes = Edit changes } ]
+let writes changes : Models_request.t list =
+  [ Settings (Write { expected_revision = "r1"; changes = Edit changes }) ]
 
 let specs (settings : Wire_models.t) name =
   let order = List.find (fun (o : order) -> String.equal o.name name) settings.orders in
@@ -198,7 +199,7 @@ let test_a_whole_name_stands_first () =
     match Models_panel.find_keeper query with
     | Keepers finder ->
         List.map (fun (k : keeper) -> k.name) (Models_panel.keepers settings finder)
-    | Model _ | Orders _ | Menu _ | Value _ -> Alcotest.fail "a list of Keepers"
+    | _ -> Alcotest.fail "a list of Keepers"
   in
   Alcotest.(check (list string)) "part of a name keeps the order of the list"
     [ "triage-night"; "triage" ] (found "tria");
@@ -299,7 +300,9 @@ let test_the_last_step_taken_out_twice () =
   let settings = Fixture.settings in
   let store, _ = press (letters "d") (on_step "긴 글" 1 settings) in
   let store, _ =
-    Models_store.answered (Ok (Saved { revision = "r2"; undo = None; warnings = [] })) store
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; warnings = []; connected = None }))
+      store
   in
   let left = without_step settings "긴 글" 1 in
   let store = read left store in
@@ -341,7 +344,9 @@ let test_the_other_step_with_the_same_model () =
     ((read left (on_step "main" 2 settings)).place.row = None);
   let store, _ = press (letters "d") (on_step "main" 2 settings) in
   let store, _ =
-    Models_store.answered (Ok (Saved { revision = "r2"; undo = None; warnings = [] })) store
+    Models_store.answered
+      (Ok (Saved { revision = "r2"; undo = None; warnings = []; connected = None }))
+      store
   in
   Alcotest.(check bool) "nor the next to go when the person takes one out" true
     (is_on "main" 2 left (read left store))

@@ -8,12 +8,52 @@ type keepers_of = { order : string option; marked : string list }
 type 'a finder = { subject : 'a; query : string; chosen : string option }
 type does = Save of Models_edit.t | Write of Models_value.t | Remove of string
 
+type cost =
+  | Not_asked
+  | Steps of { places : Wire_models_answer.place list; cursor : int }
+  | Whole_orders of string list
+
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
   | Orders of orders_for finder
   | Menu of { row : Models_rows.t; chosen : does option }
   | Value of { value : Models_value.t; text : string; opened_with : string }
+  | Connect of Models_connect.t
+  | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+  | Joining of Models_save.joining
+  | Check of Models_check.t
+  | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      attempt : int option;
+    }
+
+let takes_text = function
+  | Model _ | Keepers _ | Orders _ | Value _ -> true
+  | Connect connect -> Models_connect.takes_text connect
+  | Get_in { entry; _ } -> Models_entry.takes_text entry
+  | Menu _ | Joining _ | Check _ | Disconnect _ | Remove_login _ -> false
+
+let awaits_login = function
+  | Get_in { entry; _ } -> Models_entry.awaits_login entry
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Joining _ | Check _
+  | Disconnect _ | Remove_login _ ->
+      false
+
+let joining = function
+  | Joining joining -> Some joining
+  | Model _ | Keepers _ | Orders _ | Value _ | Connect _ | Menu _ | Get_in _ | Check _
+  | Disconnect _ | Remove_login _ ->
+      None
+
+let unread ~why = function
+  | Connect Reading -> Connect (Unread why)
+  | ( Connect (Unread _ | Open _)
+    | Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Get_in _ | Joining _ | Check _
+    | Disconnect _ | Remove_login _ ) as panel ->
+      panel
 
 (* {1 Lists} *)
 
@@ -79,7 +119,7 @@ let write settings value =
   let now = Models_value.now settings value in
   Value { value; text = now; opened_with = now }
 
-let follow ~before ~(after : Wire_models.t) panel =
+let follow ~(before : Wire_models.t) ~(after : Wire_models.t) panel =
   let still_there =
     List.filter (fun name ->
         List.exists (fun (k : keeper) -> String.equal k.name name) after.keepers)
@@ -91,7 +131,13 @@ let follow ~before ~(after : Wire_models.t) panel =
       Keepers { finder with subject = { finder.subject with marked } }
   | Orders ({ subject = Keepers_go names; _ } as finder) ->
       Orders { finder with subject = Keepers_go (still_there names) }
-  | Orders { subject = Users_go _; _ } | Menu _ | Value _ -> panel
+  (* Other steps can call only this account by now, so the question starts over. *)
+  | Disconnect { account; cost = _ } when not (String.equal before.revision after.revision) ->
+      Disconnect { account; cost = Not_asked }
+  | Orders { subject = Users_go _; _ }
+  | Menu _ | Value _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Remove_login _ ->
+      panel
 
 (* {1 The menu of a line} *)
 
@@ -243,7 +289,12 @@ let lost settings panel =
     if is_gone && items <> [] then Some Models_words.choose_again else None
   in
   match panel with
-  | Model _ | Value _ -> None
+  | Model _ | Value _
+  | Connect (Reading | Unread _ | Open { page = Choosing _ | Own _; _ })
+  | Get_in _ | Joining _ | Check _ | Disconnect _ | Remove_login _ ->
+      None
+  | Connect (Open { page = Placing { chosen; _ }; _ }) ->
+      among Fun.id chosen (Models_connect.places settings)
   | Keepers finder -> among keeper_name finder.chosen (keepers settings finder)
   | Orders finder -> among order_name finder.chosen (orders settings finder)
   | Menu { row; chosen } -> (

@@ -1,9 +1,12 @@
-(** What the Models screen of the TUI sends to save, read by
-    [Runtime_models_wire], which reads it on the server. *)
+(** What the Models screen of the TUI sends, read by the modules that read it on
+    the server. *)
 
 open Alcotest
+module Check = Masc_tui_protocol.Wire_model_check
+module Connection = Server_model_connection
 module Edit = Runtime_models_edit
 module Effort = Llm_provider.Reasoning_effort
+module Kept_login = Masc_tui_protocol.Wire_model_kept_login
 module Schema = Runtime_schema
 module Screen = Masc_tui_protocol.Wire_models
 module Sent = Masc_tui_protocol.Wire_models_write
@@ -165,7 +168,14 @@ let changes : (Sent.change * Edit.change) list =
     (Setting (Set_context_cap { tokens = None }), Set_context_cap None);
     ( Setting
         (Describe_model
-           { service = "own"; model; max_context = 262_144; tools_support = Some true })
+           {
+             service = "own";
+             model;
+             max_context = 262_144;
+             tools_support = Some true;
+             efforts = None;
+             images_support = None;
+           })
     , Describe_model
         {
           service = http;
@@ -175,6 +185,25 @@ let changes : (Sent.change * Edit.change) list =
           efforts = None;
           images_support = None;
         } );
+    ( Setting
+        (Describe_model
+           {
+             service = "own";
+             model;
+             max_context = 262_144;
+             tools_support = Some true;
+             efforts = Some [ Effort_low; Effort_high ];
+             images_support = Some true;
+           })
+    , Describe_model
+        {
+          service = http;
+          model;
+          max_context = Some 262_144;
+          tools_support = Some true;
+          efforts = Some (Some [ Low; High ]);
+          images_support = Some (Some true);
+        } );
     ( Setting (Forget_model { service = "own"; model })
     , Forget_model { service = http; model } );
     (Setting (Enable_account { account = "own"; enabled = false }), account ~enabled:false ());
@@ -183,6 +212,8 @@ let changes : (Sent.change * Edit.change) list =
     , account ~max_concurrent:(Some 4) () );
     ( Setting (Limit_account { account = "own"; max_concurrent = None })
     , account ~max_concurrent:None () );
+    ( Setting (Disconnect_account { account = "own"; with_steps = true })
+    , Disconnect_account { account = "own"; with_steps = true } );
     ( Set_job_steps { job = "verifier_exact"; steps = Some [ spec ] }
     , job ~steps:(Some [ step ]) "verifier_exact" );
     (Set_job_steps { job = "quiz/grade"; steps = None }, job ~steps:None "quiz/grade");
@@ -213,6 +244,78 @@ let test_the_server_reads_every_change () =
   | Error reason ->
       failf "the server cannot read %s: %s" (Yojson.Safe.to_string body) reason
 
+(* {1 Accounts} *)
+
+let accounts : (Sent.connection * Connection.account) list =
+  let row name =
+    match Runtime_model_services.find (Runtime_service.of_name name) with
+    | Some row -> row
+    | None -> failf "the server does not connect %s" name
+  in
+  let into service (way_in : Sent.way_in) (as_read : Connection.way_in) :
+      Sent.connection * Connection.account =
+    ( { target = Of_service { service; way_in }; call = None }
+    , {
+        target = Service { row = row service; way_in = as_read; label = None };
+        call = None;
+      } )
+  in
+  let at key : Sent.connection * Connection.account =
+    let address = "http://127.0.0.1:8000" and label = "Lab" in
+    ( { target = At_address { address; key; label }; call = None }
+    , { target = Own_server { address; key; label }; call = None } )
+  in
+  [
+    into "claude-code" Own_login Own_login;
+    into "codex" (Kept_login "one") (Kept_login "one");
+    into "claude-code" (Finished_login "two") (Finished_login "two");
+    into "deepseek" (Variable "A_KEY") (Variable "A_KEY");
+    into "deepseek" (Pasted_key "not-a-real-key") (Pasted_key "not-a-real-key");
+    into "ollama" Nothing_asked Unasked;
+    ( {
+        target = Of_service { service = "codex"; way_in = Own_login };
+        call = Some { order = "main"; model = "gpt-6.2-sol"; effort = Some Effort_high };
+      }
+    , {
+        target = Service { row = row "codex"; way_in = Own_login; label = None };
+        call = Some { order = "main"; model = "gpt-6.2-sol"; effort = Some High };
+      } );
+    at None;
+    at (Some "not-a-real-key");
+  ]
+
+let test_the_server_reads_every_connection () =
+  let reads (sent : Sent.changes) (wanted : Connection.wanted) =
+    let body = Yojson.Safe.to_string (Sent.body ~expected_revision:"r1" sent) in
+    let meant : Connection.request = { expected_revision = "r1"; wanted } in
+    match Connection.request_of_body body with
+    | Ok request -> check bool body true (request = meant)
+    | Error reason -> failf "the server cannot read %s: %s" body reason
+  in
+  let along, changes = List.split changes in
+  List.iter
+    (fun ((account : Sent.connection), (meant : Connection.account)) ->
+      reads (Connect { account; along = [] }) (One meant);
+      reads (Connect { account; along }) (Several { accounts = [ meant ]; changes }))
+    accounts
+
+let test_the_server_reads_which_login_goes () =
+  let read ~service ~login =
+    Connection.kept_login_of_body (Yojson.Safe.to_string (Kept_login.body ~service ~login))
+  in
+  check bool "one of Claude Code" true
+    (read ~service:"claude-code" ~login:"one" = Ok (Runtime_account_home_layout.Claude_home, "one"));
+  check bool "one of Codex" true
+    (read ~service:"codex" ~login:"two" = Ok (Runtime_account_home_layout.Codex_home, "two"))
+
+let test_the_server_reads_what_to_ask () =
+  match
+    Server_model_check.steps_of_body
+      (Yojson.Safe.to_string (Check.body [ spec; bare_spec ]))
+  with
+  | Ok steps -> check bool "each step as an order has it" true (steps = [ step; bare_step ])
+  | Error reason -> failf "the server cannot read the steps: %s" reason
+
 let () =
   let case name test = test_case name `Quick test in
   run "Tui_model_changes"
@@ -221,5 +324,8 @@ let () =
         [
           case "the names of the efforts" test_the_efforts_have_the_same_names;
           case "every change" test_the_server_reads_every_change;
+          case "every connection" test_the_server_reads_every_connection;
+          case "which login goes" test_the_server_reads_which_login_goes;
+          case "which steps to ask" test_the_server_reads_what_to_ask;
         ] );
     ]

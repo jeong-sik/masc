@@ -2,7 +2,14 @@ open Masc_tui_core
 open Masc_tui_protocol
 open Wire_models_answer
 
-type action = Change of Models_edit.t | Take_back | Read_file
+type joining = {
+  connection : Wire_models_write.connection;
+  label : string;
+  suggested : Wire_model_connections.suggestion option;
+}
+
+type joined = { account : string; places : places; began : bool }
+type action = Change of Models_edit.t | Connect of joining | Take_back | Read_file
 
 type sent = {
   action : action;
@@ -25,7 +32,12 @@ type progress =
   | Quiet
   | Sending of sent
   | Rereading of sent
-  | Settling of { action : action; on : string; saved_as : string }
+  | Settling of {
+      action : action;
+      on : string;
+      saved_as : string;
+      joined : joined option;
+    }
   | Stopped of { action : action; why : why }
 
 type undo = { changes : Wire_models_write.undo; again : bool; left : string }
@@ -47,14 +59,21 @@ type failure = { reason : Say.t; may_be_saved : bool }
 let quiet = { progress = Quiet; waiting = []; undo = None; said = None }
 
 (* When the next thing asked for was to take this one back, there is nothing to
-   take back. *)
+   take back. A file that was read before an account is connected takes the account
+   with it. *)
 let stop action why t =
-  let waiting =
-    match t.waiting with
-    | Take_back :: waiting -> waiting
-    | ((Change _ | Read_file) :: _ | []) as waiting -> waiting
-  in
-  { t with progress = Stopped { action; why }; waiting }
+  let stopped action waiting = { t with progress = Stopped { action; why }; waiting } in
+  match action, t.waiting with
+  | Read_file, (Connect _ as connects) :: waiting -> stopped connects waiting
+  | (Change _ | Connect _ | Take_back | Read_file), Take_back :: waiting ->
+      stopped action waiting
+  | ( (Change _ | Connect _ | Take_back | Read_file)
+    , (((Change _ | Connect _ | Read_file) :: _ | []) as waiting) ) ->
+      stopped action waiting
+
+let afresh = function
+  | Change edit -> Change (Models_edit.afresh edit)
+  | (Connect _ | Take_back | Read_file) as action -> action
 
 let unsaved t =
   match t.progress with
@@ -66,6 +85,22 @@ let send ~expected_revision sent t =
   ( { t with progress = Sending sent; said = None },
     [ Write { expected_revision; changes = sent.changes } ] )
 
+(* What is changed along with the account. The settings can have moved on since
+   the window was read, so they are looked at when it is sent. *)
+let along settings ({ connection; suggested; _ } : joining) =
+  match connection.target, suggested with
+  | Of_service { service; _ }, Some model ->
+      Models_edit.begun_with settings (Models_edit.plain ~service model)
+  | Of_service _, None | At_address _, (Some _ | None) -> []
+
+let joined (changes : Wire_models_write.changes) ({ account; places } : connected) =
+  let began =
+    match changes with
+    | Connect { along = _ :: _; _ } -> true
+    | Connect { along = []; _ } | Edit _ | Undo _ -> false
+  in
+  { account; places; began }
+
 let rec start (settings : Wire_models.t) action t =
   let on = settings.revision in
   match action, Wire_models.unread settings with
@@ -76,6 +111,14 @@ let rec start (settings : Wire_models.t) action t =
       in
       send ~expected_revision { action; changes = Edit []; on; says } t
   | (Change _ | Take_back), Some _ -> (stop action File_changed t, [])
+  (* It writes over nothing, so nobody has to say that the file may be read. *)
+  | Connect _, Some _ -> start settings Read_file { t with waiting = action :: t.waiting }
+  | Connect ({ connection; label; _ } as joining), None ->
+      let changes : Wire_models_write.changes =
+        Connect { account = connection; along = along settings joining }
+      in
+      let says = Models_says.connected label in
+      send ~expected_revision:on { action; changes; on; says } t
   | Take_back, None -> (
       match t.undo with
       | None -> next settings t
@@ -102,12 +145,22 @@ and next settings t =
   | [] -> ({ t with progress = Quiet }, [])
   | action :: waiting -> start settings action { t with waiting }
 
+let put_down t =
+  match t.progress with
+  | Stopped _ -> { t with progress = Quiet }
+  | Quiet | Sending _ | Rereading _ | Settling _ -> t
+
+let resume settings t =
+  match t.progress with
+  | Quiet -> next settings t
+  | Sending _ | Rereading _ | Settling _ | Stopped _ -> (t, [])
+
 let ask settings action t =
   match t.progress with
   | Sending _ | Rereading _ | Settling _ | Stopped { why = Unknown { since = Not_read; _ }; _ }
     ->
       ({ t with waiting = t.waiting @ [ action ] }, [])
-  | Quiet
+  | Quiet -> resume settings { t with waiting = t.waiting @ [ action ] }
   | Stopped
       {
         why =
@@ -122,12 +175,12 @@ let ask settings action t =
 let has_it (settings : Wire_models.t) ~on ~saved_as =
   String.equal settings.revision saved_as || not (String.equal settings.revision on)
 
-(* Whether the settings say all that was asked for. They cannot tell when it was to
-   take a save back. *)
+(* Whether the settings say all that was asked for. That a save was taken back or an
+   account connected cannot be told from them. *)
 let have_it settings (sent : sent) =
   match sent.changes with
   | Edit changes -> List.for_all (Models_landed.holds settings) changes
-  | Undo _ -> false
+  | Connect _ | Undo _ -> false
 
 (* Nobody said what takes it back. *)
 let found sent t =
@@ -141,10 +194,11 @@ let read (settings : Wire_models.t) t =
     (t, requests, Some action)
   in
   match t.progress with
-  | Quiet | Sending _
+  | Quiet -> goes_on (resume settings t)
+  | Sending _
   | Stopped { why = Refused _ | Overtaken | File_changed | Obstacle _ | Not_saved _; _ } ->
       stays t
-  | Settling { action; on; saved_as } ->
+  | Settling { action; on; saved_as; joined = _ } ->
       if has_it settings ~on ~saved_as then has_landed action t else stays t
   | Stopped { action; why = Unknown { reason; sent; since = _ } } ->
       let looked since =
@@ -156,21 +210,24 @@ let read (settings : Wire_models.t) t =
       else looked Moved_on
   | Rereading ({ action; changes; on; _ } as sent) -> (
       match action, Wire_models.unread settings with
-      | Read_file, _ -> goes_on (start settings action t)
+      | Read_file, _ | Connect _, Some _ -> goes_on (start settings action t)
       | (Change _ | Take_back), Some _ -> stays (stop action File_changed t)
-      | (Change _ | Take_back), None when String.equal settings.revision on ->
+      | (Change _ | Connect _ | Take_back), None when String.equal settings.revision on ->
           (* Sending it again would only be answered the same way. *)
           stays (stop action (Not_saved None) t)
       | (Change _ | Take_back), None when have_it settings sent ->
           has_landed action (found sent t)
+      (* It writes over nothing. *)
+      | Connect _, None -> goes_on (start settings action t)
       | Take_back, None ->
           (* It writes over whatever is there now. *)
           stays (stop action Overtaken t)
       | Change edit, None -> (
+          let now = Models_edit.afresh edit in
           match Models_edit.changes settings edit with
-          | Ok again when Wire_models_write.Edit again <> changes ->
+          | Ok again when now = edit && Wire_models_write.Edit again <> changes ->
               stays (stop action Overtaken t)
-          | Ok _ | Error _ -> goes_on (start settings action t)))
+          | Ok _ | Error _ -> goes_on (start settings (Change now) t)))
 
 let no_answer reason sent = Unknown { reason; sent; since = Not_read }
 
@@ -184,11 +241,12 @@ let unable = function
   | Request_refused _ | Nobody_answers _ | Count_missing _ | Deadline_missing _
   | Limit_missing _ | Reads_no_images _ | Makes_no_images _ | Accounts_undecided _
   | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
-  | Differs_only_in_case _ | Invalid _ ->
+  | Differs_only_in_case _ | Already_connected _ | Login_not_finished
+  | Not_on_this_computer _ | Not_a_key | Key_refused | Not_a_model_server _ | Invalid _ ->
       None
 
 let passing_over settings refusals = function
-  | Take_back | Read_file -> None
+  | Connect _ | Take_back | Read_file -> None
   | Change edit ->
       Models_edit.passing_over settings (List.filter_map unable refusals) edit
       |> Option.map (fun edit -> Change edit)
@@ -198,30 +256,37 @@ let as_shown (settings : Wire_models.t) { action; on; _ } refusals =
   match action with
   | Change edit when String.equal settings.revision on ->
       List.map (renumber (Models_edit.number_now settings edit)) refusals
-  | Change _ | Take_back | Read_file -> refusals
+  | Change _ | Connect _ | Take_back | Read_file -> refusals
 
 let answered settings answer t =
   match t.progress with
   | Quiet | Rereading _ | Settling _ | Stopped _ -> (t, [])
-  | Sending ({ action; on; says; _ } as sent) -> (
+  | Sending ({ action; changes; on; says } as sent) -> (
       match answer with
-      | Ok (Saved { revision; undo; warnings }) ->
+      | Ok (Saved { revision; undo; warnings; connected }) ->
           let took_back =
             match action, t.undo with
             | Take_back, Some { again; _ } -> not again
-            | Take_back, None | (Change _ | Read_file), _ -> false
+            | Take_back, None | (Change _ | Connect _ | Read_file), _ -> false
           in
           let t =
             {
               t with
-              progress = Settling { action; on; saved_as = revision };
+              progress =
+                Settling
+                  {
+                    action;
+                    on;
+                    saved_as = revision;
+                    joined = Option.map (joined changes) connected;
+                  };
               undo =
                 (match action, undo with
                  (* It changed nothing, so the save before it is still the last. *)
                  | Read_file, _ -> t.undo
                  | Change _, Some undo when Wire_models_write.takes_nothing_back undo ->
                      t.undo
-                 | (Change _ | Take_back), _ ->
+                 | (Change _ | Connect _ | Take_back), _ ->
                      Option.map
                        (fun changes -> { changes; again = took_back; left = revision })
                        undo);
@@ -264,19 +329,18 @@ let go_on settings t =
   | Quiet | Sending _ | Rereading _ | Settling _ -> (t, [])
   | Stopped { action; why } -> (
       match action, why with
-      | (Change _ | Take_back | Read_file), Unknown { since = Not_read; _ } -> (t, [ Read ])
+      | (Change _ | Connect _ | Take_back | Read_file), Unknown { since = Not_read; _ } ->
+          (t, [ Read ])
       (* The file can be corrected meanwhile, whatever was wrong with it. *)
       | Read_file, _ -> start settings action t
-      | (Change _ | Take_back), (Refused _ | Obstacle _) -> (t, [])
+      | (Change _ | Connect _ | Take_back), (Refused _ | Obstacle _) -> (t, [])
       | Take_back, (Overtaken | Unknown { since = Moved_on; _ }) ->
           start settings action (on_what_is_there settings t)
-      | Change _, (Overtaken | Not_saved _ | Unknown { since = As_before | Moved_on; _ })
+      | ( (Change _ | Connect _)
+        , (Overtaken | Not_saved _ | Unknown { since = As_before | Moved_on; _ }) )
       | Take_back, (Not_saved _ | Unknown { since = As_before; _ }) ->
-          start settings action t
-      | (Change _ | Take_back), File_changed ->
-          start settings Read_file { t with waiting = action :: t.waiting })
+          start settings (afresh action) t
+      | (Change _ | Connect _ | Take_back), File_changed ->
+          start settings Read_file { t with waiting = afresh action :: t.waiting })
 
-let let_go settings t =
-  match t.progress with
-  | Stopped _ -> next settings t
-  | Quiet | Sending _ | Rereading _ | Settling _ -> (t, [])
+let let_go settings t = resume settings (put_down t)

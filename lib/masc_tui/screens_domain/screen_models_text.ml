@@ -3,18 +3,21 @@ open Masc_tui_term
 module Standing = Masc_tui_store.Models_standing
 
 type ink = Title | Bright | Plain | Soft | Faint | Accent | Good | Resting | Bad
-type piece = { ink : ink; text : string }
+type piece = { ink : ink; text : string; opens : string option }
 
-let text ink text = { ink; text = Text_util.sanitize_single_line text }
-let cell ink width content = { ink; text = Grapheme.pad_right ~width (text ink content).text }
+let raw ink text = { ink; text; opens = None }
+let text ink text = raw ink (Text_util.sanitize_single_line text)
+let spaced ink text = raw ink (Text_util.sanitize_literal_line text)
+let link ink address = { (text ink address) with opens = Some address }
+let cell ink width content = raw ink (Grapheme.pad_right ~width (text ink content).text)
 
 let number ink width content =
   let piece = text ink content in
   let short = Int.max 0 (width - Grapheme.display_width piece.text) in
   { piece with text = String.make short ' ' ^ piece.text }
 
-let gap width = { ink = Plain; text = String.make (Int.max 0 width) ' ' }
-let then_ = { ink = Faint; text = Masc_tui_ui.Typography.sep_dot }
+let gap width = raw Plain (String.make (Int.max 0 width) ' ')
+let then_ = raw Faint Masc_tui_ui.Typography.sep_dot
 
 let dot (tone : Standing.tone) =
   let ink, glyph =
@@ -24,7 +27,7 @@ let dot (tone : Standing.tone) =
     | Needs_person -> (Bad, Glyph.Live_failing)
     | Off -> (Faint, Glyph.Separator_dot)
   in
-  { ink; text = Glyph.to_utf8 glyph }
+  raw ink (Glyph.to_utf8 glyph)
 
 let repeated glyph count =
   String.concat "" (List.init (Int.max 0 count) (fun _ -> Glyph.to_utf8 glyph))
@@ -34,11 +37,11 @@ let bar ink width part =
   let cells = Float.to_int (Float.round (part *. Float.of_int width)) in
   let filled = Int.max (if part > 0.0 then 1 else 0) (Int.min width cells) in
   [
-    { ink; text = repeated Glyph.Box_heavy_h filled };
-    { ink = Faint; text = repeated Glyph.Box_h (width - filled) };
+    raw ink (repeated Glyph.Box_heavy_h filled);
+    raw Faint (repeated Glyph.Box_h (width - filled));
   ]
 
-let caret = { ink = Accent; text = "▏" }
+let caret = raw Accent "▏"
 let width pieces =
   List.fold_left (fun sum piece -> sum + Grapheme.display_width piece.text) 0 pieces
 
@@ -123,9 +126,14 @@ let paint grid ~(rect : Rect.t) ~theme ~bg { left; right } =
     let room = until - x in
     if room <= 0 then until
     else
-      let write text =
-        Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style:(style theme ~bg piece.ink) text
+      let style =
+        let plain = style theme ~bg piece.ink in
+        match piece.opens with
+        | None -> plain
+        | Some address ->
+            Style.with_hyperlink (Cell_grid.intern_hyperlink grid address) plain
       in
+      let write text = Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text in
       if Grapheme.display_width piece.text <= room then x + write piece.text
       else
         let words = without_blanks_after piece.text in

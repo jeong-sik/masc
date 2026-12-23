@@ -514,7 +514,7 @@ D3~D6 은 2026-11-21 에 운영자에게 권고를 알렸다. 다른 지시가 �
 - inventory 응답을 TUI 말고 누가 읽는지 다 찾지 않았다. L5 에서 찾는다.
 - 「작은 묶음일수록 decode 가 통과한다」는 재지 않았다. §4.1 은 그 말에 기대지 않는다.
 - L3 에서 정했다: pass 는 메모리가 다음 요청을 내지 않을 때까지 묻는다. 그래서 분류가 진전해도 owner 를 다시 깨우지 않는다. 진전한 pass 가 스스로 깨우는 것은 briefing 이 진전했을 때뿐이다.
-- L3 에서 정했다: 요청은 모두 `Request.prepare` 로 만든다. 원장은 앞 답이 들어간 원장이다(§4.1 「새 원장으로 만든다」). 그대로 묻는 절반은 제 크기를 `Up_to` 로 준다. 큐레이터는 `Request.narrow` 를 부르지 않는다. execution capture 는 아직 부른다.
+- L3 에서 정했다: 요청은 모두 `Request.prepare` 로 만든다. 원장은 앞 답이 들어간 원장이다(§4.1 「새 원장으로 만든다」). 그대로 묻는 절반은 제 크기를 `Up_to` 로 준다.
 - `request`는 세대를 바꾸고 메모리를 비운다. 분류와 briefing 결과를 저장하기 전에 발급한 요청이 여전히 유효한지 확인한다. 이미 쓰기 승인을 받은 저장이 끝난 뒤에 초기화한다. 초기화 뒤에 도착한 이전 응답은 원장이나 briefing에 반영하지 않는다. lane 변경은 깨우기만 하고, 다음 pass가 시작하며 비운다(§4.3).
 - L3 에서 정했다: 깨운 까닭은 commit 알림, lane 변경, `request`, 진전한 briefing 이 `Commit` 이고 60초 깨우기만 `Tick` 이다. 60초 깨우기는 앞 pass 가 `Lane_silent`, `Not_asked Replacement_in_progress`, `Host_failed` 로 끝났거나 briefing 이 실패했을 때만 깨운다.
 - L3 에서 정했다: `step_end` 의 이름은 `Nothing_pending`, `Not_asked`, `Drained`, `Lane_silent`, `Host_failed` 이고 `host_step` 은 `Reading`, `Preparing`, `Walking`, `Recording`, `Deciding` 이다.

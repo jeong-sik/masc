@@ -17,10 +17,6 @@ type error =
     frame holds. [Up_to n] takes at most [n], a count earlier provider answers
     support. *)
 type size = Fill_frame | Up_to of int
-val size_to_json : size -> Yojson.Safe.t
-(** [null] for [Fill_frame], the count for [Up_to]. *)
-val size_of_json : Yojson.Safe.t -> (size, string) result
-(** The inverse of {!size_to_json}; a count below one is refused. *)
 
 val error_to_string : error -> string
 
@@ -41,12 +37,8 @@ type ids
 type batch = private
   { rows : row list  (** selected facts in [pending] order *)
   ; selected : Workspace_memory_ledger.pending_fact list  (** the facts of [rows] *)
-  ; size : size
-        (** The size the batch was prepared for; a narrowed child keeps its
-            parent's. [selected] can be shorter: the frame or the backlog
-            stopped it first. *)
-  ; input : Yojson.Safe.t  (** as [build] lays it out; a restore builds it again *)
-  ; rendered_prompt : string  (** [render input]; never stored *)
+  ; input : Yojson.Safe.t
+  ; rendered_prompt : string  (** [render input] *)
   ; ids : ids
   ; index_stats : Keeper_memory_search_index.batch_stats
   }
@@ -54,7 +46,7 @@ type batch = private
     its Keeper, source path and current ledger membership), each referenced
     claim once in [claims] and each referenced conflict once in [conflicts].
     [new_facts] names the selected facts and their neighbors by short
-    request-local ids. Ledger hashes stay in the host snapshot. *)
+    request-local ids. Ledger hashes stay with the host. *)
 
 val selected_ids : batch -> (string * Workspace_memory_ledger.pending_fact) list
 (** The request-local id of every selected fact, in row order. The model
@@ -65,21 +57,6 @@ val claim_ids : batch -> (string * string) list
 
 val conflict_ids : batch -> (string * string) list
 (** [(request-local id, conflict_id)] for every conflict the request shows. *)
-
-val batch_to_json : batch -> Yojson.Safe.t
-val batch_of_json
-  :  ledger:Workspace_memory_ledger.t
-  -> render:(Yojson.Safe.t -> (string, string) result)
-  -> Yojson.Safe.t
-  -> (batch, error) result
-(** Strict snapshot of the complete original batch, not a new retrieval.
-    Rebuilds the input and id map from the snapshot rows and the captured
-    [ledger] and refuses any difference, so every membership and entry text
-    the model saw is the captured ledger's. Also refuses a neighbor owned by
-    its selected fact's Keeper, a repeated fact and a selected fact already
-    disposed in that ledger. The snapshot holds no rendered prompt: [render]
-    renders it again from the rebuilt input, so the caller passes the
-    captured template and keeps evidence of the prompt it sent. *)
 
 val prepare
   :  neighbor_limit:int
@@ -122,15 +99,3 @@ val prepare
     that worker. Without a pool, outside Eio, or already on a pool worker, the
     same computation runs inline. Exceptions propagate without replay; caller
     cancellation joins entered worker cleanup before returning. *)
-
-val narrow
-  :  render:(Yojson.Safe.t -> (string, string) result)
-  -> ledger:Workspace_memory_ledger.t
-  -> batch
-  -> (batch option, error) result
-(** Call only after an actual provider input-size or classification
-    output-limit refusal. Keep the oldest half of the selected rows with their
-    complete neighbors, rebuilt against [ledger], the parent's captured
-    ledger. The index is not queried again and nothing live is read, so one
-    parent always yields the same child. [Ok None] means only one indivisible
-    row remains. *)

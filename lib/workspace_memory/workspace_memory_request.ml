@@ -19,8 +19,7 @@ type row =
   }
 
 type ids =
-  { fact_ids : (string * Ledger.fact_ref) list
-  ; claim_ids : (string * string) list
+  { claim_ids : (string * string) list
   ; conflict_ids : (string * string) list
   ; selected_ids : (string * Ledger.pending_fact) list
   }
@@ -28,7 +27,6 @@ type ids =
 type batch =
   { rows : row list
   ; selected : Ledger.pending_fact list
-  ; size : size
   ; input : Yojson.Safe.t
   ; rendered_prompt : string
   ; ids : ids
@@ -59,9 +57,6 @@ let keeper_id = function
 let path_json = function
   | Ledger.Ordinary _ -> `Null
   | Ledger.Source_bound { path; _ } -> `String path
-
-let claim_sha256 = function
-  | Ledger.Ordinary { claim_sha256; _ } | Ledger.Source_bound { claim_sha256; _ } -> claim_sha256
 
 (* A local id names one fact, claim or conflict inside one request. Facts are
    numbered by first appearance: every selected fact in row order, then each
@@ -146,144 +141,18 @@ let build ~ledger rows =
       rows in
   Ok (`Assoc ["new_facts", `List (List.map snd new_facts); "facts", `List (List.rev shown);
               "claims", `List claim_rows; "conflicts", `List conflict_rows],
-      { fact_ids = List.map (fun (id, (pending : Ledger.pending_fact)) -> id, pending.fact) facts
-      ; claim_ids = List.rev claims.listed
+      { claim_ids = List.rev claims.listed
       ; conflict_ids = List.rev conflicts.listed
       ; selected_ids = List.map fst new_facts })
 
-let check_rows rows =
-  let rec selected seen = function
-    | [] -> Ok ()
-    | (row : row) :: rest ->
-      if Fact_map.mem row.fact.fact seen then Error "a request selects one fact twice"
-      else selected (Fact_map.add row.fact.fact () seen) rest in
-  let neighbors (row : row) =
-    let owner = keeper_id row.fact.fact in
-    let rec loop seen = function
-      | [] -> Ok ()
-      | (neighbor : Ledger.pending_fact) :: rest ->
-        if String.equal (keeper_id neighbor.fact) owner
-        then Error "a neighbor belongs to the selected fact's Keeper"
-        else if Fact_map.mem neighbor.fact seen then Error "a row repeats a neighbor"
-        else loop (Fact_map.add neighbor.fact () seen) rest in
-    loop Fact_map.empty row.neighbors in
-  let* () = selected Fact_map.empty rows in
-  let* () = Masc_result_list.iter neighbors rows in
-  Ok ()
-
-(* The model reads the input as [build] lays it out. A restore builds it again
-   from the snapshot rows and the captured ledger, so it renders the same prompt. *)
-let rendered ~render ~size ~index_stats rows input ids =
-  let* rendered_prompt = render input |> Result.map_error (fun detail -> Render_failed detail) in
-  Ok { rows; selected = List.map (fun (row : row) -> row.fact) rows; size; input; rendered_prompt; ids; index_stats }
-
-let render_batch ~render ~ledger ~size ~index_stats rows =
+let render_batch ~render ~ledger ~index_stats rows =
   let* input, ids = build ~ledger rows |> Result.map_error (fun detail -> Invalid_batch detail) in
-  rendered ~render ~size ~index_stats rows input ids
+  let* rendered_prompt = render input |> Result.map_error (fun detail -> Render_failed detail) in
+  Ok { rows; selected = List.map (fun (row : row) -> row.fact) rows; input; rendered_prompt; ids; index_stats }
 
 let selected_ids batch = batch.ids.selected_ids
 let claim_ids batch = batch.ids.claim_ids
 let conflict_ids batch = batch.ids.conflict_ids
-
-let batch_schema = "workspace.memory.classification-batch.v5"
-
-(* [null] is [Fill_frame]: no count bound, the frame decides. *)
-let size_to_json = function
-  | Fill_frame -> `Null
-  | Up_to count -> `Int count
-let size_of_json = function
-  | `Null -> Ok Fill_frame
-  | `Int count when count >= 1 -> Ok (Up_to count)
-  | _ -> Error "up_to must be null or a positive fact count"
-
-let batch_to_json (batch : batch) =
-  let stats = batch.index_stats in
-  let pairs field values =
-    `List (List.map (fun (local, value) -> `Assoc ["id", `String local; field, value]) values) in
-  `Assoc ["schema", `String batch_schema; "up_to", size_to_json batch.size; "input", batch.input;
-    "facts", pairs "fact" (List.map (fun (id, fact) -> id, Ledger.fact_ref_to_json fact) batch.ids.fact_ids);
-    "claims", pairs "claim_id" (List.map (fun (id, claim) -> id, `String claim) batch.ids.claim_ids);
-    "conflicts", pairs "conflict_id"
-      (List.map (fun (id, conflict) -> id, `String conflict) batch.ids.conflict_ids);
-    "index_stats", `Assoc ["index_builds", `Int stats.index_builds;
-      "indexed_rows", `Int stats.indexed_rows; "queries_executed", `Int stats.queries_executed]]
-
-let snapshot_fields required = Json_decode_fields.object_fields ~context:"batch snapshot" ~required
-let snapshot_text = function
-  | `String value when String.trim value <> "" -> Ok value
-  | _ -> Error "batch snapshot expects nonblank text"
-let snapshot_array decode = function
-  | `List rows -> Masc_result_list.map decode rows
-  | _ -> Error "batch snapshot expects an array"
-let snapshot_pairs field decode json =
-  snapshot_array (fun row ->
-    let* fields = snapshot_fields ["id"; field] row in
-    let* id = snapshot_text (List.assoc "id" fields) in
-    let* value = decode (List.assoc field fields) in
-    Ok (id, value)) json
-
-let batch_of_json ~ledger ~render json =
-  let decode () =
-    let* fields = snapshot_fields
-        ["schema"; "up_to"; "input"; "facts"; "claims"; "conflicts"; "index_stats"] json in
-    let* schema = snapshot_text (List.assoc "schema" fields) in
-    let* () = if String.equal schema batch_schema then Ok () else Error "unknown classification batch schema" in
-    let* size = size_of_json (List.assoc "up_to" fields) in
-    let* fact_ids = snapshot_pairs "fact" Ledger.fact_ref_of_json (List.assoc "facts" fields) in
-    let* claim_ids = snapshot_pairs "claim_id" snapshot_text (List.assoc "claims" fields) in
-    let* conflict_ids = snapshot_pairs "conflict_id" snapshot_text (List.assoc "conflicts" fields) in
-    let input = List.assoc "input" fields in
-    let* input_fields = snapshot_fields ["new_facts"; "facts"; "claims"; "conflicts"] input in
-    let* shown = snapshot_array (fun row ->
-        let* fields = snapshot_fields ["id"; "keeper"; "path"; "claim"; "member_of"] row in
-        let* id = snapshot_text (List.assoc "id" fields) in
-        let* claim = snapshot_text (List.assoc "claim" fields) in
-        Ok (id, claim)) (List.assoc "facts" input_fields) in
-    let refs = texts fact_ids and claims = texts shown in
-    let pending id =
-      match String_map.find_opt id refs, String_map.find_opt id claims with
-      | Some fact, Some claim ->
-        if String.equal (claim_sha256 fact) Agent_core_sha256.(digest_string claim |> to_hex)
-        then Ok { Ledger.fact; claim } else Error "snapshot claim does not match its source hash"
-      | None, (None | Some _) | Some _, None -> Error "snapshot names a fact outside its id map" in
-    let claim_of_local = texts claim_ids in
-    let* rows = snapshot_array (fun row ->
-        let* fields = snapshot_fields ["id"; "neighbors"; "previous_claims"] row in
-        let* fact = let* id = snapshot_text (List.assoc "id" fields) in pending id in
-        let* neighbors = snapshot_array (fun neighbor -> let* id = snapshot_text neighbor in pending id)
-            (List.assoc "neighbors" fields) in
-        let* previous_claims = snapshot_array (fun local ->
-            let* local = snapshot_text local in
-            match String_map.find_opt local claim_of_local with
-            | Some claim_id -> Ok claim_id
-            | None -> Error "snapshot names a previous claim outside its id map")
-            (List.assoc "previous_claims" fields) in
-        Ok { fact; neighbors; previous_claims }) (List.assoc "new_facts" input_fields) in
-    let* () = if rows = [] then Error "classification batch has no selected facts" else check_rows rows in
-    let* () = match size with
-      | Up_to count when List.length rows > count -> Error "snapshot selects more facts than its up_to"
-      | Up_to _ | Fill_frame -> Ok () in
-    let disposed =
-      List.fold_left (fun map (fact, _) -> Fact_map.add fact () map) Fact_map.empty (Ledger.dispositions ledger) in
-    let* () = if List.exists (fun (row : row) -> Fact_map.mem row.fact.fact disposed) rows
-      then Error "snapshot selected fact already has a captured ledger disposition" else Ok () in
-    (* The captured ledger decides every membership and entry text the model
-       saw. Rebuilding from the rows and that ledger and requiring equality
-       binds the request to the before-state its commit changes. *)
-    let* expected, ids = build ~ledger rows in
-    let* () = if Yojson.Safe.equal expected input && ids.fact_ids = fact_ids
-                 && ids.claim_ids = claim_ids && ids.conflict_ids = conflict_ids then Ok ()
-      else Error "snapshot differs from its selected facts or captured ledger context" in
-    let* stats = snapshot_fields ["index_builds"; "indexed_rows"; "queries_executed"] (List.assoc "index_stats" fields) in
-    let count key = match List.assoc key stats with
-      | `Int count when count >= 0 -> Ok count
-      | _ -> Error "snapshot index statistics must be nonnegative integers" in
-    let* index_builds = count "index_builds" in
-    let* indexed_rows = count "indexed_rows" in
-    let* queries_executed = count "queries_executed" in
-    Ok (rows, size, expected, ids, { Index.index_builds; indexed_rows; queries_executed }) in
-  let* rows, size, input, ids, index_stats = decode () |> Result.map_error (fun detail -> Invalid_batch detail) in
-  rendered ~render ~size ~index_stats rows input ids
 
 (* Rows ranked so far, newest first, for the first [count] pending facts. *)
 type ranked = { rows_rev : row list; count : int }
@@ -322,7 +191,7 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
       let attempt ranked prefix =
         let* ranked = rank_through ~rank ~sources ~previous_claims pending ranked prefix in
         let rows = List.take prefix (List.rev ranked.rows_rev) in
-        let* batch = render_batch ~render ~ledger ~size ~index_stats:unranked rows in
+        let* batch = render_batch ~render ~ledger ~index_stats:unranked rows in
         let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
         Ok (ranked, batch, bytes) in
       (* Bytes nearly always grow with the prefix, so doubling then bisecting
@@ -352,7 +221,7 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
         | neighbors ->
           let attempt_neighbors count =
             let trimmed = { row with neighbors = List.take count neighbors } in
-            let* batch = render_batch ~render ~ledger ~size ~index_stats:unranked [ trimmed ] in
+            let* batch = render_batch ~render ~ledger ~index_stats:unranked [ trimmed ] in
             let* bytes = measure batch |> Result.map_error (fun detail -> Measure_failed detail) in
             Ok (batch, bytes)
           in
@@ -395,14 +264,3 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
     (* Every ranking this preparation ran, kept or not, is the batch's work. *)
     Result.map (Option.map (fun batch -> { batch with index_stats = stats })) result
 
-let narrow ~render ~ledger batch =
-  match batch.rows with
-  | [] | [_] -> Ok None
-  | _ :: _ :: _ ->
-    (* Finite whole-row bisection follows an actual provider refusal. It reads
-       only the parent rows and the parent's captured ledger, so one parent
-       always yields the same child. This is not a byte/token estimate and
-       never trims a row's neighbors. *)
-    let rows = List.take (List.length batch.rows / 2) batch.rows in
-    let* child = render_batch ~render ~ledger ~size:batch.size ~index_stats:batch.index_stats rows in
-    Ok (Some child)

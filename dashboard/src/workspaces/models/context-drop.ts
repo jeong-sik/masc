@@ -91,17 +91,20 @@ export function contextDrops(before: ModelSettings, edit: Edit | null, isSaved =
   })
 }
 
-/** Whose context it is. */
+/**
+ * The order that reads less. Of Keepers it is said as the order they go by: one with a limit of its own reads no more
+ * than that, and the settings here do not say which have one.
+ */
 function whoWords({ order, keepers }: ContextDrop, isHere: boolean): BilingualCopy {
   if (keepers === null) {
     // On the card of the order, and after what was done to it, its name is there already.
     return isHere ? { ko: '순서 전체', en: 'The whole order' } : chainWords({ kind: 'order', name: order })
   }
   const { only, count, losing } = keepers
-  if (only !== null) return { ko: `${only} Keeper`, en: only }
+  if (only !== null) return { ko: `${only} Keeper가 쓰는 순서`, en: `The order that ${only} uses` }
   return losing === count
-    ? { ko: `Keeper ${count}명`, en: `${count} Keepers` }
-    : { ko: `Keeper ${count}명 가운데 ${losing}명`, en: `${losing} of ${count} Keepers` }
+    ? { ko: `Keeper ${count}명이 쓰는 순서`, en: `The order that ${count} Keepers use` }
+    : { ko: `Keeper ${count}명 가운데 ${losing}명이 쓰는 순서`, en: `The order that ${losing} of ${count} Keepers use` }
 }
 
 /** What it does to it: before the save, and once it is saved. */
@@ -109,9 +112,9 @@ const fallWords = (isSaved: boolean, isMany: boolean): BilingualCopy =>
   (isSaved ? { ko: '줄었습니다', en: 'dropped' } : { ko: '줄어듭니다', en: isMany ? 'drop' : 'drops' })
 
 function dropWords(drop: ContextDrop, isHere: boolean, isSaved: boolean): BilingualCopy {
-  const { from, to, keepers } = drop
+  const { from, to } = drop
   const who = whoWords(drop, isHere)
-  const fall = fallWords(isSaved, keepers !== null && keepers.losing > 1)
+  const fall = fallWords(isSaved, false)
   return from === null
     ? { ko: `${who.ko}의 컨텍스트가 ${toTokens(to)} ${fall.ko}.`, en: `${who.en} ${fall.en} to ${tokenWords(to)} of context.` }
     : { ko: `${who.ko}의 컨텍스트가 ${tokenWords(from)}에서 ${toTokens(to)} ${fall.ko}.`, en: `${who.en} ${fall.en} from ${tokenWords(from)} to ${tokenWords(to)} of context.` }

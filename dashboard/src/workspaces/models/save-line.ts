@@ -136,7 +136,7 @@ export const isUnheard = (out: Out | null): boolean => out !== null && out.kind 
 
 /** The settings as the screen shows them: with the change that is out, until they have it themselves or nobody knows of it. */
 export function withOut(settings: ModelSettings, out: Out | null): ModelSettings {
-  if (out?.kind !== 'change' || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
+  if (out?.kind !== 'change' || out.edit.isUndrawn || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
   return out.edit.draw(settings) ?? settings
 }
 

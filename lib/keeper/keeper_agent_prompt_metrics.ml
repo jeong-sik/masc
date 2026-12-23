@@ -30,21 +30,7 @@ type prompt_metrics =
   ; user_message_segment : prompt_segment_metrics
   }
 
-let rec split_at count rev_prefix values =
-  if count = 0
-  then Some (List.rev rev_prefix, values)
-  else
-    match values with
-    | value :: rest -> split_at (count - 1) (value :: rev_prefix) rest
-    | [] -> None
-;;
-
 type provenance_failure =
-  | Input_prefix_dropped of
-      { projection_input_messages : int
-      ; projected_messages : int
-      }
-  | Input_prefix_rewritten of { first_divergent_index : int }
   | Prompt_context_carrier_repeated
   | Prompt_context_presence_mismatch of
       { carrier_observed : bool
@@ -52,8 +38,6 @@ type provenance_failure =
       }
 
 let provenance_failure_reason = function
-  | Input_prefix_dropped _ -> "projection_dropped_input_prefix"
-  | Input_prefix_rewritten _ -> "projection_rewrote_input_prefix"
   | Prompt_context_carrier_repeated -> "prompt_context_carrier_repeated"
   | Prompt_context_presence_mismatch _ -> "prompt_context_presence_mismatch"
 ;;
@@ -62,12 +46,6 @@ let provenance_failure_reason = function
    whose value is legitimately empty are different facts, and a sentinel makes
    the second silently read as the first. *)
 let provenance_failure_detail = function
-  | Input_prefix_dropped { projection_input_messages; projected_messages } ->
-    Some
-      (Printf.sprintf "handed=%d returned=%d" projection_input_messages
-         projected_messages)
-  | Input_prefix_rewritten { first_divergent_index } ->
-    Some (Printf.sprintf "first_divergent_index=%d" first_divergent_index)
   | Prompt_context_carrier_repeated -> None
   | Prompt_context_presence_mismatch { carrier_observed; prompt_context_present }
     ->
@@ -114,8 +92,8 @@ let attribution_gap_detail = function
 
 (* The total is not a field. A stored sum can disagree with the segments it
    claims to sum, and this record is read by a panel that draws the segments
-   against that total; [attributed_bytes] computes it so the two cannot
-   diverge. *)
+   against that total; [ctx_composition_to_json] computes it so the two
+   cannot diverge. *)
 type ctx_attribution =
   | Attributed of
       { runtime_profile : string
@@ -138,17 +116,9 @@ let segment_bytes_total
     segments
 ;;
 
-let attributed_bytes = function
-  | Not_measured _ -> None
-  | Attributed { segments; runtime_profile = _ } ->
-    Some (segment_bytes_total segments)
-;;
-
-(* Carrier removal alone, with no statement about ordering. The prefix checks
-   in [provider_content_messages] compare a projection against what it was
-   handed; a caller holding the list a runtime actually transmitted has no
-   such pair, and on a lane whose tail window cuts the head by design those
-   checks would refuse every turn.
+(* Carrier removal alone, with no statement about ordering. The caller holds
+   only the list a runtime actually transmitted, and a lane whose tail window
+   cuts the head by design has no prefix to compare it against.
 
    AGENT_CORE splits per-request turn context into at most one [System_context]
    (host-owned state) and at most one [Outside_context] (outside-authored
@@ -210,49 +180,6 @@ let provider_content_of_transmitted
       ~messages
   =
   remove_prompt_context ~outside_context_present ~prompt_context_present messages
-;;
-
-(* The index is reported rather than a bare "not equal" because the two
-   rewrites this separates need different fixes: a carrier the assembler
-   inserted lands at a low index, a reordered tail lands near the end. *)
-let first_divergent_index prefix input =
-  let rec walk index prefix input =
-    match prefix, input with
-    | [], [] -> None
-    | prefix_head :: prefix_rest, input_head :: input_rest ->
-      if prefix_head = input_head
-      then walk (index + 1) prefix_rest input_rest
-      else Some index
-    | [], _ :: _ | _ :: _, [] -> Some index
-  in
-  walk 0 prefix input
-;;
-
-let provider_content_messages
-      ~outside_context_present
-      ~prompt_context_present
-      ~(projection_input : Agent_core.Types.message list)
-      ~(projected_messages : Agent_core.Types.message list)
-  =
-  let projection_input_count = List.length projection_input in
-  match split_at projection_input_count [] projected_messages with
-  | None ->
-    Error
-      (Input_prefix_dropped
-         { projection_input_messages = projection_input_count
-         ; projected_messages = List.length projected_messages
-         })
-  | Some (projected_prefix, projection_suffix) ->
-    (match first_divergent_index projected_prefix projection_input with
-     | Some first_divergent_index ->
-       Error (Input_prefix_rewritten { first_divergent_index })
-     | None ->
-       Result.map
-         (fun retained_input -> retained_input @ projection_suffix)
-         (remove_prompt_context
-            ~outside_context_present
-            ~prompt_context_present
-            projection_input))
 ;;
 
 let prompt_segment_metrics_of_sanitized_text (text : string) : prompt_segment_metrics =

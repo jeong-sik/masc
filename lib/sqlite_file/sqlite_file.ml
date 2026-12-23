@@ -26,6 +26,7 @@ let journal_error_to_string = function
     Printf.sprintf "%s: SQLite kept journal_mode=%s" (journal_mode_sql requested) reply
 ;;
 
+(* The extended code distinguishes failing syscalls that share IOERR. *)
 let failure db operation rc =
   Printf.sprintf
     "%s: rc=%s extended_rc=%d detail=%s"

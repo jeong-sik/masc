@@ -1,13 +1,8 @@
 open Result.Syntax
 
-(* The extended code distinguishes failing syscalls that share IOERR. *)
-let sqlite_error db operation rc =
-  Printf.sprintf "%s: rc=%s extended_rc=%d detail=%s"
-    operation (Sqlite3.Rc.to_string rc) (Sqlite3.extended_errcode_int db) (Sqlite3.errmsg db)
-
 let exec_with_error db ~operation ~error sql =
   let rc = Sqlite3.exec db sql in
-  if Sqlite3.Rc.is_success rc then Ok () else Error (error (sqlite_error db operation rc))
+  if Sqlite3.Rc.is_success rc then Ok () else Error (error (Sqlite_file.failure db operation rc))
 
 let exec db ~operation sql =
   exec_with_error db ~operation ~error:(fun detail -> Store_error.Store_unavailable detail) sql

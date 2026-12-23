@@ -1,9 +1,10 @@
 //! Follows the orders of the rules and adds up what sounds.
 use crate::chorus::Chorus;
 use crate::envelope::BLOCK;
+use crate::filter::Cutoffs;
 use crate::orders::{next, Line, Order, Recording, Trouble, Turns};
 use crate::reverb::Reverb;
-use crate::voice::{Block, Voice};
+use crate::voice::{Block, Voice, World};
 
 /// Full scale of a sample, and room for many notes at once. It is the gain
 /// FluidSynth starts with.
@@ -15,6 +16,7 @@ pub struct Sound {
     recordings: Vec<Recording>,
     lines: Vec<Option<Line>>,
     voices: Vec<Voice>,
+    cutoffs: Cutoffs,
     reverb: Reverb,
     chorus: Chorus,
     trouble: Option<Trouble>,
@@ -28,6 +30,7 @@ impl Sound {
             recordings: vec![],
             lines: vec![],
             voices: vec![],
+            cutoffs: Cutoffs::new(rate),
             reverb: Reverb::new(rate),
             chorus: Chorus::new(rate),
             trouble: None,
@@ -122,6 +125,11 @@ impl Sound {
         if self.trouble.is_some() {
             return;
         }
+        let world = World {
+            pcm: &self.samples,
+            rate: self.rate,
+            cutoffs: &self.cutoffs,
+        };
         for out in out.chunks_mut(2 * BLOCK) {
             let (mut to_reverb, mut to_chorus) = ([0.; BLOCK], [0.; BLOCK]);
             let frames = out.len() / 2;
@@ -132,7 +140,7 @@ impl Sound {
             };
             for voice in &mut self.voices {
                 let recording = &self.recordings[voice.note.recording];
-                voice.render(recording, &self.samples, self.rate, &mut block);
+                voice.render(recording, &world, &mut block);
             }
             self.reverb.add(block.to_reverb, block.out);
             self.chorus.add(block.to_chorus, block.out);

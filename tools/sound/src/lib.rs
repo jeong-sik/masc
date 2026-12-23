@@ -3,6 +3,7 @@
 //! WebAssembly; they import nothing.
 mod chorus;
 mod envelope;
+mod filter;
 mod line;
 pub mod orders;
 mod reverb;

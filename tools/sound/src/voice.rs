@@ -1,5 +1,6 @@
 //! One sample that sounds because a key was struck.
-use crate::envelope::{concave, convex, hertz, quieter, Envelope, Wave, BLOCK};
+use crate::envelope::{concave, convex, quieter, Envelope, Wave, BLOCK};
+use crate::filter::{Cutoffs, Filter};
 use crate::orders::{Line, Note, Recording, Turns, SETTINGS};
 use std::f32::consts::PI;
 
@@ -28,14 +29,6 @@ mod setting {
 }
 use setting::*;
 
-/// A cutoff as high as this lets all of the sound through (8.1.2, 8).
-const OPEN: f32 = 13500.;
-/// The most blocks a filter takes to get to its cutoff.
-const SLOWEST_FILTER: f32 = 5.;
-/// The lowest cutoff the format knows (8.1.3), in cents.
-const LOWEST_CUTOFF: f32 = 1500.;
-/// The filter gets no nearer to half the sample rate than this.
-const HIGHEST_CUTOFF: f32 = 0.45;
 /// Fonts were made for a chip that made sounds quieter by 0.4 of what they
 /// say. Every player that wants to sound right does the same.
 const ATTENUATION_AS_HEARD: f32 = 0.4;
@@ -55,13 +48,7 @@ pub struct Voice {
     amplitude: f32,
     /// The same for the left and the right side.
     sides: [f32; 2],
-    /// Where the filter has got to, in cents. Nowhere before the first block.
-    cutoff: Option<f32>,
-    /// What the filter takes of the sound and of its own last two values. There
-    /// is none before the first block.
-    coefficients: Option<[f32; 3]>,
-    /// Those last two values.
-    filter: [f32; 2],
+    filter: Filter,
 }
 
 /// What the controllers of the line make of the recording.
@@ -78,6 +65,13 @@ struct Settings {
     /// How much of the sound goes to the effects.
     to_reverb: f32,
     to_chorus: f32,
+}
+
+/// What is the same for every note.
+pub struct World<'a> {
+    pub pcm: &'a [i16],
+    pub rate: f32,
+    pub cutoffs: &'a Cutoffs,
 }
 
 /// The sound of one block: left and right in turn, and what goes to the effects.
@@ -137,9 +131,7 @@ impl Voice {
             set: Settings::default(),
             amplitude: 0.,
             sides: [0.; 2],
-            cutoff: None,
-            coefficients: None,
-            filter: [0.; 2],
+            filter: Filter::default(),
         };
         voice.follow(recording, line);
         voice
@@ -213,29 +205,9 @@ impl Voice {
             || self.around(recording).is_none() && self.at >= recording.last as f64
     }
 
-    /// The low-pass filter at the end of this block. The sharper its peak, the
-    /// more blocks it takes to get where the envelope and the wave want it.
-    fn coefficients(&mut self, g: &[f32; SETTINGS], by: f32, rate: f32) -> [f32; 3] {
-        let goal = self.set.cutoff
-            + self.lfo.value() * g[LFO_TO_CUTOFF]
-            + self.tone.reach() * g[ENVELOPE_TO_CUTOFF];
-        let from = self.cutoff.unwrap_or(goal);
-        let blocks = self.set.resonance.clamp(1., SLOWEST_FILTER);
-        let cents = from + (goal - from) * (by / blocks).min(1.);
-        self.cutoff = Some(cents);
-        #[cfg(feature = "fluidsynth-pitch")]
-        let cents = cents.floor();
-        let hertz = hertz(cents.clamp(LOWEST_CUTOFF, OPEN)).min(HIGHEST_CUTOFF * rate);
-        let (sin, cos) = (2. * PI * hertz / rate).sin_cos();
-        let alpha = sin / (2. * self.set.resonance);
-        let whole = 1. / (1. + alpha);
-        // The square root keeps a sharp peak from making the note louder.
-        let gain = (1. - cos) * whole / self.set.resonance.sqrt();
-        [gain, -2. * cos * whole, (1. - alpha) * whole]
-    }
-
     /// Adds one block, or the part of it that there is room for.
-    pub fn render(&mut self, recording: &Recording, pcm: &[i16], rate: f32, block: &mut Block) {
+    pub fn render(&mut self, recording: &Recording, world: &World, block: &mut Block) {
+        let &World { pcm, rate, .. } = world;
         let frames = block.to_reverb.len();
         if frames == 0 || self.silent {
             return;
@@ -246,7 +218,6 @@ impl Voice {
         self.lfo.step(by);
         self.vibrato.step(by);
         let g = &recording.settings;
-        let next = self.coefficients(g, by, rate);
         let tremolo = 10f32.powf(self.lfo.value() * g[LFO_TO_VOLUME] / 200.);
         let amplitude = self.set.loudness * tremolo * self.volume.loudness();
         let cents = self.set.pitch
@@ -263,27 +234,22 @@ impl Voice {
             around,
             step: (cents / 1200.).exp2() as f64 * (recording.rate / rate) as f64,
         };
-        let [mut b, mut a1, mut a2] = self.coefficients.unwrap_or(next);
         let part = |from: f32, to: f32| (to - from) / frames as f32;
-        let (b_step, a1_step, a2_step) = (part(b, next[0]), part(a1, next[1]), part(a2, next[2]));
-        let [mut last, mut before] = self.filter;
         let [mut left, mut right] = self.sides;
         let sides = [amplitude * self.set.left, amplitude * self.set.right];
         let (left_step, right_step) = (part(left, sides[0]), part(right, sides[1]));
         let mut played = [0.; BLOCK];
         let count;
         (self.at, count) = reader.read(self.at, &mut played[..frames]);
-        let played = &mut played[..count];
-        for (x, frame) in played.iter_mut().zip(block.out.chunks_exact_mut(2)) {
-            let fed = *x - a1 * last - a2 * before;
-            *x = b * (0.5 * (fed + before) + last);
-            before = last;
-            last = fed;
-            b += b_step;
-            a1 += a1_step;
-            a2 += a2_step;
-            frame[0] += *x * left;
-            frame[1] += *x * right;
+        let cutoff = self.set.cutoff
+            + self.lfo.value() * g[LFO_TO_CUTOFF]
+            + self.tone.reach() * g[ENVELOPE_TO_CUTOFF];
+        let sound = &mut played[..frames];
+        (self.filter).pass(world.cutoffs, cutoff, self.set.resonance, sound);
+        let played = &played[..count];
+        for (x, frame) in played.iter().zip(block.out.chunks_exact_mut(2)) {
+            frame[0] += x * left;
+            frame[1] += x * right;
             left += left_step;
             right += right_step;
         }
@@ -301,8 +267,6 @@ impl Voice {
                 }
             }
         }
-        self.coefficients = Some(next);
-        self.filter = [last, before];
         self.amplitude = amplitude;
         self.sides = sides;
         self.silent = self.is_silent(recording);

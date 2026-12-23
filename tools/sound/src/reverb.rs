@@ -186,3 +186,29 @@ impl Reverb {
         self.right.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::envelope::BLOCK;
+
+    /// The room of one click, for so many seconds.
+    fn click(reverb: &mut Reverb, seconds: usize) -> Vec<f32> {
+        let mut sound = vec![0.; seconds * 44100 / BLOCK * BLOCK];
+        sound[0] = 1.;
+        let mut out = vec![0.; 2 * sound.len()];
+        for (sound, out) in sound.chunks(BLOCK).zip(out.chunks_mut(2 * BLOCK)) {
+            reverb.add(sound, out);
+        }
+        out
+    }
+
+    #[test]
+    fn it_dies_away_and_then_sounds_the_same_again() {
+        let mut reverb = Reverb::new(44100.);
+        let first = click(&mut reverb, 20);
+        assert!(loudest(&first) > 0.01);
+        assert_eq!(loudest(&first[first.len() / 2..]), 0.);
+        assert!(first == click(&mut reverb, 20));
+    }
+}

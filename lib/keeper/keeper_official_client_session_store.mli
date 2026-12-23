@@ -28,8 +28,9 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
   | No_activity_observed
   | Activity_observed
 
-(** The session is as the claim found it, and the same turn can succeed later.
-    {!release_transient} gives the claim back to the previous settlement. *)
+(** The record goes back to the settlement the claim found, and the same turn
+    can succeed later. {!release_transient} writes that. A turn the owner
+    stopped may have sent its input, which the client's session then holds. *)
 type transient_failure =
   | Pre_dispatch_failed
       (** Local preparation or the client's startup failed before the session
@@ -600,8 +601,9 @@ val reconcile_process_restart :
   current_owner_epoch:string ->
   required_at:float ->
   (t, process_restart_error) result
-(** Convert an incomplete claim owned by a different process epoch into an
-    explicit ambiguous recovery. Same-epoch claims remain occupied. *)
+(** Convert an incomplete claim owned by a different process epoch into
+    [Recovery_required] with [Process_restarted]. Same-epoch claims remain
+    occupied. *)
 
 val load_reconciled_for_runtime :
   base_path:string ->

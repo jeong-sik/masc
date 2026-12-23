@@ -172,9 +172,7 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
          carries, so a raw secret here would be a raw secret at rest. The
          listing of open waits shows an operator the same three texts, so the
          registry is given these and not the raw ones. *)
-      let args =
-        Policy.redact_input ~redact_text request.input |> Yojson.Safe.to_string |> redact_text
-      in
+      let args = Policy.printed_input ~redact_text request.input in
       let question = redact_text request.prompt.question in
       let because =
         match review with

@@ -981,6 +981,40 @@ let test_no_chat () =
   | _ -> fail "every hold needs a durable approval"
 ;;
 
+(* The person and the judge both decide on the arguments the queue holds. What
+   runs behind a secret has to be in them. All values are made up. *)
+let test_the_queue_shows_what_runs_behind_a_secret () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let base_path = installation.base_path in
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Result_row.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let command token password =
+    Printf.sprintf
+      "curl -H \"Authorization: Bearer %s\" https://h.test; ./run.sh\ndeploy --password %s --force"
+      token password
+  in
+  let call command = `Assoc ["command", `String command; "cwd", `String "."] in
+  let input = call (command "abc" "Hunter2") in
+  (match Outside.check turn ~identity_tool_index ~tool_name ~input with
+   | Ask review ->
+     ignore (Outside.gate review ~causal_context:None ~on_deferred:(fun ~approval_id:_ -> ()) ())
+   | Reject detail -> fail detail
+   | Run -> fail "a web source requires approval");
+  match
+    Queue.list_pending_entries_for_workspace ~base_path
+    |> Result.map_error Result_row.storage_error_to_string |> ok
+  with
+  | [entry] ->
+    check string "only the two values are masked"
+      (Yojson.Safe.to_string (call (command "[REDACTED]" "[REDACTED]")))
+      Yojson.Safe.Util.(member "arguments" entry.input |> to_string)
+  | entries -> failf "expected one waiting call, got %d" (List.length entries)
+;;
+
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
@@ -1014,5 +1048,7 @@ let () =
                   (test_judge_approval_after_new_words ~colleague:false)
               ; test_case "a colleague speaks after the judge approved" `Quick
                   (test_judge_approval_after_new_words ~colleague:true)
-              ; test_case "no chat parks the call" `Quick test_no_chat ]
+              ; test_case "no chat parks the call" `Quick test_no_chat
+              ; test_case "the queue shows what runs behind a secret" `Quick
+                  test_the_queue_shows_what_runs_behind_a_secret ]
     ]

@@ -65,6 +65,10 @@ let canonical ~label path =
   if String.equal resolved path then Ok ()
   else Error (Printf.sprintf "%s %s must be its own canonical path; it resolves to %s" label path resolved)
 
+let lstat_canonical ~label requirement path =
+  Result.bind (lstat ~label requirement path) (fun stats ->
+    Result.map (fun () -> stats) (canonical ~label path))
+
 type identity = { device : int; inode : int }
 
 let identity (stats : Unix.stats) = { device = stats.st_dev; inode = stats.st_ino }

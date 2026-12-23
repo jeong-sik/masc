@@ -40,6 +40,10 @@ val canonical : label:string -> string -> (unit, string) result
 (** Refuse a path that [Unix.realpath] resolves to another path, naming both.
     [Unix.Unix_error] from [realpath] is raised unchanged. *)
 
+val lstat_canonical : label:string -> t -> string -> (Unix.stats, string) result
+(** {!lstat} and then {!canonical}: the path itself, not a link on the way to
+    it, is what the requirement accepted. *)
+
 type identity = { device : int; inode : int }
 
 val identity : Unix.stats -> identity

@@ -84,9 +84,6 @@ let changed_source_message snapshot observed =
     "observed",file_observation observed])
 let allocation_label = "download allocation"
 let snapshots_label = "download snapshot directory"
-let private_directory ~label path =
-  let* info=Requirement.lstat ~label Requirement.private_directory path in
-  let* ()=Requirement.canonical ~label path in Ok info
 let snapshot_matches ~label ~path descriptor (info:Unix.stats) =
   let* ()=Requirement.check ~label Requirement.private_file ~path info in
   let observed=Requirement.identity info in
@@ -100,14 +97,14 @@ let pinned ~label ~path ~expected observed =
   else Error (Requirement.replaced ~label ~path ~expected:(Requirement.identity expected)
     ~observed:(Requirement.identity observed))
 let check t =
-  let* allocation=private_directory ~label:allocation_label t.directory in
-  let* root=private_directory ~label:snapshots_label t.root in
+  let* allocation=Requirement.lstat_canonical ~label:allocation_label Requirement.private_directory t.directory in
+  let* root=Requirement.lstat_canonical ~label:snapshots_label Requirement.private_directory t.root in
   let* ()=pinned ~label:allocation_label ~path:t.directory ~expected:t.allocation allocation in
   pinned ~label:snapshots_label ~path:t.root ~expected:t.root_stat root
 let create ~directory = io (fun () ->
-  let* allocation=private_directory ~label:allocation_label directory in
+  let* allocation=Requirement.lstat_canonical ~label:allocation_label Requirement.private_directory directory in
   let root=Filename.concat directory "download-snapshots" in Unix.mkdir root 0o700;
-  let* root_stat=private_directory ~label:snapshots_label root in
+  let* root_stat=Requirement.lstat_canonical ~label:snapshots_label Requirement.private_directory root in
   Ok {directory;allocation;root;root_stat;mutex=Mutex.create ();changed=Condition.create ();
     cleanup_mutex=Mutex.create ();serving=true;preparing=0;settled=false;failure=None;
     snapshots=Hashtbl.create 8;grants=Hashtbl.create 8})

@@ -966,8 +966,9 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      fi
      IFS= read -r R < "$DOING"
      aside() {
-       if [ -e "$1.masc-0.89.0" ]; then rm -rf "$1"
-       elif [ -e "$1" ]; then mv "$1" "$1.masc-0.89.0"; fi
+       [ -e "$1" ] || return 0
+       if [ -e "$1.masc-0.89.0" ]; then mv "$1" "$1.masc-half-$(date +%s)-$$"
+       else mv "$1" "$1.masc-0.89.0"; fi
      }
      aside "$R"
      mkdir "$R"
@@ -985,9 +986,35 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
    실제 폴더의 내용이 돌아옵니다.
 
    **중간에 멈췄으면 서버를 켜지 말고, 오류를 푼 뒤 이 블록을 그대로 다시 실행합니다.**
-   이름을 손으로 바꾸지 않습니다. 반쯤 푼 폴더는 지우고 백업에서 다시 풉니다.
-   `.masc-0.89.0`이 붙은 지금 기록은 지우지 않습니다. 「이미 있습니다」가 나오면
-   되돌리기는 전에 끝난 것이고, 이번에는 아무것도 바꾸지 않았습니다.
+   이름을 손으로 바꾸지 않습니다. 이 블록은 기록을 지우지 않습니다. 반쯤 푼 것은
+   이름 끝에 `.masc-half-<숫자>`를 붙여 옆에 두고 백업에서 다시 풀므로, 그만큼 디스크
+   여유가 더 필요합니다. 되돌리기를 마치고 서버를 확인한 뒤, 안을 보고 직접 지웁니다.
+   「이미 있습니다」가 나오면 되돌리기는 전에 끝난 것이고, 이번에는 아무것도 바꾸지
+   않았습니다.
+
+   **되돌리기를 마치지 않고 그만두려면** 아래 블록으로 지금 기록을 제자리에 돌려놓습니다.
+   `.masc`만 손으로 옮기지 않습니다. 이미 `되돌렸습니다`가 나왔다면 쓰지 않습니다.
+
+   ```sh
+   # [되돌리기-취소]
+   (
+     set -e
+     LINKED="$BASE/masc-0.88.0-backup-linked.txt"
+     DOING="$BASE/masc-0.88.0-backup-restoring.txt"
+     IFS= read -r R < "$DOING"
+     { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+       while IFS= read -r p; do
+         [ -e "$p.masc-0.89.0" ] || continue
+         if [ -e "$p" ]; then mv "$p" "$p.masc-half-$(date +%s)-$$"; fi
+         mv "$p.masc-0.89.0" "$p"
+       done
+     rm "$DOING"
+     echo "그만두었습니다: $R"
+   )
+   ```
+
+   `그만두었습니다`가 나와야 합니다. 중간에 멈췄으면 같은 블록을 다시 실행합니다. 2-1에서
+   `BACKUP`을 바꿨다면 두 경로도 바꿉니다.
 
    마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
    폴더로 옮기고 같은 `tar` 명령으로 풉니다. 손으로 다 풀었으면

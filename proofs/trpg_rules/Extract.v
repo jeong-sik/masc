@@ -8,5 +8,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "trpg_rules_laws.ml" modifier seated max_hp check dice_fit kept
-  goal_rise danger_rise wounds finder fair decided
+  goal_rise danger_rise wounds after finder fair decided
   design_within apply_design kept_assumptions.

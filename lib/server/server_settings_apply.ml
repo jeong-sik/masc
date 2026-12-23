@@ -30,6 +30,7 @@ let ( let* ) = Result.bind
 type place =
   { config : Workspace.config
   ; agent : string
+  ; keeper_caller : Keeper_access.caller
   ; config_root : string
   }
 
@@ -68,7 +69,7 @@ let write_file path { text; here; name = _ } =
          Unconfirmed (Fs_compat.atomic_replace_failure_to_string failure)))
 ;;
 
-let write_group { config; config_root; agent = _ } { name; here; text } =
+let write_group { config; config_root; _ } { name; here; text } =
   let store () =
     let* id = Patchbay_first_class.validate_slug (stem name) |> refuse in
     let* group =
@@ -100,7 +101,7 @@ let write_group { config; config_root; agent = _ } { name; here; text } =
 
 (* The preview's own check has already asked [Keeper_runtime_config], as the
    raw save does before this call. *)
-let write_runtime { config; agent = _; config_root = _ } { here; text; name = _ } =
+let write_runtime { config; _ } { here; text; name = _ } =
   let base_path = config.base_path in
   let path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   match here with
@@ -125,7 +126,7 @@ let write_runtime { config; agent = _; config_root = _ } { here; text; name = _ 
         | Runtime.Durability_unconfirmed { detail } -> Unconfirmed detail))
 ;;
 
-let write_prompt_override { config; agent = _; config_root = _ } { name; text; here } =
+let write_prompt_override { config; _ } { name; text; here } =
   match
     Server_prompt_override_mutation.set_if_current
       ~base_path:config.base_path
@@ -143,7 +144,7 @@ let write_prompt_override { config; agent = _; config_root = _ } { name; text; h
 (* A commit compares the declaration and the whole of runtime.toml. The import
    may have written the second a moment ago, so that half is read now and only
    the declaration is held to what was judged. *)
-let write_keeper { config; agent = _; config_root = _ } { name; here; text } =
+let write_keeper { config; _ } { name; here; text } =
   let keeper_name = stem name in
   let judged =
     match here with
@@ -193,7 +194,7 @@ let patch_revision ~id text =
   |> Result.map_error (fun error -> Refused (Patchbay_toml.parse_error_to_string error))
 ;;
 
-let write_patch { config; agent; config_root = _ } { name; here; text } =
+let write_patch { config; agent; _ } { name; here; text } =
   let id = stem name in
   let caller = Patchbay_toml.Operator (Patchbay_toml.Owner.of_string agent) in
   let store () =
@@ -227,7 +228,7 @@ let write_patch { config; agent; config_root = _ } { name; here; text } =
   settled (store ())
 ;;
 
-let write_parameter { config; agent; config_root = _ } { name; text; here } =
+let write_parameter { config; agent; _ } { name; text; here } =
   let base_path = config.base_path in
   match
     Runtime_params.set_by_key_if_current
@@ -249,7 +250,7 @@ let write_parameter { config; agent; config_root = _ } { name; text; here } =
 
 (* Its own save, as the operator: it checks the declaration again and asks the
    running Add-ons to follow it. *)
-let write_lane_addon { config; agent = _; config_root = _ } { name; here; text } =
+let write_lane_addon { config; _ } { name; here; text } =
   let expected =
     match here with
     | None -> [ "mode", `String "create" ]
@@ -273,7 +274,7 @@ let write_lane_addon { config; agent = _; config_root = _ } { name; here; text }
      | Lane_addon_declaration.Io_error -> Unconfirmed message)
 ;;
 
-let write_repository { config; agent = _; config_root = _ } { name = id; here; text } =
+let write_repository { config; _ } { name = id; here; text } =
   let base_path = config.base_path in
   let store () =
     let* repository = Settings_repository.of_text ~id text |> refuse in
@@ -289,7 +290,7 @@ let write_repository { config; agent = _; config_root = _ } { name = id; here; t
   settled (store ())
 ;;
 
-let write_approval_mode { config; agent; config_root = _ } { name; text; here } =
+let write_approval_mode { config; agent; _ } { name; text; here } =
   let modes of_string =
     match of_string text, Option.bind here of_string with
     | None, _ -> Error (Refused "it is not an approval mode")
@@ -329,8 +330,74 @@ let write_approval_mode { config; agent; config_root = _ } { name; text; here } 
           Ok Written))
 ;;
 
+let write_subscription { config; agent; keeper_caller; _ } { text; _ } =
+  let store () =
+    let* subscription =
+      Lane_addon_subscription.decode (Yojson.Safe.from_string text) |> refuse
+    in
+    let* () =
+      Lane_addon_subscription.add
+        ~access:Lane_addon_sources.Operator_configuration
+        ~keeper_caller
+        ~config
+        ~caller:agent
+        subscription
+      |> refuse
+    in
+    Ok Written
+  in
+  settled (store ())
+;;
+
+let write_channel_binding { agent = actor_name; _ } { name; text; here = _ } =
+  let store () =
+    let* binding = Capture.channel_binding_of_document ~name text |> refuse in
+    let* (_ : Yojson.Safe.t) =
+      (match binding with
+       | Capture.Discord_row { target; keeper_name; stance } ->
+         Channel_gate_discord_state.bind_target ~target ~keeper_name ~stance ~actor_name
+       | Capture.Telegram_row { channel_id; keeper_name } ->
+         Channel_gate_telegram_state.bind ~channel_id ~keeper_name ~actor_name
+       | Capture.Imessage_row { channel_id; keeper_name } ->
+         Channel_gate_imessage_state.bind ~channel_id ~keeper_name ~actor_name)
+      |> refuse
+    in
+    Ok Written
+  in
+  settled (store ())
+;;
+
+let write_schedule { config; _ } { name = id; text; here = _ } =
+  let store () =
+    let* request = Settings_arrival.schedule_of_text ~id text |> refuse in
+    match
+      Schedule_service.create
+        config
+        ~now:(Unix.gettimeofday ())
+        ~runner_tick_sec:(Env_config_runtime_services.ScheduleRunner.interval_sec_live ())
+        ~schedule_id:id
+        ~requested_at:request.requested_at
+        ?expires_at:request.expires_at
+        ~requested_by:request.requested_by
+        ~scheduled_by:request.scheduled_by
+        ~due_at:request.due_at
+        ~payload:(Schedule_domain.payload_to_yojson request.payload)
+        ~source:request.source
+        ~recurrence:request.recurrence
+        ()
+    with
+    | Ok (_ : Schedule_domain.schedule_request) -> Ok Written
+    | Error (Schedule_service.Store_error Schedule_store.Schedule_already_exists) ->
+      Error Conflict
+    | Error (Schedule_service.Store_error (Schedule_store.Persistence_failed _) as error) ->
+      Error (Unconfirmed (Schedule_service.service_error_to_string error))
+    | Error error -> Error (Refused (Schedule_service.service_error_to_string error))
+  in
+  settled (store ())
+;;
+
 (* The Skill list is read again so that a Keeper can use what arrived. *)
-let write_skill { config; agent = _; config_root = _ } ~installed_revision package =
+let write_skill { config; _ } ~installed_revision package =
   let base_path = config.base_path in
   let on_wait lock = Log.Server.info "settings import: waiting for %s" lock in
   match
@@ -354,11 +421,7 @@ let write_skill { config; agent = _; config_root = _ } ~installed_revision packa
        Unconfirmed ("the Skill is saved and the Skill list did not follow: " ^ reason))
 ;;
 
-let write_preset
-      { config; agent = _; config_root = _ }
-      ~replaces
-      (snapshot : Prompt_preset.snapshot)
-  =
+let write_preset { config; _ } ~replaces (snapshot : Prompt_preset.snapshot) =
   let base_path = config.base_path in
   match replaces with
   | Some judged ->
@@ -399,8 +462,9 @@ let write_document place item document =
   | Item.Repositories -> write_repository place document
   | Item.Approval_modes -> write_approval_mode place document
   | Item.Skills | Item.Presets -> Refused "a folder is written whole"
-  | Item.Lane_subscriptions | Item.Channel_bindings | Item.Schedules ->
-    Refused "this release cannot import this item yet"
+  | Item.Lane_subscriptions -> write_subscription place document
+  | Item.Channel_bindings -> write_channel_binding place document
+  | Item.Schedules -> write_schedule place document
 ;;
 
 let write place item ~name = function
@@ -431,8 +495,7 @@ let decide place ({ item; name; seen } : chosen) (judged : Plan.judged option) =
       match row.standing, to_write with
       | Plan.Refused reason, _ -> Refused reason
       | Plan.Same, _ -> Unchanged
-      | Plan.Not_importable_yet, _ | (Plan.Add | Plan.Change _), None ->
-        Refused "this release cannot import this item yet"
+      | (Plan.Add | Plan.Change _), None -> Refused "there is nothing to write"
       | (Plan.Add | Plan.Change _), Some arriving ->
         (match List.find_map still_in_the_file row.notes with
          | Some reason -> Refused reason
@@ -448,7 +511,7 @@ let outcome_label = function
 ;;
 
 (* A reason can quote the document, so the log gets the label alone. *)
-let record { config; agent; config_root = _ } ({ item; name; seen = _ } : chosen) outcome =
+let record { config; agent; _ } ({ item; name; seen = _ } : chosen) outcome =
   let label = outcome_label outcome in
   match
     Audit_log.log_action
@@ -491,10 +554,11 @@ let apply_document place (judged : Plan.judged list) (chosen : chosen) =
     { chosen; outcome })
 ;;
 
-let apply ~(config : Workspace.config) ~agent ~bundled_skills bundle chosen =
+let apply ~(config : Workspace.config) ~agent ~keeper_caller ~bundled_skills bundle chosen =
   let place =
     { config
     ; agent
+    ; keeper_caller
     ; config_root =
         Config_dir_resolver.config_root_path_for_base_path ~base_path:config.base_path
     }

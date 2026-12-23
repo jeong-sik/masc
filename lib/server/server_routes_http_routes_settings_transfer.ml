@@ -87,6 +87,9 @@ let change_to_yojson = function
     `Assoc [ "kind", `String "addon_enabled"; "enabled", `Bool enabled ]
   | Settings_arrival.Auto_sync enabled ->
     `Assoc [ "kind", `String "auto_sync"; "enabled", `Bool enabled ]
+  | Settings_arrival.Next_due due_at ->
+    `Assoc
+      [ "kind", `String "next_due"; "due_at", `String (Time_codec.rfc3339_of_unix due_at) ]
   | Settings_arrival.Activation_mode mode ->
     `Assoc
       [ "kind", `String "activation_mode"
@@ -123,7 +126,6 @@ let standing_to_yojson = function
   | Plan.Same -> `Assoc [ "kind", `String "same" ]
   | Plan.Change { diff } -> `Assoc [ "kind", `String "change"; "diff", `String diff ]
   | Plan.Refused reason -> `Assoc [ "kind", `String "refused"; "reason", `String reason ]
-  | Plan.Not_importable_yet -> `Assoc [ "kind", `String "not_importable_yet" ]
 ;;
 
 let plan_row_to_yojson (row : Plan.row) =
@@ -293,12 +295,19 @@ let add_routes router =
        "/api/v1/settings/transfer/apply"
        (fun state agent _request reqd ->
          let config = Mcp_server.workspace_config state in
+         let keeper_caller = Server_routes_http_routes_activity.http_keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
            (* The saves run on this fiber, as they do for their own screens. *)
            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> requested_apply body)
            |> Result.map (fun (bundle, chosen) ->
              ( applied_to_yojson
-             , Apply.apply ~config ~agent ~bundled_skills:(bundled_skills ()) bundle chosen ))
+             , Apply.apply
+                 ~config
+                 ~agent
+                 ~keeper_caller
+                 ~bundled_skills:(bundled_skills ())
+                 bundle
+                 chosen ))
            |> Result.map_error (fun message -> `Bad_request, message)
            |> answer reqd))
 ;;

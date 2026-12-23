@@ -8,7 +8,6 @@ type standing =
   | Same
   | Change of { diff : string }
   | Refused of string
-  | Not_importable_yet
 
 type note =
   | Needs_group of string
@@ -203,14 +202,9 @@ let parse_patch ~id text =
   Patchbay_toml.parse_stored ~id text |> Result.map_error Patchbay_toml.parse_error_to_string
 ;;
 
-let patch ~(here : Capture.here) ~here_text ~name content =
+let patch ~here_text ~name content =
   let* id = stem name in
   let* (_ : Patchbay_first_class.slug) = Patchbay_toml.validate_patch_slug id in
-  let* () =
-    if List.mem name here.persons_own
-    then Error "a person's patch has this id here"
-    else Ok ()
-  in
   let* enabled_here =
     match here_text with
     | None -> Ok None
@@ -334,6 +328,64 @@ let approval_mode context ~name content =
      | Some Keeper_tool_approval_mode.Yolo -> does_not_ask)
 ;;
 
+let lane_subscription context ~name content =
+  let* json =
+    match Yojson.Safe.from_string content with
+    | json -> Ok json
+    | exception Yojson.Json_error detail -> Error detail
+  in
+  let* subscription = Lane_addon_subscription.decode json in
+  let* () =
+    if String.equal (Lane_addon_subscription.key subscription) name
+    then Ok ()
+    else Error "the row is another subscription than its name"
+  in
+  let* () = started_here context subscription.keeper_name in
+  Ok (unchanged (Capture.subscription_text subscription))
+;;
+
+let channel_binding context ~name content =
+  let* binding = Capture.channel_binding_of_document ~name content in
+  let* () = started_here context (Capture.channel_binding_keeper binding) in
+  Ok (unchanged (snd (Capture.channel_binding_document binding)))
+;;
+
+(* An action on an Add-on that is off, or not here, would fail every time. *)
+let addon_runs_here context installation_id =
+  let base_path = context.config.base_path in
+  let snapshot =
+    Lane_addon_config.load
+      ~packages:(Config_dir_resolver.packages_dir ~base_path)
+      ~workspace:base_path
+      ~directory:(Lane_addon_runtime.configuration_directory context.config)
+  in
+  if List.exists
+       (fun (declaration : Lane_addon_config.declaration) ->
+         declaration.enabled && String.equal declaration.id installation_id)
+       snapshot.declarations
+  then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "the Lane Add-on %s is not on here: turn it on and send the file again"
+         installation_id)
+;;
+
+let schedule context ~here_text ~name:id content =
+  let* request = Arrival.schedule_of_text ~id content in
+  let* installation = Schedule_payload_projection.lane_act_installation_id_result request in
+  let* () = Option.fold ~none:(Ok ()) ~some:(addon_runs_here context) installation in
+  let* keeper = Capture.schedule_keeper ~config:context.config request in
+  let* () = Option.fold ~none:(Ok ()) ~some:(started_here context) keeper in
+  let* here =
+    match here_text with
+    | None -> Ok None
+    | Some text -> Arrival.schedule_of_text ~id text |> Result.map Option.some
+  in
+  let* arrival = Arrival.schedule ~now:(Unix.gettimeofday ()) ~here request in
+  Ok { arrival; notes = [] }
+;;
+
 (* A group and a patch are rendered when they are saved, so the text here is
    compared as its own save would render it. *)
 let as_saved item ~name text =
@@ -433,13 +485,16 @@ let judge_document item (here : Capture.here) write (document : Bundle.document)
     }
   in
   let judged =
+    let* () =
+      if List.mem name here.persons_own then Error "a person's has this name here" else Ok ()
+    in
     let* arriving = write ~here_text ~name document.content in
     let* standing = standing item ~name ~here_text arriving.arrival.text in
     Ok (standing, arriving)
   in
   match judged with
   | Error reason -> { row = row (Refused reason) [] []; to_write = None }
-  | Ok (((Same | Refused _ | Not_importable_yet) as standing), (_ : arriving)) ->
+  | Ok (((Same | Refused _) as standing), (_ : arriving)) ->
     { row = row standing [] []; to_write = None }
   | Ok (((Add | Change _) as standing), { arrival; notes }) ->
     { row = row standing arrival.changes notes
@@ -560,7 +615,7 @@ let judge_folder item judge (folder, files) =
     ; to_write =
         (match standing with
          | Add | Change _ -> Some write
-         | Same | Refused _ | Not_importable_yet -> None)
+         | Same | Refused _ -> None)
     }
 ;;
 
@@ -577,24 +632,26 @@ let judge_section context ~bundled_skills (section : Bundle.section) =
   let documents write =
     match Capture.read_here ~config:context.config ~bundled_skills item with
     | Error error -> every (Refused (Capture.error_to_string error))
-    | Ok here -> List.map (judge_document item here (write here)) section.documents
+    | Ok here -> List.map (judge_document item here write) section.documents
   in
-  let alone write _here ~here_text:_ ~name content = write ~name content in
+  let alone write ~here_text:_ ~name content = write ~name content in
   match item with
   | Item.Identity_overrides -> documents (alone identity_override)
   | Item.Groups -> documents (alone (group context))
-  | Item.Runtime -> documents (fun _ -> runtime context)
+  | Item.Runtime -> documents (runtime context)
   | Item.Prompt_overrides -> documents (alone prompt_override)
   | Item.Skills -> List.map (judge_folder item (skill context)) (folders section)
-  | Item.Keepers -> documents (fun _ -> keeper context)
-  | Item.Patches -> documents (fun here -> patch ~here)
-  | Item.Lane_addons -> documents (fun _ -> lane_addon context)
+  | Item.Keepers -> documents (keeper context)
+  | Item.Patches -> documents patch
+  | Item.Lane_addons -> documents (lane_addon context)
   | Item.Candle_policy -> documents (alone candle_policy)
   | Item.Live_parameters -> documents (alone live_parameter)
-  | Item.Repositories -> documents (fun _ -> repository context)
+  | Item.Repositories -> documents (repository context)
   | Item.Presets -> List.map (judge_folder item (preset context)) (folders section)
   | Item.Approval_modes -> documents (alone (approval_mode context))
-  | Item.Lane_subscriptions | Item.Channel_bindings | Item.Schedules -> every Not_importable_yet
+  | Item.Lane_subscriptions -> documents (alone (lane_subscription context))
+  | Item.Channel_bindings -> documents (alone (channel_binding context))
+  | Item.Schedules -> documents (schedule context)
 ;;
 
 let context ~(config : Workspace.config) ~bundled_skills bundle =

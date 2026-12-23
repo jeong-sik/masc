@@ -677,6 +677,15 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
   result
 let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
   dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
+let add ~access ~keeper_caller ~config ~caller subscription =
+  let ask operation args = dispatch ~access ~keeper_caller ~config ~caller ~operation args in
+  let* snapshot = ask Inspect (`Assoc []) in
+  let* revision = field "source_revision" snapshot in
+  let* rows = get "subscriptions" (array decode) snapshot in
+  let others = List.filter (fun row -> not (String.equal (key row) (key subscription))) rows in
+  ask Save (`Assoc ["expected_source_revision", revision;
+    "subscriptions", `List (List.map json (others @ [subscription]))])
+  |> Result.map (fun (_ : Yojson.Safe.t) -> ())
 let observe = observe_with ~io:real_cursor_io
 let operation_of_args args = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save

@@ -9,6 +9,7 @@ type change =
   | Patch_enabled of bool  (** The file said the other. *)
   | Addon_enabled of bool  (** The same, for a Lane Add-on declaration. *)
   | Auto_sync of bool  (** The same, for a repository. *)
+  | Next_due of float  (** The time in the file has passed, so this one is next. *)
   | Activation_mode of Keeper_activation_mode.t option
       (** The mode written in place of the file's; [None] removes the key. *)
   | Goals_dropped of string list  (** This server has no Goal of these ids. *)
@@ -57,6 +58,20 @@ val repository :
   base_path:string -> here:bool option -> id:string -> string -> (t, string) result
 (** [here] is whether the repository of that id syncs by itself. The text is
     the one {!Settings_repository.to_text} writes. *)
+
+val schedule_text : Schedule_domain.schedule_request -> string
+val schedule_of_text : id:string -> string -> (Schedule_domain.schedule_request, string) result
+
+val schedule :
+  now:float ->
+  here:Schedule_domain.schedule_request option ->
+  Schedule_domain.schedule_request ->
+  (t, string) result
+(** A schedule has no switch: a recurring one whose time has passed is given
+    its next time after [now], or it would run the moment it is saved. [Error]
+    for a single time that has passed. One that is [here] is never changed:
+    the text is its own when it asks for the same, and it is an [Error] when
+    it does not. *)
 
 val group :
   known_goal:(string -> bool) -> id:Patchbay_first_class.slug -> string -> (t, string) result

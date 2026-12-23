@@ -33,7 +33,6 @@ const STANDING_LABEL: Readonly<Record<Standing['kind'], string>> = {
   add: '새로 추가',
   change: '바뀜',
   refused: '받을 수 없음',
-  not_importable_yet: '아직 가져올 수 없음',
   same: '같음',
 }
 
@@ -53,6 +52,8 @@ function changeText(change: ArrivalChange): string {
     case 'addon_enabled': return change.enabled ? '여기 스위치대로 켜 둡니다.' : '끈 채로 들어옵니다.'
     case 'auto_sync':
       return change.enabled ? '여기 설정대로 자동 동기화를 켜 둡니다.' : '자동 동기화를 끈 채로 들어옵니다.'
+    case 'next_due':
+      return `적힌 시각이 지나 다음 시각부터 돕니다: ${new Date(change.dueAt).toLocaleString('ko-KR')}`
     case 'activation_mode':
       return change.mode === null
         ? '여기 선언처럼 activation_mode 를 비워 둡니다.'

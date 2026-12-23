@@ -17,6 +17,7 @@ let slack_writer ~team_id ~user_id ~bot_id : identity =
 ;;
 
 type facts =
+  | Accounts_off
   | Unread
   | Uncertain of Authz_zone.uncertain
   | Snapshot of
@@ -29,14 +30,15 @@ let state_of (trusted : Authz_zone.trusted) = (trusted :> Authz_zone.snapshot).A
 
 let read_facts environment ~keeper =
   match environment with
-  | Runtime_account_access.No_keeper_access | Runtime_account_access.Test_operator_access -> Unread
+  | Runtime_account_access.No_keeper_access -> Unread
+  | Runtime_account_access.Test_operator_access -> Accounts_off
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error why -> Uncertain why
      | Ok trusted ->
        (match (state_of trusted).Authz_state.mode with
         | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
-          Unread
+          Accounts_off
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) ->
           Snapshot
             { trusted
@@ -86,7 +88,7 @@ let account_fact_for trusted ~keeper ~team ~user : person Laws.account_fact =
 
 let account_fact facts ~team ~user : person Laws.account_fact =
   match facts with
-  | Unread | Uncertain _ -> Laws.Not_read
+  | Accounts_off | Unread | Uncertain _ -> Laws.Not_read
   | Snapshot { installed; _ } when not (Lazy.force installed) -> Laws.Not_read
   | Snapshot { trusted; keeper; _ } ->
     account_fact_for trusted ~keeper ~team ~user
@@ -97,14 +99,21 @@ let manages state ~keeper person =
     ~scope:Keeper_access_scope.Private_mutate ~keeper
 ;;
 
-(* The person who may order the Keeper is read from the records, not from who
-   opened the turn. Records that could not be read name no manager, so the
-   words keep their standing. *)
-let manages_keeper facts person =
+(* Who may order the Keeper is read from the records, not from who opened the
+   turn. Records that could not be read name no manager, so the words keep
+   their standing. The console is the operator of an installation without
+   accounts; with accounts on, its old text names no person to look up. *)
+let managers facts : person Laws.managers =
   match facts with
+  | Accounts_off ->
+    { Laws.person_manages = (fun (_ : person) -> false); console_manages = true }
   | Snapshot { trusted; keeper = Some engine; installed = (_ : bool Lazy.t) } ->
-    manages (state_of trusted) ~keeper:(Authz_types.Engine_name.to_string engine) person
-  | Snapshot { keeper = None; _ } | Unread | Uncertain _ -> false
+    { Laws.person_manages =
+        manages (state_of trusted) ~keeper:(Authz_types.Engine_name.to_string engine)
+    ; console_manages = false
+    }
+  | Snapshot { keeper = None; _ } | Unread | Uncertain _ ->
+    { Laws.person_manages = (fun (_ : person) -> false); console_manages = false }
 ;;
 
 type writer =
@@ -115,20 +124,25 @@ type writer =
 let writer facts principal identity =
   let same_person = Authz_types.User_id.equal in
   let fact team user = account_fact facts ~team ~user in
-  match Laws.standing_of same_person (manages_keeper facts) fact principal identity with
+  match Laws.standing_of same_person (managers facts) fact principal identity with
   | Some standing -> Standing standing
   | None -> if Laws.same_as same_person fact principal identity then Principal else Manager
 ;;
 
+let uncertain = function
+  | Uncertain (_ : Authz_zone.uncertain) -> true
+  | Accounts_off | Unread | Snapshot _ -> false
+;;
+
 let observation_current facts ~keeper route =
   match facts with
-  | Unread | Uncertain _ -> false
+  | Accounts_off | Unread | Uncertain _ -> false
   | Snapshot { trusted; _ } -> Slack_sender_access.observation_current trusted ~keeper route
 ;;
 
 let slack_admission facts ~keeper route =
   match facts with
-  | Unread -> Slack_sender_access.No_access_environment
+  | Accounts_off | Unread -> Slack_sender_access.No_access_environment
   | Uncertain why -> Slack_sender_access.Zone_uncertain why
   | Snapshot { trusted; _ } -> Slack_sender_access.judge_saved_route trusted ~keeper route
 ;;
@@ -137,7 +151,7 @@ let linked_sender facts ~sender_team_id ~sender_user_id =
   match facts, Slack_sender_access.account ~sender_team_id ~sender_user_id with
   | Snapshot { trusted; _ }, Some (team_id, slack_user_id) ->
     Result.to_option (Authz_slack_link.owner trusted ~team_id ~slack_user_id)
-  | (Unread | Uncertain _), _ | Snapshot _, None -> None
+  | (Accounts_off | Unread | Uncertain _), _ | Snapshot _, None -> None
 ;;
 
 type slack_review_authority =
@@ -155,7 +169,7 @@ let registered_owner facts ~keeper =
      | Some (binding, owner) when manages state ~keeper owner.owner ->
        Some (Authz_record.Hash.to_hex binding.owner_link, owner.owner)
      | Some _ | None -> None)
-  | Snapshot _ | Unread | Uncertain _ -> None
+  | Snapshot _ | Accounts_off | Unread | Uncertain _ -> None
 ;;
 
 let slack_owner_registration facts ~keeper =
@@ -164,7 +178,7 @@ let slack_owner_registration facts ~keeper =
 
 let slack_review_authority facts ~keeper reviewer =
   match facts with
-  | Unread -> Not_slack_owner
+  | Accounts_off | Unread -> Not_slack_owner
   | Uncertain _ -> Authority_unavailable
   | Snapshot _ ->
     match registered_owner facts ~keeper with
@@ -194,9 +208,9 @@ let review_status facts ~keeper ~authority ~record reviewer =
      | Slack_app_verifying -> Laws.Verification_pending Slack_verification
      | Authority_unavailable -> Laws.Verification_pending Authority_snapshot)
   | Keeper_manager, Uncertain _ -> Laws.Verification_pending Authority_snapshot
-  | Keeper_manager, (Unread | Snapshot _) ->
+  | Keeper_manager, (Accounts_off | Unread | Snapshot _) ->
     let fact team user = account_fact facts ~team ~user in
-    if Laws.answer_accepted (manages_keeper facts) fact record reviewer
+    if Laws.answer_accepted (managers facts) fact record reviewer
     then Laws.Authorized
     else Laws.Unauthorized
 ;;

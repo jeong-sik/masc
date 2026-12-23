@@ -44,10 +44,11 @@ val account_fact :
     - No link and no grant, and ids no link or grant can hold: [No_grant].
     - No snapshot: [Not_read]. *)
 
-val manages_keeper : facts -> person -> bool
-(** Whether the person may order the Keeper the facts were read for, by the
-    judgment that also decides who may answer its approvals
-    ({!Keeper_access.check}). [false] when the records could not be read. *)
+val managers : facts -> person Outside_text_laws.managers
+(** Who may order the Keeper the facts were read for ({!Keeper_access.check}).
+    The one source of whose words ask nothing, which approvals still hold and
+    who may answer them. The console manages only an installation that runs
+    without accounts. Records that could not be read name nobody. *)
 
 type writer =
   | Principal
@@ -59,6 +60,10 @@ val writer : facts -> principal -> identity -> writer
     another person who may order this Keeper, its standing otherwise. A turn
     the host opened has no principal, and its Keeper's owner is a [Manager]
     there. *)
+
+val uncertain : facts -> bool
+(** The accounts could not be read just now. Whose words the session holds
+    cannot be told, so a question is neither put nor settled on these facts. *)
 
 val observation_current :
   facts -> keeper:string -> Keeper_continuation_channel.t -> bool
@@ -94,7 +99,7 @@ val review_status :
   record:(person, string) Outside_text_laws.record_state -> identity ->
   Outside_text_laws.reviewer_status
 (** Check an authenticated human's current authority over this Keeper on one
-    snapshot. [Keeper_manager] accepts whoever {!manages_keeper} names, their
+    snapshot. [Keeper_manager] accepts whoever {!managers} names, their
     own words in the session included, and nobody while the session's record
     cannot be read. A pending verification keeps the original decision
     intact. The identity comes from the authenticated transport, never from a

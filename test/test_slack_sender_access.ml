@@ -1312,7 +1312,7 @@ let a_mixed_thread_names_each_writer () =
     grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0GUEST1");
     check (list string) "for the member"
       [ "principal"; "linked_person"; "guest"; "stranger"; "unknown"; "bot"; "principal"
-      ; "linked_person"; "manager" ]
+      ; "linked_person"; "linked_person" ]
       (writers t ~keeper:person_keeper (L.Person t.worker_user_id)
          [ slack "U0MEMBER1"; slack "U0ADMIN1"; slack "U0GUEST1"; slack "U0STRANGER"
          ; L.Slack_account (None, "U0MEMBER1"); L.Bot_app "B0APP"
@@ -1358,11 +1358,11 @@ let a_linked_colleague_admitted_by_code_is_a_guest () =
 let the_principal_decides_who_stands_where () =
   with_installation (fun t ->
     let thread = [ slack "U0MEMBER1"; slack "U0ADMIN1"; L.Operator_console ] in
-    check (list string) "for the Admin" [ "linked_person"; "principal"; "manager" ]
+    check (list string) "for the Admin" [ "linked_person"; "principal"; "linked_person" ]
       (writers t ~keeper:operator_keeper (L.Person t.admin_user_id) thread);
     check (list string) "for the console" [ "linked_person"; "manager"; "principal" ]
       (writers t ~keeper:operator_keeper L.Operator thread);
-    check (list string) "for nobody" [ "linked_person"; "manager"; "manager" ]
+    check (list string) "for nobody" [ "linked_person"; "manager"; "linked_person" ]
       (writers t ~keeper:operator_keeper L.Nobody thread);
     check (list string) "an Admin does not order a person's Keeper"
       [ "manager"; "linked_person" ]
@@ -1397,7 +1397,7 @@ let guest_rules_read_the_recorded_writers_standing () =
       in
       let who = W.slack_writer ~team_id:(Some team) ~user_id:(Some user) ~bot_id:None in
       let decision rules action =
-        L.decide equal String.equal (W.manages_keeper facts) operator_keeper rules
+        L.decide equal String.equal (W.managers facts) operator_keeper rules
           (Keeper_session_record.record place) fact resumed action
       in
       let asks label expected rules =

@@ -153,6 +153,35 @@ let test_managers_words_in_a_turn_nobody_opened () =
   check bool "an app's words" true (asks ())
 ;;
 
+(* The manager asks the Keeper about a held call before answering it. Their
+   words leave the question as it was; a colleague's make it another one. *)
+let test_manager_speaks_after_the_question () =
+  with_session ~writers:{|"linked_person", "bot"|}
+  @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let manager = L.Masc_person installation.admin_user_id in
+  let ask () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "the app's words must ask"
+  in
+  ok (Record.enter place [L.Bot_app "B1"]);
+  let review = ask () in
+  ok (Record.enter place [manager]);
+  check bool "the manager can still answer" true (Outside.accepts review manager);
+  check bool "the same question comes again" true
+    (Yojson.Safe.equal (Outside.scope review) (Outside.scope (ask ())));
+  F.with_unreadable_zone (fun () ->
+    check bool "unread accounts keep the question" true
+      (Outside.check_reviewer review manager
+       = Registry.Verification_pending Registry.Authority_snapshot);
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Reject _ -> ()
+    | Run | Ask _ -> fail "unread accounts cannot put a new question");
+  ok (Record.enter place [L.Masc_person installation.worker_user_id]);
+  check bool "a colleague's words drop the approval" false (Outside.accepts review manager)
+;;
+
 let set_mode (installation : F.t) mode =
   let config = Workspace.default_config installation.base_path in
   ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode))
@@ -877,6 +906,8 @@ let () =
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
                 ; test_case "a manager's words in a turn nobody opened" `Quick
                     test_managers_words_in_a_turn_nobody_opened
+                ; test_case "a manager speaks after the question" `Quick
+                    test_manager_speaks_after_the_question
                 ; test_case "the Gate mode chooses who answers" `Quick test_mode_chooses_who_answers
                 ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick

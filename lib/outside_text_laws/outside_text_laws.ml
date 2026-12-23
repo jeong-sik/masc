@@ -128,6 +128,8 @@ type 'p speaker =
 | Schedule_tick of 'p principal
 | Resumed of 'p principal
 
+type 'p managers = { person_manages : ('p -> bool); console_manages : bool }
+
 type ('p, 's) grant = { granted_record : ('p, 's) identity list;
                         granted_principal : 'p principal }
 
@@ -545,22 +547,22 @@ let same_as p_eqb fact pr = function
 | Unknown_writer -> false
 
 (** val operator_identity :
-    ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity
+    'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2) identity
     -> bool **)
 
-let operator_identity is_operator fact = function
+let operator_identity who fact = function
 | Slack_account (team, u) ->
   (match team with
    | Some t ->
      (match fact t u with
-      | Linked (q, usable) -> if usable then is_operator q else false
+      | Linked (q, usable) -> if usable then who.person_manages q else false
       | Admitted_guest -> false
       | No_grant -> false
       | Not_read -> false)
    | None -> false)
 | Discord_account _ -> false
-| Masc_person q -> is_operator q
-| Operator_console -> true
+| Masc_person q -> who.person_manages q
+| Operator_console -> who.console_manages
 | Bot_app _ -> false
 | Web_domain _ -> false
 | Addon_output (_, _) -> false
@@ -568,18 +570,18 @@ let operator_identity is_operator fact = function
 | Unknown_writer -> false
 
 (** val own_words :
-    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact)
     -> 'a1 principal -> ('a1, 'a2) identity -> bool **)
 
-let own_words p_eqb manages fact pr i =
-  (||) (same_as p_eqb fact pr i) (operator_identity manages fact i)
+let own_words p_eqb mgr fact pr i =
+  (||) (same_as p_eqb fact pr i) (operator_identity mgr fact i)
 
 (** val standing_of :
-    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact)
     -> 'a1 principal -> ('a1, 'a2) identity -> standing option **)
 
-let standing_of p_eqb manages fact pr i =
-  if own_words p_eqb manages fact pr i
+let standing_of p_eqb mgr fact pr i =
+  if own_words p_eqb mgr fact pr i
   then None
   else Some
          (match i with
@@ -603,14 +605,14 @@ let standing_of p_eqb manages fact pr i =
           | Unknown_writer -> Unknown)
 
 (** val standings :
-    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact)
+    ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact)
     -> 'a1 principal -> ('a1, 'a2) identity list -> standing list **)
 
-let standings p_eqb manages =
+let standings p_eqb mgr =
   let rec standings0 fact pr = function
   | [] -> []
   | i :: rest ->
-    (match standing_of p_eqb manages fact pr i with
+    (match standing_of p_eqb mgr fact pr i with
      | Some s -> s :: (standings0 fact pr rest)
      | None -> standings0 fact pr rest)
   in standings0
@@ -632,18 +634,17 @@ let rule_asks e r =
   mem_effect r.rule_ask e
 
 (** val decide :
-    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> 'a3 ->
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a1 managers -> 'a3 ->
     'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
     account_fact) -> 'a1 principal -> effect_kind -> verdict **)
 
-let decide p_eqb k_eqb manages k rules record fact pr e =
+let decide p_eqb k_eqb mgr k rules record fact pr e =
   if outward e
   then (match rules with
         | Rules_read rs ->
           (match record with
            | Recorded ids ->
-             if existsb
-                  (rule_matches (standings p_eqb manages fact pr ids) e)
+             if existsb (rule_matches (standings p_eqb mgr fact pr ids) e)
                   (rules_for k_eqb k rs)
              then Ask
              else Run
@@ -652,7 +653,7 @@ let decide p_eqb k_eqb manages k rules record fact pr e =
         | Rules_unread ->
           (match record with
            | Recorded ids ->
-             (match standings p_eqb manages fact pr ids with
+             (match standings p_eqb mgr fact pr ids with
               | [] -> Run
               | _ :: _ -> Ask)
            | Unrecorded -> Ask))
@@ -684,15 +685,15 @@ let unread_account p_eqb fact pr i =
      | Unknown_writer -> false)
 
 (** val needs_person :
-    ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a3 rules_state -> ('a1, 'a2)
+    ('a1 -> 'a1 -> bool) -> 'a1 managers -> 'a3 rules_state -> ('a1, 'a2)
     record_state -> ('a2 -> 'a2 -> 'a1 account_fact) -> 'a1 principal -> bool **)
 
-let needs_person p_eqb manages rules record fact pr =
+let needs_person p_eqb mgr rules record fact pr =
   match rules with
   | Rules_read _ ->
     (match record with
      | Recorded ids ->
-       (||) (mem_standing (standings p_eqb manages fact pr ids) Guest)
+       (||) (mem_standing (standings p_eqb mgr fact pr ids) Guest)
          (existsb (unread_account p_eqb fact pr) ids)
      | Unrecorded -> true)
   | Rules_unread ->
@@ -720,17 +721,17 @@ let unread_account_asks p_eqb k_eqb k rules record fact pr e =
         | Unrecorded -> false))
 
 (** val answered_by :
-    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> ('a1 -> bool) -> bool ->
+    ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a1 managers -> bool ->
     'a3 -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
     account_fact) -> 'a1 principal -> effect_kind -> answerer **)
 
-let answered_by p_eqb k_eqb manages judge_on k rules record fact pr e =
+let answered_by p_eqb k_eqb mgr judge_on k rules record fact pr e =
   if unread_account_asks p_eqb k_eqb k rules record fact pr e
   then Asks_person
-  else (match decide p_eqb k_eqb manages k rules record fact pr e with
+  else (match decide p_eqb k_eqb mgr k rules record fact pr e with
         | Run -> No_question
         | Ask ->
-          if needs_person p_eqb manages rules record fact pr
+          if needs_person p_eqb mgr rules record fact pr
           then Asks_person
           else if judge_on then Asks_judge else Asks_person)
 
@@ -809,34 +810,43 @@ let principal_of = function
 | Schedule_tick c -> c
 | Resumed c -> c
 
-(** val grant_applies :
-    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a1, 'a2) grant -> ('a1,
-    'a2) record_state -> 'a1 principal -> bool **)
+(** val asking_writers :
+    ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact)
+    -> 'a1 principal -> ('a1, 'a2) identity list -> ('a1, 'a2) identity list **)
 
-let grant_applies p_eqb s_eqb g now pr =
+let asking_writers p_eqb mgr fact pr ids =
+  filter (fun i -> negb (own_words p_eqb mgr fact pr i)) ids
+
+(** val grant_applies :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 managers -> ('a2 ->
+    'a2 -> 'a1 account_fact) -> ('a1, 'a2) grant -> ('a1, 'a2) record_state
+    -> 'a1 principal -> bool **)
+
+let grant_applies p_eqb s_eqb mgr fact g now pr =
   match now with
   | Recorded ids ->
     (&&) (principal_eqb p_eqb g.granted_principal pr)
-      (forallb (mem_identity p_eqb s_eqb g.granted_record) ids)
+      (forallb (mem_identity p_eqb s_eqb g.granted_record)
+        (asking_writers p_eqb mgr fact pr ids))
   | Unrecorded -> false
 
 (** val answer_accepted :
-    ('a1 -> bool) -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2)
+    'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact) -> ('a1, 'a2)
     record_state -> ('a1, 'a2) identity -> bool **)
 
-let answer_accepted manages fact record a =
+let answer_accepted mgr fact record a =
   match record with
   | Recorded _ ->
     (match a with
-     | Slack_account (_, _) -> operator_identity manages fact a
-     | Discord_account _ -> operator_identity manages fact a
-     | Masc_person _ -> operator_identity manages fact a
+     | Slack_account (_, _) -> operator_identity mgr fact a
+     | Discord_account _ -> operator_identity mgr fact a
+     | Masc_person _ -> operator_identity mgr fact a
      | Operator_console -> false
-     | Bot_app _ -> operator_identity manages fact a
-     | Web_domain _ -> operator_identity manages fact a
-     | Addon_output (_, _) -> operator_identity manages fact a
-     | Workspace -> operator_identity manages fact a
-     | Unknown_writer -> operator_identity manages fact a)
+     | Bot_app _ -> operator_identity mgr fact a
+     | Web_domain _ -> operator_identity mgr fact a
+     | Addon_output (_, _) -> operator_identity mgr fact a
+     | Workspace -> operator_identity mgr fact a
+     | Unknown_writer -> operator_identity mgr fact a)
   | Unrecorded -> false
 
 (** val save_check : bool -> posture -> 'a1 rule -> save_result **)

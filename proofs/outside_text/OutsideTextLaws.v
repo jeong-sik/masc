@@ -183,6 +183,16 @@ Arguments Autonomous_wake {P} personal_owner.
 Arguments Schedule_tick {P} carried.
 Arguments Resumed {P} opened_by.
 
+(** Who may order the Keeper, as the authorization records say it. A console
+    names no person, so the records answer for it apart. *)
+Record managers (P : Type) := mk_managers {
+  person_manages : P -> bool;
+  console_manages : bool;
+}.
+Arguments mk_managers {P} person_manages console_manages.
+Arguments person_manages {P} m.
+Arguments console_manages {P} m.
+
 (** An approval, bound to the session record and the principal it saw. *)
 Record grant (P S : Type) : Type := mk_grant {
   granted_record : list (identity P S);
@@ -406,7 +416,7 @@ Section Model.
   Hypothesis k_eqb_eq : forall a b, k_eqb a b = true <-> a = b.
   (** The persons who may order this Keeper, as the authorization records say
       when the host decides. *)
-  Variable manages : P -> bool.
+  Variable mgr : managers P.
 
   Lemma p_eqb_refl : forall x, p_eqb x x = true.
   Proof. intro x. apply p_eqb_eq. reflexivity. Qed.
@@ -558,16 +568,17 @@ Section Model.
     | Unknown_writer => false
     end.
 
-  (** The operator: a masc person with operator authority, a Slack account
-      whose live and usable link points at one, or the console. *)
-  Definition operator_identity (is_operator : P -> bool) (fact : S -> S -> account_fact P)
+  (** Who may order this Keeper: a masc person the records name, a Slack
+      account whose live and usable link points at one, or the console where
+      the records say it does. *)
+  Definition operator_identity (who : managers P) (fact : S -> S -> account_fact P)
       (i : identity P S) : bool :=
     match i with
-    | Operator_console => true
-    | Masc_person q => is_operator q
+    | Operator_console => console_manages who
+    | Masc_person q => person_manages who q
     | Slack_account (Some t) u =>
         match fact t u with
-        | Linked q true => is_operator q
+        | Linked q true => person_manages who q
         | Linked _ false | Admitted_guest | No_grant | Not_read => false
         end
     | Slack_account None _ | Discord_account _ | Bot_app _ | Web_domain _ | Addon_output _ _
@@ -579,7 +590,7 @@ Section Model.
       managers: who speaks now and whose words these are are two questions. *)
   Definition own_words (fact : S -> S -> account_fact P) (pr : principal P)
       (i : identity P S) : bool :=
-    same_as fact pr i || operator_identity manages fact i.
+    same_as fact pr i || operator_identity mgr fact i.
 
   (** [None]: the principal or a manager wrote it. A Slack account with no team cannot be
       looked up, so it is [Unknown]; masc has no Discord account link. *)
@@ -1257,15 +1268,15 @@ Section Model.
 
   (** L11. A turn nobody opened still tells its managers from everyone else. *)
   Theorem nobody_sees_every_writer_but_the_managers :
-    forall fact i, standing_of fact Nobody i = None <-> operator_identity manages fact i = true.
+    forall fact i, standing_of fact Nobody i = None <-> operator_identity mgr fact i = true.
   Proof.
     intros fact i. unfold standing_of, own_words. rewrite nobody_owns_no_text. simpl.
-    destruct (operator_identity manages fact i); split; intro H; congruence.
+    destruct (operator_identity mgr fact i); split; intro H; congruence.
   Qed.
 
   (** L19. A manager's words have no standing, whoever opened the turn. *)
   Theorem a_managers_words_have_no_standing :
-    forall fact pr i, operator_identity manages fact i = true -> standing_of fact pr i = None.
+    forall fact pr i, operator_identity mgr fact i = true -> standing_of fact pr i = None.
   Proof.
     intros fact pr i H. unfold standing_of, own_words. rewrite H, orb_true_r. reflexivity.
   Qed.
@@ -1274,24 +1285,101 @@ Section Model.
   Theorem no_standing_means_own_words :
     forall fact pr i,
       standing_of fact pr i = None <->
-      same_as fact pr i = true \/ operator_identity manages fact i = true.
+      same_as fact pr i = true \/ operator_identity mgr fact i = true.
   Proof.
     intros fact pr i. unfold standing_of, own_words. rewrite <- orb_true_iff.
-    destruct (same_as fact pr i || operator_identity manages fact i);
+    destruct (same_as fact pr i || operator_identity mgr fact i);
       split; intro H; congruence.
   Qed.
 
-  (** L19. A manager's words in the record change no decision: they ask
-      nothing by themselves and hide nobody else's. *)
+  (** The writers a question is about: those whose words can ask. *)
+  Definition asking_writers (fact : S -> S -> account_fact P) (pr : principal P)
+      (ids : list (identity P S)) : list (identity P S) :=
+    filter (fun i => negb (own_words fact pr i)) ids.
+
+  Theorem asking_writers_have_a_standing :
+    forall fact pr ids i,
+      In i (asking_writers fact pr ids) <->
+      In i ids /\ exists s, standing_of fact pr i = Some s.
+  Proof.
+    intros fact pr ids i. unfold asking_writers, standing_of. rewrite filter_In.
+    destruct (own_words fact pr i); simpl; split; intros [Hi H]; split; try exact Hi.
+    - discriminate H.
+    - destruct H as [s H]. discriminate H.
+    - eexists. reflexivity.
+    - reflexivity.
+  Qed.
+
+  Lemma standings_of_asking_writers : forall fact pr ids,
+      standings fact pr (asking_writers fact pr ids) = standings fact pr ids.
+  Proof.
+    intros fact pr ids. induction ids as [|i rest IH]; [reflexivity|].
+    unfold asking_writers in *. cbn [filter].
+    destruct (own_words fact pr i) eqn:E; cbn [negb standings].
+    - assert (standing_of fact pr i = None) as -> by (unfold standing_of; rewrite E; reflexivity).
+      exact IH.
+    - rewrite IH. reflexivity.
+  Qed.
+
+  Lemma own_words_were_read : forall fact pr i,
+      own_words fact pr i = true -> unread_account fact pr i = false.
+  Proof.
+    intros fact pr i H. unfold own_words in H. unfold unread_account.
+    destruct (same_as fact pr i); [reflexivity|]. simpl in H.
+    destruct i as [[t|] u| | | | | | | |]; try reflexivity; simpl in *.
+    - destruct (fact t u); first [reflexivity | discriminate H].
+    - discriminate H.
+  Qed.
+
+  Lemma unread_among_asking_writers : forall fact pr ids,
+      existsb (unread_account fact pr) (asking_writers fact pr ids) =
+      existsb (unread_account fact pr) ids.
+  Proof.
+    intros fact pr ids. induction ids as [|i rest IH]; [reflexivity|].
+    unfold asking_writers in *. cbn [filter existsb].
+    destruct (own_words fact pr i) eqn:E; cbn [negb].
+    - rewrite (own_words_were_read fact pr i E). exact IH.
+    - cbn [existsb]. rewrite IH. reflexivity.
+  Qed.
+
+  (** L19. Whether a call asks, and who answers, is settled by the writers
+      whose words can ask. *)
+  Theorem asking_writers_settle_the_question :
+    forall k rules ids fact pr e,
+      decide k rules (Recorded (asking_writers fact pr ids)) fact pr e =
+        decide k rules (Recorded ids) fact pr e /\
+      forall judge_on,
+        answered_by judge_on k rules (Recorded (asking_writers fact pr ids)) fact pr e =
+        answered_by judge_on k rules (Recorded ids) fact pr e.
+  Proof.
+    intros k rules ids fact pr e.
+    assert (decide k rules (Recorded (asking_writers fact pr ids)) fact pr e =
+            decide k rules (Recorded ids) fact pr e) as Hd
+      by (unfold decide; rewrite standings_of_asking_writers; reflexivity).
+    split; [exact Hd|]. intro judge_on.
+    unfold answered_by. rewrite Hd. unfold unread_account_asks, needs_person.
+    rewrite standings_of_asking_writers, unread_among_asking_writers. reflexivity.
+  Qed.
+
+  (** L19. A manager's words in the record change neither: they ask nothing
+      by themselves and hide nobody else's. *)
   Theorem a_managers_words_change_no_decision :
     forall k rules ids i fact pr e,
-      operator_identity manages fact i = true ->
-      decide k rules (Recorded (i :: ids)) fact pr e = decide k rules (Recorded ids) fact pr e.
+      operator_identity mgr fact i = true ->
+      decide k rules (Recorded (i :: ids)) fact pr e =
+        decide k rules (Recorded ids) fact pr e /\
+      forall judge_on,
+        answered_by judge_on k rules (Recorded (i :: ids)) fact pr e =
+        answered_by judge_on k rules (Recorded ids) fact pr e.
   Proof.
     intros k rules ids i fact pr e H.
-    assert (standings fact pr (i :: ids) = standings fact pr ids) as Hs
-      by (simpl; rewrite (a_managers_words_have_no_standing fact pr i H); reflexivity).
-    unfold decide. rewrite Hs. reflexivity.
+    assert (asking_writers fact pr (i :: ids) = asking_writers fact pr ids) as Ha
+      by (unfold asking_writers; cbn [filter]; unfold own_words at 1;
+          rewrite H, orb_true_r; reflexivity).
+    destruct (asking_writers_settle_the_question k rules (i :: ids) fact pr e) as [D1 A1].
+    destruct (asking_writers_settle_the_question k rules ids fact pr e) as [D2 A2].
+    rewrite Ha in D1, A1. split; [congruence|].
+    intro judge_on. rewrite <- A1. apply A2.
   Qed.
 
   (** L10. Standing is relative to the principal. *)
@@ -1302,7 +1390,7 @@ Section Model.
   Qed.
 
   Theorem another_person_is_linked :
-    forall fact p q, p <> q -> manages p = false ->
+    forall fact p q, p <> q -> person_manages mgr p = false ->
       standing_of fact (Person q) (Masc_person p) = Some Linked_person.
   Proof.
     intros fact p q H Hm. unfold standing_of, own_words, same_as, operator_identity. rewrite Hm.
@@ -1312,38 +1400,59 @@ Section Model.
 
   (** ** Approval *)
 
-  Definition grant_applies (g : grant P S) (now : record_state P S) (pr : principal P) : bool :=
+  Definition grant_applies (fact : S -> S -> account_fact P) (g : grant P S)
+      (now : record_state P S) (pr : principal P) : bool :=
     match now with
     | Recorded ids =>
         principal_eqb (granted_principal g) pr &&
-        forallb (mem_identity (granted_record g)) ids
+        forallb (mem_identity (granted_record g)) (asking_writers fact pr ids)
     | Unrecorded => false
     end.
 
-  (** L12. An approval holds only for its principal and for writers it saw. *)
+  (** L12. An approval holds only for its principal, and only while every
+      writer whose words can ask is one it saw. The accounts are read again
+      each time, so a writer who loses the authority over the Keeper counts
+      from then on. *)
   Theorem grant_holds_only_for_what_it_saw :
-    forall g now pr,
-      grant_applies g now pr = true ->
+    forall fact g now pr,
+      grant_applies fact g now pr = true ->
       granted_principal g = pr /\
-      exists ids, now = Recorded ids /\ incl ids (granted_record g).
+      exists ids, now = Recorded ids /\
+        forall i s, In i ids -> standing_of fact pr i = Some s -> In i (granted_record g).
   Proof.
-    intros g now pr H. unfold grant_applies in H.
+    intros fact g now pr H. unfold grant_applies in H.
     destruct now as [ids|]; [|discriminate H].
     apply andb_prop in H. destruct H as [Hp Hall].
     split; [apply principal_eqb_eq; exact Hp|].
     exists ids. split; [reflexivity|].
-    intros i Hi. rewrite forallb_forall in Hall. apply mem_identity_In. apply Hall. exact Hi.
+    intros i s Hi Hs. rewrite forallb_forall in Hall. apply mem_identity_In. apply Hall.
+    apply asking_writers_have_a_standing. split; [exact Hi | exists s; exact Hs].
   Qed.
 
   (** L12. While the record cannot be read, no approval applies. *)
-  Theorem no_grant_without_a_record : forall g pr, grant_applies g Unrecorded pr = false.
+  Theorem no_grant_without_a_record :
+    forall fact g pr, grant_applies fact g Unrecorded pr = false.
   Proof. reflexivity. Qed.
 
+  (** An approval made for the writers whose words asked holds for the
+      session it was asked in. *)
   Theorem grant_holds_for_the_session_it_saw :
-    forall ids pr, grant_applies (mk_grant ids pr) (Recorded ids) pr = true.
+    forall fact ids pr,
+      grant_applies fact (mk_grant (asking_writers fact pr ids) pr) (Recorded ids) pr = true.
   Proof.
-    intros ids pr. unfold grant_applies. simpl. rewrite principal_eqb_refl. simpl.
+    intros fact ids pr. unfold grant_applies. simpl. rewrite principal_eqb_refl. simpl.
     apply forallb_forall. intros i Hi. apply mem_identity_In. exact Hi.
+  Qed.
+
+  (** L19. A manager who speaks after the question was put leaves the
+      approval as it was. *)
+  Theorem a_managers_later_words_keep_the_grant :
+    forall fact g ids i pr,
+      operator_identity mgr fact i = true ->
+      grant_applies fact g (Recorded (i :: ids)) pr = grant_applies fact g (Recorded ids) pr.
+  Proof.
+    intros fact g ids i pr H. unfold grant_applies, asking_writers. cbn [filter].
+    unfold own_words at 1. rewrite H, orb_true_r. reflexivity.
   Qed.
 
   (** ** Who may answer *)
@@ -1361,7 +1470,7 @@ Section Model.
         match a with
         | Operator_console => false
         | Slack_account _ _ | Discord_account _ | Masc_person _ | Bot_app _ | Web_domain _
-        | Addon_output _ _ | Workspace | Unknown_writer => operator_identity manages fact a
+        | Addon_output _ _ | Workspace | Unknown_writer => operator_identity mgr fact a
         end
     end.
 
@@ -1369,7 +1478,7 @@ Section Model.
   Theorem only_a_manager_answers :
     forall fact record a,
       answer_accepted fact record a = true ->
-      operator_identity manages fact a = true /\ exists ids, record = Recorded ids.
+      operator_identity mgr fact a = true /\ exists ids, record = Recorded ids.
   Proof.
     intros fact [ids|] a H; [|discriminate H]. split; [|exists ids; reflexivity].
     destruct a; first [exact H | discriminate H].
@@ -1390,7 +1499,7 @@ Section Model.
   (** L13. A person who may order the Keeper answers, whatever the session
       holds, their own words included. *)
   Theorem a_manager_answers_beside_their_own_words :
-    forall fact ids p, manages p = true -> answer_accepted fact (Recorded ids) (Masc_person p) = true.
+    forall fact ids p, person_manages mgr p = true -> answer_accepted fact (Recorded ids) (Masc_person p) = true.
   Proof. intros fact ids p H. exact H. Qed.
 
   (** L13. *)
@@ -1682,7 +1791,8 @@ Definition guard : rule nat :=
     [Posts_elsewhere; Hands_off; Persists; Writes_outside; Sends_to_network; Runs_code].
 Definition other_keepers_row : rule nat := mk_rule 1 [Stranger] [Hands_off].
 
-Definition no_manager : nat -> bool := fun _ => false.
+Definition no_manager : managers nat := mk_managers (fun _ => false) false.
+Definition managed_by (p : nat) : managers nat := mk_managers (Nat.eqb p) false.
 Definition nat_decide := @decide nat nat nat Nat.eqb Nat.eqb no_manager.
 
 (** B1. The record is refolded from the messages that survived compaction. *)
@@ -1725,7 +1835,7 @@ Proof. split; reflexivity. Qed.
 (** B3b. Words are told apart only by who opened the turn. A scheduled turn
     has nobody, so the manager's own words ask as a colleague's would. *)
 Theorem bug_a_managers_words_as_anothers :
-  let decide_for := @decide nat nat nat Nat.eqb Nat.eqb (Nat.eqb 0) in
+  let decide_for := @decide nat nat nat Nat.eqb Nat.eqb (managed_by 0) in
   decide_for 0 (Rules_read [guard]) (Recorded [Masc_person 0]) no_grant Nobody
     Posts_elsewhere = Run /\
   decide_for 0 (Rules_read [guard]) (Recorded [Masc_person 0; Masc_person 1]) no_grant Nobody
@@ -1797,11 +1907,24 @@ Definition grant_applies_by_call (_ : grant nat nat) (_ : record_state nat nat)
     (_ : principal nat) : bool := true.
 Definition clean_grant : grant nat nat := mk_grant [Masc_person 0] me.
 Theorem bug_grant_without_record :
-  grant_applies Nat.eqb Nat.eqb clean_grant (Recorded (Masc_person 0 :: stranger_session)) me
+  grant_applies Nat.eqb Nat.eqb no_manager no_grant clean_grant (Recorded (Masc_person 0 :: stranger_session)) me
     = false /\
-  grant_applies Nat.eqb Nat.eqb clean_grant (Recorded [Masc_person 0]) (Person 1) = false /\
+  grant_applies Nat.eqb Nat.eqb no_manager no_grant clean_grant (Recorded [Masc_person 0]) (Person 1) = false /\
   grant_applies_by_call clean_grant (Recorded (Masc_person 0 :: stranger_session)) me = true /\
   grant_applies_by_call clean_grant (Recorded [Masc_person 0]) (Person 1) = true.
+Proof. repeat split; reflexivity. Qed.
+
+(** B9b. The approval names every writer. The manager asks the Keeper about
+    the held call before answering, and the answer no longer applies. *)
+Definition grant_applies_to_every_writer (g : grant nat nat) (ids : list (identity nat nat)) : bool :=
+  forallb (mem_identity Nat.eqb Nat.eqb (granted_record g)) ids.
+Theorem bug_a_managers_question_drops_the_approval :
+  let g := mk_grant stranger_session Nobody in
+  let now := Masc_person 0 :: stranger_session in
+  grant_applies Nat.eqb Nat.eqb (managed_by 0) no_grant g (Recorded now) Nobody = true /\
+  grant_applies Nat.eqb Nat.eqb (managed_by 0) no_grant g (Recorded (Masc_person 1 :: now)) Nobody
+    = false /\
+  grant_applies_to_every_writer g now = false.
 Proof. repeat split; reflexivity. Qed.
 
 (** B10. Any linked, allowed account may answer: a linked colleague whose
@@ -1830,7 +1953,7 @@ Proof. split; reflexivity. Qed.
 Definition answer_refusing_the_record (ids : list (identity nat nat)) (a : identity nat nat) : bool :=
   negb (mem_identity Nat.eqb Nat.eqb ids a).
 Theorem bug_refusing_a_manager_who_wrote :
-  answer_accepted (Nat.eqb 0) no_grant (Recorded (Masc_person 0 :: stranger_session))
+  answer_accepted (managed_by 0) no_grant (Recorded (Masc_person 0 :: stranger_session))
     (Masc_person 0) = true /\
   answer_refusing_the_record (Masc_person 0 :: stranger_session) (Masc_person 0) = false.
 Proof. split; reflexivity. Qed.

@@ -29,6 +29,8 @@ Print Assumptions nobody_owns_no_text.
 Print Assumptions nobody_sees_every_writer_but_the_managers.
 Print Assumptions a_managers_words_have_no_standing.
 Print Assumptions no_standing_means_own_words.
+Print Assumptions asking_writers_have_a_standing.
+Print Assumptions asking_writers_settle_the_question.
 Print Assumptions a_managers_words_change_no_decision.
 Print Assumptions own_person_has_no_standing.
 Print Assumptions another_person_is_linked.
@@ -36,6 +38,7 @@ Print Assumptions target_matches_exactly.
 Print Assumptions grant_holds_only_for_what_it_saw.
 Print Assumptions no_grant_without_a_record.
 Print Assumptions grant_holds_for_the_session_it_saw.
+Print Assumptions a_managers_later_words_keep_the_grant.
 Print Assumptions only_a_manager_answers.
 Print Assumptions an_account_whose_words_ask_cannot_answer.
 Print Assumptions a_manager_answers_beside_their_own_words.
@@ -61,6 +64,7 @@ Print Assumptions bug_unreadable_patch_as_none.
 Print Assumptions bug_rows_of_one_patch_only.
 Print Assumptions bug_unresolved_as_within.
 Print Assumptions bug_grant_without_record.
+Print Assumptions bug_a_managers_question_drops_the_approval.
 Print Assumptions bug_any_linked_account_answers.
 Print Assumptions bug_refusing_a_manager_who_wrote.
 Print Assumptions bug_ask_runs_without_chat.

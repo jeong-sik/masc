@@ -57,7 +57,7 @@ it.each<[string, Edit, readonly unknown[]]>([
   ['an account is turned off', setAccount(a, { kind: 'enabled', enabled: false }), []],
   ['accounts change places', moveAccount(box, b, 0), []],
   ['an account is set aside', setAside(box, a, true), []],
-  ['an account is disconnected', disconnectAccount(b, null), []],
+  ['an account is disconnected', disconnectAccount(b, { on: before.revision, places: [] }, null), []],
   ['the limit of an order changes, which the line says itself', setOrderWindow('main', 100_000), []],
   ['the limit of all orders changes, which it says too', setContextCap(100_000), []],
   ['Keepers move to a smaller order that was there', assignKeepers(['writer'], 'unused'), []],

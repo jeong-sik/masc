@@ -1,8 +1,11 @@
 /** What a person does to the accounts of a service. */
 
+import type { BilingualCopy } from '../../lib/copy'
 import { setService } from './changes'
 import type { Edit } from './edit'
 import { accountsInOrder, serviceNamed, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
+import { callerSpot, type ModelPlace } from './parts'
+import { callerWords, modelWords } from './words'
 
 /** The accounts in the order a change starts from. Those nobody has put in order are shown as they come; the first drag or press puts them so. */
 export const accountsAsShown = (service: ModelService): readonly ModelAccount[] =>
@@ -137,15 +140,43 @@ export function setAccount(account: ModelAccount, setting: AccountSetting): Edit
   }
 }
 
+/** The steps that go with an account, as the person has seen them. */
+export interface Lost {
+  /** The revision of the settings they were read off. */
+  readonly on: string
+  readonly places: readonly ModelPlace[]
+}
+
+/** How many steps are named one by one. Of more, only their number is said: the person has just read the list. */
+const STEPS_NAMED = 3
+
+/** What was taken out, by what called it. */
+function takenOut(places: readonly ModelPlace[]): readonly BilingualCopy[] {
+  if (places.length > STEPS_NAMED) {
+    return [{ ko: `이 계정만 부르던 칸 ${places.length}개를 뺐습니다.`, en: `Took out the ${places.length} steps that only it answered.` }]
+  }
+  return places.flatMap(({ in: at }, index) => {
+    const spot = callerSpot(at)
+    const here = places.filter((place) => callerSpot(place.in) === spot)
+    if (places.findIndex((place) => callerSpot(place.in) === spot) !== index) return []
+    const [caller, models] = [callerWords(at), here.map(({ step }) => modelWords(step))]
+    return [{
+      ko: `${caller.ko}에서 ${models.map(({ ko }) => ko).join(', ')} 모델을 뺐습니다.`,
+      en: `Took ${models.map(({ en }) => en).join(', ')} out of ${caller.en}.`,
+    }]
+  })
+}
+
 /**
- * Takes an account away. The server refuses while a step has nobody else to answer it, and names each one. `agreedOn` is
- * the revision it named them on, once the person lets them go too: on newer settings others could go with them.
+ * Takes an account away, and the steps of `lost` with it. On newer settings others could go too, so those are not sent.
+ * Where none goes the server is told so, and refuses if it finds one. `stays` says what is left of the account.
  */
-export function disconnectAccount({ name, label }: ModelAccount, agreedOn: string | null): Edit {
+export function disconnectAccount({ name, label }: ModelAccount, lost: Lost, stays: BilingualCopy | null): Edit {
+  const says = [{ ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` }, ...takenOut(lost.places), ...(stays ? [stays] : [])]
   return {
     target: { kind: 'account', account: name, field: 'there' },
     title: { ko: `「${label}」 계정 연결 끊기`, en: `Disconnect “${label}”` },
-    says: { ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` },
+    says: { ko: says.map(({ ko }) => ko).join(' '), en: says.map(({ en }) => en).join(' ') },
     deed: { ko: `「${label}」 계정의 연결을 끊은 것`, en: `disconnecting “${label}”` },
     gone: { ko: '그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 확인하세요.', en: 'The settings changed meanwhile, so it was not disconnected. Look again.' },
     held: { ko: `「${label}」 계정은 이미 연결이 끊겨 있습니다.`, en: `“${label}” was already disconnected.` },
@@ -153,13 +184,13 @@ export function disconnectAccount({ name, label }: ModelAccount, agreedOn: strin
     draw: (settings) => {
       const isIt = (account: ModelAccount): boolean => account.name === name
       if (!settings.services.some(({ accounts }) => accounts.some(isIt))) return settings
-      if (agreedOn !== null && settings.revision !== agreedOn) return null
+      if (lost.places.length > 0 && settings.revision !== lost.on) return null
       return {
         ...settings,
         services: settings.services.map((service) => ({ ...service, accounts: service.accounts.filter((account) => !isIt(account)) })),
       }
     },
-    changes: () => [{ change: 'disconnect_account', account: name, with_steps: agreedOn !== null }],
+    changes: () => [{ change: 'disconnect_account', account: name, with_steps: lost.places.length > 0 }],
   }
 }
 

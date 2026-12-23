@@ -2,11 +2,13 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { makeAccount, makeCall, makeExample, makeJob, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import type { ProviderCredentialSource } from '../runtime/types'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
 import { ModelsContext, useModelsView } from './models-view'
 import type { SaveAnswer } from './save'
+import { staysWords } from './what-stays'
 
 const { server } = await vi.hoisted(async () => {
   const { fakeLineServer } = await import('../../test-support/model-line')
@@ -50,58 +52,70 @@ async function opened() {
   return within(screen.getByTestId('models-account-removal'))
 }
 
-/** Lets the server name the step only the account answers. */
-async function askedForItsStep() {
-  const form = await opened()
-  server.next((): SaveAnswer => ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind: 'order', name: 'main', step: 0 } }] }))
-  await press(form.getByRole('button', { name: /^연결 끊기/ }))
-  return form
-}
-const withSteps = () => server.sent.flatMap(({ changes }) => changes)
+const disconnect = (form: Awaited<ReturnType<typeof opened>>) => press(form.getByRole('button', { name: /^연결 끊기/ }))
+const sent = () => server.sent.flatMap(({ changes }) => changes)
+const nobodyAnswers = (kind: 'order' | 'job', name: string, step: number | null) => (): SaveAnswer =>
+  ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind, name, step } }] })
 
-it('takes the steps that go with an account only once the person has seen which they are', async () => {
-  const form = await askedForItsStep()
-  expect(within(form.getByTestId('models-account-lost')).getAllByRole('listitem')).toHaveLength(1)
+it('says which steps go with an account before it is pressed, takes them in one press, and says so', async () => {
+  const form = await opened()
+  expect(form.getByTestId('models-account-lost').textContent).toContain('「main」 순서 1번 sol')
   server.saves(at('r2', { services: [], orders: [makeOrder('main', [glm])] }))
-  await press(form.getByRole('button', { name: /^칸도 같이 빼기/ }))
-  expect(withSteps()).toEqual([
-    { change: 'disconnect_account', account: 'work', with_steps: false },
-    { change: 'disconnect_account', account: 'work', with_steps: true },
-  ])
+  await disconnect(form)
+  expect(sent()).toEqual([{ change: 'disconnect_account', account: 'work', with_steps: true }])
+  expect(modelsLine.undo.value?.edit.says.ko).toContain('「main」 순서에서 sol 모델을 뺐습니다.')
+})
+
+it('takes no step that somebody added after the person has seen which ones go', async () => {
+  const form = await opened()
+  server.next((): SaveAnswer => {
+    server.now = at('r2', { orders: [makeOrder('main', [sol, glm]), makeOrder('review', [sol, glm])] })
+    return { kind: 'moved_on' }
+  })
+  await disconnect(form)
+  // It was sent on the settings the person saw, and on no others. What would go by now is there to read.
+  expect(server.sent.map(({ revision }) => revision)).toEqual(['r1'])
+  expect(within(form.getByTestId('models-account-lost')).getAllByRole('listitem')).toHaveLength(2)
+})
+
+it('leaves an image seat alone that another account of the service takes over', async () => {
+  // Of a seat only the account it calls now is told.
+  const two = makeService('codex', [makeAccount('work', 0), makeAccount('home', 1)])
+  act(() => { server.held.value = server.now = at('r1', { services: [two], orders: [makeOrder('main', [glm])], media: [{ seat: 'READS_IMAGES', step: sol }] }) })
+  const form = await opened()
+  expect(form.queryByTestId('models-account-lost')).toBeNull()
+})
+
+it('names the steps only the server knows of, and takes no second press of two for an answer to them', async () => {
+  act(() => { server.held.value = server.now = at('r1', { services: [makeService('codex', [makeAccount('work', 0, { enabled: false })])] }) })
+  await press(screen.getByRole('button', { name: /^꺼 둔 서비스/ }))
+  const form = await opened()
+  server.next(nobodyAnswers('order', 'main', 0))
+  await disconnect(form)
+  expect(form.getByTestId('models-account-lost').textContent).toContain('「main」 순서 1번 sol')
+  const again = form.getByRole('button', { name: /^연결 끊기/ })
+  await act(async () => { fireEvent.click(again, { detail: 2 }) })
+  expect(server.sent).toHaveLength(1)
+  await press(again)
+  expect(sent().at(-1)).toEqual({ change: 'disconnect_account', account: 'work', with_steps: true })
 })
 
 it('names the job that could call nothing any more, instead of asking for the same steps again', async () => {
   act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [glm])], jobs: [makeJob('librarian_exact', [sol, glm])] }) })
   const form = await opened()
-  const turnedDown = (step: number | null) => (): SaveAnswer => ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind: 'job', name: 'librarian_exact', step } }] })
-  server.next(turnedDown(0))
-  await press(form.getByRole('button', { name: /^연결 끊기/ }))
-  server.next(turnedDown(null))
-  await press(form.getByRole('button', { name: /^칸도 같이 빼기/ }))
-  expect(form.queryByTestId('models-account-lost')).toBeNull()
-  expect(screen.getByRole('alert').textContent).toContain('부를 수 있는 모델이 하나도 안 남습니다')
+  server.next(nobodyAnswers('job', 'librarian_exact', null))
+  await disconnect(form)
+  expect(screen.getAllByRole('alert').map(({ textContent }) => textContent).join()).toContain('부를 수 있는 모델이 하나도 안 남습니다')
 })
 
-it('takes no step that somebody added after the person has seen which ones go', async () => {
-  const form = await askedForItsStep()
-  server.next((): SaveAnswer => {
-    server.now = at('r2', { orders: [makeOrder('main', [sol, glm]), makeOrder('review', [sol, glm])] })
-    return { kind: 'moved_on' }
-  })
-  await press(form.getByRole('button', { name: /^칸도 같이 빼기/ }))
-  // It was sent on the settings the person saw, and on no others.
-  expect(server.sent.map(({ revision }) => revision)).toEqual(['r1', 'r1'])
-  expect(form.queryByTestId('models-account-lost')).toBeNull()
-  // The next press asks anew.
-  server.next((): SaveAnswer => ({ kind: 'refused', refusals: [] }))
-  await press(form.getByRole('button', { name: /^연결 끊기/ }))
-  expect(withSteps().at(-1)).toEqual({ change: 'disconnect_account', account: 'work', with_steps: false })
-})
-
-it('does not take the second press of two for an answer to the steps that came in between', async () => {
-  const form = await askedForItsStep()
-  await act(async () => { fireEvent.click(form.getByRole('button', { name: /^칸도 같이 빼기/ }), { detail: 2 }) })
-  expect(server.sent).toHaveLength(1)
+it('says that a key or a login stays only where it is known to', () => {
+  const read = (credential_source: ProviderCredentialSource, credential_state: 'configured' | 'missing' = 'configured') =>
+    staysWords({ name: 'work', login: null }, [{ providers: [{ id: 'work', display_name: 'work' }], credential_source, credential_state }])?.ko ?? null
+  expect(read({ kind: 'file', path: '/keys/work' })).toBe('키는 이 컴퓨터에 남아 있습니다.')
+  expect(read({ kind: 'env', name: 'WORK_KEY' })).toBe('키는 환경 변수 WORK_KEY에 남아 있습니다.')
+  // One that is written in the settings goes with the account, and one that is not there cannot stay.
+  expect([read({ kind: 'provider_row', provider: 'work' }), read({ kind: 'file', path: '/keys/work' }, 'missing')]).toEqual([null, null])
+  expect([staysWords({ name: 'work', login: 'a@example.test' }, [])?.ko, staysWords({ name: 'work', login: null }, [])]).toEqual(['로그인은 이 컴퓨터에 남아 있습니다.', null])
 })
 
 it('takes an account that is gone already for disconnected', async () => {
@@ -110,7 +124,7 @@ it('takes an account that is gone already for disconnected', async () => {
     server.now = at('r2', { services: [], orders: [makeOrder('main', [glm])] })
     return { kind: 'moved_on' }
   })
-  await press(form.getByRole('button', { name: /^연결 끊기/ }))
+  await disconnect(form)
   expect(server.sent).toHaveLength(1)
   expect(modelsLine.unsaved.value).toBeNull()
   expect(modelsLine.undo.value?.changes).toEqual([])

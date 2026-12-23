@@ -1,12 +1,9 @@
 /** What goes with an account when its connection is taken back: the step it was put in by, and any other that only it answers. */
 
 import { setOrder, type Change } from '../changes'
-import { everyStep, orderNamed, ownSteps, seatName, type ModelOrder, type ModelSettings, type ModelStep } from '../model-types'
+import { orderNamed, type ModelOrder, type ModelSettings, type ModelStep } from '../model-types'
+import { answersAlone, placesOnlyOf } from '../only-steps'
 import { FIRST_ORDER, isPut, type Callers, type Put } from './connect-plan'
-
-/** Whether nobody would answer the step without this account. The server takes such a step away, or keeps the account. */
-const needs = (account: string) => ({ calls }: ModelStep): boolean =>
-  calls.some((call) => call.enabled && call.account === account) && calls.every((call) => !call.enabled || call.account === account)
 
 interface StepIn {
   readonly order: ModelOrder
@@ -30,24 +27,22 @@ function putIn(settings: ModelSettings, account: string, put: Put): StepIn | nul
 /** An order keeps at least one step. */
 export function canTakeOut(settings: ModelSettings, account: string, put: Put): boolean {
   const mine = putIn(settings, account, put)?.step
-  return settings.orders.every(({ steps }) => !steps.every((step) => step === mine || needs(account)(step)))
+  const isAlone = answersAlone(settings, account)
+  return settings.orders.every(({ steps }) => !steps.every((step) => step === mine || isAlone(step)))
 }
 
 /** The order that keeps what was put in, as that is its only step and another account answers it too. The account by itself can still be disconnected. */
 export function staysBehind(settings: ModelSettings, account: string, put: Put): string | null {
-  const isRefused = settings.orders.some(({ steps }) => steps.every(needs(account)))
+  const isRefused = settings.orders.some(({ steps }) => steps.every(answersAlone(settings, account)))
   return isRefused || canTakeOut(settings, account, put) ? null : putIn(settings, account, put)?.order.name ?? null
 }
 
 /** The places that would lose a step they had before the account came. Nothing brings one back, so a person is asked first. */
 export function losesWith(settings: ModelSettings, account: string, put: Put): Callers {
   const mine = putIn(settings, account, put)?.step
-  const isLost = (step: ModelStep): boolean => step !== mine && needs(account)(step)
-  return {
-    orders: settings.orders.filter(({ steps }) => steps.some(isLost)).map(({ name }) => name),
-    jobs: settings.jobs.filter((job) => ownSteps(job).some(isLost)).map(({ name }) => name),
-    seats: settings.media.flatMap(({ seat, step }) => (step && isLost(step) ? seatName(seat) ?? [] : [])),
-  }
+  const lost = placesOnlyOf(settings, account).filter(({ step }) => step !== mine).map((place) => place.in)
+  const named = (kind: 'order' | 'job') => [...new Set(lost.flatMap((at) => (at.kind === kind ? at.name : [])))]
+  return { orders: named('order'), jobs: named('job'), seats: lost.flatMap((at) => (at.kind === 'seat' ? at.seat : [])) }
 }
 
 const isWithin = <T>(part: readonly T[], all: readonly T[]): boolean => part.every((one) => all.includes(one))
@@ -64,7 +59,7 @@ export function takingOut(settings: ModelSettings, account: string, put: Put, ag
   const isTold = isWithin(orders, agreed.orders) && isWithin(jobs, agreed.jobs) && isWithin(seats, agreed.seats)
   const mine = putIn(settings, account, put)
   return [
-    ...(mine && !needs(account)(mine.step) ? [setOrder({ ...mine.order, steps: mine.order.steps.filter((step) => step !== mine.step) })] : []),
-    { change: 'disconnect_account', account, with_steps: isTold && everyStep(settings).some(needs(account)) },
+    ...(mine && !answersAlone(settings, account)(mine.step) ? [setOrder({ ...mine.order, steps: mine.order.steps.filter((step) => step !== mine.step) })] : []),
+    { change: 'disconnect_account', account, with_steps: isTold && placesOnlyOf(settings, account).length > 0 },
   ]
 }

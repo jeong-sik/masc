@@ -78,9 +78,10 @@ impl Filter {
         let to = from + (goal - from) * (sound.len() as f32 / BLOCK as f32 / blocks).min(1.);
         let moves = to != from || shape != was;
         let mut taken = cutoffs.at(to, &shape);
+        let frames = sound.len() as f32;
         for (i, x) in sound.iter_mut().enumerate() {
             if moves {
-                let part = i as f32 / BLOCK as f32;
+                let part = i as f32 / frames;
                 let shape = Shape {
                     width: was.width + (shape.width - was.width) * part,
                     level: was.level + (shape.level - was.level) * part,
@@ -94,5 +95,26 @@ impl Filter {
             self.last = [fed, last];
         }
         self.place = Some((to, shape));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_block_is_the_start_of_a_whole_one() {
+        let cutoffs = Cutoffs::new(44100.);
+        let play = |frames: usize| {
+            let mut sound: Vec<f32> = (0..frames).map(|i| (i % 20) as f32 - 10.).collect();
+            let mut filter = Filter::default();
+            filter.begin(6000., 4.);
+            filter.pass(&cutoffs, 12000., 4., &mut sound);
+            sound
+        };
+        let (whole, half) = (play(BLOCK), play(BLOCK / 2));
+        for (i, (a, b)) in whole.iter().zip(&half).enumerate() {
+            assert!((a - b).abs() < 0.001, "frame {i}: {a} and {b}");
+        }
     }
 }

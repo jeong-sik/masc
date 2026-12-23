@@ -24,6 +24,13 @@ let rec trivial e = match e.exp_desc with
   | Texp_construct (_, c, [ a ]) when c.cstr_name = "Ok" -> Option.map (fun s -> "Ok " ^ s) (trivial a)
   | _ -> None
 let sigs = ch "signatures"
+let sites = ch "sites" and defs = ch "defs"
+(* 나눌 파일의 모듈 이름. 이 모듈에 정의된 이름을 가리키는 자리를 바이트 위치까지 적는다. *)
+let targets = String.split_on_char ',' (Option.value ~default:"" (Sys.getenv_opt "SPLIT_TARGETS"))
+let is_target cu = List.exists (fun t -> t <> "" && (cu = t || ends cu ("__" ^ t))) targets
+let site src (l : Location.t) kind cu id name =
+  if is_target cu && not l.loc_ghost then
+    row sites [ src; string_of_int l.loc_start.pos_cnum; string_of_int l.loc_end.pos_cnum; kind; cu; string_of_int id; name ]
 let () =
   let files = In_channel.input_all stdin |> String.split_on_char '\n' |> List.filter (( <> ) "") in
   List.iter (fun file ->
@@ -34,7 +41,8 @@ let () =
       let at (l : Location.t) = Printf.sprintf "%s:%d" src l.loc_start.pos_lnum in
       row units [ me; src; (match cmt.cmt_annots with Interface _ -> "mli" | _ -> "ml") ];
       let tally = Hashtbl.create 256 in
-      let note kind name uid = match uid_key uid with
+      let note (loc : Location.t) kind name uid = (match uid_key uid with Some (cu, id) -> site src loc kind cu id name | None -> ());
+        match uid_key uid with
         | Some (cu, id) when cu <> me -> let k = kind, cu, id, name in
           Hashtbl.replace tally k (1 + Option.value ~default:0 (Hashtbl.find_opt tally k))
         | _ -> () in
@@ -78,9 +86,11 @@ let () =
           seen := ns @ !seen end) cs in
       let expr sub e =
         (match e.exp_desc with
-         | Texp_ident (p, _, vd) -> note "v" (Path.last p) vd.val_uid
-         | Texp_construct (_, c, _) -> note "c" c.cstr_name c.cstr_uid
-         | Texp_field (_, _, l) | Texp_setfield (_, _, l, _) -> note "f" l.lbl_name l.lbl_uid
+         | Texp_ident (p, lid, vd) -> note lid.loc "v" (Path.last p) vd.val_uid
+         | Texp_construct (lid, c, _) -> note lid.loc "c" c.cstr_name c.cstr_uid
+         | Texp_field (_, lid, l) | Texp_setfield (_, lid, l, _) -> note lid.loc "f" l.lbl_name l.lbl_uid
+         | Texp_record { fields; _ } -> Array.iter (fun ((l : Data_types.label_description), d) -> match d with
+             | Overridden ((lid : Longident.t Location.loc), _) -> note lid.loc "f" l.lbl_name l.lbl_uid | Kept _ -> ()) fields
          | Texp_match (scrut, cs, _, _) -> cases_fragile e.exp_loc "match" cs; swallow cs; handler e.exp_loc cs false;
            if ty_head scrut.exp_type = "string" && name_wordy (callee scrut) then row strcmp [ at e.exp_loc; "match"; callee scrut ]
          | Texp_function (_, Tfunction_cases { cases; _ }) -> cases_fragile e.exp_loc "function" cases; swallow cases
@@ -101,15 +111,25 @@ let () =
         Tast_iterator.default_iterator.expr sub e in
       let pat (type k) sub (p : k general_pattern) =
         (match p.pat_desc with
-         | Tpat_construct (_, c, _, _) -> note "c" c.cstr_name c.cstr_uid
-         | Tpat_record (l, _) -> List.iter (fun (_, (l : Data_types.label_description), _) -> note "f" l.lbl_name l.lbl_uid) l
+         | Tpat_construct (lid, c, _, _) -> note lid.loc "c" c.cstr_name c.cstr_uid
+         | Tpat_record (l, _) -> List.iter (fun ((lid : Longident.t Location.loc), (l : Data_types.label_description), _) -> note lid.loc "f" l.lbl_name l.lbl_uid) l
          | _ -> ()); Tast_iterator.default_iterator.pat sub p in
       let value_binding sub vb =
         (match vb.vb_pat.pat_desc with Tpat_any when is_result (ty_head vb.vb_expr.exp_type) -> row dropped [ at vb.vb_loc; "let _"; callee vb.vb_expr ] | _ -> ());
         Tast_iterator.default_iterator.value_binding sub vb in
       let module_expr sub m = (match m.mod_desc with
         | Tmod_ident (p, _) -> row includes [ me; Path.name p ] | _ -> ()); Tast_iterator.default_iterator.module_expr sub m in
-      let it = { Tast_iterator.default_iterator with expr; pat; value_binding; module_expr } in
+      let path_site (loc : Location.t) kind p =
+        let full = Path.name p in
+        if not loc.loc_ghost && List.exists (fun t -> t <> "" && List.mem t (List.concat_map (fun s -> [ s; (match String.rindex_opt s '_' with Some i when i > 0 && s.[i-1] = '_' -> String.sub s (i+1) (String.length s - i - 1) | _ -> s) ]) (String.split_on_char '.' full))) targets
+           || (match p with Path.Pident _ -> is_target me | _ -> false)
+        then row sites [ src; string_of_int loc.loc_start.pos_cnum; string_of_int loc.loc_end.pos_cnum; kind; me; "-1"; full ] in
+      let typ sub (t : core_type) = (match t.ctyp_desc with
+        | Ttyp_constr (p, lid, _) | Ttyp_class (p, lid, _) -> path_site lid.loc "t" p | _ -> ()); Tast_iterator.default_iterator.typ sub t in
+      let module_expr sub m = (match m.mod_desc with Tmod_ident (p, lid) -> path_site lid.loc "m" p | _ -> ()); module_expr sub m in
+      let module_type sub (m : module_type) = (match m.mty_desc with Tmty_ident (p, lid) | Tmty_alias (p, lid) -> path_site lid.loc "m" p | _ -> ()); Tast_iterator.default_iterator.module_type sub m in
+      let open_description sub (o : open_description) = (let p, lid = o.open_expr in path_site lid.loc "o" p); Tast_iterator.default_iterator.open_description sub o in
+      let it = { Tast_iterator.default_iterator with expr; pat; value_binding; module_expr; module_type; typ; open_description } in
       (match cmt.cmt_annots with
        | Implementation s -> it.structure it s;
          (* 2,000줄이 넘는 파일은 숨은 값까지 추론된 타입을 적어 둔다: 나눌 때 .mli 를 쓰려고 *)
@@ -129,9 +149,25 @@ let () =
                   | t when List.exists (ends t) [ "ref"; "Hashtbl.t"; "Atomic.t"; "Mutex.t"; "Queue.t"; "Condition.t"; "Buffer.t" ] || ends t ".t" ->
                     row globals [ at vb.vb_loc; t; (match vb.vb_pat.pat_desc with Tpat_var (id, _, _) -> Ident.name id | _ -> "_") ] | _ -> ())
                | _ -> ()) vbs | _ -> ()) s.str_items
-       | Interface s -> List.iter (fun i -> match i.sig_desc with
+       | Interface s -> it.signature it s; List.iter (fun i -> match i.sig_desc with
            | Tsig_value vd -> (match uid_key vd.val_val.val_uid with
                | Some (cu, id) -> row exports [ me; vd.val_name.txt; string_of_int id; at vd.val_loc ] | None -> ()) | _ -> ()) s.sig_items
        | _ -> ());
+      let def_rows origin (sg : Types.signature) =
+        let d kind uid name parent (l : Location.t) = match uid_key uid with
+          | Some (cu, id) -> row defs [ cu; origin; kind; string_of_int id; name; parent; string_of_int l.loc_start.pos_lnum; string_of_int l.loc_end.pos_lnum ] | None -> () in
+        List.iter (fun (i : Types.signature_item) -> match i with
+          | Sig_value (id, vd, _) -> d "v" vd.val_uid (Ident.name id) "" vd.val_loc
+          | Sig_type (id, td, _, _) -> let t = Ident.name id in d "t" td.type_uid t "" td.type_loc;
+            (match td.type_kind with
+             | Type_variant (cs, _, _) -> List.iter (fun (c : Types.constructor_declaration) -> d "c" c.cd_uid (Ident.name c.cd_id) t c.cd_loc;
+                 match c.cd_args with Cstr_record ls -> List.iter (fun (l : Types.label_declaration) -> d "f" l.ld_uid (Ident.name l.ld_id) (t ^ "." ^ Ident.name c.cd_id) l.ld_loc) ls | _ -> ()) cs
+             | Type_record (ls, _, _) -> List.iter (fun (l : Types.label_declaration) -> d "f" l.ld_uid (Ident.name l.ld_id) t l.ld_loc) ls
+             | _ -> ())
+          | Sig_typext (id, e, _, _) -> d "c" e.ext_uid (Ident.name id) "exn" e.ext_loc
+          | Sig_module (id, _, md, _, _) -> d "m" md.md_uid (Ident.name id) "" md.md_loc
+          | _ -> ()) sg in
+      if is_target me then (match cmt.cmt_annots with
+        | Implementation s -> def_rows "ml" s.str_type | Interface s -> def_rows "mli" s.sig_type | _ -> ());
       Hashtbl.iter (fun (k, cu, id, n) c -> row refs [ me; k; cu; string_of_int id; n; string_of_int c ]) tally) files;
-  List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs ]
+  List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs; sites; defs ]

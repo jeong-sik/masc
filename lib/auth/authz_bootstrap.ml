@@ -322,11 +322,8 @@ let store_permissions = 0o600
 
 (* The file is created empty, so that the first append finds it. [O_EXCL] makes
    the call fail when the path holds anything, a link included. The call that
-   makes the file is not [Fs_compat.create_file_exclusive]: that one keeps a
-   registry of publications in the directory of the file, and a process that
-   dies while the registry is being made leaves a registry that blocks every
-   later creation by the same owner. A process that dies here leaves no file or
-   an empty one, and both are met by calling again. *)
+   makes the file is a plain open: a process that dies here leaves no file or an
+   empty one, and both are met by calling again. *)
 let create_store path =
   let not_created detail = External_store_not_created { path; detail } in
   let* () =

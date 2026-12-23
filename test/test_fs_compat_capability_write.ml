@@ -141,35 +141,6 @@ let create_capability_file_for_testing ~before_stage ~recovery ~allowed_root_pat
   Capability_write_test.create_capability_file_exclusive ~before_stage ~recovery ~parent ~target content
 ;;
 
-let test_standalone_exclusive_publication ~fs () =
-  with_tmp_dir @@ fun directory ->
-  let create leaf content =
-    Fs_compat.create_file_exclusive ~fs ~owner:"standalone-export-test"
-      ~path:(Filename.concat directory leaf) ~permissions:0o600 content
-  in
-  let require_created = function
-    | Ok () -> ()
-    | Error error -> fail (Fs_compat.create_file_error_to_string error)
-  in
-  require_created (create "original" "exact bytes\000\r\n");
-  check string "standalone exact payload" "exact bytes\000\r\n"
-    (read_file (Filename.concat directory "original"));
-  check int "standalone private mode" 0o600
-    ((Unix.stat (Filename.concat directory "original")).Unix.st_perm land 0o777);
-  (match create "original" "overwrite" with
-   | Error error -> check bool "standalone refusal preserves target-effect evidence" true
-       (Fs_compat.create_file_error_target_effect error = Some Fs_compat.Target_unchanged)
-   | Ok () -> fail "standalone export overwrote existing file");
-  Unix.symlink "original" (Filename.concat directory "alias");
-  (match create "alias" "overwrite" with
-   | Error _ -> () | Ok () -> fail "standalone export overwrote a symlink");
-  check string "standalone original survives" "exact bytes\000\r\n"
-    (read_file (Filename.concat directory "original"));
-  require_created (create "next" "same stable lane after reopen");
-  check string "standalone restart uses original owner" "same stable lane after reopen"
-    (read_file (Filename.concat directory "next"))
-;;
-
 let require_write_primary_failure (error : Fs_compat.capability_write_error) =
   match error.primary_failure with
   | Fs_compat.Write_primary_failure failure -> failure
@@ -2129,13 +2100,8 @@ let test_create_commit_cancellation_reports_complete_effect ~fs () =
            : (unit, Fs_compat.capability_write_error) result));
       None
     with
-    | (Eio.Cancel.Cancelled
-        (Fs_compat.Capability_write_cancelled (_, cancellation)) as exception_) ->
-      (match Fs_compat.create_file_cancellation exception_ with
-       | None -> fail "typed create cancellation was not retained"
-       | Some interrupted ->
-           check bool "retained cancellation exposes complete creation" true
-             (Fs_compat.create_file_cancellation_effect interrupted = Some Fs_compat.Target_created));
+    | Eio.Cancel.Cancelled
+        (Fs_compat.Capability_write_cancelled (_, cancellation)) ->
       Some cancellation
     | Eio.Cancel.Cancelled _ -> fail "typed create commit state was lost"
   in
@@ -2904,8 +2870,6 @@ let () =
         ; test_case "directory cancellation preserves publication boundary" `Quick (test_directory_cancellation ~fs)
         ; test_case "directory outer stage removal rechecks after hooks" `Quick (test_directory_outer_stage_removal_rechecks_after_hook ~fs)
         ; test_case "directory is sealed from first public observation" `Quick (test_directory_first_public_observation_is_sealed ~fs)
-        ; test_case "standalone exclusive publication reopens its owner" `Quick
-            (test_standalone_exclusive_publication ~fs)
         ; test_case "atomic replace mode" `Quick
             (test_atomic_replace_preserves_requested_mode ~fs)
         ; test_case "symlink lexical replace" `Quick

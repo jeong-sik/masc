@@ -79,3 +79,4 @@ proofs/msx_play	MascMsxPlay	MsxPlayLaws.v	msx_play_laws	lib/msx_play_laws	7
 proofs/music_timeline	MascMusicTimeline	MusicTimelineLaws.v	music_timeline_laws	lib/music_timeline_laws	15
 proofs/music_notes	MascMusicNotes	MusicNotesLaws.v	music_notes_laws	lib/music_notes_laws	16
 proofs/music_stages	MascMusicStages	MusicStagesLaws.v	music_stages_laws	lib/music_stages_laws	8
+proofs/soundfont_reading	MascSoundfontReading	SoundfontReadingLaws.v	soundfont_reading_laws	lib/soundfont_reading_laws	9

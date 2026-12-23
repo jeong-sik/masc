@@ -60,8 +60,11 @@ val observe_space : run:runner -> by:space_target -> ownership_observation
 (** Reclaims a Space whose task ended while the operator held it. Only
     claimTaskSpace does this; takeOverTaskSpace on such a Space ends the
     whole nodejs process instead of throwing. The caller asks only after the
-    operator said to continue. [Ok] is the claimed Space id and name. *)
-val claim_space : run:runner -> space_id:int -> (int * string, string) result
+    operator said to continue. [Ok] is the claimed Space id and name, once ego
+    answered that the agent holds that Space. [Error] says why there is no such
+    answer and what may be told of the claim: [Not_known] whenever it may have
+    run, also when its answer was lost. *)
+val claim_space : run:runner -> space_id:int -> (int * string, Browser_outcome_laws.told * string) result
 
 (** The prefix of the one line each script writes its answer on. *)
 val result_marker : string

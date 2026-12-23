@@ -60,11 +60,11 @@ let scenario () = Eio_main.run (fun env ->
       (pre_effect (send (take_over_route ())));
     let claimed_ids=ref [] in
     let reopen=ref (Ok (Owner.Reopening {space="masc-keepers"})) in
-    let recover : Observation.unavailable -> (Owner.ego_recovered, string) result = function
+    let recover : Observation.unavailable -> (Owner.ego_recovered, Browser_outcome_laws.told * string) result = function
       | Observation.Ego_user_owned_name {ids;_} ->
         claimed_ids:=ids; (match ids with
          | [space_id] -> Ok (Owner.Reclaimed {space_id;space_name="masc-keepers"})
-         | _ -> Error "the owner never passes an ambiguous id list")
+         | _ -> Error (Browser_outcome_laws.Nothing_done,"the owner never passes an ambiguous id list"))
       | Ego_space_missing _ | Ego_end_unconfirmed _ -> !reopen in
     ok (Owner.attach_ego_recovery owner recover);
     check bool "a recovery hook alone does not admit the claim" true
@@ -108,9 +108,15 @@ let scenario () = Eio_main.run (fun env ->
        | W.Issue_result (Ok (B.Lane_absent|Timed_out|Refused _|Rejected_before_effect _))
        | W.Issue_result (Error _)|W.Snapshot_result _|Download_reply _|Poll_result _|Receipt|W.Service_refusal _ ->
            fail (name ^ ": it must be reopened by name"));
-      reopen:=Error "configured by number";
+      reopen:=Error (Browser_outcome_laws.Nothing_done,"configured by number");
       check bool (name ^ ": a recovery that cannot reopen is refused") true
         (pre_effect (send (take_over_route ())));
+      reopen:=Error (Browser_outcome_laws.Not_known,"the claim gave no answer");
+      check bool (name ^ ": a claim that may have run is not told as refused") true
+        (match send (take_over_route ()) with
+         | W.Service_refusal {disposition=W.Outcome_unknown;_} -> true
+         | W.Service_refusal {disposition=W.Not_started;_}
+         | W.Snapshot_result _|Download_reply _|Poll_result _|Receipt|Issue_result _ -> false);
       check (list int) (name ^ ": it never reaches the claim") [7] !claimed_ids;
       Owner.clear_ego_unavailable owner)
       ["a missing Space",Observation.Ego_space_missing {space="masc-keepers";space_id=12;observed_at=5.};

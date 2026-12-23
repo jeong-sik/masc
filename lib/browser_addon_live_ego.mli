@@ -66,11 +66,14 @@ val end_session : session -> unit
     again a declared name of which the operator holds none and a declared
     number that ego lists as the agent's. It is refused, with the reason, while
     the operator holds a Space declared in another way, when ego no longer
-    lists the declared number, and when the listing cannot be read. When the
-    Space does not open again, the same reason is published again and the next
-    take_over looks again. A Space declared by number is not opened when ego's
-    listing cannot be read. One worker serves one Space
-    (RFC-browser-ego-spaces §4.1).
+    lists the declared number, and when the listing cannot be read. A claim
+    that may have run without an answer that confirms it is told as such. Its
+    reason is not published any longer, and the listing is read again: the
+    Space is opened if the agent has it, and waits for another take_over if the
+    operator still does. When the Space does not open again, the same reason is
+    published again and the next take_over looks again. A Space declared by
+    number is not opened when ego's listing cannot be read. One worker serves
+    one Space (RFC-browser-ego-spaces §4.1).
     Screenshots pass through a private directory this run creates and
     removes. Downloads its agent pages start are saved under [downloads],
     the worker's download folder, and published through [owner]. *)

@@ -66,6 +66,18 @@ val still_admitted : 'a1 finishing -> need -> bool
 
 val may_send_the_end : 'a1 finishing -> bool
 
+type 'space claim_run =
+| Ego_answered of bool * 'space
+| No_answer of run_end
+
+type 'space claimed =
+| Claimed of 'space
+| Not_confirmed of told
+
+val after_a_claim : 'a1 claim_run -> 'a1 claimed
+
+val is_looked_up_again : told -> bool
+
 type sighting =
 | Listed_as_the_agents
 | Listed_as_the_operators

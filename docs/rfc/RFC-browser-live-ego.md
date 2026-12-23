@@ -300,7 +300,11 @@ the operator declared, `take_over` with `lane=live` and no client ID asks its
 worker, which reads ego's list again: it claims the declared
 `operator_space_id` while the operator holds it, opens a Space that ego lists as
 an agent's, makes a declared name anew once ego lists none, and refuses the rest
-with its reason.
+with its reason. A claim is confirmed only by ego's answer that the agent holds
+the declared Space. One that may have run without that answer is told as an
+unknown effect. The worker then withdraws its reason and reads ego's list again:
+it opens the Space when the claim took effect, and reports it as the operator's
+when it did not. Until then every `take_over` is refused.
 Lost, invalid or cancelled completion stays unconfirmed and is never sent a
 second time. A pre-effect refusal/unstarted process leaves the connection
 serving and permits an explicit later attempt. This process-local state does not

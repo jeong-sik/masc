@@ -138,15 +138,25 @@ let test_a_claim_reclaims_only_the_space_that_was_asked_for () =
     check bool "claims through the SDK claim, never a takeover" true
       (contains script "await claimTaskSpace(args.spaceId)" && not (contains script "takeOverTaskSpace"));
     result) in
+  let told result = match claim result with
+    | Ok (_ : int * string) -> None
+    | Error (told, (_ : string)) -> Some told in
   check bool "a claimed Space id and name come back" true
     (claim (answered (obj ["spaceId",`Int 7;"name",str "masc-keepers";"ownership",str "agent"]))
      = Ok (7,"masc-keepers"));
-  check bool "a foreign Space id is refused" true
-    (Result.is_error (claim (answered (obj ["spaceId",`Int 8;"name",str "other";"ownership",str "agent"]))));
-  check bool "a Space still held by the operator is refused" true
-    (Result.is_error (claim (answered (obj ["spaceId",`Int 7;"name",str "masc-keepers";"ownership",str "user"]))));
-  check bool "a frame error is a refusal" true (Result.is_error (claim (failed "claim refused")));
-  check bool "a timeout is a refusal" true (Result.is_error (claim (Error Peer.Timed_out)))
+  (* ego gives the first Space of a new Profile no name. *)
+  check bool "a Space without a name was claimed all the same" true
+    (claim (answered (obj ["spaceId",`Int 7;"name",str "";"ownership",str "agent"])) = Ok (7,""));
+  check bool "an answer about a foreign Space does not say what the claim did" true
+    (told (answered (obj ["spaceId",`Int 8;"name",str "other";"ownership",str "agent"])) = Some Outcome.Not_known);
+  check bool "nor does one about a Space still held by the operator" true
+    (told (answered (obj ["spaceId",`Int 7;"name",str "masc-keepers";"ownership",str "user"])) = Some Outcome.Not_known);
+  check bool "nor one that lacks a field" true
+    (told (answered (obj ["spaceId",`Int 7;"ownership",str "agent"])) = Some Outcome.Not_known);
+  check bool "ego can throw after the claim" true (told (failed "claim refused") = Some Outcome.Not_known);
+  check bool "a run can be stopped after the claim" true (told (Error Peer.Timed_out) = Some Outcome.Not_known);
+  check bool "a process that did not start claimed nothing" true
+    (told (Error (Peer.Unstarted "no ego-browser")) = Some Outcome.Nothing_done)
 
 let profiled name profile_id = Browser_configuration.Profiled_space {name; profile_id}
 let rendered (step, space, profile) =

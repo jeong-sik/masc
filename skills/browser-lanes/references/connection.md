@@ -156,6 +156,11 @@ task가 끝나 사용자 소유로 남으면 live lane은 그 Space를 열지 �
 이름을 쓰면 worker가 하나를 고르지 않고 거부하므로, 운영자에게 어느
 Space인지 확인한 뒤 그 Space만 정리한다.
 
+답에 `effect: unknown`이 있으면 되찾기를 보냈지만 됐는지 확인하지 못한 것이다. 바로 다시 부르지
+않고 `BrowserTabs mode=connections`를 읽는다. 그사이 worker가 ego 목록을 다시 읽는다. 되찾은
+Space면 스스로 열어 새 연결이 생기고, 아직 운영자 것이면 `ego_user_owned_space`가 다시 올라온다.
+다시 올라온 것을 본 뒤에 `take_over`를 한 번 더 부른다.
+
 연결이 끊긴 다른 원인(브라우저 종료, 브라우저 Add-on 문제)과
 이 케이스를 구분하는 근거는 `inventoryIssues`다. 해당 이슈가 없는데
 client가 없으면 `no_live_client` 절차를 따른다.

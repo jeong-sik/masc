@@ -1046,12 +1046,12 @@ Proof.
   assert (Y : next t <> Nothing_asked) by (rewrite P; discriminate).
   pose proof (still_open t H) as O. pose proof (no_question t H Y) as Q. pose proof (end_untold t H) as E.
   destruct (decided t) as [e |] eqn:D; injection W as W; subst lines.
-  - set (u := Table (round t) (choices t) (party t) (whole t) (declared t) (closed t) (counted t) Nothing_asked
+  - set (u := @Table seat decision (round t) (choices t) (party t) (whole t) (declared t) (closed t) (counted t) Nothing_asked
       (question t) (Some e) true false).
     destruct (ending_goes_well d u eq_refl) as [final [R1 R2]]. unfold leaves. cbn [read_all event_of]. unfold read at 1.
     rewrite O, D, E, Nat.eqb_refl. fold u. cbn [event_of] in R1. rewrite R1.
     exists final. split; [reflexivity | right; split; [exact R2 | reflexivity]].
-  - apply leaves_sound. set (u := Table (S (round t)) (offers_now d) (party t) (whole t) [] false (counted t)
+  - apply leaves_sound. set (u := @Table seat decision (S (round t)) (offers_now d) (party t) (whole t) [] false (counted t)
       Nothing_asked (question t) None (end_told t) false).
     assert (Undone : round_done u = false).
     { unfold round_done. cbn. destruct (whole t) eqn:Wh; [| reflexivity]. cbn [andb].
@@ -1142,11 +1142,13 @@ Proof.
         (details_of stand_in t (The_operator_answers says picked) comes) H F E); cbn [details_of declarer choice_taken].
       + rewrite E. reflexivity.
       + apply an_offered_choice.
-    - apply leaves_sound. exact (the_game_master_closes_well t named lines _ H F W).
+    - apply leaves_sound. exact (the_game_master_closes_well t named lines
+        (details_of stand_in t (The_game_master_closes named) comes) H F W).
     - apply leaves_sound. apply (the_operator_sits_well t s says lines _ H W). reflexivity.
     - exact (the_host_told_well t lines _ H W).
     - exact (the_host_failed_well t lines _ H W).
-    - exact (the_operator_decided_well t again lines _ H F W).
+    - exact (the_operator_decided_well t again lines
+        (details_of stand_in t (The_operator_decided again) comes) H F W).
     - exact (the_operator_ends_well t lines _ H W). }
   destruct (measured_well _ t lines fits L) as [after [R G]]. exists after. split; [exact R |]. split; [| exact G].
   unfold may_stop. destruct G as [G | G]; [rewrite G; apply orb_true_r | rewrite (end_untold after G); reflexivity].

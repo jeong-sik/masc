@@ -102,6 +102,6 @@ let of_template
     , (Login | Key _) ) ->
     let provider = { provider with id = provider_id; account_home; credentials; enabled = true } in
     Runtime_instance.of_binding { config with providers = [ provider ] } question.binding
-    |> Runtime_person_template.checked config question
+    |> Runtime_person_template.made
     |> not_made
 ;;

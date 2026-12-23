@@ -15,7 +15,6 @@ let error_to_string = function
 
 type question =
   { template : Schema.provider
-  ; answered : Schema.answered_step
   ; binding : Schema.binding
   }
 
@@ -23,23 +22,29 @@ type question =
    none. *)
 let refused messages = Refused (String.concat "; " messages)
 
-(* Stands where a load names a file or an order, and an account has neither. *)
-let label = "the runtime of one account"
-
 (* What a load says of the step. The template stands for the account, since the
    id of an account does not say which service it is of. *)
-let admitted config { template; answered; binding } runtimes =
-  let order : Schema.order = { id = label; steps = [ answered ]; max_context = None } in
-  Runtime_order_admission.check (Schema.alone config template binding order) runtimes
-  |> Result.map_error (fun refusals ->
-    refused
-      (List.map
-         (fun refusal ->
-            let ({ message; path = _ } : Runtime_toml.parse_error) =
-              Runtime_config_error.error_of_order_refusal refusal
-            in
-            message)
-         refusals))
+let judged config template binding spec step =
+  let* call =
+    Runtime_config_validation.call_of_binding
+      (Llm_provider.Catalog_snapshot.current ())
+      template
+      binding
+      spec
+    |> Result.map_error (fun reason -> Refused reason)
+  in
+  match Runtime_order_admission.faults_at_account config template call step with
+  | [] -> Ok ()
+  | _ :: _ as faults ->
+    let message fault =
+      (* The order only names the place of the step, and an account has none. *)
+      let ({ message; path = _ } : Runtime_toml.parse_error) =
+        Runtime_config_error.error_of_order_refusal
+          (Step_refused { place = Order ""; index = 0; step; fault })
+      in
+      message
+    in
+    Error (refused (List.map message faults))
 ;;
 
 let question
@@ -51,10 +56,11 @@ let question
   match Schema.provider_of_id config template with
   | None -> Error (Template_not_declared template)
   | Some template ->
-    let* answered, binding =
+    let service = Schema.service_of_provider template in
+    let* binding, spec =
       Runtime_toml_orders.ask_account
         ~orders:config.orders
-        ~service:(Schema.service_of_provider template)
+        ~service
         { template with id = provider_id }
         ~model
         ~effort
@@ -63,25 +69,21 @@ let question
         refused
           (List.map (fun ({ message; path = _ } : Runtime_toml_base.parse_error) -> message) errors))
     in
-    let question = { template; answered; binding } in
-    let* () = admitted config question [] in
-    Ok question
+    let* () =
+      judged
+        config
+        template
+        binding
+        spec
+        { service; model; effort; thinking; accounts = None; request = [] }
+    in
+    Ok { template; binding }
 ;;
 
-let checked config question made =
-  let* runtime =
-    Result.map_error
-      (fun reason -> Not_materialized (Runtime_config_error.string_of_drop_reason reason))
-      made
-  in
-  let* () = admitted config question [ runtime ] in
-  let* () =
-    (let* () = Runtime_config_validation.validate_runtime_max_context [ runtime ] in
-     Runtime_config_validation.validate_runtime_thinking_requests [ runtime ])
-    |> Result.map_error (fun failure ->
-      Not_materialized (Runtime_config_error.to_diagnostic_text ~config_path:label failure))
-  in
-  Ok runtime
+let made runtime =
+  Result.map_error
+    (fun reason -> Not_materialized (Runtime_config_error.string_of_drop_reason reason))
+    runtime
 ;;
 
 let http_provider_takes_key (provider : Runtime_schema.provider) =
@@ -125,7 +127,7 @@ let materialize_person_binding
       ~integration_id
       ~account_home
   =
-  let { template; binding; answered = _ } = question in
+  let { template; binding } = question in
   let provider_id = Authz_types.Provider_account_id.to_string provider_account_id in
   let account =
     { template with
@@ -143,7 +145,7 @@ let materialize_person_binding
     ~account_home
     { config with providers = [ account ] }
     binding
-  |> checked config question
+  |> made
 ;;
 
 let of_person_template

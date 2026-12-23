@@ -1511,8 +1511,17 @@ let trial ~content config (step : Schema.order_step) =
           config.bindings )
     with
     | Some ({ enabled = true; _ } as provider), Some binding ->
+      let services =
+        List.filter
+          (fun (service : Schema.service) -> Runtime_service.equal service.name step.service)
+          config.orders.services
+      in
       let steps = [ { answered with Schema.calls = [ call ] } ] in
-      Some (call.account, Schema.alone config provider binding { order with steps })
+      Some
+        ( call.account
+        , { (Schema.alone config provider binding) with
+            orders = { config.orders with declared = [ { order with steps } ]; services }
+          } )
     | (Some _ | None), (Some _ | None) -> None
   in
   let of_order (order : Schema.order) =

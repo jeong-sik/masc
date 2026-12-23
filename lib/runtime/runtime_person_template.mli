@@ -4,9 +4,11 @@
     one of its providers does, the [template]: the same service, on the same
     client or endpoint. What it is asked for is the person's to say, and it is
     bound and refused as a step of an order is ({!Runtime_schema.order_step}).
-    What the operator's own steps ask changes nothing here. Two things of the
+    What the operator's own steps ask changes nothing here. Three things of the
     file hold for a person too: the tables of the service, which describe a model
-    the catalog does not list, and [\[runtime\].max-context].
+    the catalog does not list, the [max-context] of the template, and
+    [\[runtime\].max-context]. An order can state a window of its own past the
+    last one. A person has no order.
 
     {!Runtime} looks up a person's runtimes through this module, so it depends on
     none of {!Runtime}. *)
@@ -25,7 +27,6 @@ val error_to_string : error -> string
 (** An account and what it is asked for, which a load would take. *)
 type question = private
   { template : Runtime_schema.provider
-  ; answered : Runtime_schema.answered_step  (** The step, answered by the account alone. *)
   ; binding : Runtime_schema.binding
       (** The runtime of the step on the account. Its id is spelled from the
           account and what it is asked for, as the runtimes of any step are. *)
@@ -37,17 +38,17 @@ val question
   -> provider_id:string
   -> Authz_runtime_event.asked
   -> (question, error) result
-(** Refuses what can be judged with no runtime made: a model whose window nobody
-    states, an effort it does not take, a switch that says the opposite. It
-    reads no file and starts nothing. *)
+(** Refuses all that a load refuses of a step: a model whose window nobody
+    states, a window its client does not take, thinking the model does not take,
+    a declaration its client never reads. It reads no file and starts nothing.
+    What is left to find out is the same for every model of the account: its home
+    or its key, the client on this computer, and what the template declares of
+    itself. *)
 
-val checked
-  :  Runtime_schema.config
-  -> question
-  -> (Runtime_instance.t, Runtime_config_error.drop_reason) result
+val made
+  :  (Runtime_instance.t, Runtime_config_error.drop_reason) result
   -> (Runtime_instance.t, error) result
-(** The runtime made for the question, once it is judged as a load judges the
-    runtime of a step. *)
+(** The runtime made of the binding of a question. *)
 
 val http_provider_takes_key : Runtime_schema.provider -> bool
 

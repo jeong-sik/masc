@@ -52,6 +52,15 @@ val http_request :
     credential is read: a model can be asked about before an account calls
     it. *)
 
+val validate_official_binding :
+  Runtime_schema.provider ->
+  Runtime_schema.model_spec ->
+  Runtime_schema.binding ->
+  (unit, string) result
+(** Refuses what is declared for a binding at an official client and that client
+    never reads. An HTTP provider is not judged here: {!http_request} refuses
+    what its API does not carry. *)
+
 (** Capture a fresh named-provider selection from admitted current declarations. *)
 val materialize_credentials : provider_id:string -> credential:Runtime_schema.credential option ->
   Runtime_credential_selection.materialized

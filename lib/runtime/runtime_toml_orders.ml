@@ -436,15 +436,16 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
     }
   in
   Ok
-    { binding_values with
-      provider_id = provider.id
-    ; model_id
-    ; max_context = narrower cap (narrower provider.max_context facts.max_context)
-    ; price_input = Option.bind described (fun model -> model.price_input)
-    ; price_output = Option.bind described (fun model -> model.price_output)
-    ; effort
-    ; spec = Some spec
-    }
+    ( { binding_values with
+        provider_id = provider.id
+      ; model_id
+      ; max_context = narrower cap (narrower provider.max_context facts.max_context)
+      ; price_input = Option.bind described (fun model -> model.price_input)
+      ; price_output = Option.bind described (fun model -> model.price_output)
+      ; effort
+      ; spec = Some spec
+      }
+    , spec )
 ;;
 
 let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~model ~effort ~thinking =
@@ -460,16 +461,12 @@ let ask_account ~(orders : Schema.orders) ~service (account : Schema.provider) ~
       orders.services
     |> Fun.flip Option.bind (fun table -> Schema.described_model table model)
   in
-  let* binding =
-    binding_of_account
-      ~cap:orders.context_cap
-      ~described
-      ~model_id:(model_id_of_step ~window:None step)
-      { path; step; model_values; binding_values }
-      account
-  in
-  let calls = [ { Schema.account = account.id; runtime_id = Schema.binding_key binding } ] in
-  Ok ({ Schema.step; start = Runtime_lane.Fixed; calls }, binding)
+  binding_of_account
+    ~cap:orders.context_cap
+    ~described
+    ~model_id:(model_id_of_step ~window:None step)
+    { path; step; model_values; binding_values }
+    account
 ;;
 
 (* The runtimes made so far, newest first, and by id the step that made each. *)
@@ -545,7 +542,9 @@ let expand_step ~providers ~services ~declared_ids ~window ~cap (made, walked) s
     |> List.fold_left
          (fun made provider ->
             let* made = made in
-            let* binding = binding_of_account ~cap ~described ~model_id stated provider in
+            let* binding, (_ : Schema.model_spec) =
+              binding_of_account ~cap ~described ~model_id stated provider
+            in
             add_binding ~declared_ids ~path made binding)
          (Ok made)
   in

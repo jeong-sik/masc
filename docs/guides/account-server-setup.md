@@ -420,9 +420,14 @@ signed in: its Invites, Allowlist and Members tabs
   Codex for its native tools.
 - The models are the ones the catalog lists for the service of the provider,
   and the ones the table of that service describes
-  (`[runtime.services.<service>.models."<model>"]`). One that calls no
-  tools, or whose context window neither states, is left out. The orders of
-  the operator do not change this list.
+  (`[runtime.services.<service>.models."<model>"]`). A model that only
+  `[models.<id>]` describes is not offered.
+- A model that a check would refuse is left out: one that calls no tools, one
+  whose context window nobody states or is smaller than its client takes, and
+  one whose table states what its client never reads. The `max-context` of the
+  provider and `[runtime].max-context` bound the window. An order can state its
+  own in place of the second, and a person has no order. The orders of the
+  operator do not change this list.
 - A check that passes records the model the person asked for, with its
   effort, as a Runtime of theirs. That Runtime keeps its model when the
   operator edits an order.

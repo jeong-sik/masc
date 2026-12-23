@@ -25,10 +25,10 @@ type integration =
   ; models : string list
       (** The models the service of the provider is known to have: those the
           catalog lists and those its table in runtime.toml describes
-          ({!Runtime_model_offers.of_service}). One that calls no tool, or
-          whose window nobody states, is left out, since a verification
-          refuses it. The steps of the operator's orders add and take away
-          nothing. The model to ask first
+          ({!Runtime_model_offers.of_service}). One that calls no tool, or that
+          an account cannot be asked for ({!Runtime_person_template.question}),
+          is left out, since a verification refuses it. The steps of the
+          operator's orders add and take away nothing. The model to ask first
           ({!Runtime_model_services.first_step}) is at the head. *)
   ; calls : calls
   ; takes_login : bool

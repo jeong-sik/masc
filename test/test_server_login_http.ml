@@ -865,7 +865,24 @@ max-context = 200000
 |}
 ;;
 
-(* The workspace of [t] declares the providers of [declared_toml]. *)
+(* The order states a window of its own past the cap, so its step is served. *)
+let capped_toml =
+  {|[runtime]
+default = "main"
+max-context = 64000
+
+[runtime.orders.main]
+max-context = 200000
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+|}
+;;
+
+(* The workspace of [t] declares the providers of [toml]. *)
 let declare_providers ?(toml = declared_toml) t =
   let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:t.base) "config" in
   Fs_compat.mkdir_p config;
@@ -1400,6 +1417,20 @@ let the_preview_follows_a_login () =
           ; "claude-opus-9", unread "not_materialized"
           ; "claude-sonnet-5", {|"model":"claude-sonnet-5"|}
           ] )
+      (accounts ());
+    (* The operator caps every window under the least Claude Code takes. No turn
+       runs on these Runtimes any more, and the list says so. *)
+    declare_providers t ~toml:capped_toml;
+    check_reply
+      "the Runtimes under a cap their client does not take"
+      ( 200
+      , answer
+          ~account_1_model:(unread "not_materialized")
+          ~codex_model:(unread "template_not_declared")
+          ~spoiled_model:(unread "not_materialized")
+          (List.map
+             (fun model -> model, unread "not_materialized")
+             [ "agy-only"; "claude-opus-9"; "claude-sonnet-5" ]) )
       (accounts ());
     let out = send admin router ~meth:"POST" ~path:"/auth/logout" ~headers:(changing ~csrf ()) in
     Alcotest.(check int) ("signed out: " ^ out.body) 204 out.status;

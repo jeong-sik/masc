@@ -341,8 +341,8 @@ let call_claude
   let now_ms () = Int.of_float (Eio.Time.now clock *. ms_per_second) in
   let draw = Auth.generate_token in
   let recorded result = Result.map_error (record_error ~keeper_id) result in
-  (* Runtime load refuses a window the client cannot take
-     ([Runtime_config_validation.validate_runtime_max_context]). *)
+  (* A person's account is not asked for a model whose window the client cannot
+     take ([Runtime_person_template.question]). *)
   let* autocompact_window =
     Runtime_claude_code.autocompact_window (Runtime_instance.max_context_of_runtime runtime)
     |> Result.map_error (fun detail -> E.Account_runtime_invalid detail)

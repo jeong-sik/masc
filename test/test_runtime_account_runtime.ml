@@ -13,9 +13,8 @@ let parsed text =
       (String.concat "; " (List.map Runtime_toml.show_parse_error errors))
 ;;
 
-let config =
-  parsed
-    {|
+let claude_code_toml =
+  {|
 [runtime]
 default = "main"
 
@@ -28,6 +27,8 @@ protocol = "claude-code"
 command = "/usr/bin/true"
 |}
 ;;
+
+let config = parsed claude_code_toml
 
 let account_id =
   match Authz_types.Provider_account_id.of_string "acct-1" with
@@ -278,6 +279,144 @@ tools-support = true
       (outcome (on_key asked)))
 ;;
 
+(* The account of the person that [offer] connects, asked for a model with
+   nothing said of effort or thinking. *)
+let asked_at root config (offer : Server_person_integrations.integration) model =
+  let account, account_home =
+    if offer.takes_login
+    then (A.Login, Some root)
+    else (A.Key { key_file = key_file_in root }, None)
+  in
+  of_template ~config ~account ~template:offer.integration_id ~account_home (asks model)
+;;
+
+let offer_of config integration_id =
+  match
+    List.find_opt
+      (fun (offer : Server_person_integrations.integration) ->
+         String.equal offer.integration_id integration_id)
+      (Server_person_integrations.of_config config)
+  with
+  | Some offer -> offer
+  | None -> failf "%s is not offered" integration_id
+;;
+
+(* An account of every service masc lists, beside the one [config] has. The list
+   a person picks from holds only what their own account can then be asked for. *)
+let a_model_on_the_list_is_made () =
+  let has_an_account (row : Runtime_model_services.t) =
+    List.exists
+      (fun provider -> Runtime_service.equal (Runtime_schema.service_of_provider provider) row.service)
+      config.providers
+  in
+  let account_of (row : Runtime_model_services.t) =
+    let entry : Runtime_new_account.entry =
+      match row.way with
+      | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+      | Login | Open -> Unstated
+    in
+    match Runtime_new_account.of_service config row ~label:None entry with
+    | Ok account -> Runtime_new_account.table account
+    | Error detail -> failf "no account of %s: %s" (Runtime_service.name row.service) detail
+  in
+  let config =
+    parsed
+      (String.concat
+         "\n"
+         (claude_code_toml
+          :: ((Runtime_model_services.shipped ()).services
+              |> List.filter (fun row -> not (has_an_account row))
+              |> List.map account_of)))
+  in
+  with_root (fun root ->
+    write_key root;
+    List.iter
+      (fun (offer : Server_person_integrations.integration) ->
+         check bool (offer.integration_id ^ " has models") false (List.is_empty offer.models);
+         List.iter
+           (fun model ->
+              match asked_at root config offer model with
+              (* A turn reads the window and has no answer to a missing one. *)
+              | Ok runtime ->
+                check bool model true (Runtime_instance.max_context_of_runtime runtime > 0)
+              | Error error ->
+                failf "%s is offered at %s: %s" model offer.integration_id (A.error_to_string error))
+           offer.models)
+      (Server_person_integrations.of_config config))
+;;
+
+(* A cap under the least window Claude Code takes. An order can state a window
+   past it, and a person has no order. An API takes a window of any size. *)
+let a_window_the_client_does_not_take () =
+  let config =
+    parsed
+      {|
+[runtime]
+default = "main"
+max-context = 64000
+
+[runtime.orders.main]
+max-context = 200000
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude]
+display-name = "Anthropic API"
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+
+[providers.claude.credentials]
+type = "env"
+key = "MASC_TEST_A_KEY_NOBODY_SET"
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "/usr/bin/true"
+|}
+  in
+  with_root (fun root ->
+    write_key root;
+    let client = offer_of config "claude_code" in
+    check (list string) "the client is offered with no model" [] client.models;
+    check string "and refuses one" "refused" (outcome (asked_at root config client "claude-sonnet-5"));
+    let api = offer_of config "claude" in
+    check bool "the API is offered with it" true (List.mem "claude-sonnet-5" api.models);
+    check
+      string
+      "and takes it"
+      "ok acct-1.claude-sonnet-5"
+      (outcome (asked_at root config api "claude-sonnet-5")))
+;;
+
+(* Only the Anthropic API reads [anthropic-thinking-control]. *)
+let a_declaration_the_client_never_reads () =
+  let config =
+    parsed
+      (claude_code_toml
+       ^ {|
+[runtime.services.claude-code.models.claude-house]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-controlled]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-controlled.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|})
+  in
+  with_root (fun root ->
+    let client = offer_of config "claude_code" in
+    List.iter
+      (fun (model, takes) ->
+         check bool (model ^ " is offered") takes (List.mem model client.models);
+         check
+           string
+           (model ^ " is asked for")
+           (if takes then "ok acct-1." ^ model else "refused")
+           (outcome (asked_at root config client model)))
+      [ "claude-house", true; "claude-controlled", false ])
+;;
+
 let () =
   run
     "runtime_account_runtime"
@@ -286,6 +425,12 @@ let () =
             the_account_is_asked_what_its_person_asks
         ; test_case "the credential is of the account" `Quick the_credential_is_of_the_account
         ; test_case "HTTP provider template" `Quick http_provider_template
+        ] )
+    ; ( "the list of a person"
+      , [ test_case "a model on it is made" `Quick a_model_on_the_list_is_made
+        ; test_case "a window the client does not take" `Quick a_window_the_client_does_not_take
+        ; test_case "a declaration the client never reads" `Quick
+            a_declaration_the_client_never_reads
         ] )
     ]
 ;;

@@ -2397,6 +2397,10 @@ tools-support = false
 [runtime.services.openrouter.models."anthropic/claude-sonnet-5-high"]
 max-context = 200000
 tools-support = true
+
+[runtime.services.openrouter.models."house/toolless"]
+max-context = 200000
+tools-support = false
 |}
               port
           in
@@ -2411,13 +2415,17 @@ tools-support = true
                (fun (i : Server_person_integrations.integration) ->
                   i.integration_id, (i.takes_login, i.takes_key))
                integrations);
-          Alcotest.(check bool)
-            "the model the check below passes with is offered, whatever the file says of its tools"
-            true
-            (List.exists
-               (fun (i : Server_person_integrations.integration) ->
-                  List.mem "anthropic/claude-sonnet-5" i.models)
-               integrations);
+          let toolless = "house/toolless" in
+          Alcotest.(check (list bool))
+            "the model the check below passes with is offered, whatever the file says of its tools, \
+             and not the one it refuses for calling none"
+            [ true; false ]
+            (List.map
+               (fun model ->
+                  List.exists
+                    (fun (i : Server_person_integrations.integration) -> List.mem model i.models)
+                    integrations)
+               [ "anthropic/claude-sonnet-5"; toolless ]);
           let reg_reply =
             Server_key_account.register
               ~person:dave.person
@@ -2509,17 +2517,23 @@ tools-support = true
               then Some runtime.asked
               else None)
           in
-          let refused_unasked label body =
+          let unasked label body is_refusal =
             let calls = List.length !observed_requests and before = recorded () in
-            (match run_verify body with
-             | `Assoc fields -> Alcotest.(check bool) label true (List.mem_assoc "error" fields)
-             | _ -> Alcotest.fail "expected assoc verify response");
+            Alcotest.(check bool) label true (is_refusal (run_verify body));
             Alcotest.(check int) (label ^ ": the account is not called") calls (List.length !observed_requests);
             Alcotest.(check bool) (label ^ ": nothing is recorded") true (recorded () = before)
+          in
+          let refused_unasked label body =
+            unasked label body (function
+              | `Assoc fields -> List.mem_assoc "error" fields
+              | _ -> Alcotest.fail "expected assoc verify response")
           in
           refused_unasked
             "an effort the model does not take"
             (asks "anthropic/claude-sonnet-5" (`String "ultra"));
+          unasked "a model that calls no tool" (asks toolless `Null) (fun answer ->
+            Yojson.Safe.Util.(answer |> member "verification" |> member "failure" |> member "code")
+            = `String "tools_not_declared");
           let verify_body = asks "anthropic/claude-sonnet-5" (`String "high") in
           let v401 = run_verify verify_body in
           (match v401 with

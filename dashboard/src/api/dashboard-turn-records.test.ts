@@ -1,14 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-const getMock = vi.hoisted(() => vi.fn())
-
-vi.mock('./core', () => ({
-  get: getMock,
-}))
-
-import { TURN_USAGE_SCOPES, fetchKeeperTurnRecords } from './dashboard-turn-records'
+import { describe, expect, it } from 'vitest'
+import { TURN_USAGE_SCOPES, decodeTurnRecordsResponse } from './dashboard-turn-records'
 
 function payload(...entries: { record: Record<string, unknown>; diff_vs_prev: null }[]) {
   return {
@@ -63,21 +56,15 @@ function writerPayload(record: Record<string, unknown>) {
   return raw
 }
 
-afterEach(() => {
-  getMock.mockReset()
-})
-
 describe('keeper turn record response', () => {
   it('accepts exactly the usage scopes covered by the shared writer fixture', () => {
     // The OCaml codec test pins this fixture to the generated Runtime_usage_scope.all.
     expect(new Set(TURN_USAGE_SCOPES)).toEqual(new Set(writerRows.map(row => row.usage_scope)))
   })
 
-  it.each(writerRows)('accepts the actual writer row with usage scope $usage_scope', async record => {
+  it.each(writerRows)('accepts the actual writer row with usage scope $usage_scope', record => {
     const raw = writerPayload(record)
-    getMock.mockResolvedValue(raw)
-
-    const response = await fetchKeeperTurnRecords(raw.keeper)
+    const response = decodeTurnRecordsResponse(raw)!
     expect(response.entries).toHaveLength(1)
     expect(response.entries[0]?.record).toMatchObject({
       turn_ref: record.turn_ref,
@@ -89,7 +76,7 @@ describe('keeper turn record response', () => {
     expect(response.entries[0]?.record).not.toHaveProperty('generation')
   })
 
-  it.each([0, 4])('accepts a start from the handoff list that carried %i atoms', async transmitted_atoms => {
+  it.each([0, 4])('accepts a start from the handoff list that carried %i atoms', transmitted_atoms => {
     const response_observed_model_input = {
       runtime_profile: 'vibe_acp',
       transmitted_atoms,
@@ -97,15 +84,13 @@ describe('keeper turn record response', () => {
       model_input_front: { kind: 'handoff_list' },
     }
     const raw = writerPayload({ ...writerRows[0], response_observed_model_input })
-    getMock.mockResolvedValue(raw)
-
-    const response = await fetchKeeperTurnRecords(raw.keeper)
+    const response = decodeTurnRecordsResponse(raw)!
     expect(response.entries[0]?.record.response_observed_model_input)
       .toEqual(response_observed_model_input)
   })
 
-  it('surfaces a current-only window containing only incompatible rows', async () => {
-    getMock.mockResolvedValue({
+  it('surfaces a current-only window containing only incompatible rows', () => {
+    const response = decodeTurnRecordsResponse({
       ...payload(),
       skipped_rows: 12,
       latest_ts_unix: null,
@@ -113,9 +98,7 @@ describe('keeper turn record response', () => {
       latest_age_s: null,
       health: 'incompatible',
       stale_reason: 'incompatible_rows',
-    })
-
-    const response = await fetchKeeperTurnRecords('sangsu')
+    })!
 
     expect(response).toMatchObject({
       count: 0,
@@ -128,8 +111,8 @@ describe('keeper turn record response', () => {
 })
 
 describe('turn-records health: live vs ok (masc#28720)', () => {
-  it("accepts a keeper's first turn: live with no records yet", async () => {
-    getMock.mockResolvedValue({
+  it("accepts a keeper's first turn: live with no records yet", () => {
+    const response = decodeTurnRecordsResponse({
       ...payload(),
       latest_ts_unix: null,
       latest_ts_iso: null,
@@ -138,8 +121,7 @@ describe('turn-records health: live vs ok (masc#28720)', () => {
       live_turn_started_at_unix: 1_700_000_100,
       live_turn_last_progress_at_unix: 1_700_000_200,
       health: 'live',
-    })
-    const response = await fetchKeeperTurnRecords('sangsu')
+    })!
     expect(response.health).toBe('live')
     expect(response.entries.length).toBe(0)
   })

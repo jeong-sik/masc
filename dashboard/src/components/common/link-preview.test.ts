@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
 import { h } from '../../lib/html'
-import { post } from '../../api/core'
 import { clearLinkPreviewCache, loadLinkPreview, type LinkPreview } from '../../api/link-previews'
+import { bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { hydrateLinkPreviewSlots } from './link-preview-runtime'
 import {
   MarkdownContent,
@@ -13,7 +13,8 @@ import {
   renderMarkdownWithLinkPreviews,
 } from './markdown-renderer'
 
-vi.mock('../../api/core', () => ({ post: vi.fn() }))
+/** The body the server answers a preview request with. */
+const post = vi.fn<() => Promise<unknown>>()
 
 const URL = 'https://example.com/a-post'
 
@@ -32,9 +33,15 @@ function slotHtml(url: string): string {
   return `<div class="masc-link-preview-slot" data-masc-link-preview-url="${url}"><a href="${url}">${url}</a></div>`
 }
 
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(await post())))
+})
+
 afterEach(() => {
   clearLinkPreviewCache()
-  vi.mocked(post).mockReset()
+  post.mockReset()
+  vi.unstubAllGlobals()
+  resetAuthStateForTests()
   document.body.replaceChildren()
 })
 
@@ -82,7 +89,7 @@ describe('link preview renderer', () => {
 
 describe('link preview cache', () => {
   it('reads a preview from the server response and caches it per URL', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
+    post.mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
     const first = await loadLinkPreview(URL)
     expect(first?.title).toBe('제목')
     const second = await loadLinkPreview(URL)
@@ -91,7 +98,7 @@ describe('link preview cache', () => {
   })
 
   it('shares one request between callers asking at once', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
+    post.mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
     const [a, b] = await Promise.all([loadLinkPreview(URL), loadLinkPreview(URL)])
     expect(a?.url).toBe(URL)
     expect(b?.url).toBe(URL)
@@ -99,21 +106,32 @@ describe('link preview cache', () => {
   })
 
   it('answers null, and caches the null, when the server reports an error', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: {}, errors: { [URL]: { cache_state: 'miss' } } })
+    post.mockResolvedValue({ previews: {}, errors: { [URL]: { cache_state: 'miss' } } })
     expect(await loadLinkPreview(URL)).toBeNull()
     expect(await loadLinkPreview(URL)).toBeNull()
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  it('asks again when a session change ended the request', async () => {
+    post.mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
+    const ended = loadLinkPreview(URL)
+    bumpSessionEpoch()
+    expect(await loadLinkPreview(URL)).toMatchObject({ url: URL })
+    expect(await ended).toBeNull()
+    expect(await loadLinkPreview(URL)).toMatchObject({ url: URL })
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
   it('answers null when the request fails', async () => {
-    vi.mocked(post).mockRejectedValue(new Error('network'))
+    post.mockRejectedValue(new Error('network'))
     expect(await loadLinkPreview(URL)).toBeNull()
   })
 })
 
 describe('hydrateLinkPreviewSlots', () => {
   it('mounts a card with the site, title, description and image', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
+    post.mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
     const container = document.createElement('div')
     container.innerHTML = slotHtml(URL)
     document.body.append(container)
@@ -137,7 +155,7 @@ describe('hydrateLinkPreviewSlots', () => {
   })
 
   it('leaves the plain link when the preview fails', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: {}, errors: {} })
+    post.mockResolvedValue({ previews: {}, errors: {} })
     const container = document.createElement('div')
     container.innerHTML = slotHtml(URL)
     document.body.append(container)
@@ -149,7 +167,7 @@ describe('hydrateLinkPreviewSlots', () => {
   })
 
   it('does not render an image whose URL is not http(s)', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: { [URL]: preview({ image_url: 'data:image/png;base64,AAAA' }) }, errors: {} })
+    post.mockResolvedValue({ previews: { [URL]: preview({ image_url: 'data:image/png;base64,AAAA' }) }, errors: {} })
     const container = document.createElement('div')
     container.innerHTML = slotHtml(URL)
     document.body.append(container)
@@ -168,7 +186,7 @@ describe('hydrateLinkPreviewSlots', () => {
 
 describe('MarkdownContent with link previews', () => {
   it('shows the plain link while streaming and the card once the message is complete', async () => {
-    vi.mocked(post).mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
+    post.mockResolvedValue({ previews: { [URL]: preview() }, errors: {} })
     const container = document.createElement('div')
     document.body.append(container)
     await act(async () => {

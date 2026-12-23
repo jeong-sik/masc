@@ -534,7 +534,7 @@ function stripQueryAndFragment(path: string): string {
 
 /**
  * Fetches authoritative attachment metadata from `GET /api/v1/attachments/<id>/meta`
- * with same-origin Bearer/cookie auth and session-epoch fencing.
+ * with the session cookie and session-epoch fencing.
  */
 export async function fetchWorkspaceAttachmentMeta(
   path: string,

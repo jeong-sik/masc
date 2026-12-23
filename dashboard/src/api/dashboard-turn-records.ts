@@ -1291,29 +1291,6 @@ export function decodeTurnRecordsResponse(raw: unknown): TurnRecordsResponse | n
   }
 }
 
-function limitQueryString(limit?: number): string {
-  const params = new URLSearchParams()
-  if (limit != null) params.set('limit', String(limit))
-  const query = params.toString()
-  return query ? `?${query}` : ''
-}
-
-export async function fetchKeeperTurnRecords(
-  name: string,
-  limit?: number,
-  opts?: AbortableRequestOptions,
-): Promise<TurnRecordsResponse> {
-  const params = limitQueryString(limit)
-  return get<Record<string, unknown>>(
-    `/api/v1/keepers/${encodeURIComponent(name)}/turn-records${params}`,
-    { signal: opts?.signal },
-  ).then((raw) => {
-    const decoded = decodeTurnRecordsResponse(raw)
-    if (!decoded) throw new Error('유효하지 않은 keeper turn record payload')
-    return decoded
-  })
-}
-
 // ── Keeper turn transcript ──────────────────────────────
 // The operator request + keeper response for one turn, joined server-side
 // on the turn_ref "<trace_id>#<absolute_turn>". Lazily fetched by the turn

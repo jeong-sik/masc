@@ -57,7 +57,7 @@ export function toGqlPublishedArtifactRevision(raw: unknown): Record<string, unk
 
 /** A `PublishedArtifact` from a REST artifact row. Its latest revision is
  * `latest`, the row itself unless a document passes its newest revision. */
-export function toGqlPublishedArtifact(raw: unknown, latest: unknown = raw): Record<string, unknown> {
+function toGqlPublishedArtifact(raw: unknown, latest: unknown = raw): Record<string, unknown> {
   const r = asRecord(raw)
   const artifactId = String(r.artifactId ?? r.id ?? '')
   return {

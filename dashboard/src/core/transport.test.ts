@@ -180,6 +180,42 @@ describe('core/transport', () => {
     },
   )
 
+  it.each([
+    ['the second send is refused too', { user_id: 'acct-1', role: 'admin' }, 2],
+    ['the session now belongs to another account', { user_id: 'acct-2', role: 'admin' }, 1],
+    ['the account now has another role', { user_id: 'acct-1', role: 'worker' }, 1],
+  ] as const)('does not keep sending a change refused for its CSRF token: %s', async (_name, next, sends) => {
+    let holder: { user_id: string; role: string } = { user_id: 'acct-1', role: 'admin' }
+    let tokens = 0
+    let posts = 0
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === '/auth/session') {
+        tokens += 1
+        return jsonResponse({ user_id: holder.user_id, expires_at_ms: 1_800_000_000_000, csrf_token: `csrf-${tokens}` })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: holder.user_id }, role: holder.role })
+      }
+      if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      posts += 1
+      return jsonResponse({ error: { code: 'csrf_invalid', message: 'CSRF expired' } }, 403)
+    }
+
+    await bootstrapAuthSession({ fetchImpl: fetchMock })
+    holder = next
+    expect((await apiMutate('POST', '/api/v1/operator/action', {}, { fetchImpl: fetchMock })).ok).toBe(false)
+    expect(posts).toBe(sends)
+  })
+
+  it('shows the sentence of a refusal that also has a title', async () => {
+    const fetchMock: typeof fetch = async () =>
+      jsonResponse({ error: 'Too Many Requests', message: 'Per-agent rate limit exceeded' }, 429)
+    expect(await apiGet('/api/v1/example', { fetchImpl: fetchMock })).toMatchObject({
+      ok: false, error: { kind: 'validation', message: 'Per-agent rate limit exceeded' },
+    })
+  })
+
   it('never injects Authorization: Bearer on GET requests and uses same-origin cookies', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const hdrs = (init?.headers ?? {}) as Record<string, string>

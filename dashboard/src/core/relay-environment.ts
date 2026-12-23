@@ -2,7 +2,7 @@
  * Epoch-scoped Relay Environment backed by `core/transport.ts`.
  *
  * - Read queries travel as `GET /graphql?...` (weak ETag / 304
- *   revalidation via `apiGet` + `readCacheMode`), falling back to
+ *   revalidation via `apiGet`), falling back to
  *   a read-only `POST /graphql` when the encoded URL exceeds GRAPHQL_GET_URL_LIMIT.
  * - A build names the document by id and sends its text when the server
  *   refuses the id (`./graphql-document`).

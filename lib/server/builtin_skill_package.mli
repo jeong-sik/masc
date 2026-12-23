@@ -2,9 +2,6 @@
     permissions participate in the revision, not just SKILL.md. *)
 type package
 
-val skills_dirname : string
-(** The Skill source below [<base>/.masc]. *)
-
 val make : name:string -> files:(string * string) list -> (package, string) result
 val name : package -> string
 val bundled_revision : package -> string

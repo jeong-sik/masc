@@ -19,27 +19,19 @@ val minimum_version : int * int * int
 (** The first muse release measured to answer [usage --json] without a
     turn. *)
 
-type phase =
-  | Version_probe  (** [muse --version]. *)
-  | Usage_command  (** [muse usage --json]. *)
-
-type error =
+type error = Runtime_cli_usage_command.error =
   | Working_folder_unavailable
   | Command_refused of
-      { phase : phase
+      { phase : Runtime_cli_usage_command.phase
       ; detail : string
-      }  (** No process ran: the spawn was refused. *)
+      }
   | Command_failed of
-      { phase : phase
+      { phase : Runtime_cli_usage_command.phase
       ; status : Unix.process_status
       ; stderr_tail : string
       }
   | Version_unreadable of string
-      (** [--version] did not print [Muse Code MAJOR.MINOR.PATCH]; carries
-          what it printed, trimmed. *)
   | Version_too_old of string
-      (** Below {!minimum_version}: [usage] could be a prompt, so it is not
-          sent. *)
   | Output_not_json
   | Decode_failed of Runtime_provider_usage_window.decode_error
 

@@ -3988,33 +3988,12 @@ type project_purge =
   | Project_purged
   | Project_not_purged of string
 
-let version_label (major, minor, patch) = Printf.sprintf "%d.%d.%d" major minor patch
-
 (* [claude --version] printed "2.1.322 (Claude Code)" on 2026-11-13: the
    version is its first word. *)
 let cli_version printed =
-  let decimal part =
-    if String.equal part "" || not (String.for_all (fun c -> c >= '0' && c <= '9') part)
-    then None
-    else int_of_string_opt part
-  in
   match String.split_on_char ' ' (String.trim printed) with
   | [] -> None
-  | word :: (_ : string list) ->
-    (match String.split_on_char '.' word with
-     | [ major; minor; patch ] ->
-       (match decimal major, decimal minor, decimal patch with
-        | Some major, Some minor, Some patch -> Some (major, minor, patch)
-        | _, _, _ -> None)
-     | _ -> None)
-;;
-
-let at_least (major, minor, patch) (least_major, least_minor, least_patch) =
-  if major <> least_major
-  then major > least_major
-  else if minor <> least_minor
-  then minor > least_minor
-  else patch >= least_patch
+  | word :: (_ : string list) -> Runtime_cli_version.of_string word
 ;;
 
 (* The CLI reads an empty stdin, so a prompt it should not show ends at once
@@ -4064,12 +4043,12 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
           (Printf.sprintf
              "claude --version printed %S, which does not start with MAJOR.MINOR.PATCH"
              (String_util.utf8_prefix ~max_bytes:subscription_stderr_limit (String.trim printed)))
-      | Some version when not (at_least version purge_minimum_version) ->
+      | Some version when Runtime_cli_version.compare version purge_minimum_version < 0 ->
         Project_not_purged
           (Printf.sprintf
              "Claude Code %s is older than %s, the first to name claude purge"
-             (version_label version)
-             (version_label purge_minimum_version))
+             (Runtime_cli_version.to_string version)
+             (Runtime_cli_version.to_string purge_minimum_version))
       | Some (_ : int * int * int) ->
         (* The two runs share one buffer. Whatever [--version] wrote there is
            not about purge, so a failing purge must not report it as its

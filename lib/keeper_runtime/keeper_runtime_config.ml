@@ -741,10 +741,6 @@ let load_failure_kind_label = function
   | Validate -> "validate_error"
 ;;
 
-let all_load_failure_kinds = [ Read; Parse; Validate ]
-
-let load_failure_kind_labels = List.map load_failure_kind_label all_load_failure_kinds
-
 type load_failure =
   { kind : load_failure_kind
   ; message : string

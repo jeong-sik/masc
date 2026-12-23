@@ -32,7 +32,14 @@ let source =
 ;;
 
 let composer_t =
-  testable (fun fmt c -> Format.pp_print_string fmt (Front.composer_to_string c)) ( = )
+  testable
+    (fun fmt c ->
+       Format.pp_print_string fmt
+         (match c with
+          | Front.Composes_from_the_history -> "composes from the history"
+          | Front.Hands_over_its_own_list -> "hands over its own list"
+          | Front.Not_materialized -> "not materialized"))
+    ( = )
 ;;
 
 (* Every execution kind answers, and a runtime the catalog does not

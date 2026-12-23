@@ -116,4 +116,3 @@ val of_termination_code : Keeper_turn_terminal_code.t -> t
 (** {1 Equality / debug} *)
 
 val equal : t -> t -> bool
-val pp : Format.formatter -> t -> unit

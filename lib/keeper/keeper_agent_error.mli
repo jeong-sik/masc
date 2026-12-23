@@ -23,8 +23,6 @@ val core_termination_semantics
   :  Agent_core.Error.t
   -> core_termination_semantics
 
-val core_termination_semantics_to_string : core_termination_semantics -> string
-
 (** Typed bridge variants of the wire accessors.
     Wrap the parametrised wire string [Keeper_terminal_reason.code_of_core_error]
     writes in [Keeper_turn_terminal_code.Agent_core_error].
@@ -34,11 +32,6 @@ val core_termination_semantics_to_string : core_termination_semantics -> string
     @since 0.193.1 *)
 val terminal_reason_code_of_core_error_typed
   :  Agent_core.Error.t
-  -> Keeper_turn_terminal_code.t
-
-(** [terminal_reason_code_of_core_error_typed (Agent_core.Error.Api err)]. *)
-val api_error_terminal_reason_code_typed
-  :  Agent_core.Error.api_error
   -> Keeper_turn_terminal_code.t
 
 (** Receipt outcome for terminal agent-core values. AGENT_CORE turn-limit and execution-time

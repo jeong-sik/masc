@@ -152,4 +152,3 @@ let equal a b =
     | Unknown _ ), _ -> false
 ;;
 
-let pp fmt t = Format.pp_print_string fmt (to_wire t)

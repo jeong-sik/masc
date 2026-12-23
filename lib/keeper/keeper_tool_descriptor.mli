@@ -218,10 +218,6 @@ val reach : t -> Keeper_tool_reach.t option
 
 val tool_kind_to_string : tool_kind -> string
 
-(** Strict parse of {!tool_kind_to_string} output. Unknown strings are an
-    error, never a fallback classification. *)
-val tool_kind_of_string : string -> (tool_kind, string) result
-
 (** [public_descriptors] is the LLM-native public surface. Each descriptor has
     exactly one [public_name]. *)
 val public_descriptors : t list
@@ -298,7 +294,6 @@ val same_turn_result_pointer_model_names : unit -> string list
 val registered_names : t -> string list
 
 val public_names_of_descriptor : t -> string list
-val public_names : unit -> string list
 val find_public : string -> t option
 val public_descriptors_for_internal : string -> t list
 
@@ -310,10 +305,6 @@ val descriptors_for_internal : string -> t list
 val readonly_static_hint : t -> bool option
 val readonly_for_input : t -> input:Yojson.Safe.t -> bool option
 val translate_input_for_descriptor : t -> Yojson.Safe.t -> Yojson.Safe.t
-
-(** Descriptor-owned read-only projection. The returned names are internal
-    handler names whose descriptor policy declares a static read-only hint. *)
-val readonly_internal_names : unit -> string list
 
 val translate_input : public:string -> Yojson.Safe.t -> Yojson.Safe.t
 val route_evidence_json : t -> Yojson.Safe.t

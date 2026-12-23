@@ -1101,17 +1101,13 @@ let test_stream_idle_timeout_toml_wrong_type_returns_error () =
            "turn.stream_idle_timeout_sec: expected a numeric TOML value"
          (Keeper_runtime_config.load_failure_to_string failure))
 
-(* The bootstrap counter labels itself from load_failure_kind. Its help text
-   enumerates the labels, so a constructor added without a label — or a label
-   added without a constructor — has to break here rather than at whatever
-   dashboard reads the metric. *)
+(* The bootstrap counter labels itself from load_failure_kind, and its help text
+   enumerates these three labels. *)
 let test_every_failure_kind_has_a_label () =
-  check (list string) "labels cover the constructors"
+  check (list string) "the counter's labels"
     [ "read_error"; "parse_error"; "validate_error" ]
-    Keeper_runtime_config.load_failure_kind_labels;
-  check int "one label per constructor"
-    (List.length Keeper_runtime_config.all_load_failure_kinds)
-    (List.length Keeper_runtime_config.load_failure_kind_labels)
+    (List.map Keeper_runtime_config.load_failure_kind_label
+       Keeper_runtime_config.[ Read; Parse; Validate ])
 ;;
 
 let test_removed_toml_overlay_is_pending_restart () =

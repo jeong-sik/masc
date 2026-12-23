@@ -196,10 +196,9 @@ let test_peek_skips_resolution_still_pending () =
        ~channel:unrouted
    with
    | Ok () -> ()
-   | Error error ->
-     fail
-       (Keeper_registry_event_queue.hitl_resolution_enqueue_error_to_string
-          error));
+   | Error (Keeper_registry_event_queue.Hitl_recipient_absent) ->
+     fail "the resolution's Keeper is absent"
+   | Error (Keeper_registry_event_queue.Hitl_enqueue_failed reason) -> fail reason);
   check bool
     "pending approval is not projected"
     true
@@ -230,10 +229,9 @@ let enqueue_resolution_without_record ~config ~keeper_name =
        ~channel:unrouted
    with
    | Ok () -> ()
-   | Error error ->
-     fail
-       (Keeper_registry_event_queue.hitl_resolution_enqueue_error_to_string
-          error));
+   | Error (Keeper_registry_event_queue.Hitl_recipient_absent) ->
+     fail "the resolution's Keeper is absent"
+   | Error (Keeper_registry_event_queue.Hitl_enqueue_failed reason) -> fail reason);
   approval_id
 ;;
 

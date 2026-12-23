@@ -53,13 +53,6 @@ let tool_kind_to_string = function
   | Async_composition_tool -> "async_composition"
 ;;
 
-let tool_kind_of_string = function
-  | "atomic" -> Ok Atomic_tool
-  | "composition" -> Ok Composition_tool
-  | "async_composition" -> Ok Async_composition_tool
-  | unknown -> Error ("unknown tool kind: " ^ unknown)
-;;
-
 type identity_validation =
   | Validate_once_before_translation
   | Validate_once_after_translation
@@ -2652,8 +2645,6 @@ let model_visible_schemas () =
 
 let public_names_of_descriptor d = [ d.public_name ]
 
-let public_names () = List.concat_map public_names_of_descriptor public_descriptors
-
 let internal_names d =
   [ d.internal_name ]
 ;;
@@ -2682,15 +2673,6 @@ let descriptors_for_internal internal_name =
 
 let readonly_static_hint d = d.policy.readonly_hint
 let readonly_for_input d ~input = d.policy.readonly_of_input input
-
-let readonly_internal_names () =
-  all_descriptors ()
-  |> List.concat_map (fun d ->
-    match readonly_static_hint d with
-    | Some true -> internal_names d
-    | Some false | None -> [])
-  |> List.sort_uniq String.compare
-;;
 
 let translate_input ~public input =
   match find_public public with

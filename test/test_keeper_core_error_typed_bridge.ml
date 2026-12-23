@@ -1,6 +1,5 @@
-(** Invariant: the typed accessors
-    [Keeper_agent_error.terminal_reason_code_of_core_error_typed] and
-    [Keeper_agent_error.api_error_terminal_reason_code_typed] produce
+(** Invariant: the typed accessor
+    [Keeper_agent_error.terminal_reason_code_of_core_error_typed] produces
     canonical wire strings byte-for-byte identical to the historical
     untyped output.  No untyped accessor remains; this test
     now guards the wire format directly so dashboards /
@@ -206,7 +205,7 @@ let core_error_cases : (string * CoreError.t * string) list =
 let test_api_typed_wire () =
   List.iter
     (fun (label, err, expected) ->
-       let actual = typed_wire (AE.api_error_terminal_reason_code_typed err) in
+       let actual = typed_wire (AE.terminal_reason_code_of_core_error_typed (CoreError.Api err)) in
        Alcotest.(check string) ("api/" ^ label) expected actual)
     api_cases
 ;;
@@ -247,11 +246,10 @@ let test_phased_network_error_preserves_typed_timeout () =
 let test_terminal_tool_error_semantics () =
   List.iter
     (fun (label, error) ->
-       Alcotest.(check string)
+       Alcotest.(check bool)
          (label ^ " termination")
-         "core_error_failure"
-         (AE.core_termination_semantics error
-          |> AE.core_termination_semantics_to_string);
+         true
+         (AE.core_termination_semantics error = AE.Core_error_failure);
        Alcotest.(check bool)
          (label ^ " is not input required")
          false

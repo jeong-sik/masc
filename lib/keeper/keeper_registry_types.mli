@@ -363,6 +363,11 @@ type registry_entry = {
   last_error : string option;
   last_failure_reason : failure_reason option;
   last_failure_at : float option;
+  failure_precedes_turn : (Keeper_id.Trace_id.t * int) option;
+      (** The last turn that began with this failure already present.
+          A new or repeated report clears this witness. Only a receipt
+          for the same trace and turn can use it to supersede a failure
+          before the registry has published the turn's outcome. *)
   turn_failure_streak : turn_failure_streak option;
       (** Every lane's failed turn advances it; every lane's successful turn
           and an operator clear remove it. Never touched by heartbeats. *)

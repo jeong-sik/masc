@@ -332,6 +332,48 @@ let test_composite_retired () =
     (state |> member "runtime_attention" |> member "blocked" |> to_bool)
 ;;
 
+let with_failure_turn name test =
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let get () = Option.get (Registry.get ~base_path name) in
+  let failure = Registry.Turn_configuration_error
+    { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" }
+  in
+  Registry.set_failure_reason ~base_path name (Some failure);
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  Registry.mark_turn_started ~observation_token ~turn_id:7
+    ~base_path ~wake:Registry.Chat_request name;
+  let finish () = Registry.mark_turn_finished ~observation_token ~base_path name in
+  let repeat () = Registry.set_failure_reason ~base_path name (Some failure) in
+  test config trace get append finish repeat
+;;
+
+let test_failure_order () =
+  with_failure_turn "inherited" @@ fun config trace get _ finish repeat ->
+  let module Registry = Masc.Keeper_registry in
+  let prior () =
+    Option.map (fun (id, turn) -> Keeper_id.Trace_id.to_string id, turn)
+      (get ()).failure_precedes_turn
+  in
+  let check = Alcotest.(check (option (pair string int))) in
+  check "the new turn inherited the earlier report" (Some (trace, 7)) (prior ());
+  finish ();
+  check "the completed turn still follows that failure" (Some (trace, 7)) (prior ());
+  repeat ();
+  check "the same cause reported again is a new observation" None (prior ());
+  let entry = get () in
+  let observation_token = Masc.Keeper_turn_observation_token.fresh () in
+  let base_path = config.base_path in
+  Registry.mark_turn_started ~observation_token ~turn_id:8
+    ~base_path ~wake:Registry.Chat_request entry.name;
+  check "next turn" (Some (trace, 8)) (prior ());
+  Alcotest.(check bool) "exact update applied" true
+    (Registry.set_failure_reason_exact entry ~site:"test_failure_order" None);
+  check "clearing the reason clears its ordering" None (prior ());
+  Registry.mark_turn_finished ~observation_token ~base_path entry.name
+;;
+
 let test_composite_live_intervention () =
   let name = "inspect-before-append" in
   with_turn_sources name @@ fun config trace append _ ->
@@ -2604,6 +2646,7 @@ let () =
         ; Alcotest.test_case "composite accepts matching turn" `Quick (test_composite_identity ~current:true)
         ; Alcotest.test_case "composite ignores delayed receipt" `Quick (test_composite_identity ~current:false)
         ; Alcotest.test_case "composite rejects retired trace" `Quick test_composite_retired
+        ; Alcotest.test_case "failure order follows turn starts and reassertion" `Quick test_failure_order
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention
         ; Alcotest.test_case "composite rejects corrupted turn IDs" `Quick test_composite_invalid_turn
         ; Alcotest.test_case "composite requires effect inspection" `Quick test_composite_effect

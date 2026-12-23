@@ -1,0 +1,46 @@
+(** What a document of another server becomes before it is written here
+    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 4.3-5.1).
+
+    Pure: the caller reads what this server holds and passes it in. A document
+    this server does not have arrives switched off; one it has keeps the switch
+    it has here. *)
+
+type change =
+  | Patch_enabled of bool  (** The file said the other. *)
+  | Activation_mode of Keeper_activation_mode.t option
+      (** The mode written in place of the file's; [None] removes the key. *)
+  | Goals_dropped of string list  (** This server has no Goal of these ids. *)
+  | Tables_of_this_server of string list
+      (** runtime.toml tables written as they are here, or left out because
+          this server has none. *)
+
+type t =
+  { text : string  (** What is written. *)
+  ; changes : change list  (** How it differs from the file, for the operator to read. *)
+  }
+
+val table_stays : string -> bool
+(** Whether a top-level runtime.toml table belongs to the server it is on: its
+    address and certificates, where it reports, its connectors and the 1Password
+    client of the machine. *)
+
+val runtime : here:string option -> string -> (t, string) result
+(** The incoming runtime.toml with the {!table_stays} tables of [here] in
+    place of its own. The other tables keep their text and comments. [Error]
+    when either text does not parse, or writes such a table outside a section
+    of its own, where no line edit can take it out. *)
+
+val keeper :
+  here:Keeper_activation_mode.t option option -> registered:bool -> string -> (t, string) result
+(** [here] is the mode the declaration of that name has on this server, and
+    [None] when there is none. A new declaration of a name that is
+    [registered] here is written [manual]: the server starts a registered
+    Keeper at its next boot. *)
+
+val patch : here:bool option -> id:string -> string -> (t, string) result
+(** [here] is whether the patch of that id is on. The text is the one a patch
+    save renders. *)
+
+val group :
+  known_goal:(string -> bool) -> id:Patchbay_first_class.slug -> string -> (t, string) result
+(** The text is the one a group save renders. *)

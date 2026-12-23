@@ -1,0 +1,148 @@
+module Arrival = Masc.Settings_arrival
+module Mode = Masc.Keeper_activation_mode
+
+let arrived = function
+  | Ok (arrival : Arrival.t) -> arrival
+  | Error reason -> Alcotest.fail reason
+;;
+
+let changes = Alcotest.testable (Fmt.any "changes") ( = )
+
+let incoming =
+  {|# Notes of the first server.
+[transport]
+port = 8935
+
+[providers.fixture] # the account
+protocol = "openai-compatible-http"
+notes = """
+[transport]
+"""
+
+[slack.apps.lab]
+enabled = true
+
+[voice]
+default = "calm"
+|}
+;;
+
+let here = "[runtime]\ndefault = \"old\"\n\n[transport] # this machine\nport = 9000\n"
+
+let test_runtime () =
+  let arrival = arrived (Arrival.runtime ~here:(Some here) incoming) in
+  Alcotest.(check string)
+    "the port here stays, the first server's connector does not come, the rest is untouched"
+    {|# Notes of the first server.
+[providers.fixture] # the account
+protocol = "openai-compatible-http"
+notes = """
+[transport]
+"""
+
+[voice]
+default = "calm"
+[transport] # this machine
+port = 9000
+|}
+    arrival.text;
+  Alcotest.check
+    changes
+    "the replaced tables are named"
+    [ Arrival.Tables_of_this_server [ "slack"; "transport" ] ]
+    arrival.changes;
+  Alcotest.check
+    changes
+    "the same file again changes nothing"
+    []
+    (arrived (Arrival.runtime ~here:(Some arrival.text) arrival.text)).changes;
+  Alcotest.(check bool)
+    "a table with no section of its own is refused, not guessed"
+    true
+    (Result.is_error (Arrival.runtime ~here:(Some here) "transport.port = 1\n"))
+;;
+
+let keeper mode =
+  "[keeper]\ninstructions = \"Work.\"\n"
+  ^ Option.fold
+      ~none:""
+      ~some:(fun mode -> Printf.sprintf "activation_mode = %S\n" (Mode.to_string mode))
+      mode
+;;
+
+let test_keeper () =
+  let autonomous = keeper (Some Mode.Autonomous) in
+  let check label ~here ~registered expected =
+    Alcotest.check
+      changes
+      label
+      expected
+      (arrived (Arrival.keeper ~here ~registered autonomous)).changes
+  in
+  check "a name never registered here waits for its start" ~here:None ~registered:false [];
+  check
+    "a name registered here would start at the next boot"
+    ~here:None
+    ~registered:true
+    [ Arrival.Activation_mode (Some Mode.Manual) ];
+  check
+    "a Keeper that is here keeps its mode"
+    ~here:(Some (Some Mode.On_demand))
+    ~registered:true
+    [ Arrival.Activation_mode (Some Mode.On_demand) ];
+  check
+    "and keeps having none"
+    ~here:(Some None)
+    ~registered:true
+    [ Arrival.Activation_mode None ];
+  Alcotest.(check string)
+    "the rest of the declaration is untouched"
+    (keeper None)
+    (arrived (Arrival.keeper ~here:(Some None) ~registered:true autonomous)).text
+;;
+
+(* A patch file with no [enabled] is on. *)
+let test_patch () =
+  let line = "[patch]\nname = \"Line\"\ndescription = \"\"\n" in
+  let enabled arrival =
+    match Patchbay_toml.parse_stored ~id:"line" arrival.Arrival.text with
+    | Ok patch -> patch.enabled
+    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+  in
+  let fresh = arrived (Arrival.patch ~here:None ~id:"line" line) in
+  Alcotest.(check bool) "a new patch is off" false (enabled fresh);
+  Alcotest.check changes "and says so" [ Arrival.Patch_enabled false ] fresh.changes;
+  let kept = arrived (Arrival.patch ~here:(Some true) ~id:"line" line) in
+  Alcotest.(check bool) "one that is on here stays on" true (enabled kept)
+;;
+
+let test_group () =
+  let id =
+    match Patchbay_first_class.validate_slug "lab" with
+    | Ok id -> id
+    | Error reason -> Alcotest.fail reason
+  in
+  let arrival =
+    arrived
+      (Arrival.group
+         ~known_goal:(String.equal "goal-here")
+         ~id
+         "[group]\nname = \"Lab\"\ngoals = [\"goal-here\", \"goal-there\"]\n")
+  in
+  Alcotest.check changes "the missing Goal is named" [ Arrival.Goals_dropped [ "goal-there" ] ] arrival.changes;
+  match Keeper_group_config.parse_toml ~id arrival.text with
+  | Ok group -> Alcotest.(check (list string)) "the Goal that is here stays" [ "goal-here" ] group.goals
+  | Error error -> Alcotest.fail (Keeper_group_config.read_error_to_string error)
+;;
+
+let () =
+  Alcotest.run
+    "Settings_arrival"
+    [ ( "arrival"
+      , [ Alcotest.test_case "runtime.toml" `Quick test_runtime
+        ; Alcotest.test_case "Keeper" `Quick test_keeper
+        ; Alcotest.test_case "patch" `Quick test_patch
+        ; Alcotest.test_case "group" `Quick test_group
+        ] )
+    ]
+;;

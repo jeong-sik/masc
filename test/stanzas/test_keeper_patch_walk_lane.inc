@@ -4,7 +4,7 @@
 ; lane: the verdict call, then a turn closed with nothing said. The review
 ; message reads its wording from config/prompts through DUNE_SOURCEROOT, so
 ; that directory is a dependency. The providers are loopback HTTP fixtures,
-; and the official clients are scripts that must never start.
+; and the official clients are scripts that exit as soon as they start.
 
 (test
  (name test_keeper_patch_walk_lane)

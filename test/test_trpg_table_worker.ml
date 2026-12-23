@@ -29,7 +29,7 @@ let with_folder run () =
   Fun.protect ~finally:(fun () -> remove folder) (fun () -> run folder)
 
 let start ?fsync ?(max_reply_bytes = manifest.max_reply_bytes) folder =
-  W.State.create ?fsync ~state:folder { manifest with max_reply_bytes } ~now:(fun () -> 1_800_000_000.)
+  W.State.create ?fsync ~state:folder { manifest with max_reply_bytes } ~now:(fun () -> 1_800_000_000.) ~seed:(fun () -> 7)
     ~screen:(fun () -> W.Status.row (W.Status.Serving 19474) ~since:1_800_000_000.)
 
 let log folder = Filename.concat folder "trpg-table/campaigns/1/log.jsonl"

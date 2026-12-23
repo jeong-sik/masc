@@ -676,9 +676,9 @@ let admission_identity (stimulus : stimulus) =
      row: the first admitted row stays, with its wake. *)
   (* The operator can change a queued result's urgency before the producer
      receives its ACK. A replay preserves that decision. *)
-  | Patchbay_event _ | Fork_completed _ | Check_run_finished _ ->
+  | Patchbay_event _ | Fork_completed _ | Check_run_finished _ | Tool_result_ready _ ->
     { identity with id_urgency = Normal }
-  | Board_attention _ | Bootstrap | Tool_result_ready _
+  | Board_attention _ | Bootstrap
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
   | Delegate_completed _ | Composition_completed _

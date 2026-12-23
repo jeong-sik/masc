@@ -20,6 +20,10 @@ export interface Edit {
   readonly title: BilingualCopy
   /** What is said when it cannot be drawn, unless that is because what it changes is gone. */
   readonly gone?: BilingualCopy
+  /** What the line says when the settings have it already, and nothing is sent. Without it nothing is said. */
+  readonly held?: BilingualCopy
+  /** The screen shows it once it is saved, and not while it is out: what asks about it stands on what goes with it. */
+  readonly isUndrawn?: boolean
   /** `null` when there is nothing left to change. */
   readonly draw: (settings: ModelSettings) => ModelSettings | null
   /** What to send, read off the settings as they are drawn at the end. `before` is the settings without it. */

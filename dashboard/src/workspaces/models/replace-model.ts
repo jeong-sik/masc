@@ -8,18 +8,18 @@ import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { ModelPicker } from './model-picker'
 import {
-  canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelOffer, type ModelSettings, type StepUse,
+  canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelSettings, type StepUse,
 } from './model-types'
 import { useModels } from './models-view'
 import { placesOfModel, type ModelPlace } from './parts'
-import { mergedBy, replaceModel } from './replace-edit'
+import { foundApartAt, mergedBy, replaceModel } from './replace-edit'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving } from './saving'
 import {
   ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
 } from './step-draft'
-import { AlsoChanged, DescribeField } from './step-fields'
-import { accountsLeftWords, chainWords, counted, effortWords, leftBehindWords, NO_EFFORT, say, seatWords } from './words'
+import { AlsoChanged, DescribeField, foundWords, passedWords } from './step-fields'
+import { accountsLeftWords, chainWords, counted, effortWords, leftBehindWords, listWords, NO_EFFORT, say, seatWords } from './words'
 
 interface UsedModel extends ModelRef {
   readonly places: readonly ModelPlace[]
@@ -81,6 +81,21 @@ function Places({ used, thinks, keeps }: {
   `
 }
 
+/** Says of a model that was found on some accounts which of the changed steps call none of them. */
+function FoundOnPlaces({ places, draft }: { readonly places: readonly ModelPlace[]; readonly draft: StepDraft }) {
+  const { stored } = useModels()
+  const words = foundWords(stored, draft)
+  const apart = places.map((place) => ({ place, how: foundApartAt(stored, place, draft) }))
+  const names = listWords(apart.filter(({ how }) => how === 'calls_none').map(({ place }) => placeName(place)))
+  return html`
+    ${names !== '' && html`<p className="mdl-reach">${say(
+      `${words.ko} 계정에서 찾은 모델인데, 이 계정을 부르지 않는 칸이 있습니다: ${names}.`,
+      `The model was found on ${words.en}, and these steps do not call that: ${names}.`,
+    )}</p>`}
+    ${apart.some(({ how }) => how === 'calls_others') && html`<p className="mdl-hint">${passedWords(words)}</p>`}
+  `
+}
+
 export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
   const { stored } = useModels()
   const saving = useSaving()
@@ -96,7 +111,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
   const uses: readonly StepUse[] = used ? places.map((place) => useOf(place.in)) : ['order']
   const draft = chosen && withKnownTools(stored, chosen, uses)
   const offer = draft ? offerOf(stored, draft.service, draft.model) : undefined
-  const thinks = draft && howItThinks(stored, draft.service, draft.model)
+  const thinks = draft && howItThinks(stored, draft)
   const takesNone = thinks?.efforts?.length === 0
   // One without efforts can still have a switch, and no effort is how that is off. All the steps are written alike, so
   // it is kept only where every one of them can keep what it has.
@@ -155,10 +170,10 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
             <div className="mdl-labelled">
               <span className="mdl-label">${say('새 모델', 'New model')}</span>
               <${ModelPicker}
-                takes=${(entry: ModelOffer) => uses.every((use) => canServe(entry, use))}
+                uses=${uses}
                 isPicked=${(service: string, model: string) => draft?.service === service && draft.model === model}
-                onPick=${saving.field((service: string, model: string) => {
-                  setChosen(withModel(stored, null, service, model))
+                onPick=${saving.field((ref: ModelRef) => {
+                  setChosen(withModel(stored, null, ref))
                   setEffort(KEEP)
                 })}
               />
@@ -207,6 +222,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           `}
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
+        ${draft && html`<${FoundOnPlaces} places=${places} draft=${draft} />`}
         ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">

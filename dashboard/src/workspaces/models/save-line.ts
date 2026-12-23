@@ -136,7 +136,7 @@ export const isUnheard = (out: Out | null): boolean => out !== null && out.kind 
 
 /** The settings as the screen shows them: with the change that is out, until they have it themselves or nobody knows of it. */
 export function withOut(settings: ModelSettings, out: Out | null): ModelSettings {
-  if (out?.kind !== 'change' || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
+  if (out?.kind !== 'change' || out.edit.isUndrawn || out.isUnheard || (out.on !== null && out.on !== settings.revision)) return settings
   return out.edit.draw(settings) ?? settings
 }
 
@@ -298,7 +298,9 @@ export function createSaveLine(server: LineServer): SaveLine {
           return
         }
         unsaved.value = null
-        if (written.saved) undo.value = { ...written.saved, id: (lastId += 1), says: edit.says, parts, outcome: null }
+        const line = { id: (lastId += 1), parts, outcome: null }
+        if (written.saved) undo.value = { ...written.saved, ...line, says: edit.says }
+        else if (edit.held) undo.value = { warnings: [], changes: [], before: {}, after: {}, ...line, says: edit.held }
       })
     },
     takeBack() {

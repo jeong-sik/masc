@@ -146,7 +146,7 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   ['drops the effort for a typed model of a service that has no place for one', [], null, undefined],
 ])('%s', (_, unknownModelEfforts, effort, efforts) => {
   const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API', unknownModelEfforts })] })
-  const typed = { ...withModel(before, draftOf(before, opus), 'router', 'nova'), described: { window: 200_000, tools: true } }
+  const typed = { ...withModel(before, draftOf(before, opus), { service: 'router', model: 'nova' }), described: { window: 200_000, tools: true } }
   const edit = addSteps(MAIN, [typed])
   const drawn = edit.draw(before)
   const described = drawn && edit.changes(drawn, before).find(({ change }) => change === 'describe_model')
@@ -163,6 +163,18 @@ it('leaves the efforts out when only the context of a model is changed that has 
   const edit = putStep(MAIN, place([nova], 0), was, { ...was, described: { window: 100_000, tools: true } })
   const drawn = edit.draw(before)
   expect(drawn && edit.changes(drawn, before)[0]).toEqual({ change: 'describe_model', service: 'router', model: 'nova', max_context: 100_000, tools_support: true })
+})
+
+it('writes down what an account said of a model it listed, and asks for the rest', () => {
+  const before = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
+  const listed = { model: 'nova', window: 262_144, takesTools: true, takesImages: true, efforts: ['low', 'high'], thinkingSwitch: false }
+  const nova = withModel(before, draftOf(before, opus), { service: 'router', model: 'nova', listed })
+  const edit = addSteps(MAIN, [nova])
+  const drawn = edit.draw(before)
+  expect(drawn && edit.changes(drawn, before)[0]).toEqual({
+    change: 'describe_model', service: 'router', model: 'nova', max_context: 262_144, tools_support: true, images_support: true,
+  })
+  expect(isUnfinished(withModel(before, null, { service: 'router', model: 'nova', listed: { ...listed, window: null } }))).toBe(true)
 })
 
 it('describes a model once when two steps of one list call it', () => {
@@ -212,12 +224,12 @@ it('leaves the accounts and request values of a step with the service it goes aw
   const before = makeExample()
   const drawn = replaceModel(before, { service: 'codex', model: 'sol' }, draftOf(before, opus), {}).draw(before)
   expect(drawn?.orders[0]?.steps[0]).toMatchObject({ service: 'claude', ownAccounts: null, request: [] })
-  expect(withModel(before, draftOf(before, sol), 'claude', 'opus')).toMatchObject({ accounts: null, request: [] })
+  expect(withModel(before, draftOf(before, sol), { service: 'claude', model: 'opus' })).toMatchObject({ accounts: null, request: [] })
 })
 
 it('asks whether a model nobody lists uses tools, but not for a Keeper, who cannot do without', () => {
   const settings = makeSettings({ services: [makeService('router', [makeAccount('r', 0)], { kind: 'API' })] })
-  const unlisted = withModel(settings, null, 'router', 'nova')
+  const unlisted = withModel(settings, null, { service: 'router', model: 'nova' })
   expect([usesTools(settings, unlisted, ['job']), usesTools(settings, unlisted, ['job', 'order'])]).toEqual([null, true])
   // Nor in a job, once an order calls it too.
   const called = { ...settings, orders: [makeOrder('main', [makeStep('router', 'nova')])] }

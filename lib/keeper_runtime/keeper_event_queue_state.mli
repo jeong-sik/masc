@@ -129,14 +129,16 @@ type pending_selection = Keeper_event_queue_state_core.pending_selection =
   }
 (** One exact durable queue entry. [admitted_revision] is the current
     exact-selection fence; deferral and reprioritization advance it. Exact
-    selection combines it with {!source_snapshot_ref}. *)
-(** [arrival] numbers the entry when the queue first admits it. The number is
+    selection combines it with {!source_snapshot_ref}.
+
+    [arrival] numbers the entry when the queue first admits it. The number is
     unique among the entries of one queue and never changes afterwards:
     retention, deferral and reprioritization preserve it, while an ACK followed
     by reinsertion creates a new entry with a later number. It names the entry,
     not its content or its position, so it is not an exact selection fence; use
-    [admitted_revision] for that. Read it through {!same_entry}. *)
-(** [first_admitted_at] is first durable queue admission epoch time; [None]
+    [admitted_revision] for that. Read it through {!same_entry}.
+
+    [first_admitted_at] is first durable queue admission epoch time; [None]
     means no clock was recorded. Source timestamps cannot supply it. It remains
     diagnostic only and survives retention, deferral and reprioritization. *)
 
@@ -223,6 +225,24 @@ val with_pending : Keeper_event_queue.t -> t -> t
 val with_pending_at : admitted_at:float -> Keeper_event_queue.t -> t -> (t, string) result
 (** Stamp only newly inserted entries with a finite observed admission clock.
     Never invent an admission time for an already pending unknown entry. *)
+
+type result_wakes =
+  { wake_pending : bool
+  ; deferred : bool
+  }
+
+val capacity_error : string
+
+val admit_tool_results :
+  arrived_at:float -> admitted_at:float -> Keeper_event_queue.tool_result_ready list ->
+  t -> (t * result_wakes, string) result
+(** Insert the first unseen results up to capacity. Keep earlier entries
+    and transition-outbox deliveries intact. Duplicates reuse their original
+    position and priority. [deferred] leaves the rest in the producer
+    outbox. [wake_pending] means a requested input is runnable, even on
+    a capacity-limited retry. A transition awaiting projection is not
+    runnable. A duplicate-only batch returns the identical state object. *)
+
 type admission_identity =
   | By_event
   | Unique_post_id
@@ -399,12 +419,9 @@ val mark_transition_projected
     every turn-completion ack, every superseded-occurrence cancellation --
     are dropped rather than accumulated; a delivered occurrence stays
     answerable through the reaction ledger, not this list). The predicate
-    runs once, at this projection; the state stays pure and IO-free. *)
-(** Atomically retire a durable outbox entry after an external projector has
-    materialized its stable [event_id]. The latest receipt remains visible and
-    every older operator disposition remains in the replay ledger; ordinary
-    non-disposition history is not retained indefinitely. Unknown transition
-    ids fail closed. *)
+    runs once during projection, after the projector materializes the
+    stable [event_id]. The state transition is pure. Unknown transition
+    IDs fail closed. *)
 
 type occurrence_terminal_evidence =
   | Terminal_evidence_pending of string
@@ -460,6 +477,7 @@ val outbox_entry_to_yojson : outbox_entry -> Yojson.Safe.t
 val outbox_entry_of_yojson : Yojson.Safe.t -> (outbox_entry, string) result
 val replay_transition_outbox_entry : outbox_entry -> t -> (t, string) result
 (** Replay one current source-bearing committed transition. *)
+
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
 

@@ -49,6 +49,20 @@ let initial_turn_prompt ~session_started_at ~history ~goal =
     |> Yojson.Safe.to_string
 ;;
 
+(* The retained tool results go in front of a Start's prompt, as a Resume
+   sends them. In the system prompt they would stay in every request: Claude
+   Code compacts the conversation and never the system prompt, so results that
+   fill most of the window are still there after each compaction, and the
+   client ends the turn as "Autocompact is thrashing". They are also tool data,
+   which does not belong with the instructions. *)
+let prompt_after_retained_results ~retained_message prompt =
+  match retained_message with
+  | None -> prompt
+  | Some (message : Agent_core.Types.message) ->
+    String.concat "\n\n"
+      [ Host.history_role_label message.role ^ Host.encode_history_message message; prompt ]
+;;
+
 let unbounded_model_input_capacity_bytes = max_int
 
 let measure_model_input_message_bytes message =
@@ -1346,10 +1360,14 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~runtime_id)
         retained_results
       |> Result.map_error internal_error in
-    let prepared = {prepared with Host.messages = prepared.messages
-      @ Option.to_list (Keeper_client_tool_outbox.carrier_message retained_carrier)} in
     let started_at = Time_compat.now () in
+    (* Split before the retained results join the messages: they are a System
+       message, and a Start sends them in its prompt
+       ([prompt_after_retained_results]), not in the system prompt file. *)
     let* system_messages, history = project_messages ~started_at prepared.messages in
+    let retained_message = Keeper_client_tool_outbox.carrier_message retained_carrier in
+    let prepared = {prepared with Host.messages = prepared.messages
+      @ Option.to_list retained_message} in
     let snapshot_messages =
       List.filter (fun message -> not (Host.is_composed_system_context message))
         prepared.messages in
@@ -1372,7 +1390,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       match session_mode with
       | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
         ( Host.start_prompt prepared
-            (initial_turn_prompt ~session_started_at:started_at ~history ~goal)
+            (prompt_after_retained_results ~retained_message
+               (initial_turn_prompt ~session_started_at:started_at ~history ~goal))
         , Host.start_held_context ~turn_observation:prepared.turn_observation
             ?composed_context prepared.messages )
       | Runtime_claude_code.Resume { session_id } ->

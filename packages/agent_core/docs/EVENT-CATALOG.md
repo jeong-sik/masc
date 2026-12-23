@@ -102,7 +102,6 @@ identifier.** The following prefixes are reserved:
 
 | Prefix | Owner | Purpose |
 |--------|-------|---------|
-| `runtime.*` | AGENT_CORE | Events from `Runtime` session protocol |
 | `provider.*` | AGENT_CORE | Provider-specific escape hatch — e.g. `provider.anthropic.cache_hit`, `provider.openai.reasoning_tokens`, `provider.gemini.safety_rating` |
 | `agent_core.*` | AGENT_CORE | Reserved for future AGENT_CORE use |
 | `<downstream>.*` | Downstream | Any other prefix; pick one and stick to it |

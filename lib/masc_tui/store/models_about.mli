@@ -6,3 +6,6 @@ open Masc_tui_core
 open Masc_tui_protocol
 
 val line : clock:Models_words.clock -> Wire_models.t -> Models_rows.t -> Say.t list
+
+val shares_a_login : string list -> Say.t
+(** Of an account on the same login as the ones with these labels. *)

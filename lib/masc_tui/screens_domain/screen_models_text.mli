@@ -18,6 +18,14 @@ type ink =
 type piece
 
 val text : ink -> string -> piece
+
+val spaced : ink -> string -> piece
+(** Keeps its spaces. {!text} makes one of several, and none at an end. *)
+
+val link : ink -> string -> piece
+(** The address of a page. The terminal opens the whole of it, however little
+    of it there is room for. *)
+
 val cell : ink -> int -> string -> piece
 (** Exactly this wide: cut with an ellipsis, or filled up with spaces. *)
 

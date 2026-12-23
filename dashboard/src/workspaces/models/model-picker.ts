@@ -7,7 +7,7 @@ import { ShellIcon } from '../../shell/icons'
 import { connectRefusalWords } from './connect/connect-refusals'
 import { useListings } from './listings'
 import { groupsFor, unfitServices, type ModelRow, type MoreRow, type Row } from './model-groups'
-import type { ModelOffer, ModelSettings } from './model-types'
+import type { ModelSettings, StepUse } from './model-types'
 import { useModels } from './models-view'
 import type { ModelRef } from './step-draft'
 import { accountName, say, tokenWords } from './words'
@@ -53,12 +53,13 @@ function noListWords(stored: ModelSettings, { listing }: MoreRow): string | null
 }
 
 export interface ModelPickerProps {
-  readonly takes: (offer: ModelOffer) => boolean
+  /** Everything the model is wanted for. The list is narrowed to those that can do it. */
+  readonly uses: readonly StepUse[]
   readonly isPicked: (service: string, model: string) => boolean
   readonly onPick: (ref: ModelRef) => void
 }
 
-export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
+export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
   const { stored } = useModels()
   const [query, setQuery] = useState('')
   /**
@@ -70,9 +71,9 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const { listings, askForModels } = useListings()
-  const groups = groupsFor(stored, listings, query, takes)
+  const groups = groupsFor(stored, listings, query, uses)
   const rows = groups.flatMap((group) => group.rows)
-  const unfit = unfitServices(stored.services, listings, query.trim(), takes)
+  const unfit = unfitServices(stored.services, listings, query.trim(), uses)
   // The row that asks an account gives way to what was found there.
   const current = active === null
     ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
@@ -98,7 +99,7 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
   const press = (row: Row) => {
     setActive(row.id)
     if (row.kind === 'more') askForModels(row.account)
-    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null })
+    else onPick({ service: row.service, model: row.model, listed: row.listed ?? null, foundOn: row.foundOn ?? [] })
   }
   const onKeyDown = (event: KeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return
@@ -137,7 +138,7 @@ export function ModelPicker({ takes, isPicked, onPick }: ModelPickerProps) {
           onChange=${(event: SyntheticEvent<HTMLInputElement>) => {
             const next = event.currentTarget.value
             setQuery(next)
-            setActive(groupsFor(stored, listings, next, takes).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
+            setActive(groupsFor(stored, listings, next, uses).flatMap((group) => group.rows).find((row) => row.kind === 'model')?.id ?? null)
           }}
           onKeyDown=${onKeyDown}
         />

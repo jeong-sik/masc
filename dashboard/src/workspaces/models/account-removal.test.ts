@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { makeAccount, makeCall, makeExample, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeExample, makeKeeper, makeOrder, makeService, makeStep } from '../../test-support/model-settings'
 import type { ModelSettings } from './model-types'
 import { Body } from './models-body'
 import { modelsLine } from './models-read'
@@ -41,13 +41,18 @@ beforeEach(async () => {
 })
 afterEach(cleanup)
 
-/** Opens the question at the account, and lets the server name the step only it answers. */
-async function askedForItsStep() {
+/** Opens the question at the account. */
+async function opened() {
   const row = screen.getAllByTestId('models-account').find((entry) => entry.dataset.account === 'work')
   if (!row) throw new Error('no row')
   await press(within(row).getByRole('button', { name: /계정 고치기/ }))
   await press(screen.getByRole('menuitem', { name: /^연결 끊기/ }))
-  const form = within(screen.getByTestId('models-account-removal'))
+  return within(screen.getByTestId('models-account-removal'))
+}
+
+/** Lets the server name the step only the account answers. */
+async function askedForItsStep() {
+  const form = await opened()
   server.next((): SaveAnswer => ({ kind: 'refused', refusals: [{ code: 'nobody_answers', place: { kind: 'order', name: 'main', step: 0 } }] }))
   await press(form.getByRole('button', { name: /^연결 끊기/ }))
   return form
@@ -79,4 +84,34 @@ it('takes no step that somebody added after the person has seen which ones go', 
   server.next((): SaveAnswer => ({ kind: 'refused', refusals: [] }))
   await press(form.getByRole('button', { name: /^연결 끊기/ }))
   expect(withSteps().at(-1)).toEqual({ change: 'disconnect_account', account: 'work', with_steps: false })
+})
+
+it('does not take the second press of two for an answer to the steps that came in between', async () => {
+  const form = await askedForItsStep()
+  await act(async () => { fireEvent.click(form.getByRole('button', { name: /^칸도 같이 빼기/ }), { detail: 2 }) })
+  expect(server.sent).toHaveLength(1)
+})
+
+it('takes an account that is gone already for disconnected', async () => {
+  const form = await opened()
+  server.next((): SaveAnswer => {
+    server.now = at('r2', { services: [], orders: [makeOrder('main', [glm])] })
+    return { kind: 'moved_on' }
+  })
+  await press(form.getByRole('button', { name: /^연결 끊기/ }))
+  expect(server.sent).toHaveLength(1)
+  expect(modelsLine.unsaved.value).toBeNull()
+  expect(modelsLine.undo.value?.changes).toEqual([])
+})
+
+it('does not say that nothing calls an account while a Keeper is on no order', async () => {
+  const idle = { orders: [makeOrder('main', [glm])] }
+  act(() => { server.held.value = server.now = at('r1', idle) })
+  const form = await opened()
+  const says = () => screen.getByTestId('models-account-removal').textContent
+  const nobody = says()
+  await press(form.getByRole('button', { name: '그대로 두기' }))
+  act(() => { server.held.value = server.now = at('r1', { ...idle, keepers: [makeKeeper('writer', null, { outsideOrders: true })] }) })
+  await opened()
+  expect(says()).not.toBe(nobody)
 })

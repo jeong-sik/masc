@@ -298,7 +298,9 @@ export function createSaveLine(server: LineServer): SaveLine {
           return
         }
         unsaved.value = null
-        if (written.saved) undo.value = { ...written.saved, id: (lastId += 1), says: edit.says, parts, outcome: null }
+        const line = { id: (lastId += 1), parts, outcome: null }
+        if (written.saved) undo.value = { ...written.saved, ...line, says: edit.says }
+        else if (edit.held) undo.value = { warnings: [], changes: [], before: {}, after: {}, ...line, says: edit.held }
       })
     },
     takeBack() {

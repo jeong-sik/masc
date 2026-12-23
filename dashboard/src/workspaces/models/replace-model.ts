@@ -8,7 +8,7 @@ import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { ModelPicker } from './model-picker'
 import {
-  canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelOffer, type ModelSettings, type StepUse,
+  canServe, everyStep, followersOf, keepersOf, offerOf, orderNamed, serviceNamed, useOf, type ModelSettings, type StepUse,
 } from './model-types'
 import { useModels } from './models-view'
 import { placesOfModel, type ModelPlace } from './parts'
@@ -18,7 +18,7 @@ import { Fields, SaveButton, useSaving } from './saving'
 import {
   ALL_EFFORTS, howItThinks, isDescribedByHand, isUnfinished, takesEffort, withKnownTools, withModel, type ModelRef, type StepDraft, type Thinks,
 } from './step-draft'
-import { AlsoChanged, DescribeField } from './step-fields'
+import { AlsoChanged, DescribeField, FoundOn } from './step-fields'
 import { accountsLeftWords, chainWords, counted, effortWords, leftBehindWords, NO_EFFORT, say, seatWords } from './words'
 
 interface UsedModel extends ModelRef {
@@ -155,7 +155,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
             <div className="mdl-labelled">
               <span className="mdl-label">${say('새 모델', 'New model')}</span>
               <${ModelPicker}
-                takes=${(entry: ModelOffer) => uses.every((use) => canServe(entry, use))}
+                uses=${uses}
                 isPicked=${(service: string, model: string) => draft?.service === service && draft.model === model}
                 onPick=${saving.field((ref: ModelRef) => {
                   setChosen(withModel(stored, null, ref))
@@ -207,6 +207,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           `}
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
+        ${draft && html`<${FoundOn} draft=${draft} />`}
         ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">

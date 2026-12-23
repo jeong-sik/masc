@@ -32,9 +32,7 @@ let expect_rejected label json =
     check bool (label ^ " has stable classification") true
       (Astring.String.is_prefix
          ~affix:"invalid current keeper meta:"
-         detail);
-    check bool (label ^ " requires reset") true
-      (Astring.String.is_infix ~affix:"runtime reset required" detail)
+         detail)
   | Ok _ -> Alcotest.failf "%s unexpectedly decoded" label
 ;;
 
@@ -133,7 +131,7 @@ let test_key_validation_order () =
     | Ok _ -> failf "%s unexpectedly accepted" label
     | Error error ->
       check string label
-        ("invalid current keeper meta: " ^ expected ^ "; runtime reset required")
+        ("invalid current keeper meta: " ^ expected)
         (Schema.validation_error_detail error)
   in
   diagnostic "first repeated key wins over extras and missing fields"

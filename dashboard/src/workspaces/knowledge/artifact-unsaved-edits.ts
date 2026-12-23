@@ -46,15 +46,56 @@ export function forgetArtifactEdits(artifactId: string): void {
   keepArtifactEdits(artifactId, {})
 }
 
+/** One save the server took: what it was asked for and the draft revision it made. */
+export interface SettledDraftSave {
+  /** The `expected` revision the save was sent with. */
+  readonly expected: number
+  readonly rev: number
+  /** Blocks in which the server merged another person's edit. */
+  readonly merged: readonly string[]
+  /** The text sent, by block id. */
+  readonly text: Readonly<Record<string, string>>
+}
+
 /**
- * A save that finished after its editor was gone. The blocks still holding the
- * text it sent are saved, so they stop waiting here; the others stay.
+ * Moves the edits that save was made from onto the revision it made. The next
+ * save would otherwise name the revision before it, and the server would read
+ * this session's own save as another person's edit: putting the first text back
+ * would then lose to it. A block with another person's edit merged in keeps its
+ * revision, so that the next save merges with that edit instead of replacing it.
  */
-export function forgetSavedArtifactBlocks(artifactId: string, savedText: Readonly<Record<string, string>>): void {
-  const blocks = edits.peek().get(artifactId) ?? {}
-  keepArtifactEdits(artifactId, Object.fromEntries(
-    Object.entries(blocks).filter(([id, block]) => block.text !== savedText[id]),
-  ))
+export function rebaseOnSave(blocks: DraftDirtyBlockMap, save: SettledDraftSave): DraftDirtyBlockMap {
+  return Object.fromEntries(Object.entries(blocks).map(([id, block]) =>
+    save.text[id] !== undefined && block.baseRev === save.expected && !save.merged.includes(id)
+      ? [id, { ...block, baseRev: save.rev }]
+      : [id, block]))
+}
+
+/** Leaves out the blocks that still hold the text that save sent. */
+export function withoutSaved(blocks: DraftDirtyBlockMap, save: SettledDraftSave): DraftDirtyBlockMap {
+  return Object.fromEntries(Object.entries(blocks).filter(([id, block]) =>
+    block.text !== save.text[id] || (block.baseRev !== save.expected && block.baseRev !== save.rev)))
+}
+
+const openEditors = new Map<string, (save: SettledDraftSave) => void>()
+
+/** The open editor holds its own copy of the edits, so it takes the saves of the one before it. */
+export function takeSettledSaves(artifactId: string, take: (save: SettledDraftSave) => void): () => void {
+  openEditors.set(artifactId, take)
+  return () => {
+    if (openEditors.get(artifactId) === take) openEditors.delete(artifactId)
+  }
+}
+
+/** A save that finished after its editor was gone. */
+export function settleSaveAfterLeaving(artifactId: string, save: SettledDraftSave): void {
+  const take = openEditors.get(artifactId)
+  if (take) {
+    take(save)
+    return
+  }
+  const blocks = edits.peek().get(artifactId)
+  if (blocks) keepArtifactEdits(artifactId, withoutSaved(rebaseOnSave(blocks, save), save))
 }
 
 function warnOnUnsavedArtifactEdits(event: BeforeUnloadEvent): void {

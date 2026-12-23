@@ -22,6 +22,7 @@
 import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEagerState } from '../../lib/eager-state'
+import { rebaseOnSave, settleSaveAfterLeaving, takeSettledSaves, withoutSaved } from './artifact-unsaved-edits'
 import {
   useCallback,
   useEffect,
@@ -412,8 +413,6 @@ export interface ArtifactDraftEditorProps {
   readonly onInitialDraftConsumed?: (artifactId: string) => void
   readonly initialDirtyBlocks?: DraftDirtyBlockMap
   readonly onDirtyBlocksChange?: (dirtyBlocks: DraftDirtyBlockMap, artifactId: string) => void
-  /** A save finished after this editor was gone: the text it saved, by block id. */
-  readonly onSavedAfterLeaving?: (artifactId: string, savedText: Readonly<Record<string, string>>) => void
   readonly onDirtyChange?: (dirty: boolean) => void
   readonly onPublished?: (newRevision: number) => void
   readonly onClose: () => void
@@ -461,7 +460,6 @@ export function ArtifactDraftEditor({
   onInitialDraftConsumed,
   initialDirtyBlocks,
   onDirtyBlocksChange,
-  onSavedAfterLeaving,
   onDirtyChange,
   onPublished,
   onClose,
@@ -656,6 +654,21 @@ export function ArtifactDraftEditor({
     })
   }, [artifactId, syncFromServer])
 
+  // Coming back before the last editor's save was answered: that answer comes here. The saved
+  // blocks stay as edits until the server's text is on screen, so the old text never shows.
+  useEffect(() => takeSettledSaves(artifactId, (save) => {
+    setDirtyTextByBlock((prev) => rebaseOnSave(prev, save))
+    void fetchArtifactDraft(artifactId).then((refreshed) => {
+      if (!mountedRef.current || !refreshed.ok || refreshed.value.mode !== 'full') return
+      if (refreshed.value.rev >= (draftRef.current?.rev ?? 0)) applyDraftView(refreshed.value)
+      setDirtyTextByBlock((prev) => withoutSaved(prev, save))
+      const left = dirtyRef.current
+      const ownSaveIsNewest = (id: string) => save.text[id] !== undefined && !save.merged.includes(id)
+        && draftRef.current?.blocks.find((block) => block.id === id)?.rev === save.rev
+      setRemoteChangedDirtyIds((prev) => prev.filter((id) => left[id] !== undefined && !ownSaveIsNewest(id)))
+    })
+  }), [artifactId, applyDraftView])
+
   const submitOps = useCallback(async (
     ops: readonly DraftAuthorOp[],
     expectedRev: number,
@@ -678,7 +691,12 @@ export function ArtifactDraftEditor({
       })
       if (!mountedRef.current) {
         if (res.ok && res.value.status === 'saved' && opts?.submittedDirtyTextByBlock) {
-          onSavedAfterLeaving?.(artifactId, opts.submittedDirtyTextByBlock)
+          settleSaveAfterLeaving(artifactId, {
+            expected: expectedRev,
+            rev: res.value.rev,
+            merged: res.value.merged,
+            text: opts.submittedDirtyTextByBlock,
+          })
         }
         return 'error'
       }
@@ -862,7 +880,7 @@ export function ArtifactDraftEditor({
     } finally {
       if (mountedRef.current) setSaving(false)
     }
-  }, [artifactId, applyDraftView, loadOrOpen, onSavedAfterLeaving, syncFromServer])
+  }, [artifactId, applyDraftView, loadOrOpen, syncFromServer])
 
   // Multi-file upload queue inserting Media blocks sequentially without aborting
   // subsequent files while an earlier file's save request is in flight.

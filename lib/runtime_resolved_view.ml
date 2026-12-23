@@ -187,7 +187,9 @@ let read_exact_lanes () =
 
 let project ~now ~(config : Workspace.config) ~admission_of ~registry =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let keeper_names = Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config in
+  let keeper_names =
+    Runtime_dispatch_lanes.all_keeper_names ~assignments:snapshot.rs_assignments ~config
+  in
   let read = runtime_reader ~now ~admission_of in
   let runtimes = List.map read snapshot.rs_runtimes in
   (* The configured route may be a lane. Match its materialized entry

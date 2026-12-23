@@ -18,14 +18,22 @@ type assignment_source =
 val assignment_source_to_wire : assignment_source -> string
 (** [explicit] or [default]. *)
 
+val target :
+  assignments:(string * string) list ->
+  default:string option ->
+  string ->
+  assignment_source * string option
+(** [target ~assignments ~default keeper] is its own [runtime.assignments]
+    entry, else the route [runtime.default] names. Mirrors
+    [Keeper_meta_contract.runtime_id_of_meta]. *)
+
 val assignment_target :
   Runtime.dashboard_runtime_resolved_snapshot -> string -> assignment_source * string option
-(** [assignment_target snapshot keeper] is the route a keeper's turn is given:
-    its own [runtime.assignments] entry, else the route [runtime.default]
-    names. Mirrors [Keeper_meta_contract.runtime_id_of_meta]. *)
+(** {!target} of the settings the server runs: the route a keeper's turn is
+    given. *)
 
 val all_keeper_names :
-  snapshot:Runtime.dashboard_runtime_resolved_snapshot -> config:Workspace.config -> string list
+  assignments:(string * string) list -> config:Workspace.config -> string list
 (** The union of the explicit assignment keys and the Keeper registry. *)
 
 val dispatchable_lanes :

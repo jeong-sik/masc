@@ -756,6 +756,19 @@ let rec references_in_json
     Ok references
 ;;
 
+let names_a_blob ~base_path ~path json =
+  match
+    references_in_json
+      ?tool_result_source:(Keeper_official_client_paths.tool_result_source ~base_path ~path)
+      ~path
+      ~line:1
+      Live_reference_set.empty
+      json
+  with
+  | Ok references -> not (Live_reference_set.is_empty references)
+  | Error (_ : error) -> true
+;;
+
 let references_in_file ?context ~mode ~ownership_root path =
   match Fs_compat.load_owned_regular_file ~ownership_root path with
   | Error error ->

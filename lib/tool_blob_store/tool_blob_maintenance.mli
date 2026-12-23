@@ -357,6 +357,10 @@ val fold_live_sha256 : live_references -> init:'a -> f:('a -> string -> 'a) -> '
     The in-server sweep ({!Tool_blob_sweep}) builds its live digest set from
     this. *)
 
+val names_a_blob : base_path:string -> path:string -> Yojson.Safe.t -> bool
+(** Whether a scan that reads [json] in the file at [path] finds a live
+    reference. One that it would refuse as malformed counts. *)
+
 val holds_history_media : live_references -> sha256:string -> bool
 (** Whether a durable consumer holds a history [Stored] source with this
     digest. A tool artifact reference to the same bytes does not count. *)

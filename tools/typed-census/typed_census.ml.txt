@@ -1,0 +1,137 @@
+(* typed_census <outdir> <cmt|cmti ...는 표준 입력으로 한 줄에 하나>
+   타입이 붙은 나무에서 참조 그래프와 의심스러운 자리를 뽑는다. *)
+open Typedtree
+let outdir = Sys.argv.(1)
+let ch n = open_out (Filename.concat outdir (n ^ ".tsv"))
+let refs = ch "refs" and exports = ch "exports" and fragile = ch "fragile" and dropped = ch "dropped"
+and handlers = ch "handlers" and strcmp = ch "string_dispatch" and polyeq = ch "polyeq" and globals = ch "globals"
+and units = ch "units" and includes = ch "includes"
+let clean s = String.map (function '\t' | '\n' | '\r' -> ' ' | c -> c) s
+let row oc l = output_string oc (String.concat "\t" (List.map clean l)); output_char oc '\n'
+let uid_key (u : Shape.Uid.t) = match u with
+  | Item { comp_unit; id; _ } -> Some (comp_unit, id) | Compilation_unit c -> Some (c, -1)
+  | _ -> None [@@warning "-a"]
+let ty_head t = match Types.get_desc t with Tconstr (p, _, _) -> Path.name p | Tarrow _ -> "->" | Tvar _ | Tunivar _ -> "'a" | Ttuple _ -> "tuple" | Tvariant _ -> "polyvariant" | _ -> "?"
+let ends s suf = let n = String.length s and k = String.length suf in n >= k && String.sub s (n - k) k = suf
+let is_result s = s = "result" || s = "Stdlib.result" || ends s "Result.t"
+let wordy = [ "to_string"; "to_wire"; "label"; "_name"; "kind"; "to_label"; "string_of" ]
+let name_wordy n = List.exists (fun w -> ends n w) wordy || (String.length n > 9 && String.sub n 0 9 = "string_of")
+let rec callee e = match e.exp_desc with Texp_apply (f, _) -> callee f | Texp_ident (p, _, _) -> Path.last p | _ -> ""
+let str_lit e = match e.exp_desc with Texp_constant (Const_string (s, _, _)) -> Some s | _ -> None
+let rec trivial e = match e.exp_desc with
+  | Texp_construct (_, c, []) -> Some c.cstr_name | Texp_constant (Const_string (s, _, _)) when String.trim s = "" -> Some "\"\""
+  | Texp_constant (Const_int n) -> Some (string_of_int n)
+  | Texp_construct (_, c, [ a ]) when c.cstr_name = "Ok" -> Option.map (fun s -> "Ok " ^ s) (trivial a)
+  | _ -> None
+let sigs = ch "signatures"
+let () =
+  let files = In_channel.input_all stdin |> String.split_on_char '\n' |> List.filter (( <> ) "") in
+  List.iter (fun file ->
+    match Cmt_format.read_cmt file with
+    | exception _ -> prerr_endline ("skip " ^ file)
+    | cmt ->
+      let me = cmt.cmt_modname and src = Option.value ~default:file cmt.cmt_sourcefile in
+      let at (l : Location.t) = Printf.sprintf "%s:%d" src l.loc_start.pos_lnum in
+      row units [ me; src; (match cmt.cmt_annots with Interface _ -> "mli" | _ -> "ml") ];
+      let tally = Hashtbl.create 256 in
+      let note kind name uid = match uid_key uid with
+        | Some (cu, id) when cu <> me -> let k = kind, cu, id, name in
+          Hashtbl.replace tally k (1 + Option.value ~default:0 (Hashtbl.find_opt tally k))
+        | _ -> () in
+      let cases_fragile (type k) loc what (cs : k case list) =
+        (* 이름 붙은 생성자 수와 전체 생성자 수를 견준다 *)
+        let named = Hashtbl.create 8 and total = ref 0 and typ = ref "" and wild = ref None in
+        let rec go : type k. k general_pattern -> bool = fun p -> match p.pat_desc with
+          | Tpat_any -> true | Tpat_var _ -> true | Tpat_alias (p, _, _, _, _) -> go p
+          | Tpat_construct (_, c, _, _) -> Hashtbl.replace named c.cstr_name (); total := c.cstr_consts + c.cstr_nonconsts; typ := ty_head c.cstr_res; false
+          | Tpat_or (a, b, _) -> let x = go a in let y = go b in x || y
+          | Tpat_value v -> go (v :> value general_pattern)
+          | Tpat_exception _ -> false | _ -> false [@@warning "-a"] in
+        List.iter (fun c -> if go c.c_lhs && c.c_guard = None && !wild = None then wild := Some c) cs;
+        match !wild with
+        | Some c when Hashtbl.length named > 0 && !total - Hashtbl.length named >= 2 ->
+          row fragile [ at c.c_lhs.pat_loc; what; !typ; string_of_int !total; string_of_int (Hashtbl.length named);
+            Option.value ~default:"-" (trivial c.c_rhs) ]
+        | _ -> () in
+      let swallow (type k) (cs : k case list) =
+        let rec err : type k. k general_pattern -> bool = fun p -> match p.pat_desc with
+          | Tpat_construct (_, { cstr_name = "Error"; _ }, [ { pat_desc = Tpat_any; _ } ], _) -> true
+          | Tpat_value v -> err (v :> value general_pattern) | Tpat_or (a, b, _) -> err a || err b | _ -> false [@@warning "-a"] in
+        List.iter (fun c -> if err c.c_lhs then match trivial c.c_rhs with
+          | Some t -> row dropped [ at c.c_lhs.pat_loc; "Error _ ->"; t ] | None -> ()) cs in
+      let handler (type k) loc (cs : k case list) exn_only =
+        let rec pat : type k. k general_pattern -> string list = fun p -> match p.pat_desc with
+          | Tpat_any | Tpat_var _ -> [ "*" ] | Tpat_alias (p, _, _, _, _) -> pat p
+          | Tpat_construct (_, c, _, _) -> [ c.cstr_name ] | Tpat_or (a, b, _) -> pat a @ pat b
+          | Tpat_exception p -> pat p | Tpat_value _ -> [] | _ -> [] [@@warning "-a"] in
+        let is_exn : type k. k general_pattern -> bool = fun p -> match p.pat_desc with Tpat_exception _ -> true | Tpat_value _ -> false | _ -> exn_only [@@warning "-a"] in
+        let seen = ref [] in
+        List.iter (fun c -> if is_exn c.c_lhs then begin
+          let ns = pat c.c_lhs in
+          if List.mem "*" ns && c.c_guard = None && not (List.mem "Cancelled" !seen) then begin
+            let raises = ref false in
+            let it = { Tast_iterator.default_iterator with expr = (fun s e ->
+              (match e.exp_desc with Texp_ident (p, _, _) when (match Path.last p with "raise" | "raise_notrace" | "raise_with_backtrace" | "check" | "reraise" -> true | n -> ends n "cancel" || ends n "cancelled" || ends n "cancellation") -> raises := true | _ -> ());
+              Tast_iterator.default_iterator.expr s e) } in
+            it.expr it c.c_rhs;
+            row handlers [ at c.c_lhs.pat_loc; (if !raises then "reraise-or-check" else "swallow"); Option.value ~default:"-" (trivial c.c_rhs) ] end;
+          seen := ns @ !seen end) cs in
+      let expr sub e =
+        (match e.exp_desc with
+         | Texp_ident (p, _, vd) -> note "v" (Path.last p) vd.val_uid
+         | Texp_construct (_, c, _) -> note "c" c.cstr_name c.cstr_uid
+         | Texp_field (_, _, l) | Texp_setfield (_, _, l, _) -> note "f" l.lbl_name l.lbl_uid
+         | Texp_match (scrut, cs, _, _) -> cases_fragile e.exp_loc "match" cs; swallow cs; handler e.exp_loc cs false;
+           if ty_head scrut.exp_type = "string" && name_wordy (callee scrut) then row strcmp [ at e.exp_loc; "match"; callee scrut ]
+         | Texp_function (_, Tfunction_cases { cases; _ }) -> cases_fragile e.exp_loc "function" cases; swallow cases
+         | Texp_try (_, cs, _) -> handler e.exp_loc cs true
+         | Texp_apply (f, args) ->
+           let args = List.filter_map (function (_, Arg a) -> Some a | _ -> None) args in
+           (match f.exp_desc, args with
+            | Texp_ident (p, _, _), [ a ] when Path.last p = "ignore" && is_result (ty_head a.exp_type) ->
+              row dropped [ at e.exp_loc; "ignore"; callee a ]
+            | Texp_ident (p, _, _), [ a; b ] when List.mem (Path.last p) [ "equal"; "="; "<>"; "starts_with"; "contains"; "contains_substring" ] ->
+              let check x y = match str_lit y with Some s when name_wordy (callee x) -> row strcmp [ at e.exp_loc; Path.last p; callee x; s ] | _ -> () in
+              check a b; check b a;
+              if List.mem (Path.last p) [ "="; "<>" ] then (match ty_head a.exp_type with
+                | "int" | "bool" | "char" | "string" | "unit" | "float" | "int64" | "int32" -> ()
+                | t -> row polyeq [ at e.exp_loc; Path.last p; t ])
+            | _ -> ())
+         | _ -> ());
+        Tast_iterator.default_iterator.expr sub e in
+      let pat (type k) sub (p : k general_pattern) =
+        (match p.pat_desc with
+         | Tpat_construct (_, c, _, _) -> note "c" c.cstr_name c.cstr_uid
+         | Tpat_record (l, _) -> List.iter (fun (_, (l : Data_types.label_description), _) -> note "f" l.lbl_name l.lbl_uid) l
+         | _ -> ()); Tast_iterator.default_iterator.pat sub p in
+      let value_binding sub vb =
+        (match vb.vb_pat.pat_desc with Tpat_any when is_result (ty_head vb.vb_expr.exp_type) -> row dropped [ at vb.vb_loc; "let _"; callee vb.vb_expr ] | _ -> ());
+        Tast_iterator.default_iterator.value_binding sub vb in
+      let module_expr sub m = (match m.mod_desc with
+        | Tmod_ident (p, _) -> row includes [ me; Path.name p ] | _ -> ()); Tast_iterator.default_iterator.module_expr sub m in
+      let it = { Tast_iterator.default_iterator with expr; pat; value_binding; module_expr } in
+      (match cmt.cmt_annots with
+       | Implementation s -> it.structure it s;
+         (* 2,000줄이 넘는 파일은 숨은 값까지 추론된 타입을 적어 둔다: 나눌 때 .mli 를 쓰려고 *)
+         let last_line = List.fold_left (fun m i -> max m i.str_loc.loc_end.pos_lnum) 0 s.str_items in
+         if last_line >= 2000 then
+           List.iter (fun (i : Types.signature_item) ->
+             let text = Format.asprintf "%a" Printtyp.signature [ i ] in
+             let name, loc = match i with
+               | Sig_value (id, vd, _) -> Ident.name id, vd.val_loc | Sig_type (id, td, _, _) -> Ident.name id, td.type_loc
+               | Sig_module (id, _, md, _, _) -> Ident.name id, md.md_loc | Sig_typext (id, e, _, _) -> Ident.name id, e.ext_loc
+               | _ -> "?", Location.none in
+             row sigs [ at loc; name; String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' (clean text))) ]) s.str_type;
+         List.iter (fun i -> match i.str_desc with
+           | Tstr_value (_, vbs) -> List.iter (fun vb -> match vb.vb_expr.exp_desc with
+               | Texp_apply (f, _) when (match f.exp_desc with Texp_ident (p, _, _) -> List.mem (Path.last p) [ "ref"; "create"; "make"; "make_contended" ] | _ -> false) ->
+                 (match ty_head vb.vb_expr.exp_type with
+                  | t when List.exists (ends t) [ "ref"; "Hashtbl.t"; "Atomic.t"; "Mutex.t"; "Queue.t"; "Condition.t"; "Buffer.t" ] || ends t ".t" ->
+                    row globals [ at vb.vb_loc; t; (match vb.vb_pat.pat_desc with Tpat_var (id, _, _) -> Ident.name id | _ -> "_") ] | _ -> ())
+               | _ -> ()) vbs | _ -> ()) s.str_items
+       | Interface s -> List.iter (fun i -> match i.sig_desc with
+           | Tsig_value vd -> (match uid_key vd.val_val.val_uid with
+               | Some (cu, id) -> row exports [ me; vd.val_name.txt; string_of_int id; at vd.val_loc ] | None -> ()) | _ -> ()) s.sig_items
+       | _ -> ());
+      Hashtbl.iter (fun (k, cu, id, n) c -> row refs [ me; k; cu; string_of_int id; n; string_of_int c ]) tally) files;
+  List.iter close_out [ refs; exports; fragile; dropped; handlers; strcmp; polyeq; globals; units; includes; sigs ]

@@ -440,6 +440,24 @@ jobs:
       - name: Type-check the tree (dune build @check)
         run: opam exec -- dune build --root . @check
 
+      - name: Typed census of the checked tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP/census"; mkdir -p "$t/out"
+          cp tools/typed-census/typed_census.ml.txt "$t/typed_census.ml"
+          (cd "$t" && opam exec -- ocamlfind ocamlopt -w -a -package compiler-libs.common -linkpkg typed_census.ml -o typed_census)
+          find _build/default/lib _build/default/bin _build/default/packages _build/default/test _build/default/addons -name '*.cmt' -o -name '*.cmti' | sort -u > "$t/files.txt"
+          wc -l "$t/files.txt"
+          opam exec -- "$t/typed_census" "$t/out" < "$t/files.txt" 2> "$t/out/errors.txt"
+          wc -l "$t"/out/*
+
+      - name: Upload the typed census
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typed-census
+          path: ${{ runner.temp }}/census/out
+
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. These tests ask the program this
       # commit builds, so a change that only one side follows fails here. No

@@ -3,7 +3,7 @@ import { makeAccount, makeJob, makeKeeper, makeOrder, makeService, makeSettings,
 import type { ModelKeeper, ModelStep } from '../model-types'
 import { planFor, turnOf, type Callers, type Put } from './connect-plan'
 import { stepNumber } from './place-words'
-import { canTakeOut, losesWith, takingOut } from './take-out'
+import { canTakeOut, losesWith, staysBehind, takingOut } from './take-out'
 
 const GLM = { service: 'glm', suggested: { model: 'glm-5.4', effort: 'high' }, offers: [] }
 const OTHER = { model: 'glm-air', effort: null }
@@ -97,4 +97,13 @@ it('does not offer to take back what the only step of an order came with, whoeve
   const can = (...steps: ModelStep[]) => canTakeOut(makeSettings({ orders: [makeOrder('main', steps)] }), 'g', put)
 
   expect([can(called('glm', 'idle', 'g')), can(called('glm', 'idle', 'g'), called('codex', 'c'))]).toEqual([false, true])
+})
+
+it('names the order that stays with the only step it came with, and none where the step goes or the account cannot', () => {
+  const put = { kind: 'begin', first: { model: 'glm-model', effort: null }, beside: ['idle'] } as const
+  const stays = (...steps: ModelStep[]) => staysBehind(makeSettings({ orders: [makeOrder('main', steps)] }), 'g', put)
+  const mine = called('glm', 'idle', 'g')
+
+  // The second can be taken out again, and nobody else answers the third.
+  expect([stays(mine), stays(mine, called('codex', 'c')), stays(called('glm', 'g'))]).toEqual(['main', null, null])
 })

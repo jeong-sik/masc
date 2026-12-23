@@ -55,10 +55,10 @@ export function dropWith(settings: ModelSettings, order: ModelOrder, sizes: read
 
 /**
  * What is lost with a new order. The Keepers that move to it are compared with the orders they leave. Where nobody
- * leaves one, the first model a person put in it is what the others are compared with, as far as its limit lets that
- * one read.
+ * leaves one, the first model a person put in it is what the others are compared with while they choose, as far as its
+ * limit lets that one read. Once it is saved nothing has dropped: the order was never larger.
  */
-function dropAnew(before: ModelSettings, drawn: ModelSettings, order: ModelOrder): ContextDrop | null {
+function dropAnew(before: ModelSettings, drawn: ModelSettings, order: ModelOrder, isSaved: boolean): ContextDrop | null {
   const [first, ...rest] = newSizes(before, drawn, undefined, order).map((size) => Math.min(size, limitOf(drawn, order)))
   if (first === undefined) return null
   const to = Math.min(first, ...rest)
@@ -67,7 +67,7 @@ function dropAnew(before: ModelSettings, drawn: ModelSettings, order: ModelOrder
     const window = movers.includes(keeper.name) && typeof keeper.order === 'string' ? orderNamed(before, keeper.order)?.window : null
     return typeof window === 'number' ? [window] : []
   })
-  if (left.length === 0) return isLess(to, first) ? { order: order.name, keepers: null, from: first, to } : null
+  if (left.length === 0) return !isSaved && isLess(to, first) ? { order: order.name, keepers: null, from: first, to } : null
   const lost = left.filter((window) => isLess(to, window))
   const [from] = lost
   if (from === undefined) return null
@@ -75,12 +75,19 @@ function dropAnew(before: ModelSettings, drawn: ModelSettings, order: ModelOrder
   return { order: order.name, keepers: { only, count: movers.length, losing: lost.length }, from: lost.every((window) => window === from) ? from : null, to }
 }
 
-export function contextDrops(before: ModelSettings, edit: Edit | null): readonly ContextDrop[] {
+/** The order as it was, under the name it had then. A change of its name writes both names. */
+function wasOf(before: ModelSettings, { target, also = [] }: Edit, name: string): ModelOrder | undefined {
+  const isRenamed = target.kind === 'order_name' && also.some((part) => part.kind === 'order_name' && part.order === name)
+  return orderNamed(before, isRenamed ? target.order : name)
+}
+
+/** What a change takes: before it is saved, and once it is. */
+export function contextDrops(before: ModelSettings, edit: Edit | null, isSaved = false): readonly ContextDrop[] {
   const drawn = edit?.draw(before)
-  if (!drawn) return []
+  if (!edit || !drawn) return []
   return drawn.orders.flatMap((order) => {
-    const was = orderNamed(before, order.name)
-    return (was ? dropWith(drawn, { ...order, window: was.window }, newSizes(before, drawn, was, order)) : dropAnew(before, drawn, order)) ?? []
+    const was = wasOf(before, edit, order.name)
+    return (was ? dropWith(drawn, { ...order, window: was.window }, newSizes(before, drawn, was, order)) : dropAnew(before, drawn, order, isSaved)) ?? []
   })
 }
 
@@ -121,9 +128,9 @@ function manyWords(drops: readonly ContextDrop[], isSaved: boolean): BilingualCo
   }
 }
 
-/** What a change to these settings takes, in sentences: before it is saved, and once it is. */
+/** The same in sentences. */
 export function dropsSaid(before: ModelSettings, edit: Edit | null, isSaved: boolean): readonly BilingualCopy[] {
-  const drops = contextDrops(before, edit)
+  const drops = contextDrops(before, edit, isSaved)
   const isHere = ({ order }: ContextDrop) => edit?.target.kind === 'order' && edit.target.order === order
   const others = drops.filter((drop) => !isHere(drop))
   return [

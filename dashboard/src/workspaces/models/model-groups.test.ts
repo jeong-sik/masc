@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { makeAccount, makeOffer, makeOrder, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
-import { groupsFor, type ModelRow } from './model-groups'
+import { groupsFor, unfitServices, type ModelRow } from './model-groups'
 import { placesOfModel } from './parts'
 import { foundApartAt } from './replace-edit'
 import { foundApart, withModel } from './step-draft'
@@ -28,8 +28,17 @@ it('takes of a model what both accounts let a call do, as either of them can ans
   expect(says(full, { ...full, window: 128_000, takesImages: false, efforts: ['high', 'max'], thinkingSwitch: false }))
     .toMatchObject([{ window: 128_000, takesTools: true, takesImages: false, efforts: ['high'], thinkingSwitch: false }])
   expect(says(full, { ...full, takesTools: null, efforts: null })).toMatchObject([{ takesTools: null, efforts: null }])
-  // A Keeper cannot use it on the account that says so.
-  expect(says(full, { ...full, takesTools: false })).toEqual([])
+})
+
+it('says which account cannot use a model that another one can, and not that nobody can', () => {
+  const listings = heard([model('nova'), model('other')], [model('nova', { takesTools: false }), model('mute', { takesTools: false })])
+  const labelled = { ...settings, services: settings.services.map((service) => ({ ...service, accounts: service.accounts.map((account) => ({ ...account, label: `label-${account.name}` })) })) }
+  const notes = (query: string) => groupsFor(labelled, 0, listings, query, ['order']).map(({ id, note }) => [id, note?.match(/label-./g) ?? null])
+  expect(rows(listings).map((row) => row.model)).not.toContain('nova')
+  expect(notes('')).toEqual(expect.arrayContaining([['+a', ['label-b']], ['+b', null]]))
+  expect(notes('other')).toEqual(expect.arrayContaining([['+a', null]]))
+  const unfit = (name: string) => unfitServices(settings.services, listings, name, ['order']).length
+  expect([unfit('nova'), unfit('mute')]).toEqual([0, 1])
 })
 
 it('takes the size of a model its service lists without one from the account that says it', () => {

@@ -126,7 +126,7 @@ it.each(['steps', 'default'] as const)('shows the admitted %s route read-only an
   studio.orderRuntimeIds.outline = [orderClient]
   const before = studio.source
   mount(studio)
-  const role = await screen.findByRole('region', { name: /설계 검수.*읽기 전용/ })
+  const role = await screen.findByRole('region', { name: '설계 검수' })
   expect(within(role).getByText('Opus 5.6 High · CLI')).toBeTruthy()
   expect(within(role).getByText(orderClient)).toBeTruthy()
   expect(within(role).queryByRole('combobox')).toBeNull()
@@ -570,6 +570,25 @@ it.each(['team', 'pin'] as const)('lets a %s written as steps adopt the connecti
   const now = { ...first, slots: [orderClient] }
   expect(studio.plan).toEqual({ outline: kind === 'team' ? [now, peer] : [{ ...now, pinned: true }] })
   expect(screen.queryByRole('button', { name })).toBeNull()
+})
+
+it('lets a team written as steps adopt the connections in use while an account of them is blocked', async () => {
+  const studio = withOrder()
+  studio.source = studio.source.replace('slots = ["a.opus","b.opus"]', steps)
+    + '[runtime.addon_exact_lanes.atlas.outline_peer]\nsteps = [{ service = "claude-code", model = "claude-sonnet-5" }]\n'
+  const calls = [orderClient, 'a.opus', 'b.opus']
+  studio.catalog = studio.catalog.map(rt => rt.id === 'a.opus' ? { ...rt, standing: { state: 'blocked', cause: 'provider' } }
+    : rt.id === 'b.opus' ? { ...rt, credential_state: 'missing' } : rt)
+  studio.orderRuntimeIds = { outline: calls, outline_peer: ['d.sonnet'] }
+  const peer = { output: 'outline_peer', model: studio.catalog.find(rt => rt.id === 'd.sonnet')!.model, slots: ['d.sonnet'] }
+  studio.plan = { outline: [{ output: 'outline', model: 'claude-opus-5-6', slots: ['a.opus', 'b.opus'] }, peer] }
+  mount(studio)
+  fireEvent.click(await screen.findByRole('button', { name: recover }))
+  verify()
+  await save()
+  await screen.findByText(/배정을 저장하고/)
+  expect(studio.wrote).toEqual(['panel'])
+  expect(studio.plan).toEqual({ outline: [{ output: 'outline', model: 'claude-opus-5-6', slots: calls }, peer] })
 })
 
 it('keeps operator reads behind an explicit disclosure', () => {

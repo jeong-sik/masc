@@ -756,17 +756,13 @@ let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~pro
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
-  let turn =
-    match raw.turn.issue with
-    | None -> Dashboard_projection_read.Complete
-    | Some issue -> Partial (Turn.issue_to_wire issue)
-  in
+  (* A recorded issue is a property of this row. Only failed reads
+     require a fleet retry. Keep the issue and disposition in the JSON. *)
   { Dashboard_projection_read.json =
       summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
   ; next_deadline_unix = None
   ; completeness =
-      Dashboard_projection_read.combine_completeness turn
-        (Dashboard_projection_read.combine_completeness calls pending) }
+      Dashboard_projection_read.combine_completeness calls pending }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =

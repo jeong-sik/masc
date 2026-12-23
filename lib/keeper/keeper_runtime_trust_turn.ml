@@ -81,14 +81,14 @@ let compare_rows decision receipt =
   | _ -> by_time ()
 ;;
 
-(* A legacy row may omit a verdict. An explicit but unreadable one is
-   evidence of a failed read, including duplicate fields. *)
-let from_decision json =
+(* A legacy row may omit a verdict. Invalid fields, including duplicates,
+   describe that row. They do not imply a transient storage failure. *)
+let from_decision ~receipt_review json =
   let key = "terminal_reason" in
   match Keeper_row_facts.unique_member key json with
   | Some `Null -> Ok None
   | Some value ->
-    (match Terminal.of_json value with
+    (match Terminal.of_json ?receipt_review value with
      | Some terminal -> Ok (Some terminal)
      | None -> Error Invalid_decision_terminal)
   | None ->
@@ -177,7 +177,17 @@ let select ~trace_id ~decision ~receipt =
     match decision with
     | None -> None, None
     | Some (json, stamp) ->
-      match from_decision json with
+      (* The comparison above keeps both observations only for an
+         explicit, equal trace and Keeper turn. No wall clock can join them. *)
+      let receipt_review =
+        match review, receipt with
+        | Some reason, Some (row, _) ->
+          (match Keeper_row_facts.unique_member "terminal_reason_code" row.json with
+           | Some (`String code) -> Some (reason, code)
+           | Some _ | None -> None)
+        | _ -> None
+      in
+      match from_decision ~receipt_review json with
       | Error issue -> None, Some issue
       | Ok reason -> Option.map (fun reason -> json, stamp, reason) reason, None
   in

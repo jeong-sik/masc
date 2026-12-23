@@ -466,8 +466,8 @@ let test_conflicting_review () =
   let summary, full = observe () in
   let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
       ~read_policy:Reuse ~config ~meta:(make_meta name) in
-  Alcotest.(check bool) "conflicting evidence cannot be cached" true
-    (compact.completeness <> Complete);
+  Alcotest.(check bool) "a disagreement is a complete observation" true
+    (compact.completeness = Complete);
   let open Yojson.Safe.Util in
   List.iter (fun json ->
     let field key = member key json |> to_string in
@@ -480,6 +480,68 @@ let test_conflicting_review () =
     [ summary; full; compact.json ];
   Alcotest.(check string) "the receipt remains inspectable" "config_invalid"
     (member "latest_receipt" full |> member "operator_disposition_reason" |> to_string)
+;;
+
+let test_legacy_review ~same_code ~same_turn ~duplicate () =
+  let name = "legacy-review" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let open Yojson.Safe.Util in
+  let code = "legacy:opaque" in
+  let decision =
+    Masc.Keeper_turn_terminal.of_disposition
+      (Masc.Keeper_turn_disposition.Effect_review_required
+         { reason = Terminal_effect_failed; code })
+    |> Masc.Keeper_turn_terminal.to_json |> to_assoc |> List.remove_assoc "effect_review_reason"
+  in
+  let decision =
+    if duplicate then ("next_action", `String "review_effect_before_retry") :: decision
+    else decision in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 1_900_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int 8
+            ; "terminal_reason", `Assoc decision ]);
+  append (effect_receipt ~trace ~turn:(if same_turn then 8 else 7)
+            ~ended_at:"2026-06-01T00:00:08Z" ~reason:"terminal_effect_failed"
+            ~code:(if same_code then code else "other"));
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "a legacy decision is readable" true (compact.completeness = Complete);
+  let supported = same_turn && same_code && not duplicate in
+  List.iter (fun json ->
+    Alcotest.(check (option string)) "only a matching review can explain the old action"
+      (if supported then None else Some "invalid_decision_terminal")
+      (member "turn_issue" json |> to_string_option);
+    Alcotest.(check (option string)) "the independent receipt must belong to this exact turn"
+      (if same_turn then Some "review_effect_before_retry" else None)
+      (member "next_human_action" json |> to_string_option))
+    [ summary; full; compact.json ];
+  if supported then check_effect_turn ~turn:8 ~code (summary, full)
+;;
+
+let test_retired_receipt_is_local () =
+  let name = "retired-receipt" in
+  with_turn_sources name @@ fun config trace append observe ->
+  append [ "trace_id", `String trace; "turn_count", `Int 7
+         ; "terminal_reason_code", `String "official_client_recovery_required"
+         ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+         ; "ended_at", `String "2026-06-01T00:00:07Z"
+         ; "operator_disposition", `String "operator_action_required"
+         ; "operator_disposition_reason", `String "official_client_recovery_required" ];
+  let open Yojson.Safe.Util in
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "the retired action does not demand a fleet retry" true
+    (compact.completeness = Complete);
+  List.iter (fun json ->
+    Alcotest.(check string) "the row remains degraded" "Degraded" (member "disposition" json |> to_string);
+    Alcotest.(check string) "unsupported disposition stays visible" "invalid_receipt_disposition"
+      (member "turn_issue" json |> to_string);
+    Alcotest.(check bool) "no obsolete action" true (member "next_human_action" json = `Null))
+    [summary; full; compact.json];
+  Alcotest.(check string) "the historical wire fact is intact" "official_client_recovery_required"
+    (full |> member "latest_receipt" |> member "operator_disposition_reason" |> to_string)
 ;;
 
 let test_current_unreadable_turn () =
@@ -500,8 +562,10 @@ let test_current_unreadable_turn () =
     let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
         ~read_policy:Reuse ~config ~meta:(make_meta name)
     in
-    Alcotest.(check bool) "this read is not cacheable" true
-      (compact.completeness <> Complete)
+    Alcotest.(check bool) "a damaged field is local to this Keeper" true
+      (compact.completeness = Complete);
+    Alcotest.(check string) "the compact row retains the issue" issue
+      (member "turn_issue" compact.json |> to_string)
   in
   let write turn terminal =
     Masc.Keeper_types_support.append_decision_record config name
@@ -2290,7 +2354,16 @@ let () =
         ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
         ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
         ; Alcotest.test_case "conflicting setup and effect evidence" `Quick test_conflicting_review
-        ; Alcotest.test_case "unreadable current evidence stays partial" `Quick test_current_unreadable_turn
+        ; Alcotest.test_case "retired receipt is a local issue" `Quick test_retired_receipt_is_local
+        ; Alcotest.test_case "legacy review meets matching receipt" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:true ~duplicate:false)
+        ; Alcotest.test_case "legacy review and another code" `Quick
+            (test_legacy_review ~same_code:false ~same_turn:true ~duplicate:false)
+        ; Alcotest.test_case "legacy review and an earlier turn" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:false ~duplicate:false)
+        ; Alcotest.test_case "duplicate legacy action is ambiguous" `Quick
+            (test_legacy_review ~same_code:true ~same_turn:true ~duplicate:true)
+        ; Alcotest.test_case "invalid fields stay visible on a complete read" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock
         ; Alcotest.test_case "no decision from duplicate identity" `Quick test_ambiguous_receipt_turn

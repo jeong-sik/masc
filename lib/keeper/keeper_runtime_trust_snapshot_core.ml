@@ -155,7 +155,7 @@ let decide raw =
     | None when needs_attention ->
       (match disposition_reason with
        | Invalid_turn _ -> None
-       | Healthy | Trace_changed | Approval_queue_unreadable | Pending_operator_decision
+       | Healthy | Approval_queue_unreadable | Pending_operator_decision
        | Decision_effect_review | Runtime_blocker _ | Keeper_dashboard_worker_exception
        | Receipt_reason _ ->
          Keeper_runtime_trust_turn.next_action ~disposition:receipt_operator_disposition

@@ -135,7 +135,7 @@ let compatible_diagnostic reason wire =
          (Keeper_terminal_reason.effect_review_reason_of_wire wire)
 ;;
 
-let of_json json =
+let of_json ?receipt_review json =
   let source = string_member "source" json |> Option.value ~default:"decision_log" in
   let summary = string_member "summary" json in
   let next_action = string_member "next_action" json in
@@ -145,25 +145,32 @@ let of_json json =
       List.filter_map (fun (k, value) -> if String.equal key k then Some value else None) fields
     | _ -> []
   in
+  let reviewed reason expected_code =
+    match values "code", values "disposition" with
+    | [ `String code ], [ `String disposition ]
+      when String.equal code disposition
+           && Option.fold ~none:true ~some:(String.equal code) expected_code
+           && compatible_diagnostic reason code ->
+      Some (of_disposition ~source ?summary
+              (Keeper_turn_disposition.Effect_review_required { reason; code }))
+    | _ -> None
+  in
   match values "effect_review_reason" with
   | [ `String name ] ->
-    (match Keeper_terminal_reason.effect_review_reason_of_wire name,
-           values "code", values "disposition" with
-     | Some reason, [ `String wire ], [ `String disposition ]
-       when String.equal wire disposition
-            && compatible_diagnostic reason wire ->
-       let code = wire in
-       Some (of_disposition ~source ?summary
-               (Keeper_turn_disposition.Effect_review_required { reason; code }))
-     | _ -> None)
+    Option.bind (Keeper_terminal_reason.effect_review_reason_of_wire name)
+      (fun reason -> reviewed reason None)
   | _ :: _ -> None
+  | [] when next_action = Some Keeper_turn_disposition.effect_review_action ->
+    (* Prior writers recorded the action but no reason. A unique action
+       is only a consistency check. The matching receipt owns the reason. *)
+    (match receipt_review, values "next_action" with
+     | Some (reason, code), [ `String _ ] -> reviewed reason (Some code)
+     | _ -> None)
   | [] ->
     (* The two single-field shapes are legacy entries. Both fields are
        emitted together now. An action label cannot grant review authority. *)
     let ordinary wire =
-      if String.trim wire = ""
-         || next_action = Some Keeper_turn_disposition.effect_review_action
-      then None
+      if String.trim wire = "" then None
       else Some (of_code ~source ?summary ?next_action wire)
     in
     match values "code", values "disposition" with

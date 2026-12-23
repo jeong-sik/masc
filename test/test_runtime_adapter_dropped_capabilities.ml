@@ -46,6 +46,17 @@ let test_sampling_allowances_are_not_called_dropped () =
           ~supports_structured_output:None ~supports_top_k:(Some true) ~supports_min_p:(Some true)))
 ;;
 
+let test_a_base_ending_in_slashes_keeps_one_version_prefix () =
+  List.iter
+    (fun base_url ->
+       check string base_url "/chat/completions"
+         (Runtime_adapter.normalize_http_request_path
+            ~kind:Llm_provider.Provider_config.OpenAI_compat
+            ~base_url
+            ~request_path:"/v1/chat/completions"))
+    [ "https://h.example/v1"; "https://h.example/v1/"; "https://h.example/v1//" ]
+;;
+
 let () =
   run "dropped model capabilities"
     [ ( "naming"
@@ -53,5 +64,9 @@ let () =
             test_declared_dropped_keys_are_named
         ; test_case "top-k and min-p allowances are not named" `Quick
             test_sampling_allowances_are_not_called_dropped
+        ] )
+    ; ( "request path"
+      , [ test_case "a base ending in slashes keeps one version prefix" `Quick
+            test_a_base_ending_in_slashes_keeps_one_version_prefix
         ] )
     ]

@@ -122,13 +122,6 @@ let unsupported_options_for_contract
     base @ extra
 ;;
 
-let strip_trailing_slash s =
-  let rec loop len =
-    if len > 0 && Char.equal s.[len - 1] '/' then loop (len - 1) else len
-  in
-  String.sub s 0 (loop (String.length s))
-;;
-
 let ends_with_ci ~suffix s =
   String.ends_with ~suffix:(String.lowercase_ascii suffix) (String.lowercase_ascii s)
 ;;
@@ -149,7 +142,7 @@ let default_images_path ~(dialect : Capabilities.images_api_dialect) ~base =
 let request_url ~(dialect : Capabilities.images_api_dialect) ~(config : Provider_config.t) =
   match dialect with
   | Capabilities.Openai_images_v1 | Capabilities.Zai_images_v4 | Capabilities.Xai_images_v1 ->
-    let base = strip_trailing_slash (String.trim config.base_url) in
+    let base = Agent_core_strings.trim_trailing_slashes (String.trim config.base_url) in
     let raw_path = String.trim config.request_path in
     let path =
       if raw_path = ""

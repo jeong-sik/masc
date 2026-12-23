@@ -146,17 +146,9 @@ let replace_suffix s ~suffix ~replacement =
   else s
 ;;
 
-let strip_trailing_slashes s =
-  let rec last_non_slash i =
-    if i >= 0 && Char.equal s.[i] '/' then last_non_slash (i - 1) else i
-  in
-  let last = last_non_slash (String.length s - 1) in
-  if last < 0 then "" else String.sub s 0 (last + 1)
-;;
-
 let endpoint_for_signal endpoint signal_path =
   let uri = Uri.of_string endpoint in
-  let path = strip_trailing_slashes (Uri.path uri) in
+  let path = Agent_core_strings.trim_trailing_slashes (Uri.path uri) in
   let path =
     if String.equal path ""
     then signal_path

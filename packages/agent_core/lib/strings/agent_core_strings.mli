@@ -11,6 +11,10 @@ val contains_substring : haystack:string -> needle:string -> bool
 val contains_substring_ci : haystack:string -> needle:string -> bool
 (** ASCII case-insensitive. Bytes outside ASCII compare unchanged. *)
 
+val trim_trailing_slashes : string -> string
+(** The string without the ['/'] bytes at its end, for a base URL or a URL
+    path. ["/"] becomes [""]. *)
+
 val utf8_prefix : max_bytes:int -> string -> string
 (** At most [max_bytes] bytes of the string, cut at a UTF-8 character boundary
     so a multi-byte character is never split. [""] when [max_bytes <= 0]. A

@@ -47,6 +47,7 @@
   agent_lifecycle_laws
   masc.tool_batch_laws
   masc.secret_patterns
+  agent_core_strings
   llm_provider
   (re_export agent_core_base)
   (re_export agent_core_protocol)

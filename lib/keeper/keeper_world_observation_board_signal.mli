@@ -83,20 +83,6 @@ val board_stimulus_of_signal_with_audience
 val compare_cursor_token : float * string -> float * string -> int
 val cursor_token_of_post : Board.post -> float * string
 val list_posts_after_cursor : float * string option -> Board.post list
-val text : Board_dispatch.board_signal -> string
-val address_text : Board_dispatch.board_signal -> string
-(** Text authored by the current signal producer and therefore allowed to
-    carry addressing authority. A post uses its title/content (never the
-    category [hearth]), a
-    comment uses only the new comment body, and a reaction or vote carries no
-    textual address. Inherited post display fields never re-address later
-    events. *)
-val mention_ids_of_signal : Board_dispatch.board_signal -> Keeper_identity.Keeper_id.t list
-
-val match_signal
-  :  meta:Keeper_meta_contract.keeper_meta
-  -> signal:Board_dispatch.board_signal
-  -> match_result
 
 val match_observation
   :  post_kind:Board.post_kind

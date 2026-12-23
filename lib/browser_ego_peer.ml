@@ -10,8 +10,10 @@ type run_failure = Exited of { code : int; output : string } | Signaled of int |
   | Unobserved of string | Unstarted of string
 type runner = window_s:float -> string -> (string, run_failure) result
 type space_target = By_name of string | By_id of int
-(* Which Space may be opened, made or claimed: the proved rules. *)
+(* Which Space may be opened, made or claimed, and what is said of a command
+   that failed: the proved rules. *)
 module Space_laws = Browser_space_laws
+module Outcome = Browser_outcome_laws
 type 'why look = 'why Space_laws.look =
   | No_user_owned_match | User_owned_matches of int list | Listing_unavailable of 'why
 type ownership_observation = string look
@@ -87,6 +89,8 @@ type downloads = { root : string; publish : string -> (Yojson.Safe.t, string) re
 
 type finish_state = Active | Finish_uncertain | Finished of {
   keep : Browser_lane.Action.keep_pages; receipt : Yojson.Safe.t; settlement : (unit, string) result }
+let finishing = function
+  | Active -> Outcome.Working | Finish_uncertain -> End_not_known | Finished _ -> Ended
 
 type t = { run : runner; run_native : string -> (string, run_failure) result; now : unit -> float; space : Browser_lane.ego_space; version : string; capture_directory : string;
   downloads : downloads; published : (string, Yojson.Safe.t) Hashtbl.t; uploads : Browser_lane.Upload_lease.owner;
@@ -876,13 +880,21 @@ let http_url url =
       | (None | Some _), (None | Some _) -> refused)
   | exception Failure _ -> refused
 
-(* What a failed effect says: refused before it acted, never started, or
-   unknown, with what to do about the unknown. *)
-let effect_failure ~unknown = function
-  | Refused detail | Space_unopened detail | Unanswered (Unstarted detail) -> Live.Before_effect detail
-  | Unanswered (Exited _ | Signaled _ | Timed_out | Output_exceeded | Unobserved _ as failure) ->
-    Live.Outcome_unknown (run_failure_message failure ^ "; " ^ unknown)
-  | Unreadable detail | Failed detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown)
+(* How a run that gave no result ended. *)
+let run_end = function
+  | Refused _ -> Outcome.Refused_before
+  | Space_unopened _ -> Space_not_opened
+  | Unanswered (Unstarted _) -> Never_started
+  | Unanswered (Exited _ | Signaled _ | Timed_out | Output_exceeded | Unobserved _) -> Cut_off
+  | Unreadable _ -> Not_readable
+  | Failed _ -> Threw
+(* What a failed effect says, with what to do about the unknown. *)
+let effect_failure ~unknown failure = match Outcome.without_a_result (run_end failure), failure with
+  | Nothing_done, (Refused detail | Space_unopened detail | Unanswered (Unstarted detail) | Unreadable detail | Failed detail) ->
+    Live.Before_effect detail
+  | Nothing_done, Unanswered (Exited _ | Signaled _ | Timed_out | Output_exceeded | Unobserved _ as failure) ->
+    Live.Before_effect (run_failure_message failure)
+  | Not_known, failure -> Live.Outcome_unknown (step_failure_message failure ^ "; " ^ unknown)
 
 (* Native finish is terminal. Capture the returned receipt without reading
    TaskSpace/Page properties afterward, including retained Pages' old labels. *)
@@ -920,8 +932,8 @@ let finish_space t keep =
   match t.finish_state with
   | Finished {keep=previous;receipt;_} when previous=keep -> Ok receipt
   | Finished _ -> Error (Live.Before_effect "this task already finished with a different keepPages policy")
-  | Finish_uncertain -> Error (Live.Before_effect unknown)
-  | Active ->
+  | (Active | Finish_uncertain) as now when not (Outcome.may_send_the_end (finishing now)) -> Error (Live.Before_effect unknown)
+  | Active | Finish_uncertain ->
     (* Record before a yielding runner: cancellation/lost output stays uncertain. *)
     t.finish_state <- Finish_uncertain;
     t.space_observation <- None;
@@ -929,9 +941,7 @@ let finish_space t keep =
     match run_native_step t ~step:"space.finish" ~args
         "  const receipt = await task.finish({keep: args.keep});\n  emit({ok: true, value: receipt});" with
     | Error failure ->
-      (match failure with
-       | Refused _|Space_unopened _|Unanswered (Unstarted _) -> t.finish_state <- Active
-       | Unreadable _|Failed _|Unanswered (Exited _|Signaled _|Timed_out|Output_exceeded|Unobserved _) -> ());
+      if Outcome.nothing_ran (run_end failure) then t.finish_state <- Active;
       Error (effect_failure ~unknown failure)
     | Ok value ->
       let* closed=finish_receipt ~space_id:t.space.id ~keep value
@@ -954,6 +964,14 @@ let label_of t id = match List.find_opt (fun (_, known) -> known = id) t.pages w
   | Some (Managed label, _) -> Ok label
   | Some (Unmanaged _, _) -> Error (Live.Before_effect (Printf.sprintf "tab %d %s" id unmanaged_refused))
   | None -> Error (Live.Before_effect "browser tab is no longer present")
+
+(* What a moving step answers: the tab's row when ego lists it, and what the
+   move itself said. *)
+let listed_tab value = match field "tab" value with Some (`Assoc _ as tab) -> Some tab | Some _ | None -> None
+let move_word = function
+  | Some `Null -> Outcome.It_went_through
+  | Some (`String _) -> It_threw
+  | Some _ | None -> No_word
 
 let tab_fields = function
   | Some (`Assoc row) -> List.filter (fun (name, _) -> List.mem name ["url";"title";"active"]) row
@@ -1016,19 +1034,20 @@ let open_tab t url =
     | Some (`String label) ->
       let id = remember t (Managed label) in
       let created started = ["tabId",`Int id;"action",str "open_tab";"created",`Bool true] @ started_fields started in
-      (match field "error" value, field "tab" value, started_downloads value with
-       | error, _, Error detail ->
-         Error (Live.Partial_failure {tab_id = id; receipt = obj (created []);
-           message = Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. Do not open another tab to retry; inspect it with this clientId and tabId." id (navigation_error error) detail})
-       | Some `Null, Some (`Assoc _ as tab), Ok started -> Ok (obj (created started @ tab_fields (Some tab)))
-       | Some (`String error), tab, Ok started ->
-         let listed = match tab with Some (`Assoc _) -> true | Some _ | None -> false in
-         Error (Live.Partial_failure {tab_id = id; receipt = obj (created started);
-           message = Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. Do not open another tab to retry; inspect it with this clientId and tabId." id error (started_note ~listed id started)})
-       | Some `Null, (None | Some _), Ok started ->
-         Error (Live.Partial_failure {tab_id = id; receipt = obj (created started);
-           message = Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards%s; inspect it with this clientId and tabId." id (started_note ~listed:false id started)})
-       | (None | Some _), _, Ok _ -> Error (Live.Outcome_unknown ("ego answered the new tab outside its answer frame; " ^ unknown)))
+      let error = field "error" value and tab = listed_tab value and downloads = started_downloads value in
+      let started = Result.value ~default:[] downloads in
+      (match Outcome.after_a_new_tab (move_word error) (Option.is_some tab) (Result.is_ok downloads) with
+       | Done -> Ok (obj (created started @ tab_fields tab))
+       | Move_not_known -> Error (Live.Outcome_unknown ("ego answered the new tab outside its answer frame; " ^ unknown))
+       | Done_in_part ->
+         let retry = "Do not open another tab to retry; inspect it with this clientId and tabId." in
+         Error (Live.Partial_failure {tab_id = id; receipt = obj (created started); message = match downloads, error with
+           | Error detail, _ ->
+             Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. %s" id (navigation_error error) detail retry
+           | Ok _, Some (`String error) ->
+             Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. %s" id error (started_note ~listed:(Option.is_some tab) id started) retry
+           | Ok _, (None | Some _) ->
+             Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards%s; inspect it with this clientId and tabId." id (started_note ~listed:false id started)}))
     | Some _ | None -> Error (Live.Outcome_unknown ("ego answered the new tab without its page label; " ^ unknown))
 
 (* A step that moves a page answers where the page is now. The script catches
@@ -1048,16 +1067,17 @@ let unknown_move id = Printf.sprintf "list this connection's tabs and read tab %
 let settled ~id ~action = function
   | Error failure -> Error (effect_failure ~unknown:(unknown_move id) failure)
   | Ok value ->
-    let receipt tab started = obj (["tabId",`Int id;"action",str action] @ tab_fields tab @ started_fields started) in
-    match field "error" value, field "tab" value, started_downloads value with
-    | error, _, Error detail -> Error (Live.Outcome_unknown (navigation_error error ^ detail ^ "; " ^ unknown_move id))
-    | Some `Null, Some (`Assoc _ as tab), Ok started -> Ok (receipt (Some tab) started)
-    | Some (`String error), Some (`Assoc _ as tab), Ok started ->
-      Error (Live.Partial_failure {tab_id = id; message = error ^ started_note ~listed:true id started; receipt = receipt (Some tab) started})
-    | Some (`String error), (None | Some _), Ok started ->
-      Error (Live.Outcome_unknown (error ^ started_note ~listed:false id started ^ "; " ^ unknown_move id))
-    | (None | Some _), _, Ok _ ->
-      Error (Live.Outcome_unknown (Printf.sprintf "ego answered the %s outside its answer frame; %s" action (unknown_move id)))
+    let error = field "error" value and tab = listed_tab value and downloads = started_downloads value in
+    let started = Result.value ~default:[] downloads in
+    let receipt = obj (["tabId",`Int id;"action",str action] @ tab_fields tab @ started_fields started) in
+    let thrown = match error with Some (`String error) -> error | Some _ | None -> "" in
+    match Outcome.after_a_move (move_word error) (Option.is_some tab) (Result.is_ok downloads) with
+    | Done -> Ok receipt
+    | Done_in_part -> Error (Live.Partial_failure {tab_id = id; message = thrown ^ started_note ~listed:true id started; receipt})
+    | Move_not_known -> Error (Live.Outcome_unknown (match downloads, error with
+      | Error detail, _ -> navigation_error error ^ detail ^ "; " ^ unknown_move id
+      | Ok _, Some (`String _) -> thrown ^ started_note ~listed:false id started ^ "; " ^ unknown_move id
+      | Ok _, (None | Some _) -> Printf.sprintf "ego answered the %s outside its answer frame; %s" action (unknown_move id)))
 
 let goto t args =
   let* url = match field "url" args with
@@ -2011,9 +2031,10 @@ let dom_input t ~id ~label ~deadline ~verb input =
       | None -> receipt_of ~id ~verb result |> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown))
       | Some failure ->
         let reason = match field "message" failure with Some (`String reason) -> reason | _ -> "the page refused the input" in
-        match field "effectStarted" failure with
-        | Some (`Bool false) -> Error (Live.Before_effect reason)
-        | Some _ | None -> Error (Live.Outcome_unknown (reason ^ "; " ^ unknown))
+        let started = match field "effectStarted" failure with Some (`Bool started) -> Some started | Some _ | None -> None in
+        match Outcome.after_a_page_refusal started with
+        | Nothing_done -> Error (Live.Before_effect reason)
+        | Not_known -> Error (Live.Outcome_unknown (reason ^ "; " ^ unknown))
 
 (* ego owns locator resolution, actionability and auto-scrolling. MASC checks
    ownership, dialog and the observed URL before entering its Page method.
@@ -2069,6 +2090,17 @@ let target_input_script = {js|async function nativeTargetInput(page, args) {
 let settle_input t pending settled = match pending with
   | None -> Ok ()
   | Some (pending:Input.pending) -> Input.settle t.input ~generation:pending.generation settled
+(* A step with a native input window answers no text of the run itself: it can
+   carry what was typed. Only a Space that did not open says why. *)
+let windowed_failure ~refused ~unknown failure = match Outcome.without_a_result (run_end failure), failure with
+  | Not_known, _ -> unknown
+  | Nothing_done, Space_unopened detail -> Live.Before_effect detail
+  | Nothing_done, (Refused _ | Unanswered _ | Unreadable _ | Failed _) -> Live.Before_effect refused
+(* When nothing ran, the input keeps the readiness it had before the command. *)
+let input_after t pending failure = match pending with
+  | Some (pending:Input.pending) when Outcome.nothing_ran (run_end failure) ->
+    Input.not_started t.input ~generation:pending.generation |> Result.map_error (fun detail -> Live.Before_effect detail)
+  | Some _ | None -> Ok ()
 let refusable_gesture = function
   | Target_click -> Some Browser_ego_release.Click
   | Target_double_click -> Some Browser_ego_release.Double_click
@@ -2107,12 +2139,10 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
         "      emit({ok: true, value: {...outcome, tab: after === undefined ? null : {url: after.url, title: after.title}}});";
         "    }";
         "  }" ]) in
-  let* ()=match pending,response with
-    | Some pending,Error (Refused _ | Space_unopened _ | Unanswered (Unstarted _)) ->
-        Input.not_started t.input ~generation:pending.generation |> Result.map_error (fun detail -> Live.Before_effect detail)
-    | None,_ | Some _,(Ok _ | Error (Unanswered (Exited _ | Signaled _ | Timed_out | Output_exceeded | Unobserved _) | Failed _ | Unreadable _)) -> Ok () in
   match response with
-  | Error failure -> Error (effect_failure ~unknown failure)
+  | Error failure ->
+    let* () = input_after t pending failure in
+    Error (effect_failure ~unknown failure)
   | Ok value ->
     let outcome detail = Error (Live.Outcome_unknown (detail ^ "; " ^ unknown)) in
     match field "error" value, field "urlBefore" value, field "receipt" value, field "tab" value with
@@ -2252,13 +2282,9 @@ let native_type t ~id ~label ~expected_url ~document_id ~text =
     "    emit({ok:true,value:{capture:outcome.capture,...(nativeError === undefined ? {} : {nativeError})}});";"  }"]) in
   let unknown=Live.Outcome_unknown "native typing result is unconfirmed; inspect the same Page and never replay the input" in
   match response with
-  | Error (Refused _|Unanswered (Unstarted _)) ->
-    let* ()=before (Input.not_started t.input ~generation:pending.generation) in
-    Error (Live.Before_effect "native typing was refused before its producer ran")
-  | Error (Space_unopened detail) ->
-    let* ()=before (Input.not_started t.input ~generation:pending.generation) in
-    Error (Live.Before_effect detail)
-  | Error (Unreadable _|Failed _|Unanswered (Exited _|Signaled _|Timed_out|Output_exceeded|Unobserved _)) -> Error unknown
+  | Error failure ->
+    let* () = input_after t (Some pending) failure in
+    Error (windowed_failure ~refused:"native typing was refused before its producer ran" ~unknown failure)
   | Ok value ->
     let* fields=match value with
       | `Assoc fields when List.for_all (fun (key,_)->List.mem key ["capture";"nativeError"]) fields
@@ -2714,16 +2740,12 @@ let workflow ?actor t args =
         "    emit({ok: true, value: outcome});";"  }"]) in
   match result with
   | Error error ->
-    let* ()=match pending,error with
-     | Some pending,(Refused _|Space_unopened _|Unanswered (Unstarted _)) -> Input.not_started t.input ~generation:pending.generation
-         |> Result.map_error (fun detail -> Live.Before_effect detail)
-     | None,_ | Some _,(Unreadable _|Failed _|Unanswered (Exited _|Signaled _|Timed_out|Output_exceeded|Unobserved _)) -> Ok () in
-    (match windows,error with
-     | Some _,(Refused _|Unanswered (Unstarted _)) -> Error (Live.Before_effect "native workflow was refused before its producer ran")
-     | Some _,Space_unopened detail -> Error (Live.Before_effect detail)
-     | Some _,(Unreadable _|Failed _|Unanswered (Exited _|Signaled _|Timed_out|Output_exceeded|Unobserved _)) ->
-       Error (Live.Outcome_unknown "native workflow result is unknown; read the same tab before another step; never replay the workflow")
-     | None,_ -> Error (effect_failure ~unknown:"native workflow result is unknown; read the same tab before another step; never replay the workflow" error))
+    let* () = input_after t pending error in
+    let unknown = "native workflow result is unknown; read the same tab before another step; never replay the workflow" in
+    Error (match windows with
+      | Some _ -> windowed_failure ~refused:"native workflow was refused before its producer ran"
+          ~unknown:(Live.Outcome_unknown unknown) error
+      | None -> effect_failure ~unknown error)
   | Ok value ->
     let unknown detail = Live.Outcome_unknown (detail ^ "; read the same tab and do not replay the workflow") in
     let* outcome=Browser_ego_workflow.decode ~windows request value |> Result.map_error unknown in
@@ -2758,18 +2780,16 @@ let workflow ?actor t args =
     | Browser_ego_workflow.Stopped {receipt=value;message=detail;effect_started;completed_effect;input=_;native_error;pages=_;
         refused_before_press} ->
       let message=head detail ^ "; read the same tab before continuing; never replay the workflow" in
-      if completed_effect then
-        let* receipt=receipt_of value in Error (Live.Partial_failure {tab_id=current_tab;receipt;message})
-      else match native_error with
-        | Some _ ->
-          let* receipt=receipt_of value in
-          let disposition=if effect_started then Live.Uncertain else Live.Not_started in
-          Error (Live.Observed_failure {disposition;message;receipt})
-        | None -> if effect_started && (Option.is_some pages || Option.is_some refused_before_press) then
-            (* A refused step's receipt carries the SDK kind the caller needs to pick a narrower target. *)
-            let* receipt=receipt_of value in Error (Live.Observed_failure {disposition=Live.Uncertain;message;receipt})
-          else if effect_started then Error (Live.Outcome_unknown message)
-          else Error (Live.Before_effect message)
+      let observed disposition = let* receipt=receipt_of value in
+        Error (Live.Observed_failure {disposition;message;receipt}) in
+      match Outcome.after_a_stop completed_effect effect_started with
+      | After_an_effect -> let* receipt=receipt_of value in Error (Live.Partial_failure {tab_id=current_tab;receipt;message})
+      | In_an_effect ->
+        (* A refused step's receipt carries the SDK kind the caller needs to pick a narrower target. *)
+        if Option.is_some native_error || Option.is_some pages || Option.is_some refused_before_press
+        then observed Live.Uncertain else Error (Live.Outcome_unknown message)
+      | Before_any_effect ->
+        if Option.is_some native_error then observed Live.Not_started else Error (Live.Before_effect message)
 
 let dispatch_raw ?actor t ~verb args =
   let pre result = Result.map_error (fun detail -> Live.Before_effect detail) result in
@@ -2792,18 +2812,16 @@ let dispatch_raw ?actor t ~verb args =
   | Page_native_workflow -> workflow ?actor t args
 
 let admit_after_finish t ~verb args =
-  match t.finish_state with
-  | Active -> Ok ()
-  | Finish_uncertain|Finished _ ->
-    match (verb : Live.verb) with
-    | Browser_info -> Ok ()
+  let wants, refused = match (verb : Live.verb) with
+    | Browser_info -> Outcome.Only_facts, "Page work"
     | Page_act -> (match Browser_lane.Action.parse args with
-        | Ok (Control (Space_status|Finish_space _)) -> Ok ()
+        | Ok (Control (Space_status|Finish_space _)) -> Outcome.Only_facts
         | Ok (Open_tab _|Control (Hand_off|Take_over|List_spaces|Wait_for_control _|Adopt_tab _|Release_tab _)|On_tab _)
-        | Error _ -> Error (Live.Before_effect "Space completion is terminal or uncertain; former Page/control work is refused; use space_status to reconcile"))
+        | Error _ -> Outcome.The_page), "Page/control work"
     | Tabs_list|Page_read|Page_elements|Page_scene|Page_capture|Page_goto|Page_context|Page_snapshot
-    | Page_downloads|Page_cookies|Page_network|Page_console|Page_interact|Page_native_workflow ->
-      Error (Live.Before_effect "Space completion is terminal or uncertain; former Page work is refused; use space_status to reconcile")
+    | Page_downloads|Page_cookies|Page_network|Page_console|Page_interact|Page_native_workflow -> Outcome.The_page, "Page work" in
+  if Outcome.still_admitted (finishing t.finish_state) wants then Ok ()
+  else Error (Live.Before_effect ("Space completion is terminal or uncertain; former " ^ refused ^ " is refused; use space_status to reconcile"))
 
 let dispatch ?command_id ?actor t ~verb args =
   let command_id=match command_id with Some id -> id

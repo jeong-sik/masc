@@ -73,11 +73,11 @@ let texts values : Yojson.Safe.t = `List (List.map text values)
 let nullable json = Option.fold ~none:`Null ~some:json
 
 let settings_of text =
-  Runtime_toml.parse_string text
-  |> Result.map_error (fun errors ->
+  Runtime_toml.read_text text
+  |> Result.map_error (fun unread ->
     Runtime_config_error.to_diagnostic_text
       ~config_path:Config_dir_resolver.runtime_toml_filename
-      (Toml_unparsable errors))
+      (File_unread unread))
   |> or_unavailable
 ;;
 

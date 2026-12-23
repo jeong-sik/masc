@@ -62,6 +62,19 @@ val parse_toml : Otoml.t -> (Runtime_schema.config, parse_error list) result
     is refused. Runtime semantic validation and environment-dependent home
     expansion are the same as {!parse_string}. *)
 
+type unread =
+  | Not_toml of parse_error
+      (** What the TOML parser said. It can quote a line of the file, so it can
+          hold a value nobody should see. *)
+  | Refused of parse_error list
+      (** What MASC refuses in a file that is TOML, at the key to repair, or why
+          the file could not be opened. *)
+
+val errors_of_unread : unread -> parse_error list
+
+val read_text : string -> (Runtime_schema.config, unread) result
+(** The settings a text states, or why they are not read. *)
+
 val parse_string : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML string into a Runtime config.
     Returns [Ok config] on success, [Error errors] with all
@@ -70,8 +83,8 @@ val parse_string : string -> (Runtime_schema.config, parse_error list) result
 val parse_file : string -> (Runtime_schema.config, parse_error list) result
 (** Parse a TOML file into a Runtime config. *)
 
-val read_file : string -> (string * Runtime_schema.config, parse_error list) result
-(** {!parse_file} with the text it parsed. *)
+val read_file : string -> (string * Runtime_schema.config, unread) result
+(** {!read_text} of a file, with the text it read. *)
 
 val parse_typesafeai :
   shipped:(unit -> (Otoml.t, string) result)

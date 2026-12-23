@@ -1,4 +1,4 @@
-type config_unread = Unreadable of string | Unparsable of Runtime_toml.parse_error list
+type config_unread = Unreadable of string | Unparsable of Runtime_toml.unread
 type error = Invalid_request | Configuration_unavailable of config_unread | Unsupported_connection
   | Executable_path_unavailable of Runtime_official_cli_install.path_error
 let error_message = function
@@ -67,8 +67,8 @@ let config ~base_path =
   let unread reason =
     let kind, diagnostic = match reason with
       | Unreadable detail -> "unreadable", detail
-      | Unparsable errors -> "unparsable",
-        Runtime_config_error.to_diagnostic_text ~config_path:path (Runtime_config_error.Toml_unparsable errors) in
+      | Unparsable unread -> "unparsable",
+        Runtime_config_error.to_diagnostic_text ~config_path:path (Runtime_config_error.File_unread unread) in
     Log.Server.emit Log.Warn ~details:(`Assoc ["path",`String path; "reason",`String kind])
       ("The workspace configuration could not be read: " ^ diagnostic);
     Error (Configuration_unavailable reason) in
@@ -84,12 +84,12 @@ let config ~base_path =
                 || String.equal entry.pc_source_text source_text) ->
        Ok entry.pc_parsed
      | Some _ | None ->
-       (match Runtime_toml.parse_string source_text with
+       (match Runtime_toml.read_text source_text with
         | Ok parsed ->
           if Option.equal String.equal home (Env_config_core.home_dir_opt ()) then
             store_parsed_config ~path ~home ~source_text ~parsed;
           Ok parsed
-        | Error errors -> unread (Unparsable errors)))
+        | Error unparsed -> unread (Unparsable unparsed)))
 type login_target = {
   client : Runtime_setup_login_client.client;
   cli_path : string;

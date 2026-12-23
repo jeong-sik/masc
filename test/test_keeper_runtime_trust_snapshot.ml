@@ -422,14 +422,18 @@ let test_pending_age () =
   let module Catalog = Masc.Operator_action_catalog in
   let open Keeper_state_machine in
   let running = {default_conditions with fiber_alive = true} in
-  let boundary = origin +. window in
+  (* Positive windows smaller than a tick of the epoch clock cannot
+     expire before the first representable sample after arrival. *)
+  let boundary =
+    if window = 0. then origin else Float.max (Float.succ origin) (origin +. window)
+  in
   let recent = boundary in
   let pending = [origin; recent] in
-  let snapshot, attention, actions = read ~pending ~last:origin running in
+  let snapshot, attention, actions = read ~pending ~now:boundary ~last:origin running in
   Alcotest.(check (list string)) "at the configured boundary inspect without waking"
     [Catalog.to_string Keeper_probe] actions;
   let open Yojson.Safe.Util in
-  Alcotest.(check int) "one observation clock" (int_of_float window)
+  Alcotest.(check int) "one observation clock" (int_of_float (boundary -. origin))
     (member "idle_seconds" snapshot |> to_int);
   Alcotest.(check (float 0.)) "head of this queue" origin
     (snapshot |> member "run_state" |> member "queue_head_arrived_at" |> to_float);
@@ -440,9 +444,9 @@ let test_pending_age () =
   in
   if window > 0. then
     List.iter check_clear
-      [ read ~pending ~started:recent running
-      ; read ~pending ~last:recent running
-      ; read ~pending:[recent; origin] running
+      [ read ~pending ~now:boundary ~started:recent running
+      ; read ~pending ~now:boundary ~last:recent running
+      ; read ~pending:[recent; origin] ~now:boundary running
       ; read ~pending ~now:(Float.pred boundary) running ];
   List.iter check_clear
     [ read ~pending:[Float.succ boundary] running

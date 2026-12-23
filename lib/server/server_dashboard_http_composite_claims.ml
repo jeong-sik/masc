@@ -125,8 +125,9 @@ let keeper_activation_readiness_json = Server_dashboard_fleet_readiness.keeper_a
 
 let requires_attention disposition receipt =
   match disposition with
-  | Some (_, Receipt.Reason_input_required) -> true
-  | Some _ -> Keeper_status_bridge_blocker.receipt_waits_on_person disposition
+  | Some (_, reason) ->
+    reason = Receipt.Reason_input_required
+    || Keeper_status_bridge_blocker.receipt_waits_on_person disposition
   | None ->
     (* An older row may have no operator pair. Its error can still warrant
        inspection, but it cannot name a specific intervention. *)
@@ -303,8 +304,9 @@ let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry
       let reason = match blocker_source, disposition with
         | Some (Runtime_fault fault), _ ->
           Keeper_status_bridge.runtime_blocker_class_to_string fault
-        | _, Some (_, reason) -> Receipt.operator_disposition_reason_to_string reason
-        | _, None ->
+        | (Some (Registry_failure | Execution_receipt) | None), Some (_, reason) ->
+          Receipt.operator_disposition_reason_to_string reason
+        | (Some (Registry_failure | Execution_receipt) | None), None ->
           Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
           |> Option.value ~default:"runtime_blocked"
       in

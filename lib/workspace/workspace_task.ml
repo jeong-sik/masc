@@ -595,11 +595,11 @@ let link_task_execution_artifacts_r
              let new_backlog = { backlog with tasks = new_tasks } in
              write_backlog config new_backlog;
              let execution_link_fields =
-               (match trim_opt session_id with
+               (match String_util.option_trim session_id with
                 | Some session_id -> [ "session_id", `String session_id ]
                 | None -> [])
                @
-               match trim_opt operation_id with
+               match String_util.option_trim operation_id with
                | Some operation_id -> [ "operation_id", `String operation_id ]
                | None -> []
              in

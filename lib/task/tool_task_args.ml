@@ -168,7 +168,7 @@ let parse_handoff_context ~(agent_name : string)
                Check caller-provided evidence before the entry-action
                empty-summary path can intentionally collapse an otherwise
                empty context to [None]. *)
-            List.exists Tool_task_completion_review.blank_evidence_ref
+            List.exists String_util.is_blank
               handoff_context.evidence_refs
           then
             Error

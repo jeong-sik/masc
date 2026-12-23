@@ -4,10 +4,6 @@ module Usage = Runtime_provider_usage_window
 module Kept = Dated_jsonl_kept_days
 open Result.Syntax
 
-let non_blank text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
-
 let member key json = Json_util.assoc_member_opt key json
 
 let opt_string key json =
@@ -16,7 +12,7 @@ let opt_string key json =
   | Some _ | None -> None
 
 let opt_nonblank_string key json =
-  Option.bind (opt_string key json) non_blank
+  Option.bind (opt_string key json) String_util.trim_nonempty
 
 let opt_bool key json =
   match member key json with
@@ -1252,7 +1248,7 @@ let make_fields (type ctx)
         let* auth =
           authorize info.ctx ~parent:"Query" ~field:"dashboardTools"
         in
-        let keeper = Option.bind keeper non_blank in
+        let keeper = Option.bind keeper String_util.trim_nonempty in
         let* res = read_dashboard_tools ~auth ~keeper in
         match res with
         | Tools_ready view -> Ok (tools_as_ready view)

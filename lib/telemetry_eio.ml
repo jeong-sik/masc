@@ -332,20 +332,13 @@ let track_task_completed ?fs ?duration_ms config ~task_id ~terminal =
   let success = Task_outcome_measurement.lifecycle_success terminal in
   track ?fs config (Task_completed { task_id; duration_ms; success })
 
-(** #10358: persist classified tool-call failure diagnostics and
-    emit paired [Error_occurred] rows for callers that provide an
-    [error_kind]. All diagnostic fields are additive/nullable. *)
-let nonempty_opt value =
-  match value with
-  | Some s ->
-      let trimmed = String.trim s in
-      if trimmed = "" then None else Some trimmed
-  | None -> None
-
 let nonempty_error_kind_opt = function
   | Some kind -> error_kind_of_string (error_kind_to_string kind)
   | None -> None
 
+(** #10358: persist classified tool-call failure diagnostics and
+    emit paired [Error_occurred] rows for callers that provide an
+    [error_kind]. All diagnostic fields are additive/nullable. *)
 let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id
     ?source ?session_id ?operation_id ?worker_run_id ?execution_id
     ?failure_class ?error_kind
@@ -354,10 +347,10 @@ let track_tool_called ?fs config ~tool_name ~success ~duration_ms ?agent_id
   let error_kind =
     if success then None else nonempty_error_kind_opt error_kind
   in
-  let error_message = if success then None else nonempty_opt error_message in
+  let error_message = if success then None else String_util.option_trim error_message in
   let exit_code = if success then None else exit_code in
   let stderr_excerpt =
-    if success then None else nonempty_opt stderr_excerpt
+    if success then None else String_util.option_trim stderr_excerpt
   in
   track ?fs config
     (Tool_called

@@ -99,7 +99,7 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
    the new Tasks after the Goal lock is released. *)
 let add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id ?predecessor_task_id
     config ~title ~priority ~description =
-  let goal_id = Workspace_task_classify.trim_opt goal_id in
+  let goal_id = String_util.option_trim goal_id in
   match Goal_store.with_assignable_goals config ~goal_ids:(Option.to_list goal_id) (fun () ->
     Workspace_task.add_task_unannounced_with_result ?contract ?goal_id ?created_by
       ?creation_request_id ?predecessor_task_id config ~title ~priority ~description) with
@@ -115,7 +115,7 @@ let add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id ?pr
 
 let batch_add_tasks_with_contracts_result ?created_by config tasks =
   let tasks = List.map (fun (title, priority, description, contract, goal_id) ->
-    title, priority, description, contract, Workspace_task_classify.trim_opt goal_id) tasks in
+    title, priority, description, contract, String_util.option_trim goal_id) tasks in
   let goal_ids = List.filter_map (fun (_, _, _, _, goal_id) -> goal_id) tasks in
   match Goal_store.with_assignable_goals config ~goal_ids (fun () ->
     Workspace_task.batch_add_tasks_unannounced_with_result ?created_by config tasks) with

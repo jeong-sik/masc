@@ -79,7 +79,7 @@ let decode_share_request ~config ~body =
          `Int expected_artifact_revision, `String expected_artifact_sha256
          when Published_artifact.valid_id id && Share.valid_operation_id operation_id && Share.valid_version expected_version
            && Share.valid_version expected_artifact_revision && expected_artifact_revision > 0
-           && Share.valid_sha256 expected_artifact_sha256 ->
+           && String_util.is_lowercase_sha256_hex expected_artifact_sha256 ->
          Ok (id, { Share.operation_id; expected_version; requested; expected_artifact_revision; expected_artifact_sha256 })
        | _ -> Error (error_response (Store.Invalid "invalid artifact share operation")))
   | _ -> Error (error_response (Store.Invalid "expected a JSON object"))

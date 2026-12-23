@@ -50,12 +50,10 @@ let invalid_to_string = function
   | Empty_evidence_uri { index } ->
     Printf.sprintf "evidence[%d] has an empty uri" index
 
-let is_blank s = String.equal (String.trim s) ""
-
 let blank_evidence_index evidence =
   let rec scan index = function
     | [] -> None
-    | item :: rest -> if is_blank item.uri then Some index else scan (index + 1) rest
+    | item :: rest -> if String_util.is_blank item.uri then Some index else scan (index + 1) rest
   in
   scan 0 evidence
 
@@ -63,9 +61,9 @@ let is_multiline s =
   String.exists (fun c -> Char.equal c '\n' || Char.equal c '\r') s
 
 let make ~id ~text ~author ~at ~evidence =
-  if is_blank text then Error Empty_text
+  if String_util.is_blank text then Error Empty_text
   else if is_multiline text then Error Multiline_text
-  else if is_blank author then Error Empty_author
+  else if String_util.is_blank author then Error Empty_author
   else
     match blank_evidence_index evidence with
     | Some index -> Error (Empty_evidence_uri { index })

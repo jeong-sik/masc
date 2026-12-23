@@ -51,15 +51,11 @@ let rec finite = function
 
 let json_string = function Some text -> `String text | None -> `Null
 
-let lowercase_sha256 digest =
-  String.length digest = 64
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) digest
-
 let evidence_item item =
   let* fields = object_value "evidence item" item in
   let* sha256 = optional "sha256" (field fields "sha256") in
   let* () = match sha256 with
-    | Some digest when not (lowercase_sha256 digest) ->
+    | Some digest when not (String_util.is_lowercase_sha256_hex digest) ->
       Error "sha256 must be a lowercase SHA-256 digest or null"
     | Some _ | None -> Ok () in
   let* uri = nonempty "evidence.uri" (field fields "uri") in

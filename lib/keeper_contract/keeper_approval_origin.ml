@@ -18,12 +18,8 @@ type t =
 
 let unavailable = { source = No_admitted_source; turn_ref = None }
 
-let valid_snapshot_ref text =
-  String.length text = 64
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) text
-
 let admitted_source ~snapshot_ref ~admitted_revision ~board_post_id =
-  if not (valid_snapshot_ref snapshot_ref) then
+  if not (String_util.is_lowercase_sha256_hex snapshot_ref) then
     Error "approval origin snapshot_ref must be a lowercase SHA-256"
   else if admitted_revision < 0L then
     Error "approval origin admitted_revision must not be negative"

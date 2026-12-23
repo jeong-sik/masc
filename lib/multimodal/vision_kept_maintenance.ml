@@ -74,16 +74,6 @@ type report =
   }
 ;;
 
-(* Mirrors Vision_artifact_store.is_canonical, which is not exported. A kept
-   entry is a 64-char lowercase-hex name; anything else at the root is not
-   this store's file and the sweep leaves it alone. *)
-let is_canonical_name name =
-  String.length name = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       name
 ;;
 
 exception Sweep_stop of error
@@ -97,7 +87,9 @@ let kept_entries ~dir =
   let items =
     Array.fold_left
       (fun acc name ->
-         if not (is_canonical_name name)
+         (* A kept entry is named by its digest; anything else at the root is not
+            this store's file, and the sweep leaves it alone. *)
+         if not (String_util.is_lowercase_sha256_hex name)
          then acc
          else
            let path = Filename.concat dir name in
@@ -142,7 +134,7 @@ let decode_snapshot raw =
   | `List values ->
     let rec collect acc = function
       | [] -> Ok acc
-      | `String handle :: rest when is_canonical_name handle ->
+      | `String handle :: rest when String_util.is_lowercase_sha256_hex handle ->
         collect (Handle_set.add handle acc) rest
       | _ :: _ -> Error "snapshot carries a non-handle entry"
     in

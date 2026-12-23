@@ -264,7 +264,7 @@ let parse_keeper_task_done_evidence_refs args =
        let rec collect acc = function
          | [] -> Ok (List.rev acc)
          | `String ref_ :: rest ->
-           if Task.Completion_review.blank_evidence_ref ref_
+           if String_util.is_blank ref_
            then Error "evidence_refs must contain only non-empty strings."
            else if Task.Completion_review.unresolvable_evidence_ref ref_
            then
@@ -691,7 +691,7 @@ let handle_keeper_task_tool_with_outcome
     else (
       let goal_id =
         Safe_ops.json_string_opt "goal_id" args
-        |> Workspace_task_classify.trim_opt
+        |> String_util.option_trim
       in
           (* De-duplicated: this keeper-internal path now shares the canonical
              [Task.Args.parse_task_contract] used by the public

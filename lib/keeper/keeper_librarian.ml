@@ -33,10 +33,8 @@ type input =
 
 let wire_field_working_contexts = "working_contexts"
 
-let trim_nonempty = String_util.trim_nonempty
-
 let format_keeper_instructions_for_prompt instructions =
-  match trim_nonempty instructions with
+  match String_util.trim_nonempty instructions with
   | None -> "[no keeper instructions]"
   | Some instructions -> instructions
 ;;

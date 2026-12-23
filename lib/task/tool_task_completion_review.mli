@@ -1,16 +1,11 @@
 (** Verification-evidence helpers. *)
 
-val blank_evidence_ref : string -> bool
-(** [true] when the entry trims to the empty string. Shared element-level
-    predicate for evidence-ref boundary checks:
-    boundaries reject flagged entries instead of silently dropping them. *)
-
 val unresolvable_evidence_ref : string -> bool
 (** [true] when {!Workspace_verification_store.classify_evidence_reference}
     answers [Unresolvable_reference] — the store would snapshot the entry as a
     payload-free invalid reference, which the reviewer must then read as
-    unavailable evidence. Same boundary rule as {!blank_evidence_ref}: refuse
-    it where the caller can still correct it. *)
+    unavailable evidence. Like a blank ref, it is refused where the caller can
+    still correct it. *)
 
 val resolvable_evidence_ref_forms : string
 (** The accepted reference forms, joined for an error message that has to tell

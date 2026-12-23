@@ -95,18 +95,12 @@ let with_session_activity ?otel_transport_context ~now session_id (state : regis
       | None -> state.transports
       | Some transport -> SMap.add session_id transport state.transports) }
 
-let normalize_owner = function
-  | Some value ->
-      let trimmed = String.trim value in
-      if String.equal trimmed "" then None else Some trimmed
-  | None -> None
-
 let session_owner session_id =
   SMap.find_opt session_id (Atomic.get session_registry).owners
 
 let remember_protocol_version ?otel_transport_context ?owner session_id version =
   if is_valid_protocol_version version then begin
-    let normalized_owner = normalize_owner owner in
+    let normalized_owner = String_util.option_trim owner in
     Eio_guard.with_mutex lifecycle_mutex (fun () ->
       let now = Unix.gettimeofday () in
       let effective_owner = ref normalized_owner in
@@ -544,7 +538,7 @@ let decode_sessions (json : Yojson.Basic.t) =
                       | _ -> None
                     in
                     let owner =
-                      normalize_owner (string_field "owner" fields)
+                      String_util.option_trim (string_field "owner" fields)
                     in
                     {patch={versions=SMap.add sid v patch.versions;
                      owners=(match owner with None -> patch.owners

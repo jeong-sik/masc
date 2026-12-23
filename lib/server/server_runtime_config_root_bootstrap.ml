@@ -149,7 +149,7 @@ let copy_missing_prompt_seed ~src_config_root ~dst_config_root =
 ;;
 
 let config_bootstrap_mode () =
-  match Sys.getenv_opt "MASC_CONFIG_BOOTSTRAP" |> Env_config_core.trim_opt with
+  match Sys.getenv_opt "MASC_CONFIG_BOOTSTRAP" |> String_util.option_trim with
   | None | Some ("auto" | "AUTO") -> `Auto
   | Some ("empty" | "EMPTY") -> `Empty
   | Some ("skip" | "SKIP") -> `Skip

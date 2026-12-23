@@ -15,18 +15,17 @@ type refusal =
   | Blank_description of string
   | Repeated_id of string
 
-let blank text = String.equal (String.trim text) ""
 let padded text = not (String.equal text (String.trim text))
 
 let of_list flaws =
   let rec check seen = function
     | [] -> Ok ()
     | flaw :: rest ->
-      if blank flaw.id
+      if String_util.is_blank flaw.id
       then Error Blank_id
       else if padded flaw.id
       then Error (Padded_id flaw.id)
-      else if blank flaw.description
+      else if String_util.is_blank flaw.description
       then Error (Blank_description flaw.id)
       else if List.mem flaw.id seen
       then Error (Repeated_id flaw.id)

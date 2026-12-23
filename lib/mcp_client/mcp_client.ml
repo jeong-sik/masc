@@ -372,12 +372,6 @@ let trimmed_or_default ~default value =
   let trimmed = String.trim value in
   if String.equal trimmed "" then default else trimmed
 
-let normalize_user_agent = function
-  | None -> None
-  | Some value ->
-    let trimmed = String.trim value in
-    if String.equal trimmed "" then None else Some trimmed
-
 let client_info_of ~client_name ~client_title =
   `Assoc
     [ "name", `String (trimmed_or_default ~default:default_client_name client_name)
@@ -628,13 +622,13 @@ let probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback =
 let discover_changes ?(client_name = default_client_name)
     ?(client_title = default_client_title) ?user_agent ~post ~url ~access_token () =
   let client_info = client_info_of ~client_name ~client_title in
-  let user_agent = normalize_user_agent user_agent in
+  let user_agent = String_util.option_trim user_agent in
   probe ~client_info ~user_agent ~post ~url ~authorization:(Bearer access_token)
     ~legacy_fallback:false
 
 let connect_with ~client_name ~client_title ~user_agent ~post ~url ~authorization () =
   let client_info = client_info_of ~client_name ~client_title in
-  let user_agent = normalize_user_agent user_agent in
+  let user_agent = String_util.option_trim user_agent in
   let* discovered =
     probe ~client_info ~user_agent ~post ~url ~authorization ~legacy_fallback:true
   in

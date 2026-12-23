@@ -274,13 +274,7 @@ let redact_value_secrets (text : string) : string =
 ;;
 
 let parse_target ~target ~keeper =
-  let trim_opt = function
-    | None -> None
-    | Some s ->
-      let t = String.trim s in
-      if String.equal t "" then None else Some t
-  in
-  match trim_opt target, trim_opt keeper with
+  match String_util.option_trim target, String_util.option_trim keeper with
   | None, _ ->
     Error
       ( "target"
@@ -1062,7 +1056,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                | Some _ as v -> v
                | None ->
                  Config_boot_overrides.get_opt (Env_setting.String_opt_knob.env_name knob)
-                 |> Env_config_core.trim_opt
+                 |> String_util.option_trim
              in
              Option.map
                (fun raw ->
@@ -1196,7 +1190,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               Registry.reads_process_env row
               && Config_boot_overrides.source row.env_name = Config_boot_overrides.Env
               && ((not is_cred)
-                  || Option.is_some (Env_config_core.trim_opt (Sys.getenv_opt row.env_name)))
+                  || Option.is_some (String_util.option_trim (Sys.getenv_opt row.env_name)))
             in
             let provenance =
               if env_set

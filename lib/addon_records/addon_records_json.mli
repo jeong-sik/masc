@@ -57,6 +57,10 @@ val repr : Yojson.Safe.t -> string
 (** Python's [repr] of the value json.loads gives for it: [None], [True],
     ['text'], [[1, 2]], [{'a': 1}]. Used in refusal texts. *)
 
+val str : Yojson.Safe.t -> string
+(** Python's [str] of that value: a string as it is, anything else as its
+    {!repr}. *)
+
 val repr_string : string -> string
 (** Python's [repr] of a string: single quotes unless the text holds a
     single quote and no double quote; backslash, the quote, [\t], [\n],

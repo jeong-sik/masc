@@ -54,6 +54,7 @@ from news_wire import PublisherPreviews
 from panel_mix import PanelMix
 from programme_briefs import ProgrammeBriefs
 from programme_music import ProgrammeMusic
+from quiet_air import QuietAir
 from reading_clock import PreparedReading, SongPlan
 from readings import Readings
 from reserve_music import MusicReserve
@@ -170,6 +171,7 @@ class AirEngine(
         self._programme_keys: dict[str, str] = {}
         self._observed_shifts: dict[str, tuple[str, str]] = {}
         self._idle_since: dict[str, float] = {}
+        self.quiet = QuietAir()
         self._notice_miss: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None

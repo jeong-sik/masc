@@ -1166,6 +1166,7 @@ class DialogueVoices:
         self.default = DialogueModel(default) if default else None
         self.ffmpeg = options.get("ffmpeg") or shutil.which("ffmpeg")
         self.clients: dict[tuple[str, VoiceRoute, bool], VoiceSynthesizer] = {}
+        self.last_unvoiced_at: float | None = None
 
     def _routes(self, speaker: str, profile: SpeechProfile | None,
                 timing: SpeechTiming) -> tuple[VoiceSynthesizer, ...]:
@@ -1204,7 +1205,8 @@ class DialogueVoices:
             return (self.config.station.speech.get(speaker) == original and not self.config.last_error
                     and (eligible is None or eligible()))
 
-        for renderer in self._routes(speaker, original, timing):
+        routes = self._routes(speaker, original, timing)
+        for renderer in routes:
             # The preceding provider may have waited across the withdrawal,
             # expiry or close of this turn. Query SQLite on the event loop.
             if not current():
@@ -1213,4 +1215,9 @@ class DialogueVoices:
                                                       timing=timing, eligible=current)
             if name:
                 return name, seconds
+        else:
+            # A withdrawn line needs no voice. One still wanted here got none.
+            if routes and current():
+                self.last_unvoiced_at = time.time()
+                LOG.error("No voice could read a line for %s", speaker)
         return None, 0.0

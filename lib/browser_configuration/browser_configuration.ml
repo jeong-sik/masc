@@ -4,9 +4,9 @@ open Result.Syntax
    cross that boundary as JSON numbers. *)
 let max_safe_space_id = 9007199254740991L
 
-type profiled = { name : string; profile_id : string }
+type profiled = Browser_space_laws.profiled = { name : string; profile_id : string }
 [@@deriving show, eq]
-type admission =
+type admission = Browser_space_laws.admission =
   | Agent_space of int
   | Claim_operator_space of int
   | Profiled_space of profiled

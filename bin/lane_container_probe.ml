@@ -221,7 +221,7 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
             "[[models]]\nmodel_id=\"container-fixture\"\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=256\nchat_output_budget_field=\"max_tokens\"\nsupports_tools=false\nsupports_system_prompt=true\nsupports_reasoning=false\nsupports_native_streaming=false\nignored_sampling_parameters=[]\n"
             installation_name);
           let models = Llm_provider.Model_catalog.load_file catalog_path |> require in
-          Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None
+          Llm_provider.Catalog_snapshot.of_model_catalog (Some models)
           |> Result.map_error Llm_provider.Catalog_snapshot.error_to_string
           |> require |> Llm_provider.Catalog_snapshot.publish;
           let runtime_path = Filename.concat root "runtime.toml" in

@@ -257,7 +257,7 @@ let with_world ?own_grid ?(log_trace = Some trace_id) f () =
   write_file catalog_path models_toml;
   let models = Llm_provider.Model_catalog.load_file catalog_path |> unwrap in
   Llm_provider.Catalog_snapshot.publish
-    (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+    (Masc_test_deps.admit_catalogs ~models:(Some models));
   let config_path = Filename.concat base_path "runtime.toml" in
   write_file config_path (runtime_toml ~own_grid);
   (match Runtime.init_default_degraded_report ~config_path with

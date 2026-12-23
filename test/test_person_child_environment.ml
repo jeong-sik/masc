@@ -342,10 +342,10 @@ capabilities_base = "openai_chat"
       | Error detail -> Alcotest.failf "Model_catalog.of_toml_string failed: %s" detail
     in
     let snapshot =
-      match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None with
+      match Llm_provider.Catalog_snapshot.of_model_catalog (Some models) with
       | Ok s -> s
       | Error err ->
-        Alcotest.failf "Catalog_snapshot.of_catalogs failed: %s"
+        Alcotest.failf "Catalog_snapshot.of_model_catalog failed: %s"
           (Llm_provider.Catalog_snapshot.error_to_string err)
     in
     let env_pairs =

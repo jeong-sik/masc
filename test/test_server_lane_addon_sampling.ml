@@ -178,7 +178,7 @@ let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(
     "[[models]]\nmodel_id=\"sampling-fixture\"\nprovider_name=%S\nbase=\"openai_chat\"\nmax_context_tokens=200000\nmax_output_tokens=128\nchat_output_budget_field=\"max_tokens\"\nsupports_tools=false\nsupports_multimodal_inputs=true\nsupports_image_input=%b\nsupports_system_prompt=true\nsupports_reasoning=false\nsupports_native_streaming=false\nignored_sampling_parameters=[]\n" provider (primary_images || provider <> "primary"))
     ["primary";"secondary"]));
   let catalog = require (Llm_provider.Model_catalog.load_file catalog_path) in
-  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
   let runtime_path = Filename.concat root "runtime.toml" in
   let temperature = match fixed_temperature with
     | Some value -> Printf.sprintf ",temperature=%g" value | None -> "" in
@@ -382,7 +382,7 @@ supports_system_prompt=true
 supports_native_streaming=false
 ignored_sampling_parameters=[]
 |};
-  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((require (Llm_provider.Model_catalog.load_file catalog_path)))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((require (Llm_provider.Model_catalog.load_file catalog_path))))));
   let runtime_path = Filename.concat root "runtime.toml" in
   let runtime_bytes = {|[runtime]
 default="main"

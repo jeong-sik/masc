@@ -585,7 +585,7 @@ accepted_reasoning_efforts = ["low"]
 |} in
     (match Llm_provider.Model_catalog.of_toml_string ~source:"Claude Fusion effort collision" source with
      | Error detail -> fail detail
-     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))));
+     | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)))));
     (match Llm_provider.Capabilities.for_model_id "claude-sonnet-5" with
      | Some caps -> check bool "the conflicting HTTP ladder is loaded" true
          (caps.accepted_reasoning_efforts=Some [Llm_provider.Reasoning_effort.Low])

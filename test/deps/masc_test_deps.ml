@@ -84,10 +84,10 @@ let dispatch_workspace_as_person (ctx : Masc.Tool_workspace.context) ~name ~args
     ~caller:(fun () -> Ok (Goal_event_row.Person ctx.agent_name))
     ctx ~name ~args
 
-(** Pure fixture construction. Both inputs are explicit; publication and
+(** Pure fixture construction; publication and
     restoration use the ordinary complete-snapshot API in each scenario. *)
-let admit_catalogs ~models ~providers =
-  match Llm_provider.Catalog_snapshot.of_catalogs ~models ~providers with
+let admit_catalogs ~models =
+  match Llm_provider.Catalog_snapshot.of_model_catalog models with
   | Ok snapshot -> snapshot
   | Error error -> failwith (Llm_provider.Catalog_snapshot.error_to_string error)
 

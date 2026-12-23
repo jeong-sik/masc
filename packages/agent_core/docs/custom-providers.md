@@ -9,7 +9,7 @@ Use one of these paths:
 
 1. Construct `Provider_config.t` directly when the embedding application
    already owns the endpoint and credential.
-2. Declare connection and capability facts in a provider catalog, resolve one
+2. Declare connection and capability facts in a model catalog, resolve one
    exact binding, then attach its required credential.
 
 Both paths are single-provider. Retry, failover, and provider selection remain
@@ -62,51 +62,34 @@ agent_core never derives provider identity from the URL or model name.
 
 ## Catalog Binding
 
-Prefer the provider catalog when endpoint, auth mode, and capabilities are
-deployment data. See [`docs/provider-catalog.md`](provider-catalog.md) for the
-closed JSON schema.
+Declare the endpoint in the model catalog when endpoint, auth mode, and
+capabilities are deployment data. `models.toml` is the one catalog format; its
+`[[providers]]` rows carry the connection and its `[[models]]` rows carry what
+each model can do.
 
-```json
-{
-  "schema_version": 1,
-  "providers": [
-    {
-      "id": "vllm-local",
-      "kind": "openai_compat",
-      "base_url": "http://127.0.0.1:8000",
-      "request_path": "/v1/chat/completions",
-      "auth": {"type": "api_key_env", "env": "VLLM_API_KEY"},
-      "default_model": "my-finetuned-model",
-      "capabilities_base": "openai_chat",
-      "capabilities": {
-        "supports_tools": true,
-        "supports_tool_choice": true
-      }
-    }
-  ]
-}
+```toml
+[[providers]]
+id = "vllm-local"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:8000"
+request_path = "/v1/chat/completions"
+auth = "api-key"
+default_model = "my-finetuned-model"
+capabilities_base = "openai_chat"
 ```
 
-Load the file explicitly during bootstrap. Parse failure, unknown provider,
-missing model, and missing credential are all errors:
+Parse failure, unknown provider, missing model, and missing credential are all
+errors:
 
 ```ocaml
 open Agent_core
 
 open Result.Syntax
 
-let credential_for_binding ~env_name (binding : Provider_runtime_binding.t) =
-  match binding.auth with
-  | No_auth -> Ok ""
-  | Api_key | Setup_token ->
-      (match Sys.getenv_opt env_name with
-       | Some value when value <> "" -> Ok value
-       | None | Some "" -> Error (Printf.sprintf "%s is required" env_name))
-
-let resolve_catalog_provider ~path ~models ~provider_id ~model ~env_name =
-  let* catalog = Llm_provider.Provider_catalog.load_file path in
+let resolve_catalog_provider ~path ~provider_id ~model ~api_key =
+  let* models = Llm_provider.Model_catalog.load_file path in
   let* snapshot =
-    Llm_provider.Catalog_snapshot.of_catalogs ~models ~providers:(Some catalog)
+    Llm_provider.Catalog_snapshot.of_model_catalog (Some models)
     |> Result.map_error Llm_provider.Catalog_snapshot.error_to_string
   in
   let* binding =
@@ -118,18 +101,14 @@ let resolve_catalog_provider ~path ~models ~provider_id ~model ~env_name =
     Provider_runtime_binding.to_provider_config ~model binding
     |> Result.map_error Error.to_string
   in
-  let* api_key = credential_for_binding ~env_name binding in
   Ok
     { provider_config with
       api_key = Llm_provider.Secret.of_string api_key
     }
 ```
 
-The caller supplies `models:Model_catalog.t option` explicitly. Use
-`~models:None` for a JSON-only selection or pass the parsed model catalog whose
-rows this provider serves. This example selects without changing process-global
-state; application-wide replacement uses `Catalog_snapshot.publish` on the
-complete admitted value.
+This example selects without changing process-global state; application-wide
+replacement uses `Catalog_snapshot.publish` on the admitted value.
 
 `Provider_runtime_binding.to_provider_config` preserves the catalog identity,
 wire kind, endpoint, request path, model, context limit, and declared
@@ -142,8 +121,7 @@ never becomes a secret store.
   “Anthropic”; execution returns a configuration error.
 - `Provider_runtime_binding.find_in_declarations` returning `None` is terminal for that
   selection. Do not fall back to a similarly named provider.
-- A missing auth environment variable is terminal. Do not replace it with an
-  empty token.
+- A missing credential is terminal. Do not replace it with an empty token.
 - Unknown models are not rewritten or expanded. Supply an exact model or a
   catalog `default_model`.
 - Catalog parse errors reject the whole catalog; malformed rows are not

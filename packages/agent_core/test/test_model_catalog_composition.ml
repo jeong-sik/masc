@@ -22,10 +22,10 @@ let with_catalog run =
   let previous = Llm_provider.Catalog_snapshot.current () in
   let catalog = get (Model_catalog.of_toml_string ~source:"composition fixture" catalog_source) in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))); run catalog)
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); run catalog)
 
 let selected_config catalog =
-  let declarations = Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None
+  let declarations = Catalog_snapshot.of_model_catalog (Some catalog)
       |> Result.map_error Catalog_snapshot.error_to_string |> get in
   let binding = match Agent_core.Provider_runtime_binding.find_in_declarations declarations "catalog-provider" with
     | Some binding -> binding | None -> Alcotest.fail "provider selection disappeared" in
@@ -60,7 +60,7 @@ let overrides entries = Capability_manifest.of_json
 let with_catalog_value catalog run =
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))); run ())
+    (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); run ())
 
 let row catalog name =
   match Model_catalog.lookup catalog (get (Model_identifiers.Model_id.of_string name)) with
@@ -186,7 +186,7 @@ let test_frozen_selection_and_endpoint () = with_catalog (fun original ->
     let selected=selected_config first in
     let raw=raw_config () in
     let frozen=Provider_config.freeze_for_request raw in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (second)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (second))));
     List.iter (fun config ->
       Alcotest.(check (option int)) "admitted policy survives catalog replacement"
         (Some 4096) (resolved config).max_context_tokens) [selected;frozen];
@@ -196,18 +196,6 @@ let test_frozen_selection_and_endpoint () = with_catalog (fun original ->
       (Some 65536) (resolved (selected_config second)).max_context_tokens;
     Alcotest.(check bool) "endpoint override preserves selected policy" true
       (resolved selected=resolved {selected with Provider_config.base_url="https://rotated.invalid"})))
-
-let test_provider_overlay_cannot_inherit_seed_permission () = with_catalog (fun original ->
-  let composed=Model_catalog.with_model_overrides original (overrides
-    [declaration "catalog-model" ~extra:["max_context_tokens",`Int 65536]]) in
-  let providers=Provider_catalog.of_json (Yojson.Safe.from_string
-    {|{"schema_version":1,"providers":[{"id":"catalog-provider","kind":"openai_compat","base_url":"https://replacement.invalid","request_path":"/v1/chat/completions","auth":{"type":"none"},"default_model":"catalog-model","capabilities_base":"openai_chat"}]}|}) |> get in
-  let declarations=Catalog_snapshot.of_catalogs ~models:(Some composed) ~providers:(Some providers)
-    |> Result.map_error Catalog_snapshot.error_to_string |> get in
-  let policy=Capabilities.resolve_snapshot_request_policy ~snapshot:declarations ~wire:Provider_kind.OpenAI_compat
-    ~provider_id:"catalog-provider" ~model_id:"catalog-model" in
-  Alcotest.(check bool) "replacement provider cannot borrow seed bare authorization" true
-    (Capabilities.request_policy_capabilities policy=Some Capabilities.openai_compat_chat_capabilities))
 
 let test_json_rejection_and_catalog_usage_flag () =
   List.iter (fun json -> Alcotest.(check bool) "invalid declaration is rejected before composition"
@@ -239,6 +227,5 @@ let () = Alcotest.run "Model catalog composition"
     ; Alcotest.test_case "exact metadata and unknown prices survive composition" `Quick test_preserve_exact_metadata
     ; Alcotest.test_case "scoped shadowing and provider isolation survive composition" `Quick test_scoped_shadow_and_provider_isolation
     ; Alcotest.test_case "selected and frozen policies survive recomposition" `Quick test_frozen_selection_and_endpoint
-    ; Alcotest.test_case "provider overlay cannot inherit bare permission" `Quick test_provider_overlay_cannot_inherit_seed_permission
     ; Alcotest.test_case "strict JSON and TOML usage declarations" `Quick test_json_rejection_and_catalog_usage_flag
   ]]

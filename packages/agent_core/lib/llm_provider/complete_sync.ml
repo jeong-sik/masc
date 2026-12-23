@@ -725,7 +725,7 @@ let complete_http
           =
           let http_codec = serialized.Complete_common.http_codec in
           let body_str = serialized.body in
-          let provider_name = Provider_registry.provider_name_of_config config in
+          let provider_name = Provider_config.string_of_provider_kind config.kind in
           let emit_status code =
             match on_http_status with
             | Some cb -> cb ~provider:provider_name ~model_id:config.model_id ~status:code

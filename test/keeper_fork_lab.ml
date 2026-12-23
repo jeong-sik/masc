@@ -18,7 +18,7 @@ let runtime ~base_path ~port =
     "[[models]]\nmodel_id=\"local-fork\"\nprovider_name=\"lab\"\nbase=\"openai_chat\"\nmax_context_tokens=4096\nmax_output_tokens=64\nsupports_tools=true\nsupports_native_streaming=false\n" in
   Agent_core.Llm_provider.Model_catalog.of_toml_string ~source:"fork-test" catalog
     |> require |> (fun models -> Agent_core.Llm_provider.Catalog_snapshot.publish
-      (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None));
+      (Masc_test_deps.admit_catalogs ~models:(Some models)));
   let path = Filename.concat base_path "runtime.toml" in
   Out_channel.with_open_bin path (fun output -> Printf.fprintf output {|[runtime]
 default = "main"

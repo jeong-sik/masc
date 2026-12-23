@@ -89,7 +89,7 @@ let with_config f =
        write_file catalog_path model_catalog;
        (match Llm_provider.Model_catalog.load_file catalog_path with
         | Error detail -> failf "the test model catalog must load: %s" detail
-        | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))));
+        | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)))));
        write_file path fixture;
        match Runtime.init_default ~config_path:path with
        | Error detail -> failf "the fixture runtime must initialize: %s" detail

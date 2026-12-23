@@ -113,7 +113,7 @@ let test_haiku_5_5_row_reaches_the_wire () =
   let model_id = "claude-haiku-5-5" in
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Haiku 5.5 wire" in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let messages = [ Llm_provider.Types.make_message ~role:User [ Text "hello" ] ] in
     let config ?temperature ?top_p ?top_k ?enable_thinking ?reasoning_effort () =
       Llm_provider.Provider_config.make
@@ -201,7 +201,7 @@ let test_haiku_prefill_admission () =
   let module P = Llm_provider in
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Haiku prefill" in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let user = P.Types.make_message ~role:User [ Text "hello" ] in
     let assistant = P.Types.make_message ~role:Assistant [ Text "Continue:" ] in
     let expected_refusal =
@@ -252,7 +252,7 @@ let test_documented_claude_prefill_exclusions () =
   let module P = Llm_provider in
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Claude prefill exclusions" in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let user = P.Types.make_message ~role:User [Text "hello"] in
     let assistant = P.Types.make_message ~role:Assistant [Text "Continue:"] in
     let prefill = [user; assistant] in
@@ -304,7 +304,7 @@ let test_claude_5_6_always_adaptive () =
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Claude 5.6 wire" in
   with_clean_model_catalog_override (fun () ->
     P.Catalog_snapshot.publish
-      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog));
     let messages = [ P.Types.make_message ~role:User [ Text "hello" ] ] in
     List.iter (fun model_id ->
       let config ?reasoning_effort enable_thinking =
@@ -335,7 +335,7 @@ let test_sonnet_5_5_thinking_modes_reach_the_wire () =
   let module Effort = Llm_provider.Reasoning_effort in
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Sonnet 5.5 wire" in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let messages = [ Llm_provider.Types.make_message ~role:User [ Text "hello" ] ] in
     let config ?enable_thinking ?reasoning_effort () =
       Llm_provider.Provider_config.make
@@ -448,7 +448,7 @@ let test_responses_sol_rejects_codex_only_ultra () =
   let module Effort = Llm_provider.Reasoning_effort in
   let catalog = Model_catalog_test_support.load_repo_model_catalog ~suite:"Responses Sol effort" in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let config effort = Config.make ~kind:OpenAI_compat
       ~provider_id:"openai-responses" ~model_id:"gpt-6-sol"
       ~base_url:"https://api.openai.com/v1" ~reasoning_effort:effort () in
@@ -739,7 +739,7 @@ let test_claude_rows_keep_sampling_parameters_off_the_wire () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"Claude sampling"
   in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let messages = [ Llm_provider.Types.make_message ~role:User [ Text "hello" ] ] in
     List.iter
       (fun (model_id, _) ->
@@ -771,7 +771,7 @@ let test_claude_rows_state_forced_tool_choice_as_the_api_takes_it () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"Claude tool_choice"
   in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     List.iter
       (fun (model_id, accepted) ->
          match Capabilities.for_model_id model_id with
@@ -1032,7 +1032,7 @@ let test_catalog_only_runtime_projects_serving_constraint () =
     |> Result.get_ok
   in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     match
       Capabilities.for_provider_model_id
         ~wire:None
@@ -1077,7 +1077,7 @@ let test_kimi_coding_rows_leave_temperature_out () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"kimi coding sampling"
   in
   with_clean_model_catalog_override (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     List.iter
       (fun model_id ->
         match
@@ -1371,7 +1371,7 @@ let test_openrouter_refreshed_efforts_reach_the_wire () =
   in
   with_clean_model_catalog_override (fun () ->
     Llm_provider.Catalog_snapshot.publish
-      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog));
     List.iter
       (fun (model_id, accepted, boolean_control) ->
          let config ?enable_thinking ?reasoning_effort () =
@@ -1531,13 +1531,16 @@ let test_provider_cache_session_wire_declarations () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"cache_session_wire"
   in
   let snapshot =
-    match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+    match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
     | Ok s -> s
     | Error err -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string err)
   in
-  let wire provider_id = Llm_provider.Catalog_snapshot.cache_session_wire snapshot ~provider_id in
+  let wire provider_id =
+    Llm_provider.Catalog_snapshot.policy_provider snapshot provider_id
+    |> Option.map (fun (_, provider) -> provider.Llm_provider.Model_catalog.cache_session_wire)
+  in
   let check_wire provider_id expected =
-    check bool (provider_id ^ " cache_session_wire") true (wire provider_id = expected)
+    check bool (provider_id ^ " cache_session_wire") true (wire provider_id = Some expected)
   in
   check_wire "openrouter" Llm_provider.Capability_vocab.Openrouter_session_id;
   check_wire "openai" Llm_provider.Capability_vocab.Prompt_cache_key;
@@ -1548,7 +1551,7 @@ let test_provider_cache_session_wire_declarations () =
   check_wire "claude" Llm_provider.Capability_vocab.No_cache_session_wire;
   check_wire "deepseek" Llm_provider.Capability_vocab.No_cache_session_wire;
   check_wire "xai" Llm_provider.Capability_vocab.No_cache_session_wire;
-  check_wire "undeclared-provider" Llm_provider.Capability_vocab.No_cache_session_wire;
+  check bool "an undeclared provider has none" true (wire "undeclared-provider" = None);
   match
     Model_catalog.of_toml_string
       ~source:"invalid cache_session_wire"
@@ -1571,7 +1574,7 @@ let test_openai_responses_developer_carrier_and_opt_out_declarations () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"openai-responses cache flags"
   in
   let snapshot =
-    match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+    match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
     | Ok s -> s
     | Error err -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string err)
   in
@@ -1640,7 +1643,7 @@ let test_openrouter_claude_prompt_cache_wire_declarations () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"openrouter prompt_cache_wire"
   in
   let snapshot =
-    match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+    match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
     | Ok s -> s
     | Error err -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string err)
   in
@@ -1695,27 +1698,32 @@ let test_provider_cache_session_header_declarations () =
       ~suite:"provider cache_session_header"
   in
   let snapshot =
-    match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+    match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
     | Ok s -> s
     | Error err -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string err)
+  in
+  let header provider_id =
+    Option.bind
+      (Llm_provider.Catalog_snapshot.policy_provider snapshot provider_id)
+      (fun (_, provider) -> provider.Llm_provider.Model_catalog.cache_session_header)
   in
   check
     (option string)
     "opencode_go declares x-opencode-session"
     (Some "x-opencode-session")
-    (Llm_provider.Catalog_snapshot.cache_session_header snapshot ~provider_id:"opencode_go");
+    (header "opencode_go");
   check
     (option string)
     "xai declares x-grok-conv-id"
     (Some "x-grok-conv-id")
-    (Llm_provider.Catalog_snapshot.cache_session_header snapshot ~provider_id:"xai");
+    (header "xai");
   List.iter
     (fun provider_id ->
        check
          (option string)
          (provider_id ^ " declares x-session-id")
          (Some "x-session-id")
-         (Llm_provider.Catalog_snapshot.cache_session_header snapshot ~provider_id))
+         (header provider_id))
     [ "glm"; "glm-coding"; "kimi"; "kimi_coding"; "kimi_coding_anthropic" ];
   List.iter
     (fun provider_id ->
@@ -1723,7 +1731,7 @@ let test_provider_cache_session_header_declarations () =
          (option string)
          (provider_id ^ " defaults cache_session_header None")
          None
-         (Llm_provider.Catalog_snapshot.cache_session_header snapshot ~provider_id))
+         (header provider_id))
     [ "openrouter"; "openai"; "openai-responses"; "claude"; "mistral" ];
   let parse_provider_header raw_header =
     Model_catalog.of_toml_string
@@ -1781,7 +1789,7 @@ let test_vendor_docs_ssot_catalog_alignment () =
     Model_catalog_test_support.load_repo_model_catalog ~suite:"vendor docs SSOT alignment"
   in
   let snapshot =
-    Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None
+    Agent_core_test_deps.admit_catalogs ~models:(Some catalog)
   in
   with_clean_model_catalog_override (fun () ->
     Llm_provider.Catalog_snapshot.publish snapshot;
@@ -1905,7 +1913,7 @@ let test_text_only_catalog_rows_and_mistral_medium_35 () =
   in
   with_clean_model_catalog_override (fun () ->
     Llm_provider.Catalog_snapshot.publish
-      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+      (Agent_core_test_deps.admit_catalogs ~models:(Some catalog));
     let resolve ?provider model_id =
       let caps =
         match provider with

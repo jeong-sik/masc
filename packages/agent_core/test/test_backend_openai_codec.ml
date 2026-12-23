@@ -469,13 +469,13 @@ let test_parse_reasoning_details_and_tool_calls_coexist () =
 
 let test_deepseek_direct_low_by_model () =
   let entry =
-    match Provider_registry.find (Provider_registry.default ()) "deepseek" with
+    match Catalog_snapshot.find (Catalog_snapshot.current ()) "deepseek" with
     | Some entry -> entry
     | None -> Alcotest.fail "direct DeepSeek provider is absent"
   in
   let config model_id =
-    Provider_config.make ~kind:entry.defaults.kind ~provider_id:entry.name ~model_id
-      ~base_url:entry.defaults.base_url ~request_path:entry.defaults.request_path
+    Provider_config.make ~kind:entry.kind ~provider_id:entry.id ~model_id
+      ~base_url:entry.base_url ~request_path:entry.request_path
       ~max_tokens:128 ~enable_thinking:true ~reasoning_effort:Reasoning_effort.Low ()
   in
   let messages = [msg User [Text "Compare the receipts"]] in
@@ -523,12 +523,12 @@ let test_deepseek_direct_low_by_model () =
 (* #27924: the shipped native Chat binding must transmit M3.1's depth
    control through the same final serializer as a completion request. *)
 let test_minimax_m31_native_effort () =
-  let entry = match Provider_registry.find (Provider_registry.default ()) "minimax" with
+  let entry = match Catalog_snapshot.find (Catalog_snapshot.current ()) "minimax" with
     | Some entry -> entry
     | None -> Alcotest.fail "native MiniMax provider is absent" in
-  let config = Provider_config.make ~kind:entry.defaults.kind ~provider_id:entry.name
-      ~model_id:"MiniMax-M3.1-Flash" ~base_url:entry.defaults.base_url
-      ~request_path:entry.defaults.request_path ~max_tokens:128 () in
+  let config = Provider_config.make ~kind:entry.kind ~provider_id:entry.id
+      ~model_id:"MiniMax-M3.1-Flash" ~base_url:entry.base_url
+      ~request_path:entry.request_path ~max_tokens:128 () in
   let accepted = [Reasoning_effort.Low;Medium;High;XHigh;Max] in
   let caps = match Provider_config.capabilities_for_config_model config with
     | Some caps -> caps | None -> Alcotest.fail "native M3.1 model is absent" in

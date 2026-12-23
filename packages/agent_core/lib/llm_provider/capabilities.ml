@@ -797,8 +797,8 @@ let%test "for_model_id glm-5v has vision" =
    Fixtures are strict TOML snapshots, parsed through the same constructor as
    deployment catalogs; they are not auto-synced with [models.toml]. *)
 let%test_module "catalog fixtures" = (module struct
-let admit_fixture_catalogs ~models ~providers =
-  match Catalog_snapshot.of_catalogs ~models ~providers with
+let admit_fixture_catalogs ~models =
+  match Catalog_snapshot.of_model_catalog models with
   | Ok snapshot -> snapshot
   | Error error -> failwith (Catalog_snapshot.error_to_string error)
 ;;
@@ -1166,7 +1166,7 @@ max_output_tokens = 32000
 (* Installs [test_catalog] as the runtime override for the duration of [f],
    then clears the override so subsequent lookups use the embedded catalog. *)
 let with_test_catalog f =
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (test_catalog)) ~providers:(None));
+  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (test_catalog)));
   Fun.protect ~finally:Catalog_snapshot.reset f
 ;;
 
@@ -1229,7 +1229,7 @@ let%test "for_model_id catalog miss returns None" =
 ;;
 
 let%test "for_model_id empty catalog returns None" =
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (Model_catalog.empty)) ~providers:(None));
+  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (Model_catalog.empty)));
   Fun.protect ~finally:Catalog_snapshot.reset (fun () ->
     Option.is_none (for_model_id "qwen3-32b"))
 ;;
@@ -1238,18 +1238,18 @@ let%test "Anthropic thinking policy resolves from the model catalog declaration"
   Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some ((test_catalog_of_toml {|[[models]]
 model_id = "declared-anthropic-model"
 anthropic_thinking_control = "adaptive_default"
-|}))) ~providers:(None));
+|}))));
   Fun.protect ~finally:Catalog_snapshot.reset (fun () ->
     anthropic_thinking_control_for_model_id "declared-anthropic-model"
     = Some Anthropic_adaptive_default)
 ;;
 
 let%test "Anthropic thinking policy reads composed JSON declaration" =
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (Model_catalog.empty)) ~providers:(None));
+  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some (Model_catalog.empty)));
   let manifest = Capability_manifest.of_json (Yojson.Safe.from_string
     {|{"schema_version":2,"models":[{"model_id":"manifest-anthropic-model","anthropic_thinking_control":"adaptive_disabled_through_high"}]}|})
     |> Result.get_ok in
-  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some ((Model_catalog.with_model_overrides Model_catalog.empty manifest))) ~providers:(None));
+  Catalog_snapshot.publish (admit_fixture_catalogs ~models:(Some ((Model_catalog.with_model_overrides Model_catalog.empty manifest))));
   Fun.protect
     ~finally:(fun () ->
       Catalog_snapshot.reset ())
@@ -1267,7 +1267,7 @@ let%test "Anthropic thinking policy on a provider-qualified row resolves by prov
 model_id = "provider-scoped-anthropic-model"
 provider_name = "deepseek-anthropic"
 anthropic_thinking_control = "always_adaptive"
-|}))) ~providers:(None));
+|}))));
   Fun.protect ~finally:Catalog_snapshot.reset (fun () ->
     anthropic_thinking_control_for_provider_model_id
       ~provider:(Model_catalog.Declared_provider "deepseek-anthropic")

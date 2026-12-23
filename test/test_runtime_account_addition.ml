@@ -277,7 +277,7 @@ suggested_clients = ["codex"]
 max_context_tokens = 65536
 |} |> Result.get_ok in
   let declarations =
-    Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers:None
+    Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog)
     |> Result.get_ok
   in
   let rows = M.models_for_snapshot M.Codex declarations |> Result.get_ok in

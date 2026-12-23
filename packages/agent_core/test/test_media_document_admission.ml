@@ -343,7 +343,7 @@ let test_catalog_row_can_declare_document_input () =
   in
   (Llm_provider.Catalog_snapshot.reset ());
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     let declares model_id =
       Capabilities.for_model_id model_id
       |> Option.map (fun (c : Capabilities.capabilities) -> c.supports_document_input)

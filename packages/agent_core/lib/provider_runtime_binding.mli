@@ -1,7 +1,7 @@
 (** Read-only runtime provider bindings.
 
-    This module exposes the provider catalog / registry facts that embedding
-    applications need without exposing registry mutation. It is intentionally
+    This module exposes the provider facts of the admitted model catalog that
+    embedding applications need. It is intentionally
     coordinator-neutral: downstream applications may project local policy over
     these bindings, but AGENT_CORE owns provider/model identity and capability truth.
 
@@ -30,16 +30,14 @@ type t = private
   ; capabilities : capabilities option
     (** [None] is an explicitly models-only provider: inspect the selected exact
         model policy rather than inventing a provider-wide capability record. *)
-  ; available : bool
-  ; credential_scope : string option
   ; declarations : Llm_provider.Catalog_snapshot.t
     (** Immutable catalog selection owning this binding; construction and record
         updates are restricted to this module. *)
   }
 
 val all_from_declarations : Llm_provider.Catalog_snapshot.t -> t list
-(** Project exactly one admitted provider snapshot. Credentials are observed
-    at this edge; model request policy is not resolved by metadata projection. *)
+(** Project exactly one admitted provider snapshot. Model request policy is not
+    resolved by metadata projection. *)
 
 val find_in_declarations : Llm_provider.Catalog_snapshot.t -> string -> t option
 (** Select id or alias from the same immutable snapshot used for listing. *)

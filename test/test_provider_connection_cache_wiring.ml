@@ -181,7 +181,7 @@ let publish_streaming_model ~sw =
   match Llm_provider.Model_catalog.of_toml_string ~source:"cache-wiring" source with
   | Ok catalog ->
     Llm_provider.Catalog_snapshot.publish
-      (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
+      (Masc_test_deps.admit_catalogs ~models:(Some catalog))
   | Error error -> Alcotest.fail error
 ;;
 

@@ -68,7 +68,7 @@ let with_fixture run =
       "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 8192\nmax_output_tokens = 128\nsupports_tools = true\nsupports_native_streaming = false\n" model_id in
   (match Llm_provider.Model_catalog.of_toml_string ~source:"verdict-lifecycle" catalog with
    | Ok models -> Llm_provider.Catalog_snapshot.publish
-       (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None)
+       (Masc_test_deps.admit_catalogs ~models:(Some models))
    | Error detail -> fail detail);
   let meta = match Masc_test_deps.meta_of_json_fixture
       (`Assoc ["name", `String keeper_name; "trace_id", `String "verdict-lifecycle"]) with

@@ -99,7 +99,7 @@ let with_model_catalog f =
        match Llm_provider.Model_catalog.load_file path with
        | Error detail -> failf "test AGENT_CORE model catalog must load: %s" detail
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
          f ())
 ;;
 

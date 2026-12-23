@@ -195,7 +195,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
       (Printf.sprintf "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"anthropic\"\nmax_context_tokens = %d\nmax_output_tokens = %d\nsupports_tools = true\nsupports_native_streaming = false\n"
          model_id window reserved_output_tokens)) in
   Llm_provider.Catalog_snapshot.publish
-    (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+    (Masc_test_deps.admit_catalogs ~models:(Some catalog));
   let runtime_path = Filename.concat base_path "runtime.toml" in
   Fs_compat.save_file runtime_path (Printf.sprintf {|[runtime]
 default = "main"

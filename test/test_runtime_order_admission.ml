@@ -137,7 +137,7 @@ let with_catalog test () =
   (match Llm_provider.Model_catalog.of_toml_string ~source:"order admission" catalog with
    | Error detail -> fail detail
    | Ok models ->
-     (match Llm_provider.Catalog_snapshot.of_catalogs ~models:(Some models) ~providers:None with
+     (match Llm_provider.Catalog_snapshot.of_model_catalog (Some models) with
       | Error error -> fail (Llm_provider.Catalog_snapshot.error_to_string error)
       | Ok snapshot -> Llm_provider.Catalog_snapshot.publish snapshot));
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) test

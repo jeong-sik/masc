@@ -73,7 +73,7 @@ let test_a_large_request_reaches_the_peer_and_a_refusal_moves_the_lane () =
   write catalog_path (catalog_row "fixture" ^ catalog_row "overflow");
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Error detail -> fail detail
-   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))));
+   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)))));
   let config_path = Filename.concat base_path "runtime.toml" in
   let runtime_of account = account ^ "." ^ model_id in
   let own_runtime = runtime_of "fixture" and refusing_runtime = runtime_of "overflow" in

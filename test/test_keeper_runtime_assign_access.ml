@@ -76,7 +76,7 @@ let with_model_catalog f =
        | Error msg -> Alcotest.failf "test model catalog should load: %s" msg
        | Ok catalog ->
          Llm_provider.Catalog_snapshot.publish
-           (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None);
+           (Masc_test_deps.admit_catalogs ~models:(Some catalog));
          f ())
 ;;
 

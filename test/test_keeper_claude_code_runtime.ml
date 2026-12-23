@@ -2934,7 +2934,7 @@ accepted_reasoning_efforts = [%s]
         Printf.sprintf "%S" (Llm_provider.Reasoning_effort.to_string effort)) http_accepted)) in
     let catalog = Llm_provider.Model_catalog.of_toml_string
         ~source:"Claude selected-declaration fixture" source |> require_ok Fun.id in
-    (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
     match Llm_provider.Capabilities.for_model_id "claude-fixture" with
     | Some caps -> check bool "the controlled HTTP ladder is actually loaded" true
         (caps.accepted_reasoning_efforts=Some http_accepted)

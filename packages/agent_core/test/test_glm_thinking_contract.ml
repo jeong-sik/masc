@@ -13,7 +13,7 @@ let with_catalog f =
   match Model_catalog.load_file path with
   | Error message -> Alcotest.fail message
   | Ok catalog ->
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     Fun.protect f ~finally:restore
 ;;
 

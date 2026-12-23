@@ -259,7 +259,7 @@ base = "anthropic"
   let module Snapshot = Llm_provider.Catalog_snapshot in
   let original = Snapshot.current () in
   let publish image =
-    match Snapshot.of_catalogs ~models:(Some (load image)) ~providers:None with
+    match Snapshot.of_model_catalog (Some (load image)) with
     | Ok snapshot -> Snapshot.publish snapshot
     | Error error -> Alcotest.fail (Snapshot.error_to_string error) in
   Fun.protect ~finally:(fun () -> Snapshot.publish original) (fun () ->
@@ -605,7 +605,7 @@ auth = "api-key"
 capabilities_base = "openai_chat"
 |} |> Result.get_ok in
   Fun.protect ~finally:(fun () -> Snapshot.publish original) (fun () ->
-    Snapshot.publish (Snapshot.of_catalogs ~models:(Some replacement) ~providers:None |> Result.get_ok);
+    Snapshot.publish (Snapshot.of_model_catalog (Some replacement) |> Result.get_ok);
     let spec = Runtime_setup_spec.of_json ~declarations:original input |> Result.get_ok in
     let fresh = parse_setup input in
     Alcotest.(check bool) "the changed declaration does not admit the prior connection"

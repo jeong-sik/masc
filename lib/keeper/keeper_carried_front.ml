@@ -532,21 +532,28 @@ type refusal_scope =
   | For_runtime of string
   | Seed_only
 
-let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =
+(* What a trace's turn records say before any history is in hand: the newest
+   recorded front with its turn, and the refusal the scope asks about. *)
+type recorded =
+  { newest_front : (int * Model_input_front.Stored.t) option
+  ; refusal : refusal_scan
+  ; unreadable : unreadable_records option
+  }
+
+let read_recorded ~config ~keeper_name ~trace_id ~scope =
   let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
   match current_generation_floor ~config ~keeper_name ~trace_id with
-  | Error refusal ->
-    { no_seed_read with boundary_error = Some (floor_refusal_to_string refusal) }
+  | Error refusal -> Error refusal
   | Ok generation_floor ->
     let unreadable = ref None in
-    let seed = ref None in
+    let newest_front = ref None in
     let refusal = ref Undecided in
     let exception Trace_boundary in
     (* Count observations, not intervening rows. A direct retry may reuse its
        turn number, so the last stored response is the latest observation.
        A different trace is the durable generation boundary; a counted reset
        in the turn log is the same-trace boundary after a clear. The scan
-       ends once it holds the seed and, for [For_runtime], that runtime's own
+       ends once it holds a front and, for [For_runtime], that runtime's own
        newest response or refusal; another runtime's response may stand
        between the two. *)
     (try
@@ -565,10 +572,10 @@ let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =
                | For_runtime runtime_id ->
                  refusal := scan_refusal ~runtime_id !refusal record
                | Seed_only -> ());
-              (match !seed with
+              (match !newest_front with
                | Some _ -> ()
-               | None -> seed := newest_recorded_front ~trace_id [ record ]);
-              (match !seed, scope, !refusal with
+               | None -> newest_front := newest_recorded_front ~trace_id [ record ]);
+              (match !newest_front, scope, !refusal with
                | Some _, Seed_only, _ | Some _, For_runtime _, (Answered | Refused _) -> Some ()
                | None, (Seed_only | For_runtime _), _ | Some _, For_runtime _, Undecided -> None)
             | Error first_reason ->
@@ -581,7 +588,31 @@ let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =
               None)
           : unit list)
      with Trace_boundary -> ());
-    { (in_history ~openings ~seed:!seed ~refusal:!refusal) with unreadable = !unreadable }
+    Ok { newest_front = !newest_front; refusal = !refusal; unreadable = !unreadable }
+;;
+
+let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =
+  match read_recorded ~config ~keeper_name ~trace_id ~scope with
+  | Error refusal ->
+    { no_seed_read with boundary_error = Some (floor_refusal_to_string refusal) }
+  | Ok { newest_front; refusal; unreadable } ->
+    { (in_history ~openings ~seed:newest_front ~refusal) with unreadable }
+;;
+
+(* The places [seed_of_recorded] looks for a front. *)
+let message_of_recorded = function
+  | Model_input_front.Stored.(
+      At_atom witness | From_first_atom witness | After_history witness) ->
+    Some witness.Model_input_front.Stored.message
+  | Model_input_front.Stored.Empty_history -> Some 0
+  | Model_input_front.Stored.(Floor | Handoff_list) -> None
+;;
+
+let recorded_front_message ~config ~keeper_name ~trace_id =
+  read_recorded ~config ~keeper_name ~trace_id ~scope:Seed_only
+  |> Result.map (fun { newest_front; refusal = (_ : refusal_scan); unreadable = _ } ->
+    Option.bind newest_front (fun ((_ : int), front) -> message_of_recorded front))
+  |> Result.map_error floor_refusal_to_string
 ;;
 
 let for_history ~digest_at (seed : seed) =

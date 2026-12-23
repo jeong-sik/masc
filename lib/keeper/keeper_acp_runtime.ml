@@ -2041,10 +2041,11 @@ let first_atom_with_row
 (* What the fresh session after a rollover or an overflow retry starts from
    decides the list both ACP producers compact. That start sends the handoff
    list when it holds anything, else the run's message history
-   ({!Start_list.load}). The history is [initial_messages], never a
-   projected start window: a boundary covers everything before it, so the
-   turns in front of the window would count as archived and the watermark
-   would prune their rows. *)
+   ({!Start_list.load}). The history is the whole one, never a projected
+   start window: a boundary covers everything before it, so the turns in
+   front of the window would count as archived and the watermark would prune
+   their rows. A turn may hold only the end of it, so it is read when the
+   list to compact turns out to need it. *)
 type next_start =
   | Handoff_list of Agent_core.Types.message list
   (* The handoff list, when a summary applies or its rows reach back to the
@@ -2077,19 +2078,37 @@ type next_start =
      start sends it while the store stays unreadable, so the most recent
      atoms stay whole. *)
 
-let next_start_list ~keepers_dir ~keeper_id ~history =
+(* Why no epoch committed: the store that would hold it failed, or the
+   messages before the turn's list could not be read back. *)
+type compaction_refusal =
+  | Store_failed of Keeper_compaction.store_error
+  | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
+
+let compaction_refusal_to_string = function
+  | Store_failed error -> Keeper_compaction.store_error_to_string error
+  | Earlier_history_unread error ->
+    "the messages before the turn's list were not read: "
+    ^ Keeper_checkpoint_store.before_base_error_to_string error
+;;
+
+let next_start_list ~keepers_dir ~keeper_id ~history_front ~initial_messages =
+  let whole_history () =
+    Keeper_turn_history.whole history_front initial_messages
+    |> Result.map_error (fun error -> Earlier_history_unread error)
+  in
   match Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id with
   | Ok ({ Keeper_canonical_turn_store.anchor = Some _; turns_after_anchor = _ } as handoff) ->
     Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
   | Ok ({ Keeper_canonical_turn_store.anchor = None; turns_after_anchor = rows } as handoff) ->
+    let+ history = whole_history () in
     (match first_atom_with_row ~rows history with
      | _, Some 0, _ | _, None, 0 ->
-       Ok (Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff))
-     | history, Some before_rows, _ -> Ok (History_before_rows { history; before_rows })
-     | history, None, atom_count -> Ok (History_without_rows { history; atom_count }))
+       Handoff_list (Keeper_canonical_turn_store.handoff_messages handoff)
+     | history, Some before_rows, _ -> History_before_rows { history; before_rows }
+     | history, None, atom_count -> History_without_rows { history; atom_count })
   | Error (Keeper_canonical_turn_store.Compaction_store err) ->
     (* The compaction would fail on the same store. *)
-    Error err
+    Error (Store_failed err)
   | Error
       ((Keeper_canonical_turn_store.Sqlite_error _
        | Keeper_canonical_turn_store.Corrupt_record _
@@ -2098,7 +2117,8 @@ let next_start_list ~keepers_dir ~keeper_id ~history =
       ~keeper_name:keeper_id
       "ACP compaction uses the message history; handoff list unreadable: %s"
       (Keeper_canonical_turn_store.store_error_to_string err);
-    Ok (History_list history)
+    let+ history = whole_history () in
+    History_list history
 ;;
 
 let compact_prefix ~keepers_dir ~keeper_id ~trigger ~frame ~messages ~prefix =
@@ -2186,8 +2206,10 @@ let compact_rows_after_summary ?keep_ratio ~keepers_dir ~keeper_id ~trigger hand
 ;;
 
 (* [Error] only when no epoch committed. *)
-let compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history () =
-  let* start = next_start_list ~keepers_dir ~keeper_id ~history in
+let compact_next_start_list
+      ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history_front ~initial_messages ()
+  =
+  let* start = next_start_list ~keepers_dir ~keeper_id ~history_front ~initial_messages in
   let compact_history ~messages ~prefix =
     compact_prefix
       ~keepers_dir
@@ -2196,11 +2218,13 @@ let compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~histor
       ~frame:Keeper_compaction_atom.Message_history
       ~messages
       ~prefix
+    |> Result.map_error (fun error -> Store_failed error)
   in
   match start with
   | Handoff_list source ->
     compact_handoff_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger source
     |> Result.map compacted_or_nothing_new
+    |> Result.map_error (fun error -> Store_failed error)
   | History_list source ->
     let messages, prefix = split_older_for_rollover ?keep_ratio source in
     compact_history ~messages ~prefix |> Result.map compacted_or_nothing_new
@@ -2221,21 +2245,6 @@ let compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~histor
             (Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id)))
 ;;
 
-(* The history a compaction runs over: a tail joined to its messages before
-   the base, so the keep ratio and the coverage it writes are the whole
-   history's. A tail whose earlier messages cannot be read skips the
-   compaction. *)
-let whole_history_for_compaction ~keeper_id ~history_front initial_messages =
-  match Keeper_turn_history.whole history_front initial_messages with
-  | Ok history -> Some history
-  | Error error ->
-    Log.Keeper.warn
-      ~keeper_name:keeper_id
-      "ACP compaction skipped: %s"
-      (Keeper_checkpoint_store.before_base_error_to_string error);
-    None
-;;
-
 let compact_for_rollover
       ?keep_ratio
       ~keepers_dir
@@ -2249,18 +2258,16 @@ let compact_for_rollover
     Keeper_compaction.Provider_counted_window
       { used_tokens = rollover.used_tokens; limit_tokens = rollover.limit_tokens }
   in
-  match whole_history_for_compaction ~keeper_id ~history_front initial_messages with
-  | None -> ()
-  | Some history ->
-    (match
-       compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history ()
-     with
-     | Ok (Start_compacted | Nothing_new | Rows_kept_whole | History_cleared) -> ()
-     | Error err ->
-       Log.Keeper.warn
-         ~keeper_name:keeper_id
-         "proactive ACP context rollover compaction skipped: %s"
-         (Keeper_compaction.store_error_to_string err))
+  match
+    compact_next_start_list
+      ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history_front ~initial_messages ()
+  with
+  | Ok (Start_compacted | Nothing_new | Rows_kept_whole | History_cleared) -> ()
+  | Error refusal ->
+    Log.Keeper.warn
+      ~keeper_name:keeper_id
+      "proactive ACP context rollover compaction skipped: %s"
+      (compaction_refusal_to_string refusal)
 ;;
 
 type history_update =
@@ -2919,6 +2926,7 @@ let run_without_lifecycle
         ~keepers_dir
         ~keeper_id:keeper_name
         ~prefer_handoff
+        ~history_front
         ~initial:initial_messages
         messages
     in
@@ -2926,11 +2934,7 @@ let run_without_lifecycle
     | Start_list.From_turn messages ->
       let first_message = Keeper_turn_history.front_first_message history_front in
       (* The same list the host composes from, so atom positions agree. *)
-      let openings =
-        Runtime_model_input_tail_window.openings_from
-          ~first_message
-          (Runtime_model_input_tail_window.for_compaction_replay messages)
-      in
+      let openings = Runtime_model_input_tail_window.openings_from ~first_message messages in
       let carried_front_seed =
         match Keeper_request_source.trace_id input_source with
         | None -> carried_front_seed
@@ -4185,18 +4189,16 @@ let compact_once_for_overflow_with
     let trigger =
       overflow_trigger ~input_limit ~previous_capacity ~refused_sent_bytes ~capacity
     in
-    match whole_history_for_compaction ~keeper_id ~history_front initial_messages with
-    | None -> ()
-    | Some history ->
-      (match
-         compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history ()
-       with
-       | Ok outcome -> if run_compacted outcome then already_compacted := true
-       | Error err ->
-         Log.Keeper.warn
-           ~keeper_name:keeper_id
-           "ACP context overflow compaction skipped: %s"
-           (Keeper_compaction.store_error_to_string err)))
+    match
+      compact_next_start_list
+        ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history_front ~initial_messages ()
+    with
+    | Ok outcome -> if run_compacted outcome then already_compacted := true
+    | Error refusal ->
+      Log.Keeper.warn
+        ~keeper_name:keeper_id
+        "ACP context overflow compaction skipped: %s"
+        (compaction_refusal_to_string refusal))
 ;;
 
 let compact_once_for_overflow
@@ -4490,6 +4492,10 @@ module For_testing = struct
   let split_older_for_rollover = split_older_for_rollover
 
   type nonrec next_start = next_start
+
+  type nonrec compaction_refusal = compaction_refusal =
+    | Store_failed of Keeper_compaction.store_error
+    | Earlier_history_unread of Keeper_checkpoint_store.before_base_error
 
   let next_start_list = next_start_list
 

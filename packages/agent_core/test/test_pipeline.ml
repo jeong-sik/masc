@@ -1806,6 +1806,43 @@ let with_execution_test_dir prefix f =
   f ~env ~sw ~runtime ~dir
 ;;
 
+(* A run can hold only the end of its history, and a restart the whole one. The
+   position of the message it started from is of the whole. *)
+let test_an_input_is_found_by_its_place_in_the_whole_history () =
+  with_execution_test_dir "agent_core-input-place-"
+  @@ fun ~env ~sw ~runtime:_ ~dir ->
+  let runtime =
+    match Internal_runtime.create ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domain_count:1 with
+    | Ok runtime -> runtime
+    | Error error -> Alcotest.fail (Internal_runtime.create_error_to_string error)
+  in
+  let earlier = List.map Types.user_msg [ "first"; "second" ] in
+  let input = Types.user_msg "third" in
+  let locator =
+    match
+      Internal_writer.run ~codec:(Internal_codec.of_runtime runtime) ~dir (fun ~sw:_ writer ->
+        match Internal_scope.start ~writer ~agent_name:"input-place" with
+        | Ok scope ->
+          Internal_scope.bind_input
+            (Internal_scope.scope_locator scope)
+            ~index:(List.length earlier)
+            input
+        | Error error -> Alcotest.fail (Internal_scope.error_to_string error))
+    with
+    | Ok locator -> locator
+    | Error error -> Alcotest.fail (Internal_writer.scope_failure_to_string error)
+  in
+  let found ~first_message messages =
+    Result.is_ok (Internal_scope.verify_input locator ~first_message ~messages ~supplied:None)
+  in
+  Alcotest.(check bool) "in the whole history" true (found ~first_message:0 (earlier @ [ input ]));
+  Alcotest.(check bool) "in its end" true
+    (found ~first_message:(List.length earlier) [ input ]);
+  Alcotest.(check bool) "not in an end taken for the whole" false (found ~first_message:0 [ input ]);
+  Alcotest.(check bool) "not in an end that starts after it" false
+    (found ~first_message:(List.length earlier + 1) [ input ])
+;;
+
 let test_terminal_disposition_retires_settled_provider_failure () =
   with_execution_test_dir "agent_core-agent-terminal-failure-"
   @@ fun ~env ~sw ~runtime ~dir ->
@@ -6950,6 +6987,10 @@ let () =
             "terminal disposition observes cancellation"
             `Quick
             test_terminal_disposition_observes_cancellation
+        ; Alcotest.test_case
+            "an input is found by its place in the whole history"
+            `Quick
+            test_an_input_is_found_by_its_place_in_the_whole_history
         ; Alcotest.test_case
             "parent switch cancellation commits native terminal"
             `Quick

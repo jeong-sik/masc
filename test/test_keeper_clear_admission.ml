@@ -313,6 +313,7 @@ let test_undecodable_checkpoint_is_removed () =
     ~base_path:config.base_path ~keeper_name:meta.name (fun () ->
       match
         Context.load_context_from_checkpoint_classified ~keeper_name:meta.name ~trace_id ~base_dir
+          ~from:0
       with
       | _, Context.Checkpoint_absent -> ()
       | _, Context.Checkpoint_loaded _ -> fail "next turn loaded a checkpoint"

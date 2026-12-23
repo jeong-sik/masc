@@ -27,6 +27,14 @@ let goal = "Write the fixture norm into the constitution, then confirm it."
 let article_text = "The original request owns this norm."
 let speaker = Keeper_input_speaker.Person Keeper_input_speaker.Owner
 let require label = function Ok value -> value | Error _ -> fail (label ^ " failed")
+(* What the Keeper had saved when the message came: more than its turn reads.
+   The turns closed after messages 100, 240 and 260, and the turn holds its
+   history from message 240 on. *)
+let saved_history = Closed_turns_fixture.exchanges ~session_id 130
+let saved_turn_ends = [100; 240; 260]
+let turn_reads_from = 240
+let texts messages = List.map (fun (message : Agent_core.Types.message) ->
+  Agent_core.Types.text_of_content message.content) messages
 let operation_id = Keeper_chat_operation.Operation_id.of_string "ingress-native-operation"
   |> require "operation ID"
 let source =
@@ -345,7 +353,19 @@ streaming = false
     let meta = Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper_name;
       "trace_id", `String session_id; "activation_mode", `String "manual"])
       |> require "meta" in
-    Keeper_meta_store.replace_snapshot config meta |> require "persist meta");
+    Keeper_meta_store.replace_snapshot config meta |> require "persist meta";
+    Closed_turns_fixture.save ~keeper_name ~session_dir:(Keeper_fs.keeper_session_dir config session_id)
+      ~session_id saved_history saved_turn_ends;
+    ignore (Masc_test_deps.write_closed_turn_log ~keepers_dir:(Workspace.keepers_runtime_dir config)
+        ~keeper_name ~trace_id:session_id saved_turn_ends : Masc_test_deps.turn_log_closing list);
+    match Keeper_turn_start.read ~config ~meta ~base_dir:(Keeper_types_support.session_base_dir_ config)
+            ~runtime_id ~model_choice:None with
+    | Ok {Keeper_turn_start.saved = Loaded (Keeper_turn_history.Tail _ as history); _} ->
+      check int "the turn reads the end of its history" turn_reads_from
+        (Keeper_turn_history.first_message history)
+    | Ok {Keeper_turn_start.saved = (Loaded (Keeper_turn_history.Full _) | Absent | Superseded); _} ->
+      fail "the turn does not read the end of its history"
+    | Error error -> fail (Checkpoint.checkpoint_load_error_to_string error));
   let meta = Keeper_meta_store.read_meta config keeper_name |> require "load meta" |> Option.get in
   ignore (Keeper_registry.For_testing.register ~base_path:root keeper_name meta);
   Eio.Switch.on_release sw (fun () -> Keeper_registry.For_testing.unregister ~base_path:root keeper_name);
@@ -425,6 +445,8 @@ streaming = false
         call
       | No_native_call | Active _ | Terminal_unacknowledged _ -> fail "real ingress omitted its retirable native terminal receipt" in
     let checkpoint = retained ~session_dir terminal_call.checkpoint in
+    check (list string) "the call's checkpoint holds the messages the turn did not read"
+      (texts saved_history) (texts (List.take (List.length saved_history) checkpoint.messages));
     check_original_input checkpoint;
     check int "final checkpoint includes target result once" 1 (List.length (target_results checkpoint));
     (match !resumed_proof with

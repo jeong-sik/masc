@@ -1243,6 +1243,33 @@ let test_a_range_from_a_tail_is_the_whole_history_range () =
     [ 0; 1; 4; 5; 8; 9; 12 ]
 ;;
 
+(* A request opens at the later of its own place and the lane's capacity cut.
+   A tail that starts at or before the grid line before the place opens it at
+   the message the whole history does, whatever the capacity is (RFC
+   keeper-checkpoint-cost-follows-what-a-turn-touches, S3f). *)
+let test_a_tail_from_the_line_before_a_place_opens_where_the_whole_history_does () =
+  let openers = [ 0; 1; 4; 5; 8; 9; 12 ] in
+  let opens_at ~first_message ~available_bytes ~place =
+    let list = List.drop first_message grid_history in
+    let first_atom = (grid_cut ~first_message ~available_bytes list).dropped_atoms in
+    Int.max place (Window.sends_from (Window.openings_from ~first_message list) ~first_atom)
+  in
+  List.iter
+    (fun place ->
+       let line = Window.grid_line_at_or_below ~quantum:grid_window (Int.max 0 (place - 1)) in
+       List.filter (fun first_message -> first_message <= line) openers
+       |> List.iter (fun first_message ->
+         for whole_messages = 1 to List.length grid_history do
+           let available_bytes = (1_000 * whole_messages) + 500 in
+           Alcotest.(check int)
+             (Printf.sprintf "place %d on a tail from message %d with %d bytes" place first_message
+                available_bytes)
+             (opens_at ~first_message:0 ~available_bytes ~place)
+             (opens_at ~first_message ~available_bytes ~place)
+         done))
+    openers
+;;
+
 let test_a_request_start_on_a_tail_is_a_whole_history_number () =
   let whole = Window.openings numbered_history in
   let tail = Window.openings_from ~first_message:tail_first_message numbered_tail in
@@ -1365,6 +1392,8 @@ let () =
             test_the_grid_counts_message_numbers
         ; Alcotest.test_case "a tail cuts where the whole history does" `Quick
             test_a_tail_cuts_where_the_whole_history_does
+        ; Alcotest.test_case "a tail from the line before a place opens where the whole does" `Quick
+            test_a_tail_from_the_line_before_a_place_opens_where_the_whole_history_does
         ; Alcotest.test_case "an empty tail announces only omitted history" `Quick
             test_empty_tail_announces_only_omitted_history
         ; Alcotest.test_case "a range from a tail is the whole history's range" `Quick

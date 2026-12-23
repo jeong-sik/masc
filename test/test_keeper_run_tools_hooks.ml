@@ -626,7 +626,7 @@ let test_gate_causal_initial_is_request_local () =
 
 let test_gate_history_keeps_newest_within_budget () =
   let messages = List.init 200 bulky_message in
-  let kept, omitted = Setup.gate_history_slice messages in
+  let kept, omitted = Setup.gate_history_slice ~first_message:0 messages in
   check bool "slice stays inside the declared budget" true
     (encoded_bytes kept <= Setup.gate_history_budget_bytes);
   check bool "older messages were dropped" true (omitted > 0);
@@ -644,9 +644,23 @@ let test_gate_history_keeps_newest_within_budget () =
 
 let test_gate_history_short_history_is_whole () =
   let messages = List.init 3 bulky_message in
-  let kept, omitted = Setup.gate_history_slice messages in
+  let kept, omitted = Setup.gate_history_slice ~first_message:0 messages in
   check int "nothing is dropped" 0 omitted;
   check int "every message is kept" (List.length messages) (List.length kept)
+;;
+
+(* A turn that read the end of its stored history hands the judge the same
+   messages, and counts the ones before that end with the ones that did not
+   fit. *)
+let test_gate_history_counts_the_messages_before_a_tail () =
+  let messages = List.init 200 bulky_message in
+  let whole, whole_omitted = Setup.gate_history_slice ~first_message:0 messages in
+  let first_message = 120 in
+  let tail, tail_omitted =
+    Setup.gate_history_slice ~first_message (List.drop first_message messages)
+  in
+  check bool "the judge is shown the same messages" true (List.equal Yojson.Safe.equal whole tail);
+  check int "and told of the same number left out" whole_omitted tail_omitted
 ;;
 
 let test_gate_history_encodes_only_the_window () =
@@ -656,14 +670,14 @@ let test_gate_history_encodes_only_the_window () =
     incr measured;
     Setup.measure_gate_history_message message
   in
-  let kept, omitted = Setup.gate_history_slice_measured ~measure messages in
+  let kept, omitted = Setup.gate_history_slice_measured ~first_message:0 ~measure messages in
   check int "every message is either kept or counted" 200 (List.length kept + omitted);
   (* The walk encodes the kept messages and the first one that did not fit;
      nothing older is touched. *)
   check int "only the window and its boundary are encoded" (List.length kept + 1) !measured;
   let short = List.init 3 bulky_message in
   measured := 0;
-  let kept, _ = Setup.gate_history_slice_measured ~measure short in
+  let kept, _ = Setup.gate_history_slice_measured ~first_message:0 ~measure short in
   check int "a history that fits is encoded once through" 3 !measured;
   check int "and kept whole" 3 (List.length kept)
 ;;
@@ -686,7 +700,7 @@ let test_gate_history_drops_orphan_tool_result () =
       ()
   in
   let messages = (call :: List.init 40 bulky_message) @ [ orphan_result ] in
-  let kept, omitted = Setup.gate_history_slice messages in
+  let kept, omitted = Setup.gate_history_slice ~first_message:0 messages in
   check bool "the orphan result is not retained" false
     (List.exists
        (fun json -> Yojson.Safe.equal json (as_json orphan_result))
@@ -2537,6 +2551,8 @@ let () =
             test_gate_history_keeps_newest_within_budget
         ; test_case "short history is passed through whole" `Quick
             test_gate_history_short_history_is_whole
+        ; test_case "counts the messages before a tail" `Quick
+            test_gate_history_counts_the_messages_before_a_tail
         ; test_case "encodes only the window and its boundary" `Quick
             test_gate_history_encodes_only_the_window
         ; test_case "drops a tool result whose call fell outside" `Quick

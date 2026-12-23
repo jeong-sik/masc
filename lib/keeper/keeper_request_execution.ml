@@ -49,7 +49,8 @@ let reopen ~base_path ~keeper_name ~call_id =
 let locator_path t = Filename.concat t.directory "locator.json"
 let journal_dir t = Eio.Path.(t.fs / t.directory / "journal")
 
-let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~(config : Runtime_agent.config) () =
+let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~first_message
+    ~(config : Runtime_agent.config) () =
   let* () = match config.execution_store with
     | None -> Ok ()
     | Some _ -> Error "native request journal cannot replace an execution store" in
@@ -68,7 +69,7 @@ let prepare ?on_scope_ready:owner_scope_ready ~base_path ~keeper_name ~(config :
     |> Result.map_error Keeper_fs.durable_write_error_to_string in
     match owner_scope_ready with None -> Ok () | Some ready -> ready ~call_id:t.call_id in
   let execution_store = Agent.execution_store ~runtime:t.runtime
-      ~dir:(journal_dir t) ~on_scope_ready () in
+      ~dir:(journal_dir t) ~first_message ~on_scope_ready () in
   Ok (t, { config with execution_store=Some execution_store })
 
 let projection_typed t =

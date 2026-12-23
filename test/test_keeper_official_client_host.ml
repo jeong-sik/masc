@@ -2493,6 +2493,84 @@ let test_persist_appends_roundtrips_in_call_order () =
      | _ -> fail "appended message window has the wrong shape")
 ;;
 
+(* The last closed turn ended on a call. [answered]: its result was stored
+   after that turn, so the open messages start with a result whose call is in
+   the closed ones. Otherwise the call is still open. *)
+let test_persist_after_a_turn_that_ended_on_a_call ~answered () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let keeper_name = "reject-keeper" in
+  let session_dir =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "reject-persist-call-%06x" (Random.bits ()))
+  in
+  Fs_compat.mkdir_p session_dir;
+  let session_id = "trace-reject-after-call" in
+  let call =
+    Agent_core.Types.make_message ~role:Agent_core.Types.Assistant
+      [ Agent_core.Types.ToolUse { id = "call-0"; name = "keeper_broadcast"; input = `Assoc [] } ]
+  in
+  let result : Agent_core.Types.message =
+    { (Agent_core.Types.make_message ~role:Agent_core.Types.Tool
+         [ Agent_core.Types.ToolResult
+             { tool_use_id = "call-0"
+             ; content = "sent"
+             ; outcome = Agent_core.Types.Tool_succeeded
+             ; json = None
+             ; content_blocks = None
+             }
+         ])
+      with
+      tool_call_id = Some "call-0"
+    }
+  in
+  let load () =
+    match Keeper_checkpoint_store.load_agent_core ~session_dir ~session_id with
+    | Ok checkpoint -> checkpoint
+    | Error error -> fail (Keeper_checkpoint_store.checkpoint_load_error_to_string error)
+  in
+  Closed_turns_fixture.save ~keeper_name ~session_dir ~session_id
+    (List.take 3 (Closed_turns_fixture.exchanges ~session_id 2) @ [ call ])
+    [ 2; 4 ];
+  if answered
+  then (
+    let stored = load () in
+    match
+      Keeper_checkpoint_store.save_agent_core_for_keeper ~keeper_name ~session_dir
+        ~history_retained:(history_retained ())
+        ~boundary:Agent_core.Checkpoint_objects.Turn_continues
+        { stored with messages = stored.messages @ [ result ] }
+    with
+    | Ok (_ : Keeper_checkpoint_store.save_agent_core_outcome) -> ()
+    | Error detail -> fail ("the result was not stored: " ^ detail));
+  (match
+     Host.persist_pre_tool_rejects ~keeper_name ~session_dir ~session_id
+       [ reject ~call_id:"call-1" ~detail:"the correction" ]
+   with
+   | Ok persisted -> check int "the reject persisted" 1 persisted
+   | Error detail -> fail ("persist failed: " ^ detail));
+  let shown (message : Agent_core.Types.message) =
+    match message.content with
+    | [ Agent_core.Types.Text text ] -> text
+    | [ Agent_core.Types.ToolUse { id; _ } ] -> "calls " ^ id
+    | [ Agent_core.Types.ToolResult { tool_use_id; content; _ } ] ->
+      Printf.sprintf "%s: %s" tool_use_id content
+    | _ -> fail "a fixture message holds one block"
+  in
+  check (list string) "every call has its result, and the correction comes last"
+    [ "saved question 1"
+    ; "saved answer 1"
+    ; "saved question 2"
+    ; "calls call-0"
+    ; "call-0: " ^ (if answered then "sent" else Keeper_transcript_unit.interrupted_tool_result_content)
+    ; "calls call-1"
+    ; "call-1: the correction"
+    ]
+    (List.map shown (load ()).messages)
+;;
+
 let test_persist_skips_when_no_checkpoint_exists () =
   Eio_main.run
   @@ fun env ->
@@ -4457,6 +4535,14 @@ let () =
             "dead-turn rejects append to the checkpoint in call order"
             `Quick
             test_persist_appends_roundtrips_in_call_order
+        ; test_case
+            "dead-turn rejects follow a result whose call is in a closed turn"
+            `Quick
+            (test_persist_after_a_turn_that_ended_on_a_call ~answered:true)
+        ; test_case
+            "dead-turn rejects close a call that got no result"
+            `Quick
+            (test_persist_after_a_turn_that_ended_on_a_call ~answered:false)
         ; test_case
             "missing checkpoint skips persistence"
             `Quick

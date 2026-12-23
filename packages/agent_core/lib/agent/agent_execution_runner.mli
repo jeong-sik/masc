@@ -42,6 +42,7 @@ val store
   -> ?on_scope_ready:(locator -> (unit, string) result)
   -> ?on_terminal_disposition:(terminal_disposition -> (unit, string) result)
   -> ?host_stop:(exn -> bool)
+  -> ?first_message:int
   -> ?resume:resume
   -> unit
   -> store
@@ -67,8 +68,16 @@ val with_store
       -> ('a, Provider_failure_attribution.detailed_error) result)
   -> ('a, Provider_failure_attribution.detailed_error) result
 
-val resume_locator : store -> locator option
-val bind_input : store -> index:int -> Types.message -> store
+(** Whether [messages], the agent's list, still holds the input the resumed run
+    started with. [None] when the store resumes no run. *)
+val verify_resumed_input
+  :  store
+  -> messages:Types.message list
+  -> supplied:Types.content_block list option
+  -> (unit, Error.t) result option
+
+(** The locator of a fresh run names the message the agent put after [prior]. *)
+val bind_input : store -> prior:Types.message list -> Types.message -> store
 
 val with_scope
   :  ?on_terminal_disposition:(terminal_disposition -> (unit, string) result)

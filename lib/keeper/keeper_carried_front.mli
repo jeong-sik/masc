@@ -314,6 +314,18 @@ val read_seed
     driver calls it once per provider attempt, and only while the pair has no
     ledger. *)
 
+val recorded_front_message
+  :  config:Workspace.config
+  -> keeper_name:string
+  -> trace_id:string
+  -> (int option, string) result
+(** The message of the stored history {!read_seed}'s seed stands on, asked
+    before a history is in hand: the message that opens the recorded front's
+    atom, or the last atom before an empty range. An empty history's front
+    stands on message 0. [None] when no record names a place. [Error] says
+    why the turn log gave no generation boundary, where {!read_seed} reads no
+    seed. *)
+
 val for_history
   :  digest_at:(int -> string option)
   -> seed

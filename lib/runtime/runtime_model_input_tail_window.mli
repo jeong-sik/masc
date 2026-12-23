@@ -104,11 +104,14 @@ val compaction_anchor_metadata : Agent_core.Types.metadata
     {!compaction_anchor_marker_key} alone. *)
 
 val is_compaction_anchor : Agent_core.Types.message -> bool
-(** Recognizes current and historical host-marked compaction boundaries. *)
+(** Whether the host marked the message as a compaction summary. *)
 
-val for_compaction_replay : Agent_core.Types.message list -> Agent_core.Types.message list
-(** Replace an old inline, untyped host summary with a pinned archive notice.
-    This preserves caller-input positions while removing unsupported claims. *)
+val opens_atom : Agent_core.Types.message -> bool
+(** Whether the message opens an atom in any list that holds it: [User] and
+    [Assistant] messages do, unless the message is pinned or joins the atom
+    before it as a [Historical_system_context] row does. A list whose first
+    message opens an atom numbers its atoms as the end of any longer list it
+    is the end of. *)
 
 type label =
   | Pinned
@@ -354,35 +357,36 @@ type projection =
 type window_observation =
   { transmitted_atoms : int
   ; model_input_front : Model_input_front.Stored.t
-        (** The oldest carried atom, [From_first_atom] when that is the
-            history's first, or the witnessed end when no atom rides. *)
+        (** The oldest carried atom ({!carried_front}), or the witnessed end
+            when no atom rides. *)
   }
 (** How much of a history one projection carried, kept without the messages so
     an observer can hold it for the length of a turn. *)
 
-val observe
-  :  witness_at:(int -> Model_input_front.Stored.witness option)
-  -> history_atom_count:int
-  -> projection
-  -> window_observation option
-(** [observe ~witness_at ~history_atom_count projection] pairs what
-    [projection] transmitted with the history it was measured against, and
-    names the front it carried from by [witness_at], {!opening_witness} of
-    that history. A transmission that skipped no atom reports
-    [From_first_atom]. A zero-atom transmission reports [After_history] with
-    the last offered atom's witness, or [Empty_history] when the history
-    itself is empty. [None] means a required witness could not be read; empty
-    carriage is an observation and replaces the preceding attempted range.
+val carried_front : openings -> first_atom:int -> Model_input_front.Stored.t option
+(** How a record names the range a request carried from atom [first_atom] of
+    this list: [From_first_atom] when the request skipped nothing of the
+    history, [At_atom] otherwise. A list that starts past message 0 skipped
+    the messages before it, so its atom 0 is an [At_atom] too. [None] when
+    the list has no such atom. *)
 
-    [history_atom_count] is passed in rather than read off [projection]
-    because a projection only knows the list it was handed. The demotion
-    pipeline cuts, materializes, and on a storage failure re-cuts the
-    surviving sublist — and that last projection's own [atom_count] is the
-    size of the sublist, not of the turn's history. Reading the denominator
-    from it inflates the share by whatever the earlier cuts already removed:
-    a keeper that reached over 800 of 5,000 atoms would report 800 of 1,000
-    (illustrative shape, not a measured trace). Supply the [atom_count] of the
-    first cut, which is the only one taken against the full history. *)
+val observe : openings -> projection -> window_observation option
+(** [observe openings projection] pairs what [projection] transmitted with
+    the list [openings] was built from, the history the request was cut from,
+    and names the front it carried from ({!carried_front}). A zero-atom
+    transmission reports [After_history] with the last offered atom's
+    witness, or [Empty_history] when the list itself is empty. [None] means a
+    required witness could not be read; empty carriage is an observation and
+    replaces the preceding attempted range.
+
+    The atom count is read off [openings] and not off [projection] because a
+    projection only knows the list it was handed. The demotion pipeline cuts,
+    materializes, and on a storage failure re-cuts the surviving sublist —
+    and that last projection's own [atom_count] is the size of the sublist,
+    not of the turn's history. Reading the denominator from it inflates the
+    share by whatever the earlier cuts already removed: a keeper that reached
+    over 800 of 5,000 atoms would report 800 of 1,000 (illustrative shape,
+    not a measured trace). *)
 
 val budget_error_to_string : budget_error -> string
 (** Diagnostic rendering carrying the measured values. *)
@@ -419,6 +423,13 @@ val project_with_drop_from
     A list whose first message is off the grid does not offer its atom 0: it
     is cut back to its first grid candidate even when it fits whole, so
     [dropped_atoms] cannot tell whether an earlier cut would have fit. *)
+
+val grid_line_at_or_below : quantum:int -> int -> int
+(** [grid_line_at_or_below ~quantum message] is the last line of the grid of
+    [quantum] messages at or before message number [message]. A tail that
+    starts there or earlier offers every cut the whole history offers from
+    that line on, so a position at or past [message] is placed against the
+    lane's own cut as the whole history places it. *)
 
 val project_with_drop
   :  ?allow_empty_history:bool

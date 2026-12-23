@@ -19,12 +19,14 @@ type t =
 
 (** [load ~initial messages] is the list a start sends in place of
     [messages], the turn's list after its hooks ran; [initial] is that list
-    before them. With [prefer_handoff] it is the handoff list, unless that
-    list is empty or the store cannot be read. *)
+    before them, and [history_front] is where both start in the stored
+    history. With [prefer_handoff] it is the handoff list, unless that list is
+    empty or the store cannot be read. *)
 val load
   :  keepers_dir:string
   -> keeper_id:string
   -> prefer_handoff:bool
+  -> history_front:Keeper_turn_history.front
   -> initial:Agent_core.Types.message list
   -> Agent_core.Types.message list
   -> t

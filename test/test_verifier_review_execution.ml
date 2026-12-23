@@ -320,7 +320,7 @@ let run_native ?(runtime_id=model_id) ?(refuse_publication=false) ?record ?refus
     Agent_core.Hooks.Continue in
   let config = {config with hooks=Some {Agent_core.Hooks.empty with
     pre_tool_use=Some gate;post_tool_use=Some after_settlement}} in
-  let journal,config = Keeper_request_execution.prepare ~base_path:(X.session_root ~base_path original |> get)
+  let journal,config = Keeper_request_execution.prepare ~first_message:0 ~base_path:(X.session_root ~base_path original |> get)
     ~keeper_name:(X.keeper_name original |> get) ~config
     ~on_scope_ready:(fun ~call_id ->
       if refuse_publication then Error "injected ownership publication failure"

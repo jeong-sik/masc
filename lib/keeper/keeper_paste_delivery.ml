@@ -107,12 +107,6 @@ let readback_argv ~remote_path =
   [ "sh"; "-c"; readback_script; readback_name; remote_path ]
 ;;
 
-let describe_status = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
-;;
-
 (* [host_to_remote] on the bare name is the same translation the write just
    made: the write resolves the name against the keeper's host playground
    and translates that, which is what passing the keeper-relative name here
@@ -176,7 +170,7 @@ let verify_readback ~endpoint ~config ~meta ~file_name ~expected_bytes =
          (Printf.sprintf
             "read-back of %s failed (%s) on endpoint %s: %s"
             remote_path
-            (describe_status status)
+            (Process_exit_text.short status)
             (Keeper_sandbox_remote.name endpoint)
             (Exec_policy.truncate_for_log stderr)))
 ;;

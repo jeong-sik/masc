@@ -1,4 +1,4 @@
-(** The numbers of a TRPG ruleset as addons/trpg-table/rules.py plays them,
+(** The numbers of a TRPG ruleset as lib/trpg_table plays them,
     and the laws a ruleset keeps when the worker's reader accepts it
     (RFC: a TRPG campaign picks a ruleset and the game master draws each
     scene, section 4). The result of a round of choices, the goal and
@@ -7,9 +7,7 @@
 
     The model keeps only what the laws read. Names, labels and sentences
     stay in the package; an ability is a number here, its place in the
-    ruleset's list. scripts/ci/tests/test_rocq_trpg_rules.py runs the
-    extracted functions beside rules.py over every ruleset the package
-    ships and compares them line by line. *)
+    ruleset's list. *)
 
 From Stdlib Require Import BinInt Znat Lia List Bool Permutation.
 Import ListNotations.
@@ -279,7 +277,7 @@ Fixpoint danger_after (rs : ruleset) (rounds : list (list offer * list declarati
 
 (** * What the laws assume
 
-    Each is one check rulesets.py makes as it reads a ruleset file. The
+    Each is one check the package makes as it reads a ruleset file. The
     reader refuses more than this (a die of one side, a blank name); a law
     needs only these. *)
 
@@ -851,7 +849,7 @@ Qed.
     sections 3.2 and 6.1): the length of each track, and the ranges of a
     choice's gain, a choice's danger and a failure's hit point change. The
     difficulty class is narrowed too, but no law reads it, so its check
-    stays in rulesets.py. A design is taken only within the ruleset it
+    stays with the reader. A design is taken only within the ruleset it
     narrows; how hard it makes the campaign is the designer's to judge. *)
 
 Record design := Design {
@@ -946,8 +944,7 @@ Qed.
 (** * Each assumption is needed
 
     Each ruleset below breaks one assumption and keeps the other eight, and
-    the law that rests on it fails there. The comparison test reads these
-    rulesets from the extraction and checks that rulesets.py refuses each. *)
+    the law that rests on it fails there. *)
 
 Definition sound : ruleset := {|
   abilities := [0]; score := Range 1 3;

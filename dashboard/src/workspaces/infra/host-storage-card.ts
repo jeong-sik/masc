@@ -4,8 +4,9 @@
  * - Decodes `host_storage` / `disk_observation` (filesystem probe + ENOSPC observations)
  * - Capacity and severity come from the host's observation.
  * - Renders runtime store observations via strict Relay 21 Client Hooks
- *   (`loadQuery` + `usePreloadedQuery` + nested `useFragment` data masking +
- *   non-suspending `fetchQuery` refresh) with the Relay Store as SSOT.
+ *   (`loadQuery` with `store-only` retention + `usePreloadedQuery` + nested
+ *   `useFragment` data masking + `fetchRelayQuery` per-caller deadlines) with
+ *   the Relay Store as SSOT.
  */
 
 import { html } from '../../lib/html'
@@ -28,10 +29,12 @@ import {
   usePreloadedQuery,
   type PreloadedQuery,
 } from 'react-relay'
-import { fetchQuery, graphql, type Environment } from 'relay-runtime'
+import { graphql, type Environment } from 'relay-runtime'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { getRelayEnvironment, RelayTransportError } from '../../core/relay-environment'
+import { fetchRelayQuery, getRelayEnvironment, RelayTransportError } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import type { Result } from '../../lib/result'
 import type { HostStorageCardRuntimeObservablesQuery } from '../../__generated__/HostStorageCardRuntimeObservablesQuery.graphql'
 import type {
   HostStorageCardStores_observables$data,
@@ -138,37 +141,93 @@ type RelayStoreObservation = {
   readonly read: HostStorageCardStoreRow_store$data['read']
 }
 
-const storeNetworkConfig = { force: true, metadata: { timeoutMs: DEFAULT_GET_TIMEOUT_MS } }
-const preloadedByEnvironment = new WeakMap<
-  Environment,
-  PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
->()
+type ObservablesOutcome = Result<HostStorageCardRuntimeObservablesQuery['response'], ApiError>
+
+interface PreloadedObservables {
+  readonly queryRef: PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
+  readonly promise: Promise<ObservablesOutcome>
+  readonly outcome: ObservablesOutcome | null
+  readonly isDisposed: boolean
+  readonly dispose: () => void
+}
+
+const preloadedByEnvironment = new WeakMap<Environment, PreloadedObservables>()
+
+function observablesErrorReason(error: ApiError): string {
+  return error.message.trim().length > 0 ? error.message : '런타임 관측 지표 미보고'
+}
+
+function createPreloadedObservables(
+  environment: Environment = getRelayEnvironment(),
+  options: { readonly force?: boolean } = {},
+): PreloadedObservables {
+  const existing = preloadedByEnvironment.get(environment)
+  if (!options.force && existing && !existing.isDisposed) {
+    return existing
+  }
+  if (existing) {
+    existing.dispose()
+  }
+  // Retain the query in the Relay store without starting Relay's own network
+  // execution; `fetchRelayQuery` owns the per-caller deadline so a shared
+  // execution is never aborted when another subscriber expires.
+  const queryRef = loadQuery<HostStorageCardRuntimeObservablesQuery>(
+    environment,
+    hostStorageCardRuntimeObservablesQuery,
+    {},
+    { fetchPolicy: 'store-only' },
+  )
+  const abortController = new AbortController()
+  let outcome: ObservablesOutcome | null = null
+  let disposed = false
+  const promise = fetchRelayQuery<HostStorageCardRuntimeObservablesQuery>(
+    hostStorageCardRuntimeObservablesQuery,
+    {},
+    {
+      environment,
+      signal: abortController.signal,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    },
+  ).then((result) => {
+    outcome = result
+    return result
+  })
+  const entry: PreloadedObservables = {
+    queryRef,
+    promise,
+    get outcome() {
+      return outcome
+    },
+    get isDisposed() {
+      return disposed || queryRef.isDisposed
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      if (preloadedByEnvironment.get(environment) === entry) {
+        preloadedByEnvironment.delete(environment)
+      }
+      abortController.abort()
+      if (!queryRef.isDisposed) {
+        queryRef.dispose()
+      }
+    },
+  }
+  preloadedByEnvironment.set(environment, entry)
+  return entry
+}
 
 /**
- * Starts (or reuses) the Relay `loadQuery` for runtime store observations on
- * the active epoch's `Environment`. Keyed by `Environment` identity in a
- * `WeakMap` so `sessionEpoch` changes and `resetRelayEnvironmentForTest()`
- * automatically drop stale references with zero leaks.
+ * Starts (or reuses) the Relay preload for runtime store observations on the
+ * active epoch's `Environment` with a per-caller deadline. Keyed by
+ * `Environment` identity in a `WeakMap` so `sessionEpoch` changes and
+ * `resetRelayEnvironmentForTest()` automatically drop stale references.
  */
 export function preloadHostStorageObservables(
   environment: Environment = getRelayEnvironment(),
   options: { readonly force?: boolean } = {},
 ): PreloadedQuery<HostStorageCardRuntimeObservablesQuery> {
-  const existing = preloadedByEnvironment.get(environment)
-  if (!options.force && existing && !existing.isDisposed) {
-    return existing
-  }
-  if (existing && !existing.isDisposed) {
-    existing.dispose()
-  }
-  const next = loadQuery<HostStorageCardRuntimeObservablesQuery>(
-    environment,
-    hostStorageCardRuntimeObservablesQuery,
-    {},
-    { fetchPolicy: 'network-only', networkCacheConfig: storeNetworkConfig },
-  )
-  preloadedByEnvironment.set(environment, next)
-  return next
+  return createPreloadedObservables(environment, options).queryRef
 }
 
 function storeDecodeError(message: string): never {
@@ -424,17 +483,21 @@ class StoresErrorBoundary extends Component<StoresErrorBoundaryProps, StoresErro
 
   override render() {
     if (this.state.errorReason !== null) {
-      if (!this.props.expanded) return null
-      return html`
-        <div className="hst-stores-body" data-testid="host-storage-stores-body">
-          <div className="hst-empty">
-            스토어 통계를 불러오지 못했습니다 (${this.state.errorReason})
-          </div>
-        </div>
-      `
+      return html`<${StoresUnavailableBody} expanded=${this.props.expanded} reason=${this.state.errorReason} />`
     }
     return this.props.children
   }
+}
+
+function StoresUnavailableBody(props: { readonly expanded: boolean; readonly reason: string }) {
+  if (!props.expanded) return null
+  return html`
+    <div className="hst-stores-body" data-testid="host-storage-stores-body">
+      <div className="hst-empty">
+        스토어 통계를 불러오지 못했습니다 (${props.reason})
+      </div>
+    </div>
+  `
 }
 
 function formatStoreShare(percent: number): string {
@@ -621,66 +684,98 @@ export function HostStorageCard(props: HostStorageCardProps) {
     snapshot: { kind: 'loading', summary: '불러오는 중…', count: 0 },
   }))
 
-  const [activeQuery, setActiveQuery] = useState<{
+  const [activeEntry, setActiveEntry] = useState<{
     readonly env: Environment
-    readonly ref: PreloadedQuery<HostStorageCardRuntimeObservablesQuery>
+    readonly entry: PreloadedObservables
   } | null>(() => {
     if (!fetchObservables) return null
     const existing = preloadedByEnvironment.get(env)
-    return existing && !existing.isDisposed ? { env, ref: existing } : null
+    return existing && !existing.isDisposed ? { env, entry: existing } : null
   })
+  const [settledEntry, setSettledEntry] = useState<{
+    readonly entry: PreloadedObservables
+    readonly outcome: ObservablesOutcome
+  } | null>(null)
 
-  const refreshSubRef = useRef<{ unsubscribe: () => void } | null>(null)
-  const currentQueryRef = useRef<PreloadedQuery<HostStorageCardRuntimeObservablesQuery> | null>(
-    activeQuery?.ref ?? null,
-  )
+  const refreshAbortRef = useRef<AbortController | null>(null)
+  const currentEntryRef = useRef<PreloadedObservables | null>(activeEntry?.entry ?? null)
 
   const effectiveRefreshing = refreshState.env === env ? refreshState.refreshing : false
   const effectiveRefreshError = refreshState.env === env ? refreshState.error : null
 
-  const effectiveHeader: StoresHeaderSnapshot = headerState.env === env
-    ? headerState.snapshot
-    : { kind: 'loading', summary: '불러오는 중…', count: 0 }
-
-  const effectiveQueryRef: PreloadedQuery<HostStorageCardRuntimeObservablesQuery> | null = (() => {
+  const effectiveEntry: PreloadedObservables | null = (() => {
     if (!fetchObservables) return null
-    if (activeQuery && activeQuery.env === env && !activeQuery.ref.isDisposed) {
-      return activeQuery.ref
+    if (activeEntry && activeEntry.env === env && !activeEntry.entry.isDisposed) {
+      return activeEntry.entry
     }
     const existing = preloadedByEnvironment.get(env)
     return existing && !existing.isDisposed ? existing : null
   })()
 
+  const effectiveOutcome: ObservablesOutcome | null =
+    effectiveEntry === null
+      ? null
+      : settledEntry?.entry === effectiveEntry
+        ? settledEntry.outcome
+        : effectiveEntry.outcome
+
+  const effectiveHeader: StoresHeaderSnapshot = headerState.env === env
+    ? headerState.snapshot
+    : effectiveOutcome !== null && !effectiveOutcome.ok
+      ? { kind: 'unavailable', summary: observablesErrorReason(effectiveOutcome.error), count: 0 }
+      : { kind: 'loading', summary: '불러오는 중…', count: 0 }
+
   useEffect(() => {
     setRefreshState({ env, refreshing: false, error: null })
     if (!fetchObservables) {
-      currentQueryRef.current = null
-      setActiveQuery(null)
+      currentEntryRef.current = null
+      setActiveEntry(null)
+      setSettledEntry(null)
       return
     }
-    const existing = preloadedByEnvironment.get(env)
-    const ref = existing && !existing.isDisposed
-      ? existing
-      : preloadHostStorageObservables(env)
-    currentQueryRef.current = ref
-    setActiveQuery({ env, ref })
+    const entry = createPreloadedObservables(env)
+    currentEntryRef.current = entry
+    setActiveEntry({ env, entry })
     return () => {
-      refreshSubRef.current?.unsubscribe()
-      refreshSubRef.current = null
+      refreshAbortRef.current?.abort()
+      refreshAbortRef.current = null
       const cached = preloadedByEnvironment.get(env)
       if (cached) {
-        preloadedByEnvironment.delete(env)
-        if (!cached.isDisposed) {
-          cached.dispose()
-        }
+        cached.dispose()
       }
-      const current = currentQueryRef.current
-      currentQueryRef.current = null
-      if (current && !current.isDisposed) {
+      const current = currentEntryRef.current
+      currentEntryRef.current = null
+      if (current) {
         current.dispose()
       }
     }
   }, [env, fetchObservables])
+
+  useEffect(() => {
+    if (!activeEntry) return
+    const { env: entryEnv, entry } = activeEntry
+    const applyOutcome = (outcome: ObservablesOutcome) => {
+      if (entry.isDisposed) return
+      setSettledEntry({ entry, outcome })
+      if (!outcome.ok) {
+        setHeaderState({
+          env: entryEnv,
+          snapshot: { kind: 'unavailable', summary: observablesErrorReason(outcome.error), count: 0 },
+        })
+      }
+    }
+    if (entry.outcome !== null) {
+      applyOutcome(entry.outcome)
+      return
+    }
+    let cancelled = false
+    void entry.promise.then((outcome) => {
+      if (!cancelled) applyOutcome(outcome)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activeEntry])
 
   const handleSnapshot = useCallback((snapshot: StoresHeaderSnapshot) => {
     setHeaderState((prev) => {
@@ -708,49 +803,56 @@ export function HostStorageCard(props: HostStorageCardProps) {
     if (!fetchObservables || storesBusy) return
     const targetEnv = getRelayEnvironment()
 
-    if (effectiveHeader.kind === 'unavailable' || effectiveQueryRef === null) {
+    if (
+      effectiveHeader.kind === 'unavailable'
+      || effectiveEntry === null
+      || effectiveOutcome === null
+      || !effectiveOutcome.ok
+    ) {
       setRefreshState({ env: targetEnv, refreshing: false, error: null })
       setHeaderState({
         env: targetEnv,
         snapshot: { kind: 'loading', summary: '불러오는 중…', count: 0 },
       })
-      const nextRef = preloadHostStorageObservables(targetEnv, { force: true })
-      currentQueryRef.current = nextRef
-      setActiveQuery({ env: targetEnv, ref: nextRef })
+      const nextEntry = createPreloadedObservables(targetEnv, { force: true })
+      currentEntryRef.current = nextEntry
+      setActiveEntry({ env: targetEnv, entry: nextEntry })
+      setSettledEntry(null)
       setBoundaryVersion((v) => v + 1)
       return
     }
 
     // Non-suspending in-place refresh: keeps visible rows mounted while Relay
-    // updates the normalized store on completion.
-    refreshSubRef.current?.unsubscribe()
+    // updates the normalized store on completion, with a per-caller deadline.
+    refreshAbortRef.current?.abort()
+    const controller = new AbortController()
+    refreshAbortRef.current = controller
     const startEpoch = currentSessionEpoch()
     setRefreshState({ env: targetEnv, refreshing: true, error: null })
-    const observable = fetchQuery<HostStorageCardRuntimeObservablesQuery>(
-      targetEnv,
+    void fetchRelayQuery<HostStorageCardRuntimeObservablesQuery>(
       hostStorageCardRuntimeObservablesQuery,
       {},
       {
-        fetchPolicy: 'network-only',
-        networkCacheConfig: storeNetworkConfig,
+        environment: targetEnv,
+        signal: controller.signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       },
-    )
-    refreshSubRef.current = observable.subscribe({
-      error: (err: unknown) => {
-        refreshSubRef.current = null
-        if (!isEpochCurrent(startEpoch)) return
-        const reason = err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : '런타임 관측 지표 미보고'
-        setRefreshState({ env: targetEnv, refreshing: false, error: reason })
-      },
-      complete: () => {
-        refreshSubRef.current = null
-        if (!isEpochCurrent(startEpoch)) return
-        setRefreshState({ env: targetEnv, refreshing: false, error: null })
-      },
+    ).then((result) => {
+      if (refreshAbortRef.current === controller) {
+        refreshAbortRef.current = null
+      }
+      if (controller.signal.aborted || !isEpochCurrent(startEpoch)) return
+      if (!result.ok) {
+        setRefreshState({
+          env: targetEnv,
+          refreshing: false,
+          error: observablesErrorReason(result.error),
+        })
+        return
+      }
+      setRefreshState({ env: targetEnv, refreshing: false, error: null })
     })
-  }, [effectiveHeader.kind, effectiveQueryRef, storesBusy, fetchObservables])
+  }, [effectiveHeader.kind, effectiveEntry, effectiveOutcome, storesBusy, fetchObservables])
 
   const fs = decoded?.filesystem ?? null
   const capacityPct = fs?.capacityPercent ?? null
@@ -871,16 +973,23 @@ export function HostStorageCard(props: HostStorageCardProps) {
               onError=${handleBoundaryError}
             >
               <${Suspense} fallback=${html`<${StoresLoadingFallback} expanded=${storesExpanded} />`}>
-                ${effectiveQueryRef !== null
+                ${effectiveEntry !== null && effectiveOutcome?.ok
                   ? html`
                       <${HostStorageCardStoresReader}
-                        queryRef=${effectiveQueryRef}
+                        queryRef=${effectiveEntry.queryRef}
                         expanded=${storesExpanded}
                         refreshError=${effectiveRefreshError}
                         onSnapshot=${handleSnapshot}
                       />
                     `
-                  : html`<${StoresLoadingFallback} expanded=${storesExpanded} />`}
+                  : effectiveOutcome !== null && !effectiveOutcome.ok
+                    ? html`
+                        <${StoresUnavailableBody}
+                          expanded=${storesExpanded}
+                          reason=${observablesErrorReason(effectiveOutcome.error)}
+                        />
+                      `
+                    : html`<${StoresLoadingFallback} expanded=${storesExpanded} />`}
               <//>
             <//>
           <//>

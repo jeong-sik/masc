@@ -22,7 +22,7 @@ however many accounts call it.
 
 1. **Connect an account.** `masc setup` lists the logins, API keys and local
    model servers this computer already has and connects the ones you mark. Later,
-   use **Connect an account** on the Models screen.
+   use **Connect a model account** on the Models screen.
 2. **Put models in order.** Setup writes an order named `main`. Change its steps
    on the Models screen, or make another order and move Keepers to it.
 3. **Look at who answers.** The same screen marks the step and the account each
@@ -178,7 +178,7 @@ answers. The screen asks once and names those steps. An order keeps at least one
 so put another model in it before you disconnect the last account it calls.
 
 This cannot be undone. To use the account again, connect it again. Its login, or its key
-in an environment variable, is still on this computer: **Connect an account** offers it,
+in an environment variable, is still on this computer: **Connect a model account** offers it,
 and removes a login you do not want. Any other key has to be pasted again. One written in
 `runtime.toml` itself goes with the account.
 

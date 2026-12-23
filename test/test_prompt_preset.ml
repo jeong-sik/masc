@@ -1347,34 +1347,49 @@ let test_restore_preserves_concurrent_runtime_edit () =
 ;;
 
 (* An exception does not say by itself whether runtime.toml changed. The state
-   from before is worth keeping only when it did. *)
+   from before is worth keeping only when it did, and a client that is told of a
+   4xx takes it that nothing changed. *)
 let test_an_exception_leaves_the_right_autosave () =
+  let status error =
+    Server_routes_http_routes_presets.not_restored error
+    |> Server_refusal.to_status_and_json
+    |> fst
+    |> Httpun.Status.to_code
+  in
+  let before_the_file raised ~on_replaced:_ ~observation:_ _ = raise raised in
+  let after_the_file raised ~on_replaced ~observation changes =
+    (match Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes with
+     | Ok (_ : Preset.runtime_commit) -> ()
+     | Error (_ : Runtime.models_edit_error) -> Alcotest.fail "the settings were refused");
+    raise raised
+  in
+  let cancelled = Eio.Cancel.Cancelled Exit and failed = Sys_error "disk full" in
   with_base (fun ~base_path ~keepers:_ ~config:_ ->
-    let now = or_fail (Preset.capture ~base_path ~name:"target" ~description:"") in
-    or_fail (Preset.save ~base_path { now with Preset.assignments = ["routingtest", "main"] });
-    let earlier = "from an earlier restore" in
+    let first = or_fail (Preset.capture ~base_path ~name:"first" ~description:"") in
+    or_fail (Preset.save ~base_path first);
     or_fail
       (Preset.save ~base_path
-         { now with Preset.name = Preset.autosave_name; description = earlier });
+         { first with Preset.name = "second"; assignments = [ "routingtest", "main" ] });
+    let second = or_fail (Preset.load ~base_path "second") in
     List.iter
-      (fun (label, commit, expected) ->
-         (match Preset.For_testing.restore_with_config_commit ~commit ~base_path "target" with
-          | Ok _ -> Alcotest.fail (label ^ ": the restore went through")
-          | Error _ | exception Eio.Cancel.Cancelled _ -> ());
-         Alcotest.(check string) label expected
-           (or_fail (Preset.load ~base_path Preset.autosave_name)).description)
-      [ ( "cancelled before the file is replaced"
-        , (fun ~on_replaced:_ ~observation:_ _ -> raise (Eio.Cancel.Cancelled Exit))
-        , earlier )
-      ; ( "failed before the file is replaced"
-        , (fun ~on_replaced:_ ~observation:_ _ -> raise (Sys_error "disk full"))
-        , earlier )
-      ; ( "failed after the file was replaced"
-        , (fun ~on_replaced ~observation changes ->
-            ignore
-              (Preset.For_testing.commit_runtime_restore ~on_replaced ~observation changes);
-            raise (Sys_error "the answer was lost"))
-        , "state before restoring target" )
+      (fun (label, commit, expected_status, expected_autosave) ->
+         ignore (restore_or_fail ~base_path "first");
+         ignore (restore_or_fail ~base_path "second");
+         let answer =
+           match Preset.For_testing.restore_with_config_commit ~commit ~base_path "first" with
+           | Ok _ -> Alcotest.fail (label ^ ": the restore went through")
+           | Error error -> Some (status error)
+           | exception Eio.Cancel.Cancelled _ -> None
+         in
+         Alcotest.(check (option int)) (label ^ ": the answer") expected_status answer;
+         Alcotest.(check bool) (label ^ ": the autosave") true
+           (Preset.same_settings expected_autosave
+              (or_fail (Preset.load ~base_path Preset.autosave_name))))
+      [ "cancelled before the file is replaced", before_the_file cancelled, None, first
+      ; "failed before the file is replaced", before_the_file failed, Some 400, first
+      ; "cancelled after the file was replaced", after_the_file cancelled, None, second
+      ; "failed after the file was replaced", after_the_file failed, Some 500, second
+      ; "raised after the file was replaced", after_the_file (Failure "a bug"), Some 500, second
       ])
 ;;
 

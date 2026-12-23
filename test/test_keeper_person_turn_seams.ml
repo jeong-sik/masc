@@ -675,13 +675,12 @@ let test_a2_2_person_turn_seams () =
              person is refused at submit, before anything is queued. A Keeper
              the zone does not name only gets the message's writer, and its
              turn is refused when it opens. *)
-          let module Stream = Server_routes_http_keeper_stream in
           let route_person ~user_id ~keeper_name =
-            Stream.dashboard_person ~keeper_name ~principal:(Principal.Human user_id)
-              ~pat_binding:Pat_binding.Not_pat Stream.Route_speaker
+            Server_keeper_chat_operation_input.dashboard_person ~keeper_name ~principal:(Principal.Human user_id)
+              ~pat_binding:Pat_binding.Not_pat Server_keeper_chat_request.Route_speaker
           in
           (match route_person ~user_id:alice.user_id ~keeper_name:alice.engine_name with
-           | Ok (Stream.Person_keeper_caller caller) ->
+           | Ok (Server_keeper_chat_operation_input.Person_keeper_caller caller) ->
              check_walk
                "the owner's dashboard message"
                ~keeper_name:alice.engine_name
@@ -689,7 +688,7 @@ let test_a2_2_person_turn_seams () =
                ~wake_reason:(Some Keeper_registry.Chat_request)
                ~person_caller:(Some caller)
                (expect_person ~channel:Channel.Direct ~owner:alice.user_id)
-           | Ok (Stream.Writer _ | Stream.No_person) ->
+           | Ok (Server_keeper_chat_operation_input.Writer _ | Server_keeper_chat_operation_input.No_person) ->
              Alcotest.fail "the owner's dashboard message named no caller"
            | Error e ->
              Alcotest.failf "the owner's dashboard message was refused: %s"
@@ -701,21 +700,21 @@ let test_a2_2_person_turn_seams () =
                (Access.refusal_to_string other)
            | Ok _ -> Alcotest.fail "another person's dashboard message was admitted");
           (match route_person ~user_id:alice.user_id ~keeper_name:"kp-unregistered" with
-           | Ok (Stream.Writer person) ->
+           | Ok (Server_keeper_chat_operation_input.Writer person) ->
              Alcotest.(check bool) "a Keeper the zone does not name gets the writer" true
                (User_id.equal person alice.user_id)
-           | Ok (Stream.Person_keeper_caller _ | Stream.No_person) | Error _ ->
+           | Ok (Server_keeper_chat_operation_input.Person_keeper_caller _ | Server_keeper_chat_operation_input.No_person) | Error _ ->
              Alcotest.fail "a Keeper the zone does not name did not get the writer");
           (match Masc.Keeper_identity.Keeper_id.of_string "kp-other" with
            | None -> Alcotest.fail "kp-other is not a Keeper id"
            | Some other ->
              (match
-                Stream.dashboard_person ~keeper_name:alice.engine_name
+                Server_keeper_chat_operation_input.dashboard_person ~keeper_name:alice.engine_name
                   ~principal:(Principal.Human alice.user_id) ~pat_binding:Pat_binding.Not_pat
-                  (Stream.Sender_keeper other)
+                  (Server_keeper_chat_request.Sender_keeper other)
               with
-              | Ok Stream.No_person -> ()
-              | Ok (Stream.Person_keeper_caller _ | Stream.Writer _) | Error _ ->
+              | Ok Server_keeper_chat_operation_input.No_person -> ()
+              | Ok (Server_keeper_chat_operation_input.Person_keeper_caller _ | Server_keeper_chat_operation_input.Writer _) | Error _ ->
                 Alcotest.fail "a sender Keeper's message named a person"));
           check_walk
             "direct with Proactive_tick refused"

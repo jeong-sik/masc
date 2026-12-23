@@ -14,7 +14,6 @@ open Alcotest
 
 module TO = Masc.Keeper_turn_outcome
 module Ops = Masc.Keeper_tool_surface_ops
-module Stream = Server_routes_http_keeper_stream
 module Response_text = Masc.Keeper_agent_run_response_text
 
 (* [direct_reply_terminal_error] answers with a cause, not a sentence;
@@ -160,7 +159,7 @@ let test_external_effect_completed_has_no_direct_reply_error () =
   in
   check (option string) "terminal surface delivery is already visible" None
     (Option.map summary_of_cause
-       (Stream.For_testing.direct_reply_terminal_error (Some payload_json) ""))
+       (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error (Some payload_json) ""))
 
 let test_canonical_payload_carries_delivery_target () =
   let turn_ref = Ids.Turn_ref.make ~trace_id:"post-target" ~absolute_turn:3 in
@@ -178,18 +177,18 @@ let test_canonical_payload_carries_delivery_target () =
     [ Masc.Keeper_surface_post.delivery_target_wire_key, `Assoc [ "kind", `String "dashboard" ] ]
   in
   List.iter (fun (outcome, target, expected) ->
-    match Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+    match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
             (body_for outcome target) with
-    | Error error -> fail (Stream.canonical_reply_payload_error_to_string error)
+    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
     | Ok reply ->
       check string "persistence and projection preserve a confirmed effect"
-        expected (Masc.Keeper_chat_notice.to_wire (Stream.For_testing.projection_failure_issue reply)))
+        expected (Masc.Keeper_chat_notice.to_wire (Server_routes_http_keeper_stream.For_testing.projection_failure_issue reply)))
     [ TO.Terminal_effect_settled, receipt, "effect_committed"
     ; TO.Continuation_checkpoint, receipt, "effect_committed"
     ; TO.Continuation_checkpoint, [], "check_effect"
     ; TO.Visible_reply, [], "check_effect" ];
   (match
-     Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
        (body_with
           [ ( Masc.Keeper_surface_post.delivery_target_wire_key
             , `Assoc [ "kind", `String "dashboard" ] )
@@ -202,27 +201,27 @@ let test_canonical_payload_carries_delivery_target () =
         fail "dashboard delivery target was not decoded from the payload")
    | Error error ->
      fail
-       (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
           error));
   (* The outcome and the receipt come from the same terminal_effect_state
      (keeper_agent_run.ml), so a completed external effect always serializes
      its target. A payload claiming the outcome without one is rejected rather
      than projected as a null destination. *)
   (match
-     Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
        (body_with [])
    with
-   | Error (Server_routes_http_keeper_stream.Missing_payload_field field) ->
+   | Error (Server_keeper_chat_reply.Missing_payload_field field) ->
      check string "the missing field is named" "external_effect_target" field
    | Error other ->
      fail
-       (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
           other)
    | Ok _ ->
      fail "External_effect_completed without a target must be rejected");
   (* Absence is the ordinary shape for every other outcome. *)
   (match
-     Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
        (body_for TO.Visible_reply [])
    with
    | Ok canonical ->
@@ -231,34 +230,34 @@ let test_canonical_payload_carries_delivery_target () =
       | Some _ -> fail "a visible reply carries no delivery target")
    | Error error ->
      fail
-       (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
           error));
   (* The other direction: a target on an outcome that completed no external
      effect is rejected, so [Some] alone proves the outcome. *)
   (match
-     Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
        (body_for TO.Visible_reply
           [ ( Masc.Keeper_surface_post.delivery_target_wire_key
             , `Assoc [ "kind", `String "dashboard" ] )
           ])
    with
-   | Error (Stream.Invalid_external_effect_target _) -> ()
+   | Error (Server_keeper_chat_reply.Invalid_external_effect_target _) -> ()
    | Error error ->
      fail
-       (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
           error)
    | Ok _ -> fail "a delivery target on a visible reply must reject the payload");
   match
-    Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
+    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
       (body_with
          [ ( Masc.Keeper_surface_post.delivery_target_wire_key
            , `Assoc [ "kind", `String "telegram" ] )
          ])
   with
-  | Error (Stream.Invalid_external_effect_target _) -> ()
+  | Error (Server_keeper_chat_reply.Invalid_external_effect_target _) -> ()
   | Error error ->
     fail
-      (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
          error)
   | Ok _ -> fail "unknown delivery target kind must reject the payload"
 
@@ -277,11 +276,11 @@ let test_external_effect_status_survives_server_projection () =
     |> Yojson.Safe.to_string
   in
   match
-    Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body
+    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body
   with
   | Error error ->
     fail
-      (Server_routes_http_keeper_stream.canonical_reply_payload_error_to_string
+      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
          error)
   | Ok canonical ->
     check outcome "server preserves typed Gate wait" TO.Awaiting_gate_approval
@@ -290,30 +289,30 @@ let test_external_effect_status_survives_server_projection () =
     check (option string) "server accepts typed control status without prose"
       None
       (Option.map summary_of_cause
-         (Stream.For_testing.direct_reply_terminal_error
+         (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
             (Some canonical.payload_json)
             canonical.visible_reply));
     match
-      Stream.For_testing.queued_delivery_outcome_of_turn_ref
+      Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
         (Some canonical.turn_ref)
     with
-    | Stream.Delivered { outcome_ref } ->
+    | Server_keeper_chat_turn.Delivered { outcome_ref } ->
       check string "typed Gate wait keeps the exact turn ref"
         (Ids.Turn_ref.to_string turn_ref)
         outcome_ref
-    | Stream.Failed _ ->
+    | Server_keeper_chat_turn.Failed _ ->
       fail "typed Gate wait did not remain deliverable for a queued turn"
 
 let test_visible_caption_and_media_persist_as_complete_body () =
   let media = Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None } in
-  let actual = Stream.For_testing.persisted_reply_blocks
+  let actual = Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks
       ~reply:"caption" ~turn_outcome:TO.Visible_reply (Some [media]) in
   let expected = Some (Masc.Keeper_chat_blocks.parse_text_to_blocks "caption" @ [media]) in
   check bool "caption and media survive the same durable body" true (actual = expected)
 
 let test_external_effect_status_becomes_persisted_chat_block () =
   match
-    Stream.For_testing.persisted_reply_blocks ~reply:""
+    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
       ~turn_outcome:TO.Awaiting_gate_approval
       None
   with
@@ -327,7 +326,7 @@ let test_external_effect_status_becomes_persisted_chat_block () =
 
 let test_continuation_status_becomes_persisted_chat_block () =
   match
-    Stream.For_testing.persisted_reply_blocks ~reply:""
+    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
       ~turn_outcome:TO.Continuation_checkpoint
       None
   with
@@ -928,12 +927,12 @@ let test_queued_delivery_requires_exact_turn_ref () =
     match
       payload_json
       |> TO.turn_ref_of_reply_payload
-      |> Stream.For_testing.queued_delivery_outcome_of_turn_ref
+      |> Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
     with
-    | Stream.Failed { kind = Stream.Missing_turn_ref; detail } ->
+    | Server_keeper_chat_turn.Failed { kind = Server_keeper_chat_turn.Missing_turn_ref; detail } ->
         check bool (label ^ " has diagnostic detail") true
           (String.trim detail <> "")
-    | Stream.Failed _ | Stream.Delivered _ ->
+    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Delivered _ ->
         fail (label ^ " must fail with Missing_turn_ref")
   in
   check_failed "missing turn_ref"
@@ -952,18 +951,18 @@ let test_queued_delivery_requires_exact_turn_ref () =
   match
     valid
     |> TO.turn_ref_of_reply_payload
-    |> Stream.For_testing.queued_delivery_outcome_of_turn_ref
+    |> Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
   with
-  | Stream.Delivered { outcome_ref } ->
+  | Server_keeper_chat_turn.Delivered { outcome_ref } ->
       check string "valid turn_ref is preserved exactly"
         "trace-queued#42" outcome_ref
-  | Stream.Failed _ ->
+  | Server_keeper_chat_turn.Failed _ ->
     fail "valid turn_ref must produce Delivered"
 
 let test_terminal_commit_error_cannot_become_delivery_success () =
   let persist_error = "terminal transcript fsync failed" in
   match
-    Stream.For_testing.committed_delivery_outcome
+    Server_routes_http_keeper_stream.For_testing.committed_delivery_outcome
       ~turn_ref:None
       (Error persist_error)
   with
@@ -971,7 +970,7 @@ let test_terminal_commit_error_cannot_become_delivery_success () =
   | Ok _ -> fail "operation commit was downgraded to delivery success"
 
 let spoken_row name ~turn_outcome ~spoken expected =
-  match Stream.For_testing.control_turn_delivery ~turn_outcome ~spoken with
+  match Server_routes_http_keeper_stream.For_testing.control_turn_delivery ~turn_outcome ~spoken with
   | `Assistant_row observed -> check string name expected observed
   | `Tool_calls_only -> fail (name ^ ": the keeper's words were dropped")
 
@@ -1000,10 +999,10 @@ let test_terminal_tool_owns_public_reply () =
   in
   let body = Yojson.Safe.to_string source_payload in
   let canonical =
-    match Stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body with
+    match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body with
     | Ok canonical -> canonical
     | Error error ->
-      fail (Stream.canonical_reply_payload_error_to_string error)
+      fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
   in
   check string "source diagnostics remain intact" diagnostic
     Yojson.Safe.Util.(source_payload |> member "reply" |> to_string);
@@ -1023,14 +1022,14 @@ let test_terminal_tool_owns_public_reply () =
       ]
     |> Yojson.Safe.to_string
   in
-  (match Stream.For_testing.canonical_reply_payload_of_body
+  (match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
            ~redact_text:Fun.id ordinary_body with
    | Ok ordinary ->
      check string "identical words remain public for a reply-owned outcome"
        diagnostic ordinary.visible_reply
-   | Error error -> fail (Stream.canonical_reply_payload_error_to_string error));
+   | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error));
   (* Even an unprojected source string cannot bypass the persistence decision. *)
-  (match Stream.For_testing.control_turn_delivery
+  (match Server_routes_http_keeper_stream.For_testing.control_turn_delivery
            ~turn_outcome:canonical.turn_outcome ~spoken:(Some diagnostic) with
    | `Tool_calls_only -> ()
    | `Assistant_row _ -> fail "terminal tool delivery manufactured another assistant row");
@@ -1050,7 +1049,7 @@ let test_wordless_control_turn_delivery () =
     ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
     ~spoken:None "";
   match
-    Stream.For_testing.control_turn_delivery
+    Server_routes_http_keeper_stream.For_testing.control_turn_delivery
       ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled
       ~spoken:None
   with
@@ -1060,7 +1059,7 @@ let test_wordless_control_turn_delivery () =
 
 let test_media_only_queued_reply_uses_delivery_path () =
   match
-    Stream.For_testing.empty_reply_delivery_plan
+    Server_routes_http_keeper_stream.For_testing.empty_reply_delivery_plan
       ~has_visible_blocks:true
       ~has_tool_calls:false
   with
@@ -1075,7 +1074,7 @@ let test_media_continuation_uses_assistant_delivery_path () =
     Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None }
   in
   match
-    Stream.For_testing.persisted_reply_blocks ~reply:""
+    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
       ~turn_outcome:TO.Continuation_checkpoint
       (Some [ media ])
   with
@@ -1098,7 +1097,7 @@ let test_continuation_status_uses_assistant_delivery_path () =
   List.iter
     (fun media_blocks ->
        match
-         Stream.For_testing.persisted_reply_blocks ~reply:""
+         Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
            ~turn_outcome:TO.Continuation_checkpoint media_blocks
        with
        | Some
@@ -1186,14 +1185,14 @@ let test_reply_chunks_join_back_to_the_reply () =
   in
   List.iter
     (fun reply ->
-       let chunks = Server_routes_http_keeper_stream.split_keeper_reply_chunks reply in
+       let chunks = Server_keeper_chat_reply.split_keeper_reply_chunks reply in
        check string (Printf.sprintf "joined chunks of %S" reply) reply (String.concat "" chunks);
        check bool (Printf.sprintf "no empty chunk in %S" reply) false
          (List.exists (String.equal "") chunks))
     replies;
   check (list string) "a paragraph break is its own chunk, not dropped"
     [ "첫 문단입니다."; "\n"; "\n둘째 문단." ]
-    (Server_routes_http_keeper_stream.split_keeper_reply_chunks "첫 문단입니다.\n\n둘째 문단.")
+    (Server_keeper_chat_reply.split_keeper_reply_chunks "첫 문단입니다.\n\n둘째 문단.")
 ;;
 
 let () =

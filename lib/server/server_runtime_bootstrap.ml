@@ -1259,7 +1259,7 @@ let initialize_owner_state_blocking
         ~sw
         ~operation_runner:
           (Some
-             (Server_routes_http_keeper_stream.operation_runner ~state ~clock
+             (Server_keeper_chat_operation_runner.operation_runner ~state ~clock
                 ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock)))
         (Mcp_server.workspace_config state)
     with

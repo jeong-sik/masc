@@ -22,7 +22,6 @@ module Wire_gate = Masc_tui_protocol.Wire_gate
 module Wire_tasks = Masc_tui_protocol.Wire_tasks
 module Wire_goals = Masc_tui_protocol.Wire_goals
 module Config_store = Masc_tui_store.Config_store
-module Stream_route = Server_routes_http_keeper_stream
 module Owner_registry = Masc.Keeper_owner_registry
 module Workspace = Masc.Workspace
 module Projection = Masc.Keeper_context_observation_projection
@@ -1354,13 +1353,13 @@ let test_chat_submit_admission_roundtrip () =
         attachments = [];
       }
     in
-    Stream_route.parse_keeper_chat_stream_request
+    Server_keeper_chat_request.parse_keeper_chat_stream_request
       ~media_store:(Agent_core.History.Memory_store.create ())
       (Yojson.Safe.to_string (Wire_fleet.encode_chat_submit_request request))
   in
   (match parse Wire_fleet.Follow_up with
-  | Ok { Stream_route.admission_intent = Stream_route.Queue_only; _ } -> ()
-  | Ok { Stream_route.admission_intent = Stream_route.Interactive _; _ } ->
+  | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Queue_only; _ } -> ()
+  | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Interactive _; _ } ->
       Alcotest.fail "a follow-up must queue, not interrupt"
   | Error detail -> Alcotest.failf "server rejected the follow-up: %s" detail);
   (match
@@ -1370,8 +1369,8 @@ let test_chat_submit_admission_roundtrip () =
   with
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive
             {
               control_token;
               target = Some (Owner_registry.Direct_operation_id operation_id);
@@ -1385,20 +1384,20 @@ let test_chat_submit_admission_roundtrip () =
         (Masc.Keeper_owner.Chat_operation.Operation_id.to_string operation_id)
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive
             { target = Some (Owner_registry.Observed_turn_token _); _ };
         _;
       } ->
       Alcotest.fail "a steer must not name the observed turn token"
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive { target = None; _ };
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive { target = None; _ };
         _;
       } ->
       Alcotest.fail "a steer must name its own operation"
-  | Ok { Stream_route.admission_intent = Stream_route.Queue_only; _ } ->
+  | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Queue_only; _ } ->
       Alcotest.fail "a steer must reach the server as an interactive admission"
   | Error detail -> Alcotest.failf "server rejected the steer: %s" detail);
   match
@@ -1408,8 +1407,8 @@ let test_chat_submit_admission_roundtrip () =
   with
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive
             {
               control_token;
               target = Some (Owner_registry.Observed_turn_token token);
@@ -1423,20 +1422,20 @@ let test_chat_submit_admission_roundtrip () =
         (Masc.Keeper_interrupt_token.to_string token)
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive
             { target = Some (Owner_registry.Direct_operation_id _); _ };
         _;
       } ->
       Alcotest.fail "an autonomous steer must not name an operation"
   | Ok
       {
-        Stream_route.admission_intent =
-          Stream_route.Interactive { target = None; _ };
+        Server_keeper_chat_request.admission_intent =
+          Server_keeper_chat_request.Interactive { target = None; _ };
         _;
       } ->
       Alcotest.fail "an autonomous steer must name the turn token"
-  | Ok { Stream_route.admission_intent = Stream_route.Queue_only; _ } ->
+  | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Queue_only; _ } ->
       Alcotest.fail
         "an autonomous steer must reach the server as an interactive admission"
   | Error detail ->

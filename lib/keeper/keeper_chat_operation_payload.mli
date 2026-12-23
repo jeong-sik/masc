@@ -72,7 +72,7 @@ type decoded_source =
           for the operator, for any caller over MCP or HTTP and for
           connector speakers. On the Agent surface [None] means an agent
           session named by [submitted_by]
-          ([Server_routes_http_keeper_stream.request_sender_of_source]).
+          ([Server_keeper_chat_request.request_sender_of_source]).
           Written as ["sender_keeper"] (string or null); the field is
           required on read. *)
   ; user_row_origin : Keeper_chat_store.user_row_origin

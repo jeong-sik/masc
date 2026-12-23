@@ -11,7 +11,6 @@ module L = Keeper_chat_event_log
 module Blocks = Keeper_chat_blocks
 module Projection = Server_keeper_chat_agui_projection
 module Replay = Server_keeper_chat_replay
-module Stream = Server_routes_http_keeper_stream
 module Pump = Server_sse_pump
 module Sse = Server_sse_response
 
@@ -267,7 +266,7 @@ let body ?since_seq () =
   | Some raw -> "{" ^ base ^ {|,"since_seq":|} ^ raw ^ "}"
 
 let parse_ok body =
-  match Stream.For_testing.parse_request ~media_store:(Agent_core.History.Memory_store.create ()) body with
+  match Server_routes_http_keeper_stream.For_testing.parse_request ~media_store:(Agent_core.History.Memory_store.create ()) body with
   | Ok payload -> payload
   | Error err -> Alcotest.fail ("expected parse to succeed: " ^ err)
 
@@ -300,7 +299,7 @@ let test_parser_reads_since_seq () =
 let test_parser_rejects_malformed_since_seq () =
   List.iter
     (fun raw ->
-       match Stream.For_testing.parse_request ~media_store:(Agent_core.History.Memory_store.create ()) (body ~since_seq:raw ()) with
+       match Server_routes_http_keeper_stream.For_testing.parse_request ~media_store:(Agent_core.History.Memory_store.create ()) (body ~since_seq:raw ()) with
        | Ok _ -> Alcotest.fail ("since_seq " ^ raw ^ " was accepted")
        | Error message ->
          Alcotest.(check bool)
@@ -424,7 +423,7 @@ let test_read_result_names_missing_corrupt_and_unreadable () =
 let test_dedup_keeps_the_event_the_journal_lost () =
   let replayed = Hashtbl.create 4 in
   Hashtbl.replace replayed (at 5) ();
-  let is_new = Stream.For_testing.live_event_is_new ~replayed in
+  let is_new = Server_routes_http_keeper_stream.For_testing.live_event_is_new ~replayed in
   Alcotest.(check bool) "seq 4 was never replayed, so it is new" true (is_new (Some (at 4)));
   Alcotest.(check bool) "5:0 was replayed, so it is a duplicate" false (is_new (Some (at 5)));
   Alcotest.(check bool) "5:1 is another frame of the same event" true
@@ -493,13 +492,13 @@ let serve_chat ~replayed items =
     List.iter (Pump.Queue.push queue) items;
     let ending =
       Pump.run ~source:(Pump.Queue.source queue)
-        ~step:(Stream.For_testing.keeper_chat_step ~replayed)
+        ~step:(Server_routes_http_keeper_stream.For_testing.keeper_chat_step ~replayed)
         ~closed:Eio.Fiber.await_cancel
         ~send
     in
     List.rev !written, ending_name ending)
 
-let live_item (position, event) = Stream.For_testing.Live (Some position, event)
+let live_item (position, event) = Server_routes_http_keeper_stream.For_testing.Live (Some position, event)
 
 let head = "event: head\n\n"
 
@@ -536,7 +535,7 @@ let serve_accepted ?(queued = []) ?(after_send = fun _ -> []) ?closed_from
       match
         Eio.Time.with_timeout (Eio.Stdenv.clock env) more_events_patience_s (fun () ->
           Ok
-            (Stream.For_testing.serve_accepted_chat ~send ~closed:Eio.Fiber.await_cancel ~queue
+            (Server_routes_http_keeper_stream.For_testing.serve_accepted_chat ~send ~closed:Eio.Fiber.await_cancel ~queue
                ~head_frame:head
                ~replay:(fun () -> replay) ~run_end))
       with
@@ -557,7 +556,7 @@ let test_live_events_queued_during_the_replay_follow_it () =
   let queued = List.map live_item (List.filteri (fun i _ -> i < 2) live) in
   let arriving =
     List.map live_item (List.filteri (fun i _ -> i >= 2) live)
-    @ [ Stream.For_testing.Live (None, finished) ]
+    @ [ Server_routes_http_keeper_stream.For_testing.Live (None, finished) ]
   in
   let written, ending =
     serve_accepted ~queued ~after_send:(fun n -> if n = 2 then arriving else []) ~replay ()
@@ -571,7 +570,7 @@ let test_live_events_queued_during_the_replay_follow_it () =
 let delta () = live_event_of_kind Live_delta
 
 (* A run's end with no item left open. *)
-let closing run_end = { Stream.item_ends = []; run_end }
+let closing run_end = { Server_keeper_chat_operation_runner.item_ends = []; run_end }
 
 let failure =
   Ag_ui.run_error ~message:"failed" ~code:"failed" ()
@@ -588,7 +587,7 @@ let test_the_run_end_follows_the_live_events_of_the_replay () =
     serve_accepted ~replay:[ at 0, delta ]
       ~run_end:(fun () -> asked_after_replay := !replayed; Some (closing failure))
       ~after_send:(fun n ->
-        if n = 2 then (replayed := true; [ Stream.For_testing.Live (Some (at 1), delta) ])
+        if n = 2 then (replayed := true; [ Server_routes_http_keeper_stream.For_testing.Live (Some (at 1), delta) ])
         else [])
       ()
   in
@@ -606,7 +605,7 @@ let test_a_client_gone_during_the_replay_ends_before_the_live_part () =
   let written, ending =
     serve_accepted ~replay:[ at 0, delta; at 1, delta ] ~closed_from:3
       ~run_end:(fun () -> asked := true; None)
-      ~queued:[ Stream.For_testing.Live (Some (at 2), delta) ] ()
+      ~queued:[ Server_routes_http_keeper_stream.For_testing.Live (Some (at 2), delta) ] ()
   in
   Alcotest.(check (option string)) "no live part" None ending;
   Alcotest.(check bool) "the missed terminal was not looked up" false !asked;
@@ -634,7 +633,7 @@ let test_the_submit_runs_while_the_retry_frame_waits () =
     let (retry, accepted), submitted_during_the_wait =
       Eio.Fiber.pair
         (fun () ->
-          Stream.For_testing.send_retry_beside_submit ~send ~retry_frame:"retry: 1\n\n"
+          Server_routes_http_keeper_stream.For_testing.send_retry_beside_submit ~send ~retry_frame:"retry: 1\n\n"
             (fun () ->
               Eio.Promise.resolve mark_submitted ();
               "accepted"))
@@ -676,10 +675,10 @@ let test_a_quiet_stream_follows_the_operation () =
       let queued = ref [] in
       let answer =
         idle_name
-          (Stream.keeper_chat_idle
+          (Server_routes_http_keeper_stream.keeper_chat_idle
              ~operation:(fun () -> Option.map operation state)
-             ~run_close:(Stream.operation_run_close ~base_path ~keeper_name:"idle")
-             ~queue_run_end:(fun { Stream.item_ends; run_end } ->
+             ~run_close:(Server_keeper_chat_operation_runner.operation_run_close ~base_path ~keeper_name:"idle")
+             ~queue_run_end:(fun { Server_keeper_chat_operation_runner.item_ends; run_end } ->
                queued :=
                  List.rev_append (List.map Ag_ui.chat_event_to_sse (item_ends @ [ run_end ])) !queued))
       in
@@ -696,7 +695,7 @@ let test_a_quiet_stream_follows_the_operation () =
   check "settled" "Quiet"
     (Option.to_list
        (Option.map Ag_ui.chat_event_to_sse
-          (Stream.For_testing.operation_run_end ~keeper_name:"idle" (operation succeeded))))
+          (Server_routes_http_keeper_stream.For_testing.operation_run_end ~keeper_name:"idle" (operation succeeded))))
     (Some succeeded);
   check "unreadable" "Quiet" [] None
 
@@ -709,7 +708,7 @@ let test_the_step_drops_only_what_the_replay_wrote () =
   let delta = live_event_of_kind Live_delta in
   let written, ending =
     serve_chat ~replayed
-      Stream.For_testing.
+      Server_routes_http_keeper_stream.For_testing.
         [ Live (Some (at 4), delta); Live (Some (at 5), delta); Live (Some (at 6), delta)
         ; Live (None, delta); Run_end (closing finished) ]
   in
@@ -731,7 +730,7 @@ let test_a_run_end_ends_the_stream () =
   let failure =
     Ag_ui.run_error ~message:"failed" ~code:"failed" ()
   in
-  let open Stream.For_testing in
+  let open Server_routes_http_keeper_stream.For_testing in
   let written, ending =
     serve_chat ~replayed [ Live (Some (at 7), delta); Run_end (closing failure); Live (Some (at 8), delta) ]
   in
@@ -749,7 +748,7 @@ let test_handler_replay_matches_the_pure_fold () =
   with_base "keeper-chat-replay-handler" (fun base_dir ->
     ignore (write_journal ~base_dir journaled : string);
     let frames =
-      Stream.For_testing.journal_replay_frames
+      Server_routes_http_keeper_stream.For_testing.journal_replay_frames
         ~base_path:base_dir
         ~keeper_name
         ~operation_id
@@ -766,7 +765,7 @@ let test_handler_replay_matches_the_pure_fold () =
 let test_handler_replay_degrades_to_nothing () =
   with_base "keeper-chat-replay-degrade" (fun base_dir ->
     let replay_frames () =
-      Stream.For_testing.journal_replay_frames
+      Server_routes_http_keeper_stream.For_testing.journal_replay_frames
         ~base_path:base_dir
         ~keeper_name
         ~operation_id
@@ -801,7 +800,7 @@ let test_handler_replay_degrades_to_nothing () =
          ]
         : string);
     match
-      Stream.For_testing.journal_replay_frames
+      Server_routes_http_keeper_stream.For_testing.journal_replay_frames
         ~base_path:base_dir
         ~keeper_name
         ~operation_id

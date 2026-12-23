@@ -13,7 +13,6 @@ open Masc
 open Agui_json_schema
 module Http = Http_server_eio
 module Route = Server_routes_http_agui_run
-module Stream = Server_routes_http_keeper_stream
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
@@ -92,7 +91,7 @@ let test_live_frames_leave_thinking_out () =
 
 let test_the_heartbeat_end_closes_only_seen_items () =
   let step = Route.For_testing.step ~run_id:"client-run" Live_frames in
-  let close : Stream.run_close =
+  let close : Server_keeper_chat_operation_runner.run_close =
     { item_ends = [ text_end; Ag_ui.reasoning_end ~thread_id thinking_block ]; run_end = masc_end }
   in
   match sent (step (Run_end close)) with
@@ -263,7 +262,7 @@ let with_server ?execute f =
       let clock = (Eio_mock.Clock.make () :> float Eio.Time.clock_ty Eio.Resource.t) in
       let operation_runner =
         let runner =
-          Stream.operation_runner ~state ~clock
+          Server_keeper_chat_operation_runner.operation_runner ~state ~clock
             ~turn_reactions:(Server_slack_turn_reactions.start ~sw ~clock)
         in
         match execute with
@@ -496,7 +495,7 @@ let test_live_thinking_stays_out_and_text_arrives () =
     let thinking name value = Ag_ui.custom ~thread_id ~run_id:thinking_run_id ~name value in
     let text_id = "keeper-message-masc-run-1-0" in
     List.iter
-      (Stream.For_testing.publish_operation_live_event ~base_path:server.base_path ~keeper_name
+      (Server_routes_http_keeper_stream.For_testing.publish_operation_live_event ~base_path:server.base_path ~keeper_name
          ~operation_id ~position:None)
       [ Ag_ui.reasoning_start ~thread_id block
       ; Ag_ui.reasoning_message_start ~thread_id block

@@ -1,0 +1,582 @@
+type operation_payload =
+  { payload : Server_keeper_chat_request.keeper_chat_stream_request
+  ; source : Keeper_chat_operation_payload.decoded_source
+  ; entry : Keeper_input_entry.t  (* This operation as one tagged input. *)
+  ; input_writers : Outside_text_writer.identity list
+      (* Whose words the turn's rendered input carries
+         ({!Keeper_input_entry.writers}). *)
+  ; input_marker : Keeper_input_marker.t
+      (* The mark the rendered input's host lines open with. *)
+  ; passive_quote : Keeper_chat_store.passive_quote option
+      (* What the prompt quotes from the conversation's passive rows; the
+         turn's user row records it. *)
+  ; chat_writer : Keeper_chat_writer.t
+      (* The judgment this operation's speaker was built from. *)
+  }
+
+(* One member of a batch as the batch's turn reads it. [supplied_text] is
+   the member's own text when its blocks carry it, so its chat row is not
+   shown to the model a second time. *)
+type batch_member_input =
+  { member_operation : Keeper_chat_operation.Operation_id.t
+  ; supplied_text : string option
+  ; entry : Keeper_input_entry.t
+  }
+
+let operation_input_of_payload payload =
+  Keeper_chat_operation_payload.input_to_json
+    ~message:payload.Server_keeper_chat_request.message
+    ~user_blocks:payload.Server_keeper_chat_request.user_blocks
+    ~turn_instructions:payload.Server_keeper_chat_request.turn_instructions
+    ~surface_context:payload.Server_keeper_chat_request.surface_context
+    ~attachments:payload.Server_keeper_chat_request.attachments
+;;
+
+type dashboard_person =
+  | Person_keeper_caller of Keeper_chat_operation_payload.person_caller
+  | Writer of Authz_types.User_id.t
+  | No_person
+
+(* A person Keeper's turn works for its owner, and its turn admission reads
+   the caller the operation keeps; nothing else names one for a dashboard
+   message. So the route admits the person here, before anything is queued,
+   with the scope of the PAT they came with
+   ([Runtime_account_access.admit_by_engine_name]): a person who is not the
+   owner, or an owner who may not run it now, is refused at submit. An
+   Operator Keeper's message keeps the person as its writer instead (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.1). A Keeper
+   the zone does not name, or a zone that cannot be read, is refused when
+   the turn opens, so its message only names the writer. *)
+let dashboard_person ~keeper_name ~(principal : Authz_types.Principal.t) ~pat_binding sender =
+  match sender, principal with
+  | Server_keeper_chat_request.Route_speaker, Authz_types.Principal.Human user_id ->
+    (match Runtime_account_access.engine_keeper_admission keeper_name with
+     | Runtime_account_access.Active_person_keeper _ | Runtime_account_access.Owner_disabled _ ->
+       Keeper_chat_operation_payload.admit_person_caller ~engine_name:keeper_name ~user_id
+         ~channel:Authz_types.Channel.Direct ~pat:pat_binding
+       |> Result.map (fun caller -> Person_keeper_caller caller)
+     | Runtime_account_access.Registered_operator_keeper
+     | Runtime_account_access.Unregistered_keeper
+     | Runtime_account_access.Authz_uncertain -> Ok (Writer user_id))
+  | Server_keeper_chat_request.Route_speaker, Authz_types.Principal.Service (_ : Authz_types.Service_id.t)
+  | ( (Server_keeper_chat_request.Sender_keeper (_ : Keeper_identity.Keeper_id.t) | Server_keeper_chat_request.Agent_session (_ : string))
+    , (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ) -> Ok No_person
+;;
+
+let source_encoder_of_person = function
+  | Person_keeper_caller caller ->
+    Keeper_chat_operation_payload.source_to_json_with_person_caller
+      ~person_caller:(Some caller)
+  | Writer person ->
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender
+      ~dashboard_sender:(Some person)
+  | No_person ->
+    Keeper_chat_operation_payload.source_to_json_with_dashboard_sender ~dashboard_sender:None
+;;
+
+let operation_source_of_payload
+      ~thread_id
+      ~principal
+      ~person
+      ~user_row_origin
+      payload
+  =
+  let open Result.Syntax in
+  let* continuation_channel =
+    if Server_keeper_chat_request.has_external_speaker payload
+    then Error "connector operations must enter through the typed connector ingress"
+    else Keeper_continuation_channel.dashboard ~thread_id
+  in
+  (* The chat route writes a Dashboard or Gate source. A sender Keeper there
+     is refused by [source_to_json]; an agent session has no field there at
+     all, since only the Agent surface names one. *)
+  let* sender_keeper =
+    match payload.Server_keeper_chat_request.sender with
+    | Server_keeper_chat_request.Route_speaker -> Ok None
+    | Server_keeper_chat_request.Sender_keeper keeper_id -> Ok (Some keeper_id)
+    | Server_keeper_chat_request.Agent_session _ ->
+      Error "an agent session submits through the Keeper tool surface, not the chat route"
+  in
+  source_encoder_of_person person
+    ~submitted_by:(Auth_gate.actor_of_principal principal)
+    ~thread_id
+    ~continuation_channel
+    ~surface:(Server_keeper_chat_request.chat_surface_of_request payload)
+    ~channel:payload.Server_keeper_chat_request.channel
+    ~channel_user_id:payload.Server_keeper_chat_request.channel_user_id
+    ~channel_user_name:payload.Server_keeper_chat_request.channel_user_name
+    ~channel_workspace_id:payload.Server_keeper_chat_request.channel_workspace_id
+    ~conversation_id:None
+    ~external_message_id:None
+    ~workspace_id:None
+    ~extra_mentions:[]
+    ~sender_keeper
+    ~user_row_origin
+;;
+
+(* Bad input and temporary failures reading a valid input have different
+   outcomes. A pending Slack registration is not an invalid writer. *)
+type operation_payload_error =
+  | Operation_input_invalid of string
+  | Operation_source_unavailable of string
+
+let operation_payload_error_to_string = function
+  | Operation_input_invalid detail | Operation_source_unavailable detail -> detail
+;;
+
+let operation_payload_failure = function
+  | Operation_input_invalid detail -> Keeper_chat_operation.Invalid_input, detail
+  | Operation_source_unavailable detail -> Keeper_chat_operation.Store_unavailable, detail
+;;
+
+(* Judge the queued writer exactly once, after any pending verification
+   and before either path persists user rows. *)
+let operation_chat_writer ~clock ~keeper_name source =
+  let open Result.Syntax in
+  let* decoded =
+    Keeper_chat_operation_payload.source_of_json source
+    |> Result.map_error (fun detail -> Operation_input_invalid detail)
+  in
+  let route = decoded.Keeper_chat_operation_payload.continuation_channel in
+  let+ writer =
+    Keeper_chat_writer.for_queued_turn ~clock ~keeper_name route
+    |> Result.map_error (fun error -> Operation_source_unavailable (Slack_app.token_error_to_string error))
+  in
+  route, writer
+;;
+
+let connector_input ~base_path ~clock ~keeper_name ~operation_id
+      (source : Keeper_chat_operation_payload.decoded_source)
+      (input : Keeper_chat_operation_payload.decoded_input) =
+  let open Result.Syntax in
+  let store_error summary detail =
+    Log.Keeper.warn ~keeper_name "connector replay: %s (%s)" summary
+      (Keeper_request_failure.sanitize_person_text detail);
+    summary
+  in
+  (* Each file gets the block its kind reads as: an image as an image, a
+     document or text as a document, the way a dashboard upload arrives. *)
+  let with_files ~message files =
+    let user_blocks = Keeper_multimodal_input.normalize_user_blocks ~attachments:files [] in
+    (* A file-only message must supply the same caption before and after
+       the user-row writer records the fallback. *)
+    let message =
+      if String.trim message = ""
+      then Keeper_multimodal_input.fallback_message ~attachments:files user_blocks
+      else message
+    in
+    { input with message; user_blocks; attachments = files }
+  in
+  match source.connector_attachments with
+  | [] -> Ok (input, false)
+  | _ :: _ ->
+    let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
+        (Keeper_chat_operation.Operation_id.to_string operation_id) in
+    let delivery_key = Keeper_chat_delivery_identity.Operation request_id in
+    let* row_id =
+      Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key
+      |> Result.map_error (store_error "The accepted connector message cannot be located")
+    in
+    (match row_id with
+     | None ->
+       let discord_files, discord_warnings =
+         if not (List.exists
+                   (function
+                     | Keeper_chat_operation_payload.Discord_file _ -> true
+                     | Keeper_chat_operation_payload.Slack_file _ -> false)
+                   source.connector_attachments)
+         then ([], [])
+         else
+           let media =
+             Server_discord_inbound_media.load ~base_path ~clock ~keeper_name source
+           in
+           let warnings = List.map Server_discord_inbound_media.warning media.failures in
+           (media.files, warnings)
+       in
+       let slack = Server_slack_inbound_files.load ~base_path ~clock ~keeper_name source in
+       let slack_warnings =
+         List.map
+           (fun ((file : Keeper_chat_operation_payload.slack_file), failure) ->
+              Printf.sprintf "[Slack file %s (%s) not read: %s]" file.file_id
+                (Option.value file.name ~default:"unnamed")
+                (Server_slack_inbound_files.reason failure))
+           slack.failures
+       in
+       let warnings = discord_warnings @ slack_warnings in
+       let message = String.concat "\n" (input.message :: warnings) in
+       let message, files =
+         Keeper_chat_store.project_user_input ~base_dir:base_path ~keeper_name
+           ~content:message ~attachments:(discord_files @ slack.files)
+       in
+       Ok (with_files ~message files, false)
+     | Some row_id ->
+       Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
+         let* captures =
+           Keeper_chat_store.load_captured_result ~base_dir:base_path ~keeper_name
+             ~select:(fun row -> row.id = row_id)
+           |> Result.map_error (fun error ->
+                (* A decoder detail can quote the stored message. *)
+                let detail =
+                  match error.Keeper_chat_store.cause with
+                  | Invalid_surface _ -> "invalid surface"
+                  | Unknown_speaker_authority _ -> "unknown speaker authority"
+                  | Missing_speaker_authority -> "missing speaker authority"
+                  | Invalid_row_contract _ -> "invalid row"
+                  | Unreadable_file detail -> detail
+                in
+                store_error "The accepted connector message cannot be read" detail)
+         in
+         let* row =
+           match captures with
+           | [ capture ] ->
+             let row = Keeper_chat_store.captured_row_message capture in
+             let same_delivery =
+               Option.exists (fun (p : Keeper_chat_delivery_identity.delivery_provenance) ->
+                 Keeper_chat_delivery_identity.delivery_key_equal p.delivery_key delivery_key
+                 && Keeper_chat_delivery_identity.transcript_slot_equal p.transcript_slot Accepted_user)
+                 row.delivery_provenance
+             in
+             if same_delivery && row.role = Keeper_chat_store.Role.User
+                && row.external_message_id = source.external_message_id
+                && row.surface = Some source.surface then Ok row
+             else Error "Accepted connector attachment row differs from the original message"
+           | _ -> Error "Accepted connector attachment row is missing or ambiguous"
+         in
+         let blob_store = Tool_blob_store.create ~base_path in
+         let att_store = Attachment_store.create ~base_path in
+         let attachments = Option.value row.attachments ~default:[] in
+         let* () = Server_connector_file.validate_replay
+             ~admitted:source.connector_attachments attachments in
+         let rec rehydrate acc = function
+           | [] -> Ok (List.rev acc)
+           | (file : Keeper_chat_store.attachment) :: rest ->
+             if Result.is_ok (Attachment_store.parse_id file.id) then (
+               let* restored =
+                 Keeper_chat_attachment.restore ~store:att_store ~keeper:keeper_name file
+               in
+               rehydrate (restored :: acc) rest
+             ) else (
+               (* Before the attachment store, Discord images used their
+                  platform ID plus a retained Tool_blob. No other type can
+                  be satisfied from this legacy representation. *)
+               let* reference =
+                 match Tool_output.decode_from_agent_core file.data with
+                 | Tool_output.Decoded reference -> Ok reference
+                 | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
+                   Error "Accepted Discord file has no retained payload reference"
+               in
+               let* bytes =
+                 Tool_blob_store.fetch_bounded blob_store ~sha256:reference.sha256 ~max_bytes:reference.bytes
+                 |> Result.map_error (fun error ->
+                      store_error "The accepted Discord image cannot be read"
+                        (Tool_blob_store.fetch_error_to_string error))
+               in
+               match bytes with
+               | Some data -> rehydrate ({ file with data } :: acc) rest
+               | None -> Error "Accepted Discord file payload is missing")
+         in
+         let* files = rehydrate [] attachments in
+         Ok (with_files ~message:row.content files, true)))
+;;
+
+(* A passive quote counts as read once the ledger holds its operation as
+   succeeded. An operation the ledger does not hold has not succeeded. *)
+let operation_succeeded ~base_path ~keeper_name request_id =
+  let open Result.Syntax in
+  let* operation_id =
+    Keeper_chat_operation.Operation_id.of_string
+      (Keeper_chat_delivery_identity.Request_id.to_string request_id)
+  in
+  match Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id with
+  | Error error -> Error (Keeper_owner_registry.command_error_to_string error)
+  | Ok None -> Ok false
+  | Ok (Some operation) ->
+    Ok
+      (Server_discord_turn_context.counts_as_read
+         operation.Keeper_chat_operation.state)
+;;
+
+let operation_payload_of_json ?base_path ?connector_source ?batch
+    ~media_store ~keeper_name ~operation_id ~input_marker ~chat_writer ~received_at ~source
+    ~input () =
+  let open Result.Syntax in
+  let resolved_base_path =
+    match base_path, connector_source with
+    | Some bp, _ -> Some bp
+    | None, Some (bp, _) -> Some bp
+    | None, None -> None
+  in
+  let invalid result = Result.map_error (fun detail -> Operation_input_invalid detail) result in
+  let* source = invalid (Keeper_chat_operation_payload.source_of_json source) in
+  let* input = invalid (Keeper_chat_operation_payload.input_of_json input) in
+  let* () =
+    match source.connector_attachments, input.user_blocks, input.attachments with
+    | [], _, _ | _ :: _, [], [] -> Ok ()
+    | _ :: _, _, _ ->
+      Error (Operation_input_invalid "Connector files require a caption-only operation input")
+  in
+  let* input, accepted_user_exists =
+    match connector_source with
+    | Some (base_path, clock) ->
+      connector_input ~base_path ~clock ~keeper_name ~operation_id source input
+      |> Result.map_error (fun detail -> Operation_source_unavailable detail)
+    | None when source.connector_attachments = [] -> Ok (input, false)
+    | None -> Error (Operation_input_invalid "Connector files require an individual operation")
+  in
+  let source =
+    if accepted_user_exists then
+      { source with user_row_origin = Keeper_chat_store.Already_persisted_upstream }
+    else source
+  in
+  let raw_message = input.message in
+  let message =
+    if String.equal (String.trim raw_message) ""
+    then
+      Keeper_multimodal_input.fallback_message
+        ~attachments:input.attachments
+        input.user_blocks
+    else raw_message
+  in
+  let* passive =
+    match connector_source with
+    | Some (base_path, _) when String.trim source.channel_user_id <> "" ->
+      let* request_id =
+        invalid
+          (Keeper_chat_delivery_identity.Request_id.of_string
+             (Keeper_chat_operation.Operation_id.to_string operation_id))
+      in
+      Ok
+        (Server_discord_turn_context.passive
+           ~base_path
+           ~keeper_name
+           ~succeeded:(operation_succeeded ~base_path ~keeper_name)
+           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+           source)
+    | Some _ | None -> Ok Server_discord_turn_context.No_passive_rows
+  in
+  (match passive with
+   | Server_discord_turn_context.Passive_unread detail ->
+     Log.Server.warn
+       "discord passive rows were not quoted (keeper=%s): %s"
+       keeper_name
+       detail
+   | Server_discord_turn_context.No_passive_rows
+   | Server_discord_turn_context.Passive_rows _ -> ());
+  (* A connector message shows the channel's reply guidance once for the
+     turn and what it answers in front of its text. Who wrote it and where
+     it came in are on its tag. *)
+  let connector =
+    if String.trim source.channel_user_id = ""
+    then None
+    else
+      let metadata, quoted =
+        match connector_source with
+        | None -> [], []
+        | Some (base_path, clock) ->
+          (match
+             Server_discord_turn_context.load ~base_path ~clock ~keeper_name source
+           with
+           | None -> [], []
+           | Some context ->
+             ( context.location
+             , Option.fold
+                 ~none:[]
+                 ~some:(fun (message_id, message) ->
+                   Server_discord_turn_context.message_lines ~message_id message)
+                 context.message ))
+      in
+      Some
+        (Gate_keeper_backend.connector_turn_context
+           ~channel:source.channel
+           ~metadata
+           ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive))
+  in
+  let turn_instructions =
+    Server_keeper_chat_request.combined_turn_instructions
+      ~turn_instructions:input.turn_instructions
+      ~surface_context:input.surface_context
+  in
+  let sender = Server_keeper_chat_request.request_sender_of_source source in
+  let speaker =
+    Server_keeper_chat_request.input_person_of_parts
+      ~chat_writer
+      ~sender
+      ~channel:source.channel
+      ~channel_user_id:source.channel_user_id
+      ~channel_user_name:source.channel_user_name
+  in
+  let entry =
+    { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
+    ; writer =
+        Keeper_input_entry.speaker_writer
+          ~accounts_off:Keeper_turn_principal.accounts_off
+          ~dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+          ~surface:source.surface
+          ~reply_to:source.continuation_channel
+          speaker
+    ; surface = source.surface
+    ; received_at
+    ; reply_to = source.continuation_channel
+    ; quoted =
+        Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
+          connector
+    ; blocks =
+        (if String.equal (String.trim raw_message) ""
+         then input.user_blocks
+         else
+           Keeper_chat_operation_batch.member_blocks
+             ~message:raw_message
+             ~user_blocks:input.user_blocks)
+    }
+  in
+  (* The tag always gives the rendered input text, so the prompt check can
+     no longer see an empty input. An input with no words, blocks or
+     attachments has an empty fallback message and is refused here. *)
+  let* () =
+    if String.equal message ""
+    then
+      Error
+        (Operation_input_invalid
+           (Keeper_invocation_contract.request_error_to_string Keeper_invocation_contract.Empty_prompt))
+    else Ok ()
+  in
+  (* A batch renders every member from its own frozen input; the head's
+     combined input still names the batch's attachments. What the head read
+     for its connector message (the message it answers, the room's passive
+     lines) goes on the head member. *)
+  let entries, input_operations =
+    match batch with
+    | None ->
+      ( [ entry ]
+      , if Keeper_chat_operation_batch.supplies_message ~message ~user_blocks:input.user_blocks
+        then [ operation_id, message ]
+        else [] )
+    | Some members ->
+      ( List.map
+          (fun (member : batch_member_input) ->
+             if Keeper_chat_operation.Operation_id.equal member.member_operation operation_id
+             then { member.entry with quoted = entry.quoted }
+             else member.entry)
+          members
+      , List.filter_map
+          (fun (member : batch_member_input) ->
+             Option.map (fun text -> member.member_operation, text) member.supplied_text)
+          members )
+  in
+  let prompt, model_blocks =
+    Keeper_input_entry.render ~marker:input_marker
+      ?host_preface:
+        (Option.map (fun (c : Gate_keeper_backend.connector_turn_context) -> c.guidance) connector)
+      entries
+    |> Keeper_input_entry.prompt_and_blocks
+  in
+  let* direct_message =
+    Keeper_invocation_contract.direct_message
+      ?base_path:resolved_base_path
+      ~input_operations
+      ~media_store
+      ~keeper_name
+      ~prompt
+      ~direct_reply:true
+      ?turn_instructions
+      ~channel:source.channel
+      ~user_blocks:model_blocks
+      ~attachments:input.attachments
+      ()
+    |> Result.map_error (function
+      | Keeper_invocation_contract.Media_store_unavailable _ as error ->
+        Operation_source_unavailable (Keeper_invocation_contract.request_error_to_string error)
+      | ( Keeper_invocation_contract.Invalid_target _ | Empty_prompt | Invalid_multimodal_input _
+        | Invalid_wire_value _ ) as error ->
+        Operation_input_invalid (Keeper_invocation_contract.request_error_to_string error))
+  in
+  let payload =
+    { Server_keeper_chat_request.request_id = operation_id
+    ; name = keeper_name
+    ; message
+    ; user_blocks = input.user_blocks
+    ; turn_instructions = input.turn_instructions
+    ; surface_context = input.surface_context
+    ; channel = source.channel
+    ; channel_user_id = source.channel_user_id
+    ; channel_user_name = source.channel_user_name
+    ; channel_workspace_id = source.channel_workspace_id
+    ; sender
+    ; attachments = input.attachments
+    ; direct_message
+      (* Rebuilt from the durable operation for execution, not received from
+         a client: there is no reconnect, so the position is the one an
+         absent field means. *)
+    ; admission_intent = Server_keeper_chat_request.Queue_only
+    ; since_seq = Server_keeper_chat_replay.Whole_turn
+    }
+  in
+  Ok
+    { payload
+    ; source
+    ; entry
+    ; input_writers = Keeper_input_entry.writers entries
+    ; input_marker
+    ; passive_quote = Server_discord_turn_context.passive_quote passive
+    ; chat_writer
+    }
+;;
+
+(* The mark of the turn a head operation opens: the host key under the
+   workspace's .masc folder, made the first time a turn needs it. *)
+let input_marker_of_operation ~base_path operation_id =
+  Keeper_input_marker.load_or_create ~dir:(Common.masc_dir_from_base_path ~base_path)
+  |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
+  |> Result.map_error Keeper_input_marker.error_to_string
+
+(* [chat_writer] is the head's judgment. A batch holds only members whose
+   sources match but for the message id ([Keeper_chat_operation_batch]),
+   so every member has the head's writer and route, and the head's one
+   read builds every member's speaker. *)
+let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer members =
+  let open Result.Syntax in
+  match members with
+  | [] | [_] -> Ok None
+  | _ -> List.fold_left (fun result (operation : Keeper_chat_operation.t) ->
+      let* included = result in
+      let* input = match operation.input with Some input -> Ok input
+        | None -> Error "active batch member has no original input" in
+      let* decoded = operation_payload_of_json
+        ~base_path:base_dir
+        ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
+        ~keeper_name ~operation_id:operation.operation_id ~input_marker ~chat_writer
+        ~received_at:operation.created_at
+        ~source:operation.source ~input ()
+        |> Result.map_error operation_payload_error_to_string in
+      let source = decoded.source in
+      (* Attribute text before combining the members. A different member
+         can supply the same string while this one's blocks omit it. *)
+      let supplied_text =
+        if Keeper_chat_operation_batch.supplies_message
+             ~message:decoded.payload.Server_keeper_chat_request.message ~user_blocks:decoded.payload.Server_keeper_chat_request.user_blocks
+        then Some decoded.payload.Server_keeper_chat_request.message
+        else None
+      in
+      let included =
+        { member_operation = operation.operation_id; supplied_text; entry = decoded.entry }
+        :: included
+      in
+      match source.user_row_origin with
+      | Keeper_chat_store.Already_persisted_upstream -> Ok included
+      | Needs_append ->
+        let* request_id = Keeper_chat_delivery_identity.Request_id.of_string
+          (Keeper_chat_operation.Operation_id.to_string operation.operation_id) in
+        Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
+          ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
+          ~content:decoded.payload.Server_keeper_chat_request.message ~attachments:decoded.payload.Server_keeper_chat_request.attachments
+          ~surface:source.surface ~speaker:(Server_keeper_chat_request.chat_speaker_of_request decoded.payload)
+          ?conversation_id:source.conversation_id ?external_message_id:source.external_message_id
+          ?workspace_id:source.workspace_id
+          ?sender_workspace_id:
+            (Keeper_continuation_channel.slack_sender_team_id source.continuation_channel)
+          ?dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+          ~mention_policy:(Keeper_chat_operation_payload.mention_policy source.surface)
+          ~extra_mentions:source.extra_mentions ()
+        |> Result.map (fun _ -> included)) (Ok []) members
+    |> Result.map (fun included -> Some (List.rev included))
+;;

@@ -164,13 +164,12 @@ let the_registered_workspace_controls_invites_and_delivery () =
     (moved ~user_id:stranger ~text:invite ~ts:"1710000000.000822");
   check string "an old envelope cannot override the new socket" "sender_not_allowed"
     (Rig.receipt_label (rig.reinstalled (direct ~user_id:stranger ~text:invite ~ts:"1710000000.000823")));
-  let module Gateway = Server_slack_in_process_gateway in
-  let old_socket : Gateway.gateway_app =
+  let old_socket : Server_slack_gateway_app.gateway_app =
     { keeper_name = Rig.keeper; team_id = Rig.team; bot_token = "xoxb-fixture" }
   in
   check string "an in-flight lookup on the old socket cannot spend the invitation" "sender_not_allowed"
     (Rig.receipt_label
-       (Gateway.For_testing.from_current_socket ~app:old_socket (fun () ->
+       (Server_slack_in_process_gateway.For_testing.from_current_socket ~app:old_socket (fun () ->
           rig.own_app (direct ~user_id:stranger ~text:invite ~ts:"1710000000.000828"))));
   rig.drain ();
   check (list string) "no notice on the wrong installation" [] !(rig.ephemerals);

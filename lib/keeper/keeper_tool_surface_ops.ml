@@ -784,7 +784,7 @@ let operation_id_of_invocation_ref invocation_ref =
      to the caller. The recipient records the request as an agent session
      under that name, neither the operator's nor a Keeper's: the Agent
      surface without a sender Keeper says so
-     ([Server_routes_http_keeper_stream.request_sender_of_source]). *)
+     ([Server_keeper_chat_request.request_sender_of_source]). *)
 type submitter =
   | Own_turn of Keeper_dispatch_ref.Turn_caller.t
   | Named_caller of string

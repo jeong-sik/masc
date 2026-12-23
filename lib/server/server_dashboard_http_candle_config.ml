@@ -1276,18 +1276,18 @@ let sync_runtime_connector_hot_reload ~base_path ~actor ~ops ~commit_order commi
           | Field_resolution.Present raw ->
             let trimmed = String.trim raw in
             if String.equal trimmed ""
-            then Some (Server_slack_in_process_gateway.default_trigger_policy ())
+            then Some (Server_slack_trigger_policy.default_trigger_policy ())
             else (
               match Slack_gateway_state.parse_trigger_policy trimmed with
               | Ok parsed -> Some parsed
               | Error _ -> None)
           | Field_resolution.Missing ->
-            Some (Server_slack_in_process_gateway.default_trigger_policy ())
+            Some (Server_slack_trigger_policy.default_trigger_policy ())
           | Field_resolution.Type_mismatch _ -> None
         in
         Option.iter
           (fun parsed ->
-             Server_slack_in_process_gateway.apply_trigger_policy
+             Server_slack_trigger_policy.apply_trigger_policy
                ~commit_order ~clear_override_for_base_path:base_path ~actor parsed)
           policy);
       if touched_discord_policy

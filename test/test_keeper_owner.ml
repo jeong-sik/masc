@@ -6275,8 +6275,8 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          in
          let request =
            { request with
-             Server_routes_http_keeper_stream.channel = source.channel
-           ; sender = Server_routes_http_keeper_stream.request_sender_of_source source
+             Server_keeper_chat_request.channel = source.channel
+           ; sender = Server_keeper_chat_request.request_sender_of_source source
            }
          in
          Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request request
@@ -8178,7 +8178,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
           ~failure_issue:None
           ~operation_state ~pending_continuation
-          ~outcome:(Some (Server_routes_http_keeper_stream.Failed
+          ~outcome:(Some (Server_keeper_chat_turn.Failed
             {kind=Turn_failed;detail="typed preparation could not commit its wait"}))
           ~delivery:(Error "preparation failed"))
       | 3 ->

@@ -10,7 +10,6 @@
 open Alcotest
 open Masc
 module F = Masc_test_rbac_fixture
-module G = Server_slack_in_process_gateway
 module Gw = Slack_gateway_state
 module State = Channel_gate_slack_state
 
@@ -214,17 +213,17 @@ let with_rig ?(on_lookup = fun () -> ()) f =
   let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let marked = ref 0 in
   let mark () = incr marked in
-  let own_app_gateway : G.gateway_app =
+  let own_app_gateway : Server_slack_gateway_app.gateway_app =
     { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" }
   in
-  let host_app : G.gateway_app =
+  let host_app : Server_slack_gateway_app.gateway_app =
     { keeper_name = keeper; team_id = host_team; bot_token = "xoxb-fixture" }
   in
-  let other_app : G.gateway_app =
+  let other_app : Server_slack_gateway_app.gateway_app =
     { keeper_name = other_keeper; team_id = host_team; bot_token = "xoxb-fixture-other" }
   in
   let open_home ~user_id =
-    G.For_testing.submit_event
+    Server_slack_in_process_gateway.For_testing.submit_event
       ~app:own_app_gateway
       ~context_cache
       ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
@@ -258,40 +257,40 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     { fixture
     ; clock = (clock :> float Eio.Time.clock_ty Eio.Resource.t)
     ; submit =
-        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
+        Server_slack_in_process_gateway.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
           ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; reinstalled =
-        G.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
+        Server_slack_in_process_gateway.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
           ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
-        G.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
+        Server_slack_in_process_gateway.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
           ~approval_registry:other_approvals ~user_directory ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; other_approvals
     ; own_app =
-        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
+        Server_slack_in_process_gateway.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
+        Server_slack_in_process_gateway.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:mark ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; with_bot =
-        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_in_process_gateway.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team
           ~bot_user_id:own_bot ~deliver:mark ~user_directory
           ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
-        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_in_process_gateway.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~team_id:team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        G.For_testing.submit_ambient_event ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_in_process_gateway.For_testing.submit_ambient_event ~app:own_app_gateway ~context_cache ~team_id:team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->
-          G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
+          Server_slack_in_process_gateway.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
             ~user_directory ~bot_user_id:own_bot ~post_ephemeral ~reaction_reads:reads ingress
             ~dispatch_for_delivery ~clock ~base_dir)
     ; open_home
@@ -303,7 +302,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
     ; looked_up
     ; user_directory
     ; resolve =
-        (fun user_directory ev -> G.For_testing.with_sender_team ~clock ?user_directory ev)
+        (fun user_directory ev -> Server_slack_in_process_gateway.For_testing.with_sender_team ~clock ?user_directory ev)
     ; prompts_sent
     ; context_cache
     ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])

@@ -1,7 +1,6 @@
 open Server_auth
 
 module Http = Http_server_eio
-module Stream = Server_routes_http_keeper_stream
 
 (* Answer a held tool call.
 
@@ -59,7 +58,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
     match parsed with
     | Error msg ->
       respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Stream.keeper_chat_stream_error_json msg)
+        (Server_keeper_chat_request.keeper_chat_stream_error_json msg)
     | Ok (keeper_name, tool_call_id, approval_id, decision) ->
       Server_auth_gate_wrappers.with_keeper_access
         reqd
@@ -69,7 +68,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
       if not (Keeper_registry.is_registered ~base_path keeper_name)
       then
         respond_json_value_with_cors ~status:`Not_found request reqd
-          (Stream.keeper_chat_stream_error_json "keeper not registered")
+          (Server_keeper_chat_request.keeper_chat_stream_error_json "keeper not registered")
       else (
         let reviewer =
           match Server_auth_context.current () with
@@ -387,7 +386,7 @@ let handle_keeper_tool_approval_mode_set ~actor state request reqd =
     match parsed with
     | Error msg ->
       respond_json_value_with_cors ~status:`Bad_request request reqd
-        (Stream.keeper_chat_stream_error_json msg)
+        (Server_keeper_chat_request.keeper_chat_stream_error_json msg)
     | Ok (keeper_name, mode) ->
       Server_auth_gate_wrappers.with_keeper_access
         reqd
@@ -397,7 +396,7 @@ let handle_keeper_tool_approval_mode_set ~actor state request reqd =
       if not (Keeper_registry.is_registered ~base_path keeper_name)
       then
         respond_json_value_with_cors ~status:`Not_found request reqd
-          (Stream.keeper_chat_stream_error_json "keeper not registered")
+          (Server_keeper_chat_request.keeper_chat_stream_error_json "keeper not registered")
       else (
         match
           Keeper_tool_approval_mode.set
@@ -407,7 +406,7 @@ let handle_keeper_tool_approval_mode_set ~actor state request reqd =
         | Error detail ->
           respond_json_value_with_cors ~status:`Internal_server_error request
             reqd
-            (Stream.keeper_chat_stream_error_json detail)
+            (Server_keeper_chat_request.keeper_chat_stream_error_json detail)
         | Ok outcome ->
           let audit_error =
             match outcome with

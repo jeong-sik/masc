@@ -155,7 +155,6 @@ let valid_named name inventory =
 let capability_surface
       ?(lane_addon_exports = [])
       ?(tool_deny = [])
-      ?(sandbox_profile = Masc.Keeper_types_profile.Docker)
       ?(skill_names = None)
       frozen
   =
@@ -169,7 +168,6 @@ let capability_surface
   Masc.Keeper_capability_surface.create_with_descriptors
     ~tool_descriptors
     ~tool_deny
-    ~sandbox_profile
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory:(Inventory.of_snapshot ~descriptors:tool_descriptors frozen)
@@ -430,7 +428,6 @@ let active_capability_descriptor_ids surface =
     | Outside_skill_surface
     | Not_model_invocable
     | Denied_by_profile
-    | Refused_by_sandbox _
     | Node_tools_outside_surface _
     | Invalid_definition
     | Missing_configured_skill -> None)
@@ -602,7 +599,7 @@ let test_shadowed_and_invalid_skills_keep_typed_availability () =
   let surface ?(skill_names = None) () =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors ~tool_deny:[]
-      ~sandbox_profile:Masc.Keeper_types_profile.Docker ~skill_names
+      ~skill_names
       ~global_skill_catalog:catalog ~skill_inventory:inventory in
   let shadow =
     match

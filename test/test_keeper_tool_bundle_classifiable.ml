@@ -144,7 +144,7 @@ let skill_snapshot_documents ~deferred =
   ; "gate-mixed", mixed_composition_document
   ] @ if deferred then ["gate-result", {|---
 name: gate-result
-description: Read a selected original job result.
+description: Read a selected check run.
 ---
 ```toml composition
 [[compositions]]
@@ -152,19 +152,19 @@ name = "gate-result"
 execution = "inline"
 defer_loading = true
 [[compositions.params]]
-name = "job_id"
+name = "run_id"
 type = "string"
-description = "Original selected job"
+description = "Selected check run"
 [[compositions.nodes]]
 id = "result"
-tool = "keeper_job_result"
+tool = "keeper_check_status"
 [compositions.nodes.input]
 kind = "object"
 [[compositions.nodes.input.fields]]
-name = "job_id"
+name = "run_id"
 [compositions.nodes.input.fields.value]
 kind = "param"
-name = "job_id"
+name = "run_id"
 ```
 |}] else []
 ;;
@@ -370,7 +370,6 @@ let with_bundle_tools
            ~tool_descriptors:(Keeper_tool_descriptor.all_descriptors ()
              @ List.map Keeper_lane_addon_descriptor.create addon_exports)
            ~tool_deny
-           ~sandbox_profile:Masc.Keeper_types_profile.Docker
            ~skill_names
            ~global_skill_catalog:skill_catalog
            ~skill_inventory:(Keeper_skill_inventory.of_snapshot inventory_snapshot)
@@ -1269,7 +1268,6 @@ let test_bundle_matches_expected_projection () =
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~native_posture:None
         ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
         ~skill_names:None
         ~current_task_id:(Some "task-001")
         ~tool_authority:None

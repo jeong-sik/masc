@@ -180,9 +180,8 @@ type stimulus_payload =
           result sat unread for a median of 21.9s against a median 2.7ms of
           work -- one waited 47 minutes. Mirrors [Delegate_completed]. *)
   | Fork_completed of fork_completion
-  | Owned_job_completed of owned_job_completion
-      (** The original job has a complete canonical result. Only identity and
-          original source/channel are carried; full output stays in its journal. *)
+      (** A fork this Keeper started has ended. The row carries its identity,
+          receipt and channel. *)
   | Check_run_finished of check_run_finish
       (** A group check this Keeper started has ended. The row carries the
           run's id, the one sentence the Keeper reads about how it ended, and
@@ -254,12 +253,6 @@ and fork_completion =
   ; fk_channel : Keeper_continuation_channel.t
   }
 
-and owned_job_completion =
-  { oj_job_id : Keeper_owned_job_identity.Job_id.t
-  ; oj_source : Keeper_owned_job_identity.source
-  ; oj_channel : Keeper_continuation_channel.t
-  }
-
 and check_run_finish =
   { cr_run_id : string
   ; cr_sentence : string
@@ -273,7 +266,7 @@ and tool_result_ready =
   ; tr_channel : Keeper_continuation_channel.t
       (** The receipt's [origin]: the channel of the turn whose call produced
           the result, or an [unrouted] value. A routable one is the wake's
-          continuation channel, as an owned job's is. *)
+          continuation channel. *)
   }
 
 and composition_terminal =
@@ -440,8 +433,6 @@ val composition_completion_post_id : composition_completion -> post_id
 val fork_completion_post_id : fork_completion -> post_id
 (** One immutable result of a branch. The hash binds the parent snapshot
     and the result, even after the queue entry has been consumed. *)
-
-val owned_job_completion_post_id : owned_job_completion -> post_id
 
 val check_run_finish_post_id : check_run_finish -> post_id
 (** Dedup/correlation id for [Check_run_finished]: ["check-run:<run_id>"]. A

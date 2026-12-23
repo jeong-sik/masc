@@ -29,7 +29,7 @@ let deliver ?not_before ~base_path ~asked_by ~operation_id ~delegate ~terminal (
   let stimulus : Keeper_event_queue.stimulus =
     { Keeper_event_queue.post_id =
         Keeper_event_queue.delegate_completion_post_id completion
-    (* This answers work the recipient submitted. Like composition/job
+    (* This answers work the recipient submitted. Like composition
        completion, it must reach intake before unrelated ambient Board rows;
        stable urgency ordering still preserves earlier Immediate sources. *)
     ; urgency = Keeper_keepalive_signal.urgency_of_stimulus_wake_policy wake_policy

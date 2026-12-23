@@ -85,7 +85,6 @@ the product.
 | [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` |
 | [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `packages/agent_core/lib/agent/agent_tools.ml` |
 | [`tool_rank`](tool_rank/) | `lib/sample_rank/tool_rank_laws.ml` gives the rounded index, both inclusive and strict empirical coverage indices, and interpolation bracket of a measured population. It routes two or three ordered positions through a partition and decides nearest-even rounding from a remainder, discarded fraction and parity. It also decides whether a stream sample replaces a slot. Under uniform draws each old observation and the newcomer have equal inclusion probability. The random source and binary64 adapter stay in OCaml. `test/test_measured_samples.ml` compares it with exact rationals and `test/test_tool_metrics_series.ml` checks ranks and store projections. |
-| [`tool_async`](tool_async/) | `lib/keeper/keeper_owned_job_store.ml` |
 | [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` |
 | [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` |
 | [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |

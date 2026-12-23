@@ -1095,7 +1095,7 @@ let run_turn
             | Keeper_world_observation.Ask_answered_row { answer_source_id; _ } -> answer_source_id
             | Board_post_created _ | Board_post_updated _ | Board_comment_added _
             | Board_reaction_changed _ | Board_vote_cast _
-            | Delegate_completed _ | Composition_completed | Owned_job_completed _ | Fork_completed _
+            | Delegate_completed _ | Composition_completed | Fork_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
             | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)

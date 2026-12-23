@@ -25,7 +25,6 @@ let f_operation = "operation"
 let f_keeper = "keeper"
 let f_tool = "tool"
 let f_fork = "fork"
-let f_job = "job"
 let f_run = "run"
 
 type kind =
@@ -45,7 +44,6 @@ type kind =
   | Kind_delegate
   | Kind_composition
   | Kind_fork
-  | Kind_owned_job
   | Kind_check_run
   | Kind_patchbay_event
 
@@ -66,7 +64,6 @@ let kind_token = function
   | Kind_delegate -> "delegate"
   | Kind_composition -> "composition"
   | Kind_fork -> "fork"
-  | Kind_owned_job -> "owned_job"
   | Kind_check_run -> "check_run"
   | Kind_patchbay_event -> "patchbay_event"
 ;;
@@ -88,7 +85,6 @@ let kinds =
   ; Kind_delegate
   ; Kind_composition
   ; Kind_fork
-  ; Kind_owned_job
   ; Kind_check_run
   ; Kind_patchbay_event
   ]
@@ -172,7 +168,6 @@ let fields = function
   | Delegate { operation; keeper } -> Kind_delegate, [ f_operation, operation; f_keeper, keeper ]
   | Composition { request; tool } -> Kind_composition, [ f_request, request; f_tool, tool ]
   | Fork { fork; receipt } -> Kind_fork, [ f_fork, fork; f_receipt, receipt ]
-  | Owned_job { job } -> Kind_owned_job, [ f_job, job ]
   | Check_run { run } -> Kind_check_run, [ f_run, run ]
   | Patchbay_event { event } -> Kind_patchbay_event, [ f_event, event ]
 ;;
@@ -310,10 +305,6 @@ let of_json json =
     let* fork = text f_fork in
     let* receipt = text f_receipt in
     Ok (Fork { fork; receipt })
-  | Kind_owned_job ->
-    let* () = exact [ f_job ] in
-    let* job = text f_job in
-    Ok (Owned_job { job })
   | Kind_check_run ->
     let* () = exact [ f_run ] in
     let* run = text f_run in

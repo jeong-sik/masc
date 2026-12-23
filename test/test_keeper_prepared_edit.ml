@@ -147,7 +147,7 @@ let public_bundle ?(sourceful = true) env sw config meta recovery operation =
   let catalog, diagnostics = Keeper_skill_catalog.of_snapshot ~descriptors snapshot in
   check int "tool-only catalog projects without errors" 0 (List.length diagnostics);
   let surface = Keeper_capability_surface.create_with_descriptors ~tool_descriptors:descriptors
-      ~tool_deny:[] ~sandbox_profile:meta.sandbox_profile ~skill_names:None
+      ~tool_deny:[] ~skill_names:None
       ~global_skill_catalog:catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot ~descriptors snapshot) in
   let causal = Keeper_gate_causal_context.create ~origin:Keeper_approval_origin.unavailable ~turn_id:(Some 13)

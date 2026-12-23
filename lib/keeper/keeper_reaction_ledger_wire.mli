@@ -16,7 +16,6 @@ type stimulus_kind =
   | Delegate_completed  (* One Keeper's answer to a turn another asked it to run *)
   | Composition_completed  (* An async composition this Keeper submitted has settled *)
   | Fork_completed
-  | Owned_job_completed
   | Check_run_finished
   | Tool_result_ready
   | Patchbay_event  (* An event a patchbay cable delivered to this Keeper *)

@@ -792,7 +792,7 @@ the model runtime separately in `[runtime.assignments]`.
 | Need | Profile | What runs the tools |
 |---|---|---|
 | Conversation, research, or light review with a trusted Linux environment already available | `remote_ssh` | An operator-managed Linux machine, VM, or container. One endpoint has one Unix account. Use separate accounts and endpoints when Keepers need separate account access. |
-| Repeatable builds and tests with a pinned toolchain, or work queued through `keeper_job_start` | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
+| Repeatable builds and tests with a pinned toolchain | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
 | One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
 
 To move build load off the MASC machine, point `remote_ssh` at a separate
@@ -802,9 +802,8 @@ command opens a fresh connection. If a Linux cloud instance lacks the
 virtualization support Kata needs, use Docker when a shared kernel is
 acceptable or connect by SSH to a separately provisioned Linux VM.
 
-For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary),
-[SSH endpoint runbook](operations/ssh-endpoints-runbook.md), and
-[isolated jobs guide](guides/keeper-owned-jobs.md).
+For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary) and
+[SSH endpoint runbook](operations/ssh-endpoints-runbook.md).
 For the underlying runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
 and [Docker Desktop's VM resources](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources).
 
@@ -1135,7 +1134,7 @@ verification sends it back to `in_progress`.
 1. Someone creates a task — an MCP client or Keeper through `masc_add_task`,
    or you by asking a Keeper in TUI chat.
 2. A Keeper claims it and starts taking turns.
-3. Work lands as file edits, commands, and board posts (plus optional isolated Docker background jobs via `keeper_job_*`).
+3. Work lands as file edits, commands, and board posts.
 4. Verification decides whether it is finished. On the runtime measured here
    that was a separate actor, not the Keeper that did the work: the two most
    frequent board authors were `system` and `verifier_exact`.

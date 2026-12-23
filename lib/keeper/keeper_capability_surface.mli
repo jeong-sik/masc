@@ -14,10 +14,6 @@ type capability_availability =
   | Denied_by_profile
       (** A model-visible Tool the Keeper profile's [tool_deny] names. It is
           not in {!descriptors}; the row says why. *)
-  | Refused_by_sandbox of { detail : string }
-      (** A model-visible Tool the Keeper's sandbox profile cannot run.
-          [detail] says why the profile cannot run it. It is not in
-          {!descriptors}. *)
   | Node_tools_outside_surface of { tools : string list }
       (** A composition Skill whose plan runs node tools this surface does not
           admit, named by their model names. The composition is withheld from
@@ -60,7 +56,6 @@ type candidate =
 
 val create
   :  tool_deny:string list
-  -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
@@ -69,29 +64,22 @@ val create
 val create_with_policy
   :  masc_tools:Keeper_masc_tools.t
   -> tool_deny:string list
-  -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
   -> t
 (** [tool_deny] holds model-visible tool names (e.g.
-    ["keeper_job_start"; "masc_keeper_delegate"]) the keeper's profile
+    ["keeper_fork"; "masc_keeper_delegate"]) the keeper's profile
     refuses; matching descriptors are neither listed to the model nor present
     in the dispatch bundle built from {!descriptors}, and their inventory row
     reads [Denied_by_profile]. A name that matches no model-visible descriptor
     is refused where the profile loads. A keeper with no selection passes
     [[]]: the argument is mandatory because an optional here would sit in
-    front of only labelled arguments, which OCaml never erases.
-
-    [sandbox_profile] is the Keeper's profile. The three owned-job tools
-    require the exact [Docker] profile; on the other profiles their
-    inventory rows read [Refused_by_sandbox], this frozen surface cannot
-    dispatch them, and a composition that runs one is withheld. *)
+    front of only labelled arguments, which OCaml never erases. *)
 
 val create_with_descriptors
   :  tool_descriptors:Keeper_tool_descriptor.t list
   -> tool_deny:string list
-  -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
@@ -101,7 +89,6 @@ val create_with_descriptors_policy
   :  masc_tools:Keeper_masc_tools.t
   -> tool_descriptors:Keeper_tool_descriptor.t list
   -> tool_deny:string list
-  -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
@@ -177,11 +164,10 @@ val inventory_to_yojson : t -> Yojson.Safe.t
 val capability_availability_to_string : capability_availability -> string
 
 val availability_detail_fields : capability_availability -> (string * Yojson.Safe.t) list
-(** The fields an availability carries beyond its name: [sandbox_refusal] for
-    [Refused_by_sandbox], [outside_node_tools] for [Node_tools_outside_surface],
-    none for the rest. The model-facing rows append these: [keeper_tools_list],
-    capability search, and a frozen-surface dispatch rejection. Digest material
-    carries the availability name only. *)
+(** The fields an availability carries beyond its name: [outside_node_tools] for
+    [Node_tools_outside_surface], none for the rest. The model-facing rows
+    append these: [keeper_tools_list], capability search, and a
+    frozen-surface dispatch rejection. Digest material carries the availability name only. *)
 val skill_capability_to_yojson : skill_capability -> Yojson.Safe.t
 val candidate_to_yojson : candidate -> Yojson.Safe.t
 val candidate_name : candidate -> string

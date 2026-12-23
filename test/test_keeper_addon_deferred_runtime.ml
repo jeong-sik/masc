@@ -109,7 +109,7 @@ let with_bundle ~config ~meta ~net ~export ?(extra_exports=[]) ~deny f =
   let surface = Keeper_capability_surface.create_with_descriptors
     ~tool_descriptors:(Keeper_lane_addon_descriptor.create export
       :: List.map Keeper_lane_addon_descriptor.create extra_exports)
-    ~tool_deny:deny ~sandbox_profile:Keeper_types_profile.Docker ~skill_names:None
+    ~tool_deny:deny ~skill_names:None
     ~global_skill_catalog:Keeper_skill_catalog.empty
     ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot) in
   let context = Keeper_context_runtime.create ~eio:false ~system_prompt:"Actual deferred Addon fixture" in

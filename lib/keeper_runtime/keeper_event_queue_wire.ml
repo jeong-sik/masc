@@ -302,11 +302,6 @@ let payload_to_yojson = function
            ; "fork_id", `String completion.fk_id
            ; "receipt", `String completion.fk_receipt
            ; "channel", Keeper_continuation_channel.to_yojson completion.fk_channel ]
-  | Owned_job_completed completion ->
-    `Assoc [ "kind", `String "owned_job_completed"
-           ; "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
-           ; "source", Keeper_owned_job_identity.source_to_json completion.oj_source
-           ; "channel", Keeper_continuation_channel.to_yojson completion.oj_channel ]
   | Check_run_finished finish ->
     `Assoc
       [ "kind", `String "check_run_finished"
@@ -786,15 +781,6 @@ let payload_of_yojson json =
     let* channel = required_field ~context "channel" fields in
     let* fk_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Fork_completed {fk_id;fk_receipt;fk_channel})
-  | "owned_job_completed" ->
-    let* () = exact_fields ~context ~expected:["kind";"job_id";"source";"channel"] fields in
-    let* id = string_field ~context "job_id" fields in
-    let* oj_job_id = Keeper_owned_job_identity.Job_id.of_string id in
-    let* source = required_field ~context "source" fields in
-    let* oj_source = Keeper_owned_job_identity.source_of_json source in
-    let* channel = required_field ~context "channel" fields in
-    let* oj_channel = Keeper_continuation_channel.of_yojson channel in
-    Ok (Owned_job_completed {oj_job_id;oj_source;oj_channel})
   | "check_run_finished" ->
     let* () =
       exact_fields ~context ~expected:[ "kind"; "run_id"; "sentence"; "channel" ] fields

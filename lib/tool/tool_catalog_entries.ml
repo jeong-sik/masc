@@ -402,13 +402,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_check_start", Own_keepers, keeper_shard_write);
     ("keeper_check_status", Own_keepers, keeper_shard_read);
     ("keeper_check_cancel", Own_keepers, keeper_shard_write);
-    (* Owned isolated jobs. [keeper_job_result] only reads stored records;
-       start and cancel create or change a job, and status persists reconciled
-       evidence, so those three are writes. *)
-    ("keeper_job_result", Own_keepers, keeper_shard_read);
-    ("keeper_job_start", Own_keepers, keeper_shard_write);
-    ("keeper_job_status", Own_keepers, keeper_shard_write);
-    ("keeper_job_cancel", Own_keepers, keeper_shard_write);
     (* Ending the turn on a background receipt records the wait in the
        conversation's execution record, so the call is a write. *)
     ("keeper_receipt_wait", Own_keepers, keeper_shard_write);

@@ -82,7 +82,6 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_masc_schedule_dispatch -> Fixed (V.schedule name)
   | D.Tool_keeper_fork_dispatch -> Fixed (V.fork name)
   | D.Tool_keeper_check_dispatch -> Fixed (V.check name)
-  | D.Tool_keeper_job_dispatch -> Fixed (V.job name)
   (* A language server bounded to the sandbox root. *)
   | D.Tool_keeper_code_query_dispatch -> known L.Runs_code workspace
   (* The awaited call's writers. *)

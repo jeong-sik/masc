@@ -217,7 +217,6 @@
   domain-name
   fmt
   masc.agent_core
-  masc.tool_async_laws
   masc.agent_core.base
   masc.agent_core.llm_provider
   ; Tool_args / Tool_result live in a (wrapped false) leaf and are referenced

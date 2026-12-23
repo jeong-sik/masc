@@ -27,7 +27,6 @@ type stimulus_kind =
   | Delegate_completed
   | Composition_completed
   | Fork_completed
-  | Owned_job_completed
   | Check_run_finished
   | Tool_result_ready
   | Patchbay_event

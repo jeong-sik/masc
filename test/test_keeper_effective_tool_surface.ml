@@ -110,7 +110,6 @@ let project
     ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
     ~native_posture:(Some native_posture)
     ~tool_deny:[]
-    ~sandbox_profile:Masc.Keeper_types_profile.Docker
     ~skill_names
     ~current_task_id:(Some "task-001")
     ~skills_left_out
@@ -351,7 +350,6 @@ let test_every_tool_row_writes_its_origin_kind () =
         ~official_client_kind:"codex"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~tool_deny:[]
-        ~sandbox_profile:Masc.Keeper_types_profile.Docker
         ~native_posture:None
         ~skill_names:None
         ~current_task_id:None
@@ -609,7 +607,6 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
       ~tool_delivery:
         Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported
             ~tool_deny:[]
-            ~sandbox_profile:Masc.Keeper_types_profile.Docker
 ~native_posture:None
       ~skill_names:None
       ~current_task_id:(Some "task-001")
@@ -722,7 +719,7 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
         ~keeper_name:"person-keeper" ~runtime_id:"account.claude" ~skills_left_out:[]
         ~official_client_kind:"agent_core"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
-        ~native_posture:None ~tool_deny:[] ~sandbox_profile:Keeper_types_profile.Docker
+        ~native_posture:None ~tool_deny:[]
         ~skill_names:None ~current_task_id:None
         ~tool_authority:None ~skill_snapshot:snapshot
     with

@@ -46,7 +46,7 @@ type context =
   ; trace_id : string option
   ; source_context : Keeper_tool_call_log_context.turn_context option
     (** Immutable context captured for this invocation. None means unavailable;
-        job ownership never substitutes the Keeper current task. *)
+        the Keeper current task never substitutes for it. *)
   ; execution_scope : Keeper_execution_scope_id.t option
     (* The chat execution this call runs for: the one whose turn would end on a
        wait the call asks for. [None] on callers that serve no chat execution
@@ -159,7 +159,6 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
@@ -257,7 +256,6 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_masc_schedule_dispatch
   | Tool_keeper_fork_dispatch
   | Tool_keeper_check_dispatch
-  | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
   | Tool_masc_keeper_dispatch
@@ -585,11 +583,6 @@ let handle_in_process ctx descriptor args =
   | Tool_keeper_check_dispatch ->
     Some (Keeper_check_run_tool.handle ~config:ctx.config ~meta:ctx.meta
       ~continuation_channel:ctx.continuation_channel ~name ~args)
-  | Tool_keeper_job_dispatch ->
-    Some (Keeper_owned_job_runtime.handle ~config:ctx.config ~meta:ctx.meta
-      ~continuation_channel:ctx.continuation_channel
-      ~source_context:ctx.source_context ~tool_use_id:ctx.tool_use_id
-      ~turn_ref:ctx.turn_ref ~trace_id:ctx.trace_id ~name ~args)
   | Tool_keeper_code_query_dispatch ->
     Some
       (Keeper_tool_in_process_runtime.handle_keeper_code_query_with_outcome

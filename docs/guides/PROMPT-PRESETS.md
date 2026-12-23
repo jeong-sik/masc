@@ -40,10 +40,17 @@ A workspace or credential change invalidates the old selection and confirmation.
 selected preset holds, `n` saves the current settings, and `r` rereads. `a` opens
 the detail of the preset, and a second `a` there restores it. `Esc` cancels. The
 detail then says what was applied, each prompt or Keeper that was skipped and
-why, or why the restore failed. When no answer came, it says that the outcome is
-not known: the server may have restored the preset, or be at it still. `r` rereads
-the detail, and its `saved_settings` compares the preset with the settings now.
-No other restore goes out until the last one is answered.
+why, or why the restore failed. No other restore goes out while one waits for its
+answer.
+
+When no answer came, the detail says that the outcome is not known: the server may
+have restored the preset, or be at it still. `r` rereads the detail. The preset is
+restored when `saved_settings` says `matches`. It may be when it says `differs`: a
+Keeper given instructions after the preset was saved keeps them. When `_autosave`
+was made just now and is the state before restoring this preset, the restore has
+begun. Do not restore again then: the next restore replaces `_autosave`, and
+nothing is left of the state from before.
+
 The chat commands also support `/preset`, `/preset show <name>`,
 `/preset save <name> [description]` and `/preset restore <name>`, which restores
 without asking.

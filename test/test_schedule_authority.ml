@@ -179,6 +179,7 @@ let test_service cause =
 let consumer calls : Runner.consumer =
   { accepts = (fun _ -> incr calls; Ok ())
   ; defer_wake = (fun _ ~now:_ ~occurrence_id:_ _ -> incr calls; None)
+  ; may_have_begun = (fun _ _ -> incr calls; false)
   ; dispatch = (fun _ ~now:_ _ _ ~commit_acceptance ->
       incr calls;
       let detail = `Assoc ["accepted", `Bool true] in

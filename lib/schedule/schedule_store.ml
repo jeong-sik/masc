@@ -50,6 +50,7 @@ type store_error =
       ; attempted : attempted_transition
       ; last_wake : Schedule_domain.wake_record option
       }
+  | Occurrence_may_have_begun of { schedule_id : string; due_at : float }
   | Changed_due_already_past of
       { schedule_id : string
       ; stored_due_at : float
@@ -231,6 +232,13 @@ let store_error_to_string = function
           being delivered"
          schedule_id
          current)
+  | Occurrence_may_have_begun { schedule_id; due_at } ->
+    Printf.sprintf
+      "schedule %s: its action due at %s may have started, and the schedule \
+       runner has not recorded that yet; read the schedule again after the \
+       runner's next pass"
+      schedule_id
+      (Time_codec.rfc3339_of_unix due_at)
   | Changed_due_already_past { schedule_id; stored_due_at; due_at; now } ->
     Printf.sprintf
       "schedule %s: due time %s replaces %s and is before now (%s); a changed due \
@@ -240,13 +248,14 @@ let store_error_to_string = function
       (Time_codec.rfc3339_of_unix stored_due_at)
       (Time_codec.rfc3339_of_unix now)
   | Interval_below_runner_tick
-      { schedule_id; below = { interval_sec; runner_tick_sec } } ->
+      { schedule_id; below = { interval_sec; runner_tick_sec; minimum_interval_sec } } ->
     Printf.sprintf
-      "schedule %s: recurrence.interval_sec %d is shorter than the schedule \
-       runner tick (%gs); the runner would fire it once per tick, not every \
-       %d seconds"
+      "schedule %s: recurrence.interval_sec %d is shorter than %gs, the \
+       shortest interval that the schedule runner can keep for this schedule \
+       with its %gs tick; it would fire less often than every %d seconds"
       schedule_id
       interval_sec
+      minimum_interval_sec
       runner_tick_sec
       interval_sec
   | Expiry_before_reachable_due
@@ -324,6 +333,10 @@ let schedule_notes_path config =
 
 let with_ledger_lock config f =
   Workspace_utils.with_file_lock config (schedules_path config) f
+;;
+
+let with_ledger_lock_r config f =
+  Workspace_utils.with_file_lock_r config (schedules_path config) f
 ;;
 
 let recovery_path config = schedules_path config ^ Common.recovery_mirror_suffix
@@ -1474,8 +1487,8 @@ let validate_initial_request (request : Schedule_domain.schedule_request) =
            "new requests must start scheduled")
 ;;
 
-let interval_fires_as_declared ~runner_tick_sec (request : schedule_request) =
-  Schedule_domain.interval_fires_as_declared ~runner_tick_sec request.recurrence
+let interval_fires_as_declared ~runner_tick_sec ?passes_per_run (request : schedule_request) =
+  Schedule_domain.interval_fires_as_declared ~runner_tick_sec ?passes_per_run request.recurrence
   |> Result.map_error (fun below ->
     Interval_below_runner_tick { schedule_id = request.schedule_id; below })
 ;;
@@ -1489,14 +1502,15 @@ let expiry_reaches_first_due ~runner_tick_sec (request : schedule_request) =
     Expiry_before_reachable_due { schedule_id = request.schedule_id; expiry })
 ;;
 
-let insert_request config ~runner_tick_sec (request : Schedule_domain.schedule_request) =
+let insert_request config ~runner_tick_sec ?passes_per_run
+    (request : Schedule_domain.schedule_request) =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
     match find_schedule state ~schedule_id:request.schedule_id with
     | Some _ -> Error Schedule_already_exists
     | None ->
       let* () = validate_initial_request request in
-      let* () = interval_fires_as_declared ~runner_tick_sec request in
+      let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
       let* () = expiry_reaches_first_due ~runner_tick_sec request in
       let request =
         { request with created_at = Some (now ()); edited_at = None; prior_instance_ids = [] }
@@ -1513,8 +1527,9 @@ let insert_request config ~runner_tick_sec (request : Schedule_domain.schedule_r
    a due time is shown, and sent back by an edit form, as RFC 3339 whole
    seconds, while the stored value may carry a fraction. A replacement that
    carries the stored due time back unchanged is accepted even when that time
-   has passed: a due row that is edited and keeps its due time was going to
-   fire anyway. A replacement that moves the due time behind the clock would
+   has passed: the occurrence it replaces has not begun, which
+   [update_request] asks first, so the replacement fires for that time in its
+   place. A replacement that moves the due time behind the clock would
    fire at once for a time nobody chose. Judged under the ledger lock, against
    the row as stored, so a concurrent edit cannot make a stale "unchanged"
    true. *)
@@ -1564,8 +1579,10 @@ let authorize_mutation authority ~(current : schedule_request) ~target =
       })
 ;;
 
-let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Replace_timing)
-    ?expected_instance_id (request : Schedule_domain.schedule_request) =
+let update_request config ~authority ~now ~runner_tick_sec ?passes_per_run
+    ?(timing_update = Replace_timing) ?expected_instance_id
+    ?(may_have_begun = fun (_ : schedule_request) -> false)
+    (request : Schedule_domain.schedule_request) =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
     match find_schedule state ~schedule_id:request.schedule_id with
@@ -1578,6 +1595,16 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
       let* () = check_expected_instance expected_instance_id current in
       if Schedule_domain.modify_allowed current.status
       then (
+        (* The replacement gets an occurrence of its own. Beside one that may
+           have begun it would fire a second time for one due time. *)
+        let* () =
+          if current.status = Due && may_have_begun current
+          then
+            Error
+              (Occurrence_may_have_begun
+                 { schedule_id = current.schedule_id; due_at = current.due_at })
+          else Ok ()
+        in
         let request =
           { request with
             requested_by = current.requested_by
@@ -1608,7 +1635,7 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
         in
         let* () = validate_initial_request request in
         let* () = changed_due_not_past ~now ~current request in
-        let* () = interval_fires_as_declared ~runner_tick_sec request in
+        let* () = interval_fires_as_declared ~runner_tick_sec ?passes_per_run request in
         let* () = expiry_reaches_first_due ~runner_tick_sec request in
         let known_instances = current.schedule_instance_id :: current.prior_instance_ids in
         let prior_instance_ids =
@@ -1633,10 +1660,13 @@ let update_request config ~authority ~now ~runner_tick_sec ?(timing_update = Rep
 ;;
 
 (* The queued wake is withdrawn under the ledger lock, before the row turns
-   [Cancelled]. A wake is enqueued only while its row is [Running]
+   [Cancelled]. A Keeper wake is enqueued only while its row is [Running]
    ([start_due_candidate] to [accept_running], both under this lock), and a
-   [Running] row is refused below, so while the lock is held no occurrence of
-   this schedule can be enqueued after the withdrawal and survive the cancel.
+   [Running] row is refused below, so while the lock is held no wake of this
+   schedule can be enqueued after the withdrawal and survive the cancel.
+   A Lane act is not withdrawn here. It is handed over while its row is still
+   [Due], and its worker starts it only after a look at this ledger under this
+   lock, which finds the cancel.
    A failed withdrawal writes no schedule ledger change: the row stays active
    and the caller can cancel again. Earlier queue withdrawals remain durable.
    A ledger write that fails after the withdrawal also leaves the
@@ -1749,13 +1779,19 @@ let forget_finished_schedules ~now ~retention_days ~finished_by_instance ~notes 
   , forgotten_count )
 ;;
 
-let refresh_due config ~now ~retention_days =
+let refresh_due ?(may_have_begun = fun (_ : schedule_request) -> false) config ~now ~retention_days =
   with_observed_mutation config (fun write_state ->
     let* state = load_for_mutation config in
+    (* [Expired] says that the occurrence did not run, so a due one that may
+       have begun stays due for its dispatch to settle. *)
+    let stays_due (request : schedule_request) (updated : schedule_request) =
+      request.status = Due && updated.status = Expired && may_have_begun request
+    in
     let schedules_rev, changed =
       List.fold_left
         (fun (schedules, changed) request ->
           let updated = Schedule_domain.mark_due ~now request in
+          let updated = if stays_due request updated then request else updated in
           let changed =
             if updated.Schedule_domain.status <> request.Schedule_domain.status
             then changed + 1

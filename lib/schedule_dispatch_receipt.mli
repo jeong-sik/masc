@@ -70,8 +70,8 @@ type dispatch_receipt =
       ; schedule_instance_id : string
       ; schedule_id : string
       }
-      (** A [masc.lane_act] occurrence whose action receipt is durable. It
-          names the receipt; the receipt says whether the worker ran it. *)
+      (** A [masc.lane_act] occurrence whose action has started. It names the
+          receipt; the receipt says what came of the action. *)
   | Keeper_receipt_delivered of
       { keeper_name : string
       ; schedule_instance_id : string

@@ -338,7 +338,7 @@ Section Joined.
     - (* Lane_event *)
       destruct l as [s |]; simpl; [| split_all; assumption].
       split_all.
-      + destruct s; destruct e as [| | status | | |]; try destruct status;
+      + destruct s; destruct e as [| | status | | | |]; try destruct status;
           simpl in *; unfold L.step; simpl; lia.
       + intros K. discriminate (Ht K).
       + intros _ K. discriminate K.
@@ -347,7 +347,7 @@ Section Joined.
             [ destruct Hl as [K _]; discriminate (Ht K)
             | destruct Hl as [E [T [K [S | S]]]]; [| discriminate S];
               injection S as S'; subst s;
-              destruct e as [| | status | | |]; try destruct status;
+              destruct e as [| | status | | | |]; try destruct status;
               simpl; unfold L.step; simpl;
               (split_all; [exact E | exact T | lia | left; reflexivity]) ].
     - (* Read_worker: the send returned. *)

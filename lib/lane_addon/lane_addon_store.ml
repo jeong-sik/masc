@@ -624,8 +624,8 @@ let save_binding_staged_with ~replace_file t ~instance_id json =
   replace_file path (Yojson.Safe.to_string json)
   |> Result.map_error (fun failure -> Binding_publication_failed failure)
 let save_binding_staged = save_binding_staged_with ~replace_file:Fs_compat.save_file_atomic_strict_staged
-let remove_binding_with ~sync_parent t ~instance_id = protect (fun () ->
-  let path = Filename.concat t.root (binding_path instance_id) in
+let remove_record_with ~sync_parent t relative = protect (fun () ->
+  let path = Filename.concat t.root relative in
   (try Unix.unlink path
    with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
   (* A previous unlink may have succeeded before its directory sync failed.
@@ -633,9 +633,12 @@ let remove_binding_with ~sync_parent t ~instance_id = protect (fun () ->
      parent rather than creating directories just to report absence. *)
   sync_existing_parent ~sync_parent (Filename.dirname path);
   Ok ())
+let remove_binding_with ~sync_parent t ~instance_id =
+  remove_record_with ~sync_parent t (binding_path instance_id)
 let remove_binding = remove_binding_with ~sync_parent:sync_parent_directory
+let action_file request_id = digest request_id ^ ".json"
 let action_path ~instance_id ~request_id =
-  Filename.concat actions_directory (Filename.concat (digest instance_id) (digest request_id ^ ".json"))
+  Filename.concat actions_directory (Filename.concat (digest instance_id) (action_file request_id))
 (* One keyed JSON record, published with every directory below root synced. *)
 let save_record_with ~sync_parent t relative json = protect (fun () ->
   let path = Filename.concat t.root relative in
@@ -644,6 +647,8 @@ let save_record_with ~sync_parent t relative json = protect (fun () ->
 let save_action_with ~sync_parent t ~instance_id ~request_id json =
   save_record_with ~sync_parent t (action_path ~instance_id ~request_id) json
 let save_action = save_action_with ~sync_parent:sync_parent_directory
+let remove_action t ~instance_id ~request_id =
+  remove_record_with ~sync_parent:sync_parent_directory t (action_path ~instance_id ~request_id)
 (* Keyed by the declaration id, not the instance id: an attach mints a new
    instance id, and a restarted worker must find what the host retained. *)
 let exact_request_directory ~declaration_id =
@@ -1027,6 +1032,16 @@ let load_record_with ~what ~sync_file ~sync_parent t relative =
 let load_action_with ~sync_file ~sync_parent t ~instance_id ~request_id =
   load_record_with ~what:"action receipt" ~sync_file ~sync_parent t (action_path ~instance_id ~request_id)
 let load_action = load_action_with ~sync_file:Unix.fsync ~sync_parent:Unix.fsync
+let actions_of_request t ~request_id =
+  let* folders = instance_folders t in
+  List.fold_left (fun found folder ->
+    let* found = found in
+    match folder with
+    | Observation_folder _ -> Ok found
+    | Action_folder _ ->
+        let* receipt = load_record_with ~what:"action receipt" ~sync_file:Unix.fsync ~sync_parent:Unix.fsync t
+          (Filename.concat (instance_folder_path folder) (action_file request_id)) in
+        Ok (match receipt with None -> found | Some json -> (folder, json) :: found)) (Ok []) folders
 (* The run that owns an exact request republishes it at each of its
    transitions while observers read it without the run's claim. A read that
    ends on a republished file reads the newer record. Every repeat needs

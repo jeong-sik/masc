@@ -152,3 +152,9 @@ val classify_kind : string -> known_kind option
     stored request. [None] for a word this build does not name. A reader that
     holds only the word matches on this result instead of comparing the
     word. *)
+
+val runner_passes_per_run : known_kind -> int
+(** How many passes of the schedule runner one run takes, for
+    {!Schedule_domain.interval_fires_as_declared}. A Keeper wake is accepted in
+    the pass that dispatches it. A Lane act is handed over in one pass and
+    accepted in a later one, when the runner finds that it started. *)

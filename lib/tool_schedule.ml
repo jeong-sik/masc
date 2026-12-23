@@ -1040,11 +1040,11 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
       ]
   | Schedule_service.Store_error
       (Schedule_store.Interval_below_runner_tick
-        { schedule_id; below = { interval_sec; runner_tick_sec } }) ->
+        { schedule_id; below = { interval_sec; runner_tick_sec; minimum_interval_sec } }) ->
     typed
       Schedule_contract_values.Refusal_argument_out_of_range
       [ "field", `String "recurrence_interval_sec"
-      ; "minimum", `Int (int_of_float (Float.ceil runner_tick_sec))
+      ; "minimum", `Int (int_of_float (Float.ceil minimum_interval_sec))
       ; "maximum", `Null
       ; "given", `Int interval_sec
       ; "schedule_id", `String schedule_id
@@ -1085,6 +1085,18 @@ let refusal_of_service_error (err : Schedule_service.service_error) =
         , match last_wake with
           | None -> `Null
           | Some wake -> wake_dispatch_json wake )
+      ]
+  | Schedule_service.Store_error
+      (Schedule_store.Occurrence_may_have_begun { schedule_id; due_at }) ->
+    typed
+      Schedule_contract_values.Refusal_transition_refused
+      [ "schedule_id", `String schedule_id
+      ; ( "current_status"
+        , `String (Schedule_domain.schedule_status_to_string Schedule_domain.Due) )
+      ; ( "attempted"
+        , `String
+            (Schedule_store.attempted_transition_to_string Schedule_store.Modify_schedule) )
+      ; "due_at_iso", iso_json due_at
       ]
   | Schedule_service.Store_error
       (Schedule_store.Queued_wake_withdrawal_failed { schedule_id; failure }) ->
@@ -1427,15 +1439,19 @@ let handle_write
          [MASC_SCHEDULE_RUNNER_INTERVAL_SEC], which
          [Server_schedule_runner_policy.interval_sec_live] also reads. *)
       let runner_tick_sec = Env_config_runtime_services.ScheduleRunner.interval_sec_live () in
+      let passes_per_run = Schedule_payload_projection.runner_passes_per_run kind in
       match target with
       | New_row { schedule_id } ->
         Schedule_service.create
-          ctx.config ~now:dispatched_at ~runner_tick_sec ?schedule_id ~requested_at ?expires_at
+          ctx.config ~now:dispatched_at ~runner_tick_sec ~passes_per_run ?schedule_id
+          ~requested_at ?expires_at
           ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
       | Stored_row { schedule_id; _ } ->
         Schedule_service.update
-          ctx.config ~authority ~now:dispatched_at ~runner_tick_sec ~timing_update
-          ?expected_instance_id ~schedule_id ~requested_at ?expires_at
+          ctx.config ~authority ~now:dispatched_at ~runner_tick_sec ~passes_per_run
+          ~timing_update ?expected_instance_id
+          ~may_have_begun:(Schedule_lane_act.may_have_begun ctx.config)
+          ~schedule_id ~requested_at ?expires_at
           ?written_in ~requested_by ~scheduled_by ~due_at ~payload ~source ~recurrence ()
     in
     Ok
@@ -1990,6 +2006,7 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
                    | Schedule_store.Not_schedule_owner _
                    | Schedule_store.Invalid_initial_status _
                    | Schedule_store.Transition_refused _
+                   | Schedule_store.Occurrence_may_have_begun _
                    | Schedule_store.Changed_due_already_past _
                    | Schedule_store.Interval_below_runner_tick _
                    | Schedule_store.Expiry_before_reachable_due _

@@ -72,7 +72,7 @@ describe('schedule-relay mappers', () => {
       payloadTarget: 'lane:quiz',
       payloadKeeperName: null,
       runnerHold: {
-        reason: { __typename: 'ScheduleHoldTargetIntakeFenced', target: 'lane:quiz' },
+        reason: { __typename: 'ScheduleHoldTargetNotStarted', wait: 'NO_WORKER' },
         observedAtIso: '2026-12-07T01:30:00Z',
       },
     })
@@ -147,6 +147,7 @@ describe('schedule-relay mappers', () => {
       action: { kind: 'send_quiz', topic: 'math' },
     })
     expect(proj.rows[1]?.repeat).toEqual({ kind: 'cron', expression: '0 9 * * 1-5', zone: 'UTC' })
+    expect(proj.rows[1]?.hold).toEqual({ kind: 'no_worker', at: '2026-12-07T01:30:00.000Z' })
 
     // Unknown delivery fails closed: definition is null so edit dialog cannot strip unknown server fields.
     expect(proj.rows[2]?.definition).toBeNull()

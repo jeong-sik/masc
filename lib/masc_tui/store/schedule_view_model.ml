@@ -158,6 +158,12 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
               say ~ko:"예약 전달 시각 대기" ~en:"Waiting for delivery time"
           | "previous_occurrence_unconsumed" ->
               say ~ko:"이전 회차 처리 대기 기록" ~en:"Recorded hold for prior run"
+          | "target_unread" ->
+              say ~ko:"애드온 선언 읽기 대기" ~en:"Waiting for Add-on declarations"
+          | "no_worker" ->
+              say ~ko:"애드온 워커 대기" ~en:"Waiting for an Add-on worker"
+          | "in_queue" ->
+              say ~ko:"애드온에서 차례 대기" ~en:"Waiting for its turn in the Add-on"
           | other -> other
         in
         [ Muted, label ]) (Option.bind observation (fun o -> o.hold_reason))

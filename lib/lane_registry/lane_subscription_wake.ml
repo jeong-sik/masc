@@ -344,6 +344,7 @@ module For_testing = struct
          | Schedule_store.Schedule_already_exists
          | Schedule_store.Not_schedule_owner _
          | Schedule_store.Invalid_initial_status _
+         | Schedule_store.Occurrence_may_have_begun _
          | Schedule_store.Changed_due_already_past _
          | Schedule_store.Interval_below_runner_tick _
          | Schedule_store.Expiry_before_reachable_due _
@@ -505,6 +506,7 @@ module For_testing = struct
                      | Schedule_store.Not_schedule_owner _
                      | Schedule_store.Invalid_initial_status _
                      | Schedule_store.Transition_refused _
+                     | Schedule_store.Occurrence_may_have_begun _
                      | Schedule_store.Changed_due_already_past _
                      | Schedule_store.Interval_below_runner_tick _
                      | Schedule_store.Expiry_before_reachable_due _

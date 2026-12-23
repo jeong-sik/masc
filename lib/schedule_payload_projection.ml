@@ -60,6 +60,11 @@ let classify_kind kind =
   List.find_opt (fun known -> String.equal kind (known_kind_to_string known)) known_kinds
 ;;
 
+let runner_passes_per_run = function
+  | Keeper_wake -> 1
+  | Lane_act -> 2
+;;
+
 let assoc_string key fields =
   match List.assoc_opt key fields with
   | Some (`String value) -> String_util.trim_nonempty value

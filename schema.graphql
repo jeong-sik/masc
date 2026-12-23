@@ -8140,11 +8140,22 @@ type ScheduleHoldPreviousOccurrenceUnconsumed {
   previousOccurrenceUnconsumed: Boolean!
 }
 
-union ScheduleHoldReason = ScheduleHoldPreviousOccurrenceUnconsumed | ScheduleHoldTargetIntakeFenced | ScheduleHoldWaitingUntil
+union ScheduleHoldReason = ScheduleHoldPreviousOccurrenceUnconsumed | ScheduleHoldTargetIntakeFenced | ScheduleHoldTargetNotStarted | ScheduleHoldWaitingUntil
+
+enum ScheduleHoldStartWait {
+  TARGET_UNREAD
+  NO_WORKER
+  IN_QUEUE
+}
 
 type ScheduleHoldTargetIntakeFenced {
   target: String!
   fenceOwner: String!
+}
+
+type ScheduleHoldTargetNotStarted {
+  target: String!
+  wait: ScheduleHoldStartWait!
 }
 
 type ScheduleHoldWaitingUntil {

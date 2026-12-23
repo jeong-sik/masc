@@ -610,9 +610,9 @@ let dispatch_keeper_wake config ~now signal request ~commit_acceptance _payload 
 
 (* RFC operator-quiz §4.7. The schedule's scheduler acts with the access a
    direct masc_lane_act call of theirs would have. The occurrence id is the
-   receipt's request id, so a redelivered occurrence finds its receipt. The
-   occurrence succeeds once the receipt is durable; whether the worker ran the
-   action is the receipt's to say. *)
+   request id of every receipt the act gets, so asking again finds them. The
+   occurrence stays due until a receipt says that the act started, and then
+   succeeds; what came of the act is the receipt's to say. *)
 let lane_act_access (actor : Schedule_domain.actor) =
   match actor.kind with
   | Schedule_domain.Human_operator -> Lane_addon_sources.Operator_configuration
@@ -624,39 +624,80 @@ let lane_act_dispatch_error = function
   | Lane_addon_runtime.Scheduled_act_failed detail ->
     Schedule_runner.Retryable_dispatch_failure ("lane_act store failure: " ^ detail)
   | Lane_addon_runtime.Scheduled_act_refused reason ->
-    let message =
-      let label = Lane_addon_runtime.scheduled_act_refusal_label reason in
-      match reason with
-      | Lane_addon_runtime.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
-      | Lane_addon_runtime.Declarations_unread | Lane_addon_runtime.Declarations_incomplete
-      | Lane_addon_runtime.Declaration_missing | Lane_addon_runtime.Declaration_disabled
-      | Lane_addon_runtime.No_live_instance | Lane_addon_runtime.Request_id_reused ->
-        "lane_act " ^ label
-    in
-    (match reason with
-     (* The first reading of the declarations has not happened yet in this
-        process: the next tick finds it. *)
-     | Lane_addon_runtime.Declarations_unread -> Schedule_runner.Retryable_dispatch_failure message
-     | Lane_addon_runtime.Declarations_incomplete | Lane_addon_runtime.Declaration_missing
-     | Lane_addon_runtime.Declaration_disabled | Lane_addon_runtime.No_live_instance
-     | Lane_addon_runtime.Request_id_reused | Lane_addon_runtime.Action_refused _ ->
-       Schedule_runner.Occurrence_dispatch_rejection message)
+    let label = Lane_addon_runtime.scheduled_act_refusal_label reason in
+    Schedule_runner.Occurrence_dispatch_rejection
+      (match reason with
+       | Lane_addon_runtime.Action_refused detail -> Printf.sprintf "lane_act %s: %s" label detail
+       | Lane_addon_runtime.Given_up _ | Lane_addon_runtime.Request_id_reused ->
+         "lane_act " ^ label)
 ;;
 
-let dispatch_lane_act config (signal : Schedule_runner.wake_signal)
-      (request : Schedule_domain.schedule_request) ~commit_acceptance payload
-  =
+(* Where the occurrence's act stands. The first question that finds a worker
+   hands the act over. *)
+let scheduled_lane_act config ~occurrence_id (request : Schedule_domain.schedule_request) payload =
   let* installation_id, action =
     Schedule_payload_projection.lane_act_body payload |> terminal_dispatch_result
   in
   let requester =
     Printf.sprintf "schedule:%s:%s" request.schedule_id request.scheduled_by.id
   in
-  let* (receipt : Lane_addon_action.receipt) =
+  let* answer =
     Lane_addon_runtime.scheduled_act ~config ~access:(lane_act_access request.scheduled_by)
       ~requester ~declaration_id:installation_id
-      ~request_id:(Schedule_occurrence_id.to_string signal.occurrence_id) ~action
+      ~request_id:(Schedule_occurrence_id.to_string occurrence_id) ~action
     |> Result.map_error lane_act_dispatch_error
+  in
+  Ok (installation_id, answer)
+;;
+
+let lane_act_hold config ~occurrence_id request =
+  match Schedule_payload_projection.dispatch_view_detailed request with
+  | Ok (Schedule_payload_projection.Keeper_wake, _) | Error _ -> None
+  | Ok (Schedule_payload_projection.Lane_act, payload) ->
+    (* A refusal and a store that did not answer are not holds: [dispatch]
+       asks the same question next and reports them. *)
+    Cancel_safe.protect ~on_exn:(fun (_ : exn) -> None) (fun () ->
+      match scheduled_lane_act config ~occurrence_id request payload with
+      | Error _ | Ok (_, Lane_addon_runtime.Act_started _) -> None
+      | Ok (target, Lane_addon_runtime.Act_waits wait) ->
+        let wait =
+          match wait with
+          | Lane_action_laws.Until_declarations_are_read -> Schedule_runner.Target_unread
+          | Lane_action_laws.Until_a_worker_attaches -> Schedule_runner.No_worker
+          | Lane_action_laws.Until_its_turn -> Schedule_runner.In_queue
+        in
+        Some (Schedule_runner.Target_not_started { target; wait }))
+;;
+
+let owed_lane_acts ~config =
+  let owed (request : Schedule_domain.schedule_request) =
+    match request.status with
+    | Schedule_domain.Due | Schedule_domain.Running -> Schedule_lane_act.request_id request
+    | Schedule_domain.Scheduled | Schedule_domain.Succeeded | Schedule_domain.Failed
+    | Schedule_domain.Cancelled | Schedule_domain.Expired -> None
+  in
+  Cancel_safe.protect ~on_exn:(fun exn -> Error (Printexc.to_string exn)) (fun () ->
+    match Schedule_store.read_state_observed config with
+    | Ok (state, (Schedule_store.Primary_ledger | Schedule_store.Uninitialized)) ->
+      Ok (List.filter_map owed state.schedules)
+    (* The mirror can lag the ledger, so it cannot say what was taken back. *)
+    | Ok (_, Schedule_store.Recovery_mirror _) ->
+      Error "the schedule ledger is unavailable; its recovery mirror can lag it"
+    | Error error -> Error (Schedule_store.read_error_to_string error))
+;;
+
+let dispatch_lane_act config (signal : Schedule_runner.wake_signal)
+      (request : Schedule_domain.schedule_request) ~commit_acceptance payload
+  =
+  let* installation_id, answer =
+    scheduled_lane_act config ~occurrence_id:signal.occurrence_id request payload
+  in
+  let* (receipt : Lane_addon_action.receipt) =
+    match answer with
+    | Lane_addon_runtime.Act_started receipt -> Ok receipt
+    (* The store did not answer [lane_act_hold] and answers now. *)
+    | Lane_addon_runtime.Act_waits _ ->
+      Error (Schedule_runner.Retryable_dispatch_failure "lane_act has not started")
   in
   let detail =
     dispatch_receipt_to_yojson
@@ -1003,7 +1044,8 @@ let fenced_targets (held : Schedule_runner.held list) =
   |> List.filter_map (fun ({ reason; _ } : Schedule_runner.held) ->
     match reason with
     | Schedule_runner.Target_intake_fenced { target; _ } -> Some target
-    | Schedule_runner.Previous_occurrence_unconsumed | Schedule_runner.Waiting_until _ -> None)
+    | Schedule_runner.Previous_occurrence_unconsumed | Schedule_runner.Waiting_until _
+    | Schedule_runner.Target_not_started _ -> None)
   |> List.sort_uniq String.compare
 ;;
 
@@ -1057,7 +1099,12 @@ let defer_wake config ~now ~occurrence_id request =
   | None ->
     if self_clock_holds config ~occurrence_id request
     then Some Schedule_runner.Previous_occurrence_unconsumed
-    else patchbay_tick_hold config ~now ~occurrence_id request
+    else (
+      match patchbay_tick_hold config ~now ~occurrence_id request with
+      | Some _ as hold -> hold
+      | None -> lane_act_hold config ~occurrence_id request)
 ;;
 
-let consumer : Schedule_runner.consumer = { accepts; dispatch; defer_wake }
+let consumer : Schedule_runner.consumer =
+  { accepts; dispatch; defer_wake; may_have_begun = Schedule_lane_act.may_have_begun }
+;;

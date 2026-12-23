@@ -19,6 +19,12 @@ type wake_signal =
   ; payload : Yojson.Safe.t
   }
 
+(** Why work a target was offered has not begun. *)
+type start_wait =
+  | Target_unread  (** What the host can run was not read yet. *)
+  | No_worker  (** Nothing takes the target's work now. *)
+  | In_queue  (** Handed over, and its turn has not come. *)
+
 type hold_reason =
   | Waiting_until of float
       (** Delivery is aligned to a later boundary. No wake has been claimed. *)
@@ -31,6 +37,12 @@ type hold_reason =
       (** The target refuses intake while [fence_owner] holds its intake
           fence. The occurrence stays due and is reconsidered next tick
           (#34642). *)
+  | Target_not_started of
+      { target : string
+      ; wait : start_wait
+      }
+      (** The target says when work begins, and this occurrence has not begun.
+          It stays due until it has, or until the target refuses it. *)
 
 type held =
   { signal : wake_signal
@@ -69,7 +81,7 @@ type tick_result =
       (** Due candidates the consumer held back this tick ([defer_wake]):
           no signal was appended and nothing was dispatched, so they are not
           dispatch results. A held occurrence keeps its identity from tick to
-          tick until its target consumes the previous one (#37912). *)
+          tick for as long as it is held (#37912). *)
   ; held_at : float
       (** When this tick decided [held]: the clock right after it asked every
           due candidate whether to hold, before it emitted or dispatched
@@ -130,17 +142,25 @@ type consumer =
       now:float ->
       occurrence_id:Schedule_occurrence_id.t ->
       Schedule_domain.schedule_request -> hold_reason option
-      (** [Some reason] leaves this due schedule unfired this tick. A pure
-          judgment: acting on a reason's owner belongs to the caller of
-          [tick], after it returns.
+      (** [Some reason] leaves this due schedule unfired this tick. Acting on a
+          reason's owner belongs to the caller of [tick], after it returns.
+          [Target_not_started]: a target that says when work begins is given
+          the occurrence here, under its [occurrence_id], and is asked again on
+          each tick until it says so. [dispatch] then records a start that
+          already happened. Giving one [occurrence_id] again must not start it
+          again. Every other answer is a pure judgment.
           Self-clock: [Some Previous_occurrence_unconsumed] leaves this due schedule unfired this tick — no
           signal, no dispatch, no advance — because its target still holds the
           previous, unconsumed occurrence. The current [occurrence_id] is a
           retry, not a new wake, and must remain eligible for reconciliation.
           Emission then tracks consumption
           rather than wall-clock, bounding a slow keeper to one pending
-          occurrence per instance (#36213). A schedule whose every occurrence is
-          distinct work returns [None] and fires on every due. *)
+          occurrence per instance (#36213). *)
+  ; may_have_begun : Workspace_utils.config -> Schedule_domain.schedule_request -> bool
+      (** Asked about a due occurrence whose expiry has come, under the ledger
+          lock ({!Schedule_store.refresh_due}): whether a target that was given
+          it in [defer_wake] may have begun it. One that may have stays due
+          and is dispatched. A target that did not answer may have. *)
   }
 
 type runner_error =
@@ -167,9 +187,17 @@ val signal_store : Workspace_utils.config -> Dated_jsonl.t
 
 val wake_signal_of_yojson : Yojson.Safe.t -> (wake_signal, string) result
 
+val occurrence_id : Schedule_domain.schedule_request -> Schedule_occurrence_id.t
+(** The occurrence the row stands at: its due time and payload as they are now.
+    A changed or advanced schedule stands at another one. *)
+
+val start_wait_to_string : start_wait -> string
+
 val hold_reason_to_json : hold_reason -> Yojson.Safe.t
-(** [{"kind": "waiting_until", "until": _}], [{"kind": "previous_occurrence_unconsumed"}] or
-    [{"kind": "target_intake_fenced", "target": _, "fence_owner": _}]. *)
+(** [{"kind": "waiting_until", "until": _}], [{"kind": "previous_occurrence_unconsumed"}],
+    [{"kind": "target_intake_fenced", "target": _, "fence_owner": _}] or
+    [{"kind": "target_not_started", "target": _, "wait": _}] with
+    {!start_wait_to_string} of the wait. *)
 
 val newly_held : previous:held list -> held list -> held list
 (** The held occurrences that were not held in [previous], by occurrence

@@ -104,7 +104,8 @@ Section Ledger.
       - [Holds_none]: no receipt, and the instance's own record is on disk.
       - [Records_gone]: no receipt, and no record of the instance.
 
-      The Lane removes an instance's receipts only after its record, so the
+      The Lane removes an instance's receipts only after its record, or when
+      a save of a scheduled action failed and nothing was queued. So the
       first absence is an instance that never took the request. The second
       cannot tell a request the instance never took from one whose receipt
       was removed. *)

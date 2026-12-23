@@ -92,6 +92,15 @@ val register_github_reader : Lane_addon_records.github -> unit
 (** Server-owned GitHub access for [github_pulls] record grants, registered
     before configuration maintenance. Until then such a read waits as
     [source_unavailable]. *)
+val register_owed_scheduled_acts :
+  (config:Workspace.config -> (string list, string) result) -> unit
+(** The request ids of the Lane acts that the schedule ledger still owes, as
+    the ledger holds them now, registered before configuration maintenance. It
+    is asked right before a worker is called with a scheduled act, so an act
+    that was taken back while it waited is not started, and before receipts of
+    superseded instances are removed, so those of an owed act stay. The first
+    question comes under {!Schedule_store.with_ledger_lock}, so the reader must
+    not take that lock. Until it is registered no act is owed. *)
 val register_sampling_factory :
   (sw:Eio.Switch.t -> store:Lane_addon_store.t -> instance_id:string ->
     package:Lane_addon_types.package -> binding:Yojson.Safe.t ->
@@ -740,17 +749,11 @@ val answer_installation_question :
     of the installation's live instance. A worker that is down receives the
     answer when it lists the question again. *)
 
-(** Why a scheduled action was not handed over (RFC operator-quiz §4.7). *)
+(** Why a scheduled action ends without a start (RFC operator-quiz §4.7). *)
 type scheduled_act_refusal =
-  | Declarations_unread
-      (** This process has not read the declarations yet. *)
-  | Declarations_incomplete
-      (** A declaration, or a retained record that may be this declaration's,
-          could not be read, so an earlier receipt may be unseen. *)
-  | Declaration_missing
-  | Declaration_disabled
-  | No_live_instance
-      (** Declared and enabled, and no worker is running. *)
+  | Given_up of Lane_action_laws.ending
+      (** The declaration is gone or off, or the worker that takes acts now
+          had this one and could not record its start. *)
   | Request_id_reused
       (** A receipt with this request id holds another requester or action. *)
   | Action_refused of string
@@ -760,14 +763,34 @@ type scheduled_act_error =
   | Scheduled_act_failed of string  (** A store read or write failed. *)
 val scheduled_act_refusal_label : scheduled_act_refusal -> string
 
+type scheduled_act_answer =
+  | Act_started of Lane_addon_action.receipt
+      (** The start was recorded, so a worker may have been called with the
+          action. The receipt says what came of it. *)
+  | Act_waits of Lane_action_laws.wait
+      (** No worker was called with it, and the declaration can still get it. *)
+
 val scheduled_act :
   config:Workspace.config -> access:Lane_addon_sources.access -> requester:string ->
   declaration_id:string -> request_id:string -> action:Yojson.Safe.t ->
-  (Lane_addon_action.receipt, scheduled_act_error) result
-(** Hands [action] to the declaration's live worker through the [Act]
-    operation, with [request_id] as the receipt's request id. A receipt with
-    the same request id under any instance the declaration owned is returned
-    instead, after the read writes its terminal when no live worker owns it. *)
+  (scheduled_act_answer, scheduled_act_error) result
+(** Where the scheduled action stands. The answer is
+    [Lane_action_laws.due_act_of] over every receipt with [request_id], under
+    any instance, and what the last configuration pass and the live workers say
+    about the declaration. When the rule gives the action to the live worker,
+    this call hands it over: the receipt is stored and queued before the answer
+    [Act_waits Until_its_turn]. Asking again never hands over an action that
+    waits or may have started. A hand-over whose receipt could not be stored is
+    [Scheduled_act_failed] and leaves none, so asking again makes it again.
+
+    When the action's turn comes, its worker holds the schedule ledger's lock
+    from the look at the schedule to the record of the start
+    ({!register_owed_scheduled_acts}). While the lock cannot be had the action
+    keeps waiting. *)
+val scheduled_act_may_have_started :
+  config:Workspace.config -> request_id:string -> (bool, string) result
+(** Whether [scheduled_act] would answer [Act_started] for the request. Nothing
+    is handed over. *)
 
 
 (** What the store shows for one request under one instance. *)
@@ -776,9 +799,10 @@ type action_reading =
       (** The instance holds a receipt for the request. *)
   | No_action_held
       (** No receipt, and the instance's binding record was read from disk.
-          A receipt is stored before its action is queued, this module
-          removes an instance's receipts only after its binding, and it
-          saves the state of an instance it let go no more. So the instance
+          A receipt is stored before its action is queued. This module
+          removes an instance's receipts only after its binding, or when a
+          save of a scheduled action failed and nothing was queued. It saves
+          the state of an instance it let go no more. So the instance
           never took the request, unless a receipt file was deleted by hand
           while its binding stayed. *)
   | No_instance_record

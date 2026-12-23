@@ -208,11 +208,22 @@ type current_action =
 let current_receipt = function
   | Action_in_progress { receipt; saved = _ } | Action_publication_failed receipt -> receipt
 
-type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option }
+(* What came of a request's turn. Only a scheduled act can be taken back or
+   find the schedule ledger busy. *)
+type turn =
+  | Start_recorded of (unit, string) result  (* Whether its start was saved. *)
+  | Taken_back  (* Its schedule gave the act up while it waited. *)
+  | Ledger_busy (* The schedule ledger stayed busy, so nothing was recorded. *)
+(* [take_turn record] is asked when the request's turn comes. [record] saves
+   that it starts, and is not run for an act that its schedule gave up. *)
+type take_turn = (unit -> (unit, string) result) -> turn
+type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option;
+                       take_turn : take_turn }
 type action_origin =
   | Caller_action
   | Patchbay_action of { run_id : string; installation_id : string; action_id : string;
                          executor : patchbay_host_action patchbay_executor }
+  | Scheduled_action of { take_turn : take_turn }
 let patchbay_action_requester = "patchbay_runtime"
 
 (* An operator asked for this worker to be replaced. An entry is one attach, so
@@ -369,6 +380,9 @@ let web_search_runner : (access:Lane_addon_sources.access -> query:string -> lim
 let register_web_search_runner runner = web_search_runner := Some runner
 let github_reader : Lane_addon_records.github ref = ref (fun ~repository_id:_ -> Error "this host has no GitHub reader")
 let register_github_reader reader = github_reader := reader
+let owed_scheduled_acts : (config:Workspace.config -> (string list, string) result) ref =
+  ref (fun ~config:_ -> Ok [])
+let register_owed_scheduled_acts reader = owed_scheduled_acts := reader
 let prepare_sampling_handler ~sw ~store ~instance_id ~(package : package) ~binding =
   match package.model_access with
   | Model_disabled -> Ok None
@@ -1523,7 +1537,7 @@ let commit_output ?(refresh_dependents = true) m e ~sources output =
      | _ -> match saved with
        | Ok () -> Error detail
        | Error error -> Error (detail ^ "; binding persistence: " ^ error))
-let perform_action m e (c : connection) ({receipt = queued; host_action} : queued_action) =
+let perform_action m e (c : connection) ({receipt = queued; host_action; take_turn} as request : queued_action) =
   let hold ~saved receipt = e.current_action <- Some (Action_in_progress {receipt; saved}) in
   (* [admit_action] saved this receipt before it queued it. *)
   hold ~saved:queued.state queued;
@@ -1535,19 +1549,32 @@ let perform_action m e (c : connection) ({receipt = queued; host_action} : queue
     | Some receipt -> receipt
     | None -> raise (Action_move_refused (Printf.sprintf
         "request %s: the receipt table has no move at %s" receipt.request_id place)) in
+  let settle_unasked place event detail =
+    let receipt = {(after ~saved:queued.state place event queued) with detail = Some detail} in
+    match save_action m receipt with
+    | Ok () -> e.current_action <- None; notify_action_settled m receipt
+    | Error error -> raise (Action_persistence_failed error) in
   let executor = match host_action with None -> Some c.resource | Some _ -> None in
   let running = {(after ~saved:queued.state "the dispatch record"
     Lane_action_laws.Dispatch_recorded queued) with executor} in
-  match save_action m running with
-  | Error message ->
-      let receipt = {(after ~saved:queued.state "a failed dispatch record"
-          Lane_action_laws.Dispatch_record_failed queued) with
-        detail = Some ("dispatch record could not be persisted: " ^ message)} in
-      (match save_action m receipt with
-       | Ok () -> e.current_action <- None; notify_action_settled m receipt
-       | Error error -> raise (Action_persistence_failed error))
-  | Ok () ->
-      hold ~saved:running.state running;
+  (* The start is held as saved before the turn is over. The end of a turn can
+     yield, and a stop at that moment has to find a request that started. *)
+  let record_start () =
+    let* () = save_action m running in
+    hold ~saved:running.state running;
+    Ok () in
+  match take_turn record_start with
+  | Ledger_busy ->
+      (* It waits behind the others, and the loop comes back to it. *)
+      e.current_action <- None;
+      Queue.add request e.action_queue
+  | Taken_back ->
+      settle_unasked "a withdrawn request" Lane_action_laws.Withdrawn
+        "the schedule no longer owes this action; the worker was not asked"
+  | Start_recorded (Error message) ->
+      settle_unasked "a failed dispatch record" Lane_action_laws.Dispatch_record_failed
+        ("dispatch record could not be persisted: " ^ message)
+  | Start_recorded (Ok ()) ->
       (* From here to the last save the file says [running.state], whatever
          the receipt in hand says. *)
       let hold_ahead receipt = hold ~saved:running.state receipt in
@@ -4522,6 +4549,28 @@ let superseded_removal m ~folders ~(reading : retained_reading) (count : Lane_ad
   { bindings = count.eligible;
     folders = Lane_addon_superseded.unclaimed ~folder_key:Lane_addon_store.instance_folder_key
       ~instance_key:Lane_addon_store.instance_key claims folders }
+(* The receipts of an act that a schedule still owes stay after their worker is
+   gone: [scheduled_act] reads there whether the act may have started. The next
+   pass plans a folder left here again, and it goes once the occurrence is
+   closed. *)
+let keep_owed_receipts m ~config removal =
+  let holds_receipts = function
+    | Lane_addon_store.Action_folder _ -> true
+    | Lane_addon_store.Observation_folder _ -> false in
+  if not (List.exists holds_receipts removal.folders) then removal else
+  let owed =
+    let* request_ids = !owed_scheduled_acts ~config in
+    List.fold_left (fun owed request_id ->
+      let* owed = owed in
+      let* found = Eio.Mutex.use_ro m.action_mutex (fun () ->
+        offload (fun () -> Lane_addon_store.actions_of_request m.store ~request_id)) in
+      Ok (List.rev_append (List.map fst found) owed)) (Ok []) request_ids in
+  let stays = match owed with
+    | Ok owed -> fun folder -> List.mem folder owed
+    | Error detail ->
+        Log.Misc.warn "Lane action receipts of superseded instances stay for this pass: the scheduled acts still owed could not be read: %s" detail;
+        holds_receipts in
+  { removal with folders = List.filter (fun folder -> not (stays folder)) removal.folders }
 (* Deletes retained Lane instance records. Bindings go
    first: a reader then sees an instance that is gone, never one whose
    observations are half removed, and a pass stopped after a binding leaves
@@ -5488,14 +5537,15 @@ type action_reading =
   | No_instance_record
 (* The receipt is read before the binding. [remove_superseded] takes an
    instance's binding before its receipts, so a binding that is on disk after
-   a receipt was found missing means the instance never stored one. A
-   receipt file deleted by hand while its binding stays is outside that
-   order. A binding written again after its removal would be too, and
-   [persist] writes none for an instance the manager let go
-   ([release_detached]). Read the other way round, a removal between the
-   two reads would pass for an instance that never stored one. A
-   binding that could not be read shows neither: the open can fail on a path
-   that holds no file. *)
+   a receipt was found missing means the instance never took the request.
+   [scheduled_act] also removes a receipt, when a save of its act failed and
+   nothing was queued: that request was not taken either. A receipt file
+   deleted by hand while its binding stays is outside that order. A binding
+   written again after its removal would be too, and [persist] writes none for
+   an instance the manager let go ([release_detached]). Read the other way
+   round, a removal between the two reads would pass for an instance that never
+   took the request. A binding that could not be read shows neither: the open
+   can fail on a path that holds no file. *)
 let retained_action ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in
@@ -5537,7 +5587,19 @@ let authorize_patchbay_act (e : entry) (owner : configuration_owner) = function
       if matches_owner && String.equal owner.revision host.configuration_revision
       then Ok () else Error (Policy_rejected "webhook grant does not own this Lane incarnation")
 
-let admit_action ?caller ~origin m args =
+(* The connection of a worker that takes a scheduled act now. One that is
+   starting or leaving takes none. Neither does one whose process ended before
+   this runtime noticed: it no longer offers the action port that its package
+   declares. *)
+let scheduled_connection (e : entry) = match e.connection with
+  | Some connection when e.running && e.started && not e.stopping ->
+      (match e.package.action_tool, connection.worker.action_schema () with
+       | Some _, None -> None
+       | Some _, Some _ | None, (Some _ | None) -> Some connection)
+  | Some _ | None -> None
+
+(* [action_mutex] is held by the caller. *)
+let admit_action_unlocked ?caller ~origin m args =
   let* instance_id = request_result (text args "instance_id") in
   let* incarnation = request_result (text args "expected_incarnation") in let* request_id = request_result (text args "request_id") in
   let* requester = match caller with Some value when String.trim value <> "" -> Ok value
@@ -5545,8 +5607,8 @@ let admit_action ?caller ~origin m args =
   let* () = if incarnation = instance_id then Ok () else Error (Request_rejected "stale action incarnation") in
   let patch_request_id = Result.is_ok (Patchbay_addon_chain.hex_digest_of_request_id request_id) in
   let* host_action = match origin, patch_request_id with
-    | Caller_action, false -> Ok None
-    | Caller_action, true -> Error (Policy_rejected "Patchbay owns this action delivery ID")
+    | (Caller_action | Scheduled_action _), false -> Ok None
+    | (Caller_action | Scheduled_action _), true -> Error (Policy_rejected "Patchbay owns this action delivery ID")
     | Patchbay_action _, false -> Error (Request_rejected "invalid Patchbay action delivery ID")
     | Patchbay_action {executor=Package_at_revision _; _}, true -> Ok None
     | Patchbay_action {executor=Host_webhook host; _}, true -> Ok (Some host) in
@@ -5558,83 +5620,92 @@ let admit_action ?caller ~origin m args =
   let* retained_action = request_result (Lane_addon_action.canonical retained_action) in
   let* retained_arguments = request_result (Lane_addon_action.canonical (arguments retained_action)) in
   let input_sha256 = Lane_addon_action.input_digest retained_arguments in
-  Eio.Mutex.use_ro m.action_mutex (fun () ->
-    let* previous = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
-    let authorize (e : entry) =
-        match origin, e.configuration with
-          | Caller_action, (Some _ | None) ->
-              (match Yojson.Safe.Util.member "action_id" action with
-               | `String id when List.mem id e.webhook_actions ->
-                   Error (Policy_rejected "the declared outbound webhook port requires a Patchbay delivery")
-               | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null | `List _ | `Assoc _ -> Ok ())
-          | Patchbay_action target, Some owner when String.equal owner.id target.installation_id
-              && String.equal e.run_id target.run_id -> authorize_patchbay_act e owner target.executor
-          | Patchbay_action _, (Some _ | None) ->
-              Error (Policy_rejected "selected Lane incarnation does not own the Patchbay target") in
-    let commit (e : entry) (connection : owned_connection) =
-        let c = connection.worker in
-        let* () = match host_action with
-          | Some _ -> Ok () (* The cable and the selected host own this typed action. *)
-          | None ->
-              let* name, schema = match e.package.action_tool, c.action_schema () with
-                | Some name, Some schema -> Ok (name, schema)
-                | (Some _ | None), (Some _ | None) ->
-                    Error (Request_rejected "worker has no available advertised action port") in
-              let* () = runtime_result (Lane_addon_action.validate_schema schema) in
-              let* _ = request_result (Lane_addon_action.validate_input ~schema ~name (arguments action)) in
-              Ok () in
-        let receipt : Lane_addon_action.receipt = {instance_id; incarnation; request_id; requester;
-          executor = None; input_sha256; action = retained_action; state = Queued; result = None; detail = None} in
-        let* () = runtime_result (save_action_unlocked m receipt) in
-        (* Persistence yields. Detach and host shutdown may have completed while
-           the file was written; do not queue against a retired owner. *)
-        if not e.running || e.stopping then (
-          let* retired = runtime_result (Option.to_result
-            ~none:"the receipt table has no move for a request whose worker retired"
-            (move ~saved:receipt.state receipt Lane_action_laws.Owner_gone)) in
-          let receipt = {retired with
-            detail = Some "worker retired before the queued request entered its dispatch loop"} in
-          let* () = runtime_result (save_action_unlocked m receipt) in Ok (Admitted (Lane_addon_action.to_json receipt)))
-        else (
-          Queue.add {receipt; host_action} e.action_queue;
-          wake ~request:Run_actions e;
-          Ok (Admitted (Lane_addon_action.to_json receipt))) in
-    let kept, same_caller, same_input = match previous with
-      | Some receipt -> true, receipt.requester = requester, receipt.input_sha256 = input_sha256
-      | None -> false, false, false in
-    match Lane_action_laws.admission_of kept same_caller same_input, previous with
-    | Lane_action_laws.Refuse_other_caller, Some _ ->
-        Error (Request_rejected "request identity belongs to a different authenticated caller")
-    | Lane_action_laws.Refuse_other_input, Some _ ->
-        Error (Request_rejected "request_id already names different action input")
-    | Lane_action_laws.Return_kept, Some receipt -> Ok (Admitted (Lane_addon_action.to_json receipt))
-    (* The table takes a request exactly when no receipt is kept, so no
-       request reaches this arm. *)
-    | Lane_action_laws.(Refuse_other_caller | Refuse_other_input | Return_kept), None
-    | Lane_action_laws.Take_new, Some _ ->
-        Error (Runtime_failed "the admission table disagrees with the retained receipt")
-    | Lane_action_laws.Take_new, None ->
-        (* Reading the retained receipt yielded. Only now, with the action
-           mutex held and no prior receipt, can a lost selection be released. *)
-        match origin, Hashtbl.find_opt m.entries instance_id with
-        | Patchbay_action _, None -> Ok Worker_unavailable
-        | Patchbay_action target, Some e when
-            Option.is_none (patchbay_connection e ~action_id:target.action_id ~executor:target.executor) ->
-            Ok Worker_unavailable
-        | Caller_action, None -> Error (Request_rejected "unknown active instance")
-        | Caller_action, Some e ->
-            let* () = authorize e in
-            if not e.running || e.stopping then Error (Request_rejected "action worker is stopped or detaching")
-            else (match e.connection with
-              | Some connection -> commit e connection
-              | None -> Error (Request_rejected "action worker initialization pending"))
-        | Patchbay_action target, Some e ->
-            let* () = authorize e in
-            (* Checking Keeper access can yield. A retired worker still
-               owns nothing until [commit] saves its first receipt. *)
-            match patchbay_connection e ~action_id:target.action_id ~executor:target.executor with
+  let take_turn = match origin with
+    | Scheduled_action {take_turn} -> take_turn
+    | Caller_action | Patchbay_action _ -> fun record -> Start_recorded (record ()) in
+  let* previous = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
+  let authorize (e : entry) =
+      match origin, e.configuration with
+        | (Caller_action | Scheduled_action _), (Some _ | None) ->
+            (match Yojson.Safe.Util.member "action_id" action with
+             | `String id when List.mem id e.webhook_actions ->
+                 Error (Policy_rejected "the declared outbound webhook port requires a Patchbay delivery")
+             | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null | `List _ | `Assoc _ -> Ok ())
+        | Patchbay_action target, Some owner when String.equal owner.id target.installation_id
+            && String.equal e.run_id target.run_id -> authorize_patchbay_act e owner target.executor
+        | Patchbay_action _, (Some _ | None) ->
+            Error (Policy_rejected "selected Lane incarnation does not own the Patchbay target") in
+  let commit (e : entry) (connection : owned_connection) =
+      let c = connection.worker in
+      let* () = match host_action with
+        | Some _ -> Ok () (* The cable and the selected host own this typed action. *)
+        | None ->
+            let* name, schema = match e.package.action_tool, c.action_schema () with
+              | Some name, Some schema -> Ok (name, schema)
+              | (Some _ | None), (Some _ | None) ->
+                  Error (Request_rejected "worker has no available advertised action port") in
+            let* () = runtime_result (Lane_addon_action.validate_schema schema) in
+            let* _ = request_result (Lane_addon_action.validate_input ~schema ~name (arguments action)) in
+            Ok () in
+      let receipt : Lane_addon_action.receipt = {instance_id; incarnation; request_id; requester;
+        executor = None; input_sha256; action = retained_action; state = Queued; result = None; detail = None} in
+      let* () = runtime_result (save_action_unlocked m receipt) in
+      (* Persistence yields. Detach and host shutdown may have completed while
+         the file was written; do not queue against a retired owner. *)
+      if not e.running || e.stopping then (
+        let* retired = runtime_result (Option.to_result
+          ~none:"the receipt table has no move for a request whose worker retired"
+          (move ~saved:receipt.state receipt Lane_action_laws.Owner_gone)) in
+        let receipt = {retired with
+          detail = Some "worker retired before the queued request entered its dispatch loop"} in
+        let* () = runtime_result (save_action_unlocked m receipt) in Ok (Admitted (Lane_addon_action.to_json receipt)))
+      else (
+        Queue.add {receipt; host_action; take_turn} e.action_queue;
+        wake ~request:Run_actions e;
+        Ok (Admitted (Lane_addon_action.to_json receipt))) in
+  let kept, same_caller, same_input = match previous with
+    | Some receipt -> true, receipt.requester = requester, receipt.input_sha256 = input_sha256
+    | None -> false, false, false in
+  match Lane_action_laws.admission_of kept same_caller same_input, previous with
+  | Lane_action_laws.Refuse_other_caller, Some _ ->
+      Error (Request_rejected "request identity belongs to a different authenticated caller")
+  | Lane_action_laws.Refuse_other_input, Some _ ->
+      Error (Request_rejected "request_id already names different action input")
+  | Lane_action_laws.Return_kept, Some receipt -> Ok (Admitted (Lane_addon_action.to_json receipt))
+  (* The table takes a request exactly when no receipt is kept, so no
+     request reaches this arm. *)
+  | Lane_action_laws.(Refuse_other_caller | Refuse_other_input | Return_kept), None
+  | Lane_action_laws.Take_new, Some _ ->
+      Error (Runtime_failed "the admission table disagrees with the retained receipt")
+  | Lane_action_laws.Take_new, None ->
+      (* Reading the retained receipt yielded. Only now, with the action
+         mutex held and no prior receipt, can a lost selection be released. *)
+      match origin, Hashtbl.find_opt m.entries instance_id with
+      | (Patchbay_action _ | Scheduled_action _), None -> Ok Worker_unavailable
+      | Patchbay_action target, Some e when
+          Option.is_none (patchbay_connection e ~action_id:target.action_id ~executor:target.executor) ->
+          Ok Worker_unavailable
+      | Caller_action, None -> Error (Request_rejected "unknown active instance")
+      | Caller_action, Some e ->
+          let* () = authorize e in
+          if not e.running || e.stopping then Error (Request_rejected "action worker is stopped or detaching")
+          else (match e.connection with
             | Some connection -> commit e connection
-            | None -> Ok Worker_unavailable)
+            | None -> Error (Request_rejected "action worker initialization pending"))
+      | Scheduled_action _, Some e ->
+          let* () = authorize e in
+          (match scheduled_connection e with
+           | Some connection -> commit e connection
+           | None -> Ok Worker_unavailable)
+      | Patchbay_action target, Some e ->
+          let* () = authorize e in
+          (* Checking Keeper access can yield. A retired worker still
+             owns nothing until [commit] saves its first receipt. *)
+          match patchbay_connection e ~action_id:target.action_id ~executor:target.executor with
+          | Some connection -> commit e connection
+          | None -> Ok Worker_unavailable
+let admit_action ?caller ~origin m args =
+  Eio.Mutex.use_ro m.action_mutex (fun () -> admit_action_unlocked ?caller ~origin m args)
 
 let enqueue_action ?caller m args =
   let* result = admit_action ?caller ~origin:Caller_action m args in
@@ -5649,84 +5720,128 @@ let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~executor 
       ~origin:(Patchbay_action {run_id; installation_id; action_id; executor}) (manager config) fields)
 
 type scheduled_act_refusal =
-  | Declarations_unread
-  | Declarations_incomplete
-  | Declaration_missing
-  | Declaration_disabled
-  | No_live_instance
+  | Given_up of Lane_action_laws.ending
   | Request_id_reused
   | Action_refused of string
 type scheduled_act_error =
   | Scheduled_act_refused of scheduled_act_refusal
   | Scheduled_act_failed of string
+type scheduled_act_answer =
+  | Act_started of Lane_addon_action.receipt
+  | Act_waits of Lane_action_laws.wait
 let scheduled_act_refusal_label = function
-  | Declarations_unread -> "declarations_unread"
-  | Declarations_incomplete -> "declarations_incomplete"
-  | Declaration_missing -> "declaration_missing"
-  | Declaration_disabled -> "declaration_disabled"
-  | No_live_instance -> "no_live_instance"
+  | Given_up Lane_action_laws.Declaration_missing -> "declaration_missing"
+  | Given_up Lane_action_laws.Declaration_off -> "declaration_disabled"
+  | Given_up Lane_action_laws.Start_not_recorded -> "start_not_recorded"
   | Request_id_reused -> "request_id_reused"
   | Action_refused _ -> "action_refused"
-(* RFC operator-quiz §4.7. A redelivered occurrence names the same request id,
-   and its receipt may sit under an instance that has since gone away. Every
-   instance the declaration owned is read before a new receipt is queued: the
-   read writes the receipt's terminal when no live worker owns it, so the
-   action is never queued twice. *)
+let scheduled_installation m ~declaration_id =
+  match m.configuration_status with
+  | None -> Lane_action_laws.Unread
+  | Some reading ->
+    match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id declaration_id)
+            reading.snapshot.declarations with
+    | None when not reading.snapshot.complete -> Lane_action_laws.Unread
+    | None -> Lane_action_laws.Not_declared
+    | Some d when not d.enabled -> Lane_action_laws.Switched_off
+    | Some _ ->
+      match List.find_opt (fun (e : entry) ->
+        Option.is_some (scheduled_connection e)
+        && match e.configuration with
+           | Some owner -> String.equal owner.id declaration_id
+           | None -> false) (entries m) with
+      | Some e -> Lane_action_laws.With_worker e
+      | None -> Lane_action_laws.Without_worker
+(* The schedule ledger is held from the look at it to the record of the start.
+   A cancel, a change and an expiry hold it from their own look to their write,
+   so an act does not start after one of them, and a change or an expiry does
+   not miss a start. A ledger that cannot be read is no sign that the act was
+   taken back, so the act starts. *)
+let take_scheduled_turn ~config ~request_id record =
+  let owed () = match !owed_scheduled_acts ~config with
+    | Ok owed -> List.exists (String.equal request_id) owed
+    | Error detail ->
+        Log.Misc.warn "Lane act %s starts without a reading of its schedule: %s" request_id detail;
+        true in
+  match Schedule_store.with_ledger_lock_r config (fun () ->
+    if owed () then Start_recorded (record ()) else Taken_back) with
+  | Ok turn -> turn
+  | Error error ->
+      match error with
+      | Masc_domain.System (Masc_domain.System_error.LockContention _) ->
+          Log.Misc.warn "Lane act %s waits for its next turn: the schedule ledger stayed busy" request_id;
+          Ledger_busy
+      | Masc_domain.System
+          ( Masc_domain.System_error.NotInitialized | Masc_domain.System_error.IoError _
+          | Masc_domain.System_error.ValidationError _
+          | Masc_domain.System_error.StructuredValidation _
+          | Masc_domain.System_error.StorageUnavailable _ )
+      | Masc_domain.Task _ | Masc_domain.Agent _ | Masc_domain.Auth _ ->
+          Start_recorded (Error (Masc_domain.masc_error_to_string error))
+let act_state (receipt : Lane_addon_action.receipt) = receipt.state
+let act_asked (receipt : Lane_addon_action.receipt) = Option.is_some receipt.executor
+(* RFC operator-quiz §4.7. An occurrence keeps one request id with every worker
+   it is given to, so its receipts say what became of it. A receipt whose worker
+   is gone is settled before it is read. [action_mutex] is held by the caller. *)
+let scheduled_receipts_unlocked m ~request_id =
+  let* found = offload (fun () -> Lane_addon_store.actions_of_request m.store ~request_id) in
+  List.fold_left (fun kept (_folder, json) ->
+    let* kept = kept in
+    let* (stored : Lane_addon_action.receipt) = Lane_addon_action.of_json json in
+    let* receipt = retained_action_unlocked m ~instance_id:stored.instance_id ~request_id in
+    let* receipt = Option.to_result ~none:"a Lane action receipt is not in its own instance's folder" receipt in
+    Ok (receipt :: kept)) (Ok []) found
+let scheduled_act_may_have_started ~config ~request_id =
+  Eio_context.run_on_owner_domain (fun () ->
+    let m = manager config in
+    let* kept = Eio.Mutex.use_ro m.action_mutex (fun () -> scheduled_receipts_unlocked m ~request_id) in
+    Ok (List.exists (Lane_action_laws.began act_state act_asked) kept))
+(* The answer is [Lane_action_laws.due_act_of] over the receipts. One hold of
+   [action_mutex] covers the receipts, the answer and the hand-over: no receipt
+   is written without that mutex. *)
 let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in
     let refused reason = Error (Scheduled_act_refused reason) in
-    match m.configuration_status with
-    | None -> refused Declarations_unread
-    | Some reading ->
-      match List.find_opt (fun (d : Lane_addon_config.declaration) -> String.equal d.id declaration_id)
-              reading.snapshot.declarations with
-      | None when not reading.snapshot.complete -> refused Declarations_incomplete
-      | None -> refused Declaration_missing
-      | Some d when not d.enabled -> refused Declaration_disabled
-      | Some d ->
-        let inventory = inventory_at_root ~root:(Lane_addon_store.root m.store) in
-        let unreadable = List.exists (fun (issue : inventory_issue) ->
-          owner_concerns ~id:declaration_id ~source_path:d.source_path issue.issue_owner
-          && not issue.issue_terminal) inventory.issues in
-        let owned = List.filter_map (fun (instance : inventory_instance) ->
-          match instance.configuration with
-          | Some owner when String.equal owner.id declaration_id -> Some instance.instance_id
-          | Some _ | None -> None) inventory.instances in
-        match unreadable, Lane_addon_action.canonical action with
-        | true, _ -> refused Declarations_incomplete
-        | false, Error detail -> refused (Action_refused detail)
-        | false, Ok action ->
-          let previous = Eio.Mutex.use_ro m.action_mutex (fun () ->
-            List.fold_left (fun found instance_id -> match found with
-              | Ok (Some _) | Error _ -> found
-              | Ok None -> retained_action_unlocked m ~instance_id ~request_id) (Ok None) owned) in
-          match previous with
-          | Error detail -> Error (Scheduled_act_failed detail)
-          | Ok (Some (receipt : Lane_addon_action.receipt)) ->
-            if String.equal receipt.requester requester && Yojson.Safe.equal receipt.action action
-            then Ok receipt else refused Request_id_reused
-          | Ok None ->
-            let live = List.find_opt (fun (e : entry) ->
-              e.running && not e.stopping
-              && match e.configuration with
-                 | Some owner -> String.equal owner.id declaration_id
-                 | None -> false) (entries m) in
-            match live with
-            | None -> refused No_live_instance
-            | Some e ->
-              match require_read access e.visibility with
-              | Error detail -> refused (Action_refused detail)
-              | Ok () ->
-                let args = [ "instance_id", `String e.instance_id; "expected_incarnation", `String e.instance_id
-                           ; "request_id", `String request_id; "action", action ] in
-                match enqueue_action ~caller:requester m args with
-                | Error (Request_rejected detail) | Error (Policy_rejected detail) ->
-                    refused (Action_refused detail)
-                | Error (Runtime_failed detail) -> Error (Scheduled_act_failed detail)
-                | Ok json ->
-                  Lane_addon_action.of_json json
-                  |> Result.map_error (fun detail -> Scheduled_act_failed detail))
+    match Lane_addon_action.canonical action with
+    | Error detail -> refused (Action_refused detail)
+    | Ok action ->
+      Eio.Mutex.use_ro m.action_mutex (fun () ->
+        match scheduled_receipts_unlocked m ~request_id with
+        | Error detail -> Error (Scheduled_act_failed detail)
+        | Ok kept when List.exists (fun (receipt : Lane_addon_action.receipt) ->
+            not (String.equal receipt.requester requester && Yojson.Safe.equal receipt.action action)) kept ->
+          refused Request_id_reused
+        | Ok kept ->
+          match Lane_action_laws.due_act_of act_state act_asked
+                  (fun (e : entry) (receipt : Lane_addon_action.receipt) ->
+                    String.equal e.instance_id receipt.instance_id)
+                  kept (scheduled_installation m ~declaration_id) with
+          | Lane_action_laws.Over receipt -> Ok (Act_started receipt)
+          | Lane_action_laws.Wait wait -> Ok (Act_waits wait)
+          | Lane_action_laws.Give_up ending -> refused (Given_up ending)
+          | Lane_action_laws.Give_to e ->
+            match require_read access e.visibility with
+            | Error detail -> refused (Action_refused detail)
+            | Ok () ->
+              let args = [ "instance_id", `String e.instance_id; "expected_incarnation", `String e.instance_id
+                         ; "request_id", `String request_id; "action", action ] in
+              match admit_action_unlocked ~caller:requester
+                      ~origin:(Scheduled_action {take_turn = take_scheduled_turn ~config ~request_id}) m args with
+              | Error (Request_rejected detail | Policy_rejected detail) -> refused (Action_refused detail)
+              | Error (Runtime_failed detail) ->
+                  (* Nothing was queued, and this worker had no receipt of the
+                     act before. A save can fail after its file is in place,
+                     and that receipt would say that this worker had the act. *)
+                  let detail = match offload (fun () ->
+                    Lane_addon_store.remove_action m.store ~instance_id:e.instance_id ~request_id) with
+                    | Ok () -> detail
+                    | Error left -> detail ^ "; its receipt may still be there: " ^ left in
+                  Error (Scheduled_act_failed detail)
+              | Ok Worker_unavailable -> Ok (Act_waits Lane_action_laws.Until_a_worker_attaches)
+              (* The receipt is stored and, unless the worker retired
+                 meanwhile, queued. The next question reads which. *)
+              | Ok (Admitted _) -> Ok (Act_waits Lane_action_laws.Until_its_turn)))
 
 let rec fleet_error_to_string = function
   | Fleet_ledger.Invalid_input e | Corrupt e | Io_error e -> e
@@ -6915,7 +7030,7 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
   if declared_changed then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
   if declared_changed || notices_changed
   then Workspace_dataset_event.announce Workspace_dataset_event.Lane_addon_declarations;
-  remove_superseded m removal;
+  remove_superseded m (keep_owed_receipts m ~config removal);
   List.iter (fun package_id -> publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id Configuration_observed) changed;
   notify_change m;
   Ok result)

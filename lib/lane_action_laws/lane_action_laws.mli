@@ -1,4 +1,8 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
 type state =
 | Queued
 | Running
@@ -25,6 +29,7 @@ type event =
 | Result_not_kept
 | Owner_gone
 | Asked_again
+| Withdrawn
 
 val state_of_package : package_status -> state
 
@@ -39,3 +44,38 @@ type admission =
 | Refuse_other_input
 
 val admission_of : bool -> bool -> bool -> admission
+
+val may_have_started : state -> bool -> bool
+
+val waits_in_a_queue : state -> bool
+
+type 'worker installation =
+| Unread
+| Not_declared
+| Switched_off
+| Without_worker
+| With_worker of 'worker
+
+type wait =
+| Until_declarations_are_read
+| Until_a_worker_attaches
+| Until_its_turn
+
+type ending =
+| Declaration_missing
+| Declaration_off
+| Start_not_recorded
+
+type ('receipt, 'worker) due_act =
+| Over of 'receipt
+| Wait of wait
+| Give_to of 'worker
+| Give_up of ending
+
+val began : ('a1 -> state) -> ('a1 -> bool) -> 'a1 -> bool
+
+val in_a_queue : ('a1 -> state) -> 'a1 -> bool
+
+val due_act_of :
+  ('a1 -> state) -> ('a1 -> bool) -> ('a2 -> 'a1 -> bool) -> 'a1 list -> 'a2
+  installation -> ('a1, 'a2) due_act

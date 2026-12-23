@@ -16,6 +16,11 @@ type wake_signal =
   ; payload : Yojson.Safe.t
   }
 
+type start_wait =
+  | Target_unread
+  | No_worker
+  | In_queue
+
 type hold_reason =
   | Waiting_until of float
   | Previous_occurrence_unconsumed
@@ -27,6 +32,10 @@ type hold_reason =
       (** The target refuses intake while [fence_owner] holds its intake
           fence. The occurrence stays due and is reconsidered next tick
           (#34642). *)
+  | Target_not_started of
+      { target : string
+      ; wait : start_wait
+      }
 
 type held =
   { signal : wake_signal
@@ -121,8 +130,8 @@ type consumer =
           Emission then tracks consumption
           rather than wall-clock, bounding a slow keeper to one pending
           occurrence per instance. The consumer decides which schedules
-          self-clock; a schedule whose every occurrence is distinct work returns
-          [None] and fires on every due. *)
+          self-clock. *)
+  ; may_have_begun : Workspace_utils.config -> Schedule_domain.schedule_request -> bool
   }
 
 type runner_error =
@@ -571,6 +580,7 @@ let replay_settlement config ~clock (pending : pending_settlement) =
      | Schedule_store.Not_schedule_owner _
      | Schedule_store.Invalid_initial_status _
      | Schedule_store.Transition_refused _
+     | Schedule_store.Occurrence_may_have_begun _
      | Schedule_store.Changed_due_already_past _
      | Schedule_store.Interval_below_runner_tick _
      | Schedule_store.Expiry_before_reachable_due _
@@ -745,7 +755,10 @@ let tick ?consumer ?clock config ~pending_settlements ~now ~retention_days =
       pending_settlements
   in
   let run_fresh () =
-    match Schedule_store.refresh_due config ~now ~retention_days with
+    let may_have_begun =
+      Option.map (fun (consumer : consumer) -> consumer.may_have_begun config) consumer
+    in
+    match Schedule_store.refresh_due ?may_have_begun config ~now ~retention_days with
     | Error err -> Error (Service_error (Schedule_service.Store_error err))
     | Ok (state, due_changed) ->
       let all_candidates =
@@ -809,6 +822,12 @@ let tick ?consumer ?clock config ~pending_settlements ~now ~retention_days =
       match run_fresh () with Ok result -> Ok result | Error error -> failed error)
 ;;
 
+let start_wait_to_string = function
+  | Target_unread -> "target_unread"
+  | No_worker -> "no_worker"
+  | In_queue -> "in_queue"
+;;
+
 let hold_reason_to_json = function
   | Waiting_until until -> `Assoc [ "kind", `String "waiting_until"; "until", `Float until ]
   | Previous_occurrence_unconsumed ->
@@ -819,19 +838,28 @@ let hold_reason_to_json = function
       ; "target", `String target
       ; "fence_owner", `String fence_owner
       ]
+  | Target_not_started { target; wait } ->
+    `Assoc
+      [ "kind", `String "target_not_started"
+      ; "target", `String target
+      ; "wait", `String (start_wait_to_string wait)
+      ]
 ;;
 
 let hold_reason_equal left right =
   match left, right with
   | Waiting_until a, Waiting_until b -> Float.equal a b
-  | Waiting_until _, (Previous_occurrence_unconsumed | Target_intake_fenced _)
-  | (Previous_occurrence_unconsumed | Target_intake_fenced _), Waiting_until _ -> false
   | Previous_occurrence_unconsumed, Previous_occurrence_unconsumed -> true
   | ( Target_intake_fenced { target; fence_owner }
     , Target_intake_fenced { target = target'; fence_owner = fence_owner' } ) ->
     String.equal target target' && String.equal fence_owner fence_owner'
-  | Previous_occurrence_unconsumed, Target_intake_fenced _
-  | Target_intake_fenced _, Previous_occurrence_unconsumed -> false
+  | Target_not_started { target; wait }, Target_not_started { target = target'; wait = wait' } ->
+    String.equal target target' && wait = wait'
+  | Waiting_until _, (Previous_occurrence_unconsumed | Target_intake_fenced _ | Target_not_started _)
+  | Previous_occurrence_unconsumed, (Waiting_until _ | Target_intake_fenced _ | Target_not_started _)
+  | Target_intake_fenced _, (Waiting_until _ | Previous_occurrence_unconsumed | Target_not_started _)
+  | Target_not_started _, (Waiting_until _ | Previous_occurrence_unconsumed | Target_intake_fenced _) ->
+    false
 ;;
 
 let newly_held ~previous held =

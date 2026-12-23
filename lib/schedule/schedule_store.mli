@@ -72,6 +72,10 @@ type store_error =
           store read under its lock, and [last_wake] is that instance's
           newest wake, so a refused caller sees what already happened
           without a second read. *)
+  | Occurrence_may_have_begun of { schedule_id : string; due_at : float }
+      (** {!update_request} refused a [Due] request whose occurrence may have
+          begun. [due_at] is that occurrence's. The runner settles it on a
+          later pass. *)
   | Changed_due_already_past of
       { schedule_id : string
       ; stored_due_at : float
@@ -86,7 +90,7 @@ type store_error =
       ; below : Schedule_domain.interval_below_runner_tick
       }
       (** {!insert_request} or {!update_request} refused an [Interval] shorter
-          than the schedule runner tick. See
+          than the schedule runner's passes for one run. See
           {!Schedule_domain.interval_fires_as_declared}. *)
   | Expiry_before_reachable_due of
       { schedule_id : string
@@ -196,6 +200,11 @@ val with_ledger_lock : Workspace_utils.config -> (unit -> 'a) -> 'a
     lock and durable queue locks inside it. Never call this from a store
     mutation callback, which already owns the ledger lock. *)
 
+val with_ledger_lock_r :
+  Workspace_utils.config -> (unit -> 'a) -> ('a, Masc_domain.masc_error) result
+(** {!with_ledger_lock} with a lock that could not be taken as a value. The
+    function did not run then. *)
+
 type read_source =
   | Uninitialized
   | Primary_ledger
@@ -253,8 +262,11 @@ val terminal_wakes_retained_per_schedule : int
 val insert_request :
   Workspace_utils.config ->
   runner_tick_sec:float ->
+  ?passes_per_run:int ->
   Schedule_domain.schedule_request ->
   (Schedule_domain.schedule_request, store_error) result
+(** Stores a new [Scheduled] request. [passes_per_run] is
+    {!Schedule_domain.interval_fires_as_declared}'s. *)
 
 type timing_update = Replace_timing | Keep_timing | Keep_recurrence
 (** [Keep_timing] reads the current due time, recurrence and expiry under the
@@ -270,8 +282,10 @@ val update_request :
   authority:mutation_authority ->
   now:float ->
   runner_tick_sec:float ->
+  ?passes_per_run:int ->
   ?timing_update:timing_update ->
   ?expected_instance_id:string ->
+  ?may_have_begun:(Schedule_domain.schedule_request -> bool) ->
   Schedule_domain.schedule_request ->
   (Schedule_domain.schedule_request, store_error) result
 (** Atomically replaces an existing [Scheduled] or [Due] request. The caller
@@ -294,7 +308,12 @@ val update_request :
     {!Stale_instance} and nothing is written. A caller that built the
     replacement from a row it read earlier passes the id of that row. The
     authority is checked first, so a caller that may not change the row gets
-    {!Not_schedule_owner} and never learns the stored instance id. *)
+    {!Not_schedule_owner} and never learns the stored instance id.
+    [may_have_begun] is asked, under the ledger lock, about a [Due] request. A
+    replacement has an occurrence of its own, so beside one that may have begun
+    it would fire a second time for one due time: such a request is
+    {!Occurrence_may_have_begun} and nothing is written. Without it no
+    occurrence begins before its dispatch. *)
 
 val cancel_request :
   ?expected_instance_id:string ->
@@ -319,12 +338,19 @@ val cancel_request :
     If supplied, [expected_instance_id] also has to match before any withdrawal. *)
 
 val refresh_due :
+  ?may_have_begun:(Schedule_domain.schedule_request -> bool) ->
   Workspace_utils.config ->
   now:float ->
   retention_days:int ->
   (state * int, store_error) result
-(** Marks stored [Scheduled] requests as [Due] when [due_at <= now]. The
+(** Marks stored [Scheduled] requests as [Due] when [due_at <= now], and
+    [Scheduled] or [Due] ones as [Expired] when [expires_at <= now]. The
     integer is the number of requests changed.
+
+    [may_have_begun] is asked, under the ledger lock, about a [Due] request
+    whose expiry has come. [Expired] says that the occurrence did not run, so
+    one that may have begun stays [Due] for its dispatch to settle. Without it
+    no occurrence begins before its dispatch.
 
     The same pass forgets terminal schedules and their wakes when the
     current instance's last finished wake, its recorded cancellation time,

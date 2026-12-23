@@ -477,6 +477,18 @@ export function scheduleStatus(status: ScheduleStatus | UnknownStatus | null): S
   }
 }
 
+/** What a due schedule waits for, from the `kind` of its `hold`. */
+export function holdLabel(kind: string): string {
+  switch (kind) {
+    case 'waiting_until': return '예약 전달 시각 대기'
+    case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
+    case 'target_unread': return '애드온 선언 읽기 대기'
+    case 'no_worker': return '애드온 워커 대기'
+    case 'in_queue': return '애드온에서 차례 대기'
+    default: return kind
+  }
+}
+
 export function dispatchOutcome(run: ScheduleRun): ScheduleLabel {
   switch (run.settlement) {
     case 'cancelled_schedule': return ['회차 취소', 'idle']

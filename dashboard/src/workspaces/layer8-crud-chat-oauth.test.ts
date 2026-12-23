@@ -207,11 +207,12 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     })).toBe(true)
   })
 
-  it('distinguishes an unreadable credential receipt from a server refusal', async () => {
+  it('announces a changed file for a saved credential, and distinguishes an unreadable receipt from a server refusal', async () => {
     const generation = runtimeTomlSourceGeneration.peek()
     globalThis.fetch = vi.fn()
       .mockResolvedValueOnce(jsonResponse({ error: 'stale revision' }, 400))
       .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
 
     const refusal = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
     expect(refusal).toMatchObject({ ok: false, outcomeUncertain: false })
@@ -220,6 +221,10 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     const unknown = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
     expect(unknown).toMatchObject({ ok: false, outcomeUncertain: true })
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
+
+    const saved = await saveRuntimeSetupCredential('openai', 'fixture-secret', 'a'.repeat(64))
+    expect(saved.ok).toBe(true)
+    expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 2)
   })
 
   it('preserves literal auxiliary tags in fenced assistant examples', () => {

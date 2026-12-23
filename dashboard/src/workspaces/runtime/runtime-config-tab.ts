@@ -8,7 +8,6 @@ import {
   RuntimeTomlSaveRejected,
   saveRuntimeTomlConfig,
   type RuntimeConfigPreview,
-  type RuntimeTomlCurrentSource,
 } from '../../api/dashboard-runtime'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -19,11 +18,8 @@ import { navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { idleJobsNotice } from './runtime-info-format'
 import { RuntimeParamsPanel } from './runtime-params-panel'
+import { isUnsaved, runtimeTomlDraft, type RuntimeSource } from './runtime-toml-draft'
 import { ROUTE, RUNTIME_TOML_PATH } from '../../routes/paths'
-
-interface RuntimeSource extends RuntimeTomlCurrentSource {
-  generation: number
-}
 
 type Operation = 'read' | 'preview' | 'save'
 type Feedback = { kind: 'error' | 'status'; lines: string[] }
@@ -76,13 +72,14 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   const lifetime = useRef<AbortController | null>(null)
   const operation = useRef<Operation | null>(null)
   const [busy, setBusy] = useState<Operation | null>(null)
-  const [base, setBase] = useState<RuntimeSource | null>(null)
   const [incoming, setIncoming] = useState<RuntimeSource | null>(null)
-  const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<RuntimeConfigPreview | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const held = runtimeTomlDraft.value
+  const base = held?.base ?? null
+  const draft = held?.text ?? ''
   const fresh = base !== null && base.generation === generation
-  const dirty = base !== null && base.source_text !== draft
+  const dirty = isUnsaved(held)
 
   const run = async (kind: Operation, work: (signal: AbortSignal) => Promise<void>) => {
     const signal = lifetime.current?.signal
@@ -120,12 +117,13 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
     const read = { source_path: source.path, source_revision: source.source_revision,
       source_text: source.source_text, generation: readGeneration }
     setPreview(null)
-    if (dirty && base && (read.source_path !== base.source_path || read.source_revision !== base.source_revision)) {
+    const now = runtimeTomlDraft.peek()
+    const unsaved = isUnsaved(now) ? now : null
+    if (unsaved && (read.source_path !== unsaved.base.source_path || read.source_revision !== unsaved.base.source_revision)) {
       setIncoming(read)
     } else {
       setIncoming(null)
-      setBase(read)
-      if (!dirty) setDraft(read.source_text)
+      runtimeTomlDraft.value = { base: read, text: unsaved?.text ?? read.source_text }
     }
   })
 
@@ -178,10 +176,14 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         const idleJobs = idleJobsNotice(exactOutput)
         if (idleJobs !== null) warnings.push(idleJobs)
         if (result.application.routing.requires_restart) warnings.push('모델 순서 변경은 서버를 다시 시작해야 적용됩니다.')
-        if (!signal.aborted) {
-          setBase({ source_path: result.path, source_revision: result.source_revision,
-            source_text: result.source_text, generation: savedGeneration })
-          setDraft(result.source_text)
+        // The editor may have been left meanwhile, and opened and written in again.
+        const now = runtimeTomlDraft.peek()
+        if (now !== null) {
+          runtimeTomlDraft.value = {
+            base: { source_path: result.path, source_revision: result.source_revision,
+              source_text: result.source_text, generation: savedGeneration },
+            text: now.text === draft ? result.source_text : now.text,
+          }
         }
         report('status', ['설정을 저장했습니다.', ...warnings])
       } catch (error) {
@@ -202,7 +204,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   }
 
   const adoptSource = (source: RuntimeSource) => {
-    setBase(source)
+    runtimeTomlDraft.value = { base: source, text: draft }
     setIncoming(null)
     setPreview(null)
   }
@@ -232,7 +234,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         <label htmlFor="runtime-config-source">runtime.toml 원문</label>
         <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
           value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
-            setDraft((event.currentTarget as HTMLTextAreaElement).value)
+            runtimeTomlDraft.value = { base, text: (event.currentTarget as HTMLTextAreaElement).value }
             setPreview(null)
           }} />
         <div className="flex flex-wrap gap-2">

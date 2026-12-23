@@ -224,7 +224,8 @@ export function assignment(
     const reapprove = reconcile.has(role.id) && !!panel.plan[role.id]
     if (pinned === wasPinned && !reapprove && voters.length === original.length && voters.every((s, i) => sameSlots(s, original[i]!))) continue
     if (!voters.length || voters.length > role.seats.length) return invalid()
-    if (role.seats.slice(0, Math.max(voters.length, original.length)).some(key => routes.get(key)?.order)) {
+    // Adopting the connections in use writes the team only, so an order may stay as it is.
+    if (!reapprove && role.seats.slice(0, Math.max(voters.length, original.length)).some(key => routes.get(key)?.order)) {
       problems.push(role.title + '의 단계별 모델 순서는 모델 화면에서 바꾸세요.')
       continue
     }

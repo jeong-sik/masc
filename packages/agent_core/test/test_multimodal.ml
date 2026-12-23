@@ -232,36 +232,21 @@ let test_agent_run_blocks_rejects_internal_blocks () =
   let agent =
     Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~config:(Types.default_config ~model:"test-model") ~net:env#net ()
   in
-  let blocks = [ Types.ToolUse { id = "call-1"; name = "x"; input = `Null } ] in
-  (match Agent.run_blocks ~sw agent blocks with
-   | Error (Error.Config (Error.InvalidConfig { field = "user_blocks"; _ })) -> ()
-   | Ok _ -> Alcotest.fail "expected invalid config"
-   | Error err -> Alcotest.fail ("unexpected error: " ^ Error.to_string err));
-  Alcotest.(check int) "state unchanged" 0 (List.length (Agent.state agent).messages)
-;;
-
-let test_agent_run_with_handoffs_blocks_rejects_internal_blocks () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let agent =
-    Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~config:(Types.default_config ~model:"test-model") ~net:env#net ()
-  in
-  let blocks =
-    [ Types.ToolResult
+  List.iter
+    (fun block ->
+       match Agent.run_blocks ~sw agent [ block ] with
+       | Error (Error.Config (Error.InvalidConfig { field = "user_blocks"; _ })) -> ()
+       | Ok _ -> Alcotest.fail "expected invalid config"
+       | Error err -> Alcotest.fail ("unexpected error: " ^ Error.to_string err))
+    [ Types.ToolUse { id = "call-1"; name = "x"; input = `Null }
+    ; Types.ToolResult
         { tool_use_id = "call-1"
         ; content = "internal result"
         ; outcome = Tool_succeeded
         ; json = None
         ; content_blocks = None
         }
-    ]
-  in
-  (match Agent.run_with_handoffs_blocks ~sw agent ~targets:[] blocks with
-   | Error (Error.Config (Error.InvalidConfig { field = "user_blocks"; _ })) -> ()
-   | Ok _ -> Alcotest.fail "expected invalid config"
-   | Error err -> Alcotest.fail ("unexpected error: " ^ Error.to_string err));
+    ];
   Alcotest.(check int) "state unchanged" 0 (List.length (Agent.state agent).messages)
 ;;
 
@@ -410,10 +395,6 @@ let () =
             "agent run_blocks rejects internal blocks"
             `Quick
             test_agent_run_blocks_rejects_internal_blocks
-        ; Alcotest.test_case
-            "agent run_with_handoffs_blocks rejects internal blocks"
-            `Quick
-            test_agent_run_with_handoffs_blocks_rejects_internal_blocks
         ] )
     ; ( "json_structure"
       , [ Alcotest.test_case "image json structure" `Quick test_image_json_structure

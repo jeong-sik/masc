@@ -682,13 +682,6 @@ without the owner's release. The adapter compares token identity,
 retries a lost atomic update and uses `Fun.protect` to release on return
 or exception. Clones start with their own empty slot and no trace.
 
-`Handoff.validate` admits a target list exactly when all names are
-distinct, nonempty and disjoint from existing or deferred tools.
-The adapter checks again under the tool lock after building delegates.
-Handoff tools live on the current slot. A fork or a later invocation
-cannot inherit them. The handoff runs on the caller's continuation,
-so the parent retains the input wait and execution history.
-
 `Fork.view` selects the frozen conversation during an input checkpoint.
 This lets the sink copy the previous state without acquiring the lock
 it already holds. The adapter clears this snapshot on every exit, including
@@ -728,10 +721,10 @@ sink outside a journal provides only the in-memory transition.
 
 `Authority.destination` selects an explicit checkpoint sink first. A
 public reply can use an ambient journal only when both the agent's active
-token and the fiber's token are present and identical. A retained handoff
-tool requires the same match. A direct internal pipeline can use an
-explicitly bound execution scope without a public invocation. A nested
-public call hides the parent's turn, provider attempt and resume flag.
+token and the fiber's token are present and identical. A direct internal
+pipeline can use an explicitly bound execution scope without a public
+invocation. A nested public call hides the parent's turn, provider attempt
+and resume flag.
 A tool's child factory links an actual delegated child to the same journal.
 The adapter installs and restores these Eio bindings.
 

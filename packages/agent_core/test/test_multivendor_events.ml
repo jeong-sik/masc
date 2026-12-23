@@ -84,8 +84,6 @@ let test_envelope_preserved_across_variants () =
         ; output = stub_tool_result
         }
     ; TurnCompleted { agent_name = "alpha"; turn = 0 }
-    ; HandoffRequested { from_agent = "alpha"; to_agent = "beta"; reason = "delegate" }
-    ; HandoffCompleted { from_agent = "alpha"; to_agent = "beta"; elapsed = 0.5 }
     ; ElicitationCompleted
         { agent_name = "alpha"; question = "?"; response = Hooks.Declined }
     ; ToolApprovalCompleted
@@ -151,10 +149,6 @@ let test_payload_kind_mapping () =
           ; output = stub_tool_result
           }
       , "tool_completed" )
-    ; ( HandoffRequested { from_agent = "a"; to_agent = "b"; reason = "r" }
-      , "handoff_requested" )
-    ; ( HandoffCompleted { from_agent = "a"; to_agent = "b"; elapsed = 0.0 }
-      , "handoff_completed" )
     ; ( ElicitationCompleted
           { agent_name = "a"; question = "?"; response = Hooks.Declined }
       , "elicitation_completed" )
@@ -194,16 +188,6 @@ let test_filter_agent_covers_new_variants () =
   in
   let sub = Event_bus.subscribe ~config ~filter:(Event_bus.filter_agent "alpha") bus in
   let mk p = Event_bus.mk_event p in
-  (* HandoffRequested / HandoffCompleted are scoped by from_agent OR to_agent. *)
-  Event_bus.publish
-    bus
-    (mk (HandoffRequested { from_agent = "alpha"; to_agent = "beta"; reason = "d" }));
-  Event_bus.publish
-    bus
-    (mk (HandoffRequested { from_agent = "gamma"; to_agent = "alpha"; reason = "d" }));
-  Event_bus.publish
-    bus
-    (mk (HandoffRequested { from_agent = "gamma"; to_agent = "delta"; reason = "d" }));
   Event_bus.publish
     bus
     (mk
@@ -223,7 +207,7 @@ let test_filter_agent_covers_new_variants () =
           ; elapsed = 0.0
           }));
   let received = Event_bus.drain sub in
-  check int "alpha-scoped count" 3 (List.length received)
+  check int "alpha-scoped count" 1 (List.length received)
 ;;
 
 (* ── Golden lifecycle transcript ───────────────────────────────── *)
@@ -323,7 +307,7 @@ let () =
             test_envelope_preserved_across_variants
         ; test_case "payload_kind mapping stable" `Quick test_payload_kind_mapping
         ; test_case
-            "filter_agent scopes handoff + agent_failed"
+            "filter_agent scopes agent_failed"
             `Quick
             test_filter_agent_covers_new_variants
         ; test_case "golden lifecycle transcript" `Quick test_golden_lifecycle_transcript

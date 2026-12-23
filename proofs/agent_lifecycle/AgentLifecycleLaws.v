@@ -694,95 +694,6 @@ Proof. intro H. rewrite (held_until_release owner calls H), exact_release. refle
 End Ownership.
 End Slot.
 
-Module Handoff.
-Section Targets.
-Context {Name : Type}.
-Variable equal : Name -> Name -> bool.
-Variable blank : Name.
-Variable reserved : Name -> bool.
-
-Inductive decision := Available | Empty | Duplicate (name : Name) | Conflict (name : Name).
-
-Fixpoint check seen names :=
-  match names with
-  | [] => Available
-  | n :: rest =>
-    if equal n blank then Empty
-    else if existsb (equal n) seen then Duplicate n
-    else if reserved n then Conflict n
-    else check (n :: seen) rest
-  end.
-
-Definition validate := check [].
-
-Hypothesis eq_spec : forall x y, equal x y = true <-> x = y.
-
-Lemma seen_iff n seen : existsb (equal n) seen = true <-> In n seen.
-Proof.
-  rewrite existsb_exists. split.
-  - intros [p [H K]]. apply eq_spec in K. now subst.
-  - intro H. exists n. split; [exact H | now apply eq_spec].
-Qed.
-
-Definition admissible seen names :=
-  NoDup names /\
-  forall n, In n names -> n <> blank /\ ~ In n seen /\ reserved n = false.
-
-Lemma admissible_cons seen n rest :
-  admissible seen (n :: rest) <->
-  n <> blank /\ ~ In n seen /\ reserved n = false /\ admissible (n :: seen) rest.
-Proof.
-  unfold admissible. rewrite NoDup_cons_iff. simpl.
-  split.
-  - intros [[New Distinct] All].
-    destruct (All n (or_introl eq_refl)) as [Nonempty [Disjoint Free]].
-    repeat split; try assumption.
-    + apply (All _ (or_intror H)).
-    + intros [E|Old].
-      * subst. contradiction.
-      * apply (proj1 (proj2 (All _ (or_intror H)))). exact Old.
-    + apply (proj2 (proj2 (All _ (or_intror H)))).
-  - intros [Nonempty [Disjoint [Free [Distinct All]]]]. split.
-    + split; [|assumption]. intro H.
-      apply (proj1 (proj2 (All n H))). now left.
-    + intros x [<-|H]; auto.
-      destruct (All x H) as [A [B C]]. repeat split; try assumption.
-      intro Old. apply B. now right.
-Qed.
-
-Theorem check_iff seen names : check seen names = Available <-> admissible seen names.
-Proof.
-  revert seen. induction names as [|n rest IH]; intro seen.
-  - unfold admissible. simpl. split; [|auto]. split; [constructor|tauto].
-  - cbn [check]. rewrite admissible_cons.
-    destruct (equal n blank) eqn:E.
-    + apply eq_spec in E. intuition congruence.
-    + assert (N : n <> blank) by (rewrite <- eq_spec; congruence).
-      destruct (existsb (equal n) seen) eqn:S.
-      * apply seen_iff in S. intuition congruence.
-      * assert (D : ~ In n seen) by (rewrite <- seen_iff; congruence).
-        destruct (reserved n) eqn:R.
-        -- intuition congruence.
-        -- rewrite IH. intuition congruence.
-Qed.
-
-Theorem available_iff names :
-  validate names = Available <->
-  NoDup names /\ forall n, In n names -> n <> blank /\ reserved n = false.
-Proof.
-  unfold validate. rewrite check_iff. unfold admissible. simpl. firstorder.
-Qed.
-
-Theorem reserved_excluded names n :
-  validate names = Available -> reserved n = true -> ~ In n names.
-Proof.
-  rewrite available_iff. intros [_ All] Held InList.
-  destruct (All n InList). congruence.
-Qed.
-
-End Targets.
-End Handoff.
-
 Module Fork.
 Section Evidence.
 Context {Trace Id : Type}.
@@ -831,7 +742,7 @@ End Fork.
 
 Module Authority.
 
-Inductive use := Pipeline | Reply | Delegate.
+Inductive use := Pipeline | Reply.
 Section Caller.
 Context {Token : Type}.
 Variable same : Token -> Token -> bool.
@@ -842,7 +753,7 @@ Variable same : Token -> Token -> bool.
 Definition permitted (purpose : use) (active calling : option Token) :=
   match active, calling with
   | Some expected, Some current => same expected current
-  | None, None => match purpose with Pipeline => true | Reply | Delegate => false end
+  | None, None => match purpose with Pipeline => true | Reply => false end
   | Some _, None | None, Some _ => false
   end.
 

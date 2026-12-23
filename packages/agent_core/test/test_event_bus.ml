@@ -341,10 +341,6 @@ let test_payload_kind_canonical_labels () =
     ; ( Event_bus.ToolCalled
           { invocation = invocation (); agent_name = "a"; tool_name = "f"; input = `Null }
       , "tool_called" )
-    ; ( Event_bus.HandoffRequested { from_agent = "a"; to_agent = "b"; reason = "" }
-      , "handoff_requested" )
-    ; ( Event_bus.HandoffCompleted { from_agent = "a"; to_agent = "b"; elapsed = 0.0 }
-      , "handoff_completed" )
     ; ( Event_bus.Custom ("downstream.agent.lifecycle", `Null)
       , "custom:downstream.agent.lifecycle" )
     ]

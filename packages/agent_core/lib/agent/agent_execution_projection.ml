@@ -1074,7 +1074,7 @@ let read_tool_observations t ?run ~after ?through ~limit () =
     match observation.event.payload with
     | ToolCalled _ | ToolCompleted _ -> true
     | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
-    | TurnStarted _ | TurnReady _ | TurnCompleted _ | HandoffRequested _ | HandoffCompleted _
+    | TurnStarted _ | TurnReady _ | TurnCompleted _
     | ElicitationCompleted _ | ToolApprovalCompleted _ | InferenceTelemetry _ | Custom _ -> false)
     page.observations in
   {page with observations}

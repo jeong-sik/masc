@@ -73,18 +73,16 @@ Pattern-matchable OCaml sum type. **Stable across every provider.**
 
 | Variant | Emit site | Semantic |
 |---------|-----------|---------|
-| `AgentStarted` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream` — incl. `run_with_handoffs`) | Run lifecycle start |
-| `AgentCompleted` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream` — incl. `run_with_handoffs`) | Successful run lifecycle completion (carries the response) |
+| `AgentStarted` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream`) | Run lifecycle start |
+| `AgentCompleted` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream`) | Successful run lifecycle completion (carries the response) |
 | `AgentYielded` | `agent/agent_lifecycle_events.ml` | Run outcome: the run yielded (carries the turn number) |
 | `AgentInputRequired` | `agent/agent_lifecycle_events.ml` | Run outcome: caller input is required (carries the `Error.input_required` request) |
-| `AgentFailed` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream` — incl. `run_with_handoffs`) | Failed run lifecycle terminal outcome; mutually exclusive with `AgentCompleted` |
+| `AgentFailed` | `agent/agent_lifecycle_events.ml` (wrapping `run`, `run_stream`) | Failed run lifecycle terminal outcome; mutually exclusive with `AgentCompleted` |
 | `TurnStarted` | `pipeline/pipeline_stage_prepare.ml` | Start of a single agent turn |
 | `TurnReady` | `pipeline/pipeline_stage_prepare.ml` | Exact caller-supplied tool surface serialized for this turn |
 | `TurnCompleted` | `pipeline/pipeline.ml` | End of a single agent turn |
 | `ToolCalled` | `agent/agent_tools.ml` | Tool invocation requested by LLM; carries the exact run-scoped `Tool.Invocation.t` |
 | `ToolCompleted` | `agent/agent_tools.ml` | Tool invocation result available; carries the same exact typed invocation |
-| `HandoffRequested` | `agent/agent.ml` | Agent delegates control to another agent |
-| `HandoffCompleted` | `agent/agent.ml` | Handoff target finished |
 | `ElicitationCompleted` | `pipeline/pipeline_stage_prepare.ml` | User elicitation round completed |
 | `ToolApprovalCompleted` | `agent/agent_tool_pre_execution_gate.ml` | Caller-owned exact tool approval settled before invocation |
 | `InferenceTelemetry` | `pipeline/pipeline.ml` | Per-turn provider timing/token telemetry when reported by the backend |
@@ -270,18 +268,18 @@ Every AGENT_CORE-supported LLM vendor produces the **same native Event_bus
 payload variants** when running via AGENT_CORE. Provider-specific signals go
 through `Custom("provider.<name>.<event>", ...)`.
 
-| Provider | Native: Agent/Turn/Tool | Native: Handoff | Provider-specific Custom |
-|----------|------------------------|-----------------|--------------------------|
-| Anthropic | ✓ | ✓ | `provider.anthropic.cache_hit`, `provider.anthropic.thinking` |
-| OpenAI (Chat/Responses) | ✓ | ✓ | `provider.openai.reasoning_tokens`, `provider.openai.prompt_cache_hit` |
-| Gemini | ✓ | ✓ | `provider.gemini.safety_rating`, `provider.gemini.thinking` |
-| GLM / ZhipuAI | ✓ | ✓ | `provider.glm.*` |
-| OpenRouter | ✓ | ✓ | inherits upstream, namespaced under `provider.openrouter.*` |
-| Groq / DeepSeek / Alibaba / SiliconFlow / xAI | ✓ | ✓ | `provider.<name>.*` |
-| llama.cpp / llama-server (local) | ✓ | ✓ | `provider.llama.*` |
-| Ollama (local) | ✓ | ✓ | `provider.ollama.*` |
-| vLLM / LM Studio / TGI / MLX (local) | ✓ | ✓ | `provider.<runtime>.*` |
-| Caller-supplied typed endpoint | ✓ | ✓ | caller-defined |
+| Provider | Native: Agent/Turn/Tool | Provider-specific Custom |
+|----------|------------------------|--------------------------|
+| Anthropic | ✓ | `provider.anthropic.cache_hit`, `provider.anthropic.thinking` |
+| OpenAI (Chat/Responses) | ✓ | `provider.openai.reasoning_tokens`, `provider.openai.prompt_cache_hit` |
+| Gemini | ✓ | `provider.gemini.safety_rating`, `provider.gemini.thinking` |
+| GLM / ZhipuAI | ✓ | `provider.glm.*` |
+| OpenRouter | ✓ | inherits upstream, namespaced under `provider.openrouter.*` |
+| Groq / DeepSeek / Alibaba / SiliconFlow / xAI | ✓ | `provider.<name>.*` |
+| llama.cpp / llama-server (local) | ✓ | `provider.llama.*` |
+| Ollama (local) | ✓ | `provider.ollama.*` |
+| vLLM / LM Studio / TGI / MLX (local) | ✓ | `provider.<runtime>.*` |
+| Caller-supplied typed endpoint | ✓ | caller-defined |
 
 **Verification**: `test/test_multivendor_events.ml` asserts that the golden
 Event_bus sequence (`AgentStarted → TurnStarted → ToolCalled →
@@ -346,7 +344,6 @@ It builds the payloads directly and makes no LLM call.
 | Event shape | Tagged OCaml sum (pattern match) | Flat `type` string + JSON | Hook callback arguments | Flat `event` string + data/metadata |
 | Raw LLM stream | `Types.sse_event` (internal) | `RawResponsesStreamEvent` | hidden | `on_chat_model_stream` |
 | Tool events | `ToolCalled`/`ToolCompleted` | `tool_called` / `tool_output` | `PreToolUse` / `PostToolUse` | `on_tool_start` / `on_tool_end` |
-| Handoff events | `HandoffRequested` / `HandoffCompleted` | `handoff_requested` / `handoff_occurred` | — | via node transitions |
 | Interception | Hooks | on_handoff callbacks | Hook return value | interrupts |
 
 ---

@@ -894,7 +894,7 @@ let test_reserved_publication_replays_after_unlock interrupt =
       | ToolCalled _ | ToolCompleted _
       | AgentStarted _ | AgentCompleted _ | AgentYielded _ | AgentInputRequired _ | AgentFailed _ | AgentCancelled _
       | TurnStarted _ | TurnReady _ | TurnCompleted _ | InferenceTelemetry _
-      | HandoffRequested _ | HandoffCompleted _ | ElicitationCompleted _
+      | ElicitationCompleted _
       | ToolApprovalCompleted _ | Custom _ -> ()) scope in
     observer.register
       ~run_id:(Scope.scope_locator_run_id (Scope.scope_locator scope)) ~event_bus:(Some bus);

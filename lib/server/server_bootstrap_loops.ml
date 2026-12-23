@@ -1590,8 +1590,6 @@ let handle_keeper_lifecycle_event ~refresh (evt : Agent_core.Event_bus.event) =
   | Agent_core.Event_bus.TurnStarted _
   | Agent_core.Event_bus.TurnReady _
   | Agent_core.Event_bus.TurnCompleted _
-  | Agent_core.Event_bus.HandoffRequested _
-  | Agent_core.Event_bus.HandoffCompleted _
   | Agent_core.Event_bus.ElicitationCompleted _
   | Agent_core.Event_bus.ToolApprovalCompleted _
   | Agent_core.Event_bus.InferenceTelemetry _ ->

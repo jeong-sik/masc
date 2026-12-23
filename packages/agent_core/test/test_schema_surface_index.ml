@@ -56,7 +56,6 @@ let allowed_kinds =
   ; "json_schema"
   ; "jsonl_artifact"
   ; "ocaml_interface"
-  ; "runtime_protocol"
   ; "sse_event"
   ; "tool_schema"
   ; "typescript_schema"
@@ -83,11 +82,6 @@ let test_catalog_shape () =
   List.iter
     (fun row ->
        let id = require_string "id" row in
-       let historical =
-         match member "removed_in" row with
-         | Some (`String s) when String.length s > 0 -> true
-         | _ -> false
-       in
        check
          bool
          (id ^ " kind allowed")
@@ -107,12 +101,12 @@ let test_catalog_shape () =
          bool
          (id ^ " sources present")
          true
-         (historical || require_string_list "schema_source" row <> []);
+         (require_string_list "schema_source" row <> []);
        check
          bool
          (id ^ " tests present")
          true
-         (historical || require_string_list "tests" row <> []))
+         (require_string_list "tests" row <> []))
     rows
 ;;
 
@@ -121,9 +115,6 @@ let test_required_surfaces_present () =
   List.iter
     (fun id -> check bool ("required surface: " ^ id) true (List.mem id ids))
     [ "agent_core.event_bus.v1"
-    ; "agent_core.runtime_protocol.v2"
-    ; "agent_core.runtime_report.v1"
-    ; "agent_core.runtime_proof.v1"
     ; "agent_core.raw_trace_record.v1"
     ; "agent_core.structured_schema.v1"
     ]

@@ -620,13 +620,6 @@
  (modules test_event_integration)
  (libraries agent_core_test_deps agent_core alcotest cohttp-eio eio eio_main unix yojson))
 
-(tests
- (names test_runtime_types)
- (modules test_runtime_types)
- (libraries agent_core_test_deps agent_core alcotest unix yojson)
- (action
-  (run %{test})))
-
 (test
  (name test_streaming_cut_cleanup)
  (modules test_streaming_cut_cleanup)

@@ -2230,9 +2230,45 @@ let test_awaiting_hello_timeout_escapes_to_reconnect () =
   in
   (match S.state m' with
    | S.Reconnect_pending _ -> ()
-   | _ -> fail "expected Reconnect_pending after Awaiting_hello timeout");
+   | S.Disconnected | S.Awaiting_hello | S.Identifying | S.Resuming
+   | S.Connected _ | S.Failed _ ->
+     fail "expected Reconnect_pending after Awaiting_hello timeout");
+  check bool "Close_wss emitted on Awaiting_hello timeout" true
+    (has_close_wss effects);
   check bool "Schedule_backoff emitted" true
     (has_schedule_backoff effects)
+
+let test_hello_timeout_emits_close_wss_and_backoff () =
+  let config =
+    { S.token = "test-token"
+    ; intents = [ S.Guilds; S.Message_content ]
+    ; bot_user_id = None
+    ; trigger_policy = S.Mention_only
+    }
+  in
+  let initial = S.create ~config in
+  let m, _ = S.step initial ~now_mono:0.0 S.Connect_requested in
+  let m', effects = S.step m ~now_mono:30.0 S.Hello_timeout in
+  (match S.state m' with
+   | S.Reconnect_pending { resumable = false; _ } -> ()
+   | S.Disconnected | S.Awaiting_hello | S.Identifying | S.Resuming
+   | S.Connected _ | S.Reconnect_pending { resumable = true; _ } | S.Failed _ ->
+     fail "expected non-resumable Reconnect_pending after initial Hello_timeout");
+  check bool "Close_wss emitted on Hello_timeout" true (has_close_wss effects);
+  check bool "Schedule_backoff emitted on Hello_timeout" true
+    (has_schedule_backoff effects);
+  (* Ignored outside Awaiting_hello *)
+  let still_disconnected, idle_effects =
+    S.step initial ~now_mono:30.0 S.Hello_timeout
+  in
+  (match S.state still_disconnected with
+   | S.Disconnected -> ()
+   | S.Awaiting_hello | S.Identifying | S.Resuming | S.Connected _
+   | S.Reconnect_pending _ | S.Failed _ ->
+     fail "Hello_timeout in Disconnected must not transition");
+  check bool "no Close_wss in Disconnected" false (has_close_wss idle_effects);
+  check bool "no Schedule_backoff in Disconnected" false
+    (has_schedule_backoff idle_effects)
 
 let test_awaiting_hello_before_timeout_stays () =
   (* Heartbeat_tick arriving before the timeout should NOT trigger
@@ -3441,6 +3477,9 @@ let () =
         ; test_case
             "Awaiting_hello timeout escapes to Reconnect_pending"
             `Quick test_awaiting_hello_timeout_escapes_to_reconnect
+        ; test_case
+            "Hello_timeout emits Close_wss and Schedule_backoff"
+            `Quick test_hello_timeout_emits_close_wss_and_backoff
         ; test_case
             "Awaiting_hello before timeout stays in Awaiting_hello"
             `Quick test_awaiting_hello_before_timeout_stays

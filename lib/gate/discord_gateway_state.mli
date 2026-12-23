@@ -308,6 +308,8 @@ type input =
           the same backoff reconnect path. *)
   | Heartbeat_tick             (** Clock fired heartbeat interval. *)
   | Heartbeat_ack_timeout      (** No ack within 2x interval. *)
+  | Hello_timeout
+      (** Dedicated [Awaiting_hello] handshake deadline elapsed before [Op_hello]. *)
   | Backoff_elapsed            (** Reconnect timer fired. *)
   | Status_change of presence_status
       (** External: update bot presence. Only effective in [Connected] state. *)
@@ -390,6 +392,11 @@ type t
     dispatches deferred until READY. *)
 
 val create : config:config -> t
+
+val awaiting_hello_timeout_seconds : float
+(** Maximum time to remain in {!Awaiting_hello} before timing out and
+    reconnecting. Used by both the state machine's [Heartbeat_tick]
+    safety net and {!Discord_gateway_client}'s explicit handshake timer. *)
 
 val state : t -> connection_state
 val config : t -> config

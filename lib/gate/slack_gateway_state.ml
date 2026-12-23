@@ -196,6 +196,7 @@ type input =
   | Envelope_received of envelope
   | Envelope_parse_error of string
   | Wss_closed of { reason : string }
+  | Hello_timeout
   | Backoff_elapsed
   | Identity_rejected of Slack_app.identity_rejection
 
@@ -263,6 +264,8 @@ type t =
   ; config : config
   ; reconnect_attempts : int
   }
+
+let awaiting_hello_timeout_seconds = 30.0
 
 let create ~config = { state = Disconnected; config; reconnect_attempts = 0 }
 let state t = t.state
@@ -478,6 +481,11 @@ let step t ~now_mono input =
   | Awaiting_hello, Wss_closed { reason } ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
     (t, [ Schedule_backoff { delay_sec = delay } ] @ log `Warn ("wss closed before hello: " ^ reason))
+  | Awaiting_hello, Hello_timeout ->
+    let t, delay = enter_reconnect_pending t ~now_mono ~reason:"hello timeout" in
+    ( t
+    , [ Close_wss; Schedule_backoff { delay_sec = delay } ]
+      @ log `Warn "slack socket mode hello timeout; closing and reconnecting" )
   | Reconnect_pending _, Backoff_elapsed ->
     let t = { t with state = Awaiting_hello } in
     (t, [ Apps_connections_open ])
@@ -490,17 +498,18 @@ let step t ~now_mono input =
          ^ Option.value envelope_id ~default:"(no envelope id)") )
   | ( Disconnected
     , ( Apps_connections_open_succeeded _ | Apps_connections_open_failed _ | Envelope_received _
-      | Wss_closed _ | Backoff_elapsed | Identity_rejected _ ) )
+      | Wss_closed _ | Hello_timeout | Backoff_elapsed | Identity_rejected _ ) )
   | ( Connected
     , ( Connect_requested | Apps_connections_open_succeeded _ | Apps_connections_open_failed _
-      | Backoff_elapsed ) )
+      | Hello_timeout | Backoff_elapsed ) )
   | (Awaiting_hello, (Connect_requested | Envelope_received _ | Backoff_elapsed))
   | ( Reconnect_pending _
     , ( Apps_connections_open_succeeded _ | Apps_connections_open_failed _ | Envelope_received _
-      | Wss_closed _ ) )
+      | Wss_closed _ | Hello_timeout ) )
   | ( Failed _
     , ( Connect_requested | Apps_connections_open_succeeded _ | Apps_connections_open_failed _
-      | Envelope_parse_error _ | Wss_closed _ | Backoff_elapsed | Identity_rejected _ ) ) ->
+      | Envelope_parse_error _ | Wss_closed _ | Hello_timeout | Backoff_elapsed
+      | Identity_rejected _ ) ) ->
     (t, log `Warn "slack gateway: input unexpected in current state")
 
 

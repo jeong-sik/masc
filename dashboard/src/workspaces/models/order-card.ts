@@ -14,7 +14,7 @@ import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
 import { CardNote } from './save-note'
 import { stepState } from './standing-words'
 import { OrderWindow } from './window-choice'
-import { clockWords, say } from './words'
+import { clockWords, fusionUses, say } from './words'
 
 /** What the server says of an order nobody can answer. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
@@ -116,10 +116,7 @@ export function OrderCard({ order, onRenamed, onHold, onNewOrder }: {
       <${SpareLine} order=${order} />
       <${CardNote} spot=${`order ${order.name}`} />
       <${OrderKeepers} keepers=${keepers} jobs=${followersOf(shown, order.name).length} onNewOrder=${onNewOrder} />
-      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${say(
-        `Fusion의 ${order.fusionSeats.join(', ')} 자리도 이 순서를 씁니다.`,
-        `Fusion also uses it for ${order.fusionSeats.join(', ')}.`,
-      )}</p>`}
+      ${order.fusionSeats.length > 0 && html`<p className="mdl-hint">${resolveCopy(fusionUses(order.fusionSeats))}</p>`}
     </article>
   `
 }

@@ -32,7 +32,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const isEverybodys = isDefault && shown.keepers.every((keeper) => keeper.followsDefault)
   const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
   const saved = orderNamed(stored, name)
-  const released = releasedWords(stored)
+  const released = releasedWords(stored, false)
   const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
     ...(steps.length === 0 ? [] : [{

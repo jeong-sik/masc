@@ -88,6 +88,28 @@ let fallback settings ~own (keeper : keeper) (next : keeper_position) =
           ~en:(Printf.sprintf "If that fails, next is %s." later.en);
       ]
 
+(* The sentence before it names the next step. *)
+let then_spare settings ~own keeper next =
+  match Models_walk.last_resort settings ~own keeper next with
+  | None -> []
+  | Some { spare; answers = true } ->
+      [
+        calm
+          ~ko:(Printf.sprintf "모두 안 되면 「%s」 순서로 넘어갑니다." spare)
+          ~en:(Printf.sprintf "If all of them fail, it goes on to “%s”." spare);
+      ]
+  | Some { spare; answers = false } ->
+      [
+        calm
+          ~ko:
+            (Printf.sprintf
+               "모두 안 되면 「%s」 순서로 넘어가지만, 지금은 거기서도 답할 수 없습니다." spare)
+          ~en:
+            (Printf.sprintf
+               "If all of them fail, it goes on to “%s”, which cannot answer now either."
+               spare);
+      ]
+
 let answer settings ~own keeper
     ({ order; step; account; runtime_id } as next : keeper_position) =
   let here = Models_edit.step_at settings (In_order order) step in
@@ -120,7 +142,7 @@ let answer settings ~own keeper
           (Printf.sprintf "The next turn is answered by %s, on the %s account “%s”." model.en
              service account)
   in
-  called :: fallback settings ~own keeper next
+  (called :: fallback settings ~own keeper next) @ then_spare settings ~own keeper next
 
 let may_not_answer settings keeper =
   match Models_walk.outlook settings keeper with

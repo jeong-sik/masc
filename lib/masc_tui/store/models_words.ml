@@ -162,6 +162,9 @@ let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」"
 let spread_over_accounts =
   Say.make ~ko:"Keeper를 이 계정들에 나눠 둡니다." ~en:"Keepers are spread over these accounts."
 
+let only_where_chosen =
+  Say.make ~ko:"이 계정을 직접 고른 칸에서만 부릅니다." ~en:"Only steps that name it call it."
+
 let choose_again =
   Say.make ~ko:"고르던 것이 없어졌습니다. ↑↓ 로 다시 고르세요."
     ~en:"What you had chosen is gone. Choose again with ↑↓."

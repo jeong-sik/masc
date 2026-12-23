@@ -520,21 +520,22 @@ let test_rested_turn_preserves_exhaustion () =
   check_blocker ()
 ;;
 
-let test_rested_turn_preserves_effect_review () =
+let test_rested_turn_preserves_effect_review ~failure_code ~receipt_code () =
   let module Registry = Masc.Keeper_registry in
   let failure = Registry.Turn_effect_review
-    { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+    { reason = Terminal_effect_failed; runtime_id = None; code = failure_code
     ; detail = "effect outcome is unknown" }
   in
   with_failure_turn ~failure "rest-after-effect" @@ fun config trace get append finish _ ->
   let prior = Receipt.(intervention_disposition (Review_effect Terminal_effect_failed)) in
   let recorded = Receipt.(Disp_retry_later, Reason_provider_runtime_error) in
-  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"api_error_rate_limited"
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:receipt_code
       [ "operator_disposition", `String (Receipt.operator_disposition_kind_to_string (fst recorded))
       ; "operator_disposition_reason", `String (Receipt.operator_disposition_reason_to_string (snd recorded)) ]);
   let check_review () =
     let entry = get () in
     let row = observed_roster config entry in
+    Alcotest.(check bool) "the later retry receipt is current" true row.actions.receipt_current;
     Alcotest.check receipt_disposition "history records the rest" (Some recorded) row.actions.recorded;
     Alcotest.check receipt_disposition "the earlier effect is unresolved" (Some prior) row.actions.effective;
     let state = K.observe_status ~config ~meta:entry.meta in
@@ -3064,7 +3065,10 @@ let () =
         ; Alcotest.test_case "rest cannot clear runtime exhaustion" `Quick
             test_rested_turn_preserves_exhaustion
         ; Alcotest.test_case "rest does not acknowledge an earlier effect" `Quick
-            test_rested_turn_preserves_effect_review
+            (test_rested_turn_preserves_effect_review ~failure_code:"terminal_effect_failed"
+               ~receipt_code:"api_error_rate_limited")
+        ; Alcotest.test_case "retry receipt retains effect review" `Quick
+            (test_rested_turn_preserves_effect_review ~failure_code:"opaque" ~receipt_code:"quota")
         ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report
         ; Alcotest.test_case "receipt identity after turn completion" `Quick test_composite_after_finish
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention

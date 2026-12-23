@@ -13,7 +13,7 @@
  * far the reader got.
  */
 
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useFragment, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { RefreshCw } from 'lucide-react'
@@ -26,18 +26,21 @@ import { html } from '../../lib/html'
 import { causeOf, continuingSubjects, postTime, readSeen, threadsOf, writeSeen, type FeedTurn } from './connector-feed-model'
 import { CauseLine, CauseWords, Line, Strip, subjectName, Subjects } from './connector-feed-parts'
 import { FeedPost } from './connector-feed-post'
-import { feedQuery, heldFeed, useFeedRead, waitingPosts, type FeedRead, type HeldFeed, type News, type Unread } from './connector-feed-read'
+import { feedQuery, heldFeed, useFeedRead, type FeedRead, type HeldFeed, type Unread } from './connector-feed-read'
+import { NearEnd, useGoUp, useKeptPlace } from './connector-feed-scroll'
 import { Continuing, OpenedPosts } from './connector-feed-side'
 import './connector-feed.css'
 
 const feedFragment = graphql`
   fragment ConnectorFeed_turns on Query
   @argumentDefinitions(
-    first: { type: "Int!" }
+    first: { type: "Int" }
     after: { type: "String" }
+    last: { type: "Int" }
+    before: { type: "String" }
     keepers: { type: "[String!]" }
   ) {
-    connectorTurns(first: $first, after: $after, keepers: $keepers)
+    connectorTurns(first: $first, after: $after, last: $last, before: $before, keepers: $keepers)
     @connection(key: "ConnectorFeed_connectorTurns", filters: ["keepers"]) {
       edges {
         node {
@@ -81,7 +84,6 @@ const feedFragment = graphql`
         endCursor
         hasNextPage
       }
-      lookedBackTo
       hiddenKeepers
     }
   }
@@ -171,7 +173,7 @@ function Feed({ keepers, whole, onReread, ...props }: OpenFeedProps & {
   readonly onReread: () => void
 }) {
   const environment = useRelayEnvironment()
-  const { held, read, news, readFirst, readOlder } = useFeedRead(keepers)
+  const { held, read, missed, readFirst, readOlder, showNewer } = useFeedRead(keepers)
   const reread = () => {
     onReread()
     readFirst()
@@ -180,8 +182,11 @@ function Feed({ keepers, whole, onReread, ...props }: OpenFeedProps & {
   const part = held === null && props.picked ? heldFeed(environment, whole) : null
   const shown = held ?? part
   if (shown) {
-    return html`<${LoadedFeed} ...${props} held=${shown} only=${part && props.picked?.name} read=${read} news=${news}
-      reread=${reread} readOlder=${readOlder} />`
+    return html`<${LoadedFeed} ...${props} held=${shown} only=${part && props.picked?.name} read=${read} missed=${missed}
+      reread=${reread} readOlder=${readOlder} showNewer=${(newest: string | undefined) => {
+        onReread()
+        showNewer(newest)
+      }} />`
   }
   const list = html`<${Frame} ...${props} row=${props.picked?.row ?? props.connected} read=${read} reread=${reread}>
     ${read.kind === 'first_failed'
@@ -202,16 +207,17 @@ function backToFace(face: HTMLElement | null) {
 }
 
 /** The bar and the row of Keepers, which are there before the posts are. */
-function Frame({ personal, picked, pressed, onPress, nameOf, controls, notice, row, withNews, read, reread, newsLine, children }: OpenFeedProps & {
+function Frame({ personal, picked, pressed, onPress, nameOf, controls, notice, row, withNews, read, reread, newsLine, bar, children }: OpenFeedProps & {
   readonly row: readonly string[]
   readonly withNews?: ReadonlySet<string>
   readonly read: FeedRead
   readonly reread: () => void
   readonly newsLine?: ReactNode
+  readonly bar?: Ref<HTMLDivElement>
   readonly children: ReactNode
 }) {
   return html`
-    <div className="cf-bar">
+    <div className="cf-bar" ref=${bar}>
       <h2>커넥터 타임라인</h2>
       ${newsLine}
       <div className="cf-controls">
@@ -241,23 +247,34 @@ interface Opened {
 }
 /** The side pane with nothing opened, which is a view of its own. */
 const CONTINUING = 'continuing'
+/** Keepers shown on the button that brings the waiting posts. */
+const FACES_WAITING = 3
 
-function LoadedFeed({ held, only, read, news, reread, readOlder, ...props }: OpenFeedProps & {
+function LoadedFeed({ held, only, read, missed, reread, readOlder, showNewer, ...props }: OpenFeedProps & {
   readonly held: HeldFeed
   /** Shows this Keeper's posts of a list that has everyone's. */
   readonly only: string | null
   readonly read: FeedRead
-  readonly news: News | null
+  readonly missed: string | null
   readonly reread: () => void
   readonly readOlder: (after: string) => void
+  /** Told the newest post that is loaded. */
+  readonly showNewer: (newest: string | undefined) => void
 }) {
   const { picked, connected, reading, personal, nameOf, onKeeper } = props
   const query = usePreloadedQuery<ConnectorFeedReadQuery>(feedQuery, held.queryRef)
   const { connectorTurns: page } = useFragment<ConnectorFeed_turns$key>(feedFragment, query)
+  const loaded = useMemo(() => page.edges.map(edge => edge.node), [page.edges])
+  // The posts above the reader's top wait until they are asked for, so nothing moves under them.
+  const top = held.top === null ? loaded.length : Math.max(0, loaded.findIndex(turn => turn.id === held.top))
+  const waiting = loaded.slice(0, top)
   const turns = useMemo(
-    () => page.edges.map(edge => edge.node).filter(turn => only === null || turn.keeperName === only),
-    [page.edges, only],
+    () => loaded.slice(top).filter(turn => only === null || turn.keeperName === only),
+    [loaded, top, only],
   )
+  const bar = useRef<HTMLDivElement>(null)
+  useKeptPlace(bar, only === null ? held.place : null)
+  const goUp = useGoUp(bar, held.top)
   const threads = useMemo(() => threadsOf(turns), [turns])
   const subjects = useMemo(() => continuingSubjects(turns), [turns])
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -281,11 +298,10 @@ function LoadedFeed({ held, only, read, news, reread, readOlder, ...props }: Ope
     if (firstVisit !== undefined) reading.moveLine(firstVisit)
   }, [firstVisit])
 
-  const span = { from: page.lookedBackTo ?? newest ?? 0, until: newest ?? 0 }
+  const span = { from: held.lookedBackTo ?? newest ?? 0, until: newest ?? 0 }
   const counts = new Map(subjects.map(subject => [subject.key, subject.turns.length]))
   const open = (kind: Opened['kind'], from: Opened['from']) => (key: string) => setOpened({ kind, key, from })
   const post = { now, personal, nameOf, onKeeper }
-  const waiting = news?.kind === 'newest' ? waitingPosts(news.ids, new Set(turns.map(turn => turn.id))) : null
   // Where the list last read on by itself, and what it had then. A page that
   // brought no post ends that: a quiet Keeper's history is read when asked for.
   const readOnFrom = useRef<{ readonly after: string; readonly had: number } | null>(null)
@@ -297,7 +313,7 @@ function LoadedFeed({ held, only, read, news, reread, readOlder, ...props }: Ope
   }
   // The page before a stand-in is not a page of the picked Keeper's list.
   const olderPosts = (onNear?: (after: string) => void) => only === null
-    && html`<${Older} page=${page} read=${read} now=${now} readOlder=${readOlder} onNear=${onNear} />`
+    && html`<${Older} page=${page} lookedBackTo=${held.lookedBackTo} read=${read} now=${now} readOlder=${readOlder} onNear=${onNear} />`
   const older = olderPosts()
   const listEnd = olderPosts(readOn)
   const subjectRows = (from: Opened['from']) => (turn: FeedTurn) =>
@@ -316,18 +332,22 @@ function LoadedFeed({ held, only, read, news, reread, readOlder, ...props }: Ope
     : html`<${Continuing} subjects=${subjects} span=${span} now=${now} nameOf=${nameOf} onOpen=${open('subject', 'side')} older=${older} />`
 
   const row = picked?.row ?? [...new Set([...turns.map(turn => turn.keeperName), ...connected])]
-  const newsLine = waiting && waiting.count > 0 ? html`
-      <button type="button" className="cf-waiting" disabled=${read.kind === 'reading_first'} onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-        event.currentTarget.closest('.md-master')?.scrollTo?.({ top: 0 })
-        reread()
-      }}>새 글 ${waiting.count}개${waiting.more ? ' 이상' : ''} 보기</button>`
+  const newsLine = only === null && (waiting.length > 0 || held.parted) ? html`
+      <button type="button" className="cf-waiting" disabled=${read.kind === 'reading_first'} onClick=${() => {
+        goUp()
+        showNewer(loaded[0]?.id)
+      }}>
+        ${[...new Set(waiting.map(turn => turn.keeperName))].slice(0, FACES_WAITING).map(name => html`
+          <${KeeperBadge} key=${name} id=${name} name=${nameOf(name)} variant="sigil" portrait=${true} />`)}
+        새 글 ${waiting.length > 0 && `${waiting.length}개${held.parted ? ' 이상' : ''} `}보기
+      </button>`
     : unseen.length > 0 && newest !== undefined && html`
       <span className="cf-news">새 글 ${unseen.length}개${reached || atEnd ? '' : ' 이상'}</span>
       ${!picked && html`<button type="button" className="btn-ghost btn-compact" onClick=${() => reading.moveLine(newest)}>모두 본 것으로</button>`}`
   const list = html`
-    <${Frame} ...${props} row=${row} withNews=${new Set(unseen.map(turn => turn.keeperName))} read=${read} reread=${reread} newsLine=${newsLine}>
+    <${Frame} ...${props} row=${row} withNews=${new Set(unseen.map(turn => turn.keeperName))} read=${read} reread=${reread} newsLine=${newsLine} bar=${bar}>
       ${read.kind === 'first_failed' && html`<p className="cf-notice" role="alert">새 글을 읽지 못했습니다. ${read.message}</p>`}
-      ${news?.kind === 'failed' && html`<p className="cf-notice" role="status">새 글이 있는지 확인하지 못했습니다. ${news.message}</p>`}
+      ${missed !== null && html`<p className="cf-notice" role="status">새 글이 있는지 확인하지 못했습니다. ${missed}</p>`}
       ${reading.unsaved && html`<p className="cf-notice" role="status">이 기기에 읽은 곳을 저장하지 못했습니다.</p>`}
       ${only === null && html`<${Missing} unread=${held.unread} hidden=${page.hiddenKeepers} nameOf=${nameOf} />`}
       ${turns.length === 0 && only === null && html`<p className="cf-empty">
@@ -336,7 +356,7 @@ function LoadedFeed({ held, only, read, news, reread, readOlder, ...props }: Ope
       ${threads.map((item, index) => {
         const count = item.turns.length
         const newPosts = item.turns.filter(isNew).length
-        return html`<div key=${item.key}>
+        return html`<div key=${item.key} data-card=${item.key}>
           ${index === lineAt && line}
           <${FeedPost} ...${post} turn=${item.latest}
             fresh=${newPosts > 0 && html`<span className="cf-news">새 글 ${newPosts}개</span>`}
@@ -385,24 +405,10 @@ function SeenMark({ detailShown, onSeen, children }: {
   return html`<div ref=${mark}>${children}</div>`
 }
 
-/** Says when the reader is within a screen and a half of the end it stands at. */
-function NearEnd({ onNear }: { readonly onNear: () => void }) {
-  const reach = useRef<HTMLDivElement>(null)
-  const near = useEffectEvent(onNear)
-  useEffect(() => {
-    if (!reach.current || typeof IntersectionObserver === 'undefined') return undefined
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some(entry => entry.isIntersecting)) near()
-    })
-    observer.observe(reach.current)
-    return () => observer.disconnect()
-  }, [])
-  return html`<div ref=${reach} className="cf-near-end" aria-hidden="true" />`
-}
-
 /** How far back the loaded posts go, and the way to the ones before. */
-function Older({ page, read, now, readOlder, onNear }: {
+function Older({ page, lookedBackTo, read, now, readOlder, onNear }: {
   readonly page: Page
+  readonly lookedBackTo: number | null
   readonly read: FeedRead
   readonly now: Date
   readonly readOlder: (after: string) => void
@@ -414,9 +420,9 @@ function Older({ page, read, now, readOlder, onNear }: {
   return html`
     <div className="cf-older">
       ${onNear && read.kind === 'answered' && html`<${NearEnd} key=${after} onNear=${() => onNear(after)} />`}
-      ${page.lookedBackTo != null && html`<p>${postTime(page.lookedBackTo, now)}까지 살펴봤습니다.</p>`}
+      ${lookedBackTo !== null && html`<p>${postTime(lookedBackTo, now)}까지 살펴봤습니다.</p>`}
       <button type="button" className="btn-ghost" disabled=${read.kind === 'reading_first' || read.kind === 'reading_older'}
-        onClick=${() => readOlder(after)}>${read.kind === 'reading_older' ? '불러오는 중…' : '이전 글 더 보기'}</button>
+        onClick=${() => readOlder(after)}>${read.kind === 'reading_older' ? html`<${InlineSpinner} /> 불러오는 중…` : '이전 글 더 보기'}</button>
       ${read.kind === 'older_failed' && html`<p role="alert">이전 글을 읽지 못했습니다. ${read.message}</p>`}
     </div>
   `
@@ -428,7 +434,7 @@ function Missing({ unread, hidden, nameOf }: {
   readonly hidden: number
   readonly nameOf: (keeper: string) => string
 }) {
-  // Each page says it again, and one Keeper can have several.
+  // One Keeper can have several.
   const reasons = new Map<string, Set<string>>()
   for (const { keeperName, detail } of unread) {
     reasons.set(keeperName, (reasons.get(keeperName) ?? new Set()).add(detail))

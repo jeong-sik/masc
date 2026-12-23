@@ -27,7 +27,7 @@
   line-height: 1.6;
 }
 .cf-view :is(button, a) { font-family: inherit; }
-.cf-view :is(.md-master, .md-detail) { border-block: 0; border-radius: 0; }
+.cf-view :is(.md-master, .md-detail) { border-block: 0; border-radius: 0; overscroll-behavior-y: contain; }
 .cf-view .md-detail { background: var(--bg-0); }
 
 /* The bar and an opened thread's name stay while the posts go by. They start
@@ -52,18 +52,33 @@
 .cf-controls button { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--fg-2); font-size: var(--fs-13); }
 .cf-controls .ct-scope-switch button { border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
 .cf-controls .ct-scope-switch button[aria-pressed="true"] { background: var(--bg-3); color: var(--fg-1); }
+/* It hangs on the bar's lower edge and takes no room, so the list stays where it is when it comes. */
 .cf-view .cf-waiting {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  translate: -50% -40%;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-3);
   border: 1px solid var(--info-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-pill);
   background: var(--bg-2);
   color: var(--info-fg);
   font-size: var(--fs-13);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
+  box-shadow: var(--shadow-2);
+  animation: cf-waiting-in .24s var(--ease);
 }
 .cf-view .cf-waiting:hover { background: var(--bg-3); }
+.cf-waiting :is(.kb-portrait, .kb-sigil) { width: 20px; height: 20px; border-radius: var(--radius-circle); }
+.cf-waiting .kb-root + .kb-root { margin-inline-start: -8px; }
+@keyframes cf-waiting-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .cf-view .cf-waiting { animation: none; } }
 .cf-news { color: var(--info-fg); font-size: var(--fs-12); font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .cf-faces { display: flex; gap: var(--sp-1); overflow-x: auto; padding: var(--sp-3); border-bottom: 1px solid var(--line-1); }

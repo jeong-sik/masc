@@ -24,6 +24,10 @@ type text_response = Ag_ui.text_response =
   | Server_text
   | Observed_response of response_identity
 
+val same_text_response : text_response -> text_response -> bool
+(** Whether two texts belong to one response: the same generation and scope,
+    or both written by the server. *)
+
 type role = User | Assistant
 
 type attachment_role =

@@ -35,17 +35,6 @@ type delivery =
 
 let empty = { preview = Nothing_open; settled = None }
 
-let same_response (a : Keeper_chat_events.text_response)
-    (b : Keeper_chat_events.text_response) =
-  match a, b with
-  | Keeper_chat_events.Observed_response a, Keeper_chat_events.Observed_response b ->
-      Int.equal a.response_generation b.response_generation
-      && Int.equal a.response_scope b.response_scope
-  | Keeper_chat_events.Server_text, Keeper_chat_events.Server_text -> true
-  | Keeper_chat_events.Observed_response _, Keeper_chat_events.Server_text
-  | Keeper_chat_events.Server_text, Keeper_chat_events.Observed_response _ ->
-      false
-
 let stable_prefix s =
   let rec end_of_word i =
     if i < 0 then ""
@@ -67,7 +56,7 @@ let append_text t ~response delta =
   else
     let parts, stable, settled =
       match t.preview with
-      | Writing w when same_response w.response response -> w.parts_rev, w.stable_rev, t.settled
+      | Writing w when Keeper_chat_events.same_text_response w.response response -> w.parts_rev, w.stable_rev, t.settled
       | Writing _ | Nothing_open -> [], [], forget_candidate t.settled
     in
     let stable_rev =

@@ -143,6 +143,8 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
   const offer = offerOf(stored, draft.service, draft.model)
   const saved = typeof offer?.window === 'number' ? { window: offer.window, tools: offer.takesTools } : null
   const said = draft.described ?? saved
+  // An account that was asked for its models may have said it.
+  const isUnsaid = saved === null && typeof draft.listed?.window !== 'number'
   const tools = said?.tools ?? null
   const [text, setText] = useState(typeof said?.window === 'number' ? tokenText(said.window) : '')
   const inputId = useId()
@@ -153,23 +155,23 @@ export function DescribeField({ draft, uses, onChange }: FieldProps & { readonly
     onChange({ ...draft, described: window === saved?.window && nextTools === saved.tools ? null : { window, tools: nextTools } })
   }
   // One that nobody has said yet is asked for by the label. One that was taken out again is missing without a word.
-  const isUnreadable = readTokens(text) === null && (saved !== null || text.trim() !== '')
+  const isUnreadable = readTokens(text) === null && (!isUnsaid || text.trim() !== '')
   return html`
-    <div className=${saved ? 'mdl-labelled' : 'mdl-labelled mdl-labelled--ask'}>
-      <label className="mdl-label" htmlFor=${inputId}>${saved ? say('컨텍스트 크기', 'Context') : say('컨텍스트 크기를 적어 주세요', 'How large is its context?')}</label>
+    <div className=${isUnsaid ? 'mdl-labelled mdl-labelled--ask' : 'mdl-labelled'}>
+      <label className="mdl-label" htmlFor=${inputId}>${isUnsaid ? say('컨텍스트 크기를 적어 주세요', 'How large is its context?') : say('컨텍스트 크기', 'Context')}</label>
       <input
-        id=${inputId} className="ap-input mdl-tokens" type="text" autoFocus=${saved === null} autoComplete="off" placeholder="200k" value=${text} readOnly=${areHeld}
+        id=${inputId} className="ap-input mdl-tokens" type="text" autoFocus=${isUnsaid} autoComplete="off" placeholder="200k" value=${text} readOnly=${areHeld}
         aria-invalid=${isUnreadable ? 'true' : undefined}
         onChange=${(event: SyntheticEvent<HTMLInputElement>) => change(event.currentTarget.value, tools)}
       />
-      ${(isUnreadable || saved === null) && html`
+      ${(isUnreadable || isUnsaid) && html`
         <p className="mdl-hint">
           ${isUnreadable
             ? say('200k, 1M, 262144 처럼 적어 주세요.', 'Write it like 200k, 1M or 262144.')
             : say('이 서비스가 이 모델의 컨텍스트 크기를 알려 주지 않습니다.', 'The service does not say it for this model.')}
         </p>
       `}
-      ${saved === null && uses.includes('order') && html`<p className="mdl-hint">${say('Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요.', 'Keepers use tools, so choose a model that takes them.')}</p>`}
+      ${saved === null && typeof draft.listed?.takesTools !== 'boolean' && uses.includes('order') && html`<p className="mdl-hint">${say('Keeper는 도구를 씁니다. 도구를 쓰는 모델만 넣으세요.', 'Keepers use tools, so choose a model that takes them.')}</p>`}
       ${isAsked && html`
         <span className="mdl-label">${say('도구를 쓰는 모델인가요?', 'Does it use tools?')}</span>
         <${SegmentedControl}
@@ -219,7 +221,7 @@ export function StepFields({ draft, use, onChange }: FieldProps & { readonly use
   const { stored } = useModels()
   const service = serviceNamed(stored, draft.service)
   const offer = offerOf(stored, draft.service, draft.model)
-  const thinks = howItThinks(stored, draft.service, draft.model)
+  const thinks = howItThinks(stored, draft)
   const hasChoice = service !== undefined && (service.accounts.length > 1 || service.accounts.some((account) => typeof account.place !== 'number'))
   return html`
     ${isDescribedByHand(offer) && html`

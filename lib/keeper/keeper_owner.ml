@@ -2484,6 +2484,10 @@ let start_impl
                child switch, so the Owner knows an operator asked for this
                end no matter which exception or value the runner returns. *)
             let operator_interrupted = Atomic.make false in
+            (* What the runner returned. [Eio.Switch.run] raises the stop
+               even when its body has returned a value, so the value is kept
+               here for the stop branch. *)
+            let returned = Atomic.make None in
             let execution, runner_ended =
               try
                 Eio.Switch.run (fun child_sw ->
@@ -2516,15 +2520,22 @@ let start_impl
                        expire the claim before any release callback runs. *)
                     let result = Fun.protect ~finally:close_chat_claim (fun () ->
                       runner.execute ~sw:child_sw ~keeper_name ~claim) in
+                    Atomic.set returned (Some result);
                     result, Child_returned))
               with
               | Stop_active_child ->
-                ( Operation_failed
-                    { kind = Chat_operation.Interrupted_by_restart
-                    ; detail = "Keeper owner stopped the active turn"
-                    ; issue = None; outcome_ref = None
-                    }
-                , Child_stopped_by_owner )
+                (match Atomic.get returned with
+                 (* The turn ended before the stop reached it: its answer is
+                    delivered, or its continuation is committed. *)
+                 | Some ((Operation_succeeded _ | Operation_deferred) as ended) ->
+                   ended, Child_returned
+                 | Some (Operation_failed _) | None ->
+                   ( Operation_failed
+                       { kind = Chat_operation.Interrupted_by_restart
+                       ; detail = "Keeper owner stopped the active turn"
+                       ; issue = None; outcome_ref = None
+                       }
+                   , Child_stopped_by_owner ))
               | exn when Keeper_registry_types.is_operator_interrupt exn ->
                 (* Typed operator cancellation (#28810): the interrupt route
                    fails the turn switch with this exception. The guard

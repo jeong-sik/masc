@@ -214,6 +214,15 @@ val exact_operation
   -> Keeper_chat_operation.Operation_id.t
   -> (Keeper_chat_operation.t option, command_error) result
 
+(** {!exact_operation} for the child that runs the operation. Like
+    {!direct_native_call} it still reaches an installed Owner after
+    [begin_stopping_all] has fenced the inventory. *)
+val operation_of_draining_child
+  :  base_path:string
+  -> keeper_name:string
+  -> Keeper_chat_operation.Operation_id.t
+  -> (Keeper_chat_operation.t option, command_error) result
+
 (** {!Keeper_owner.operations_beginning_with} on the exact Keeper's Owner. *)
 val operations_beginning_with
   :  base_path:string

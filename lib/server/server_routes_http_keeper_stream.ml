@@ -3435,7 +3435,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 ~first_seq ~journals ()
             in
             let closed = ref false in
-            let delivery, resolve_delivery = Eio.Promise.create () in
+            let handover = Server_keeper_chat_handover.create () in
             (* One adapter owns the turn. Buffer only its typed upload
                receipts and publish them with the frozen owner and segment. *)
             let uploads = ref [] in
@@ -3465,10 +3465,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 | Connector_laws.Nothing_visible -> External_activity.Not_sent
                 | Possibly_visible -> External_activity.Unconfirmed)
             in
-            let settle_delivery result =
-              (* See terminal delivery race: the first resolver is authoritative. *)
-              ignore (Eio.Promise.try_resolve resolve_delivery result : bool)
-            in
+            let settle_delivery = Server_keeper_chat_handover.settle handover in
             let no_terminal_before_close =
               "Keeper turn closed its event bus without a terminal event"
             in
@@ -3715,9 +3712,12 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                     loop None))
              | Keeper_continuation_channel.Keeper { keeper_name = asked_by } ->
                fork_adapter (fun () ->
+                 (* The answer goes into the asker's queue on this disk. A stop
+                    waits for that write, so the asker's queue and this
+                    operation's record agree on whether it was answered. *)
                  let commit terminal =
-                   settle_delivery
-                     (List.fold_left (fun prior member_id ->
+                   Server_keeper_chat_handover.commit handover (fun () ->
+                     List.fold_left (fun prior member_id ->
                        let delivered = Keeper_delegate_completion_wake.deliver
                          ~base_path:(Mcp_server.workspace_config state).base_path ~asked_by
                          ~operation_id:(Keeper_chat_operation.Operation_id.to_string member_id)
@@ -3812,9 +3812,9 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                  | Eio.Cancel.Cancelled _ -> ());
                 Printexc.raise_with_backtrace exn bt
             in
-            let delivery = Eio.Promise.await delivery in
+            let delivery = Server_keeper_chat_handover.await handover in
             let operation_state () =
-              Keeper_owner_registry.exact_operation
+              Keeper_owner_registry.operation_of_draining_child
                 ~base_path:(Mcp_server.workspace_config state).base_path ~keeper_name
                 operation.operation_id
               |> Result.map_error Keeper_owner_registry.command_error_to_string

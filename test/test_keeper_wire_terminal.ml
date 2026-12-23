@@ -585,6 +585,118 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
          check (float 0.) "journal terminal uses the durable settlement clock" completed_at ts
      | _ -> fail "a batch member journal lacks its exact durable settlement identity")) ids
 
+(* Every Owner is told to stop while an answer is being written to the one who
+   asked. The write ends, the drained child reads its operation behind the stop
+   fence, and the operation is recorded as answered. *)
+let test_registry_shutdown_keeps_an_answer_being_handed_over () =
+  with_workspace @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  let module Owner = Keeper_owner in
+  let module Registry = Keeper_owner_registry in
+  let module Store = Keeper_chat_operation_store in
+  let module Handover = Server_keeper_chat_handover in
+  let keeper_name = "shutdown-answered" in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator"));
+  let meta = Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String "trace-shutdown-answered";
+             "activation_mode", `String "manual"])
+    |> Result.get_ok in
+  Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
+  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let id = op_id "op-shutdown-answered" in
+  let writing, signal_writing = Eio.Promise.create () in
+  let stopped, signal_stopped = Eio.Promise.create () in
+  let written = ref false in
+  let fenced_read = ref None in
+  let execute ~sw:child_sw ~keeper_name ~claim =
+    ignore (Option.get (owner_ok (claim ())) : Keeper_chat_operation.t);
+    let handover = Handover.create () in
+    Eio.Fiber.fork ~sw:child_sw (fun () ->
+      Handover.commit handover (fun () ->
+        Eio.Promise.resolve signal_writing ();
+        Eio.Promise.await stopped;
+        written := true;
+        Ok ()));
+    (* The write above goes on only after the stop has cancelled this child. *)
+    Eio.Fiber.fork ~sw:child_sw (fun () ->
+      match Eio.Fiber.await_cancel () with
+      | exception (Eio.Cancel.Cancelled _ as exn) ->
+        Eio.Promise.resolve signal_stopped ();
+        raise exn
+      | _ -> ());
+    let delivery = Handover.await handover in
+    fenced_read := Some (Registry.exact_operation ~base_path ~keeper_name id);
+    let operation_state () =
+      match Registry.operation_of_draining_child ~base_path ~keeper_name id with
+      | Ok (Some operation) -> Ok operation.Keeper_chat_operation.state
+      | Ok None -> Error "the claimed operation disappeared"
+      | Error error -> Error (Registry.command_error_to_string error)
+    in
+    Stream.For_testing.operation_execution_of_outcome ~failure_issue:None ~operation_state
+      ~pending_continuation:(fun () -> Ok None)
+      ~outcome:(Some (Stream.Delivered { outcome_ref = "trace-shutdown-answered#1" }))
+      ~delivery
+  in
+  Registry.install_from_store ~sw
+    ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute
+      ; on_execution_settled = Stream.For_testing.on_operation_execution_settled ~base_path
+      ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
+      ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
+  |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
+  let owner = Registry.get ~base_path ~keeper_name
+    |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
+  let input = Keeper_chat_operation_payload.input_to_json ~message:"answer me" ~user_blocks:[]
+    ~turn_instructions:None ~surface_context:None ~attachments:[] in
+  Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
+  |> owner_ok |> ignore;
+  Eio.Promise.await writing;
+  (match Registry.begin_stopping_all ~base_path with
+   | Ok [Ok ()] -> ()
+   | Ok _ -> fail "shutdown did not join the installed Owner successfully"
+   | Error error -> fail (Registry.lookup_error_to_string error));
+  check bool "the answer was written to its end" true !written;
+  (match !fenced_read with
+   | Some (Error (Registry.Command_lookup_failed Registry.Inventory_stopping)) -> ()
+   | _ -> fail "the child did not run behind the stop fence");
+  let store_ok = function Ok value -> value | Error error -> fail (Store.error_to_string error) in
+  let store = store_ok (Store.open_or_create ~path:(Store.path_for_keeper
+    ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name)) in
+  Fun.protect ~finally:(fun () -> ignore (Store.close store)) @@ fun () ->
+  (match (Option.get (store_ok (Store.get store id))).state with
+   | Keeper_chat_operation.Succeeded _ -> ()
+   | state -> fail ("an answered operation was recorded as "
+       ^ Keeper_chat_operation.state_to_string state));
+  check int "the conversation holds no failure for it" 0
+    (Keeper_chat_store.load ~base_dir:base_path ~keeper_name
+     |> List.filter (fun (row : Keeper_chat_store.chat_message) ->
+       Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Request_failure)
+     |> List.length)
+
+(* A stop that comes before the answer is handed over, or a write that failed,
+   leaves nothing delivered: the wait ends as cancelled. *)
+let test_a_stop_without_a_delivered_answer_stays_cancelled () =
+  Eio_main.run @@ fun _env ->
+  let module Handover = Server_keeper_chat_handover in
+  let cancelled_wait prepare =
+    let handover = Handover.create () in
+    match
+      Eio.Cancel.sub (fun context ->
+        Eio.Fiber.both
+          (fun () -> ignore (Handover.await handover : (unit, string) result))
+          (fun () ->
+            Eio.Cancel.cancel context Exit;
+            prepare handover))
+    with
+    | () -> false
+    | exception (Eio.Cancel.Cancelled _ | Exit) -> true
+  in
+  check bool "nothing was handed over" true (cancelled_wait ignore);
+  check bool "the write failed" true
+    (cancelled_wait (fun handover -> Handover.settle handover (Error "not written")))
+
 (* A rejected failure append leaves no durable seq, and both reconnect replay
    and the live dedup key off seq membership. Broadcasting the turn's failure
    without one would put a frame on the live wire that no replay can give
@@ -1883,6 +1995,10 @@ let () =
             test_failed_continuation_after_prior_finished_segment
         ; test_case "registry shutdown projects both claimed batch members" `Quick
             test_registry_shutdown_projects_every_claimed_batch_member
+        ; test_case "registry shutdown keeps an answer being handed over" `Quick
+            test_registry_shutdown_keeps_an_answer_being_handed_over
+        ; test_case "a stop without a delivered answer stays cancelled" `Quick
+            test_a_stop_without_a_delivered_answer_stays_cancelled
         ; test_case "journal failure still sends the record's end" `Quick
             test_journal_failure_still_sends_the_record_end
         ; test_case "transcript failure preserves durable and live terminal" `Quick

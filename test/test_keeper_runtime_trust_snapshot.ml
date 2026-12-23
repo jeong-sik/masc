@@ -1010,6 +1010,36 @@ let test_trust_cache ~compact () =
       (match current.completeness with Partial _ -> true | Complete -> false)
 ;;
 
+let test_trace_change_in_place () =
+  let name = "changed-trace-in-lane" in
+  with_turn_sources name @@ fun config trace append _ ->
+  let module Registry = Masc.Keeper_registry in
+  let base_path = config.base_path in
+  let entry = Option.get (Registry.get ~base_path name) in
+  let meta = entry.meta in
+  append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
+    ~reason:"terminal_effect_failed" ~code:"prior");
+  let observe () = K.snapshot_json ~config ~meta in
+  let key = K.cache_identity ~config ~meta in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "cache the known intervention" true
+    (member "operator_disposition" (observe ()) <> `Null);
+  let trace_id = Result.get_ok (Keeper_id.Trace_id.of_string "replacement-on-same-lane") in
+  let updated = {meta with runtime = {meta.runtime with trace_id}} in
+  let result = Registry.update_entry_exact entry (fun current -> {current with meta = updated}) in
+  Alcotest.(check bool) "commit the new owner trace" true (result = Registry.Exact_updated);
+  let current = Option.get (Registry.get ~base_path name) in
+  Alcotest.(check bool) "registration retained" true
+    (Masc.Keeper_lane.Id.equal (Masc.Keeper_lane.id entry.lane) (Masc.Keeper_lane.id current.lane));
+  let obsolete = observe () in
+  Alcotest.(check bool) "the old trace no longer has an action" true
+    (member "operator_disposition" obsolete = `Null);
+  Alcotest.(check string) "a changed trace degrades even with a cached entry" "trace_changed"
+    (member "disposition_reason" obsolete |> to_string);
+  Alcotest.(check bool) "the key reflects both traces independent of expiry" false
+    (String.equal key (K.cache_identity ~config ~meta))
+;;
+
 let test_fleet_observes_once () =
   let name = "fleet-shared-reading" in
   with_turn_sources name @@ fun config _ _ _ ->
@@ -2901,6 +2931,7 @@ let () =
         ; Alcotest.test_case "tool fallback respects trace" `Quick test_tool_trace_fallback
         ; Alcotest.test_case "a replaced registry is not an absent registry" `Quick test_status_after_trace_change
         ; Alcotest.test_case "time fallback requires a unique clock" `Quick test_duplicate_clocks
+        ; Alcotest.test_case "same registration can change trace" `Quick test_trace_change_in_place
         ; Alcotest.test_case "one runtime observation per fleet row" `Quick test_fleet_observes_once
         ; Alcotest.test_case "replacement during compact fill" `Quick
             (test_replace_during_compact ~warm:false ~replace_again:false)

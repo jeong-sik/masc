@@ -148,7 +148,7 @@ let seated ruleset (member : Event.character) =
         items = member.items })
     (Ruleset.scores ruleset member.abilities)
 
-let turn_member member = { Turns.who = member.seat; operators = member.operator; down = down member }
+let turn_member (member : character) = { Turns.who = member.seat; operators = member.operator; down = down member }
 
 let opening (opened : Event.opened) =
   let blank = Addon_records.Json.is_blank in

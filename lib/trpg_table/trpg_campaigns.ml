@@ -92,8 +92,6 @@ let state_of number (table : State.t) = match table.ended with
   | None -> Laws.Playing number
   | Some ending -> Laws.Over (number, ending)
 
-let waits (table : State.t) = match table.pictures.waited_for with [] -> false | _ :: _ -> true
-
 let close campaigns number =
   match Hashtbl.find_opt campaigns.closed number with
   | Some closed -> Ok closed

@@ -434,12 +434,12 @@ let request_operator_auto_judge_recovery ~base_path =
   | Ok mode ->
     let readiness =
       match mode with
-      (* Always Allow needs a judge only for outside-text reviews, so a
-         workspace without one is not a failure. A review whose judge cannot
-         start is left to a person by the drain. *)
-      | Keeper_gate_mode.Always_allow -> Ok ()
-      | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Manual ->
-        Hitl_summary_worker.snapshot_topology_readiness ()
+      (* Manual leaves every row to a person, whatever the external lane says.
+         Always Allow needs a judge only for outside-text reviews, and a review
+         whose judge cannot start is left to a person by the drain. A
+         workspace without a judge is a failure in neither. *)
+      | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> Ok ()
+      | Keeper_gate_mode.Auto_judge -> Hitl_summary_worker.snapshot_topology_readiness ()
     in
     (match readiness with
      | Error detail -> Error detail

@@ -65,7 +65,7 @@ it('promises an answer only of an account that is ready', () => {
 })
 
 it('says that nothing calls an account only when the server runs the settings that would', () => {
-  const account = makeAccount('a', 0)
+  const account = makeAccount('a', 0, { standing: null })
   const codex = makeService('codex', [account])
   const words = (running: boolean) =>
     accountWords(makeSettings({ running, services: [codex], keepers: [makeKeeper('planner', null, { outsideOrders: true })] }), codex, account, NOW).ko

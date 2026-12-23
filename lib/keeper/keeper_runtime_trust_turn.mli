@@ -2,7 +2,10 @@
     shares one turn only when both trace and Keeper turn numbers agree.
     The caller retains the unfiltered rows for inspection. *)
 
-type issue = Invalid_receipt_disposition | Invalid_decision_terminal
+type issue =
+  | Invalid_receipt_disposition
+  | Invalid_decision_terminal
+  | Conflicting_effect_review
 
 val issue_to_wire : issue -> string
 

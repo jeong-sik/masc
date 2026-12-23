@@ -120,7 +120,7 @@ let receipt_disposition kind reason =
 let effective_disposition raw ~fallback_disposition ~fallback_reason =
   match raw.approval_queue, raw.receipt_operator_disposition with
   | Approval_queue_available 0, Some (kind, _)
-    when (match fallback_reason with Invalid_turn _ | Decision_effect_review -> true | _ -> false)
+    when Option.is_some raw.turn_issue
          && not (Keeper_execution_receipt.needs_operator_broadcast kind) ->
     fallback_disposition, fallback_reason, None
   | ( Approval_queue_available 0

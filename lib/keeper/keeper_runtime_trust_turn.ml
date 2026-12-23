@@ -2,11 +2,15 @@ open Keeper_runtime_trust_timeline
 module Receipt = Keeper_execution_receipt
 module Terminal = Keeper_turn_terminal
 
-type issue = Invalid_receipt_disposition | Invalid_decision_terminal
+type issue =
+  | Invalid_receipt_disposition
+  | Invalid_decision_terminal
+  | Conflicting_effect_review
 
 let issue_to_wire = function
   | Invalid_receipt_disposition -> "invalid_receipt_disposition"
   | Invalid_decision_terminal -> "invalid_decision_terminal"
+  | Conflicting_effect_review -> "conflicting_effect_review"
 ;;
 
 let next_action ~disposition ~(terminal : Terminal.t option) =
@@ -175,6 +179,16 @@ let select ~trace_id ~decision ~receipt =
     | Some (row, _), None ->
       (match receipt_issue row with Some _ as issue -> issue | None -> log_issue)
     | _ -> log_issue
+  in
+  (* A setup or retry verdict cannot explain an effect identified by
+     this same turn. Keep the original row for inspection. A receipt
+     identifying its own effect still supplies both cause and action. *)
+  let disposition, issue =
+    match from_log, disposition with
+    | Some (_, _, { Terminal.disposition = Effect_review_required { reason; _ }; _ }), Some _
+      when review <> Some reason ->
+      (if Option.is_some review then disposition else None), Some Conflicting_effect_review
+    | _ -> disposition, issue
   in
   let source =
     match review, from_log with

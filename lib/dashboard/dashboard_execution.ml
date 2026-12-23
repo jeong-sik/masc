@@ -58,6 +58,7 @@ let compact_keeper_trust_json ~(config : Workspace.config) ~(meta : Keeper_meta_
     ; "latest_next_action", member "latest_next_action"
     ; "latest_causal_event", member "latest_causal_event"
     ; "recent_tool_calls_unavailable", member "recent_tool_calls_unavailable"
+    ; "turn_issue", member "turn_issue"
     ]
 ;;
 

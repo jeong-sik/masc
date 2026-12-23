@@ -426,6 +426,43 @@ let test_decision_review_without_receipt () =
   check_effect_turn ~turn:8 ~code:"current" (summary, full)
 ;;
 
+let test_conflicting_review () =
+  let name = "conflicting-review" in
+  with_turn_sources name @@ fun config trace append observe ->
+  let terminal =
+    Masc.Keeper_turn_terminal.of_disposition
+      (Masc.Keeper_turn_disposition.Effect_review_required
+         { reason = Tool_correction_lost; code = "tool_correction_lost" })
+  in
+  Masc.Keeper_types_support.append_decision_record config name
+    (`Assoc [ "event", `String "turn"; "ts_unix", `Float 1_900_000_000.
+            ; "trace_id", `String trace; "turn_id", `Int 8
+            ; "terminal_reason", Masc.Keeper_turn_terminal.to_json terminal ]);
+  append [ "trace_id", `String trace; "turn_count", `Int 8
+         ; "terminal_reason_code", `String "config_error"
+         ; "outcome", `String (Receipt.outcome_kind_to_receipt_tag `Error)
+         ; "ended_at", `String "2026-06-01T00:00:08Z"
+         ; "operator_disposition", `String "operator_action_required"
+         ; "operator_disposition_reason", `String "config_invalid" ];
+  let summary, full = observe () in
+  let compact = Operator_control_snapshot_trust.keeper_runtime_trust_observation
+      ~read_policy:Reuse ~config ~meta:(make_meta name) in
+  Alcotest.(check bool) "conflicting evidence cannot be cached" true
+    (compact.completeness <> Complete);
+  let open Yojson.Safe.Util in
+  List.iter (fun json ->
+    let field key = member key json |> to_string in
+    Alcotest.(check string) "show the conflict" "conflicting_effect_review" (field "turn_issue");
+    Alcotest.(check string) "keep the effect review" "effect_review_required"
+      (field "disposition_reason");
+    Alcotest.(check string) "same review action" "review_effect_before_retry" (field "next_human_action");
+    Alcotest.(check bool) "the unrelated setup verdict is not displayed" true
+      (member "operator_disposition" json = `Null))
+    [ summary; full; compact.json ];
+  Alcotest.(check string) "the receipt remains inspectable" "config_invalid"
+    (member "latest_receipt" full |> member "operator_disposition_reason" |> to_string)
+;;
+
 let test_current_unreadable_turn () =
   let name = "unreadable-current-action" in
   with_turn_sources name @@ fun config trace append observe ->
@@ -2233,6 +2270,7 @@ let () =
         ; Alcotest.test_case "a receipt without its terminal code" `Quick test_missing_review_code
         ; Alcotest.test_case "legacy rows use recorded time" `Quick test_older_legacy_decision
         ; Alcotest.test_case "side events do not close a turn" `Quick test_side_events_do_not_close_turns
+        ; Alcotest.test_case "conflicting setup and effect evidence" `Quick test_conflicting_review
         ; Alcotest.test_case "unreadable current evidence stays partial" `Quick test_current_unreadable_turn
         ; Alcotest.test_case "the decision alone carries the review" `Quick test_decision_review_without_receipt
         ; Alcotest.test_case "clock precision on legacy rows" `Quick test_precision_of_legacy_clock

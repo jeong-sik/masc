@@ -145,10 +145,10 @@ let apply_profile_default opt current =
   | None -> current
 ;;
 
-let apply_profile_default_opt opt current =
-  match opt with
-  | Some _ -> opt
-  | None -> current
+let declared_or_live (defaults : Keeper_types_profile.keeper_profile_defaults) declared live =
+  match declared, defaults.manifest_path with
+  | Some _, _ | None, Some _ -> declared
+  | None, None -> live
 ;;
 
 let missing_required_sandbox_profile_error ~keeper_name
@@ -297,11 +297,11 @@ let effective_meta_of_profile_defaults
              | [] -> meta.board_interests
              | interests -> interests);
           max_context_override =
-            apply_profile_default_opt defaults.max_context_override
+            declared_or_live defaults defaults.max_context_override
               meta.max_context_override;
           sandbox_profile;
           sandbox_image =
-            apply_profile_default_opt defaults.sandbox_image meta.sandbox_image;
+            declared_or_live defaults defaults.sandbox_image meta.sandbox_image;
           network_mode;
           (* RFC-0405. Which runtime serves a Micro_vm guest is TOML-owned, so
              it is resolved here rather than read off durable meta, where the
@@ -326,22 +326,20 @@ let effective_meta_of_profile_defaults
             (match sandbox_profile with
              | Micro_vm -> defaults.microvm_cpus
              | Docker | Remote_ssh -> None);
-          (* RFC vision-delegation §2.4: TOML profile overrides the carried
-             value; absent -> keep [meta]'s (defaults to Inherit). *)
           telemetry_feedback_enabled =
-            apply_profile_default_opt defaults.telemetry_feedback_enabled
+            declared_or_live defaults defaults.telemetry_feedback_enabled
               meta.telemetry_feedback_enabled;
           telemetry_feedback_window_hours =
-            apply_profile_default_opt defaults.telemetry_feedback_window_hours
+            declared_or_live defaults defaults.telemetry_feedback_window_hours
               meta.telemetry_feedback_window_hours;
           always_allow =
-            apply_profile_default_opt defaults.always_allow
+            declared_or_live defaults defaults.always_allow
               meta.always_allow;
           voice_always_allow =
-            apply_profile_default_opt defaults.voice_always_allow
+            declared_or_live defaults defaults.voice_always_allow
               meta.voice_always_allow;
           masc_tools_enabled =
-            apply_profile_default_opt defaults.masc_tools_enabled
+            declared_or_live defaults defaults.masc_tools_enabled
               meta.masc_tools_enabled;
         }
 ;;

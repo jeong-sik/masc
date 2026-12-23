@@ -565,6 +565,38 @@ sandbox_image = "base"
             (Profile.sandbox_profile_to_string again.sandbox_profile)))
 ;;
 
+(* A running record can still hold what an earlier version of the file said. *)
+let test_an_absent_key_unsets_the_live_value () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let name = "key-removed" in
+  write_file
+    (Filename.concat keepers_dir (name ^ ".toml"))
+    {|[keeper]
+instructions = "Analyze carefully."
+sandbox_profile = "docker"
+sandbox_image = "base"
+|};
+  let live =
+    { (seed_runtime_meta (Workspace.default_config base) name) with
+      always_allow = Some true
+    ; voice_always_allow = Some true
+    }
+  in
+  match Profile.load_keeper_profile_defaults_result_for_base_path ~base_path:base name with
+  | Error error ->
+    Alcotest.failf
+      "profile defaults load failed: %s"
+      (Profile.keeper_toml_load_error_to_string error)
+  | Ok defaults ->
+    (match Masc.Keeper_meta_contract.effective_meta_of_profile_defaults defaults live with
+     | Error error -> Alcotest.failf "overlay failed: %s" error
+     | Ok effective ->
+       Alcotest.(check (list (option bool)))
+         "the approval queue is back"
+         [ None; None ]
+         [ effective.always_allow; effective.voice_always_allow ])
+;;
+
 let test_keeper_instructions_reach_meta_json () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
   let name = "probe" in
@@ -2547,6 +2579,8 @@ let () =
           Alcotest.test_case
             "profile-defaults overlay applies without reloading the profile"
             `Quick test_profile_defaults_overlay_applies_without_reloading;
+          Alcotest.test_case "an absent key unsets the live value" `Quick
+            test_an_absent_key_unsets_the_live_value;
           Alcotest.test_case "keeper_exists_config answers existence typed"
             `Quick test_keeper_exists_config_answers_typed;
           Alcotest.test_case

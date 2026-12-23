@@ -103,6 +103,18 @@ let refuses label code (result : Keeper_tool_execution.t) =
   check string label code (Yojson.Safe.Util.to_string (field "error" result))
 ;;
 
+let under store parts = List.fold_left Filename.concat (Store.root store) parts
+let binding_file store ~instance_id = under store [ Store.binding_path instance_id ]
+
+let observation_file store ~instance_id seq =
+  under store [ "observations"; Store.digest instance_id; Printf.sprintf "%020d.json" seq ]
+;;
+
+let overwrite path bytes =
+  Unix.chmod path 0o600;
+  Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
+;;
+
 let sha256_of_uri uri = String.sub uri (String.length "lane-png:") 64
 
 let test_reads_past_and_latest_observations () =
@@ -163,7 +175,12 @@ let test_visibility_decides_the_reader () =
     (read ~config owner (lane ~instance_id:"operator-lane" ~seq:1 operator_uri));
   let absent = read ~config other (lane ~instance_id:"absent-lane" ~seq:1 uri) in
   check string "a hidden instance answers as an absent one" absent.raw_output stranger.raw_output;
-  reads "the owner's lane" bytes (read ~config owner (lane ~instance_id ~seq:1 uri))
+  reads "the owner's lane" bytes (read ~config owner (lane ~instance_id ~seq:1 uri));
+  overwrite (binding_file store ~instance_id) "damaged";
+  let unreadable = read ~config owner (lane ~instance_id ~seq:1 uri) in
+  refuses "an instance whose record is damaged" "lane_instance_unavailable" unreadable;
+  check string "an unreadable record answers as an absent one" absent.raw_output
+    unreadable.raw_output
 ;;
 
 let test_accounts_sharing_a_server () =
@@ -203,21 +220,24 @@ let test_missing_damaged_and_oversized_files () =
   let uri seq = List.nth uris (seq - 1) in
   let file seq =
     let hash = sha256_of_uri (uri seq) in
-    List.fold_left Filename.concat (Store.root store)
-      [ "evidence"; String.sub hash 0 2; hash ^ ".png" ]
+    under store [ "evidence"; String.sub hash 0 2; hash ^ ".png" ]
   in
   let attempt seq = read ~config owner (lane ~instance_id ~seq (uri seq)) in
   Sys.remove (file 1);
   refuses "a file the store lost" "lane_image_missing" (attempt 1);
-  Unix.chmod (file 2) 0o600;
-  Out_channel.with_open_bin (file 2) (fun channel -> output_string channel "damaged");
+  overwrite (file 2) "damaged";
   refuses "a file whose bytes changed" "lane_image_read_failed" (attempt 2);
   let previous = Sys.getenv_opt "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" in
   Unix.putenv "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "32";
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" (Option.value previous ~default:""))
-    (fun () -> refuses "a file over the image limit" "image_too_large" (attempt 3))
+    (fun () -> refuses "a file over the image limit" "image_too_large" (attempt 3));
+  Sys.remove (observation_file store ~instance_id 3);
+  let lost = attempt 3 in
+  refuses "an observation file the store lost" "lane_image_read_failed" lost;
+  check string "the refusal names no server path" "a retained observation is unreadable"
+    (Yojson.Safe.Util.to_string (field "detail" lost))
 ;;
 
 let test_arguments_come_together () =

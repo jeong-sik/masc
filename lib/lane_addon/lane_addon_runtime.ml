@@ -4233,8 +4233,13 @@ let read_retained_image ?keeper_caller ~config ~access ~instance_id ~seq ~max_by
      match List.assoc_opt "max_reply_bytes" resources with
      | Some (`Int value) when value > 0 -> Ok value
      | Some _ | None -> Error "missing retained query byte envelope") in
-  let* output = unreadable (offload (fun () ->
-    Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes:reply_bytes m.store)) in
+  (* The store's detail carries server paths: the log keeps it, and the caller
+     reads what [Slice] answers for the same file. *)
+  let* output = offload (fun () ->
+    Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes:reply_bytes m.store)
+    |> Result.map_error (fun detail ->
+      Log.Misc.warn "Lane retained picture read failed instance=%s seq=%d: %s" instance_id seq detail;
+      Image_unreadable "a retained observation is unreadable") in
   (* A URI names its bytes by digest. The row is what ties them to this
      instance: a digest alone opens no picture of another one. *)
   let* () = if List.exists (fun (row : row) ->

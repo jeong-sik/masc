@@ -12,43 +12,14 @@ import sys
 import tempfile
 import tomllib
 
+_SCRIPTS_LIB = str(Path(__file__).resolve().parent / "lib")
+if _SCRIPTS_LIB not in sys.path:
+    sys.path.insert(0, _SCRIPTS_LIB)
 
-def _normalize_homebrew_cellar(path: Path) -> Path:
-    """Map a versioned Homebrew Cellar executable back to its stable bin/ or opt/ symlink."""
-    # A venv python is a symlink to its base interpreter, so samefile() matches
-    # <prefix>/bin/python3 too. That path has lost pyvenv.cfg, which Python looks
-    # for beside the executable or one directory up (PEP 405). Keep the venv path.
-    if (path.parent / "pyvenv.cfg").is_file() or (path.parent.parent / "pyvenv.cfg").is_file():
-        return path
-    parts = path.parts
-    if len(parts) < 6 or parts[-2] != "bin":
-        return path
-    exe_name = parts[-1]
-    for idx in range(1, len(parts) - 3):
-        if parts[idx] == "Cellar":
-            prefix = Path(*parts[:idx])
-            formula = parts[idx + 1]
-            for stable in (prefix / "bin" / exe_name, prefix / "opt" / formula / "bin" / exe_name):
-                try:
-                    if stable.is_file() and os.access(stable, os.X_OK) and os.path.samefile(stable, path):
-                        return stable
-                except OSError:
-                    continue
-            break
-    return path
-
-
-def _stable_executable_path(raw_path: str, label: str) -> str:
-    """Return an absolute executable path without dereferencing symlinks into versioned Cellar dirs."""
-    abs_path = Path(os.path.abspath(os.path.expanduser(raw_path)))
-    try:
-        parent_resolved = abs_path.parent.resolve(strict=True)
-    except OSError as exc:
-        raise ValueError(f"{label} is not an executable file: {raw_path}") from exc
-    preserved = parent_resolved / abs_path.name
-    if not preserved.is_file() or not os.access(preserved, os.X_OK):
-        raise ValueError(f"{label} is not an executable file: {raw_path}")
-    return str(_normalize_homebrew_cellar(preserved))
+from stable_executable import (
+    normalize_homebrew_cellar as _normalize_homebrew_cellar,
+    stable_executable_path as _stable_executable_path,
+)
 
 
 def package_files(companion, project_root):

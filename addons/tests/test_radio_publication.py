@@ -30,8 +30,9 @@ class PublishTests(unittest.TestCase):
         self.workspace = self.base / ".masc"
         self.workspace.mkdir(mode=0o700)
         self.repo = self.base / "source"
-        (self.repo / "scripts").mkdir(parents=True)
+        (self.repo / "scripts/lib").mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/install-radio.py", self.repo / "scripts/install-radio.py")
+        shutil.copyfile(ROOT / "scripts/lib/stable_executable.py", self.repo / "scripts/lib/stable_executable.py")
         shutil.copytree(ROOT / "addons/radio", self.repo / "addons/radio",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "addons/protocol.py", self.repo / "addons/protocol.py")

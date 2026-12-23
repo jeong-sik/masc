@@ -873,8 +873,24 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
-        (* The next server may hold another preset of that name. *)
-        preset_restore = None;
+        (* The answer comes in the old epoch and is dropped. *)
+        preset_restore =
+          (match r0.preset_restore with
+          | Some (name, Runtime_store.Restore_sent) ->
+              Some
+                ( name
+                , Runtime_store.Restore_unknown
+                    "the session was renewed before the answer came" )
+          | Some (_, Runtime_store.Restore_unknown _) as unknown -> unknown
+          | Some
+              ( _
+              , ( Runtime_store.Restore_asked
+                | Runtime_store.Restore_failed _
+                | Runtime_store.Restore_unread _
+                | Runtime_store.Restore_done _ ) )
+          | None ->
+              (* The next server may hold another preset of that name. *)
+              None);
       }
     in
     let knowledge =

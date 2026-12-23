@@ -10184,13 +10184,31 @@ let test_wave4_layer3_wire_codecs () =
                   "applied": ["alpha"],
                   "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
                 },
-                "runtime": { "status": "committed", "comments_lost": true }
+                "runtime": {
+                  "status": "committed",
+                  "commit": {
+                    "durability": "unconfirmed",
+                    "durability_detail": "fsync: EIO",
+                    "warnings": [{ "code": "lock", "detail": "not released" }]
+                  },
+                  "exact_output_registry": { "status": "kept", "reason": "busy" },
+                  "comments_lost": true
+                }
               }
             }|}))
   in
-  Alcotest.(check bool) "preset restore says that comments went" true
+  Alcotest.(check bool) "preset restore says what is not as it should be" true
     (prep.runtime_outcome
-    = Wire_runtime.Preset_runtime_committed { comments_lost = true });
+    = Wire_runtime.Preset_runtime_committed
+        {
+          comments_lost = true;
+          warnings =
+            [
+              Preset_disk_unconfirmed "fsync: EIO";
+              Preset_commit_warning { code = "lock"; detail = "not released" };
+              Preset_jobs_kept "busy";
+            ];
+        });
   Alcotest.(check (list (pair string string))) "and what it skipped"
     [ ("beta", "no keeper TOML") ]
     prep.skipped;

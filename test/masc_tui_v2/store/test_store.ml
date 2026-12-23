@@ -32635,7 +32635,10 @@ let () =
                              autosave = "_autosave";
                              runtime_outcome =
                                Wire_runtime.Preset_runtime_committed
-                                 { comments_lost = false };
+                                 {
+                                   comments_lost = false;
+                                   warnings = [ Preset_jobs_kept "busy" ];
+                                 };
                              overrides_applied_count = 2;
                              instructions_applied_count = 1;
                              skipped = [ ("bob", "no keeper TOML") ];
@@ -32649,6 +32652,17 @@ let () =
                   | Some { level = Model.Toast_warning; _ } -> true
                   | Some _ | None -> false)
                 , detail_says "bob: no keeper TOML" m_done );
+              Alcotest.(check bool) "and so is a job on the settings from before"
+                true
+                (detail_says "내부 작업은 이전 설정으로 돕니다: busy" m_done);
+              let m_renewed, _ =
+                Update.step ~now:t0 m_sent (Msg.Server_start_result (Ok ()))
+              in
+              Alcotest.(check bool)
+                "a new session drops the answer, so the outcome is not known" true
+                (match m_renewed.runtime.preset_restore with
+                | Some ("beta", Runtime_store.Restore_unknown _) -> true
+                | Some _ | None -> false);
               let autosave =
                 {
                   (List.hd presets_snap.presets) with

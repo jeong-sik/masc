@@ -6257,9 +6257,18 @@ type preset_detail = {
   jobs_back_to_default : preset_job_back_to_default list option;
 }
 
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+  | Preset_jobs_idle of string
+
 type preset_runtime_outcome =
   | Preset_runtime_unchanged
-  | Preset_runtime_committed of { comments_lost : bool }
+  | Preset_runtime_committed of {
+      comments_lost : bool;
+      warnings : preset_runtime_warning list;
+    }
 
 type preset_restore_report = {
   restored : string;
@@ -6438,6 +6447,43 @@ let decode_preset_detail json =
   | Preset_detail_unavailable { name; reason } ->
       Error (Printf.sprintf "preset %S unavailable: %s" name reason)
 
+let preset_commit_warnings runtime =
+  let* commit = required_object_field runtime "commit" in
+  let* durability = required_nonblank_string commit "durability" in
+  let* unconfirmed =
+    match durability with
+    | "durable" -> Ok []
+    | "unconfirmed" ->
+        let* detail = required_nonblank_string commit "durability_detail" in
+        Ok [ Preset_disk_unconfirmed detail ]
+    | other -> Error (Printf.sprintf "commit.durability: unknown value %S" other)
+  in
+  let* rows = required_list_field commit "warnings" in
+  let* warned =
+    decode_list "commit.warnings"
+      (fun row ->
+        let* code = required_nonblank_string row "code" in
+        let* detail = required_nonblank_string row "detail" in
+        Ok (Preset_commit_warning { code; detail }))
+      rows
+  in
+  Ok (unconfirmed @ warned)
+
+let preset_jobs_warnings runtime =
+  let* registry = required_object_field runtime "exact_output_registry" in
+  let* status = required_nonblank_string registry "status" in
+  match status with
+  | "applied" -> Ok []
+  | "kept" ->
+      let* reason = required_nonblank_string registry "reason" in
+      Ok [ Preset_jobs_kept reason ]
+  | "unpublished" ->
+      (* A file without internal jobs has nothing to say. *)
+      let* reason = optional_string_field registry "reason" in
+      Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
+  | other ->
+      Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
+
 let preset_runtime_outcome rep =
   let* runtime = required_object_field rep "runtime" in
   let* status = required_nonblank_string runtime "status" in
@@ -6445,7 +6491,9 @@ let preset_runtime_outcome rep =
   | "unchanged" -> Ok Preset_runtime_unchanged
   | "committed" ->
       let* comments_lost = required_bool_field runtime "comments_lost" in
-      Ok (Preset_runtime_committed { comments_lost })
+      let* of_commit = preset_commit_warnings runtime in
+      let* of_jobs = preset_jobs_warnings runtime in
+      Ok (Preset_runtime_committed { comments_lost; warnings = of_commit @ of_jobs })
   | other ->
       Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
 

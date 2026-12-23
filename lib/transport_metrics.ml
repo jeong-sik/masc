@@ -14,12 +14,6 @@ type sse_session_kind = Sse_queue_inventory.kind =
   | Agent_stream
   | Presence
 
-let sse_session_kind_to_string = function
-  | Observer -> "observer"
-  | Agent_stream -> "agent_stream"
-  | Presence -> "presence"
-;;
-
 type hot_queue_session =
   { session_id : string
   ; kind : sse_session_kind
@@ -37,7 +31,7 @@ let relay_drop_stages = [ "queue"; "prepare"; "append"; "broadcast" ]
 let () =
   List.iter
     (fun kind ->
-      let kind = sse_session_kind_to_string kind in
+      let kind = Sse_queue_inventory.kind_to_string kind in
       Otel_metric_store.register_gauge
         ~name:Otel_metric_store.metric_sse_sessions
         ~help:Otel_metric_store.metric_sse_sessions
@@ -112,7 +106,7 @@ let set_source_gauge metric value =
 ;;
 
 let set_sse_sessions ~kind count =
-  let kind = sse_session_kind_to_string kind in
+  let kind = Sse_queue_inventory.kind_to_string kind in
   Otel_metric_store.set_gauge
     Otel_metric_store.metric_sse_sessions
     ~labels:[ "kind", kind ]
@@ -512,7 +506,7 @@ let queue_pressure ~sse_queue_max ~relay_queue_depth =
 let hot_session_json (session : hot_queue_session) =
   `Assoc
     [ "session_id", `String session.session_id
-    ; "kind", `String (sse_session_kind_to_string session.kind)
+    ; "kind", `String (Sse_queue_inventory.kind_to_string session.kind)
     ; "queue_depth", `Int session.queue_depth
     ; "last_event_id", `Int session.last_event_id
     ; "idle_seconds", `Float (max 0.0 (Time_compat.now () -. session.last_seen_at))

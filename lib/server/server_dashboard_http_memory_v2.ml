@@ -4,130 +4,7 @@ module Cur = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 module Events = Keeper_memory_os_events
 
-type diff_scope =
-  | Scope_world
-  | Scope_keeper of string
-
-type diff_window =
-  | Window_24h
-  | Window_7d
-  | Window_30d
-
-type diff_range =
-  | Range_window of diff_window
-  | Range_revs of
-      { from_rev : int
-      ; to_rev : int option
-      }
-
-type retrieval_heat =
-  | Heat_hot
-  | Heat_warm
-  | Heat_cold
-  | Heat_never
-
-let retrieval_heat_to_string = function
-  | Heat_hot -> "hot"
-  | Heat_warm -> "warm"
-  | Heat_cold -> "cold"
-  | Heat_never -> "never_retrieved"
-;;
-
-let window_seconds = function
-  | Window_24h -> Masc_time_constants.day
-  | Window_7d -> 7.0 *. Masc_time_constants.day
-  | Window_30d -> 30.0 *. Masc_time_constants.day
-;;
-
-let window_to_string = function
-  | Window_24h -> "24h"
-  | Window_7d -> "7d"
-  | Window_30d -> "30d"
-;;
-
-let window_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "24h" -> Some Window_24h
-  | "7d" -> Some Window_7d
-  | "30d" -> Some Window_30d
-  | _ -> None
-;;
-
-let classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at =
-  if retrieved_count <= 0
-  then Heat_never
-  else (
-    let age_sec =
-      match last_retrieved_at with
-      | Some ts -> Float.max 0.0 (now -. ts)
-      | None -> Float.infinity
-    in
-    if Float.compare age_sec Masc_time_constants.day <= 0 || retrieved_count >= 5
-    then Heat_hot
-    else if Float.compare age_sec (7.0 *. Masc_time_constants.day) <= 0 || retrieved_count >= 2
-    then Heat_warm
-    else Heat_cold)
-;;
-
-let parse_diff_query ~scope ~keeper ~window ~from_rev ~to_rev =
-  let open Result.Syntax in
-  let trim_opt = function
-    | None -> None
-    | Some s ->
-      let t = String.trim s in
-      if String.equal t "" then None else Some t
-  in
-  let* parsed_scope =
-    match trim_opt scope, trim_opt keeper with
-    | None, None -> Error ("scope", "scope parameter is required (world or keeper name)")
-    | Some "world", None -> Ok Scope_world
-    | Some "world", Some _ -> Error ("keeper", "keeper parameter is not valid when scope=world")
-    | Some "keeper", Some k ->
-      if Keeper_config.validate_name k
-      then Ok (Scope_keeper k)
-      else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
-    | Some "keeper", None ->
-      Error ("keeper", "keeper parameter is required when scope=keeper")
-    | Some raw, None ->
-      if Keeper_config.validate_name raw
-      then Ok (Scope_keeper raw)
-      else Error ("scope", Printf.sprintf "invalid scope %S" raw)
-    | Some _, Some _ ->
-      Error ("scope", "use either scope=<keeper> or scope=keeper&keeper=<keeper>")
-    | None, Some k ->
-      if Keeper_config.validate_name k
-      then Ok (Scope_keeper k)
-      else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
-  in
-  let* parsed_range =
-    match trim_opt window, trim_opt from_rev, trim_opt to_rev with
-    | None, None, None -> Ok (Range_window Window_24h)
-    | Some w, None, None ->
-      (match window_of_string w with
-       | Some win -> Ok (Range_window win)
-       | None ->
-         Error ("window", Printf.sprintf "invalid window %S; expected 24h, 7d, or 30d" w))
-    | Some _, (Some _ | None), Some _ | Some _, Some _, None ->
-      Error ("window", "cannot combine window with from_rev/to_rev")
-    | None, None, Some _ ->
-      Error ("from_rev", "from_rev is required when to_rev is specified")
-    | None, Some raw_from, raw_to_opt ->
-      (match int_of_string_opt raw_from with
-       | None -> Error ("from_rev", "from_rev must be a non-negative integer")
-       | Some from_v when from_v < 0 ->
-         Error ("from_rev", "from_rev must be a non-negative integer")
-       | Some from_v ->
-         (match raw_to_opt with
-          | None -> Ok (Range_revs { from_rev = from_v; to_rev = None })
-          | Some raw_to ->
-            (match int_of_string_opt raw_to with
-             | None -> Error ("to_rev", "to_rev must be a non-negative integer")
-             | Some to_v when to_v < from_v ->
-               Error ("to_rev", "to_rev must be greater than or equal to from_rev")
-             | Some to_v -> Ok (Range_revs { from_rev = from_v; to_rev = Some to_v }))))
-  in
-  Ok (parsed_scope, parsed_range)
-;;
+module Diff_query = Memory_diff_projection
 
 let error_result ?field code message =
   Error (Env.error_status code, Env.error_json ?field ~code message)
@@ -351,7 +228,7 @@ let world_json ?(now = Time_compat.now ()) ~config () =
 type heat_stats =
   { retrieved_count : int
   ; last_retrieved_at : float option
-  ; heat : retrieval_heat
+  ; heat : Diff_query.retrieval_heat
   }
 
 type event_heat_table =
@@ -384,7 +261,7 @@ let lookup_event_heat ~now table memory_id =
     | None -> 0, None
     | Some (count, last) -> count, Some last
   in
-  let heat = classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at in
+  let heat = Diff_query.classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at in
   { retrieved_count; last_retrieved_at; heat }
 ;;
 
@@ -399,10 +276,10 @@ let empty_heat_tally = { hot = 0; warm = 0; cold = 0; never = 0 }
 
 let count_heat ~now table tally memory_id =
   match (lookup_event_heat ~now table memory_id).heat with
-  | Heat_hot -> { tally with hot = tally.hot + 1 }
-  | Heat_warm -> { tally with warm = tally.warm + 1 }
-  | Heat_cold -> { tally with cold = tally.cold + 1 }
-  | Heat_never -> { tally with never = tally.never + 1 }
+  | Diff_query.Heat_hot -> { tally with hot = tally.hot + 1 }
+  | Diff_query.Heat_warm -> { tally with warm = tally.warm + 1 }
+  | Diff_query.Heat_cold -> { tally with cold = tally.cold + 1 }
+  | Diff_query.Heat_never -> { tally with never = tally.never + 1 }
 ;;
 
 let complete_heat_json ~total_events tally =
@@ -446,7 +323,7 @@ let fact_diff_entry_fields ~heat_lookup (fact : Types.fact) =
     | Some hs ->
       [ "retrieval_count", `Int hs.retrieved_count
       ; "last_retrieved_at_unix", Json_util.float_opt_to_json hs.last_retrieved_at
-      ; "heat", `String (retrieval_heat_to_string hs.heat)
+      ; "heat", `String (Diff_query.retrieval_heat_to_string hs.heat)
       ]
     | None ->
       [ "retrieval_count", `Null; "last_retrieved_at_unix", `Null; "heat", `Null ]
@@ -473,10 +350,10 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
     let revision = Option.fold ~none:0 ~some:(fun (s : Cur.t) -> s.revision) snapshot in
     let filter, window, lo_time, hi_time, from_rev =
       match range with
-      | Range_window w ->
-        let lo = now -. window_seconds w in
-        Diff.Time (lo, now), Some (window_to_string w), Some lo, Some now, None
-      | Range_revs { from_rev; to_rev } ->
+      | Diff_query.Range_window w ->
+        let lo = now -. Diff_query.window_seconds w in
+        Diff.Time (lo, now), Some (Diff_query.window_to_string w), Some lo, Some now, None
+      | Diff_query.Range_revs { from_rev; to_rev } ->
         Diff.Revisions (from_rev, Option.value ~default:max_int to_rev), None, None, None, Some from_rev in
     let max_bytes = Keeper_memory_os_render.hard_backstop_bytes
         ~maximum_bytes:(Env_config.KeeperMemoryOs.facts_max_bytes ()) in
@@ -493,9 +370,9 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
                        ("memory history read failed: " ^ Private_jsonl_scan.error_to_string error)
     | Ok (history, diff, end_total) ->
       let to_rev = match range with
-        | Range_window _ -> None
-        | Range_revs { to_rev = Some rev; _ } -> Some rev
-        | Range_revs { to_rev = None; _ } -> Some (List.fold_left (fun hi (c : Librarian_memory_change.t) ->
+        | Diff_query.Range_window _ -> None
+        | Diff_query.Range_revs { to_rev = Some rev; _ } -> Some rev
+        | Diff_query.Range_revs { to_rev = None; _ } -> Some (List.fold_left (fun hi (c : Librarian_memory_change.t) ->
             max hi c.revision) revision history.changes) in
       let visible = Hashtbl.create 64 in
       let remember fact = Hashtbl.replace visible (Types.memory_id fact) () in
@@ -591,8 +468,8 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
         | Revisions (lo, _), (first : Librarian_memory_change.t) :: _ when lo > first.revision -> 0
         | Revisions _, _ -> history.unsequenced_count in
       let beyond_snapshot = match range with
-        | Range_revs { to_rev = Some upper; _ } -> upper > revision
-        | Range_revs { to_rev = None; _ } | Range_window _ -> false in
+        | Diff_query.Range_revs { to_rev = Some upper; _ } -> upper > revision
+        | Diff_query.Range_revs { to_rev = None; _ } | Diff_query.Range_window _ -> false in
       let retention_applies = Option.fold ~none:false ~some:(Librarian_history_window.intersects filter) history.folded in
       let retention = match history.folded with None -> `Null | Some f ->
         `Assoc ["through_seq", `Int f.through_seq; "min_revision", `Int f.min_revision;
@@ -654,11 +531,11 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
       | (first, _) :: _ -> Some first.World_memory_types.seq in
     let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_label, filter =
       match range with
-      | Range_window window ->
-        let from_unix = now -. window_seconds window in
-        ( Some from_unix, Some now, None, None, Some (window_to_string window)
+      | Diff_query.Range_window window ->
+        let from_unix = now -. Diff_query.window_seconds window in
+        ( Some from_unix, Some now, None, None, Some (Diff_query.window_to_string window)
         , Librarian_history_window.Time (from_unix, now) )
-      | Range_revs { from_rev; to_rev } ->
+      | Diff_query.Range_revs { from_rev; to_rev } ->
         let upper = Option.value to_rev ~default:max_seq in
         ( None, None, Some from_rev, Some upper, None
         , Librarian_history_window.Revisions (from_rev, upper) )
@@ -824,8 +701,8 @@ let world_diff_json ~now ~config ~range =
 
 let diff_json ?(now = Time_compat.now ()) ~config ~scope ~range () =
   match scope with
-  | Scope_world -> world_diff_json ~now ~config ~range
-  | Scope_keeper keeper_id -> keeper_diff_json ~now ~config ~keeper_id ~range
+  | Diff_query.Scope_world -> world_diff_json ~now ~config ~range
+  | Diff_query.Scope_keeper keeper_id -> keeper_diff_json ~now ~config ~keeper_id ~range
 ;;
 
 let respond_result ~req reqd = function
@@ -852,7 +729,7 @@ let add_routes router =
        (fun state req reqd ->
           let config = Mcp_server.workspace_config state in
           let parsed =
-            parse_diff_query
+            Diff_query.parse_diff_query
               ~scope:(Server_utils.query_param req "scope")
               ~keeper:(Server_utils.query_param req "keeper")
               ~window:(Server_utils.query_param req "window")
@@ -862,7 +739,7 @@ let add_routes router =
           match parsed with
           | Error (field, msg) ->
             respond_result ~req reqd (error_result ~field Env.Invalid_param msg)
-          | Ok ((Scope_keeper keeper as scope), range) ->
+          | Ok ((Diff_query.Scope_keeper keeper as scope), range) ->
             Server_auth_gate_wrappers.with_keeper_access
               reqd
               ~scope:Server_auth_context.Private_read
@@ -873,7 +750,7 @@ let add_routes router =
                      diff_json ~config ~scope ~range ())
                  in
                  respond_result ~req reqd result)
-          | Ok ((Scope_world as scope), range) ->
+          | Ok ((Diff_query.Scope_world as scope), range) ->
             let result =
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 diff_json ~config ~scope ~range ())

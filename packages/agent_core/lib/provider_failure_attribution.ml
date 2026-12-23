@@ -310,17 +310,9 @@ let provider_terminal_to_yojson = function
 
 let provider_failure_to_yojson = function
   | Http.Capacity_exhausted { scope; retry_after; model } ->
-    let scope =
-      match scope with
-      | Http.Failure_scope_model -> "model"
-      | Http.Failure_scope_account -> "account"
-      | Http.Failure_scope_region -> "region"
-      | Http.Failure_scope_provider -> "provider"
-      | Http.Failure_scope_unknown -> "unknown"
-    in
     `Assoc
       [ "kind", `String "capacity_exhausted"
-      ; "scope", `String scope
+      ; "scope", `String (Http.provider_failure_scope_to_string scope)
       ; ( "retry_after"
         , match retry_after with
           | Some seconds -> `Float seconds

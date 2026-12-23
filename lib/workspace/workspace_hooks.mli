@@ -27,11 +27,6 @@ type operator_pending_confirm_request = {
   expires_at : string option;
 }
 
-type agent_lifecycle_event =
-  | Session_bound
-  | Session_rebound
-  | Session_ended
-
 type task_terminal_delivery =
   | Task_terminal_delivered
   | Task_terminal_delivery_degraded of { kind : string; detail : string }
@@ -84,10 +79,9 @@ val hebbian_on_task_done_fn : (Workspace_utils_backend_setup.config ->
 val hebbian_on_task_cancelled_fn : (Workspace_utils_backend_setup.config ->
             agent_name:string -> active_agents:string list -> unit)
            Atomic.t
-val agent_lifecycle_event_to_string : agent_lifecycle_event -> string
 val observe_agent_lifecycle_fn : (Workspace_utils_backend_setup.config ->
             agent_id:string ->
-            event:agent_lifecycle_event -> details:Yojson.Safe.t -> unit)
+            event:Agent_session_event.t -> details:Yojson.Safe.t -> unit)
            Atomic.t
 (** A Task change one backlog commit made. The commit returns it as a value;
     {!Workspace_task_observation.with_backlog_lock} hands it to

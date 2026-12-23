@@ -66,7 +66,7 @@ let test_raw_agent_core_provider_timeout_preserves_typed_observation () =
   match KPB.classify_core_error err with
   | KPB.Provider_timeout
       { source = KPB.Agent_core_provider
-      ; phase = Some (KPB.Stream_idle KPB.Streaming_thinking)
+      ; phase = Some (Llm_provider.Http_client.Stream_idle Llm_provider.Http_client.Streaming_thinking)
       } -> ()
   | _ -> Alcotest.fail "expected typed AGENT_CORE streaming-thinking timeout observation"
 
@@ -159,16 +159,16 @@ let timeout_observation_cases =
       Some "API timeout"
   ; "API timeout with phase", api (Some Llm_provider.Http_client.Non_streaming_body),
       KPB.Provider_timeout
-        { source = KPB.Agent_core_api; phase = Some KPB.Non_streaming_body },
+        { source = KPB.Agent_core_api; phase = Some Llm_provider.Http_client.Non_streaming_body },
       Some "API timeout during non_streaming_body"
   ; "API stream idle timeout",
       api (Some (Llm_provider.Http_client.Stream_idle Llm_provider.Http_client.Streaming_thinking)),
       KPB.Provider_timeout
-        { source = KPB.Agent_core_api; phase = Some (KPB.Stream_idle KPB.Streaming_thinking) },
+        { source = KPB.Agent_core_api; phase = Some (Llm_provider.Http_client.Stream_idle Llm_provider.Http_client.Streaming_thinking) },
       Some "API timeout during stream_idle:streaming_thinking"
   ; "API explicit unknown phase", api (Some Llm_provider.Http_client.Unknown_timeout),
       KPB.Provider_timeout
-        { source = KPB.Agent_core_api; phase = Some KPB.Unknown_timeout },
+        { source = KPB.Agent_core_api; phase = Some Llm_provider.Http_client.Unknown_timeout },
       Some "API timeout during unknown_timeout"
   ; "Provider timeout without phase", raw_provider_timeout_error ~phase:None,
       KPB.Provider_timeout { source = KPB.Agent_core_provider; phase = None },
@@ -176,13 +176,13 @@ let timeout_observation_cases =
   ; "Provider timeout with phase",
       raw_provider_timeout_error ~phase:(Some Llm_provider.Http_client.First_token),
       KPB.Provider_timeout
-        { source = KPB.Agent_core_provider; phase = Some KPB.First_token },
+        { source = KPB.Agent_core_provider; phase = Some Llm_provider.Http_client.First_token },
       Some "Provider timeout during first_token"
   ; "Provider network timeout with phase",
       network Llm_provider.Http_client.Timeout
         (Some Llm_provider.Http_client.Http_operation),
       KPB.Provider_timeout
-        { source = KPB.Agent_core_provider; phase = Some KPB.Http_operation },
+        { source = KPB.Agent_core_provider; phase = Some Llm_provider.Http_client.Http_operation },
       Some "Provider timeout during http_operation"
   ; "Provider network error without timeout evidence",
       network Llm_provider.Http_client.Dns_failure None,
@@ -209,7 +209,7 @@ let test_wire_only_provider_timeout_keeps_its_known_phase () =
   in
   check_registry_observation terminal ~core_error:None
     ~expected:
-      (KPB.Provider_timeout { source = KPB.Agent_core_provider; phase = Some KPB.Queue })
+      (KPB.Provider_timeout { source = KPB.Agent_core_provider; phase = Some Llm_provider.Http_client.Queue })
     ~expected_timeout_prefix:(Some "Provider timeout during queue")
 
 let test_api_specific_bridge_preserves_timeout_phase () =
@@ -225,7 +225,7 @@ let test_api_specific_bridge_preserves_timeout_phase () =
   check_registry_observation terminal
     ~core_error:(Some (Agent_core.Error.Api error))
     ~expected:
-      (KPB.Provider_timeout { source = KPB.Agent_core_api; phase = Some KPB.Queue })
+      (KPB.Provider_timeout { source = KPB.Agent_core_api; phase = Some Llm_provider.Http_client.Queue })
     ~expected_timeout_prefix:(Some "API timeout during queue")
 
 let test_provider_network_timeout_without_phase_reaches_registry () =

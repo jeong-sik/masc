@@ -138,7 +138,7 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
            ("ts", `String (now_iso ()));
          ]);
          (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:nickname
-           ~event:Workspace_hooks.Session_rebound
+           ~event:Agent_session_event.Session_rebound
            ~details:
              (`Assoc
                [
@@ -210,7 +210,7 @@ let bind_session config ~agent_name ?(agent_type_override=None) ~capabilities
     ("ts", `String (now_iso ()));
   ]);
   (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:nickname
-    ~event:Workspace_hooks.Session_bound
+    ~event:Agent_session_event.Session_bound
     ~details:
       (`Assoc
         [
@@ -273,7 +273,7 @@ let end_session config ~agent_name =
       ("ts", `String (now_iso ()));
     ]);
     (Atomic.get Workspace_hooks.observe_agent_lifecycle_fn) config ~agent_id:actual_name
-      ~event:Workspace_hooks.Session_ended
+      ~event:Agent_session_event.Session_ended
       ~details:`Null;
 
     Printf.sprintf "%s left the namespace" actual_name

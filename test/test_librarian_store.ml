@@ -1502,7 +1502,7 @@ let with_balance_store run =
   run place read
 ;;
 
-let revisions a b : Server_dashboard_http_memory_v2.diff_range =
+let revisions a b : Masc.Memory_diff_projection.diff_range =
   Range_revs { from_rev = a; to_rev = Some b }
 ;;
 
@@ -1602,7 +1602,7 @@ let test_window_prefix () =
   let one, _ = committed (booted place) ~at:86700. (remember port) in
   let two, _ = committed one ~at:50. (remember owner) in
   let three, _ = committed two ~at:150. (remember "confirmed") in
-  let range : Server_dashboard_http_memory_v2.diff_range = Range_window Window_24h in
+  let range : Masc.Memory_diff_projection.diff_range = Range_window Window_24h in
   let data () = read ~now:86500. range in
   check_total "future change before a selected change" None (data ());
   let _ = Result.get_ok (Store.compact_log three ~at:160.) in

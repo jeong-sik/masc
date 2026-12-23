@@ -2,136 +2,18 @@
     MASC. This boundary classifies transport facts only; it never decides a
     Keeper lifecycle transition. *)
 
-type stream_production =
-  | Streaming_answer
-  | Streaming_thinking
-  | Streaming_tool_call
-  | Streaming_heartbeat
-  | Streaming_substrate
-  | Streaming_done
-  | Streaming_unknown
-[@@deriving enumerate]
-
-let stream_production_label = function
-  | Streaming_answer -> "streaming_answer"
-  | Streaming_thinking -> "streaming_thinking"
-  | Streaming_tool_call -> "streaming_tool_call"
-  | Streaming_heartbeat -> "streaming_heartbeat"
-  | Streaming_substrate -> "streaming_substrate"
-  | Streaming_done -> "streaming_done"
-  | Streaming_unknown -> "streaming_unknown"
-;;
-
-let stream_production_of_label s = List.find_opt (fun v -> String.equal (stream_production_label v) s) all_of_stream_production
-;;
-
-type timeout_phase =
-  | First_token
-  | Http_operation
-  | Non_streaming_body
-  | Stream_body
-  | Stream_idle of stream_production
-  | Provider_step
-  | Wall_clock
-  | Capacity_backpressure
-  | Queue
-  | Unknown_timeout
-
-let timeout_phase_label = function
-  | First_token -> "first_token"
-  | Http_operation -> "http_operation"
-  | Non_streaming_body -> "non_streaming_body"
-  | Stream_body -> "stream_body"
-  | Stream_idle production -> "stream_idle:" ^ stream_production_label production
-  | Provider_step -> "provider_step"
-  | Wall_clock -> "wall_clock"
-  | Capacity_backpressure -> "capacity_backpressure"
-  | Queue -> "queue"
-  | Unknown_timeout -> "unknown_timeout"
-;;
-
-let timeout_phase_of_label label =
-  let normalize label =
-    label
-    |> String.trim
-    |> String.lowercase_ascii
-    |> String.map (function
-      | '-' | ' ' -> '_'
-      | ch -> ch)
-  in
-  let label = normalize label in
-  let stream_idle_prefix = "stream_idle:" in
-  if String.starts_with ~prefix:stream_idle_prefix label
-  then (
-    let prefix_len = String.length stream_idle_prefix in
-    String.sub label prefix_len (String.length label - prefix_len)
-    |> stream_production_of_label
-    |> Option.map (fun production -> Stream_idle production))
-  else
-    match label with
-    | "first_token" | "no_first_token" | "time_to_first_token" | "ttft" ->
-      Some First_token
-    | "http_operation" -> Some Http_operation
-    | "non_streaming_body" -> Some Non_streaming_body
-    | "stream_body" -> Some Stream_body
-    | "stream_idle" -> Some (Stream_idle Streaming_unknown)
-    | "provider_step" -> Some Provider_step
-    | "wall_clock" | "wall_clock_timeout" | "wall_exceeded" | "max_execution_time" ->
-      Some Wall_clock
-    | "capacity_backpressure" ->
-      Some Capacity_backpressure
-    | "queue" -> Some Queue
-    | "unknown_timeout" -> Some Unknown_timeout
-    | _ -> None
-;;
-
 type timeout_source = Keeper_turn_terminal_code.timeout_source =
   | Agent_core_api
   | Agent_core_provider
 
 type provider_timeout =
-  { phase : timeout_phase option
+  { phase : Llm_provider.Http_client.timeout_phase option
   ; source : timeout_source
   }
 
 type t =
   | Provider_timeout of provider_timeout
   | No_timeout_observed
-
-(* Direct variant-to-variant translation: this used to render
-   the agent-core phase to its label and re-parse the label into the MASC
-   vocabulary — a typed->string->typed round trip inside one function. Both
-   matches are exhaustive and total, so a new constructor on either side is
-   a compile error here. *)
-let stream_production_of_agent_core :
-      Llm_provider.Http_client.stream_production -> stream_production
-  = function
-  | Llm_provider.Http_client.Streaming_answer -> Streaming_answer
-  | Streaming_thinking -> Streaming_thinking
-  | Streaming_tool_call -> Streaming_tool_call
-  | Streaming_heartbeat -> Streaming_heartbeat
-  | Streaming_substrate -> Streaming_substrate
-  | Streaming_done -> Streaming_done
-  | Streaming_unknown -> Streaming_unknown
-;;
-
-let timeout_phase_of_agent_core_phase :
-      Llm_provider.Http_client.timeout_phase -> timeout_phase
-  = function
-  | Llm_provider.Http_client.First_token -> First_token
-  | Http_operation -> Http_operation
-  | Non_streaming_body -> Non_streaming_body
-  | Stream_body -> Stream_body
-  | Stream_idle production -> Stream_idle (stream_production_of_agent_core production)
-  | Provider_step -> Provider_step
-  | Wall_clock -> Wall_clock
-  | Capacity_backpressure -> Capacity_backpressure
-  | Unknown_timeout -> Unknown_timeout
-  (* [Queue] is the wait for a provider admission permit that ran out of its
-     bound with nothing sent: the keeper's sub-call, and since the stream
-     admission bound its turn attempts, produce it. *)
-  | Queue -> Queue
-;;
 
 let suffix_after_prefix text prefix =
   if String.starts_with ~prefix text
@@ -195,7 +77,7 @@ let classify_provider_runtime_error_record ?agent_core_timeout ~code () =
   | Some { Keeper_turn_terminal_code.source; phase } ->
     Provider_timeout
       { source
-      ; phase = Option.map timeout_phase_of_agent_core_phase phase
+      ; phase
       }
   | None ->
     if provider_runtime_error_looks_like_timeout ~code
@@ -205,7 +87,7 @@ let classify_provider_runtime_error_record ?agent_core_timeout ~code () =
         ; phase =
           (Option.bind
              (provider_runtime_error_timeout_phase_label ~code)
-             timeout_phase_of_label)
+             Llm_provider.Http_client.timeout_phase_of_label)
         }
     else No_timeout_observed
 ;;
@@ -241,11 +123,11 @@ let classify_provider_error = function
   | Llm_provider.Error.Timeout { timeout_phase; _ } ->
     provider_timeout
       ~source:Agent_core_provider
-      ~phase:(Option.map timeout_phase_of_agent_core_phase timeout_phase)
+      ~phase:timeout_phase
   | Llm_provider.Error.NetworkError { timeout_phase = Some phase; _ } ->
     provider_timeout
       ~source:Agent_core_provider
-      ~phase:(Some (timeout_phase_of_agent_core_phase phase))
+      ~phase:(Some phase)
   | Llm_provider.Error.InvalidConfig _
   | Llm_provider.Error.ParseError _
   | Llm_provider.Error.ProviderWireError _
@@ -274,7 +156,7 @@ let classify_core_error (err : Agent_core.Error.t) : t =
     (match err with
      | Agent_core.Error.Api (Timeout { phase; _ }) ->
        provider_timeout ~source:Agent_core_api
-         ~phase:(Option.map timeout_phase_of_agent_core_phase phase)
+         ~phase
      | Agent_core.Error.Provider provider_error ->
        classify_provider_error provider_error
      | Agent_core.Error.Api (NetworkError _ | Connect_failed _ | Overloaded _ | ServerError _

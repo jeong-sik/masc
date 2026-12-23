@@ -1121,23 +1121,31 @@ type execution_observation =
   | Execution_observed of Exec_ssh_protocol.execution_receipt * Exec_ssh_protocol.trailer
   | Execution_unavailable of receipt_unavailable
 
+let acceptance_name = function
+  | Acceptance_not_asked -> "not_asked"
+  | Acceptance_not_read -> "not_read"
+  | Acceptance_read -> "read"
+;;
+
+let receipt_unavailable_name = function
+  | Request_not_sent -> "request_not_sent"
+  | Request_withheld_at_deadline -> "request_withheld_at_deadline"
+  | Transport_unavailable _ -> "transport_unavailable"
+  | Peer_receipt_missing -> "peer_receipt_missing"
+  | Invalid_receipt _ -> "invalid_receipt"
+  | Shim_refused_without_receipt -> "shim_refused_without_receipt"
+;;
+
 let execution_observation_to_yojson = function
   | Execution_unavailable reason ->
-    let reason, detail = match reason with
-      | Request_not_sent -> "request_not_sent", []
-      | Request_withheld_at_deadline -> "request_withheld_at_deadline", []
-      | Transport_unavailable evidence ->
-        let evidence = match evidence with
-          | Acceptance_not_asked -> "not_asked"
-          | Acceptance_not_read -> "not_read"
-          | Acceptance_read -> "read"
-        in
-        "transport_unavailable", ["acceptance_frame", `String evidence]
-      | Peer_receipt_missing -> "peer_receipt_missing", []
-      | Invalid_receipt detail -> "invalid_receipt", ["detail", `String detail]
-      | Shim_refused_without_receipt -> "shim_refused_without_receipt", []
+    let detail = match reason with
+      | Transport_unavailable evidence -> ["acceptance_frame", `String (acceptance_name evidence)]
+      | Invalid_receipt detail -> ["detail", `String detail]
+      | Request_not_sent | Request_withheld_at_deadline | Peer_receipt_missing
+      | Shim_refused_without_receipt -> []
     in
-    `Assoc (["status", `String "unavailable"; "reason", `String reason] @ detail)
+    `Assoc
+      ([ "status", `String "unavailable"; "reason", `String (receipt_unavailable_name reason) ] @ detail)
   | Execution_observed (receipt, outcome) ->
     let optional_int = function None -> `Null | Some value -> `Int value in
     `Assoc

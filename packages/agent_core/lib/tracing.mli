@@ -17,6 +17,8 @@ type span_kind =
   | Tool_exec
   | Hook_invoke
 
+val span_kind_to_string : span_kind -> string
+
 type span_attrs =
   { kind : span_kind
   ; name : string

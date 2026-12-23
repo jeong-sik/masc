@@ -104,7 +104,6 @@ val otel_span_kind_to_int : otel_span_kind -> int
 val now_ns : unit -> Int64.t
 val map_span_kind : Tracing.span_kind -> otel_span_kind
 val semantic_attrs : Tracing.span_attrs -> (string * string) list
-val span_kind_to_string : Tracing.span_kind -> string
 val make_span_name : Tracing.span_attrs -> string
 
 (** {1 Instance operations} *)

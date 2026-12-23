@@ -1304,14 +1304,9 @@ let send_to session_id json =
   match outcome with
   | `Absent -> ()
   | `Wrong_kind kind ->
-      let kind_label = match kind with
-        | Observer -> "observer"
-        | Agent_stream -> "agent_stream"
-        | Presence -> "presence"
-      in
       Log.Server.error
         "Targeted JSON-RPC delivery rejected for non-agent session %s (%s)"
-        session_id kind_label
+        session_id (Sse_queue_inventory.kind_to_string kind)
   | `Enqueued -> sync_transport_snapshot ()
   | `Full (client_id, queue_len) ->
       Transport_metrics.inc_broadcast_failure ~target:"send_to" ();

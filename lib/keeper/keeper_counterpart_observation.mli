@@ -8,28 +8,21 @@
 type origin =
   | Connector_attention
 
-(** Who the host says spoke. [Keeper] is another registered Keeper, matched
-    against the registry where the line was produced; its id is [user_id].
-    [Agent_session] is a tool caller that is not a Keeper's own turn; its
-    unverified name is [user_id]. *)
-type authority =
-  | Owner
-  | External
-  | Keeper
-  | Agent_session
-
 type t = {
   origin : origin;
   channel : string;
   workspace_id : string option;
   user_id : string option;
   user_name : string option;
-  authority : authority;
+  authority : Keeper_chat_types.speaker_authority;
+      (** Who the host says spoke. [Keeper] is another registered Keeper,
+          matched against the registry where the line was produced; its id is
+          [user_id]. [Agent_session] is a tool caller that is not a Keeper's
+          own turn; its unverified name is [user_id]. *)
   content : string;
 }
 
 val origin_to_string : origin -> string
-val authority_to_string : authority -> string
 
 val of_external_attention : Keeper_external_attention.item -> t
 (** Preserve the connector-owned actor coordinates and stored content

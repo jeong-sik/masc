@@ -24,6 +24,8 @@ module type S = sig
     | Document_block
     | Audio_block
 
+  val output_block_kind_to_string : output_block_kind -> string
+
   type node_kind =
     | Agent_run of { agent_name : string }
     | Agent_turn of { ordinal : int }

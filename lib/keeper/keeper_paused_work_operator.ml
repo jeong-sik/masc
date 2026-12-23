@@ -176,12 +176,7 @@ let cancellation_result_json (success : Cancellation.success) =
       "already_committed", true, "applied", receipt, None
     | Keeper_registry_event_queue.Transition_committed_followup_failed
         { receipt; stage; detail } ->
-      let stage =
-        match stage with
-        | `Checkpoint -> "checkpoint"
-        | `Wal_compaction -> "wal_compaction"
-        | `Projection -> "projection"
-      in
+      let stage = Keeper_event_queue_persistence.followup_stage_to_string stage in
       ( "committed"
       , false
       , committed_followup_failed_projection

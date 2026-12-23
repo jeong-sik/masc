@@ -593,8 +593,8 @@ let test_world_routes_answer_by_database_state () =
        Alcotest.(check string) "world: still the database source" "world_memory_db"
          (data json |> member "source" |> to_string));
     (match
-       Route.diff_json ~config ~scope:Route.Scope_world
-         ~range:(Route.Range_window Route.Window_24h) ()
+       Route.diff_json ~config ~scope:Scope_world
+         ~range:(Range_window Window_24h) ()
      with
      | Error _ -> Alcotest.fail "an absent database answers an empty diff"
      | Ok json ->
@@ -616,8 +616,8 @@ let test_world_routes_answer_by_database_state () =
     let check_both why =
       check_unavailable ("world " ^ why) (Route.world_json ~config ());
       check_unavailable ("diff " ^ why)
-        (Route.diff_json ~config ~scope:Route.Scope_world
-           ~range:(Route.Range_window Route.Window_24h) ())
+        (Route.diff_json ~config ~scope:Scope_world
+           ~range:(Range_window Window_24h) ())
     in
     check_both "invalid file";
     Sys.rmdir (World_store.db_path ~base_path);
@@ -637,7 +637,7 @@ let check_endpoint name expected data =
   Alcotest.(check bool) "explicit evidence status" true (List.mem_assoc "end_total" (to_assoc range));
   Alcotest.(check (option int)) name expected (range |> member "end_total" |> to_int_option)
 
-let world_range a b : Server_dashboard_http_memory_v2.diff_range =
+let world_range a b : Masc.Memory_diff_projection.diff_range =
   Range_revs {from_rev = a; to_rev = Some b}
 
 let publish ~base_path ?(scope = "workspace") now claim =

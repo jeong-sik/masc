@@ -481,10 +481,7 @@ let authoring_descriptors ~config ~access =
 
 let authoring_tools_to_yojson descriptors =
   let tools = List.concat_map (fun (descriptor : Keeper_tool_descriptor.t) ->
-    let execution = match descriptor.execution with
-      | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Serial -> "serial"
-      | Keeper_tool_descriptor.Ordinary Keeper_tool_descriptor.Concurrent -> "concurrent"
-      | Keeper_tool_descriptor.Terminal -> "terminal" in
+    let execution = Keeper_tool_descriptor.execution_to_string descriptor.execution in
     Keeper_tool_descriptor.keeper_model_names descriptor
     |> List.map (fun name -> name, `Assoc
       [ "name", `String name

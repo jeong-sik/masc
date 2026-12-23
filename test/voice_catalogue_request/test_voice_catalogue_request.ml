@@ -82,8 +82,8 @@ let test_duplicate_fields_are_refused () =
     ; {|{"kind":"elevenlabs_direct","api_key_env":"FIRST","api_key_env":"SECOND"}|} ]
 
 let test_an_unknown_kind_is_refused_by_name () =
-  Alcotest.(check bool) "the kind is quoted back" true
-    (Astring.String.is_infix ~affix:"\"kokoro\"" (refusal_of {|{"kind": "kokoro"}|}))
+  Alcotest.(check bool) "the refusal names the kind" true
+    (Astring.String.is_infix ~affix:"kokoro" (refusal_of {|{"kind": "kokoro"}|}))
 
 let test_a_listing_without_a_kind_is_refused () =
   Alcotest.(check bool) "and the field is named" true

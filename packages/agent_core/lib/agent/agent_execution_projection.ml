@@ -45,7 +45,7 @@ type tool_invocations =
   ; unsettled_attempts : unsettled_tool_attempt list
   }
 
-type output_block_kind =
+type output_block_kind = Event.output_block_kind =
   | Text_block
   | Thinking_block
   | Reasoning_details_block
@@ -53,6 +53,8 @@ type output_block_kind =
   | Image_block
   | Document_block
   | Audio_block
+
+let output_block_kind_to_string = Event.output_block_kind_to_string
 
 type node_kind =
   | Agent_run of { agent_name : string }
@@ -380,22 +382,11 @@ let cursor_of_yojson json =
 
 let cursor_seq (cursor : cursor) = cursor.seq
 
-let output_block_kind = function
-  | Event.Text_block -> Text_block
-  | Event.Thinking_block -> Thinking_block
-  | Event.Reasoning_details_block -> Reasoning_details_block
-  | Event.Redacted_thinking_block -> Redacted_thinking_block
-  | Event.Image_block -> Image_block
-  | Event.Document_block -> Document_block
-  | Event.Audio_block -> Audio_block
-;;
-
 let node_kind = function
   | Event.Agent_run { agent_name } -> Agent_run { agent_name }
   | Event.Agent_turn { ordinal } -> Agent_turn { ordinal }
   | Event.Provider_attempt { ordinal; target } -> Provider_attempt { ordinal; target }
-  | Event.Output_block { ordinal; block_kind = kind } ->
-    Output_block { ordinal; block_kind = output_block_kind kind }
+  | Event.Output_block { ordinal; block_kind } -> Output_block { ordinal; block_kind }
   | Event.Tool_invocation { provider_tool_use_id; tool_name; schedule; completion } ->
     Tool_invocation { provider_tool_use_id; tool_name; schedule; completion }
   | Event.Tool_attempt -> Tool_attempt

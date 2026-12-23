@@ -325,14 +325,7 @@ let read_failure_to_string = function
   | Not_regular_file { kind } ->
     Printf.sprintf
       "image is a %s, not a regular file"
-      (match kind with
-       | Unix.S_REG -> "regular file"
-       | Unix.S_DIR -> "directory"
-       | Unix.S_CHR -> "character device"
-       | Unix.S_BLK -> "block device"
-       | Unix.S_LNK -> "symbolic link"
-       | Unix.S_FIFO -> "named pipe"
-       | Unix.S_SOCK -> "socket")
+      (Resource_requirement.kind_name kind)
   | Unreadable detail -> "image unreadable: " ^ detail
 ;;
 

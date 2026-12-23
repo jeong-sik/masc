@@ -32,6 +32,18 @@ let valid_component name =
 
 let valid_leaf name = valid_component name && not (Fs_compat.is_unpublished_write_name name)
 
+let error_code = function
+  | Storage_error Keeper_storage.Denied -> "not_allowed"
+  | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                  | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
+  | Unavailable | Unsupported_file -> "unavailable"
+  | Invalid_name -> "invalid_name"
+  | Different_file -> "different_file"
+  | Too_large -> "too_large"
+  | Publication_incomplete -> "publication_incomplete"
+  | Publication_uncertain -> "publication_uncertain"
+;;
+
 let error_message = function
   | Invalid_name -> "Choose one file name. Use directory for a shared subfolder."
   | Unavailable -> "The host folder is unavailable. Check its owner and permissions on the host."

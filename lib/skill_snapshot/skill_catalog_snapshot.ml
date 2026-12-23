@@ -177,16 +177,6 @@ let source_operation_to_string = function
   | Read_source_directory -> "read_source_directory"
 ;;
 
-let file_kind_to_string = function
-  | Unix.S_REG -> "regular_file"
-  | S_DIR -> "directory"
-  | S_CHR -> "character_device"
-  | S_BLK -> "block_device"
-  | S_LNK -> "symbolic_link"
-  | S_FIFO -> "fifo"
-  | S_SOCK -> "socket"
-;;
-
 let resolution_to_private_yojson = function
   | Skill_source_config.Resolved path ->
     `Assoc [ "kind", `String "resolved"; "path", `String path ]
@@ -223,7 +213,7 @@ let source_observation_to_private_yojson = function
     `Assoc
       [ "kind", `String "not_directory"
       ; "resolved_path", `String resolved_path
-      ; "file_kind", `String (file_kind_to_string kind)
+      ; "file_kind", `String (Fs_compat.file_kind_to_string kind)
       ]
   | Source_unavailable { resolved_path; operation; detail } ->
     `Assoc
@@ -607,7 +597,7 @@ let source_observation_to_public_yojson = function
   | Source_not_directory { kind; _ } ->
     `Assoc
       [ "kind", `String "not_directory"
-      ; "file_kind", `String (file_kind_to_string kind)
+      ; "file_kind", `String (Fs_compat.file_kind_to_string kind)
       ]
   | Source_unavailable { operation; _ } ->
     `Assoc

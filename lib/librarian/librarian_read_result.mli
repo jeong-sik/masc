@@ -76,6 +76,8 @@ type failed =
   (** The turn log or a byte file of a unit could not be read: an IO error,
       or the file changed while it was read. *)
 
+val failed_to_string : failed -> string
+
 type t =
   | Answered of
       { question : question

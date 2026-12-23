@@ -76,7 +76,7 @@ let test_capacity_exhausted () =
      (retry_after: 7.000s)"
     (Error.to_string
        (Error.CapacityExhausted
-          { scope = Error.CapacityModel
+          { scope = Http_client.Failure_scope_model
           ; affected = [ "gemini-3-pro" ]
           ; retry_after = Some 7.0
           ; detail = "model queue saturated"
@@ -242,7 +242,7 @@ let test_retry_overloaded_unknown_provider_mapping () =
     in
     match err with
     | Error.CapacityExhausted { scope; affected; retry_after; detail } ->
-      check bool "scope" true (scope = Error.CapacityProvider);
+      check bool "scope" true (scope = Http_client.Failure_scope_provider);
       check (list string) "affected" [] affected;
       check (option (float 0.001)) "retry_after" None retry_after;
       check string "detail" "busy" detail
@@ -268,7 +268,7 @@ let test_http_capacity_failure_mapping () =
   in
   match err with
   | Error.CapacityExhausted { scope; affected; retry_after; detail } ->
-    check bool "scope" true (scope = Error.CapacityModel);
+    check bool "scope" true (scope = Http_client.Failure_scope_model);
     check (list string) "affected" [ "gemini-3-pro" ] affected;
     check (option (float 0.001)) "retry_after" (Some 7.0) retry_after;
     check string "detail" "model queue saturated" detail
@@ -479,7 +479,7 @@ let test_provider_failure_remaining_variants_mapping () =
   in
   (match capacity_unknown_provider with
    | Error.CapacityExhausted { scope; affected; detail; _ } ->
-     check bool "account scope" true (scope = Error.CapacityAccount);
+     check bool "account scope" true (scope = Http_client.Failure_scope_account);
      check (list string) "unknown provider has no affected list" [] affected;
      check string "capacity detail" "account queue" detail
    | _ -> fail "expected account CapacityExhausted");
@@ -625,7 +625,7 @@ let test_is_retryable_matrix () =
   retryable (Error.RateLimit { provider = "p"; retry_after = None; detail = "burst" });
   retryable
     (Error.CapacityExhausted
-       { scope = Error.CapacityProvider
+       { scope = Http_client.Failure_scope_provider
        ; affected = [ "p" ]
        ; retry_after = None
        ; detail = "busy"
@@ -691,7 +691,7 @@ let classification_samples : Error.provider_error list =
   ; Error.RateLimit { provider = "p"; retry_after = None; detail = "d" }
   ; Error.HardQuota { provider = "p"; retry_after = None; detail = "d" }
   ; Error.CapacityExhausted
-      { scope = Error.CapacityModel; affected = []; retry_after = None; detail = "d" }
+      { scope = Http_client.Failure_scope_model; affected = []; retry_after = None; detail = "d" }
   ; Error.AuthError { provider = "p"; detail = "d" }
   ; Error.AuthorizationError { provider = "p"; detail = "d" }
   ; Error.ServerError { provider = "p"; code = 500; transient = false; detail = "d" }

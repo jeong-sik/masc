@@ -85,6 +85,8 @@ type credential_carrier =
       (** The catalog states the endpoint takes an API key and the runtime row
           declares no credential block for it. *)
 
+val credential_carrier_to_string : credential_carrier -> string
+
 type config_error =
   | MissingEnvVar of { var_name : string }
   | UnsupportedProvider of { detail : string }

@@ -33,7 +33,7 @@ type stream_production =
   | Streaming_substrate
   | Streaming_done
   | Streaming_unknown
-[@@deriving yojson, show]
+[@@deriving yojson, show, enumerate]
 
 type stream_idle_state =
   | Awaiting_first_event
@@ -52,7 +52,7 @@ type timeout_phase =
   | Stream_idle of stream_production
   | Provider_step
   | Unknown_timeout
-[@@deriving yojson, show]
+[@@deriving yojson, show, enumerate]
 
 type provider_terminal_kind =
   | Session_conflict
@@ -318,6 +318,12 @@ let timeout_phase_to_label = function
     Printf.sprintf "stream_idle:%s" (stream_production_to_label state)
   | Provider_step -> "provider_step"
   | Unknown_timeout -> "unknown_timeout"
+;;
+
+let timeout_phase_of_label label =
+  List.find_opt
+    (fun phase -> String.equal (timeout_phase_to_label phase) label)
+    all_of_timeout_phase
 ;;
 
 type 'clock explicit_deadline =

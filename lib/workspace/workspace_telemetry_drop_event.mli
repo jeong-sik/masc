@@ -22,20 +22,10 @@
 
     @stability Evolving *)
 
-(** Lifecycle kind, mirrored from {!Workspace_hooks.agent_lifecycle_event}.
-    Kept as a distinct sum (rather than re-exporting the [Workspace_hooks]
-    variant) so the wire mapping is owned by this module and adding a
-    lifecycle variant in [Workspace_hooks] does not silently widen the drop
-    counter label set without a deliberate change here. *)
-type lifecycle_kind =
-  | Session_bound
-  | Session_rebound
-  | Session_ended
-
 (** Drop event identifies which Workspace sub-path raised
     [Stdlib.Effect.Unhandled]. *)
 type t =
-  | Agent_lifecycle of lifecycle_kind
+  | Agent_lifecycle of Agent_session_event.t
       (** Lifecycle observer ([observe_agent_lifecycle]) caught
           [Effect.Unhandled] from [Audit_log.log_action] or
           [Telemetry_eio.track_agent_*]. *)
@@ -54,7 +44,7 @@ val family_to_wire : t -> string
 (** Wire label for the [event_kind] Otel_metric_store label. For
     [Agent_lifecycle] this is one of ["session_bound" / "session_rebound" /
     "session_ended"]
-    (matching {!Workspace_hooks.agent_lifecycle_event_to_string}). For
+    (matching {!Agent_session_event.to_string}). For
     [Task_transition] it is
     {!Masc_domain.task_action_to_string} of the carried action
     (["claim" / "start" / "done" / ...]).

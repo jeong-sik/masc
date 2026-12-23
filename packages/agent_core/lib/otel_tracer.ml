@@ -161,15 +161,8 @@ let semantic_attrs (attrs : Tracing.span_attrs) =
 
 (* -- Span name -------------------------------------------------------- *)
 
-let span_kind_to_string = function
-  | Tracing.Agent_run -> "agent_run"
-  | Tracing.Api_call -> "api_call"
-  | Tracing.Tool_exec -> "tool_exec"
-  | Tracing.Hook_invoke -> "hook_invoke"
-;;
-
 let make_span_name (attrs : Tracing.span_attrs) =
-  Printf.sprintf "%s/%s" (span_kind_to_string attrs.kind) attrs.name
+  Printf.sprintf "%s/%s" (Tracing.span_kind_to_string attrs.kind) attrs.name
 ;;
 
 (* -- Instance operations ---------------------------------------------- *)

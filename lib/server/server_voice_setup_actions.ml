@@ -115,30 +115,15 @@ let section_of_string ~what = function
          (Printf.sprintf "%s names an unknown section %S; expected \"tts\" or \"stt\"" what
             other))
 
-(* Refused by name rather than defaulted: a kind this build does not have is a
-   request for something that will not work, and guessing writes the guess to
-   runtime.toml. *)
-let kind_of_string = function
-  | "openai_compat" -> Ok Voice_config.Openai_compat
-  | "elevenlabs_direct" -> Ok Voice_config.Elevenlabs_direct
-  | "voice_mcp" -> Ok Voice_config.Voice_mcp
-  (* The observation emits these two, so refusing them here made the API unable
-     to put back what it had just handed out. They carry no address and run a
-     command instead; [command] stays out of the request because each kind
-     already knows the argv it runs (Voice_runtime_overlay.endpoint_command
-     falls back to it), and a path this route cannot check is not one to take
-     from a caller. *)
-  | "macos_say" -> Ok Voice_config.Macos_say
-  | "espeak_ng" -> Ok Voice_config.Espeak_ng
-  | "whisper_cli" -> Ok Voice_config.Whisper_cli
-  | other ->
-    Error
-      (Invalid_request
-         (Printf.sprintf
-            "unknown endpoint kind %S; expected \"openai_compat\", \
-             \"elevenlabs_direct\", \"voice_mcp\", \"macos_say\", \"espeak_ng\" or \
-             \"whisper_cli\""
-            other))
+(* A kind this build does not have is a request for something that will not
+   work, so it is refused with the text [runtime.toml] gives for it. A kind that
+   runs a command carries no [command] here: each such kind knows the argv it
+   runs (Voice_runtime_overlay.endpoint_command), and a path this route cannot
+   check is not one to take from a caller. *)
+let kind_of_string raw =
+  Voice_config.endpoint_kind_of_string raw
+  |> Result.map_error (fun reason -> Invalid_request reason)
+;;
 
 (* Which section a kind can serve. A kind installed in the section it cannot
    answer is a success report over an endpoint that never runs: voice_mcp is

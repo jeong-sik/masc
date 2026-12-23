@@ -26,6 +26,10 @@ val prepare : base_path:string -> keeper:string -> (t, error) result
 val host_directory : t -> string
 val error_message : error -> string
 
+(** The name of the failure in an answer and in the audit log, such as
+    ["not_allowed"] and ["too_large"]. *)
+val error_code : error -> string
+
 type location =
   | Private
   | Shared of { storage : string; directory : string list }

@@ -524,18 +524,6 @@ let validate_directory = function
       else Error "Invalid shared storage directory component."
 ;;
 
-let exchange_error_code = function
-  | Keeper_host_exchange.Storage_error Storage.Denied -> "not_allowed"
-  | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
-                  | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
-  | Unavailable | Unsupported_file -> "unavailable"
-  | Invalid_name -> "invalid_name"
-  | Too_large -> "too_large"
-  | Different_file -> "different_file"
-  | Publication_incomplete -> "publication_incomplete"
-  | Publication_uncertain -> "publication_uncertain"
-;;
-
 let browse_error_message ~preview_limit = function
   | Keeper_host_exchange.Storage_error Storage.Denied ->
       "Keeper does not hold current read access to this shared storage."
@@ -781,7 +769,7 @@ let make_grant_fields ~authorize =
         in
         match result with
         | Error err ->
-            let code = exchange_error_code err in
+            let code = Keeper_host_exchange.error_code err in
             record_audit ~config ~actor ~action:"shared_storage_transfer"
               ~details:(`Assoc
                 [ "storage", `String (audit_text storage)

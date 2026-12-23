@@ -5,41 +5,12 @@
     workflow rejections. Those are MASC domain outcomes, not provider/runtime
     failures. It also does not decide Keeper lifecycle transitions. *)
 
-(** What a stream was producing when an idle gap ended it. A stall before
-    the first output is {!First_token}; the two "awaiting" labels a reader
-    holds before then are never a {!Stream_idle}. *)
-type stream_production =
-  | Streaming_answer
-  | Streaming_thinking
-  | Streaming_tool_call
-  | Streaming_heartbeat
-  | Streaming_substrate
-  | Streaming_done
-  | Streaming_unknown
-
-type timeout_phase =
-  | First_token
-  | Http_operation
-  | Non_streaming_body
-  | Stream_body
-  | Stream_idle of stream_production
-  | Provider_step
-  | Wall_clock
-  | Capacity_backpressure
-  | Queue
-      (** The wait for a provider admission permit ran out of its bound
-          before the permit was granted; nothing was sent. *)
-  | Unknown_timeout
-
-val timeout_phase_label : timeout_phase -> string
-(** Canonical phase label for public observations. *)
-
 type timeout_source = Keeper_turn_terminal_code.timeout_source =
   | Agent_core_api
   | Agent_core_provider
 
 type provider_timeout =
-  { phase : timeout_phase option
+  { phase : Llm_provider.Http_client.timeout_phase option
   ; source : timeout_source
   }
 

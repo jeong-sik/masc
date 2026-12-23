@@ -335,12 +335,7 @@ let ack_source ?intake_token config
        check_time committed_receipt
      | Keeper_registry_event_queue.Transition_committed_followup_failed
          { stage; detail; _ } ->
-       let stage =
-         match stage with
-         | `Checkpoint -> "checkpoint"
-         | `Wal_compaction -> "wal_compaction"
-         | `Projection -> "projection"
-       in
+       let stage = Keeper_event_queue_persistence.followup_stage_to_string stage in
        Error
          (Committed_projection_failed
             { stage = Source_ack

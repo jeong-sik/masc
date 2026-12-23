@@ -24,6 +24,9 @@ type endpoint_kind =
   | Espeak_ng
   | Whisper_cli
 
+val endpoint_kind_of_string : string -> (endpoint_kind, string) result
+(** [Error] names the kinds this binary has. *)
+
 val endpoint_kind_of_name : string -> endpoint_kind option
 (** The kind this name stands for, or [None] when this binary has no kind by
     that name. A reader that got the name from a running server and cannot name

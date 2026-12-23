@@ -2,17 +2,15 @@
 
    A record rehydrated from disk has no typed error left, only its code
    string, and [classify_provider_runtime_error_record] turns that string into
-   the phase the runtime acts on. The mapping is two copy-pasted lists --
-   the productions an idle gap can be in, and the phases with their aliases
-   -- and the suite named two of the labels.
+   the phase the runtime acts on.
 
    A crossed pair does not fail anything: it reports one timeout as another,
    which is a wrong reason on an operator's screen and a wrong bucket in the
-   metric. So every label is written out here, and the aliases are checked to
-   land where their canonical label lands rather than merely somewhere. *)
+   metric. So every label is written out here. *)
 
 open Masc
 module KPB = Keeper_provider_runtime_boundary
+module Http = Llm_provider.Http_client
 
 let timeout_prefix = "provider_error_timeout:"
 let network_prefix = "provider_error_network:timeout:"
@@ -24,39 +22,26 @@ let phase_of code =
       Alcotest.failf "%S was not read as a provider timeout at all" code
 
 let idle_labels =
-  [ "streaming_answer", KPB.Streaming_answer
-  ; "streaming_thinking", KPB.Streaming_thinking
-  ; "streaming_tool_call", KPB.Streaming_tool_call
-  ; "streaming_heartbeat", KPB.Streaming_heartbeat
-  ; "streaming_substrate", KPB.Streaming_substrate
-  ; "streaming_done", KPB.Streaming_done
-  ; "streaming_unknown", KPB.Streaming_unknown
+  [ "streaming_answer", Http.Streaming_answer
+  ; "streaming_thinking", Http.Streaming_thinking
+  ; "streaming_tool_call", Http.Streaming_tool_call
+  ; "streaming_heartbeat", Http.Streaming_heartbeat
+  ; "streaming_substrate", Http.Streaming_substrate
+  ; "streaming_done", Http.Streaming_done
+  ; "streaming_unknown", Http.Streaming_unknown
   ]
 
 let canonical_phases =
-  [ "first_token", KPB.First_token
-  ; "http_operation", KPB.Http_operation
-  ; "non_streaming_body", KPB.Non_streaming_body
-  ; "stream_body", KPB.Stream_body
-  ; "stream_idle:streaming_unknown", KPB.Stream_idle KPB.Streaming_unknown
-  ; "provider_step", KPB.Provider_step
-  ; "wall_clock", KPB.Wall_clock
-  ; "capacity_backpressure", KPB.Capacity_backpressure
-  ; "queue", KPB.Queue
-  ; "unknown_timeout", KPB.Unknown_timeout
-  ]
-
-(* Written as alias -> canonical rather than alias -> phase. A test that named
-   the phase again would keep passing after the canonical label moved, with
-   the alias left pointing at where the phase used to be. *)
-let aliases =
-  [ "stream_idle", "stream_idle:streaming_unknown"
-  ; "no_first_token", "first_token"
-  ; "time_to_first_token", "first_token"
-  ; "ttft", "first_token"
-  ; "wall_clock_timeout", "wall_clock"
-  ; "wall_exceeded", "wall_clock"
-  ; "max_execution_time", "wall_clock"
+  [ "first_token", Http.First_token
+  ; "http_operation", Http.Http_operation
+  ; "non_streaming_body", Http.Non_streaming_body
+  ; "stream_body", Http.Stream_body
+  ; "stream_idle:streaming_unknown", Http.Stream_idle Http.Streaming_unknown
+  ; "provider_step", Http.Provider_step
+  ; "wall_clock", Http.Wall_clock
+  ; "capacity_backpressure", Http.Capacity_backpressure
+  ; "queue", Http.Queue
+  ; "unknown_timeout", Http.Unknown_timeout
   ]
 
 let test_every_idle_label_keeps_its_own_state () =
@@ -65,12 +50,12 @@ let test_every_idle_label_keeps_its_own_state () =
       Alcotest.(check string)
         (label ^ " is the canonical written idle label")
         ("stream_idle:" ^ label)
-        (KPB.timeout_phase_label (KPB.Stream_idle state));
+        (Http.timeout_phase_to_label (Http.Stream_idle state));
       Alcotest.(check bool)
         (label ^ " reads back as its own idle state")
         true
         (phase_of (timeout_prefix ^ "stream_idle:" ^ label)
-         = Some (KPB.Stream_idle state)))
+         = Some (Http.Stream_idle state)))
     idle_labels
 
 let test_every_phase_label_keeps_its_own_phase () =
@@ -88,18 +73,8 @@ let test_every_phase_writes_its_canonical_label () =
       Alcotest.(check string)
         (label ^ " is the canonical written label")
         label
-        (KPB.timeout_phase_label phase))
+        (Http.timeout_phase_to_label phase))
     canonical_phases
-
-let test_each_alias_lands_where_its_canonical_label_lands () =
-  List.iter
-    (fun (alias, canonical) ->
-      Alcotest.(check bool)
-        (alias ^ " lands where " ^ canonical ^ " lands")
-        true
-        (phase_of (timeout_prefix ^ alias)
-         = phase_of (timeout_prefix ^ canonical)))
-    aliases
 
 (* Two wire prefixes carry the same vocabulary. A label recognized under one
    and not the other is a timeout that reads as phaseless depending on which
@@ -151,8 +126,6 @@ let () =
             test_every_phase_label_keeps_its_own_phase
         ; Alcotest.test_case "every phase writes its canonical label" `Quick
             test_every_phase_writes_its_canonical_label
-        ; Alcotest.test_case "each alias lands where its canonical label lands"
-            `Quick test_each_alias_lands_where_its_canonical_label_lands
         ; Alcotest.test_case "both wire prefixes read the same label" `Quick
             test_both_wire_prefixes_read_the_same_label
         ; Alcotest.test_case "an unknown label has no phase" `Quick

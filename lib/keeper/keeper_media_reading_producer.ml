@@ -573,14 +573,7 @@ let transport_projection = function
       "signal", integer trailer.signal; "timed_out", `Bool trailer.timed_out;
       "shim_error_present", `Bool (Option.is_some trailer.shim_error)]
   | Some (Remote.Execution_unavailable reason) ->
-    let reason = match reason with
-      | Remote.Request_not_sent -> "request_not_sent"
-      | Remote.Request_withheld_at_deadline -> "request_withheld_at_deadline"
-      | Transport_unavailable _ -> "transport_unavailable"
-      | Peer_receipt_missing -> "peer_receipt_missing"
-      | Invalid_receipt _ -> "invalid_receipt"
-      | Shim_refused_without_receipt -> "shim_refused_without_receipt" in
-    `Assoc ["status", `String "unknown"; "reason", `String reason]
+    `Assoc ["status", `String "unknown"; "reason", `String (Remote.receipt_unavailable_name reason)]
 
 let execution_of_reply ~store retained reply =
   let* transport = owner_result (Owner.load_transport ~store retained) in

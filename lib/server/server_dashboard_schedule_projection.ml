@@ -57,28 +57,6 @@ let schedule_counts_json schedules =
        Schedule_domain.all_schedule_statuses)
 ;;
 
-type schedule_payload_support =
-  | Supported
-  | Unsupported
-  | Unknown
-
-let schedule_payload_support (request : Schedule_domain.schedule_request) =
-  match Schedule_payload_projection.support_status request with
-  | Schedule_payload_projection.Supported -> Supported
-  | Schedule_payload_projection.Unsupported -> Unsupported
-  | Schedule_payload_projection.Unknown -> Unknown
-;;
-
-let schedule_payload_support_to_string = function
-  | Supported -> "supported"
-  | Unsupported -> "unsupported"
-  | Unknown -> "unknown"
-;;
-
-let schedule_payload_support_status request =
-  schedule_payload_support request |> schedule_payload_support_to_string
-;;
-
 let schedule_payload_support_json schedules =
   Schedule_payload_projection.support_summary_to_yojson schedules
 ;;
@@ -779,7 +757,7 @@ let schedule_request_dashboard_json
       , match Schedule_payload_projection.kind request with
         | None -> `Null
         | Some kind -> `String kind )
-    ; "payload_support", `String (schedule_payload_support_status request)
+    ; "payload_support", `String ((Schedule_payload_projection.support_status request |> Schedule_payload_projection.support_status_to_string))
     ; ( "payload_dispatch_tool"
         (* Display getter: use the non-logging result variant. The logging
            [dispatch_tool_for_request] emits a WARN per unsupported row on every
@@ -856,7 +834,7 @@ let schedule_live_supported_non_terminal_evidence_json schedules =
          let terminal_or_expired =
            if terminal_or_expired_row then terminal_or_expired + 1 else terminal_or_expired
          in
-         match schedule_payload_support request with
+         match Schedule_payload_projection.support_status request with
          | Supported ->
            let non_terminal = not (Schedule_domain.is_terminal request.status) in
            let supported_non_terminal =

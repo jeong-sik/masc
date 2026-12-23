@@ -245,11 +245,7 @@ let project_receipt config receipt =
       | Ok (Acked row) -> Ack.Fresh row
       | Ok (Already_acked row) -> Ack.Replayed row
       | Ok (Ack_committed_followup_failed {stage; detail; _}) ->
-        let label = match stage with
-          | `Projection -> "projection"
-          | `Checkpoint -> "checkpoint"
-          | `Wal_compaction -> "WAL compaction"
-        in
+        let label = Keeper_event_queue_persistence.followup_stage_to_string stage in
         Ack.Incomplete (Committed_ack_failed (label ^ ": " ^ detail))
   in
   let mismatch = Committed_ack_failed "queue ACK time conflicts with the stored request" in

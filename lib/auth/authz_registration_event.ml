@@ -47,13 +47,6 @@ type error =
   | Invalid_registration_id of Authz_id.error
   | Invalid_identity of Authz_external_identity.body_error
 
-let id_error_to_string : Authz_id.error -> string = function
-  | Authz_id.Empty -> "empty"
-  | Authz_id.Too_long -> "too long"
-  | Authz_id.Invalid_byte { index } -> Printf.sprintf "invalid byte at %d" index
-  | Authz_id.Path_segment -> "a path segment"
-;;
-
 let error_to_string = function
   | Not_an_object -> "the body of an allowlist record is an object"
   | Unknown_event label -> Printf.sprintf "%S is not an event of the allowlist" label
@@ -62,7 +55,7 @@ let error_to_string = function
      that of a removal event and registration_id, in this order, identity an object and the \
      others strings"
   | Invalid_registration_id error ->
-    Printf.sprintf "the registration id is not valid: %s" (id_error_to_string error)
+    Printf.sprintf "the registration id is not valid: %s" (Authz_id.error_to_string error)
   | Invalid_identity error ->
     "the identity is not valid: " ^ Authz_external_identity.body_error_to_string error
 ;;

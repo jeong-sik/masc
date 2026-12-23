@@ -131,7 +131,7 @@ let board_event_note_fields = function
     , Keeper_counterpart_observation.origin_to_string observation.origin
     ; "external_channel", observation.channel
     ; "external_authority"
-    , Keeper_counterpart_observation.authority_to_string observation.authority
+    , Keeper_chat_types.authority_label observation.authority
     ]
     @ (match observation.workspace_id with
        | None -> []

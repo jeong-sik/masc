@@ -1662,15 +1662,7 @@ let candidate_rejection_disposition_to_string
 let safe_provider_failure_kind_to_string : Http_client.provider_failure_kind -> string =
   function
   | Http_client.Capacity_exhausted { scope; retry_after = _; model = _ } ->
-    let scope =
-      match scope with
-      | Http_client.Failure_scope_model -> "model"
-      | Http_client.Failure_scope_account -> "account"
-      | Http_client.Failure_scope_region -> "region"
-      | Http_client.Failure_scope_provider -> "provider"
-      | Http_client.Failure_scope_unknown -> "unknown"
-    in
-    "capacity_exhausted:" ^ scope
+    "capacity_exhausted:" ^ Http_client.provider_failure_scope_to_string scope
   | Http_client.Hard_quota { retry_after = _ } -> "hard_quota"
   | Http_client.Capability_mismatch { capability = _ } -> "capability_mismatch"
   | Http_client.Cli_policy_invalid { tool_name = _; rule = None } -> "cli_policy_invalid"

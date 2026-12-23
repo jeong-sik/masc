@@ -223,7 +223,7 @@ let test_provider_quota_family_threads_hint () =
        { retry_class = KFR.Provider_capacity; retry_after = None })
     (Agent_core.Error.Provider
        (Llm_provider.Error.CapacityExhausted
-          { scope = Llm_provider.Error.CapacityUnknown
+          { scope = Llm_provider.Http_client.Failure_scope_unknown
           ; affected = []
           ; retry_after = None
           ; detail = "pool saturated"

@@ -778,12 +778,7 @@ let turn_terminal_settlement ~label result =
       (Keeper_registry_event_queue.Turn_source_acked
          (Keeper_registry_event_queue.Ack_committed_followup_failed
             { stage; detail; _ })) ->
-    let stage =
-      match stage with
-      | `Checkpoint -> "checkpoint"
-      | `Wal_compaction -> "wal_compaction"
-      | `Projection -> "projection"
-    in
+    let stage = Keeper_event_queue_persistence.followup_stage_to_string stage in
     terminal_settlement Followup_failed
       ~queue_failure:(Printf.sprintf "%s receipt committed but %s follow-up failed: %s"
                         label stage detail)

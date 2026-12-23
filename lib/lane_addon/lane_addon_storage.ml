@@ -93,19 +93,7 @@ let request_of_json = function
 let status name = `Assoc ["status", `String name]
 let success fields = `Assoc (("status", `String "ok") :: fields)
 
-let failure_code = function
-  | Exchange.Storage_error Denied -> "not_allowed"
-  | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
-                  | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
-  | Unavailable | Unsupported_file -> "unavailable"
-  | Invalid_name -> "invalid_name"
-  | Different_file -> "different_file"
-  | Too_large -> "too_large"
-  | Publication_incomplete -> "publication_incomplete"
-  | Publication_uncertain -> "publication_uncertain"
-;;
-
-let failure err = status (failure_code err)
+let failure err = status (Exchange.error_code err)
 
 let record_audit ~base_path ~(lane : Storage.lane) ~loc ~direction ?name ?bytes ?sha256 ~outcome () =
   let config = Workspace.default_config base_path in
@@ -199,9 +187,9 @@ let perform ~base_path ~lane ~fits request =
             | Publication_incomplete | Publication_uncertain -> ())
        | Read (loc, name) ->
            record_audit ~base_path ~lane ~loc ~direction:"from_storage" ~name
-             ~outcome:(Audit_log.Failure (failure_code error)) ()
+             ~outcome:(Audit_log.Failure (Exchange.error_code error)) ()
        | Add (loc, name, _) ->
            record_audit ~base_path ~lane ~loc ~direction:"to_storage" ~name
-             ~outcome:(Audit_log.Failure (failure_code error)) ());
+             ~outcome:(Audit_log.Failure (Exchange.error_code error)) ());
       failure error
 ;;

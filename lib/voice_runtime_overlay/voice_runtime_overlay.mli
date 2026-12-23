@@ -4,7 +4,7 @@
     intentionally live outside the removed provider-adapter boundary; voice is
     separate from LLM provider routing and capability projection. *)
 
-type transport =
+type transport = Voice_config.endpoint_kind =
   | Openai_compat
   | Elevenlabs_direct
   | Voice_mcp

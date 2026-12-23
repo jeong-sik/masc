@@ -62,9 +62,6 @@ export const NOTIFICATION_TOPIC_FEEDS: Readonly<Record<string, readonly Notifica
   runtime_alerts: ['runtime'],
 }
 
-/** Topics whose data a notification is derived from. Unknown ones are ignored. */
-export const NOTIFICATION_TOPICS: ReadonlySet<string> = new Set(Object.keys(NOTIFICATION_TOPIC_FEEDS))
-
 let engineLoading: Promise<NotificationEngine> | null = null
 
 function loadEngine(): Promise<NotificationEngine> {

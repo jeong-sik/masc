@@ -13,8 +13,6 @@ import { taskLoopReadOf } from './pulse-task-loop-reads'
 import { expectStoreReadDeadline } from '../../test-support/relay-deadline'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
-  buildTaskLoopRows,
-  mapRelayTaskLoop,
   PulseTaskLoopCard,
   taskLoopIsEmpty,
   taskLoopNotes,
@@ -46,7 +44,13 @@ const snapshot = {
   unreadableRows: 0,
 }
 
-const reading: TaskLoopReading = mapRelayTaskLoop(snapshot)
+const reading: TaskLoopReading = {
+  approved: 6,
+  rejected: 4,
+  afterRejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
+  verdictsWithoutSubmission: 0,
+  unreadableRows: 0,
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -95,63 +99,42 @@ describe('pulse/pulse-task-loop', () => {
     resetRelayEnvironmentForTest()
   })
 
+  const openCard = (change: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ data: { taskLoop: { ...snapshot, ...change } } })))
+    return render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`).container
+  }
+
+  it('draws each wait, and a dash for one that was not measured', async () => {
+    const card = openCard({})
+    await waitFor(() => expect(verdictsText(card)).toBe('승인 6 · 반려 4 (반려 40%)'))
+    const row = (id: string) => card.querySelector(`[data-loop-row="${id}"] .pulse-kv-v`)?.textContent
+    expect(row('submit_to_verdict')).toBe('p50 5분 · p90 34분 (10건)')
+    expect(row('rejection_to_next_move')).toBe('p50 6분 · p90 4시간 (3건)')
+    expect(row('rejection_to_resubmission')).toBe('—')
+  })
+
+  it.each([
+    ['approved', { approved: -1 }],
+    ['rejected', { rejected: 1.5 }],
+    ['p50Seconds', { submitToVerdict: { samples: 1, p50Seconds: 'fast', p90Seconds: 1 } }],
+    ['unanswered', { afterRejection: { ...snapshot.afterRejection, unanswered: -1 } }],
+  ])('refuses a %s it cannot read instead of drawing a number', async (key, change) => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const card = openCard(change)
+    await waitFor(() => expect(card.querySelector('[data-testid="pulse-task-loop-error"]')?.textContent)
+      .toContain(`${key} 값을 읽을 수 없습니다`))
+    expect(card.querySelector('[data-loop-row="verdicts"]')).toBeNull()
+    errors.mockRestore()
+  })
+
   it('maps the page window to the closed TaskLoopWindow enum', () => {
     expect(taskLoopWindowOf('24h')).toBe('DAY')
     expect(taskLoopWindowOf('7d')).toBe('WEEK')
     expect(taskLoopWindowOf('30d')).toBe('MONTH')
   })
 
-  it('maps a TaskLoopSnapshot union payload', () => {
-    expect(reading).toEqual({
-      windowDays: 7,
-      approved: 6,
-      rejected: 4,
-      submitToVerdict: { samples: 10, p50S: 5 * MINUTE, p90S: 34 * MINUTE },
-      verdictsWithoutSubmission: 0,
-      rejectionToNextMove: { samples: 3, p50S: 6 * MINUTE, p90S: 4 * HOUR },
-      rejectionToResubmission: null,
-      afterRejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
-      unreadableRows: 0,
-    })
-  })
-
-  it('reads TaskLoopUnreadable as a failure carrying the server reason', () => {
-    expect(() =>
-      mapRelayTaskLoop({
-        __typename: 'TaskLoopUnreadable',
-        windowDays: 7,
-        generatedAt: '2026-12-06T00:00:00Z',
-        error: 'events/2026-12/05.jsonl: permission denied',
-      }),
-    ).toThrow('이벤트 기록을 읽지 못했습니다: events/2026-12/05.jsonl: permission denied')
-  })
-
-  it('refuses an answer it cannot read instead of filling in zeros', () => {
-    expect(() => mapRelayTaskLoop(null)).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, __typename: '%other' })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, rejected: undefined })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, approved: -1 })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, approved: 1.5 })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, submitToVerdict: { samples: 1, p50Seconds: 'fast', p90Seconds: 1 } })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, submitToVerdict: undefined })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, afterRejection: undefined })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, afterRejection: { ...snapshot.afterRejection, unanswered: undefined } })).toThrow()
-    expect(() => mapRelayTaskLoop({ ...snapshot, unreadableRows: undefined })).toThrow()
-  })
-
-  it('builds one row per measure, with the share of rejections among the verdicts', () => {
-    expect(buildTaskLoopRows(reading)).toEqual([
-      { id: 'verdicts', label: '판정', value: '승인 6 · 반려 4 (반려 40%)' },
-      { id: 'submit_to_verdict', label: '제출 → 판정', value: 'p50 5분 · p90 34분 (10건)' },
-      { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: 'p50 6분 · p90 4시간 (3건)' },
-      { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: '—' },
-      { id: 'after_rejection', label: '반려 뒤', value: '재제출 1 · 놓음 1 · 취소 1 · 완료 0 · 답 없음 1' },
-    ])
-  })
-
-  it('names no share when the window holds no verdict, and says the window is empty', () => {
-    const quiet: TaskLoopReading = { ...reading, approved: 0, rejected: 0, submitToVerdict: null }
-    expect(buildTaskLoopRows(quiet)[0]).toEqual({ id: 'verdicts', label: '판정', value: '승인 0 · 반려 0' })
+  it('says a window with no verdict is empty', () => {
+    const quiet: TaskLoopReading = { ...reading, approved: 0, rejected: 0 }
     expect(taskLoopIsEmpty(quiet)).toBe(true)
     expect(taskLoopIsEmpty(reading)).toBe(false)
     expect(taskLoopIsEmpty({ ...quiet, rejected: 1 })).toBe(false)

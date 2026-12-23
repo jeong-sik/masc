@@ -271,26 +271,6 @@ export function decodePromptDiff(input: unknown): PromptDiff {
   return decodeDiffShape(input)
 }
 
-export function turnRefOfCapture(capture: PromptCapture): string {
-  return capture.turn_ref
-}
-
-/**
- * The blocks the system prompt carries, read from its partition rather than
- * from a list kept here: the server decides which observations ride the
- * system prompt. Every other block is the extra context (`assembled`).
- */
-export function systemPromptBlocks(capture: PromptCapture): ReadonlySet<PromptBlockId> {
-  const partition = capture.system_prompt_partition
-  if (partition === null) return new Set()
-  const ids = new Set<PromptBlockId>()
-  for (const span of partition.partition.spans) {
-    if (span.source.kind === 'block') ids.add(span.source.block)
-    else if (span.source.reason === 'existing_prefix') ids.add('keeper_instructions')
-  }
-  return ids
-}
-
 export type BlockChangeBadge = 'added' | 'removed' | 'changed' | 'unchanged'
 
 export interface IndexDiffSummary {

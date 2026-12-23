@@ -170,7 +170,6 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast || hasAction
   const hasRawDiag =
     row.runtime_blocker_signature != null
-    || row.runtime_blocker_class != null
     || laneFailures.some((f) =>
       f.failure_kind != null
       || f.provider != null
@@ -256,9 +255,6 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
                 <div className="pulse-raw-diag-body">
                   ${row.runtime_blocker_signature != null && html`
                     <div className="pulse-raw-diag-row mono">signature: ${row.runtime_blocker_signature}</div>
-                  `}
-                  ${row.runtime_blocker_class != null && html`
-                    <div className="pulse-raw-diag-row mono">class: ${row.runtime_blocker_class}</div>
                   `}
                   ${laneFailures.map((f, idx) => {
                     const hasLaneMeta =

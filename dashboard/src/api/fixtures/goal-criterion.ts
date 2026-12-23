@@ -5,5 +5,4 @@
 import type { GoalMeasure } from '../goal-measure'
 
 export const countMeasure: GoalMeasure = { kind: 'count', noun: 'services', total: 3 }
-export const quantityMeasure: GoalMeasure = { kind: 'quantity', unit: 'ms', direction: 'at_most', target: 100 }
 export const doneWhenMeasure: GoalMeasure = { kind: 'done_when', condition: 'the fixture ships' }

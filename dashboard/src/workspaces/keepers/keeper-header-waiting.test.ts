@@ -8,10 +8,11 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { keeperBarSlot, screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperHeader } from './keeper-header'
-import { decodeKeeperRoster, mapRelayKeeperRosterPage } from './keepers-api'
+import { mapRelayKeeperRosterPage } from './keepers-api'
 import rosterQuery, { type KeepersApiRosterQuery } from '../../__generated__/KeepersApiRosterQuery.graphql'
 import { fetchRelayQuery, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makeKeepersRosterGqlEnvelope } from '../../test-support/keepers-graphql'
+import { keeperRosterRows } from '../../test-support/keeper-rows'
 import type { KeeperRosterItem, KeeperWaitingHead } from './types'
 
 const keeper = (heads: readonly KeeperWaitingHead[]): KeeperRosterItem => ({
@@ -128,14 +129,16 @@ describe('the waiting rows of the Keeper header', () => {
       kind: 'candidate', runtime_id: 'earlier-path', attempt: 0, summary: 'attempt detail',
       failure: { cause: { kind: 'provider_quota_exhausted', detail: 'attempt detail' } },
     }
-    const renderHeader = (state: string, disposition: string, final: unknown, recorded?: unknown) => {
-      const [entry] = decodeKeeperRoster({ keepers: [{
+    const renderHeader = (state: string, disposition: string, final: unknown, recorded: unknown = {
+      kind: disposition, reason: 'provider_runtime_error',
+    }) => {
+      const [entry] = keeperRosterRows([{
         ...keeper([]), operator_disposition: disposition, operator_disposition_reason: 'provider_runtime_error',
-        ...(recorded === undefined ? {} : { receipt_disposition: recorded }),
+        receipt_disposition: recorded,
         runtime_lane_observation: {
           state, turn: { ended_at: endedAt }, evidence: { failures: [terminal], terminal: final },
         },
-      }] })
+      }])
       const active_turn = {
         lane: 'chat_operation', started_at_unix: 10,
         preview: {

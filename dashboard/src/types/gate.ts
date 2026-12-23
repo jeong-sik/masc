@@ -293,21 +293,3 @@ export interface DashboardGateResponse {
     judge_lane: GateJudgeLane
   } | null
 }
-
-export interface OperatorActionDescriptor {
-  action_type: string
-  tool_name: string
-  target_type: string
-  description: string
-  confirm_required: boolean
-}
-
-export interface PendingConfirmSummary {
-  actor_filter: string | null
-  filter_active: boolean
-  visible_count: number
-  total_count: number
-  hidden_count: number
-  hidden_actors: string[]
-  confirm_required_actions: OperatorActionDescriptor[]
-}

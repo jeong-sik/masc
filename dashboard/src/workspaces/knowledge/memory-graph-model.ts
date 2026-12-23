@@ -32,20 +32,6 @@ export type WorldEdgeKind =
   | 'refines'
   | 'contradicts'
 
-export function parseWorldEdgeKind(raw: unknown): WorldEdgeKind | null {
-  if (typeof raw !== 'string') return null
-  switch (raw.trim().toLowerCase()) {
-    case 'supersedes':
-      return 'supersedes'
-    case 'refines':
-      return 'refines'
-    case 'contradicts':
-      return 'contradicts'
-    default:
-      return null
-  }
-}
-
 export type GraphTone = 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'brass'
 
 export type GraphNodeStatus =
@@ -462,37 +448,6 @@ export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = 
     bottom: Math.round(Math.max(y1, c1y, c2y, y2)),
   }
   return { pathD, pathBounds, labelX: Math.round(labelX), labelY: Math.round(labelY) }
-}
-
-/**
- * Decode additive `edges[]` emitted by `Query.worldMemory` (MVCC DB).
- * Returns an empty array on legacy ledgers or when no valid edges exist.
- */
-export function decodeWorldMemoryEdges(rawPayload: unknown): readonly WorldMemoryEdge[] {
-  const root = asRecord(rawPayload)
-  if (!root) return []
-  const data = asRecord(root.data) ?? root
-  const rawEdges = data.edges
-  if (!Array.isArray(rawEdges)) return []
-  const out: WorldMemoryEdge[] = []
-  for (const item of rawEdges) {
-    const rec = asRecord(item)
-    if (!rec) continue
-    const fromFactId = asNonEmptyString(rec.from_fact_id)
-    const toFactId = asNonEmptyString(rec.to_fact_id)
-    const kind = parseWorldEdgeKind(rec.kind)
-    if (!fromFactId || !toFactId || !kind || fromFactId === toFactId) continue
-    out.push({
-      fromFactId,
-      toFactId,
-      kind,
-      reason: asNonEmptyString(rec.reason) ?? '',
-      createdSeq: asFiniteNumber(rec.created_seq),
-      createdAt: asFiniteNumber(rec.created_at),
-      actor: asNonEmptyString(rec.actor),
-    })
-  }
-  return out
 }
 
 export function buildCategoryDistribution(

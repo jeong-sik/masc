@@ -9,12 +9,10 @@ import {
   workingTreeFact,
 } from './repos-git-model'
 import {
-  decodeRepoList,
   firstByName,
   formatSpan,
   groupWritesByFile,
   lastSyncFact,
-  parseRepoStatus,
   repoStateFact,
   repoStatusKey,
   repoStatusLabel,
@@ -32,28 +30,6 @@ const change = (path: string, flags: Partial<Record<'staged' | 'unstaged' | 'unt
 })
 
 describe('workspaces/infra repos-model', () => {
-  it('reads the repository list only from the shape the server sends', () => {
-    const row = { id: 'masc', name: 'masc', local_path: 'repos/masc', resolved_local_path: '/srv/repos/masc', status: 'active', auto_sync: true, sync_interval: 300, updated_at: 100 }
-    expect(decodeRepoList({ repositories: [row] })).toEqual([
-      { id: 'masc', name: 'masc', local_path: '/srv/repos/masc', status: { kind: 'active' }, auto_sync: true, sync_interval: 300, updated_at: 100 },
-    ])
-    // No repository is an answer too.
-    expect(decodeRepoList({ repositories: [] })).toEqual([])
-  })
-
-  it('refuses a list answer of another shape instead of reading it as no repository', () => {
-    for (const answer of [{}, { repositories: null }, { error: 'store unreadable' }, 'ok', null, [], { ok: true, data: [] }]) {
-      expect(() => decodeRepoList(answer)).toThrow('no `repositories` list')
-    }
-  })
-
-  it('refuses a list with a row it cannot read, and names the row', () => {
-    const good = { id: 'masc', name: 'masc', status: 'active' }
-    for (const bad of [{ name: 'no-id', status: 'active' }, { id: 'no-name', status: 'active' }, { id: '', name: '' }, 'not a row', null]) {
-      expect(() => decodeRepoList({ repositories: [good, bad] })).toThrow('repositories[1]')
-    }
-  })
-
   describe('decodeGitStatus', () => {
     it('reads a branch that tracks its remote', () => {
       const state = decodeGitStatus({
@@ -125,12 +101,10 @@ describe('workspaces/infra repos-model', () => {
     })
 
     it('shows an unknown repository status as itself, not as healthy', () => {
-      expect(repoStatusLabel(parseRepoStatus('active', undefined))).toEqual({ text: '정상', tone: 'neutral' })
-      expect(repoStatusLabel(parseRepoStatus('cloning', undefined)).text).toBe('가져오는 중')
-      expect(parseRepoStatus('error', 'fetch failed')).toEqual({ kind: 'error', message: 'fetch failed' })
-      expect(parseRepoStatus('error', undefined)).toEqual({ kind: 'error', message: null })
-      expect(repoStatusLabel(parseRepoStatus('archived', undefined))).toEqual({ text: 'archived', tone: 'warn' })
-      expect(repoStatusLabel(parseRepoStatus(undefined, undefined)).text).toBe('상태 미보고')
+      expect(repoStatusLabel({ kind: 'active' })).toEqual({ text: '정상', tone: 'neutral' })
+      expect(repoStatusLabel({ kind: 'cloning' }).text).toBe('가져오는 중')
+      expect(repoStatusLabel({ kind: 'unknown', raw: 'archived' })).toEqual({ text: 'archived', tone: 'warn' })
+      expect(repoStatusLabel({ kind: 'unknown', raw: '' }).text).toBe('상태 미보고')
     })
   })
 

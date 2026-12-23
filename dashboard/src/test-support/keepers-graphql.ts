@@ -28,7 +28,7 @@ function toOwnership(raw: Record<string, unknown>): { readonly kind: string; rea
       const id = ownership.owner_account_id ?? ownership.ownerAccountId ?? ownership.owner_id ?? raw.owner_account_id ?? raw.owner_id ?? null
       return { kind: 'PERSON', ownerAccountId: typeof id === 'string' ? id : null }
     }
-    return { kind: 'UNKNOWN', ownerAccountId: null }
+    return { kind: k.toUpperCase(), ownerAccountId: null }
   }
   const kindStr = String(ownership ?? raw.owner_kind ?? 'unknown').toLowerCase()
   if (kindStr === 'operator') return { kind: 'OPERATOR', ownerAccountId: null }
@@ -41,9 +41,7 @@ function toOwnership(raw: Record<string, unknown>): { readonly kind: string; rea
 
 function toAttention(raw: unknown): { readonly state: string; readonly summary: string | null } {
   if (!isRecord(raw)) return { state: 'CLEAR', summary: null }
-  const state = String(raw.state ?? 'clear').toUpperCase()
-  const mapped = state === 'RETRYING' || state === 'BLOCKED' ? state : 'CLEAR'
-  return { state: mapped, summary: typeof raw.summary === 'string' ? raw.summary : null }
+  return { state: String(raw.state ?? 'clear').toUpperCase(), summary: typeof raw.summary === 'string' ? raw.summary : null }
 }
 
 function toPortrait(raw: unknown): Record<string, unknown> {
@@ -71,7 +69,7 @@ function toPathRest(raw: unknown): Record<string, unknown> {
     return { status: 'SERVING', runtimeId: '', releaseAt: null, releaseBasis: null }
   }
   return {
-    status: String(raw.status ?? 'serving').toUpperCase() === 'RESTING' ? 'RESTING' : 'SERVING',
+    status: String(raw.status ?? 'serving').toUpperCase(),
     runtimeId: typeof raw.runtime_id === 'string' ? raw.runtime_id : '',
     releaseAt: typeof raw.release_at === 'number' ? raw.release_at : null,
     releaseBasis: typeof raw.release_basis === 'string' ? raw.release_basis : null,
@@ -100,8 +98,7 @@ function toRecentTurns(raw: unknown): Record<string, unknown> | null {
 }
 
 function toContextProvenance(raw: unknown): string {
-  const s = String(raw ?? 'unavailable').toUpperCase()
-  return s === 'MEASURED' || s === 'ESTIMATED' ? s : 'UNAVAILABLE'
+  return String(raw ?? 'unavailable').toUpperCase()
 }
 
 function toPreparationReq(raw: unknown): string {

@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  isOperationDeliveryProvenance,
-  operationDeliveryProvenance,
-  sameDeliveryProvenance,
-  sameDeliveryKey,
-} from './keeper-delivery-provenance'
-import {
   decodeKeeperChatDeliveryProvenance,
-  normalizeKeeperStatusPayloadDeliveryProvenance,
 } from './api/schemas/keeper-chat-delivery-provenance'
 
 // Each key below is the object delivery_key_to_yojson writes for one
@@ -34,12 +27,6 @@ const approvalInputs = [
 const inputBinding = { kind: 'autonomous_input_binding', inputs: approvalInputs } as const
 
 describe('keeper chat delivery provenance', () => {
-  it('keeps original connector events distinct from operations and other events', () => {
-    const key = { kind: 'connector_message', event_id: 'original-event' } as const
-    expect(sameDeliveryKey(key, { ...key })).toBe(true)
-    expect(sameDeliveryKey(key, { kind: 'connector_message', event_id: 'next-event' })).toBe(false)
-    expect(sameDeliveryKey(key, { kind: 'operation', operation_id: 'original-event' })).toBe(false)
-  })
 
   it.each([
     [{ kind: 'operation', operation_id: 'kmsg-1' }, { kind: 'accepted_user' }],
@@ -126,94 +113,11 @@ describe('keeper chat delivery provenance', () => {
     ).toBe('invalid')
   })
 
-  it('uses the complete pair for equality', () => {
-    const user = operationDeliveryProvenance('kmsg-1', 'accepted_user')
-    const assistant = operationDeliveryProvenance('kmsg-1', 'terminal_result')
-    expect(sameDeliveryProvenance(user, assistant)).toBe(false)
-    expect(sameDeliveryProvenance(user, { ...user })).toBe(true)
-    expect(isOperationDeliveryProvenance(user, 'kmsg-1', 'accepted_user')).toBe(true)
-    expect(isOperationDeliveryProvenance(user, 'kmsg-1', 'terminal_result')).toBe(false)
-  })
-
-  it('keeps the actual turn and ordered canonical input vector in its identity', () => {
-    const provenance = { delivery_key: autonomousKey, transcript_slot: inputBinding }
-    expect(sameDeliveryProvenance(provenance, {
-      delivery_key: { ...autonomousKey },
-      transcript_slot: { ...inputBinding, inputs: approvalInputs.map(input => ({ ...input })) },
-    })).toBe(true)
-    expect(sameDeliveryProvenance(provenance, {
-      ...provenance, delivery_key: { ...autonomousKey, turn_ref: 'trace-fixture#8' },
-    })).toBe(false)
-    expect(sameDeliveryProvenance(provenance, {
-      ...provenance, transcript_slot: { ...inputBinding, inputs: [...approvalInputs].reverse() },
-    })).toBe(false)
-    expect(sameDeliveryProvenance(provenance, {
-      ...provenance, transcript_slot: { ...inputBinding, inputs: [
-        { approval_id: 'approval-a', input_fingerprint: 'c'.repeat(64) }, approvalInputs[1],
-      ] },
-    })).toBe(false)
-  })
-
-  it('retains authoritative failure after an earlier assistant result', () => {
+  it('reads a settled failure as its own slot', () => {
     const key = { kind: 'operation' as const, operation_id: 'kmsg-settled' }
-    const decoded = decodeKeeperChatDeliveryProvenance(key, { kind: 'settled_failure' })
-    expect(decoded.status).toBe('valid')
-    if (decoded.status !== 'valid') throw new Error('settled failure did not decode')
-    expect(sameDeliveryProvenance(decoded.value, {
-      delivery_key: key, transcript_slot: { kind: 'terminal_result' },
-    })).toBe(false)
-    expect(sameDeliveryProvenance(decoded.value, {
-      delivery_key: key, transcript_slot: { kind: 'settled_failure' },
-    })).toBe(true)
-    expect(normalizeKeeperStatusPayloadDeliveryProvenance({ history_tail: [{
-      role: 'request_failure', delivery_key: key, transcript_slot: { kind: 'settled_failure' },
-    }] })).toEqual({ history_tail: [{
-      role: 'request_failure', delivery_provenance: decoded.value,
-      delivery_provenance_status: 'valid',
-    }] })
-  })
-
-  it('compares every field of a multi-field delivery key', () => {
-    const slot = { kind: 'terminal_result' } as const
-    const decode = (deliveryKey: unknown) => {
-      const decoded = decodeKeeperChatDeliveryProvenance(deliveryKey, slot)
-      if (decoded.status !== 'valid') throw new Error(`fixture did not decode: ${JSON.stringify(deliveryKey)}`)
-      return decoded.value
-    }
-    const checkpoint = decode(checkpointKey)
-    const native = decode(nativeKey)
-    expect(sameDeliveryProvenance(checkpoint, decode({ ...checkpointKey }))).toBe(true)
-    expect(sameDeliveryProvenance(checkpoint, decode({ ...checkpointKey, turn_count: 5 }))).toBe(false)
-    expect(sameDeliveryProvenance(native, decode({ ...nativeKey, continuation_id: 'thread-5' }))).toBe(false)
-    expect(sameDeliveryProvenance(checkpoint, decode({ kind: 'operation', operation_id: 'kmsg-3' }))).toBe(false)
-  })
-
-  it('tells tool delivery slots apart by ordinal and by execution', () => {
-    const key = { kind: 'operation' as const, operation_id: 'kmsg-1' }
-    const delivery = (ordinal: number) => ({ delivery_key: key, transcript_slot: { kind: 'tool_delivery' as const, ordinal } })
-    const call = (executionId: string, ordinal: number) => ({
-      delivery_key: key, transcript_slot: { kind: 'tool_call' as const, execution_id: executionId, ordinal } })
-    expect(sameDeliveryProvenance(delivery(0), delivery(0))).toBe(true)
-    expect(sameDeliveryProvenance(delivery(0), delivery(1))).toBe(false)
-    expect(sameDeliveryProvenance(call('exec-2', 1), call('exec-2', 1))).toBe(true)
-    expect(sameDeliveryProvenance(call('exec-2', 1), call('exec-3', 1))).toBe(false)
-    expect(sameDeliveryProvenance(call('exec-2', 1), call('exec-2', 2))).toBe(false)
-    expect(sameDeliveryProvenance(delivery(1), call('exec-2', 1))).toBe(false)
-  })
-
-  it('normalizes status history through the same closed decoder', () => {
-    expect(normalizeKeeperStatusPayloadDeliveryProvenance({
-      history_tail: [{
-        role: 'user',
-        delivery_key: { kind: 'operation', operation_id: 'kmsg-1' },
-        transcript_slot: { kind: 'accepted_user' },
-      }],
-    })).toEqual({
-      history_tail: [{
-        role: 'user',
-        delivery_provenance: operationDeliveryProvenance('kmsg-1', 'accepted_user'),
-        delivery_provenance_status: 'valid',
-      }],
+    expect(decodeKeeperChatDeliveryProvenance(key, { kind: 'settled_failure' })).toEqual({
+      status: 'valid',
+      value: { delivery_key: key, transcript_slot: { kind: 'settled_failure' } },
     })
   })
 })

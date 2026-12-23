@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RelayTransportError, resetRelayEnvironmentForTest } from '../core/relay-environment'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import {
+  decodeRepositoryAdvance,
   discoverRepositories,
-  fetchRepositoriesList,
   normalizeRepositoryGitStatus,
   removeRepository,
   repositoryAdvanceSummary,
-  requestRepositorySync,
   type RepositoryAdvanceOutcome,
 } from './repositories'
 
@@ -40,10 +39,8 @@ describe('repositories API', () => {
     { state: 'advance_inspect_failed', reason: 'git unavailable' },
   ]
 
-  it.each(advances)('retains and summarizes the actual advance outcome: $state', async advance => {
-    stubFetch({ id: 'a/b', status: 'active', advance, branches: [] })
-    expect(await requestRepositorySync('a/b')).toEqual(advance)
-    expect(mockFetch).toHaveBeenCalledWith('/api/v1/repositories/a%2Fb/sync', expect.objectContaining({ method: 'POST' }))
+  it.each(advances)('retains and summarizes the actual advance outcome: $state', advance => {
+    expect(decodeRepositoryAdvance({ id: 'a/b', status: 'active', advance, branches: [] }, 'a/b')).toEqual(advance)
     expect(repositoryAdvanceSummary(advance).tone).toBe(
       advance.state === 'advanced' || advance.state === 'already_current' ? 'success' : 'warning',
     )
@@ -53,87 +50,14 @@ describe('repositories API', () => {
     {}, { state: 'unknown' }, { state: 'advanced', behind: -1 },
     { state: 'skipped_dirty', staged: 0, unstaged: 0 },
     { state: 'fast_forward_refused', behind: 3 },
-  ])('rejects a malformed outcome: %j', async advance => {
-    stubFetch({ id: 'repo', status: 'active', advance })
-    await expect(requestRepositorySync('repo')).rejects.toThrow('Malformed repository advance outcome')
+  ])('rejects a malformed outcome: %j', advance => {
+    expect(() => decodeRepositoryAdvance({ id: 'repo', status: 'active', advance }, 'repo'))
+      .toThrow('Malformed repository advance outcome')
   })
 
-  it('does not accept another repository as this sync result', async () => {
-    stubFetch({ id: 'other', status: 'active', advance: { state: 'already_current' } })
-    await expect(requestRepositorySync('repo')).rejects.toThrow('Malformed repository sync response')
-  })
-
-  it('fetchRepositoriesList reads configured repositories via Relay Query.repositories', async () => {
-    stubFetch({
-      data: {
-        repositories: [
-          {
-            repositoryId: 'masc',
-            name: 'masc',
-            url: 'https://github.com/jeong-sik/masc',
-            codebase: 'github.com/jeong-sik/masc',
-            resolvedLocalPath: '/Users/worker/ws/workspace/yousleepwhen/masc',
-            defaultBranch: 'main',
-            status: 'ACTIVE',
-            autoSync: true,
-            syncInterval: 300,
-            updatedAt: 1_700_000_000,
-          },
-          {
-            repositoryId: 'broken',
-            name: 'broken',
-            url: '/srv/broken',
-            codebase: null,
-            resolvedLocalPath: '/srv/broken',
-            defaultBranch: '',
-            status: 'ERROR',
-            autoSync: false,
-            syncInterval: 600,
-            updatedAt: 1_700_000_100,
-          },
-        ],
-      },
-    })
-
-    const repos = await fetchRepositoriesList()
-    const requestUrl = String(mockFetch.mock.calls[0]![0])
-    expect(requestUrl).toContain('/graphql?query=')
-    expect(requestUrl).toContain('operationName=RepositoriesListQuery')
-    expect(repos).toEqual([
-      {
-        id: 'masc',
-        name: 'masc',
-        url: 'https://github.com/jeong-sik/masc',
-        codebase: 'github.com/jeong-sik/masc',
-        local_path: '/Users/worker/ws/workspace/yousleepwhen/masc',
-        default_branch: 'main',
-        status: 'active',
-        auto_sync: true,
-        sync_interval: 300,
-        created_at: null,
-        updated_at: 1_700_000_000,
-        git_status: null,
-      },
-      {
-        id: 'broken',
-        name: 'broken',
-        url: '/srv/broken',
-        codebase: null,
-        local_path: '/srv/broken',
-        default_branch: 'main',
-        status: 'error',
-        auto_sync: false,
-        sync_interval: 600,
-        created_at: null,
-        updated_at: 1_700_000_100,
-        git_status: null,
-      },
-    ])
-  })
-
-  it('fetchRepositoriesList throws RelayTransportError when GraphQL returns errors', async () => {
-    stubFetch({ errors: [{ message: 'repository list forbidden' }] })
-    await expect(fetchRepositoriesList()).rejects.toThrow(RelayTransportError)
+  it('does not accept another repository as this sync result', () => {
+    expect(() => decodeRepositoryAdvance({ id: 'other', status: 'active', advance: { state: 'already_current' } }, 'repo'))
+      .toThrow('Malformed repository sync response')
   })
 
   it('does not silently coerce malformed git_status to a clean tree', () => {

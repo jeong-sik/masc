@@ -262,11 +262,10 @@ export interface KeeperRosterItem {
   readonly attention: KeeperAttention
   readonly runtime_blocker_summary: string | null
   readonly runtime_blocker_signature?: string | null
-  readonly runtime_blocker_class?: string | null
   readonly runtime_path_rest?: KeeperPathRest | null
   readonly operator_disposition?: string | null
   readonly operator_disposition_reason?: string | null
-  /** Null means no usable receipt. Older roster servers omit this field. */
+  /** Null means no usable receipt. */
   readonly receipt_disposition?: { readonly kind: string; readonly reason: string } | null
   readonly failing_since?: number | null
   readonly next_action?: string | null

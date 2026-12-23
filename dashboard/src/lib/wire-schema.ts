@@ -512,5 +512,3 @@ export namespace Schema {
     export type Type<S> = S extends WireSchema<infer A> ? A : never
   }
 }
-
-export type ParseError = WireParseError

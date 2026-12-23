@@ -288,7 +288,7 @@ function mapUnavailableReason(
   }
 }
 
-function mapRelayRuntimeObservablesStore(
+export function mapRelayRuntimeObservablesStore(
   entry: RelayStoreObservation,
   context: string,
 ): RuntimeObservablesStoreEntry {
@@ -333,12 +333,6 @@ function mapRelayRuntimeObservablesStore(
     default:
       storeDecodeError(`${context}.read has unknown typename ${JSON.stringify(read.__typename)}`)
   }
-}
-
-export function mapRelayRuntimeObservablesStores(
-  stores: readonly RelayStoreObservation[],
-): RuntimeObservablesStoreEntry[] {
-  return stores.map((entry, index) => mapRelayRuntimeObservablesStore(entry, `stores[${index}]`))
 }
 
 const GIB = 1024 * 1024 * 1024

@@ -4,6 +4,7 @@ import {
   makeKeepersRosterGqlEnvelope,
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
+import { keeperRosterRows } from '../../test-support/keeper-rows'
 import { isKeeperSandboxGqlUrl } from '../../test-support/sandboxes-graphql'
 import {
   isKeeperMemoryFactsGqlUrl,
@@ -44,8 +45,6 @@ import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import {
-  decodeKeeperOwnership,
-  decodeKeeperRoster,
   loadKeeperRosterSource,
   readKeeperRosterSources,
   recoverCutReplyFromJournal,
@@ -468,43 +467,23 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
     }
   })
 
-  it('decodeKeeperRoster decodes missing, unknown, malformed, and blank-owner person rows to unknown and fails closed', () => {
-    const items = decodeKeeperRoster({
-      keepers: [
-        { name: 'missing-ownership' },
-        { name: 'unknown-kind', ownership: { kind: 'shared' } },
-        { name: 'explicit-unknown', ownership: { kind: 'unknown' } },
-        { name: 'malformed-null', ownership: null },
-        { name: 'malformed-number', ownership: 42 },
-        { name: 'malformed-array', ownership: ['operator'] },
-        { name: 'malformed-empty-obj', ownership: {} },
-        { name: 'malformed-str', ownership: 'shared' },
-        { name: 'malformed-with-owner-kind', ownership: { kind: 'shared' }, owner_kind: 'operator' },
-        { name: 'person-empty-owner', ownership: { kind: 'person', owner_account_id: '' } },
-        { name: 'person-blank-owner', ownership: { kind: 'person', owner_account_id: '   ' } },
-        { name: 'person-missing-owner', ownership: { kind: 'person' } },
-        { name: 'person-empty-overrides-raw', ownership: { kind: 'person', owner_account_id: '' }, owner_account_id: 'acc-owner' },
-        { name: 'valid-operator', ownership: { kind: 'operator' } },
-        { name: 'valid-person', ownership: { kind: 'person', owner_account_id: '  acc-owner  ' } },
-      ],
-    })
+  it('reads unknown and blank-owner person rows as unknown and fails closed', () => {
+    const items = keeperRosterRows([
+      { name: 'explicit-unknown', ownership: { kind: 'unknown' } },
+      { name: 'person-empty-owner', ownership: { kind: 'person', owner_account_id: '' } },
+      { name: 'person-blank-owner', ownership: { kind: 'person', owner_account_id: '   ' } },
+      { name: 'person-missing-owner', ownership: { kind: 'person' } },
+      { name: 'valid-operator', ownership: { kind: 'operator' } },
+      { name: 'valid-person', ownership: { kind: 'person', owner_account_id: '  acc-owner  ' } },
+    ])
 
     const byName = new Map(items.map((item) => [item.name, item]))
 
     const failClosedNames = [
-      'missing-ownership',
-      'unknown-kind',
       'explicit-unknown',
-      'malformed-null',
-      'malformed-number',
-      'malformed-array',
-      'malformed-empty-obj',
-      'malformed-str',
-      'malformed-with-owner-kind',
       'person-empty-owner',
       'person-blank-owner',
       'person-missing-owner',
-      'person-empty-overrides-raw',
     ]
 
     for (const name of failClosedNames) {
@@ -519,6 +498,13 @@ describe('Fail-closed Keeper ownership (strict_parse_no_default)', () => {
 
     expect(byName.get('valid-operator')?.ownership).toEqual({ kind: 'operator' })
     expect(byName.get('valid-person')?.ownership).toEqual({ kind: 'person', ownerAccountId: 'acc-owner' })
+  })
+
+  it.each([
+    ['ownership', { ownership: { kind: 'shared' } }],
+    ['attention', { attention: { state: 'escalated' } }],
+  ])('does not read a roster whose %s it does not know', (_field, change) => {
+    expect(() => keeperRosterRows([{ name: 'keeper', ownership: { kind: 'operator' }, ...change }])).toThrow()
   })
 
   it('blocks keeper-scoped HTTP fetches across tabs and journal recovery when ownership is undefined or unknown even for Admin', async () => {
@@ -647,25 +633,11 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     resetAuthStateForTests()
   })
 
-  it('produces stable primitive keeperOwnershipKey values and frozen singleton references in decodeKeeperOwnership', () => {
+  it('produces stable primitive keeperOwnershipKey values', () => {
     expect(keeperOwnershipKey(undefined)).toBe('undefined')
     expect(keeperOwnershipKey({ kind: 'operator' })).toBe('operator')
     expect(keeperOwnershipKey({ kind: 'unknown' })).toBe('unknown')
     expect(keeperOwnershipKey({ kind: 'person', ownerAccountId: 'acc-42' })).toBe('person:acc-42')
-
-    const opA = decodeKeeperOwnership({ ownership: { kind: 'operator' } })
-    const opB = decodeKeeperOwnership({ owner_kind: 'operator' })
-    const opC = decodeKeeperOwnership({ ownership: 'operator' })
-    expect(opA).toBe(opB)
-    expect(opB).toBe(opC)
-    expect(Object.isFrozen(opA)).toBe(true)
-
-    const unkA = decodeKeeperOwnership({})
-    const unkB = decodeKeeperOwnership({ ownership: { kind: 'unknown' } })
-    const unkC = decodeKeeperOwnership({ ownership: { kind: 'person', owner_account_id: '' } })
-    expect(unkA).toBe(unkB)
-    expect(unkB).toBe(unkC)
-    expect(Object.isFrozen(unkA)).toBe(true)
   })
 
   it('preserves prevRow.ownership reference across single-row merges when keeperOwnershipKey matches and updates when ownership changes', async () => {

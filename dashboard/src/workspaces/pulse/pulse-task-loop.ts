@@ -109,14 +109,10 @@ export interface TaskLoopAfterRejection {
 }
 
 export interface TaskLoopReading {
-  readonly windowDays: number
   readonly approved: number
   readonly rejected: number
-  readonly submitToVerdict: TaskLoopDurations | null
   /** Verdicts whose submission is older than the days read: counted, not timed. */
   readonly verdictsWithoutSubmission: number
-  readonly rejectionToNextMove: TaskLoopDurations | null
-  readonly rejectionToResubmission: TaskLoopDurations | null
   readonly afterRejection: TaskLoopAfterRejection
   /** Rows of the event log that did not read and took no part. */
   readonly unreadableRows: number
@@ -149,41 +145,6 @@ function durations(raw: Record<string, unknown>, key: string): TaskLoopDurations
   }
 }
 
-/**
- * Projects a Relay `TaskLoopResult` union payload into a validated reading.
- * `TaskLoopUnreadable` throws with the server's reason so an unread event log
- * always surfaces as a failed read, never as a loop of zeros.
- */
-export function mapRelayTaskLoop(raw: unknown): TaskLoopReading {
-  if (!isRecord(raw)) throw new Error('검증 루프 응답 형식이 잘못되었습니다.')
-  if (raw.__typename === 'TaskLoopUnreadable') {
-    const reason = typeof raw.error === 'string' && raw.error !== '' ? raw.error : '이유 없음'
-    throw new Error(`이벤트 기록을 읽지 못했습니다: ${reason}`)
-  }
-  if (raw.__typename !== 'TaskLoopSnapshot') {
-    throw new Error('검증 루프 응답의 __typename 값을 확인할 수 없습니다.')
-  }
-  const after = raw.afterRejection
-  if (!isRecord(after)) throw new Error('검증 루프 응답에 afterRejection 이 없습니다.')
-  return {
-    windowDays: count(raw, 'windowDays'),
-    approved: count(raw, 'approved'),
-    rejected: count(raw, 'rejected'),
-    submitToVerdict: durations(raw, 'submitToVerdict'),
-    verdictsWithoutSubmission: count(raw, 'verdictsWithoutSubmission'),
-    rejectionToNextMove: durations(raw, 'rejectionToNextMove'),
-    rejectionToResubmission: durations(raw, 'rejectionToResubmission'),
-    afterRejection: {
-      resubmitted: count(after, 'resubmitted'),
-      released: count(after, 'released'),
-      cancelled: count(after, 'cancelled'),
-      completed: count(after, 'completed'),
-      unanswered: count(after, 'unanswered'),
-    },
-    unreadableRows: count(raw, 'unreadableRows'),
-  }
-}
-
 export interface TaskLoopRow {
   readonly id: 'verdicts' | 'submit_to_verdict' | 'rejection_to_next_move' | 'rejection_to_resubmission' | 'after_rejection'
   readonly label: string
@@ -202,23 +163,6 @@ function durationsText(measured: TaskLoopDurations | null): string {
  *  with nothing to follow up is one with no verdict at all. */
 export function taskLoopIsEmpty(reading: Pick<TaskLoopReading, 'approved' | 'rejected'>): boolean {
   return reading.approved + reading.rejected === 0
-}
-
-export function buildTaskLoopRows(reading: TaskLoopReading): readonly TaskLoopRow[] {
-  const verdicts = reading.approved + reading.rejected
-  const rejectedShare = verdicts > 0 ? ` (반려 ${Math.round((reading.rejected / verdicts) * PERCENT)}%)` : ''
-  const after = reading.afterRejection
-  return [
-    { id: 'verdicts', label: '판정', value: `승인 ${reading.approved} · 반려 ${reading.rejected}${rejectedShare}` },
-    { id: 'submit_to_verdict', label: '제출 → 판정', value: durationsText(reading.submitToVerdict) },
-    { id: 'rejection_to_next_move', label: '반려 → 다음 움직임', value: durationsText(reading.rejectionToNextMove) },
-    { id: 'rejection_to_resubmission', label: '반려 → 재제출', value: durationsText(reading.rejectionToResubmission) },
-    {
-      id: 'after_rejection',
-      label: '반려 뒤',
-      value: `재제출 ${after.resubmitted} · 놓음 ${after.released} · 취소 ${after.cancelled} · 완료 ${after.completed} · 답 없음 ${after.unanswered}`,
-    },
-  ]
 }
 
 /** What the rows leave out, said in a sentence each. */

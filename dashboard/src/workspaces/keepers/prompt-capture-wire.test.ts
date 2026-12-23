@@ -8,8 +8,6 @@ import {
   PROMPT_CAPTURE_INDEX_SCHEMA,
   PROMPT_CAPTURE_SCHEMA,
   PROMPT_DIFF_SCHEMA,
-  systemPromptBlocks,
-  turnRefOfCapture,
 } from './prompt-capture-wire'
 
 const span = (source: unknown, bytes: number) => ({
@@ -166,19 +164,6 @@ const diffPayload = (overrides: Record<string, unknown> = {}) => ({
 })
 
 describe('prompt capture wire decoders', () => {
-  it('reads the blocks in assembly order and derives turn_ref', () => {
-    const decoded = decodePromptCapture(capture())
-    expect(decoded.blocks.map((b) => b.id)).toEqual(['keeper_instructions', 'active_goals', 'dynamic_context'])
-    expect(decoded.absolute_turn).toBe(7)
-    expect(turnRefOfCapture(decoded)).toBe('trace-one#7')
-    expect(decoded.system_prompt).toBe('write well.\n\n\ngoal.\n')
-  })
-
-  it('reads which blocks the system prompt carries from its partition', () => {
-    expect([...systemPromptBlocks(decodePromptCapture(capture()))].sort()).toEqual(['active_goals', 'keeper_instructions'])
-    expect(systemPromptBlocks(decodePromptCapture(capture({ system_prompt: null, system_prompt_partition: null }))).size).toBe(0)
-  })
-
   it('refuses a system prompt without its partition, and a partition without its prompt', () => {
     expect(() => decodePromptCapture(capture({ system_prompt_partition: null }))).toThrow()
     expect(() => decodePromptCapture(capture({ system_prompt: null }))).toThrow()

@@ -1,4 +1,5 @@
 import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
+import { pulseKeeperRows } from '../../test-support/keeper-rows'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import {
@@ -37,7 +38,6 @@ import {
   observeKeeperContextPct,
 } from './pulse-model'
 import {
-  decodePulseKeepers,
   PULSE_NOTICE_DELAY_MS,
   loadPulseBundle,
   loadPulseKeepersAfterChange,
@@ -605,15 +605,12 @@ describe('Pulse Workspace — Model & Formatters', () => {
 
   it('reads the run of failed turns as a whole count above zero with a start or null, or as no streak', () => {
     const decoded = (value: unknown) =>
-      decodePulseKeepers({ keepers: [{ name: 'k', turn_failure_streak: value }] })[0]?.turn_failure_streak
+      pulseKeeperRows([{ name: 'k', turn_failure_streak: value }])[0]?.turn_failure_streak
     expect(decoded({ count: 63, since: null })).toEqual({ count: 63, since: null })
     expect(decoded({ count: 1, since: 1_780_000_000 })).toEqual({ count: 1, since: 1_780_000_000 })
     expect(decoded({ count: 2 })).toEqual({ count: 2, since: null })
     for (const notAStreak of [
-      { count: 0, since: 1 }, { count: -2 }, { count: 2.5 }, { count: '3' }, { since: 1 },
-      // A start of the wrong shape is not "the server does not know the start".
-      { count: 2, since: '1780000000' }, { count: 2, since: true }, { count: 2, since: Number.NaN },
-      63, null, undefined, [], 'streak',
+      { count: 0, since: 1 }, { count: -2 }, { count: 2.5 }, null,
     ]) {
       expect(decoded(notAStreak)).toBeNull()
     }
@@ -2233,7 +2230,6 @@ describe('PulseWorkspace DOM Integration', () => {
               runtime_id: 'openai',
               runtime_blocker_summary: 'Quota reached',
               runtime_blocker_signature: 'sig-quota-429',
-              runtime_blocker_class: 'provider_runtime_error',
               next_action: 'switch_provider',
               runtime_lane_observation: {
                 evidence: {

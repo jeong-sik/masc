@@ -61,96 +61,6 @@ let measure_model_input_message_bytes (message : Agent_core.Types.message) =
   String.length (Host.encode_history_message message)
 ;;
 
-let load_compaction_anchor ~base_path ~keeper_name =
-  if String.equal (String.trim base_path) ""
-  then None
-  else (
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-    match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
-    | Ok anchor -> anchor
-    | Error err ->
-      Log.Keeper.warn ~keeper_name "Codex compaction anchor load failed: %s"
-        (Keeper_compaction.store_error_to_string err);
-      None)
-;;
-
-(* [messages] is the offered list, [prefix] its atoms the request left out.
-   A tail's list commits over the whole history: its messages before the base
-   are read first and the prefix moves to the whole list's atoms
-   ({!Keeper_turn_history.whole_for_eviction}), so a tail with no atom of its
-   own left out still archives the atoms before its base. *)
-let commit_compaction_anchor_for_messages
-      ~base_path ~keeper_name ~history_front ~trigger ~prefix messages =
-  if String.equal (String.trim base_path) ""
-     || (prefix <= 0 && Keeper_turn_history.front_first_message history_front = 0)
-  then None
-  else (
-    match
-      Keeper_turn_history.whole_for_eviction
-        history_front messages { Keeper_compaction_atom.prefix; later = [] }
-    with
-    | Error reason ->
-      Log.Keeper.warn ~keeper_name "Codex anchored compaction skipped: %s" reason;
-      load_compaction_anchor ~base_path ~keeper_name
-    | Ok (messages, eviction) ->
-      let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-      match
-        Keeper_compaction.compact_evicted_messages
-          ~keepers_dir
-          ~keeper_id:keeper_name
-          ~trigger
-          ~frame:Keeper_compaction_atom.Message_history
-          ~messages
-          ~eviction
-          ()
-      with
-      | Ok (Some anchor) ->
-        Log.Keeper.info ~keeper_name
-          "Codex anchored compaction committed epoch=%d covers=%s"
-          anchor.epoch_id
-          (Keeper_compaction_atom.coverage_to_string anchor.coverage);
-        Some anchor
-      | Ok None -> load_compaction_anchor ~base_path ~keeper_name
-      | Error err ->
-        Log.Keeper.warn ~keeper_name "Codex anchored compaction commit failed: %s"
-          (Keeper_compaction.store_error_to_string err);
-        load_compaction_anchor ~base_path ~keeper_name)
-;;
-
-let attach_rollover_anchor_if_needed
-      ~rollover_anchor
-      ~commit_evicted_prefix
-      ~minimal_anchor_only
-      ~first_message
-      ~offered
-      ~windowed
-  =
-  if List.exists Runtime_model_input_tail_window.is_working_state windowed
-     || List.exists Runtime_model_input_tail_window.is_compaction_anchor windowed
-  then windowed
-  else (
-    let offered_messages, dropped_atoms =
-      Keeper_compaction.prefix_eviction_of_window ~offered ~windowed
-    in
-    (* A tail ([first_message] past 0) leaves out its messages before the
-       base too, as the whole history would when the window opens past them. *)
-    let leaves_out = dropped_atoms > 0 || first_message > 0 in
-    let anchor =
-      if leaves_out
-      then
-        (match commit_evicted_prefix ~dropped_atoms offered_messages with
-         | Some committed -> Some committed
-         | None -> rollover_anchor)
-      else if minimal_anchor_only
-      then rollover_anchor
-      else None
-    in
-    match anchor with
-    | Some anchor when minimal_anchor_only || leaves_out ->
-      Keeper_compaction.anchor_to_message anchor :: windowed
-    | Some _ | None -> windowed)
-;;
-
 (* The next structural retry boundary, computed from the bounded history
    before source projections append synthetic evidence (for example Gate
    replay). Using the bounded view also means the oracle reaches [None] at the
@@ -198,20 +108,9 @@ let record_next_shrink_capacity
    ladder's capacity cuts inside the range and names a front of its own; the
    later front wins, so the ladder keeps narrowing instead of being widened
    back by the seed. *)
-let minimal_anchor_only_messages messages =
-  let labelled, _ = Runtime_model_input_tail_window.annotate messages in
-  List.filter_map
-    (fun (msg, label) ->
-       match label with
-       | Runtime_model_input_tail_window.Pinned -> Some msg
-       | Runtime_model_input_tail_window.Atom _ -> None)
-    labelled
-;;
-
 let carried_model_input_projection ~input_source
     ?argument_projection
-    ?(rollover_anchor = None)
-    ?(commit_evicted_prefix = fun ~dropped_atoms:_ _ -> None)
+    ?rollover
     ?(minimal_anchor_only = false)
     ~thread_mode
     ~measure_message_bytes
@@ -232,13 +131,14 @@ let carried_model_input_projection ~input_source
     let sent =
       match thread_mode with
       | Runtime_codex_app_server.Start ->
-        attach_rollover_anchor_if_needed
-          ~rollover_anchor
-          ~commit_evicted_prefix
-          ~minimal_anchor_only
-          ~first_message
-          ~offered:messages
-          ~windowed:sent
+        (match rollover with
+         | None -> sent
+         | Some rollover ->
+           Keeper_rollover_anchor.attach
+             rollover
+             ~anchor_only:minimal_anchor_only
+             ~offered:messages
+             ~windowed:sent)
       | Runtime_codex_app_server.Resume _ -> sent
     in
     (match thread_mode with
@@ -266,7 +166,7 @@ let carried_model_input_projection ~input_source
     Host.project_source source_projection sent
   in
   if minimal_anchor_only
-  then finish (minimal_anchor_only_messages messages)
+  then finish (Keeper_rollover_anchor.pinned_messages messages)
   else
     Host.start_range_projection
       ~input_source
@@ -1117,7 +1017,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~rollover ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1156,31 +1056,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
       Claim.find ~base_path ~keeper_name ~client_kind:Codex ~runtime_id
     in
-    let superseded_rejection =
+    let minimal_anchor_only =
       Keeper_official_client_session_store.superseded_input_rejection
         ~expected:stored_session
         ~client_kind:Codex
         ~runtime_id
-    in
-    let minimal_anchor_only =
-      match superseded_rejection with
-      | Keeper_official_client_session_store.Superseding_bootstrap_floor_exceeded ->
-        rollover_eviction_active := true;
-        if not !minimal_anchor_only_latched
-        then (
-          minimal_anchor_only_latched := true;
-          Log.Keeper.info ~keeper_name
-            "Codex superseding Input_rejected(Bootstrap_floor_exceeded) with minimal anchor-only fresh start runtime=%s"
-            runtime_id);
-        true
-      | Keeper_official_client_session_store.Superseding_effect_fenced ->
-        rollover_eviction_active := true;
-        Log.Keeper.info ~keeper_name
-          "Codex superseding Input_rejected(Effect_fenced) on next turn into fresh session runtime=%s"
-          runtime_id;
-        !minimal_anchor_only_latched
-      | Keeper_official_client_session_store.Not_superseding_input_rejection ->
-        !minimal_anchor_only_latched
+      |> Keeper_rollover_anchor.supersede rollover ~runtime_id
     in
     (* Before the plan is read. A moved surface has to change thread_mode and
        the ordinal too, not just what the store writes, or the adapter asks the
@@ -2082,35 +1963,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     Atomic.set successful_tool_completion Successful_tool_completion
   in
   let observed_next_shrink_capacity_bytes = ref None in
-  let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in
-  let minimal_anchor_only_latched = ref false in
-  let rollover_eviction_active = ref false in
-  (* The prefix this run last committed, in its own list's atoms. *)
-  let committed_evicted_atoms = ref None in
-  let shrink_trigger =
-    ref (Keeper_compaction.Provider_context_overflow { provider_limit_tokens = None })
-  in
-  let commit_evicted_prefix ~dropped_atoms offered_messages =
-    (* Asked only when the request leaves something out, so a run that
-       committed nothing yet commits even a tail's zero of its own atoms. *)
-    let leaves_out_more =
-      match !committed_evicted_atoms with
-      | None -> true
-      | Some committed -> dropped_atoms > committed
-    in
-    if !rollover_eviction_active && leaves_out_more
-    then (
-      match
-        commit_compaction_anchor_for_messages
-          ~base_path ~keeper_name ~history_front ~trigger:!shrink_trigger
-          ~prefix:dropped_atoms offered_messages
-      with
-      | Some anchor ->
-        committed_evicted_atoms := Some dropped_atoms;
-        rollover_anchor := Some anchor;
-        Some anchor
-      | None -> !rollover_anchor)
-    else !rollover_anchor
+  let rollover =
+    Keeper_rollover_anchor.start ~client:"Codex" ~base_path ~keeper_name ~history_front
   in
   let measure_message_bytes = measure_model_input_message_bytes in
   (* Whether this run's [tools] include keeper_artifact_read. A turn hook
@@ -2177,18 +2031,11 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (fun ~shrink_attempt ~previous_capacity:previous_capacity_bytes ~capacity:capacity_bytes ->
           Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Codex
             ~runtime_id;
-          rollover_eviction_active := true;
-          shrink_trigger :=
-            if capacity_bytes < unbounded_model_input_capacity_bytes / 2
-            then
-              let observed_bytes =
-                if previous_capacity_bytes = unbounded_model_input_capacity_bytes
-                then min max_int (capacity_bytes * 2)
-                else previous_capacity_bytes
-              in
-              Keeper_compaction.Explicit_hard_limit { capacity_bytes; observed_bytes }
-            else
-              Keeper_compaction.Provider_context_overflow { provider_limit_tokens = None };
+          Keeper_rollover_anchor.shrink
+            rollover
+            ~unbounded_capacity_bytes:unbounded_model_input_capacity_bytes
+            ~previous_capacity_bytes
+            ~capacity_bytes;
           Log.Keeper.warn
             ~keeper_name
             "Codex typed context overflow or input refusal; shrinking provider-bound history: attempt=%d previous_capacity_bytes=%d capacity_bytes=%d"
@@ -2200,7 +2047,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~rollover ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id
@@ -2233,8 +2080,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
             in
             carried_model_input_projection ~input_source
               ?argument_projection
-              ~rollover_anchor:!rollover_anchor
-              ~commit_evicted_prefix
+              ~rollover
               ~minimal_anchor_only
               ~thread_mode
               ~measure_message_bytes

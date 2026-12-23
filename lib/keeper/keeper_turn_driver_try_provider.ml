@@ -1087,18 +1087,6 @@ let keepers_dir_for_base_path base_path =
   else Some (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
 ;;
 
-let load_persisted_compaction_anchor ~base_path ~keeper_name =
-  match keepers_dir_for_base_path base_path with
-  | None -> None
-  | Some keepers_dir ->
-    (match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
-     | Ok anchor -> anchor
-     | Error err ->
-       Log.Keeper.warn ~keeper_name "compaction anchor load failed: %s"
-         (Keeper_compaction.store_error_to_string err);
-       None)
-;;
-
 (* A producer names its eviction over [messages], the list from the
    history's front on, and commits over the whole history's list: atoms are
    named by their turn and their place in it, counted from the whole
@@ -1403,7 +1391,8 @@ let new_attempt_state (ctx : try_provider_ctx) =
         (match ctx.request_input with
          | Sessionless _ -> None
          | Keeper_history _ ->
-           load_persisted_compaction_anchor
+           Keeper_rollover_anchor.latest
+             ~client:"Agent Core"
              ~base_path:ctx.base_path ~keeper_name:ctx.keeper_name)
   ; pending_anchor = ref None
   ; in_run_answer = ref None

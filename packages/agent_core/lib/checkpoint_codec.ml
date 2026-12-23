@@ -220,8 +220,7 @@ let messages_field = "messages"
 
 (* The checkpoint object with its message array cut out, as the fields before
    and after it. [checkpoint_json_with_messages] puts the array back as a JSON
-   tree; [to_pieces_with_encoding_memo] writes already encoded messages between
-   the two halves. *)
+   tree. *)
 let checkpoint_fields_around_messages cp =
   ( [ "version", `Int cp.version
     ; "session_id", `String cp.session_id
@@ -439,13 +438,11 @@ let drop_unencodable_json cp =
     else Some { cp with messages; working_context }
 ;;
 
-let validated_checkpoint_json_exn ~scope cp =
+let to_json cp =
   match to_json_result cp with
   | Ok json -> json
-  | Error error -> invalid_arg (scope ^ ": " ^ Error.to_string error)
+  | Error error -> invalid_arg ("Checkpoint.to_json: " ^ Error.to_string error)
 ;;
-
-let to_json cp = validated_checkpoint_json_exn ~scope:"Checkpoint.to_json" cp
 
 let checkpoint_json_version = function
   | `Assoc fields ->
@@ -491,21 +488,6 @@ let compact = Llm_provider.Compact_json.to_string
 
 let to_string cp = to_json cp |> compact
 
-(* Saves of one checkpoint lineage write a growing message list whose records
-   stay the same objects: [Agent_checkpoint.build_checkpoint] takes
-   [state.messages] as is, and the pipeline appends with [Util.snoc]. The memo
-   keeps each message's validated encoding under that physical identity, so a
-   save encodes, validates, and round-trips only the messages the previous save
-   did not write. Identity rather than [Types.Message_value.equal]: the bytes
-   are durable, and value equality takes [0.0] and [-0.0] for one key. A record
-   rebuilt elsewhere misses and is encoded again. *)
-module Encoded_messages = Hashtbl.Make (struct
-    type t = Types.message
-
-    let equal = ( == )
-    let hash = Types.Message_value.hash
-  end)
-
 (* The validated bytes one message is written as, and the message those bytes
    decode to. A load decodes the same bytes, so [decoded] is the record the
    load gives, which can differ from the record that was saved: the wire does
@@ -514,10 +496,6 @@ type encoded_message =
   { bytes : string
   ; decoded : Types.message
   }
-
-type encoding_memo = { mutable entries : encoded_message Encoded_messages.t }
-
-let create_encoding_memo () = { entries = Encoded_messages.create 0 }
 
 let decode_written_slice ~decode bytes ~off ~len =
   try decode (Llm_provider.Compact_json.from_substring bytes ~off ~len) with
@@ -545,8 +523,6 @@ let validated_message_encoding_of_json json =
   { bytes; decoded }
 ;;
 
-let validated_message_encoding message = validated_message_encoding_of_json (message_to_json message)
-
 (* The header passes: the checkpoint with an empty message array goes through
    the same whole-object validation as [checkpoint_json_result], and the decode
    reads the bytes the header is written as. *)
@@ -560,78 +536,6 @@ let validated_fields_around_messages cp =
     decode_written_bytes ~decode:decode_current_json (compact header)
   in
   (before_messages, after_messages), decoded_header
-;;
-
-let separated separator = function
-  | [] -> []
-  | first :: rest -> first :: List.concat_map (fun item -> [ separator; item ]) rest
-;;
-
-(* [Yojson.Safe.to_string] writes an object as [{"k":v,...}] and an array as
-   [[v,...]] with no whitespace, so these pieces concatenate to [to_string cp].
-   They stay a list: the live canonical checkpoints measured 2026-09-16 were
-   111MB and 107MB, and the writer appends the pieces to the file in order, so
-   joining them here would allocate that whole document a second time on every
-   save. *)
-let encoded_checkpoint_pieces ~before_messages ~after_messages messages =
-  let key name = Yojson.Safe.to_string (`String name) in
-  let field (name, value) = [ key name; ":"; compact value ] in
-  let messages_member =
-    (key messages_field :: ":[" :: separated "," messages) @ [ "]" ]
-  in
-  let members =
-    List.map field before_messages @ (messages_member :: List.map field after_messages)
-  in
-  ("{" :: List.concat (separated [ "," ] members)) @ [ "}" ]
-;;
-
-(* The decoded checkpoint is what [of_string] gives for the concatenated
-   pieces: the header decoded from its own bytes and each message from its
-   own. [decode_current_json] decodes field by field and maps
-   [message_of_json] over the array, so the parts decode as the whole document
-   does. *)
-let to_pieces_with_encoding_memo memo (cp : Checkpoint_types.t) =
-  let next = Encoded_messages.create (List.length cp.messages) in
-  let rec encode_messages rev_encoded = function
-    | [] -> Ok (List.rev rev_encoded)
-    | message :: rest ->
-      let encoding =
-        match Encoded_messages.find_opt memo.entries message with
-        | Some encoded -> Ok encoded
-        | None -> validated_message_encoding message
-      in
-      (match encoding with
-       | Error _ as error -> error
-       | Ok encoded ->
-         Encoded_messages.replace next message encoded;
-         (* A save that starts from the decoded checkpoint passes these. *)
-         Encoded_messages.replace next encoded.decoded encoded;
-         encode_messages (encoded :: rev_encoded) rest)
-  in
-  match
-    let* fields = validated_fields_around_messages cp in
-    let+ messages = encode_messages [] cp.messages in
-    fields, messages
-  with
-  | Ok (((before_messages, after_messages), decoded_header), messages) ->
-    memo.entries <- next;
-    ( encoded_checkpoint_pieces
-        ~before_messages
-        ~after_messages
-        (List.map (fun encoded -> encoded.bytes) messages)
-    , Some
-        { decoded_header with
-          messages = List.map (fun encoded -> encoded.decoded) messages
-        } )
-  | Error _ ->
-    (* A refusal is reported by the whole-checkpoint encoder, whose message
-       names the failing path inside the checkpoint. *)
-    ( [ compact
-          (validated_checkpoint_json_exn
-             ~scope:"Checkpoint.to_pieces_with_encoding_memo"
-             cp)
-      ]
-    , None )
 ;;
 
 (* Two trees print to the same bytes when they are the same tree: floats by
@@ -655,49 +559,6 @@ let rec same_printed_json (left : Yojson.Safe.t) (right : Yojson.Safe.t) =
       right
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _), _ ->
     false
-;;
-
-(* A read message is held only when the save's own encoding of it, with the
-   save's checks, is the document's JSON for it. The held bytes are then what
-   a save writes for the record, and [decoded] is what [of_string] gives for
-   them. A document an older build or another writer produced can carry other
-   bytes for the same message -- fields in another order, text the encoder
-   sanitizes -- and such a message is left for the save to encode. *)
-let held_read_message message json =
-  match
-    let encoded = message_to_json message in
-    let+ () = validate_checkpoint_json ~context:checkpoint_context encoded in
-    encoded
-  with
-  | Ok encoded when same_printed_json encoded json -> Some (compact encoded)
-  | Ok _ | Error _ -> None
-;;
-
-(* [of_json] maps [message_of_json] over the [messages] array in order, so the
-   decoded messages and the array's elements pair one to one. *)
-let of_string_with_encoding_memo s =
-  match Llm_provider.Compact_json.from_string s with
-  | exception Yojson.Json_error msg ->
-    Error
-      (Error.Serialization
-         (JsonParseError { detail = Printf.sprintf "Invalid JSON: %s" msg }))
-  | json ->
-    let+ cp = of_json json in
-    let memo = create_encoding_memo () in
-    let rec hold messages message_jsons =
-      match messages, message_jsons with
-      | message :: messages, message_json :: message_jsons ->
-        (match held_read_message message message_json with
-         | Some bytes ->
-           Encoded_messages.replace memo.entries message { bytes; decoded = message }
-         | None -> ());
-        hold messages message_jsons
-      | [], [] | [], _ :: _ | _ :: _, [] -> ()
-    in
-    (match Yojson.Safe.Util.member messages_field json with
-     | `List message_jsons -> hold cp.messages message_jsons
-     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> ());
-    cp, memo
 ;;
 
 let of_string s =

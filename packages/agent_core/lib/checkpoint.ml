@@ -62,11 +62,4 @@ let message_of_json json =
   let* () = Checkpoint_codec.validate_checkpoint_json ~context:"Checkpoint message" json in
   Checkpoint_codec.message_of_json json
 
-type encoding_memo = Checkpoint_codec.encoding_memo
-
-let create_encoding_memo = Checkpoint_codec.create_encoding_memo
-let to_pieces_with_encoding_memo = Checkpoint_codec.to_pieces_with_encoding_memo
-let of_string_with_encoding_memo = Checkpoint_codec.of_string_with_encoding_memo
 let of_string = Checkpoint_codec.of_string
-let message_count cp = List.length cp.messages
-let token_usage cp = cp.usage

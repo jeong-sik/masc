@@ -52,17 +52,3 @@ val decode_written_slice
   -> len:int
   -> ('a, Error.t) result
 
-(** One caller owns the memo across consecutive saves. Only the codec
-    can populate it, after checking the message and its encoding. *)
-type encoding_memo
-
-val create_encoding_memo : unit -> encoding_memo
-
-val to_pieces_with_encoding_memo
-  :  encoding_memo
-  -> Checkpoint_types.t
-  -> string list * Checkpoint_types.t option
-
-val of_string_with_encoding_memo
-  :  string
-  -> (Checkpoint_types.t * encoding_memo, Error.t) result

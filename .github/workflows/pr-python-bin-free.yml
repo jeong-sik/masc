@@ -59,6 +59,7 @@ jobs:
             test/test_setup_models.py \
             scripts/tests/test_coding_eval_swebench.py \
             scripts/tests/test_install_radio_gc.py \
+            scripts/tests/test_measure_patchbay_head_stalls.py \
             scripts/tests/test_package_exec_shim_notices.py \
             scripts/ci/tests/test_pr_source_changes.py \
             scripts/ci/tests/test_pr_targeted_suites.py \

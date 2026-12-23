@@ -33,8 +33,8 @@ bugs, including atomic-load elimination, pattern matching, and runtime events,
 and hardens several standard-library entry points. Images must be rebuilt to
 include the new compiler; changing the recipe does not update existing images.
 
-`scripts/check-sandbox-ocaml-version.sh` reads the compiler version out of the
-Dockerfile and fails CI when `masc.opam` asks for a different one.
+When `masc.opam` moves to another compiler, change the version in the Dockerfile
+too. No CI job compares the two or builds the image.
 
 ## Everything is baked in
 

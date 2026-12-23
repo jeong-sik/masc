@@ -122,7 +122,7 @@ USER opam
 
 # The base tag pins an older compiler than masc.opam asks for; unpin and move the
 # switch invariant (README.md: Base image and compiler).
-# scripts/check-sandbox-ocaml-version.sh reads the version out of the line below.
+# No CI job compares the version below with masc.opam; change both together.
 RUN opam update --yes \
  && opam pin remove ocaml-base-compiler --yes \
  && opam switch set-invariant ocaml-base-compiler.5.5.2 --yes \

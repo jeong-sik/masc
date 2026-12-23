@@ -366,14 +366,14 @@ describe('NotificationDiffer · runtime alerts', () => {
     read(differ, 'inst-1', [account])
     const raised = read(differ, 'inst-1', [account, assignment], OBSERVED + 1)
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
-      [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/observability/model-lanes'],
+      [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/models'],
     ])
     expect(raised[0]!.body).toContain('alpha, beta')
     const moved: RuntimeAlertRow = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
     const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
     expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
     expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([
-      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/observability/quotas'],
+      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/models'],
     ])
   })
 
@@ -400,7 +400,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     })
     const raised = read(differ, 'inst-1', alerts, OBSERVED + 1)
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
-      [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/observability/quotas'],
+      [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/models'],
     ])
     expect(raised[0]!.body).toContain('claude_a.model')
     const more: RuntimeAlertRow = { kind: 'outside_mac_login', runtimeIds: ['claude_a.model', 'claude_b.model'] }
@@ -433,7 +433,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised[0]).toMatchObject({
       id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
       title: '판정 레인 막힘 · verifier_exact',
-      href: '/observability/model-lanes',
+      href: '/models',
     })
     expect(raised[0]!.body).toContain('claude.a, openai.b')
     expect(raised[0]!.body).toContain('자격·한도')

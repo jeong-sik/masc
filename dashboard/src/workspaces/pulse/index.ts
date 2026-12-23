@@ -66,6 +66,7 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
+import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -1286,6 +1287,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         </div>
       </div>
 
+      <${KeeperForksFleetStrip} />
     </div>
   `
 }

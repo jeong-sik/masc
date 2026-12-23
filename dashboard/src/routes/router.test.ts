@@ -11,7 +11,6 @@ import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
-  initAPlusRouter,
   isRouteLockedForSession,
   isSubtabActive,
   navigate,
@@ -76,20 +75,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityId: 'grimja',
       entityTab: 'chat',
       defaultProvenance: 'LIVE SSE',
-    })
-    for (const path of ['/runtime/lanes?mode=fusion', '#/observability/model-lanes?mode=Fusion']) {
-      expect(resolveRoute(path)).toMatchObject({
-        workspace: 'lanes',
-        subroute: 'workflows',
-        query: { view: 'patchbay' },
-      })
-    }
-    expect(resolveRoute('/runtime/lanes?mode=exact')).toMatchObject({
-      path: '/observability/model-lanes',
-      workspace: 'observability',
-      subroute: 'model-lanes',
-      query: { mode: 'exact' },
-      supportsTimeWindow: true,
     })
     expect(resolveRoute('/runtime/prompts')).toMatchObject({
       path: '/observability/prompts',
@@ -256,29 +241,6 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(offered).toContain('route:obs-prompts')
   })
 
-  it.each([
-    ['/runtime/lanes', '/lanes', { view: 'patchbay' }],
-    ['/runtime/lanes?mode=exact', '/observability/model-lanes', { mode: 'exact' }],
-    ['/observability/model-lanes?mode=fusion', '/lanes', { view: 'patchbay' }],
-    ['/lanes', '/lanes', {}],
-  ] as const)('consumes the pre-hash Fusion option once when opening %s', (hash, path, query) => {
-    const original = window.location.href
-    window.history.replaceState(null, '', `?win=7d&mode=fusion#${hash}`)
-    const stop = initAPlusRouter()
-    try {
-      expect(currentRoute.peek().path).toBe(path)
-      expect(currentRoute.peek().query).toEqual(query)
-      expect(new URLSearchParams(window.location.search).get('win')).toBe('7d')
-      navigate('/runtime/lanes')
-      window.dispatchEvent(new Event('hashchange'))
-      expect(currentRoute.peek().path).toBe('/observability/model-lanes')
-      expect(new URLSearchParams(window.location.search).has('mode')).toBe(false)
-    } finally {
-      stop()
-      window.history.replaceState(null, '', original)
-    }
-  })
-
   it('syncs navigate() into currentRoute and window.location.hash', () => {
     navigate('/observability/quotas')
     expect(currentRoute.value.path).toBe('/observability/quotas')
@@ -287,11 +249,11 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
 
   it('chunks Observability (4), Account (2), and Keeper Detail (5) L1 groups while preserving per-subroute RBAC', () => {
     const obsTabs = WORKSPACE_NAV_BY_ID.observability.subtabs
-    expect(obsTabs.map((t) => t.id)).toEqual(['pulse', 'quotas', 'model-lanes', 'sandboxes'])
+    expect(obsTabs.map((t) => t.id)).toEqual(['pulse', 'quotas', 'tools', 'sandboxes'])
     expect(isSubtabActive(obsTabs[1]!, 'efficiency')).toBe(true)
+    expect(isSubtabActive(obsTabs[1]!, 'job-runs')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
     expect(isSubtabActive(obsTabs[2]!, 'prompts')).toBe(true)
-    expect(isSubtabActive(obsTabs[2]!, 'config')).toBe(true)
     expect(isSubtabActive(obsTabs[3]!, 'repos')).toBe(true)
     expect(isSubtabActive(obsTabs[3]!, 'logs')).toBe(true)
 
@@ -300,8 +262,8 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(resolveSubtabTargetPath('observability', obsTabs[3]!, admin)).toBe('/observability/sandboxes')
     expect(resolveSubtabTargetPath('observability', obsTabs[3]!, worker)).toBe('/observability/repos')
 
-    // Direct URL RBAC stays strict even though the Infra & Runtime L1 groups are member-accessible.
-    expect(resolveRoute('/observability/config').access).toBe('admin')
+    // Direct URL RBAC stays strict even though the Usage and Infra L1 groups are member-accessible.
+    expect(resolveRoute('/observability/job-runs').access).toBe('admin')
     expect(resolveRoute('/observability/sandboxes').access).toBe('admin')
     expect(resolveRoute('/observability/logs').access).toBe('admin')
     expect(resolveRoute('/observability/repos').access).toBe('member')
@@ -333,47 +295,4 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(KEEPER_NAV_GROUPS.flatMap((g) => g.tabs)).toHaveLength(7)
   })
 
-  it('keeps /observability/config and maps /runtime/config to the admin Observability config subroute', () => {
-    expect(resolveRoute('/observability/config')).toMatchObject({
-      path: '/observability/config',
-      workspace: 'observability',
-      subroute: 'config',
-      query: {},
-      access: 'admin',
-    })
-    expect(resolveRoute('/runtime/config?section=params')).toMatchObject({
-      path: '/observability/config',
-      workspace: 'observability',
-      subroute: 'config',
-      query: { section: 'params' },
-      access: 'admin',
-    })
-
-    const configEntry = ROUTE_MANIFEST.find((e) => e.id === 'obs-config')!
-    expect(configEntry).toMatchObject({
-      workspace: 'observability',
-      subroute: 'config',
-      path: '/observability/config',
-      access: 'admin',
-    })
-    expect(configEntry.keywords).toContain('runtime.toml')
-    expect(configEntry.keywords).toContain('실시간 파라미터')
-
-    // initAPlusRouter() keeps #/observability/config without redirecting to #/settings.
-    const original = window.location.href
-    window.history.replaceState(null, '', '#/observability/config?section=params')
-    const stop = initAPlusRouter()
-    try {
-      expect(window.location.hash).toBe('#/observability/config?section=params')
-      expect(currentRoute.peek()).toMatchObject({
-        workspace: 'observability',
-        subroute: 'config',
-        path: '/observability/config',
-        query: { section: 'params' },
-      })
-    } finally {
-      stop()
-      window.history.replaceState(null, '', original)
-    }
-  })
 })

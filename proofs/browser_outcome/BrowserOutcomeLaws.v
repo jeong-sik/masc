@@ -7,7 +7,7 @@
     The host starts a script in the process of ego and reads one answer line.
     The process can end at any point, and its line can be lost. *)
 
-From Stdlib Require Import Bool List.
+From Stdlib Require Import Bool List String.
 Import ListNotations.
 
 (** ---- A run that gave no result ---- *)
@@ -85,6 +85,25 @@ Definition after_a_new_tab (said : word) (listed downloads_read : bool) : moved 
     | No_word => Move_not_known
     end
   else Done_in_part.
+
+(** ---- A new tab that threw ---- *)
+
+(** The tabs of the Space, by the id that the browser gave each. *)
+Inductive tabs_read :=
+  | Tabs (ids : list string)
+  | Tabs_unread.
+
+(** Asking ego for a new tab threw. It throws when it refuses, and nothing says
+    that it cannot throw after it made the tab. The tabs were read before and
+    after. *)
+Definition after_a_new_tab_threw (before after : tabs_read) : told :=
+  match before, after with
+  | Tabs were, Tabs are =>
+      if forallb (fun id => existsb (String.eqb id) were) are then Nothing_done else Not_known
+  | Tabs _, Tabs_unread => Not_known
+  | Tabs_unread, Tabs _ => Not_known
+  | Tabs_unread, Tabs_unread => Not_known
+  end.
 
 (** ---- An edit inside the page ---- *)
 
@@ -205,6 +224,33 @@ Theorem a_new_tab_is_never_forgotten :
 Proof.
   intros [| |] [|] [|] H; cbn; auto. all: destruct (H eq_refl).
 Qed.
+
+(** When asking for a tab threw, "nothing was done" is said exactly when no tab
+    is there that was not there before. A plain refusal keeps that answer. *)
+Theorem a_tab_that_was_made_is_never_denied :
+  forall before after,
+    after_a_new_tab_threw before after = Nothing_done
+    <-> exists were are, before = Tabs were /\ after = Tabs are /\ incl are were.
+Proof.
+  assert (L : forall were are,
+    forallb (fun id => existsb (String.eqb id) were) are = true <-> incl are were).
+  { intros were are. rewrite forallb_forall. split; intros H id Hin.
+    - apply H in Hin. apply existsb_exists in Hin. destruct Hin as (other & Hin & E).
+      apply String.eqb_eq in E. subst other. exact Hin.
+    - apply existsb_exists. exists id. split; [apply H; exact Hin | apply String.eqb_refl]. }
+  intros [were|] [are|]; unfold after_a_new_tab_threw;
+    try (split; [discriminate | intros (x & y & Hx & Hy & _); discriminate]).
+  split.
+  - destruct (forallb (fun id => existsb (String.eqb id) were) are) eqn:E; [|discriminate].
+    intros _. apply L in E. exists were, are. repeat split. exact E.
+  - intros (x & y & Hx & Hy & H). injection Hx as <-. injection Hy as <-.
+    apply L in H. rewrite H. reflexivity.
+Qed.
+
+Example a_tab_made_before_the_throw_is_told :
+  after_a_new_tab_threw (Tabs ["T1"%string]) (Tabs ["T1"%string; "T2"%string]) = Not_known
+  /\ after_a_new_tab_threw (Tabs ["T1"%string]) (Tabs ["T1"%string]) = Nothing_done.
+Proof. split; reflexivity. Qed.
 
 (** A step counts as done only when nothing threw and ego still lists the tab. *)
 Theorem a_step_is_done_only_with_evidence :

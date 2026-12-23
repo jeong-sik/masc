@@ -81,7 +81,9 @@ When the game writes a file (its own save), the lane keeps it under
 `<worker-base-path>/.masc/dos/saves/<program>/` and mounts it at the next load, so an in-game
 save survives an eject or worker replacement with the same persistent state volume. Save through the game's own menu
 before a long pause. A save that did not reach disk is listed in `unsaved`
-on the call that wrote it; the call itself still happened.
+on the call that wrote it; the call itself still happened. A key that the
+lane could not write to its key ledger is not pressed: as the first key the
+call is refused, and after an earlier key it is named in `unsaved`.
 
 `masc_dos_save` keeps the whole machine under a slot name — CPU, memory,
 screen, open files and the key ledger — without moving it, and anyone may

@@ -5,6 +5,9 @@
     play no more. The host reads who is there and gives the worker its word. The
     worker keeps the pad and checks that word again before the machine moves.
 
+    How far a call got says once what becomes of the pad and what a caller whose
+    call failed is told. The MSX machine has no pad and asks only the second.
+
     The caller reads the facts and carries out the answer.
 
     Design: docs/rfc/RFC-every-add-on-worker-runs-in-ocaml-and-calls-the-extracted-proofs.md
@@ -269,11 +272,36 @@ Definition recheck (caller : option string) (a : ask) (word : option admission)
       end
   end.
 
-(** ---- Who holds the pad afterwards ---- *)
+(** ---- How a call ended ---- *)
+
+(** What a call may do. *)
+Inductive call_effect :=
+  | Reads_only
+  | Changes_state.  (** It moves the machine, hands the pad on or writes a file. *)
+
+(** How far a call got. *)
+Inductive reach :=
+  | Not_begun  (** It was refused, or it failed before it changed the machine or a save. *)
+  | Broke_off  (** It failed after it began. *)
+  | Answered.
 
 Inductive ending :=
   | Ran  (** The machine moved, or may have. *)
   | Nothing_happened.  (** This is what the caller is told. *)
+
+(** The pad goes by this answer, and a caller whose call failed is told it. *)
+Definition ending_of (can : call_effect) (got : reach) : ending :=
+  match can with
+  | Reads_only => Nothing_happened
+  | Changes_state =>
+      match got with
+      | Not_begun => Nothing_happened
+      | Broke_off => Ran
+      | Answered => Ran
+      end
+  end.
+
+(** ---- Who holds the pad afterwards ---- *)
 
 Definition after_call (before : pad) (who : string) (a : ask) (how : ending) : pad :=
   match how with
@@ -622,6 +650,61 @@ Proof.
   - rewrite E in H. unfold lane in H. rewrite He in H. cbn [after_call] in H.
     destruct (held_by_another now w); exact H.
   - rewrite E in H. unfold lane, held_by_another in H. rewrite He in H. discriminate H.
+Qed.
+
+(** What really became of a call. Nobody outside the machine sees it. *)
+Inductive really :=
+  | Never_began
+  | Stopped_midway (it_did : bool)
+  | Went_through (it_did : bool).
+
+Definition changed_something (what : really) : bool :=
+  match what with
+  | Never_began => false
+  | Stopped_midway it_did => it_did
+  | Went_through it_did => it_did
+  end.
+
+(** What can be seen of it. A call that only reads changes nothing, however it
+    ends. *)
+Inductive seen_as : call_effect -> really -> reach -> Prop :=
+  | It_was_turned_away : forall can, seen_as can Never_began Not_begun
+  | A_read_failed : seen_as Reads_only (Stopped_midway false) Broke_off
+  | A_read_answered : seen_as Reads_only (Went_through false) Answered
+  | A_move_failed : forall it_did, seen_as Changes_state (Stopped_midway it_did) Broke_off
+  | A_move_answered : forall it_did, seen_as Changes_state (Went_through it_did) Answered.
+
+(** Nobody is told that nothing happened when something did. *)
+Theorem nothing_happened_is_true :
+  forall can what got,
+    seen_as can what got -> ending_of can got = Nothing_happened -> changed_something what = false.
+Proof.
+  intros can what got H. destruct H as [can| | |it_did|it_did]; cbn; intros E;
+    try reflexivity; discriminate E.
+Qed.
+
+(** A doubt is told only where there is one: another call that looks the same
+    did change something. A read leaves none, and neither does a call that never
+    began. *)
+Theorem a_doubt_is_told_only_where_there_is_one :
+  forall can what got,
+    seen_as can what got -> ending_of can got = Ran ->
+    exists other, seen_as can other got /\ changed_something other = true.
+Proof.
+  intros can what got H. destruct H as [can| | |it_did|it_did]; intros E.
+  - destruct can; discriminate E.
+  - discriminate E.
+  - discriminate E.
+  - exists (Stopped_midway true). split; [apply A_move_failed | reflexivity].
+  - exists (Went_through true). split; [apply A_move_answered | reflexivity].
+Qed.
+
+(** To call a failed read a doubt would break that law. *)
+Example a_failed_read_leaves_no_doubt :
+  ending_of Reads_only Broke_off = Nothing_happened
+  /\ ~ exists what, seen_as Reads_only what Broke_off /\ changed_something what = true.
+Proof.
+  split; [reflexivity|]. intros (what & H & E). inversion H. subst what. discriminate E.
 Qed.
 
 (** A pass reaches somebody who is at the machine. *)

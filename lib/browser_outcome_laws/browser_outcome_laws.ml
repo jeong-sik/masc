@@ -1,4 +1,20 @@
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type run_end =
 | Never_started
 | Refused_before
@@ -55,6 +71,26 @@ let after_a_new_tab said listed = function
    | It_threw -> Done_in_part
    | No_word -> Move_not_known)
 | false -> Done_in_part
+
+type tabs_read =
+| Tabs of string list
+| Tabs_unread
+
+(** val after_a_new_tab_threw : tabs_read -> tabs_read -> told **)
+
+let after_a_new_tab_threw before after =
+  match before with
+  | Tabs were ->
+    (match after with
+     | Tabs are ->
+       if forallb (fun id -> existsb ((=) id) were) are
+       then Nothing_done
+       else Not_known
+     | Tabs_unread -> Not_known)
+  | Tabs_unread ->
+    (match after with
+     | Tabs _ -> Not_known
+     | Tabs_unread -> Not_known)
 
 (** val after_a_page_refusal : bool option -> told **)
 

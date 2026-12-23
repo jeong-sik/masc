@@ -59,11 +59,18 @@ type error =
   | Unreadable of string
   | Held_by of string
   | Guest_fault of string
+  | Mark_gone of string
   | Unsaveable of string
   | Checkpoint_refused of Machine_checkpoint.error
   | Other_program of { expected : string; loaded : string }
   | Would_discard_previous_autosave of held_autosave Saves.discard
   | No_room of Machine_checkpoint.no_room
+
+(* What a resume mark that is not there means for the caller. *)
+let no_resume =
+  "the mark that lets a restart resume the autosave is not there now, so a restart loads no \
+   machine by itself until a game has run again"
+;;
 
 let error_to_string = function
   | Activity_disabled -> "machines.dos is off; enable it before new machine work"
@@ -79,6 +86,7 @@ let error_to_string = function
   | Guest_fault message ->
     "the program ran something this machine does not implement, and stopped there: "
     ^ message
+  | Mark_gone message -> message ^ "; " ^ no_resume
   | Unsaveable message -> "the machine cannot be checkpointed right now, so nothing was written: " ^ message
   | Checkpoint_refused e -> Machine_checkpoint.error_to_string e
   | Other_program { expected; loaded } ->
@@ -99,6 +107,15 @@ let error_to_string = function
       kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
     "the saved slots cannot be counted, so nothing was written: " ^ message
+;;
+
+(* How far the call got that failed with this error. *)
+let reach : error -> Pad.reach = function
+  | Guest_fault _ -> Broke_off
+  | Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Unreadable _
+  | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _ | Other_program _
+  | Would_discard_previous_autosave _ | No_room _ ->
+    Not_begun
 ;;
 
 open Result.Syntax
@@ -479,9 +496,8 @@ let keep_previous_autosave ~dir =
    removes it. It is removed whenever the autosave stops holding what the
    machine is: a load or a restore of another slot installs a different
    machine, the program exits, an autosave fails, a run ends without one (a
-   guest fault, a ledger that will not take a line, an exception), or the
-   machine is ejected. The name has no checkpoint extension, so no listing of
-   the directory shows it as a slot. *)
+   guest fault, an exception), or the machine is ejected. The name has no
+   checkpoint extension, so no listing of the directory shows it as a slot. *)
 let resume_mark_path ~dir = Filename.concat dir "autosave.current"
 
 let set_resume_mark ~dir =
@@ -550,11 +566,30 @@ let refused_for_mark ~nothing_was message =
        nothing_was message)
 ;;
 
-(* [reason] with why the mark is still there, so a removal that fails is
-   reported beside what made it necessary and never dropped. *)
-let reason_and_mark reason = function
-  | None -> reason
-  | Some message -> reason ^ "; " ^ mark_not_removed message
+(* A load or a restore that fails once [leave] has answered. The machine it
+   would have replaced goes on, but the mark may be gone by then, and only this
+   caller can hear of it before that machine's next autosave sets it again. *)
+let failed_after_leaving ~dir ~nothing_was message =
+  let said = Printf.sprintf "nothing was %s: %s" nothing_was message in
+  if Sys.file_exists (resume_mark_path ~dir) then Unreadable said else Mark_gone said
+;;
+
+(* What became of the mark after a run that broke off or an autosave that
+   failed: gone, or still there and why. *)
+let mark_after_break = function
+  | None -> no_resume
+  | Some message -> mark_not_removed message
+;;
+
+(* [error] with what became of the mark. Only a run that broke off takes the
+   mark away with it, so the others have nothing to add. *)
+let error_and_mark error still_marked =
+  match error with
+  | Guest_fault reason -> Guest_fault (reason ^ "; " ^ mark_after_break still_marked)
+  | ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Unreadable _
+    | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _ | Other_program _
+    | Would_discard_previous_autosave _ | No_room _ ) as error ->
+    error
 ;;
 
 let with_machine f =
@@ -573,32 +608,30 @@ let with_machine f =
    Whoever moves the machine first holds it; everyone else is refused before
    anything happens and can still watch. The holder hands it on with [pass].
    A refused call takes nothing. *)
-(* A call that runs the guest can fail two ways that are not the caller's
-   arguments: the core meets an instruction it does not implement (ocaml-dos
-   raises rather than misbehave quietly), or the ledger file will not take a
-   line. Both come back as errors, not exceptions out of the tool. *)
+(* A run can meet an instruction the core does not implement (ocaml-dos raises
+   rather than misbehave quietly). That comes back as an error, not as an
+   exception out of the tool. *)
 (* A run's samples join [st.sound] before the count moves, so the clip sealed
    at the new count holds them. A run that raises leaves its samples in the
    core, and the next run's take carries them. *)
 let running st f =
   publish_running ();
+  let count (got : Pad.reach) =
+    match Pad.ending_of Changes_state got with
+    | Pad.Ran -> mark_change ()
+    | Pad.Nothing_happened -> publish_stable ()
+  in
   let result =
     match f () with
     | result -> result
     | exception Cpu86.Unsupported message -> Error (Guest_fault message)
-    | exception Sys_error message -> Error (Unreadable message)
     | exception exn ->
       let backtrace = Printexc.get_raw_backtrace () in
-      mark_change ();
+      count Broke_off;
       Printexc.raise_with_backtrace exn backtrace
   in
   record_sound st;
-  (match result with
-   | Ok _ | Error (Unreadable _ | Guest_fault _) -> mark_change ()
-   | Error
-       ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-       | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) ->
-     publish_stable ());
+  count (match result with Ok _ -> Answered | Error error -> reach error);
   result
 ;;
 
@@ -619,41 +652,29 @@ let with_control ~who f =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
-      (* Taken before the call so the observation it returns names the new
-         holder, and given back if the call is refused. *)
       let before = st.controller in
-      let pad_if ending = Pad.after_call before who Play ending in
-      st.controller <- pad_if Ran;
-      let result =
-        match running st (fun () -> f st) with
-        | result -> result
-        | exception exn ->
-          (* Not one of the outcomes [running] types, so nothing says the call
-             ran. The caller is about to be told it failed, and must not be
-             left holding the pad for a call it was told did nothing. The
-             guest may have moved without an autosave, so the mark goes; a
-             removal that fails goes on the activity feed, since the
-             exception is the answer. *)
-          let backtrace = Printexc.get_raw_backtrace () in
-          st.controller <- pad_if Nothing_happened;
-          Option.iter
-            (fun message -> note_activity ~who (mark_not_removed message))
-            (leave ~dir:st.checkpoint_dir Saves.leave);
-          Printexc.raise_with_backtrace exn backtrace
+      let pad_after got = Pad.after_call before who Play (Pad.ending_of Changes_state got) in
+      (* Taken before the call, as after one that answers, so the observation
+         it returns names the new holder. *)
+      st.controller <- pad_after Answered;
+      (* Whose the pad is once a call failed, and why the mark is still there.
+         A run that broke off may have moved the machine and wrote no autosave,
+         so the last one no longer holds what the machine is. *)
+      let failed (got : Pad.reach) =
+        st.controller <- pad_after got;
+        match got with
+        | Broke_off -> leave ~dir:st.checkpoint_dir Saves.leave
+        | Not_begun | Answered -> None
       in
-      match result with
-      | Ok _ -> result
-      (* The call ran and ended without an autosave: the machine may have
-         moved past it, so the autosave no longer holds what it is. *)
-      | Error (Unreadable message) ->
-        Error (Unreadable (reason_and_mark message (leave ~dir:st.checkpoint_dir Saves.leave)))
-      | Error (Guest_fault message) ->
-        Error (Guest_fault (reason_and_mark message (leave ~dir:st.checkpoint_dir Saves.leave)))
-      | Error
-          ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
-          | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) ->
-        st.controller <- pad_if Nothing_happened;
-        result)
+      match running st (fun () -> f st) with
+      | Ok _ as answered -> answered
+      | Error error -> Error (error_and_mark error (failed (reach error)))
+      | exception exn ->
+        (* The exception is the answer, so what became of the mark goes on the
+           activity feed. *)
+        let backtrace = Printexc.get_raw_backtrace () in
+        note_activity ~who (mark_after_break (failed Broke_off));
+        Printexc.raise_with_backtrace exn backtrace)
 ;;
 
 (* ---------- observation ---------- *)
@@ -732,19 +753,43 @@ let entry_json e : Yojson.Safe.t =
     [ ("step", `Int e.at_step); ("who", `String e.who); ("key", `String e.key_name) ]
 ;;
 
-(* The file first, then the list. A failed append -- a full disk, a mode
-   changed under the process -- raises out of here before the key reaches the
-   ring, so recording it first would leave a key in [ledger ()] that the guest
-   never got and no file remembers. *)
+(* The file first, then the list, and the input goes in only after [Ok]. So an
+   input that the file did not take -- a full disk, a mode changed under the
+   process -- never reaches the guest and is not in [ledger ()]. The line sits
+   in the channel's buffer until it is flushed, and [with_open_gen] closes with
+   [close_out_noerr], which drops a failed write without a word; the flush
+   inside makes that failure an [Error]. A line that fitted only in part is cut
+   off again once the channel is closed, or the next one would be glued to it. *)
 let append_entry st e =
-  Out_channel.with_open_gen
-    [ Open_append; Open_creat; Open_wronly ]
-    0o644
-    st.ledger_path
-    (fun oc ->
-      output_string oc (Yojson.Safe.to_string (entry_json e));
-      output_char oc '\n');
-  st.entries <- e :: st.entries
+  let not_taken message =
+    Error (Printf.sprintf "the input ledger did not take %s: %s" e.key_name message)
+  in
+  match
+    Out_channel.with_open_gen
+      [ Open_append; Open_creat; Open_wronly ]
+      0o644
+      st.ledger_path
+      (fun oc ->
+        let whole_lines = Out_channel.length oc in
+        match
+          output_string oc (Yojson.Safe.to_string (entry_json e));
+          output_char oc '\n';
+          flush oc
+        with
+        | () -> Ok ()
+        | exception Sys_error message -> Error (message, whole_lines))
+  with
+  | Ok () ->
+    st.entries <- e :: st.entries;
+    Ok ()
+  | Error (message, whole_lines) ->
+    (match Unix.LargeFile.truncate st.ledger_path whole_lines with
+     | () -> not_taken message
+     | exception Unix.Unix_error (error, _, _) ->
+       not_taken
+         (Printf.sprintf "%s, and what it did take of the line may still be there: %s" message
+            (Unix.error_message error)))
+  | exception Sys_error message -> not_taken message
 ;;
 
 (* ---------- time ---------- *)
@@ -964,11 +1009,11 @@ let write_checkpoint st ~who ~dir ~slot =
    the one the call's observation reports and no other Keeper's call lands
    between the two.
 
-   A fault, a refusal and an unreadable ledger never get here: the machine
-   left by a fault faults again on its next step, and writing it would replace
-   the last resume point that works. A program that has exited has nothing to
-   resume. A failed write is reported in [ran.autosave] and never turns the
-   call into an error, because the guest moved either way.
+   A fault and a refusal never get here: the machine left by a fault faults
+   again on its next step, and writing it would replace the last resume point
+   that works. A program that has exited has nothing to resume. A failed write
+   is reported in [ran.autosave] and never turns the call into an error,
+   because the guest moved either way.
 
    [Saves.after_run] says what may be written: a new game's first autosave
    keeps the file it finds, and nothing is written when that copy fails. *)
@@ -988,11 +1033,10 @@ let autosave_after st ~who =
     Autosave_failed ("the program has exited, and " ^ mark_not_removed message)
   | Saves.Not_kept (message, still_marked) ->
     Autosave_failed
-      (reason_and_mark
-         ("the previous autosave could not be kept, so nothing was written: " ^ message)
-         still_marked)
+      ("the previous autosave could not be kept, so nothing was written: " ^ message ^ "; "
+       ^ mark_after_break still_marked)
   | Saves.Not_written (message, still_marked) ->
-    Autosave_failed (reason_and_mark message still_marked)
+    Autosave_failed (message ^ "; " ^ mark_after_break still_marked)
   | Saves.Saved_not_marked message ->
     Autosave_failed
       ("the autosave was written, but the mark that lets a restart resume it was not, so a \
@@ -1116,7 +1160,7 @@ let lookup_previous_autosave ~dir = lookup_slot ~dir autosave_prev_slot
    after the game's own saves, and the record is built from named results so
    the order is not left to the compiler. *)
 let ran_then_kept st ~who ran =
-  let unsaved = keep_writes st in
+  let unsaved = ran.unsaved @ keep_writes st in
   let autosave = autosave_after st ~who in
   Ok (observe st, { ran with unsaved; autosave })
 ;;
@@ -1336,15 +1380,18 @@ let commit_load ~who prepared ~announce =
       | None ->
       prepared.load_machine := None;
       let ledger_path = Filename.concat prepared.load_ledger_dir "ledger.jsonl" in
+      let failed message =
+        Error
+          (failed_after_leaving ~dir:prepared.load_checkpoint_dir ~nothing_was:"loaded" message)
+      in
       match
         Fs_compat.mkdir_p prepared.load_ledger_dir;
         Out_channel.with_open_bin ledger_path (fun _ -> ())
       with
-      | exception Sys_error message -> Error (Unreadable message)
+      | exception Sys_error message -> failed message
       | exception Unix.Unix_error (error, operation, path) ->
-        Error (Unreadable (operation ^ " " ^ path ^ ": " ^ Unix.error_message error))
-      | exception (Eio.Io _ as exn) ->
-        Error (Unreadable (Printexc.to_string exn))
+        failed (operation ^ " " ^ path ^ ": " ^ Unix.error_message error)
+      | exception (Eio.Io _ as exn) -> failed (Printexc.to_string exn)
       | () ->
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
@@ -1369,7 +1416,7 @@ let commit_load ~who prepared ~announce =
           | Error (Guest_fault message) -> Error (Unimplemented_instruction message)
           | Error
               (( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _
-               | Unreadable _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
+               | Unreadable _ | Held_by _ | Mark_gone _ | Unsaveable _ | Checkpoint_refused _
                | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) as error) ->
             Error (Core_exception (error_to_string error))
           | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
@@ -1549,11 +1596,17 @@ let resolve_keys names =
    with every other keeper queued behind it. A sequence that runs out comes
    back with [keys_pressed] below what was asked, and the caller sends the
    rest; the keys not pressed are not in the ledger and never reached the
-   ring. *)
+   ring.
+
+   A key that the ledger file does not take ends the sequence too. As the
+   first key it leaves the call with nothing done, which is an [Error]. After
+   an earlier key the machine has moved, so the call answers with the keys that
+   went in and says in [unsaved] what the ledger did not take. *)
 let press_resolved st ~who ~keys ~budget ~until_ready =
   let total = ref 0 and requests = ref 0 and pressed = ref 0 in
   let instructions = ref 0 and cycles = ref 0 in
   let last_settled = ref false in
+  let not_taken = ref None in
   let last = List.length keys - 1 in
   List.iteri
     (fun i (name, word) ->
@@ -1568,29 +1621,36 @@ let press_resolved st ~who ~keys ~budget ~until_ready =
         if not until_ready then Budget_spent else if i < last then Next_key else At_rest
       in
       let ready = !pressed = 0 || (until_ready && !last_settled) in
-      if left > 0 && ready then begin
-        append_entry st { at_step = st.steps; who; key_name = name };
-        Dos_machine.push_key st.m word;
-        let ran = advance st ~budget:(min budget left) ~stop in
-        total := !total + ran.steps_run;
-        instructions := !instructions + ran.instructions_run;
-        cycles := !cycles + ran.elapsed_cycles;
-        requests := !requests + ran.input_requests;
-        last_settled := ran.settled;
-        incr pressed
-      end)
+      if left > 0 && ready && Option.is_none !not_taken then
+        match append_entry st { at_step = st.steps; who; key_name = name } with
+        | Error message -> not_taken := Some message
+        | Ok () ->
+          Dos_machine.push_key st.m word;
+          let ran = advance st ~budget:(min budget left) ~stop in
+          total := !total + ran.steps_run;
+          instructions := !instructions + ran.instructions_run;
+          cycles := !cycles + ran.elapsed_cycles;
+          requests := !requests + ran.input_requests;
+          last_settled := ran.settled;
+          incr pressed)
     keys;
-  { steps_run = !total
-  ; instructions_run = !instructions
-  ; elapsed_cycles = !cycles
-  (* A key between others settles on less than rest: the call has only when
-     its last key went in. *)
-  ; settled = !last_settled && !pressed = last + 1
-  ; input_requests = !requests
-  ; keys_pressed = !pressed
-  ; unsaved = []
-  ; autosave = Not_attempted
-  }
+  match !not_taken with
+  | Some message when !pressed = 0 -> Error (Unreadable (message ^ ", so nothing was pressed"))
+  | (Some _ | None) as not_taken ->
+    Ok
+      { steps_run = !total
+      ; instructions_run = !instructions
+      ; elapsed_cycles = !cycles
+      (* A key between others settles on less than rest: the call has only when
+         its last key went in. *)
+      ; settled = !last_settled && !pressed = last + 1
+      ; input_requests = !requests
+      ; keys_pressed = !pressed
+      ; unsaved =
+          Option.to_list not_taken
+          |> List.map (fun message -> message ^ ", so neither it nor a key after it was pressed")
+      ; autosave = Not_attempted
+      }
 ;;
 
 let press_on st ~who ~keys ~steps ~until_ready =
@@ -1609,7 +1669,7 @@ let press_on st ~who ~keys ~steps ~until_ready =
       (match resolve_keys keys with
        | Error e -> Error e
        | Ok resolved ->
-         let ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
+         let* ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
          note_activity ~who ("press " ^ String.concat ","
            (List.map fst (List.take ran.keys_pressed resolved)));
          ran_then_kept st ~who ran)
@@ -1656,8 +1716,12 @@ let click ~who ~x ~y ~buttons ~steps =
       match clamp_steps steps with
       | Error e -> Error e
       | Ok budget ->
-        append_entry st
-          { at_step = st.steps; who; key_name = Printf.sprintf "mouse(%d,%d,%d)" x y buttons };
+        let* () =
+          append_entry st
+            { at_step = st.steps; who; key_name = Printf.sprintf "mouse(%d,%d,%d)" x y buttons }
+          |> Result.map_error (fun message ->
+            Unreadable (message ^ ", so nothing was clicked"))
+        in
         note_activity ~who (Printf.sprintf "click (%d,%d)" x y);
         Dos_machine.set_mouse st.m ~x ~y ~buttons;
         if buttons = 0 then begin
@@ -1698,7 +1762,7 @@ let type_text ~who ~text ~steps ~until_ready =
         (match resolve_keys names with
          | Error e -> Error e
          | Ok resolved ->
-           let ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
+           let* ran = press_resolved st ~who ~keys:resolved ~budget ~until_ready in
            note_activity ~who (Printf.sprintf "type %d chars" ran.keys_pressed);
            ran_then_kept st ~who ran))
 ;;
@@ -1895,7 +1959,8 @@ let commit_admitted ~controller ~by prepared ~announce =
            what those keys did to the guest died with that process too, so the
            ledger and the machine still agree. *)
         match Sys.rename owned.restore_staged_ledger owned.restore_ledger_path with
-        | exception Sys_error message -> Error (Unreadable message)
+        | exception Sys_error message ->
+          Error (failed_after_leaving ~dir ~nothing_was:"restored" message)
         | () ->
           state := Some st;
           mark_change ();
@@ -1956,7 +2021,7 @@ let resume_autosave ~dir ~ledger_dir ~saves_dir_of =
       | Error (Checkpoint_refused (Machine_checkpoint.No_slot _)) -> Nothing_to_resume
       | Error
           (( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _
-           | Unreadable _ | Held_by _ | Guest_fault _ | Unsaveable _
+           | Unreadable _ | Held_by _ | Guest_fault _ | Mark_gone _ | Unsaveable _
            | Checkpoint_refused
                ( Machine_checkpoint.Unreadable _ | Machine_checkpoint.Other_machine _
                | Machine_checkpoint.Other_format _ | Machine_checkpoint.Corrupt _ )

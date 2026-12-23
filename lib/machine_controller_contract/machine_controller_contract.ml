@@ -99,7 +99,7 @@ let controller_need = function
   | Dos_pass -> Hands_controller
   | Dos_meta | Dos_inventory | Dos_screen | Dos_peek | Dos_save | Dos_delete -> No_controller
 
-type call_effect =
+type call_effect = Machine_pad_laws.call_effect =
   | Reads_only
   | Changes_state
 

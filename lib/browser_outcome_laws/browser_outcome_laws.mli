@@ -1,4 +1,8 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type run_end =
 | Never_started
 | Refused_before
@@ -28,6 +32,12 @@ type moved =
 val after_a_move : word -> bool -> bool -> moved
 
 val after_a_new_tab : word -> bool -> bool -> moved
+
+type tabs_read =
+| Tabs of string list
+| Tabs_unread
+
+val after_a_new_tab_threw : tabs_read -> tabs_read -> told
 
 val after_a_page_refusal : bool option -> told
 

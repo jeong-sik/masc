@@ -1905,7 +1905,10 @@ status: reference
   쥔 참가자만 기계의 시간을 움직인다. 다른 참가자의 시간 이동 요청은 거절되지만
   화면은 볼 수 있다. 누가 움직일 수 있는지와 누가 떠났는지는 Rocq 로 증명한
   [`machine_pad`](../../proofs/machine_pad/) 규칙이 정한다. 놀이 페이지의 버튼도
-  같은 규칙의 답(`can_move`)대로 켜진다.
+  같은 규칙의 답(`can_move`)대로 켜진다. 움직이다가 실패한 호출은 기계를 움직였을 수
+  있으므로 조종권을 그 호출자에게 남긴다. 키 기록(`ledger.jsonl`)에 적지 못한 키는
+  기계에 들어가지 않는다. 아무것도 바꾸지 않은 호출은 조종권을 가져가지
+  않고, 실패했다면 `효과 없음`으로 답해 Keeper의 턴이 이어진다.
   `masc_dos_pass`로 Keeper에게 넘기면 보드 글이 그 Keeper를 @멘션해 깨운다.
   모든 요청이 자격증명을 실어야 하는 환경(인증 켜짐·토큰 필수)에서는 기계 앞에
   앉은 이름(`Play_seat.hand_to`가 돌려주는 Keeper·운영자·만료되지 않은 초대)에게만
@@ -2026,7 +2029,9 @@ status: reference
   성공하면 쓰고, `masc_dos_load`, 다른 슬롯의 `masc_dos_restore`, 프로그램 종료, 자동 저장
   실패, fault, `masc_dos_eject` 때 지운다. 그래서 eject 하거나 끝나거나 fault 가 난 기계는
   재시작 때 돌아오지 않는다. 이 파일을 지우지 못하면 `masc_dos_load`·`masc_dos_restore`·
-  `masc_dos_eject` 는 아무것도 바꾸지 않고 거절한다. 이 파일은 사실의 기록이지 Keeper 를 막는
+  `masc_dos_eject` 는 아무것도 바꾸지 않고 거절한다. 지운 다음에 `masc_dos_load` 나
+  `masc_dos_restore` 가 실패하면 돌던 기계는 그대로 돌고, 답에 이 파일이 없어졌다고 적는다.
+  그 기계의 다음 자동 저장이 파일을 다시 쓴다. 이 파일은 사실의 기록이지 Keeper 를 막는
   장치가 아니다. 워커는 `autosave-prev` 로 대신 넘어가지 않는다.
   기계가 없을 때 — 기계가 필요한 호출의 거절(`masc_dos_screen`·`masc_dos_peek` 등)과
   프로그램 이름 없이 부른 `masc_dos_load` 의 인벤토리 응답 — 는 두 슬롯에 무엇이 있는지

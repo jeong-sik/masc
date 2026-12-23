@@ -249,9 +249,29 @@ let recheck caller a word look_at_the_pad =
      | None -> Stop No_word)
   | None -> Stop Nobody_named
 
+type call_effect =
+| Reads_only
+| Changes_state
+
+type reach =
+| Not_begun
+| Broke_off
+| Answered
+
 type ending =
 | Ran
 | Nothing_happened
+
+(** val ending_of : call_effect -> reach -> ending **)
+
+let ending_of can got =
+  match can with
+  | Reads_only -> Nothing_happened
+  | Changes_state ->
+    (match got with
+     | Not_begun -> Nothing_happened
+     | Broke_off -> Ran
+     | Answered -> Ran)
 
 (** val after_call : pad -> string -> ask -> ending -> pad **)
 

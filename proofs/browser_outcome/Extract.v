@@ -3,7 +3,7 @@
     module. Disabling Extraction Optimize keeps every constructor named in each
     match. *)
 
-From Stdlib Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
 From MascBrowserOutcome Require Import BrowserOutcomeLaws.
 
 Unset Extraction Optimize.
@@ -14,6 +14,7 @@ Extraction "browser_outcome_laws.ml"
   without_a_result
   after_a_move
   after_a_new_tab
+  after_a_new_tab_threw
   after_a_page_refusal
   after_a_stop
   when_the_end_is_sent

@@ -170,8 +170,8 @@ let with_jobs ?(text = settings_with_jobs) f =
 
 let query =
   {|{ modelSettings {
-      generatedAt revision changedRevision contextCap defaultOrder spareOrder
-      orders { name contextLimit window resumesAt fusionSeats spareUnreached
+      generatedAt revision running changedRevision refusal contextCap defaultOrder spareOrder
+      orders { name contextLimit window resumesAt fusionSeats goesOnToSpare spareUnreached
         steps { service model effort thinking ownAccounts window refusal
           request { key valueJson }
           calls { account runtimeId enabled lastAnsweredAt
@@ -183,8 +183,9 @@ let query =
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
         offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
         unknownModelEfforts }
-      keepers { name order followsDefault resumesAt
+      keepers { name order followsDefault outsideOrders resumesAt
         next { order step account runtimeId }
+        nextAfter { order step account runtimeId }
         skipped { order step account standing { state cause } }
         lastAnswered { runtimeId service model effort account at } }
       jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
@@ -245,6 +246,31 @@ let position ?(step = 0) account id =
 
 let place ?(step = 0) order account id =
   parsed (Printf.sprintf {|{"order":%S,"step":%d,"account":%S,"runtimeId":%S}|} order step account id)
+;;
+
+let test_a_keeper_says_whom_it_calls_one_after_another () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let calls name =
+    let keeper = keeper_of settings name in
+    member "next" keeper, member "nextAfter" keeper
+  in
+  check (pair json json) "each account of its order, and then the spare order"
+    (place "main" "first" first, `List [ place "main" "second" second; place "backup" "own" own ])
+    (calls "follower");
+  check (pair json json) "a Keeper on the spare order has nobody after it"
+    (place "backup" "own" own, `List [])
+    (calls "assigned");
+  check
+    (list (pair string bool))
+    "only the order that is not the spare one goes on in it"
+    [ "main", true; "backup", false ]
+    (settings
+     |> member "orders"
+     |> to_list
+     |> List.map (fun order ->
+       order |> member "name" |> to_string, order |> member "goesOnToSpare" |> to_bool))
 ;;
 
 let test_the_account_that_cannot_answer_is_passed_over () =
@@ -547,6 +573,20 @@ let test_a_failure_is_read_as_the_keeper_reads_it () =
     (keeper_of settings "follower" |> member "next")
 ;;
 
+let test_a_failure_puts_the_rest_in_order_again () =
+  with_settings
+  @@ fun ~config ~config_path:_ ->
+  Runtime_candidate_backpressure.note_failed_attempt
+    ~candidate:(runtime second).Runtime_instance.candidate_backpressure
+    ~failure:Server_error
+    ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"follower");
+  let follower = keeper_of (settings config) "follower" in
+  check json "the first account answers" (place "main" "first" first) (member "next" follower);
+  check json "and once it fails, the one this Keeper saw fail comes last"
+    (`List [ place "backup" "own" own; place "main" "second" second ])
+    (member "nextAfter" follower)
+;;
+
 (* What an account that refuses a turn leaves is put in order as any walk puts
    it, with the Keeper's own marks. *)
 let test_a_refusal_ends_the_favour_of_its_own_marks () =
@@ -562,6 +602,8 @@ let test_a_refusal_ends_the_favour_of_its_own_marks () =
   let follower = keeper_of (settings config) "follower" in
   check json "the spare order answers before the account it saw fail" (place "backup" "own" own)
     (member "next" follower);
+  check json "which is called after that" (`List [ place "main" "second" second ])
+    (member "nextAfter" follower);
   check (list string) "and both accounts of its order are passed over" [ "first"; "second" ]
     (follower
      |> member "skipped"
@@ -591,12 +633,47 @@ let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
   with_settings
     ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
   @@ fun ~config ~config_path:_ ->
-  let assigned = keeper_of (settings config) "assigned" in
+  let settings = settings config in
+  let assigned = keeper_of settings "assigned" in
   check
     (list json)
     "it has no order, though the spare order calls the same runtime"
-    [ `Null; `Null; `Null; `List [] ]
-    (List.map (fun field -> member field assigned) [ "order"; "next"; "resumesAt"; "skipped" ])
+    [ `Bool true; `Null; `Null; `List []; `Null; `List [] ]
+    (List.map
+       (fun field -> member field assigned)
+       [ "outsideOrders"; "order"; "next"; "nextAfter"; "resumesAt"; "skipped" ]);
+  check json "one on an order is not outside them" (`Bool false)
+    (keeper_of settings "follower" |> member "outsideOrders")
+;;
+
+let test_a_spare_that_is_no_order_is_called_outside_them () =
+  with_settings
+    ~text:
+      (with_part {|spare = "backup"|} {|spare = "old"|}
+       ^ Printf.sprintf "\n[runtime.lanes.old]\ncandidates = [%S]\n" own)
+  @@ fun ~config ~config_path:_ ->
+  let answers () =
+    let follower = keeper_of (settings config) "follower" in
+    List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ]
+  in
+  check
+    (list json)
+    "after its own accounts, one that these orders do not have"
+    [ `String "main"
+    ; `Bool true
+    ; place "main" "first" first
+    ; `List [ place "main" "second" second ]
+    ]
+    (answers ());
+  let accounts = [ first; second ] in
+  List.iter refuse_credential accounts;
+  Fun.protect ~finally:(fun () -> List.iter forgive accounts)
+  @@ fun () ->
+  check
+    (list json)
+    "with none of its own, that one alone"
+    [ `String "main"; `Bool true; `Null; `List [] ]
+    (answers ())
 ;;
 
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
@@ -624,6 +701,21 @@ let test_the_last_answer_names_the_model_while_the_settings_have_it () =
     (last_answer "gone.model-high" ~at:(now +. 1.))
 ;;
 
+let test_a_spare_with_nobody_new_is_not_gone_on_into () =
+  with_settings
+    ~text:
+      (with_part
+         {|{ service = "own", model = "big/model:1", temperature = 0.5 }|}
+         {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  let main = order_of settings "main" in
+  check json "the order has called them all" (`Bool false) (member "goesOnToSpare" main);
+  check json "and none of them for want of a window" (`List []) (member "spareUnreached" main);
+  check json "so its Keeper calls each once" (`List [ place "main" "second" second ])
+    (keeper_of settings "follower" |> member "nextAfter")
+;;
+
 (* A turn is built for the windows of its own order. *)
 let test_a_narrow_spare_is_not_gone_on_into () =
   let unreached settings order =
@@ -643,6 +735,8 @@ let test_a_narrow_spare_is_not_gone_on_into () =
   let settings = settings config in
   check (list int) "the step of the spare a turn of the order does not fit" [ 0 ]
     (unreached settings "main");
+  check json "so no turn goes on there" (`Bool false)
+    (order_of settings "main" |> member "goesOnToSpare");
   check (list int) "which the spare order itself walks" [] (unreached settings "backup");
   let follower = settings |> member "keepers" |> named "follower" in
   check json "its Keeper waits" `Null (member "next" follower);
@@ -967,6 +1061,18 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
   | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alerts could not be read"
 ;;
 
+(* A limit alone would not make it run. *)
+let test_a_job_with_no_order_to_follow_asks_for_a_model () =
+  with_settings ~text:(with_part {|default = "main"|} (Printf.sprintf "default = %S" own))
+  @@ fun ~config ~config_path:_ ->
+  let settings = settings config in
+  check (list json) "one that needs a limit, and one that does not"
+    [ `String "MODEL"; `String "MODEL" ]
+    (List.map
+       (fun name -> job_of settings name |> member "lacks")
+       [ "librarian_memory"; "librarian_exact" ])
+;;
+
 let test_the_jobs_of_masc_and_of_its_add_ons () =
   with_jobs
   @@ fun config ->
@@ -1054,7 +1160,8 @@ let test_a_file_changed_outside_says_so () =
   check string "the server goes on with what it loaded" (revision settings_text)
     (after |> member "revision" |> to_string);
   check json "and names the text it has not read" (`String (revision edited))
-    (member "changedRevision" after)
+    (member "changedRevision" after);
+  check json "while it runs the other one" (`Bool true) (member "running" after)
 ;;
 
 let test_a_server_that_waits_names_a_file_it_would_load () =
@@ -1064,16 +1171,58 @@ let test_a_server_that_waits_names_a_file_it_would_load () =
   Fun.protect ~finally:(fun () -> Runtime_startup_state.set started)
   @@ fun () ->
   Runtime.enter_setup_required
-    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "what was wrong at boot" })
     ();
-  let named text =
+  let shown text =
     write config_path text;
-    settings config |> member "changedRevision"
+    settings config
   in
+  let given settings =
+    List.map
+      (fun name ->
+         let keeper = keeper_of settings name in
+         List.map
+           (fun field -> member field keeper)
+           [ "order"; "followsDefault"; "outsideOrders"; "next"; "nextAfter"; "skipped" ])
+      [ "assigned"; "follower" ]
+  in
+  let nothing_to_follow =
+    with_part ~text:(with_part {|default = "main"|} "") {|follower = "main"|} {|follower = ""|}
+  in
+  let refused = shown nothing_to_follow in
+  check json "it runs nothing" (`Bool false) (member "running" refused);
   check json "a file it refuses stays open to the change that corrects it" `Null
-    (named (with_part {|default = "main"|} {|default = "gone"|}));
+    (member "changedRevision" refused);
+  let refusal = refused |> member "refusal" |> to_string in
+  check string "and says what is wrong with this text, not with the one it came up on"
+    (match
+       Runtime.validate_config_text
+         ~runtime_config_path:config_path
+         ~called:"runtime.toml"
+         nothing_to_follow
+     with
+     | Ok () -> fail "a Keeper has no order to follow"
+     | Error why -> why)
+    refusal;
+  check bool "without where the file is" false
+    (Astring.String.is_infix ~affix:(Filename.dirname config_path) refusal);
+  check
+    (list (list json))
+    "the Keepers have what the file gives them, and one has nothing"
+    [ [ `String "backup"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    ; [ `Null; `Bool true; `Bool false; `Null; `List []; `List [] ]
+    ]
+    (given refused);
+  let corrected = shown settings_text in
   check json "the corrected one is there to be read in" (`String (revision settings_text))
-    (named settings_text)
+    (member "changedRevision" corrected);
+  check json "and nothing is wrong with it" `Null (member "refusal" corrected);
+  check json "but it does not run yet" (`Bool false) (member "running" corrected);
+  check
+    (list json)
+    "the other one is on an order again, and nobody answers yet"
+    [ `String "main"; `Bool false; `Bool false; `Null; `List []; `List [] ]
+    (List.nth (given corrected) 1)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1266,6 +1415,10 @@ let () =
     "graphql_models"
     [ ( "modelSettings"
       , [ test_case
+            "a Keeper says whom it calls one after another"
+            `Quick
+            test_a_keeper_says_whom_it_calls_one_after_another
+        ; test_case
             "the account that cannot answer is passed over"
             `Quick
             test_the_account_that_cannot_answer_is_passed_over
@@ -1290,6 +1443,10 @@ let () =
             `Quick
             test_a_failure_is_read_as_the_keeper_reads_it
         ; test_case
+            "a failure puts the rest in order again"
+            `Quick
+            test_a_failure_puts_the_rest_in_order_again
+        ; test_case
             "a refusal ends the favour of its own marks"
             `Quick
             test_a_refusal_ends_the_favour_of_its_own_marks
@@ -1302,9 +1459,17 @@ let () =
             `Quick
             test_a_keeper_on_no_order_says_nothing_of_who_answers
         ; test_case
+            "a spare that is no order is called outside them"
+            `Quick
+            test_a_spare_that_is_no_order_is_called_outside_them
+        ; test_case
             "the last answer names the model while the settings have it"
             `Quick
             test_the_last_answer_names_the_model_while_the_settings_have_it
+        ; test_case
+            "a spare with nobody new is not gone on into"
+            `Quick
+            test_a_spare_with_nobody_new_is_not_gone_on_into
         ; test_case
             "a narrow spare is not gone on into"
             `Quick
@@ -1333,6 +1498,10 @@ let () =
             test_a_model_that_cannot_judge_answers_no_review
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
+        ; test_case
+            "a job with no order to follow asks for a model"
+            `Quick
+            test_a_job_with_no_order_to_follow_asks_for_a_model
         ; test_case
             "a review takes its accounts as listed"
             `Quick

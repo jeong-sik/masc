@@ -1254,7 +1254,7 @@ val edit_config_text_if_changed :
     message is the result. *)
 
 val validate_config_text :
-  ?runtime_config_path:string -> string -> (unit, string) result
+  ?runtime_config_path:string -> ?called:string -> string -> (unit, string) result
 (** Run the raw runtime.toml save precondition — TOML parse, ordered Skill
     source validation, config materialization, dispatch-cap validation, the
     [\[fusion\]] section, the Fusion seats {!save_config_text} judges, and
@@ -1263,7 +1263,8 @@ val validate_config_text :
     registry. Preview endpoints call
     this so [can_save] reflects the same rejection {!save_config_text}
     enforces. Returns [Ok ()] when the text would be accepted for save;
-    [Error msg] with the reason otherwise. *)
+    [Error msg] with the reason otherwise. The reason names the file as
+    [called], its path when left out: an HTTP answer carries no path. *)
 
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result

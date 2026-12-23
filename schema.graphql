@@ -5470,7 +5470,9 @@ type ModelKeeper {
   name: String!
   order: String
   followsDefault: Boolean!
+  outsideOrders: Boolean!
   next: ModelKeeperPosition
+  nextAfter: [ModelKeeperPosition!]!
   resumesAt: Float
   skipped: [ModelSkip!]!
   lastAnswered: ModelLastAnswer
@@ -5521,6 +5523,7 @@ type ModelOrder {
   answersNow: ModelPosition
   resumesAt: Float
   fusionSeats: [String!]!
+  goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
 }
 
@@ -5559,7 +5562,9 @@ enum ModelServiceStart {
 type ModelSettings {
   generatedAt: String!
   revision: String!
+  running: Boolean!
   changedRevision: String
+  refusal: String
   contextCap: Int
   defaultOrder: String
   spareOrder: String

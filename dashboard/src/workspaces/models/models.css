@@ -1,0 +1,265 @@
+/* The Models screen: its columns, the cards, and the steps in them.
+   The accounts and jobs are in models-accounts.css. */
+
+.mdl {
+  container: models / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  inline-size: 100%;
+  max-inline-size: 1320px;
+  margin-inline: auto;
+  padding: var(--ws-pad);
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+
+.mdl :is(h1, h2, h3, h4, p, ol, ul) { margin: 0; }
+.mdl :is(ol, ul) { padding: 0; list-style: none; }
+
+.mdl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+}
+.mdl-head h1 { font-size: var(--fs-20); font-weight: 650; line-height: var(--lh-tight); }
+.mdl-headline { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); color: var(--fg-2); }
+.mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
+.mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
+.mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
+.mdl-head-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+.mdl-columns {
+  display: grid;
+  grid-template:
+    "orders accounts" auto
+    "jobs accounts" 1fr / minmax(0, 1fr) 372px;
+  gap: var(--sp-6) var(--sp-5);
+  align-items: start;
+}
+.mdl-orders { grid-area: orders; }
+.mdl-services { grid-area: accounts; }
+.mdl-jobs { grid-area: jobs; }
+.mdl-columns > * { display: flex; flex-direction: column; gap: var(--sp-3); min-inline-size: 0; }
+
+.mdl-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-block-size: var(--btn-h, 32px);
+}
+.mdl-section-head h2 { font-size: var(--fs-16); font-weight: 650; }
+
+.mdl-gap { flex: 1 1 auto; }
+.mdl-hint { color: var(--fg-3); font-size: var(--fs-12); line-height: 1.5; }
+.mdl-hint[data-tone="rest"] { color: var(--warn-fg); }
+
+/* A card is set off by its fill, and what lies in it by a tint of the ink over that fill. */
+.mdl-card, .mdl-job-list, .mdl-first {
+  --card-fill: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  background: var(--card-fill);
+}
+.mdl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.mdl-card-head, .mdl-card-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.mdl-card-head { min-block-size: 28px; }
+/* A long name breaks beside the buttons, not over them. */
+.mdl-card-title { flex: 1 1 0; min-inline-size: 0; }
+.mdl-card-head h3 { font-size: var(--fs-14); font-weight: 650; overflow-wrap: anywhere; }
+.mdl-card-head h2 { font-size: var(--fs-16); font-weight: 650; }
+
+.mdl-mark {
+  padding: 2px var(--sp-2);
+  border-radius: var(--radius-md);
+  background: var(--chip-bg);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+}
+
+/* ── Buttons that are words or one icon ── */
+.mdl-close, .mdl-link, .mdl-more, .mdl-fold {
+  border: 0;
+  background: none;
+  color: var(--fg-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.mdl-quiet { color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+  border-radius: var(--radius-md);
+}
+.mdl-link { padding: 0; color: var(--warn-fg); text-decoration: underline; text-underline-offset: 3px; }
+.mdl-more { padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-md); }
+.mdl-fold { padding: var(--sp-3); border: 1px dashed var(--line-2); border-radius: var(--radius-lg); }
+:is(.mdl-close, .mdl-more, .mdl-fold):hover { background: var(--button-ghost-bg); color: var(--fg-1); }
+
+/* ── The steps of a list ── */
+.mdl-chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--sp-2) var(--sp-1); }
+.mdl-chain > li { display: flex; align-items: center; min-inline-size: 0; max-inline-size: 100%; }
+.mdl-then { display: inline-flex; padding-inline-end: var(--sp-1); color: var(--fg-4); transform: rotate(-90deg); }
+.mdl-chain .mdl-then { padding: 0; margin-inline-end: var(--sp-1); }
+
+.mdl-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-self: stretch;
+  gap: 3px var(--sp-2);
+  min-inline-size: 148px;
+  max-inline-size: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
+  color: var(--fg-1);
+  font: inherit;
+  text-align: start;
+}
+.mdl-step[data-tone="now"] { background: var(--info-soft); }
+
+.mdl-step-no {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: var(--radius-circle);
+  background: var(--chip-bg);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+.mdl-step[data-tone="now"] .mdl-step-no { background: var(--info); color: var(--bg-0); }
+.mdl-step-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-1); min-inline-size: 0; }
+.mdl-step-name { font-weight: 600; overflow-wrap: anywhere; }
+.mdl-step-manner { color: var(--fg-2); font-size: var(--fs-12); }
+.mdl-step[data-tone="rest"] .mdl-step-name, .mdl-step[data-tone="bad"] .mdl-step-name, .mdl-step[data-tone="off"] .mdl-step-name { color: var(--fg-3); }
+.mdl-step-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.mdl-step[data-tone="now"] .mdl-step-line { color: var(--info-fg); font-weight: 600; }
+.mdl-step[data-tone="rest"] .mdl-step-line { color: var(--warn-fg); }
+.mdl-step[data-tone="bad"] .mdl-step-line { color: var(--err-fg); }
+
+/* An account in one dot. The shape says it too: full can answer, a ring rests, a square waits for a person. */
+.mdl-dots { display: inline-flex; gap: 3px; }
+.mdl-dot {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1.5px solid var(--fg-4);
+  border-radius: var(--radius-circle);
+}
+.mdl-dot[data-tone="ok"] { border-color: var(--ok); background: var(--ok); }
+.mdl-dot[data-tone="rest"] { border-color: var(--warn); }
+.mdl-dot[data-tone="bad"] { border-color: var(--err); border-radius: 2px; background: var(--err); }
+
+.mdl-stuck { color: var(--err-fg); font-size: var(--fs-12); }
+
+/* ── The Keepers of an order ── */
+.mdl-keepers { --mdl-keeper-h: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.mdl-keepers-count { padding-inline-end: var(--sp-1); color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-keeper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-block-size: var(--mdl-keeper-h);
+  padding: 2px var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--button-ghost-bg);
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.mdl-keeper:hover, .mdl-keeper[aria-expanded="true"] { background: var(--button-ghost-bg-hover); color: var(--fg-1); }
+.mdl-keeper[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--focus); }
+.mdl-keeper[data-stuck="true"] { background: var(--err-soft); color: var(--err-fg); }
+
+.mdl-why {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
+  line-height: 1.55;
+  scroll-margin-block: var(--sp-3);
+}
+.mdl-why-head { display: flex; align-items: center; justify-content: space-between; }
+.mdl-why-now[data-tone="bad"] { color: var(--err-fg); }
+.mdl-why-now[data-tone="rest"] { color: var(--warn-fg); }
+.mdl-why-after { color: var(--fg-3); font-size: var(--fs-12); }
+.mdl-why-skip { color: var(--fg-2); font-size: var(--fs-12); }
+.mdl-why-skip ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); padding-block-start: 2px; }
+.mdl-why-skip li { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.mdl-why-when { color: var(--fg-3); }
+
+/* ── What the screen has to say, with what can be done about it ── */
+.mdl-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--warn-soft);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.mdl-note-text { display: flex; flex: 1 1 200px; flex-direction: column; gap: var(--sp-1); min-inline-size: 0; }
+.mdl-note-acts { display: flex; gap: var(--sp-2); }
+
+/* ── Before there is anything to show ── */
+.mdl-ghost { block-size: 132px; border-radius: var(--card-radius); background: var(--card-bg); animation: mdl-ghost 1.6s ease-in-out infinite alternate; }
+@keyframes mdl-ghost { to { opacity: 0.45; } }
+.mdl-first { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-6); }
+.mdl-first h2 { font-size: var(--fs-16); font-weight: 650; }
+.mdl-first p { max-inline-size: 64ch; color: var(--fg-2); line-height: 1.6; }
+
+@container models (max-width: 940px) {
+  .mdl-columns { grid-template: "orders" auto "accounts" auto "jobs" auto / minmax(0, 1fr); }
+}
+@container models (max-width: 560px) {
+  .mdl-headline { flex-basis: 100%; }
+  .mdl-card { padding: var(--sp-3); }
+  .mdl-chain { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .mdl-chain > li { align-items: stretch; }
+  .mdl-chain .mdl-then { display: none; }
+  .mdl-step { flex: 1 1 auto; }
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) :is(.mdl-more, .mdl-link) { min-block-size: var(--mobile-touch-target-min); }
+/* A name keeps its look on a phone and takes the touch around it. The lines stand far enough apart for that. */
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-keepers { row-gap: calc(var(--mobile-touch-target-min) - var(--mdl-keeper-h)); padding-block: calc((var(--mobile-touch-target-min) - var(--mdl-keeper-h)) / 2); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-keeper::after { content: ""; position: absolute; inset-inline: min(0px, calc((100% - var(--mobile-touch-target-min)) / 2)); inset-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-more { margin-block: calc((var(--mdl-keeper-h) - var(--mobile-touch-target-min)) / 2); }
+:where(:root:has(.ap-shell[data-mobile="true"])) .mdl-close { inline-size: var(--mobile-touch-target-min); block-size: var(--mobile-touch-target-min); }

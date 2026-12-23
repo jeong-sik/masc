@@ -197,6 +197,7 @@ let types ~standing ~failed_attempt =
         ; field "answersNow" position_type (fun (order : View.order) -> order.answers_now)
         ; field "resumesAt" float (fun (order : View.order) -> order.resumes_at)
         ; field "fusionSeats" (all string) (fun (order : View.order) -> order.fusion_seats)
+        ; field "goesOnToSpare" (req bool) (fun (order : View.order) -> order.goes_on_to_spare)
         ; field "spareUnreached" (all int) (fun (order : View.order) -> order.spare_unreached)
         ]
   in
@@ -346,16 +347,30 @@ let types ~standing ~failed_attempt =
         ]
   in
   let keeper_type =
-    let start read (keeper : View.keeper) = Option.bind keeper.start read in
+    let start read (keeper : View.keeper) =
+      match keeper.given with
+      | Order start -> read start
+      | Outside_orders | Nothing -> None
+    in
+    let places read keeper =
+      Option.value (start (fun start -> Some (read start)) keeper) ~default:[]
+    in
     Schema.obj "ModelKeeper"
       ~fields:
         [ field "name" (req string) (fun (keeper : View.keeper) -> keeper.name)
         ; field "order" string (start (fun (start : View.turn_start) -> Some start.order))
         ; field "followsDefault" (req bool) (fun (keeper : View.keeper) -> keeper.follows_default)
+        ; field "outsideOrders" (req bool) (fun (keeper : View.keeper) ->
+            match keeper.given with
+            | Outside_orders -> true
+            | Order { leaves_orders; _ } -> leaves_orders
+            | Nothing -> false)
         ; field "next" keeper_position_type (start (fun (start : View.turn_start) -> start.next))
+        ; field "nextAfter" (all keeper_position_type)
+            (places (fun (start : View.turn_start) -> start.next_after))
         ; field "resumesAt" float (start (fun (start : View.turn_start) -> start.resumes_at))
-        ; field "skipped" (all skip_type) (fun (keeper : View.keeper) ->
-            Option.fold keeper.start ~none:[] ~some:(fun (start : View.turn_start) -> start.skipped))
+        ; field "skipped" (all skip_type)
+            (places (fun (start : View.turn_start) -> start.skipped))
         ; field "lastAnswered" last_answer_type (fun (keeper : View.keeper) ->
             keeper.last_answered)
         ]
@@ -366,8 +381,18 @@ let types ~standing ~failed_attempt =
       ~fields:
         [ field "generatedAt" (req string) (fun settings -> settings.generated_at)
         ; field "revision" (req string) (fun settings -> revision settings.view.revision)
+        ; field "running" (req bool) (fun settings ->
+            match settings.view.file with
+            | Runs | Runs_another _ -> true
+            | Would_run _ | Refused _ -> false)
         ; field "changedRevision" string (fun settings ->
-            Option.map revision settings.view.changed_revision)
+            match settings.view.file with
+            | Runs_another text | Would_run text -> Some (revision text)
+            | Runs | Refused _ -> None)
+        ; field "refusal" string (fun settings ->
+            match settings.view.file with
+            | Refused why -> Some why
+            | Runs | Runs_another _ | Would_run _ -> None)
         ; field "contextCap" int (fun settings -> settings.view.context_cap)
         ; field "defaultOrder" string (fun settings -> settings.view.default_order)
         ; field "spareOrder" string (fun settings -> settings.view.spare_order)

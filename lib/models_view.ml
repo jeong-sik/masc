@@ -32,6 +32,7 @@ type order =
   ; answers_now : position option
   ; resumes_at : float option
   ; fusion_seats : string list
+  ; goes_on_to_spare : bool
   ; spare_unreached : int list
   }
 
@@ -84,20 +85,33 @@ type answer =
 type turn_start =
   { order : string
   ; next : place option
+  ; next_after : place list
+  ; leaves_orders : bool
   ; resumes_at : float option
   ; skipped : skip list
   }
 
+type given =
+  | Order of turn_start
+  | Outside_orders
+  | Nothing
+
 type keeper =
   { name : string
   ; follows_default : bool
-  ; start : turn_start option
+  ; given : given
   ; last_answered : answer option
   }
 
+type file =
+  | Runs
+  | Runs_another of Runtime.config_source_revision
+  | Would_run of Runtime.config_source_revision
+  | Refused of string
+
 type t =
   { revision : Runtime.config_source_revision
-  ; changed_revision : Runtime.config_source_revision option
+  ; file : file
   ; context_cap : int option
   ; default_order : string option
   ; spare_order : string option
@@ -217,26 +231,28 @@ let walk_of_a_job ~now readings (owner : Runtime_schema.exact_lane_owner) ids =
   List.map (fun { runtime; _ } -> runtime.id) walk
 ;;
 
-(* The one of [ids] that answers a walk that takes them in this order. An
-   account that refuses it makes it put the rest in order with [again]. An
-   account it waits for is not called, so it changes nothing. *)
-let rec answering ~now readings ~again ids =
+(* Whom a walk that takes [ids] in this order gets an answer from: the first of
+   these, or when that one fails it the next, and so on. An account that fails or
+   refuses the walk makes it put the rest in order with [again]. An account it
+   waits for is not called, so it changes nothing. *)
+let rec answerers ~now readings ~again ids =
   match paths ~now readings ids with
-  | [] -> None
-  | (id, Callable) :: _ -> Some id
-  | (_, Held_until _) :: rest -> answering ~now readings ~again (List.map fst rest)
+  | [] -> []
+  | (id, Callable) :: rest ->
+    id :: answerers ~now readings ~again (again ~now (List.map fst rest))
+  | (_, Held_until _) :: rest -> answerers ~now readings ~again (List.map fst rest)
   | (_, Needs_a_person) :: rest ->
-    answering ~now readings ~again (again ~now (List.map fst rest))
+    answerers ~now readings ~again (again ~now (List.map fst rest))
 ;;
 
-(* Who of [ids] answers a walk that starts now, or else the first of the stated
-   times at which one is answered. [start] is the order a walk that starts then
-   takes them in. *)
+(* Those of [ids] for a walk that starts now, or when there are none, the first
+   of the stated times at which there is one. [start] is the order a walk that
+   starts then takes them in. *)
 let answered ~now readings ~start ~again ids =
-  let at now = answering ~now readings ~again (start ~now ids) in
+  let at now = answerers ~now readings ~again (start ~now ids) in
   match at now with
-  | Some id -> Some id, None
-  | None ->
+  | _ :: _ as ids -> ids, None
+  | [] ->
     let stated =
       List.filter_map
         (function
@@ -245,16 +261,16 @@ let answered ~now readings ~start ~again ids =
         (paths ~now readings ids)
       |> List.sort_uniq Float.compare
     in
-    None, List.find_opt (fun until -> Option.is_some (at until)) stated
+    [], List.find_opt (fun until -> not (List.is_empty (at until))) stated
 ;;
 
-(* The same of [positions]. *)
+(* The first of [positions] to answer, and otherwise when one does. *)
 let answer_of ~now readings ~walk positions =
-  let answers, resumes_at =
+  let answerers, resumes_at =
     List.map (fun (position : position) -> position.runtime_id) positions
     |> answered ~now readings ~start:walk ~again:walk
   in
-  ( Option.bind answers (fun id ->
+  ( Option.bind (List.nth_opt answerers 0) (fun id ->
       List.find_opt (fun (position : position) -> String.equal position.runtime_id id) positions)
   , resumes_at )
 ;;
@@ -347,6 +363,7 @@ let order_view ~now ~step_of ~fusion_seats_of readings (order : Runtime_schema.o
     ; answers_now
     ; resumes_at
     ; fusion_seats = fusion_seats_of order.id
+    ; goes_on_to_spare = false
     ; spare_unreached = []
     }
   , positions )
@@ -375,20 +392,40 @@ let waits_for_a_limit (job : Runtime_schema.exact_output_lane_decl) =
   | Addon (_ : Runtime_schema.addon_lane) -> false
 ;;
 
+(* The order the jobs that name no model follow. *)
+let default_order (settings : Runtime_schema.config) =
+  Option.bind settings.default_runtime_id (fun id ->
+    List.find_opt
+      (fun (order : Runtime_schema.order) -> String.equal order.id id)
+      settings.orders.declared)
+;;
+
 (* [called] is [None] while MASC cannot say whom the job calls. *)
-let lack_of (job : Runtime_schema.exact_output_lane_decl) ~steps ~called =
+let lack_of settings (job : Runtime_schema.exact_output_lane_decl) ~steps ~called =
   if not job.enabled
   then None
-  else if waits_for_a_limit job
-  then Some Output_limit
   else (
     match steps, called with
-    | [], (Some (_ : string list) | None) -> Some Model
+    | [], (Some (_ : string list) | None) ->
+      (* With a limit it would follow the default order. *)
+      Some
+        (if waits_for_a_limit job && Option.is_some (default_order settings)
+         then Output_limit
+         else Model)
+    | _ :: _, (Some _ | None) when waits_for_a_limit job -> Some Output_limit
     | _ :: _, Some [] -> Some Able_account
     | _ :: _, (Some (_ :: _) | None) -> None)
 ;;
 
-let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_lane_decl) steps =
+let job_view
+      ~now
+      ~step_of
+      ~called
+      readings
+      settings
+      (job : Runtime_schema.exact_output_lane_decl)
+      steps
+  =
   let name = Runtime_schema.exact_lane_key job.owner in
   let place : Runtime_schema.step_place =
     match job.steps with
@@ -409,7 +446,7 @@ let job_view ~now ~step_of ~called readings (job : Runtime_schema.exact_output_l
   ; max_output_tokens = job.max_output_tokens
   ; follows_default = Runtime_schema.follows_default job
   ; steps
-  ; lacks = lack_of job ~steps ~called
+  ; lacks = lack_of settings job ~steps ~called
   ; answers_now
   ; resumes_at
   }
@@ -439,7 +476,7 @@ let job_lacks settings ~called =
     (fun (job : Runtime_schema.exact_output_lane_decl) ->
        let called = List.assoc_opt (Runtime_schema.exact_lane_key job.owner) called in
        steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (fun steps -> job, lack_of job ~steps ~called))
+       |> Option.map (fun steps -> job, lack_of settings job ~steps ~called))
     (jobs_of settings)
 ;;
 
@@ -455,7 +492,7 @@ let job_views ~now ~step_of readings settings =
   List.filter_map
     (fun job ->
        steps_shown (Runtime_schema.models_of_job job)
-       |> Option.map (job_view ~now ~step_of ~called readings job))
+       |> Option.map (job_view ~now ~step_of ~called readings settings job))
     (jobs_of settings)
 ;;
 
@@ -528,7 +565,7 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
          | `Unavailable _ | `Missing -> walk.declared) )
   in
   let _, declared = walk ~now in
-  let next, resumes_at =
+  let answerers, resumes_at =
     answered
       ~now
       readings
@@ -537,11 +574,14 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
       ~again:(walk_from_the_first readings)
       declared
   in
+  let next = List.nth_opt answerers 0 in
   let passed_over =
     List.take_while (fun id -> not (Option.equal String.equal next (Some id))) declared
   in
   { order
   ; next = Option.bind next place
+  ; next_after = List.filter_map place (List.drop 1 answerers)
+  ; leaves_orders = List.exists (fun id -> Option.is_none (place id)) answerers
   ; resumes_at
   ; skipped =
       List.filter_map
@@ -553,18 +593,19 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
   }
 ;;
 
-let keeper_view ~now ~base_path ~snapshot ~spare ~readings ~positions name =
-  let source, target = Runtime_dispatch_lanes.assignment_target snapshot name in
+let keeper_view ~now ~base_path ~snapshot ~target_of ~spare ~readings ~positions name =
+  let source, target = target_of name in
   { name
   ; follows_default =
       (match source with
        | Runtime_dispatch_lanes.Default -> true
-       | Explicit -> false)
-  ; start =
+       | Runtime_dispatch_lanes.Explicit -> false)
+  ; given =
       (match target with
+       | None -> Nothing
        | Some order when List.mem_assoc order positions ->
-         Some (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
-       | Some _ | None -> None)
+         Order (turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name:name order)
+       | Some (_ : string) -> Outside_orders)
   ; last_answered = last_answer ~readings ~base_path ~keeper_name:name
   }
 ;;
@@ -626,7 +667,7 @@ let source
     |> Result.map_error (fun errors ->
       Printf.sprintf
         "%s: %s"
-        path
+        (Filename.basename path)
         (String.concat
            "; "
            (List.map
@@ -639,22 +680,26 @@ let settings () =
   |> Result.map snd
 ;;
 
-(* Both screens let nobody change anything until a named text is read in. So
-   before the server runs any, only a text it would load is named: a save with no
-   change reads it in and starts the Keepers. A text it refuses stays open to the
-   change that corrects it. *)
-let changed_revision
+(* Both screens let nobody change anything until a text the server would run is
+   read in. One it refuses stays open to the change that corrects it. *)
+let file_of
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
       (on_disk : (Runtime.config_observation, string) result)
   =
   match snapshot.rs_source, on_disk with
   | Some (revision, (_ : Runtime_schema.config)), Ok { source_revision; _ } ->
-    if source_revision <> revision then Some source_revision else None
+    if source_revision <> revision then Runs_another source_revision else Runs
+  | Some _, Error (_ : string) -> Runs
   | None, Ok { source_text; source_revision; path } ->
-    (match Runtime.validate_config_text ~runtime_config_path:path source_text with
-     | Ok () -> Some source_revision
-     | Error (_ : string) -> None)
-  | (Some _ | None), Error (_ : string) -> None
+    (match
+       Runtime.validate_config_text
+         ~runtime_config_path:path
+         ~called:(Filename.basename path)
+         source_text
+     with
+     | Ok () -> Would_run source_revision
+     | Error why -> Refused why)
+  | None, Error why -> Refused why
 ;;
 
 let load ~now ~(config : Workspace.config) =
@@ -686,24 +731,42 @@ let load ~now ~(config : Workspace.config) =
     | Some places, `Lane lane ->
       let walk = Runtime.lane_walk ~spill:Operator_keeper_spill lane in
       { order with
-        spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
+        goes_on_to_spare = not (List.is_empty walk.spare)
+      ; spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
       }
     | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
   in
   let access = Runtime_account_access.read_once () in
+  (* A server that waits for settings gives nobody a route. These have them. *)
+  let assignments, target_of =
+    match snapshot.rs_source with
+    | Some _ -> snapshot.rs_assignments, Runtime_dispatch_lanes.assignment_target snapshot
+    | None ->
+      ( settings.keeper_assignments
+      , Runtime_dispatch_lanes.target
+          ~assignments:settings.keeper_assignments
+          ~default:settings.default_runtime_id )
+  in
   Ok
     { revision
-    ; changed_revision = changed_revision snapshot on_disk
+    ; file = file_of snapshot on_disk
     ; context_cap = settings.orders.context_cap
     ; default_order = Option.bind settings.default_runtime_id named
     ; spare_order = spare
     ; orders = List.map (fun (order, _) -> with_spare order) drawn
     ; services = Models_account_view.load ~now settings
     ; keepers =
-        Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config
+        Runtime_dispatch_lanes.all_keeper_names ~assignments ~config
         |> List.filter (is_operators access)
         |> List.map
-             (keeper_view ~now ~base_path:config.base_path ~snapshot ~spare ~readings ~positions)
+             (keeper_view
+                ~now
+                ~base_path:config.base_path
+                ~snapshot
+                ~target_of
+                ~spare
+                ~readings
+                ~positions)
     ; jobs = job_views ~now ~step_of readings settings
     ; media = seat_views ~step_of settings.media
     }

@@ -33,6 +33,9 @@ steps = [
   { service = "claude-code", model = "claude-sonnet-5" },
 ]
 
+[runtime.orders.sonnet]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
 [providers.stub-http]
 display-name = "Stub HTTP"
 protocol = "openai-compatible-http"
@@ -64,6 +67,7 @@ let () =
 ;;
 
 let official_client_runtime = "claude_code.claude-sonnet-5"
+let official_client_order = "sonnet"
 let agent_core_runtime = "stub-http.gpt-5.4"
 let judge_lane = "fusion-judge"
 let judge_lane_first = "claude_code.claude-opus-5-5"
@@ -162,7 +166,7 @@ let test_official_client_panelist_reaches_its_client () =
                  ~base_dir
                  ~sw
                  ~net:(Eio.Stdenv.net env)
-                 ~groups:[ panel_group [ official_client_runtime ] ]
+                 ~groups:[ panel_group [ official_client_order ] ]
                  ~prompt:"ping"
                  ~on_tool_trace:(fun trace -> observed_trace := Some trace)
                  ())))
@@ -183,7 +187,7 @@ let test_official_client_panelist_reaches_its_client () =
             ]
         } ->
       check string "official-client trace gap names the actor"
-        official_client_runtime actor
+        official_client_order actor
     | Some _ -> fail "official-client execution must publish one explicit trace gap"
     | None -> fail "official-client execution did not publish Tool trace coverage")
 ;;
@@ -200,7 +204,7 @@ let test_official_client_judge_reaches_its_client () =
   let observed_trace = ref None in
   let actor =
     Fusion_types.Judge_actor
-      { role = Fusion_types.Single; identity = official_client_runtime }
+      { role = Fusion_types.Single; identity = official_client_order }
   in
   write_file ~path:claude_cli ~perm:0o700 (stub_cli_script ~marker);
   with_initialized_runtime ~claude_cli (fun () ->
@@ -219,7 +223,7 @@ let test_official_client_judge_reaches_its_client () =
                  ~sw
                  ~net:(Eio.Stdenv.net env)
                  ~judge_system_prompt:"Judge the panel."
-                 ~judge_model:official_client_runtime
+                 ~judge_model:official_client_order
                  ~question:"ping"
                  ~panel:
                    [ Fusion_types.Answered
@@ -259,6 +263,7 @@ let test_official_client_judge_reaches_its_client () =
    session/prompt and answers with a valid judge synthesis, which also drives the
    official-client judge through a successful parse. *)
 let agy_runtime = "agy.gemini-fixture"
+let agy_order = "gemini"
 
 let shell_quote text =
   "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' text) ^ "'"
@@ -275,6 +280,9 @@ steps = [
   { service = "stub-http", model = "gpt-5.4" },
   { service = "antigravity", model = "gemini-fixture" },
 ]
+
+[runtime.orders.gemini]
+steps = [{ service = "antigravity", model = "gemini-fixture" }]
 
 [providers.stub-http]
 display-name = "Stub HTTP"
@@ -427,7 +435,7 @@ let test_antigravity_judge_receives_its_system_prompt () =
                ~sw
                ~net:(Eio.Stdenv.net env)
                ~judge_system_prompt:lens
-               ~judge_model:agy_runtime
+               ~judge_model:agy_order
                ~question
                ~panel:
                  [ Fusion_types.Answered
@@ -745,7 +753,7 @@ command = %S
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid failure unexpectedly succeeded");
       (match with_eio (fun ~sw ~net -> Masc.Fusion_judge.run ~base_dir:root ~sw ~net
-         ~judge_model:runtime_id ~judge_system_prompt:"Return synthesis" ~question:"Choose"
+         ~judge_model:"main" ~judge_system_prompt:"Return synthesis" ~question:"Choose"
          ~panel:sample_panel ~web_tools:false ()) with
        | Error (_, usage) -> check_usage usage
        | Ok _ -> fail "paid judge failure unexpectedly succeeded");
@@ -783,7 +791,7 @@ let test_judge_lane_walks_candidates_in_order () =
   let claude_cli = Filename.concat base_dir "stub-claude" in
   write_file ~path:claude_cli ~perm:0o700 (appending_cli_script ~log);
   with_initialized_runtime ~claude_cli (fun () ->
-    let _baseline = run_single_judge ~base_dir ~route:official_client_runtime ~on_route:ignore in
+    let _baseline = run_single_judge ~base_dir ~route:official_client_order ~on_route:ignore in
     let per_candidate = count_lines log in
     check bool "a one-candidate seat runs its client" true (per_candidate > 0);
     let recorded = ref None in
@@ -832,7 +840,7 @@ let test_panel_lane_walks_candidates_in_order () =
           ~on_seat_routes:on_routes
           ())
     in
-    let _baseline = run_panel official_client_runtime ignore in
+    let _baseline = run_panel official_client_order ignore in
     let per_candidate = count_lines log in
     check bool "a one-candidate seat runs its client" true (per_candidate > 0);
     let routes = ref [] in

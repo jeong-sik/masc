@@ -329,15 +329,16 @@ let test_aggregate_empty () =
   Alcotest.(check int) "empty" 0 (List.length stats)
 
 let test_aggregate_p95 () =
-  (* 20 entries: durations 100, 200, ..., 2000. p95 index = round(20 * 0.95) = 19 -> 2000 *)
-  let entries = List.init 20 (fun i ->
-    mk_entry "tool_execute" ((i + 1) * 100)
-      (Printf.sprintf "2026-04-06T10:%02d:00Z" i)
-  ) in
-  let stats = Trajectory.aggregate_tool_stats entries in
-  let s = List.hd stats in
-  (* p95 of [100..2000] with 20 items — idx 19 = 2000 *)
-  Alcotest.(check int) "p95" 2000 s.Trajectory.p95_duration_ms
+  let p95 durations =
+    let entries = List.mapi (fun i duration ->
+      mk_entry "tool_execute" duration (Printf.sprintf "2026-04-06T10:%02d:00Z" i)
+    ) durations in
+    let s = List.hd (Trajectory.aggregate_tool_stats entries) in
+    s.Trajectory.p95_duration_ms in
+  (* 100, 200, ..., 2000: index round(19 * 0.95) = 18 *)
+  Alcotest.(check int) "p95" 1900 (p95 (List.init 20 (fun i -> (i + 1) * 100)));
+  Alcotest.(check int) "one slow call of twenty is the maximum, not the p95" 10
+    (p95 (60_000 :: List.init 19 (fun _ -> 10)))
 
 (* ================================================================ *)
 (* Test: hourly_timeline                                             *)

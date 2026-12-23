@@ -1105,27 +1105,19 @@ let record_stage ring ~started ~finished =
   if ring.filled < size then ring.filled <- ring.filled + 1
 ;;
 
-let percentile arr p =
-  let n = Array.length arr in
-  if n = 0
-  then 0.0
-  else (
-    let sorted = Array.copy arr in
-    Array.sort Float.compare sorted;
-    let idx = Float.to_int (Float.round (float_of_int (n - 1) *. p)) in
-    sorted.(min idx (n - 1)))
-;;
-
 let stage_timing_to_json timing =
   let stage ring =
     match ring.filled with
     | 0 -> `Null
     | filled ->
       let recorded = Array.sub ring.samples 0 filled in
+      Array.sort Float.compare recorded;
+      let last = filled - 1 in
+      let at percentile = `Float recorded.(Tool_rank_laws.rounded percentile last) in
       `Assoc
-        [ "p50", `Float (percentile recorded 0.5)
-        ; "p95", `Float (percentile recorded 0.95)
-        ; "max", `Float (percentile recorded 1.0)
+        [ "p50", at P50
+        ; "p95", at P95
+        ; "max", `Float recorded.(last)
         ; "samples", `Int filled
         ]
   in

@@ -120,6 +120,14 @@ Definition ask (now wait : nat) (w : request) (seen : option nat) (p : preview) 
     let p := grant now wait w p in (p, Asked (shown p))
   else (p, Stale_row).
 
+(** The state that a request left, when it was taken. A request from a stale
+    row was not. *)
+Definition taken (a : asked) : option state :=
+  match a with
+  | Stale_row => None
+  | Asked s => Some s
+  end.
+
 (** ---- What the page on this computer may do ---- *)
 
 Inductive report :=

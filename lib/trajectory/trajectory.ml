@@ -808,14 +808,6 @@ type hourly_bucket = {
   error_count : int;
 }
 
-(** Compute p95 from a sorted int array. *)
-let p95_of_sorted (durations : int array) : int =
-  let n = Array.length durations in
-  if n = 0 then 0
-  else
-    let idx = min (n - 1) (int_of_float (Float.round (float_of_int n *. 0.95))) in
-    durations.(idx)
-
 module String_map = Map.Make (String)
 
 let aggregate_samples (samples : Tool_sample.t list) : tool_stat list =
@@ -849,7 +841,9 @@ let aggregate_samples (samples : Tool_sample.t list) : tool_stat list =
           success_count = succ;
           failure_count = fail;
           avg_duration_ms = avg;
-          p95_duration_ms = p95_of_sorted sorted;
+          p95_duration_ms =
+            Option.fold ~none:0 ~some:(Array.get sorted)
+              (Tool_rank_laws.rank P95 (Array.length sorted));
           max_duration_ms = max_d;
           last_used_at = last_iso;
         } :: acc)

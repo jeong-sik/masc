@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascCameraPreview Require Import CameraPreviewLaws.
+From MascCameraPreview Require Composition.
 
 Print Assumptions only_a_click_opens_the_camera.
 Print Assumptions requests_alone_never_open_the_camera.
@@ -14,3 +15,5 @@ Print Assumptions a_stranger_is_not_believed.
 Print Assumptions a_heartbeat_is_not_a_change.
 Print Assumptions asking_again_buys_no_time.
 Print Assumptions a_wait_ends_at_the_change.
+Print Assumptions Composition.a_receipt_is_true_of_the_camera.
+Print Assumptions Composition.the_row_decides_the_receipt.

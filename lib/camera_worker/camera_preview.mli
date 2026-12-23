@@ -42,6 +42,9 @@ val ask : t -> request -> revision:int option -> asked
     [Request_preview] only shows the request on the page, and a request
     that is already waiting is not extended. *)
 
+val taken : asked -> state option
+(** The state that the request left, or [None] for a stale row. *)
+
 type report = Camera_preview_laws.report =
   | Denied_report | Unavailable_report | Lost_report | Stopped_report | Playing | Keep
 

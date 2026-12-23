@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascMachinePad Require Import MachinePadLaws.
+From MascMachinePad Require Composition.
 
 Print Assumptions a_player_who_is_here_keeps_the_pad.
 Print Assumptions only_its_player_or_an_absence_gives_the_pad_away.
@@ -21,3 +22,5 @@ Print Assumptions a_key_is_offered_exactly_when_it_would_work.
 Print Assumptions what_is_not_shown_would_be_refused.
 Print Assumptions your_turn_is_shown_to_the_holder_only.
 Print Assumptions no_game_offers_no_key.
+Print Assumptions Composition.the_pad_is_taken_only_from_a_keeper_that_waits_for_its_operator.
+Print Assumptions Composition.a_keeper_that_can_run_keeps_the_pad.

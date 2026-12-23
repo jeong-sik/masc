@@ -13,4 +13,4 @@ Extract Inlined Constant Init.Nat.sub => "(fun a b -> if a <= b then 0 else a - 
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "camera_preview_laws.ml" fresh shown settle remaining ask hear.
+Extraction "camera_preview_laws.ml" fresh shown settle remaining ask taken hear.

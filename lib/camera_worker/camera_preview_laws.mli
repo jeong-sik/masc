@@ -55,6 +55,8 @@ val grant : int -> int -> request -> preview -> preview
 
 val ask : int -> int -> request -> int option -> preview -> preview * asked
 
+val taken : asked -> state option
+
 type report =
 | Denied_report
 | Unavailable_report

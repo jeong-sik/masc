@@ -71,10 +71,6 @@ val run_heartbeat_loop :
   'a context -> keeper_meta -> bool Atomic.t ->
   wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
 
-(** Compute the p-th percentile of a float array.
-    Returns 0.0 for empty arrays. Used by per-stage profiling. *)
-val percentile : float array -> float -> float
-
 type start_keepalive_outcome =
   | Keepalive_started of Keeper_registry.registry_entry
   | Keepalive_already_registered of Keeper_registry.registry_entry

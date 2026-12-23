@@ -176,6 +176,9 @@ type outgoing_reply =
   ; blocks : Keeper_chat_review.block list
       (** Descriptions and public destinations without transport credentials. *)
   ; files : outgoing_file list
+      (** Only files selected for upload, with masked labels. *)
+  ; unavailable_files : int
+      (** Distinct read and masking failures. No private metadata or diagnostics. *)
   }
 
 val enqueue_approval_update :
@@ -457,6 +460,7 @@ module For_testing : sig
       (on_sharing:(Slack_rest_client.post_state -> unit) ->
        Slack_rest_client.upload_file_spec list ->
        (string list, Slack_rest_client.upload_failure) result) ->
+    ?file_snapshot:(unit -> Keeper_secret_redaction.t) ->
     ?base_url:string ->
     ?release_reply:(outgoing_reply -> (unit, string) result) ->
     ?on_upload:(Connector_upload.t -> unit) ->
@@ -468,5 +472,6 @@ module For_testing : sig
       answer goes out through [send_blocks] as a plain message. Activity
       failures never settle terminal delivery. [begin_post] plays the
       authorization and rate-limit stages of a mock message, stream start
-      or stop. It defaults to a single authorized attempt. *)
+      or stop. It defaults to a single authorized attempt. [file_snapshot]
+      supplies the masking policy for this loop only. *)
 end

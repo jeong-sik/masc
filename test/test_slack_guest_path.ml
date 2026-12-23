@@ -636,7 +636,7 @@ let judged_by ?(meanwhile = fun () -> ()) ?(read = ref []) keeper judgement () =
 let nobody_judges () = fail "no walk is named for this answer"
 
 let answer : Keeper_chat_slack.outgoing_reply =
-  { stage = Final_answer; text = "Tomorrow at three."; blocks = []; files = [] }
+  { stage = Final_answer; text = "Tomorrow at three."; blocks = []; files = []; unavailable_files = 0 }
 ;;
 
 (* What the adapter is told of [reply], and what the guest is told meanwhile. *)
@@ -896,11 +896,16 @@ let the_reviewer_never_receives_channel_resources () =
           ; Link { destination = Keeper_chat_review.destination "https://user:pass@example.org/plan?d=agenda"
                  ; title = "Plan"; description = Some "Authorization: Bearer private-header" } ]
       ; files = [ file ]
+      ; unavailable_files = 2
       }
     in
     check outcome "released" ("goes", []) (asked ~ground ~message ~reply keeper);
     match !read with
     | [ (event, draft) ] ->
+      check int "each missing file has only an anonymous marker" 2
+        (String.split_on_char '\n' draft
+         |> List.filter (String.equal {|{"type":"file_unavailable"}|})
+         |> List.length);
       check bool "the request label remains" true (Astring.String.is_infix ~affix:"the agenda" event);
       check bool "request destination remains" true
         (Astring.String.is_infix ~affix:"https://example.org/input?sig=[REDACTED]" event);

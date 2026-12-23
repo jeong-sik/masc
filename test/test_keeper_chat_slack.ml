@@ -5307,7 +5307,7 @@ let run_to_release ?upload_failure ?(review = ignore) ~base_path ~release events
     ~send_blocks:(fun ~content ~blocks ->
       sent := blocks @ !sent;
       noted ("sent: " ^ content))
-    ~release_reply:(fun ({ text; blocks; files; stage = _ } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
+    ~release_reply:(fun ({ text; blocks; files; _ } as reply : Masc.Keeper_chat_slack.outgoing_reply) ->
       review reply;
       note
         (Printf.sprintf "asked: %s + %d blocks + files [%s]" text (List.length blocks)
@@ -5595,6 +5595,54 @@ let test_a_waiting_turn_shows_no_status_before_release () =
   let open Masc.Keeper_chat_run_signal in
   check bool "a file alone can be intermediate or final" true
     (!stages = [ Final_answer; Intermediate; Intermediate; Intermediate ])
+
+let test_file_masking_failure_never_uploads () =
+  with_made_picture @@ fun ~base_path picture ->
+  let module E = Masc.Keeper_chat_events in
+  let missing =
+    E.Attachment_emitted
+      { attachment_id = String.make 64 'f'; role = E.Attachment_tool
+      ; tool_call_id = None; caption = None }
+  in
+  let attempt ~with_body ~unread =
+    let snapshots = ref 0 and uploads = ref 0 and reviews = ref [] in
+    let reports = ref [] and posts = ref [] and outcomes = ref [] in
+    let events = E.create () in
+    let body = "Reviewed summary" in
+    let answer =
+      if with_body then reply_details body
+      else reply_details ~turn_outcome:Masc.Keeper_turn_outcome.No_visible_reply ""
+    in
+    E.publish events (E.Run_started { run_id = "run-answer"; thread_id = "thread-answer" });
+    if unread then E.publish events missing;
+    List.iter (E.publish events) [ picture; picture; answer; run_finished ];
+    E.close events;
+    let post ~content = posts := content :: !posts; Ok () in
+    S.adapter_loop ~keeper_name:feedback_keeper ~events ~base_path
+      ~file_snapshot:(fun () -> incr snapshots; failwith "private label")
+      ~upload_files:(fun ~on_sharing:_ _ -> incr uploads; fail "unexpected upload")
+      ~release_reply:(fun (draft : Masc.Keeper_chat_slack.outgoing_reply) ->
+        reviews := (draft.text, draft.files = [], draft.unavailable_files) :: !reviews;
+        Ok ())
+      ~send_plain:post ~send_blocks:(fun ~content ~blocks:_ -> post ~content)
+      ~on_upload:(fun report -> reports := report :: !reports)
+      ~on_send_result:(fun outcome -> outcomes := outcome :: !outcomes) ();
+    check int "one masking attempt across review and delivery" 1 !snapshots;
+    check int "no request, even for an empty file list" 0 !uploads;
+    let count = if unread then 2 else 1 in
+    check (list (triple string bool int)) "only counts accompany a releasable body"
+      (if with_body then [body, true, count] else []) !reviews;
+    check (list string) "no file notice or unreviewed message"
+      (if with_body then [body] else []) !posts;
+    let refusal = Masc.Connector_upload.refused Slack ~required:(not with_body) in
+    check bool "each distinct missing or unprepared file is counted once" true
+      (!reports = List.init count (fun _ -> refusal));
+    check bool "the operator receives one failure, even when text arrived" true
+      (match !outcomes with [ Error _ ] -> true | _ -> false)
+  in
+  attempt ~with_body:true ~unread:false;
+  attempt ~with_body:true ~unread:true;
+  attempt ~with_body:false ~unread:false
 
 let test_guest_delivery_never_adds_unreviewed_controls_or_file_notices () =
   with_made_picture @@ fun ~base_path picture ->
@@ -5982,6 +6030,8 @@ let () =
             test_review_keeps_the_words_and_slack_keeps_the_destinations
         ; test_case "an upload uses the snapshot reviewed before the wait" `Quick
             test_guest_upload_uses_the_reviewed_snapshot
+        ; test_case "unavailable labels never enter a Slack upload" `Quick
+            test_file_masking_failure_never_uploads
         ; test_case "a waiting turn shows no status" `Quick
             test_a_waiting_turn_shows_no_status_before_release
         ; test_case "a guest receives no controls, pings or file failure notice" `Quick

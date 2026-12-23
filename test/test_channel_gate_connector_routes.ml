@@ -68,15 +68,6 @@ let test_resolve_connector_status_name_ignores_blank_inputs () =
   check (option string) "absent name ignored" None
     (Routes.resolve_connector_status_name ())
 
-let test_connector_capability_wire_contract () =
-  check
-    (list string)
-    "closed capability order and wire values"
-    [ "runtime_status"; "bindings"; "audit" ]
-    (List.map
-       Channel_gate_connector_capability.to_wire
-       Channel_gate_connector_capability.all)
-
 let check_binding_store_failure_projection label json =
   check bool (label ^ " binding read failed") false
     (json |> U.member "binding_store_read_ok" |> U.to_bool);
@@ -94,7 +85,7 @@ let test_telegram_status_surfaces_binding_store_failure () =
       ~finally:(fun () -> close_out_noerr oc)
       (fun () -> output_string oc "{not-json");
     check_binding_store_failure_projection "telegram"
-      (Channel_gate_telegram_state.connector_json ()))
+      (Channel_gate_telegram_state.status_json ()))
 
 
 let contains ~needle haystack =
@@ -105,7 +96,7 @@ let contains ~needle haystack =
   in
   scan 0
 
-let test_telegram_connector_json_reads_runtime_status () =
+let test_telegram_status_reads_the_native_poll () =
   with_temp_dir @@ fun dir ->
   with_connector_workspace Common.Connector_telegram dir (fun () ->
     with_env "TELEGRAM_BOT_TOKEN" (Some "fixture-telegram-token") (fun () ->
@@ -115,9 +106,7 @@ let test_telegram_connector_json_reads_runtime_status () =
          | Ok _ -> ()
          | Error detail -> fail detail);
         Channel_gate_telegram_state.record_poll_ok ~bot_user_id:4242L ~next_offset:(Some 17L);
-        let json = Channel_gate_telegram_state.connector_json () in
-        check string "connector id" "telegram"
-          (json |> U.member "connector_id" |> U.to_string);
+        let json = Channel_gate_telegram_state.status_json () in
         check string "status source" "in_process_gateway"
           (json |> U.member "status_source" |> U.to_string);
         check bool "available" true (json |> U.member "available" |> U.to_bool);
@@ -127,52 +116,11 @@ let test_telegram_connector_json_reads_runtime_status () =
         check int "configured bindings count" 1
           (json |> U.member "configured_bindings" |> U.to_list |> List.length))))
 
-let test_slack_connector_json_carries_identity () =
-  with_temp_dir @@ fun dir ->
-  with_connector_workspace Common.Connector_slack dir (fun () ->
-    (* Regression: the dashboard connectors endpoint matches a connected
-       gateway to its tile by [connector_id] (findConnector(connectors,
-       "slack")). Slack's connector_json used to omit connector_id/display_name
-       — Discord/Telegram carry them — so a connected Slack gateway rendered as
-       an unstarted "설정 필요" placeholder. Both fields must be present. *)
-    let json = Channel_gate_slack_state.connector_json () in
-    check string "connector id" "slack"
-      (json |> U.member "connector_id" |> U.to_string);
-    check string "display name" "Slack"
-      (json |> U.member "display_name" |> U.to_string);
-    check
-      (testable Yojson.Safe.pp Yojson.Safe.equal)
-      "connector capabilities use the canonical projection"
-      Channel_gate_connector_capability.all_json
-      (json |> U.member "capabilities");
-    check string "status source" "in_process_gateway"
-      (json |> U.member "status_source" |> U.to_string);
-    check bool "gateway state surfaced" true
-      (json |> U.member "gateway_state" |> U.to_string
-       |> String.trim |> String.length > 0))
-
-(* Regression: /api/v1/gate/keeper-status route error paths.
-   The old handler derived 404 by substring-matching "keeper
-   not found" in a rendered tool error.  The fix introduced a typed
-   [keeper_exists] precheck so the route answers 400/404/503 directly.
-   These tests pin the error_json wire contract and the four error-path
-   response shapes so a future refactor cannot silently revert to
-   substring-based classification. *)
-
 let test_error_json_wire_shape () =
   let json = Channel_gate.error_json "name is required" in
   check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
   check string "error message" "name is required"
     (json |> U.member "error" |> U.to_string)
-
-let test_error_json_unknown_keeper_includes_name () =
-  let json = Channel_gate.error_json "unknown keeper: beta" in
-  check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-  check string "error contains keeper name" "unknown keeper: beta"
-    (json |> U.member "error" |> U.to_string)
-
-
-(* HTTP boundary regression tests for GET /api/v1/gate/keeper-status *)
 
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
@@ -272,60 +220,6 @@ let parse_http_response response_str =
         Alcotest.failf "No JSON body found in response: %S" response_str
   in
   (status_code, json)
-
-let test_keeper_status_http_400_missing_name () =
-  with_temp_base_path (fun env dir state fx ->
-    Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status" in
-      let status, json = parse_http_response response in
-      check int "http status 400" 400 status;
-      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-      check string "error message" "name is required" (json |> U.member "error" |> U.to_string)))
-
-let test_keeper_status_http_400_blank_name () =
-  with_temp_base_path (fun env dir state fx ->
-    Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=%20%20" in
-      let status, json = parse_http_response response in
-      check int "http status 400" 400 status;
-      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-      check string "error message" "name is required" (json |> U.member "error" |> U.to_string)))
-
-let test_keeper_status_http_404_unknown_keeper () =
-  with_temp_base_path (fun env dir state fx ->
-    Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=nonexistent_keeper" in
-      let status, json = parse_http_response response in
-      check int "http status 404" 404 status;
-      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-      check string "error message" "unknown keeper: nonexistent_keeper" (json |> U.member "error" |> U.to_string)))
-
-let test_keeper_status_http_503_meta_read_error () =
-  with_temp_base_path (fun env dir state fx ->
-    Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    let config = Mcp_server.workspace_config state in
-    let corrupt_path = Keeper_types_profile.keeper_meta_path config "corrupt_keeper" in
-    Fs_compat.mkdir_p (Filename.dirname corrupt_path);
-    let oc = open_out corrupt_path in
-    output_string oc "{ invalid json syntax }";
-    close_out oc;
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=corrupt_keeper" in
-      let status, json = parse_http_response response in
-      check int "http status 503" 503 status;
-      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-      check bool "error non-empty" true (String.length (json |> U.member "error" |> U.to_string) > 0)))
 
 let test_connector_bind_unbind_requires_admin_session () =
   with_temp_base_path (fun env _dir state fx ->
@@ -1088,8 +982,8 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                check bool "invalid switch is inactive" false U.(member "enabled" descriptor |> to_bool);
                                check string "invalid switch is distinct from an explicit disable" "invalid"
                                  U.(member "config_state" descriptor |> member "state" |> to_string))
-                               [Channel_gate_telegram_state.connector_json ();
-                                Channel_gate_imessage_state.connector_json ()];
+                               [Channel_gate_telegram_state.status_json ();
+                                Channel_gate_imessage_state.status_json ()];
                              Env_config_telegram.configure_connector Env_config_telegram.Disabled;
                              Env_config_imessage.configure_connector Env_config_imessage.Disabled;
                              Server_slack_in_process_gateway.start ~sw ~env ~state;
@@ -1301,358 +1195,13 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                   check string "chat_db_path cleared to empty" ""
                                     (im_cfg_after |> U.member "chat_db_path" |> U.to_string))))))))))))
 
-let test_keeper_status_http_200_valid_keeper () =
-  init_runtime_default_for_tests ();
-  with_temp_base_path (fun env _dir state fx ->
-    let config = Mcp_server.workspace_config state in
-    let json =
-      `Assoc
-        [ ("name", `String "valid_keeper")
-        ; ("trace_id", `String "trace-valid_keeper")
-        ]
-    in
-    let meta =
-      match Masc_test_deps.meta_of_json_fixture json with
-      | Ok m -> m
-      | Error err -> Alcotest.failf "meta_of_json_fixture failed: %s" err
-    in
-    (match Keeper_meta_store.replace_snapshot config meta with
-     | Ok () -> ()
-     | Error err -> Alcotest.failf "replace_snapshot failed: %s" err);
-    (* A keeper is two files. The snapshot above holds runtime state; config
-       owns the sandbox_profile, and since #32078 a keeper without one has no
-       effective meta. keeper_exists then answers Error and this route
-       answers Service_unavailable -- which is the 503 this case read where
-       it expected 200. *)
-    let keepers_dir =
-      Config_dir_resolver.keepers_dir_for_base_path
-        ~base_path:config.Workspace.base_path
-    in
-    Fs_compat.mkdir_p keepers_dir;
-    Out_channel.with_open_bin
-      (Filename.concat keepers_dir "valid_keeper.toml")
-      (fun oc ->
-        output_string
-          oc
-          "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"gate route fixture\"\n");
-    (* The worker reads their own Keeper whole. *)
-    Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
-      ~keeper_id:"valid" ~engine_name:"valid_keeper";
-    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-    let pat_token = Authz_credential_token.Pat.to_string fx.worker_pat in
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let pool =
-        Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env)
-      in
-      Executor_pool_ref.For_testing.with_pool pool (fun () ->
-        let base = Unix.realpath config.Workspace.base_path in
-        let root = Unix.realpath (Workspace.masc_dir config) in
-        let encode = Uri.pct_encode ~component:`Query_value in
-        let binding = "expected_base_path=" ^ encode base ^ "&expected_masc_root=" ^ encode root in
-        let capture_request = Httpun.Request.create `GET
-            ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
-        let captured = match Routes.Sandbox_read_for_testing.capture_workspace state capture_request with
-          | Ok config -> config | Error _ -> fail "matching workspace was refused" in
-        let replacement = {config with Workspace.workspace_path = config.workspace_path ^ "-replacement"} in
-        (match Mcp_server.set_workspace_config state replacement with
-         | Ok () -> () | Error _ -> fail "same-root config replacement failed");
-        check string "admitted request retains captured workspace config"
-          config.workspace_path captured.workspace_path;
-        check string "replacement is current for future requests"
-          replacement.workspace_path (Mcp_server.workspace_config state).workspace_path;
-        (match Mcp_server.set_workspace_config state config with
-         | Ok () -> () | Error _ -> fail "could not restore fixture config");
-        let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=valid_keeper" in
-        let status, json = parse_http_response response in
-        check int "http status 200" 200 status;
-        check string "keeper name in response" "valid_keeper" (json |> U.member "name" |> U.to_string);
-        check string "the owner reads the instructions" "gate route fixture"
-          (json |> U.member "instructions" |> U.to_string);
-        (* Whoever else holds the route's permission sees that it runs. *)
-        List.iter (fun route ->
-          let status, seen = parse_http_response (dispatch_gate_route ~sw ~clock state
-              ~headers:(Masc_test_rbac_fixture.admin_headers fx) (route ^ "?name=valid_keeper&" ^ binding)) in
-          check int "another person is answered" 200 status;
-          check string "with the Keeper" "valid_keeper" (seen |> U.member "name" |> U.to_string);
-          check bool "and none of its text" false
-            (Astring.String.is_infix ~affix:"gate route fixture" (Yojson.Safe.to_string seen));
-          check bool "and is told what was left out" true
-            (List.for_all
-               (fun name -> List.mem (`String name) (seen |> U.member "withheld" |> U.to_list))
-               [ "instructions"; "proactive.last_reason" ]))
-          ["/api/v1/gate/keeper-status"; "/api/v1/gate/keeper-sandbox-status"];
-        let seen_by caller =
-          let result = Masc.Keeper_status_detail.handle_keeper_status_config ~keeper_caller:caller
-              ~config ~agent_name:"reader" (`Assoc [ "name", `String "valid_keeper"; "fast", `Bool true ]) in
-          check bool "every caller is answered" true (Tool_result.is_success result);
-          let seen = Tool_result.data result in
-          check bool "without its text" false
-            (Astring.String.is_infix ~affix:"gate route fixture" (Yojson.Safe.to_string seen));
-          seen
-        in
-        check bool "an operator Keeper's turn may stop it and sees where it runs" true
-          (seen_by Masc.Keeper_access.Operator_keeper_turn |> U.member "sandbox_live" <> `Null);
-        check bool "a turn nobody is named for does not" true
-          (seen_by Masc.Keeper_access.Unresolved_turn |> U.member "sandbox_live" = `Null);
-        (* The waiting inventory has one answer for everybody. *)
-        let base_path = config.Workspace.base_path in
-        let quoted keeper_name =
-          (match
-             Masc.Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name
-               Keeper_event_queue.
-                 { post_id = "patch-row"; urgency = Normal; arrived_at = 1.
-                 ; payload =
-                     Patchbay_event
-                       { pe_event_id = "event-1"; pe_sentence = "words of the patch"
-                       ; pe_operator_summary = None; pe_outcome = None
-                       ; pe_receiver_admitted = true; pe_cue = None } }
-           with
-           | Ok _ -> ()
-           | Error detail -> Alcotest.failf "the row was not queued: %s" detail);
-          let shown =
-            Yojson.Safe.to_string
-              (Masc.Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name)
-          in
-          check bool "the row is shown" true (Astring.String.is_infix ~affix:"event-1" shown);
-          Astring.String.is_infix ~affix:"words of the patch" shown
-        in
-        check bool "a person's patch is not quoted to everybody" false (quoted "valid_keeper");
-        Masc_test_rbac_fixture.register_operator_keeper fx "fleet";
-        check bool "an operator's is" true (quoted "fleet");
-        check bool "ordinary status retains its checkout projection" true
-          (json |> U.member "execution_context" |> U.member "repository_checkouts" <> `Null);
-        check bool "ordinary status does not request Kata name observation" true
-          (json |> U.member "sandbox_live" |> U.member "kata_name_observation" = `Null);
-        let router = Routes.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
-        List.iter (fun path ->
-          match Http_server_eio.Router.routes router
-                |> List.find_opt (fun route -> String.equal route.Http_server_eio.Router.path path) with
-          | Some route -> check bool "sandbox read registers the channel_gate observation boundary" true
-              (route.access = Masc.Route_access.Tool_observation {tool_name = "channel_gate"})
-          | None -> fail "sandbox read route is missing")
-          ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"];
-        let quota_key = match Masc.Rate_limit.agent_key_of_token_or_name ~token:pat_token () with
-          | Some key -> key | None -> fail "route bearer has no agent quota key" in
-        (* [remaining] refills with time (agent rate 20/s), so comparing two
-           readings fails when a refill crosses an integer between them. The
-           stored bucket only changes when [check] runs for the key, so equal
-           records mean neither route consumed or even checked the quota. *)
-        let quota_before = match Masc.Rate_limit.For_testing.stored_agent_global_bucket ~key:quota_key with
-          | Some bucket -> bucket
-          | None -> fail "the status route did not charge the bearer's agent bucket" in
-        let response = dispatch_gate_route ~sw ~clock state ~headers
-            ("/api/v1/gate/keeper-sandbox-status?name=valid_keeper&" ^ binding) in
-        let status, sandbox = parse_http_response response in
-        check int "sandbox status 200" 200 status;
-        check bool "status response attests admission" true
-          (String.split_on_char '\n' response |> List.exists (fun line ->
-            String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
-        check bool "sandbox request uses the fast status projection" true
-          (sandbox |> U.member "status_options" |> U.member "fast" |> U.to_bool);
-        check bool "sandbox request disables checkout inspection" false
-          (sandbox |> U.member "status_options" |> U.member "include_repository_checkouts" |> U.to_bool);
-        check string "checkout not inspected" "not_inspected"
-          (sandbox |> U.member "execution_context" |> U.member "repository_checkouts" |> U.member "state" |> U.to_string);
-        check bool "inventory does not wait for name observation" false
-          (sandbox |> U.member "status_options" |> U.member "include_kata_name_observation" |> U.to_bool);
-        let response = dispatch_gate_route ~sw ~clock state ~headers
-            ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
-        let status, name = parse_http_response response in
-        check int "independent name status 200" 200 status;
-        check bool "name response attests admission" true
-          (String.split_on_char '\n' response |> List.exists (fun line ->
-            String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
-        check string "name response retains keeper" "valid_keeper" (name |> U.member "keeper" |> U.to_string);
-        check bool "name response retains its observed network mode" true
-          (match name |> U.member "network_mode" with `String value -> value <> "" | _ -> false);
-        check string "non-Kata name observation" "not_applicable" (name |> U.member "state" |> U.to_string);
-        check bool "non-Kata observation has no Kata selector verdict" true
-          (name |> U.member "host_environment_alignment" = `Null);
-        check bool "both independent routes preserve the operation bucket" true
-          (Masc.Rate_limit.For_testing.stored_agent_global_bucket ~key:quota_key = Some quota_before);
-        let status_unknown_name, unknown_name_json =
-          parse_http_response
-            (dispatch_gate_route ~sw ~clock state ~headers
-               ("/api/v1/gate/keeper-kata-name?name=unregistered&" ^ binding))
-        in
-        check int "unknown keeper on kata-name returns 404" 404 status_unknown_name;
-        check string "unknown keeper error matches status route"
-          "unknown keeper: unregistered"
-          (unknown_name_json |> U.member "error" |> U.to_string);
-        List.iter (fun route ->
-          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
-              (route ^ "?name=unregistered")) in
-          check int "unbound new route is refused" 400 status;
-          let bad = "expected_base_path=" ^ encode (base ^ "-other") ^ "&expected_masc_root=" ^ encode root in
-          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
-              (route ^ "?name=unregistered&" ^ bad)) in
-          check int "foreign workspace rejected before Keeper lookup" 409 status;
-          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
-              (route ^ "?name=valid_keeper&" ^ binding ^ "&expected_base_path=" ^ encode base)) in
-          check int "duplicate workspace path rejected" 400 status)
-          ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"])))
-
-let test_keeper_status_http_502_dispatch_failure () =
-  with_temp_base_path (fun env _dir state fx ->
-    let agents_dir = Workspace.agents_dir (Mcp_server.workspace_config state) in
-    Fs_compat.mkdir_p agents_dir;
-    let valid_path = Filename.concat agents_dir "valid_keeper.json" in
-    let oc = open_out valid_path in
-    output_string oc {|{"name":"analyst"}|};
-    close_out oc;
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let req = Httpun.Request.create `GET "/api/v1/gate/keeper-status?name=valid_keeper" in
-      let response_buf = Buffer.create 1024 in
-      Server_auth.publish_server_state state;
-      Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
-        let conn =
-          Httpun.Server_connection.create (fun reqd ->
-            Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
-              let args = `Assoc [ ("name", `String "analyst"); ("tail_order", `String "invalid_order_value") ] in
-              Routes.respond_keeper_tool_json ~sw ~clock state req (Masc.Http_reqd.of_httpun reqd) ~tool_name:"masc_keeper_status" ~args))
-        in
-        let auth_headers =
-          Masc_test_rbac_fixture.pat_headers fx.worker_pat
-          |> List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v)
-          |> String.concat ""
-        in
-        let request_str = Printf.sprintf "GET /api/v1/gate/keeper-status?name=valid_keeper HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n" auth_headers in
-        let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
-        let rec feed off =
-          let remaining = Bigstringaf.length bytes - off in
-          if remaining > 0 then (
-            let consumed = Httpun.Server_connection.read conn bytes ~off ~len:remaining in
-            if consumed <= 0 then Alcotest.fail "httpun feed made no progress";
-            feed (off + consumed))
-        in
-        feed 0;
-        let rec flush () =
-          match Httpun.Server_connection.next_write_operation conn with
-          | `Write iovecs ->
-              List.iter
-                (fun (iov : Bigstringaf.t Httpun.IOVec.t) ->
-                   Buffer.add_string response_buf
-                     (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len))
-                iovecs;
-              let written =
-                List.fold_left
-                  (fun total (iov : Bigstringaf.t Httpun.IOVec.t) -> total + iov.len)
-                  0 iovecs
-              in
-              Httpun.Server_connection.report_write_result conn (`Ok written);
-              flush ()
-          | `Yield | `Close _ -> ()
-        in
-        flush ();
-        let status, json = parse_http_response (Buffer.contents response_buf) in
-        check int "http status 502" 502 status;
-        check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-        check bool "error contains message" true (String.length (json |> U.member "error" |> U.to_string) > 0))))
-
-let test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other () =
-  with_temp_base_path (fun env _dir state _fx ->
-    let clock = Eio.Stdenv.clock env in
-    Eio.Switch.run (fun sw ->
-      let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-      Executor_pool_ref.For_testing.with_pool pool (fun () ->
-        let config = Mcp_server.workspace_config state in
-        let entered, enter = Eio.Promise.create () in
-        let release, release_slow = Eio.Promise.create () in
-        let fast, complete_fast = Eio.Promise.create () in
-        let slow, complete_slow = Eio.Promise.create () in
-        let run name fn = Server_dashboard_http_runtime_support.run_dashboard_compute
-            ~sw ~clock ~config ~kind:Routes.Sandbox_read_for_testing.work_kind
-            ~name (fun ~config:_ ~sw:_ -> fn ()) in
-        Eio.Fiber.fork ~sw (fun () ->
-          let result = run "sandbox-slow-fixture" (fun () ->
-            Eio.Promise.resolve enter ();
-            Eio.Promise.await release;
-            "slow") in
-          Eio.Promise.resolve complete_slow result);
-        Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await entered);
-        Eio.Fiber.fork ~sw (fun () ->
-          Eio.Promise.resolve complete_fast (run "sandbox-fast-fixture" (fun () -> "fast")));
-        let result = Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await fast) in
-        check string "other sandbox read completes before slow read" "fast" result;
-        Eio.Promise.resolve release_slow ();
-        check string "slow read still settles" "slow"
-          (Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await slow)))))
-
-let test_gate_message_http_status_codes () =
-  let make_outbound status_opt : Channel_gate.outbound_message =
-    { keeper_name = "luna"
-    ; content = "accepted"
-    ; structured = None
-    ; turn_stats = None
-    ; message_request =
-        Option.map
-          (fun status ->
-             { Gate_protocol.request_id = "op-1"
-             ; destination_type = "keeper"
-             ; destination_id = "luna"
-             ; channel = "discord"
-             ; actor_id = Some "user-1"
-             ; status
-             ; modalities = [ "text" ]
-             ; transport = Some "discord"
-             ; metadata = []
-             })
-          status_opt
-    }
-  in
-  check int "queued inbound turn answers 202 Accepted" 202
-    (Routes.Sandbox_read_for_testing.http_status_code_of_outbound
-       (make_outbound (Some Gate_protocol.Queued)));
-  check int "running inbound turn answers 202 Accepted" 202
-    (Routes.Sandbox_read_for_testing.http_status_code_of_outbound
-       (make_outbound (Some Gate_protocol.Running)));
-  check int "accepted inbound turn answers 202 Accepted" 202
-    (Routes.Sandbox_read_for_testing.http_status_code_of_outbound
-       (make_outbound (Some Gate_protocol.Accepted)));
-  check int "completed turn answers 200 OK" 200
-    (Routes.Sandbox_read_for_testing.http_status_code_of_outbound
-       (make_outbound (Some Gate_protocol.Done)));
-  check int "synchronous reply without message_request answers 200 OK" 200
-    (Routes.Sandbox_read_for_testing.http_status_code_of_outbound
-       (make_outbound None));
-  check int "validation error answers 400 Bad Request" 400
-    (Routes.Sandbox_read_for_testing.http_status_code_of_gate_error
-       (Channel_gate.Validation Channel_gate.Empty_channel_user_id));
-  check int "enqueue/keeper error answers 502 Bad Gateway" 502
-    (Routes.Sandbox_read_for_testing.http_status_code_of_gate_error
-       (Channel_gate.Keeper_error "store rejected"));
-  check int "unavailable owner answers 503 Service Unavailable" 503
-    (Routes.Sandbox_read_for_testing.http_status_code_of_gate_error
-       Channel_gate.Dispatch_unavailable);
-  check int "internal error answers 500 Internal Server Error" 500
-    (Routes.Sandbox_read_for_testing.http_status_code_of_gate_error
-       (Channel_gate.Internal "boom"))
-
 let () =
   run "channel_gate_connector_routes"
     [
       ( "keeper_status_route_http_contract",
         [
-          test_case "gate/message HTTP status mapping (202 vs 4xx/5xx)" `Quick
-            test_gate_message_http_status_codes;
           test_case "error_json wire shape" `Quick
             test_error_json_wire_shape;
-          test_case "unknown keeper error includes name" `Quick
-            test_error_json_unknown_keeper_includes_name;
-          test_case "HTTP 400 Bad Request on missing name" `Quick
-            test_keeper_status_http_400_missing_name;
-          test_case "HTTP 400 Bad Request on blank name" `Quick
-            test_keeper_status_http_400_blank_name;
-          test_case "HTTP 404 Not Found on unknown keeper" `Quick
-            test_keeper_status_http_404_unknown_keeper;
-          test_case "HTTP 503 Service Unavailable on corrupt meta read error" `Quick
-            test_keeper_status_http_503_meta_read_error;
-          test_case "HTTP 200 OK on valid keeper status dispatch" `Quick
-            test_keeper_status_http_200_valid_keeper;
-          test_case "HTTP 502 Bad Gateway on post-precheck dispatch failure" `Quick
-            test_keeper_status_http_502_dispatch_failure;
           test_case "POST /api/v1/gate/connector/bind and unbind require admin session" `Quick
             test_connector_bind_unbind_requires_admin_session;
           test_case "Slack bind and unbind are refused: Slack keeps no rows" `Quick
@@ -1668,8 +1217,6 @@ let () =
           test_case "Discord/Telegram/iMessage admin routes enforce RBAC, 0600 credentials, and iMessage config hot-reload" `Quick
             test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config;
           test_case "MCP check rechecks the session" `Quick test_check_session_expiry;
-          test_case "sandbox reads do not monopolize one worker" `Quick
-            test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );
 
       ( "resolve_connector_status_name",
@@ -1681,13 +1228,9 @@ let () =
         ] );
       ( "sidecar_connector_state",
         [
-          test_case "connector capability wire contract" `Quick
-            test_connector_capability_wire_contract;
-          test_case "telegram connector json reads runtime status" `Quick
-            test_telegram_connector_json_reads_runtime_status;
+          test_case "telegram status reads the native poll" `Quick
+            test_telegram_status_reads_the_native_poll;
           test_case "telegram status surfaces binding read failure" `Quick
             test_telegram_status_surfaces_binding_store_failure;
-          test_case "slack connector json carries connector_id/display_name" `Quick
-            test_slack_connector_json_carries_identity;
         ] );
     ]

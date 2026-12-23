@@ -26,8 +26,8 @@ val channel : string
 val read :
   ?audit_limit:int -> unit -> Channel_gate_connector.snapshot * Channel_gate_connector.rows
 (** Read gateway liveness, bindings, and recent audit events into one immutable
-    observation for status and descriptor projections. [audit_limit] caps the
-    audit-history slice (default [10]). *)
+    observation for the status projection. [audit_limit] caps the audit-history
+    slice (default [10]). *)
 
 val snapshot : unit -> Channel_gate_connector.snapshot
 (** The transport half of {!read}. *)
@@ -37,9 +37,6 @@ val status_json : unit -> Yojson.Safe.t
     connector liveness from the gateway state machine. Captures the
     effective runtime trigger policy on each read, including while
     disconnected; transport lifecycle is reported independently. *)
-
-val connector_json : unit -> Yojson.Safe.t
-(** Full connector descriptor for the dashboard. *)
 
 (** {1 Binding lifecycle} *)
 

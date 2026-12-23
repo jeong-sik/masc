@@ -508,9 +508,6 @@ let accept_connector_with_model ~model_choice ~delivery =
   accept_connector_source ~model_choice:(Some model_choice)
     ~delivery:{ delivery with fork_candidate = None }
 
-(* [Channel_gate.handle_inbound_with] records every dispatch outcome and
-   duration through [Channel_gate_metrics.record_attempt]. TEL-OK: recording
-   again in this adapter would double-count the same connector attempt. *)
 let dispatch ~clock ~config ~channel
     ~channel_user_id ~channel_user_name ~channel_workspace_id ~keeper_name
     ~idempotency_key ~metadata ~content =

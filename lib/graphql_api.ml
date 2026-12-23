@@ -16935,7 +16935,7 @@ let execution =
                                Keeper_connector_names.page
                                  (Keeper_connector_names.entries ~base_dir
                                     ~connector ~scope:keeper_scope)
-                                 ~offset:0 ~after_id ~limit
+                                 ~after_id ~limit
                            }))))
     ; Schema.io_field "keeperBoardAttention"
         ~typ:(Schema.non_null keeper_board_attention_typ)

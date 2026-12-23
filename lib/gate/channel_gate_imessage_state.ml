@@ -160,11 +160,9 @@ let reply_target_error ~self_chat_guid reply_mode =
     else ""
 ;;
 
-(* One reading of the connector, rendered by [status_json] and
-   [connector_json] alike so the two views cannot disagree. The poll state and
-   the self-chat handle are each read once: the rendered [connected] is
-   computed from [poll_state], and [error] is built from the same two values
-   the record shows. *)
+(* One reading of the connector. The poll state and the self-chat handle are
+   each read once: the rendered [connected] is computed from [poll_state], and
+   [error] is built from the same two values the record shows. *)
 type status =
   { available : bool
   ; enabled : bool
@@ -320,11 +318,9 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; imessage_config = Some (imessage_config_value ())
   ; runtime = Channel_gate_connector.Polling status.config_state
   ; details =
-      [ "capabilities", Channel_gate_connector_capability.all_json
-      ; "status_source", `String "in_process_gateway"
+      [ "status_source", `String "in_process_gateway"
       ; "chat_db_path", `String status.chat_db_path
       ]
-  ; descriptor_details = []
   }
 
 let rows_of_status (status : status) : Channel_gate_connector.rows =
@@ -344,11 +340,6 @@ let snapshot () = fst (read ())
 let status_json () =
   let snapshot, rows = read () in
   Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
-
-let connector_json () =
-  let snapshot, rows = read () in
-  Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name ~channel ~rows
-    snapshot
 
 let bind ~channel_id ~keeper_name ~actor_name =
   Store.bind binding_store ~channel_id ~keeper_name ~actor_name

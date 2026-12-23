@@ -56,8 +56,8 @@ status: reference
   - lane add-on instances and connected browser-lane clients
 - `GET /api/v1/operator/digest`
   - operations read model
-- `GET /api/v1/gate/connectors`
-  - connectors descriptor + live state
+- GraphQL `gateConnectors`, `GET /api/v1/gate/connector/status?name=<connector>`
+  - connector list, and one connector's live state
 - `GET /api/v1/dashboard/board`
   - workspace board
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`

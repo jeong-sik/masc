@@ -218,14 +218,11 @@ type snapshot = {
   imessage_config : imessage_config option;
   runtime : runtime;
   details : (string * Yojson.Safe.t) list;
-  descriptor_details : (string * Yojson.Safe.t) list;
 }
 (** One immutable observation of a connector's transport. [runtime] is the
-    typed part the wire projections read; the projections write its JSON
-    fields, so a connector does not repeat them in [details].
-    Transport-specific fields stay in [details]; [descriptor_details] adds
-    descriptor-only fields. Neither extension repeats common fields or module
-    identity. *)
+    typed part the wire projection reads; the projection writes its JSON
+    fields, so a connector does not repeat them in [details], which holds the
+    transport-specific ones. *)
 
 (** The binding rows of a connector that keeps them ({!ROWS}), read together
     with its {!snapshot}. A binding read error remains explicit, even though
@@ -262,12 +259,7 @@ val bindings : rows -> bindings
     unreadable with its error. *)
 
 val snapshot_status_json : channel:string -> ?rows:rows -> snapshot -> Yojson.Safe.t
-val snapshot_connector_json :
-  connector_id:string -> display_name:string -> channel:string -> ?rows:rows -> snapshot ->
-  Yojson.Safe.t
-(** Pure projections. Identity comes from the registered module's constants,
-    so an included module can override its descriptor identity independently.
-    Without [rows] the JSON has no binding fields. *)
+(** Pure projection. Without [rows] the JSON has no binding fields. *)
 
 (** {1 Connector Module Types} *)
 
@@ -288,9 +280,6 @@ module type STATUS = sig
   val status_json : unit -> Yojson.Safe.t
   (** Runtime status for this connector, with its rows when it keeps them. *)
 
-  val connector_json : unit -> Yojson.Safe.t
-  (** Full connector descriptor for dashboard consumption. *)
-
   val connected : unit -> bool
   (** Whether the connector's transport is currently believed live.
       Recomputed per call from the connector's own liveness source
@@ -302,8 +291,7 @@ module type ROWS = sig
   include STATUS
 
   val read : ?audit_limit:int -> unit -> snapshot * rows
-  (** Read transport and binding observations once. Aggregate rendering and
-      active counts consume this same returned value without re-reading. *)
+  (** Read transport and binding observations once. *)
 
   val bind :
     channel_id:string ->
@@ -381,8 +369,3 @@ val read_connector : ?audit_limit:int -> (module STATUS) -> reading
 (** Through the rows registry when the connector is in it. *)
 
 val reading_status_json : reading -> Yojson.Safe.t
-val reading_connector_json : reading -> Yojson.Safe.t
-
-val connectors_json : ?audit_limit:int -> unit -> Yojson.Safe.t
-(** Aggregate descriptor for all registered connectors.
-    Returns [{connectors: [...], total: N, active_count: N, generated_at: "..."}]. *)

@@ -6,8 +6,7 @@
 import { html } from '../../lib/html'
 import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { fetchGateConnectorNamesPageGql } from '../../api/gate-connectors-read'
-import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { fetchGateConnectorNamesPageGql, type GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import type {
   GateConnectorBinding,
   GateConnectorBindings,

@@ -12553,13 +12553,9 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
                   }
             }
       ; details = []
-      ; descriptor_details = []
       }
     let status_json () =
       Channel_gate_connector.snapshot_status_json ~channel (snapshot ())
-    let connector_json () =
-      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel (snapshot ())
     let connected () = true
   end in
   let module Imessage_stub : Channel_gate_connector.ROWS = struct
@@ -12594,7 +12590,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
             }
       ; runtime = Channel_gate_connector.Polling (Config_invalid "invalid polling settings")
       ; details = []
-      ; descriptor_details = []
       }
     let rows ?(audit_limit = 10) () : Channel_gate_connector.rows =
       ignore audit_limit;
@@ -12608,10 +12603,6 @@ let test_gate_connectors_parity_and_names_cursor_pagination () =
     let status_json () =
       let snapshot, rows = read () in
       Channel_gate_connector.snapshot_status_json ~channel ~rows snapshot
-    let connector_json () =
-      let snapshot, rows = read () in
-      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
-        ~channel ~rows snapshot
     let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
     let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =

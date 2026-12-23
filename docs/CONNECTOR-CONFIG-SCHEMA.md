@@ -419,7 +419,7 @@ without a log line. The cost is that masc does not list a group chat's opaque
 
 #### Checking that it works
 
-`GET /api/v1/gate/connectors` reports these fields:
+`GET /api/v1/gate/connector/status?name=imessage` reports these fields:
 
 | Field | Healthy |
 |---|---|
@@ -571,8 +571,8 @@ bot_token = "xoxb-..."
 - A Keeper without an app file, or whose app is not `open`, does not reach
   Slack.
 
-Status. `GET /api/v1/gate/connector/status?name=slack` and
-`GET /api/v1/gate/connectors` draw Slack's status from the Keeper apps.
+Status. `GET /api/v1/gate/connector/status?name=slack` draws Slack's status
+from the Keeper apps.
 `connected` is true while one open app's socket is connected. `available` is
 true when the connector is enabled, no startup error is recorded and at least
 one app is open. `workspace_ids` lists the open apps' workspaces. `slack_apps`
@@ -824,7 +824,7 @@ partial sends record successful message IDs and do not imply automatic resume.
 
 ## Dashboard and backend
 
-Connection state comes from `GET /api/v1/gate/connectors`. Keeper bindings of
+Connection state comes from GraphQL `gateConnectors`. Keeper bindings of
 Discord, Telegram and iMessage use `POST /api/v1/gate/connector/bind?name=<id>`
 and `POST /api/v1/gate/connector/unbind?name=<id>`. Slack has no bindings: a
 Keeper's own Slack app is saved with `POST /api/v1/gate/connector/slack/apps`

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
-import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import type { GateConnectorNameMapping } from '../../api/gate-connectors-read'
 import { bumpSessionEpoch } from '../../core/auth'
 import { html } from '../../lib/html'
 

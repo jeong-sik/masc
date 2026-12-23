@@ -432,7 +432,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 | Provider Runs | `/api/v1/providers`, `/api/v1/models/*` | `_provider_runs` | `GET /api/v1/providers` |
 | Runtime | `/api/v1/runtime/*` | `_dashboard` / `_activity` | `GET /api/v1/runtime/resolved` |
 | Activity | `/api/v1/activity/*` | `_activity` | `GET /api/v1/activity/events` |
-| Channel Gate | `/api/v1/gate/*` | `_channel_gate` | `GET /api/v1/gate/health` |
+| Channel Gate | `/api/v1/gate/*` | `_channel_gate` | `GET /api/v1/gate/keepers` |
 | Lane Add-ons | `/api/v1/lane-addons/*` | `_lane_addons` | `GET /api/v1/lane-addons` |
 | Board | `/api/v1/board/*` | `_activity` | `GET /api/v1/board/{id}` |
 | OpenAPI | `/api/v1/openapi.json` | `_frontend` (`Transport.Rest`) | OpenAPI 3.1 문서 자동 생성 |

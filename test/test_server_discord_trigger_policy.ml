@@ -2330,7 +2330,7 @@ let with_started_policy configured check_routing =
             check string "start without a token reports the effective policy"
               (ps expected)
               Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-            [State.status_json (); State.connector_json ()];
+            [ State.status_json () ];
           check bool "transport remains disconnected" false (State.connected ());
           Runtime_params.clear Connector_trigger_params.discord;
           check string "clearing exposes the configuration published by start"
@@ -2466,7 +2466,7 @@ let test_status_follows_param_set_clear_and_failed_audit () =
           (fun json ->
             check string "connector status reads the committed policy" (ps expected)
               Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-          [ State.status_json (); State.connector_json () ]
+          [ State.status_json () ]
       in
       mutate (fun () -> Runtime_params.set_by_key_with_change ~base_path key (`String "all"));
       check_surfaces Gw.All;

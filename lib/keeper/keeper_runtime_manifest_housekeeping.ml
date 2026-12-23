@@ -1,13 +1,7 @@
-(** Keeper_runtime_manifest_housekeeping — Retention pruning and completeness validation.
-
-    Extracted from [keeper_runtime_manifest.ml] during godfile decomposition.
-    Pure housekeeping: old file pruning and structural completeness checks. *)
+(** Keeper_runtime_manifest_housekeeping — prunes trace files older than the
+    retention days. *)
 
 include Keeper_runtime_manifest_types
-
-(* ═══════════════════════════════════════════════════════════════════════════════
-   Retention pruning
-   ═══════════════════════════════════════════════════════════════════════════════ *)
 
 (* Opt-in: unset or 0 keeps everything. A malformed value now means the same
    here as in every other store (#27110). *)
@@ -63,31 +57,3 @@ let maybe_prune_retention ~base_dir =
           true)
     in
     if should_prune then ignore (prune_old_trace_files ~base_dir ~days : int)
-
-(* ═══════════════════════════════════════════════════════════════════════════════
-   F8: Lane-level mandatory event sets and turn completeness policy.
-   ═══════════════════════════════════════════════════════════════════════════════ *)
-
-(** For each event kind, the clock_refs keys that MUST be present for the
-    manifest to be considered structurally complete at that lane. *)
-let mandatory_clock_refs_for_event = function
-  | Turn_started ->
-    [ "edge_id"; "lane" ]
-  | Provider_lane_resolved ->
-    [ "edge_id"; "lane"; "tool_batch_id" ]
-  | Checkpoint_saved ->
-    [ "edge_id"; "lane"; "checkpoint_id" ]
-  | Receipt_appended ->
-    [ "edge_id"; "lane" ]
-  | Turn_finished ->
-    [ "edge_id"; "lane" ]
-  | Phase_gate_decided | Runtime_routed | Runtime_execution_built | Runtime_completed
-  | Runtime_failed | Pre_dispatch_blocked | Context_injected | History_projection_observed
-  | Skill_preparation_observed | Preparation_observed
-  | Event_bus_correlated | Checkpoint_loaded -> [ "edge_id"; "lane" ]
-
-(** A turn is "finished" when a [Turn_finished] event exists. *)
-let is_finished_turn manifests =
-  List.exists
-    (fun m -> m.event = Turn_finished)
-    manifests

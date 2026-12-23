@@ -68,7 +68,7 @@ let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resol
     |> List.filter_map (fun id ->
       match snapshot.rs_resolve_assignment id with
       | `Lane lane when not (List.mem (Runtime_lane.id lane) seen) -> Some lane
-      | `Lane _ | `Missing | `Unavailable _ -> None)
+      | `Lane _ | `Missing -> None)
     |> List.sort_uniq (fun a b ->
       String.compare (Runtime_lane.id a) (Runtime_lane.id b))
   in

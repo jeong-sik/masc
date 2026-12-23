@@ -375,26 +375,6 @@ let config_observation ~path source_text =
    each caller's message, so the existing prefix ("[runtime.assignments].<k> =
    <id>") is preserved and the typo case stays byte-for-byte unchanged. *)
 
-(** TOML 에서 Runtime 목록과 default Runtime 을 로드한다.
-
-    fail-fast: [\[runtime\] default] 가 없거나 그 id 가 목록에 없으면 [Error].
-    silent fallback 일절 없음 (runtime→Runtime 비전: TOML 에 default 없으면
-    프로그램 실행 불가). *)
-type missing_catalog_model =
-  { runtime_id : string
-  ; provider_id : string
-  ; provider_label : string
-  ; model_id : string
-  }
-
-let missing_catalog_model_to_string (missing : missing_catalog_model) =
-  Printf.sprintf
-    "%s (provider_label=%s, model=%s)"
-    missing.runtime_id
-    missing.provider_label
-    missing.model_id
-;;
-
 (* Rule 3 (exact slots without a body deadline) and the accounts and the steps
    the server goes past leave it running with less than the file declared, so
    all of them are said here, the one report health and the runtime inventory

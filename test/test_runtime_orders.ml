@@ -187,7 +187,7 @@ let test_an_order_starts_the_server () =
               "a Keeper given the order walks it"
               [ "own.big-model-1" ]
               (Runtime_lane.ordered_candidates lane)
-          | `Unavailable _ | `Missing -> fail "the order answers no Keeper"))
+          | `Missing -> fail "the order answers no Keeper"))
 ;;
 
 let test_the_order_states_the_window () =

@@ -122,7 +122,7 @@ type keeper =
   { name : string
   ; follows_default : bool
   ; start : turn_start option
-    (** [None] while the server runs without the order it is on. *)
+    (** [None] while the server runs no settings. *)
   ; last_answered : answer option
   }
 

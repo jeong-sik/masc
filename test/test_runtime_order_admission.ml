@@ -645,7 +645,7 @@ let test_a_server_comes_up_past_a_refused_step () =
             "the order answers from its next step"
             [ "codex-one.short" ]
             (Runtime_lane.ordered_candidates lane)
-        | `Unavailable _ | `Missing -> fail "the order is gone");
+        | `Missing -> fail "the order is gone");
        check
          (list string)
          "and the server can say which step it goes past"
@@ -760,7 +760,7 @@ image_generator = { %s }
            "the order still calls both"
            [ "codex-one.short"; "wire.short" ]
            (Runtime_lane.ordered_candidates lane)
-       | `Unavailable _ | `Missing -> fail "the order is gone");
+       | `Missing -> fail "the order is gone");
     match
       Runtime.validate_config_text
         ~runtime_config_path:path

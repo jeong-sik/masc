@@ -11266,34 +11266,6 @@ let runtime_assignment_lane_typ =
           ~resolve:(fun _ (lane_id : string) -> lane_id)
       ]
 
-let runtime_assignment_unavailable_typ =
-  Schema.obj "RuntimeAssignmentUnavailable"
-    ~fields:
-      [ Schema.field "runtimeId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.runtime_id)
-      ; Schema.field "message"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
-            "Capability catalog entry unavailable: "
-            ^ Runtime.missing_catalog_model_to_string m)
-      ; Schema.field "providerId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.provider_id)
-      ; Schema.field "providerLabel"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
-            m.provider_label)
-      ; Schema.field "modelId"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.model_id)
-      ]
-
 let runtime_assignment_missing_typ =
   Schema.obj "RuntimeAssignmentMissing"
     ~fields:
@@ -11310,18 +11282,12 @@ let runtime_assignment_resolution_typ :
 let assignment_as_lane =
   Schema.add_type runtime_assignment_resolution_typ runtime_assignment_lane_typ
 
-let assignment_as_unavailable =
-  Schema.add_type runtime_assignment_resolution_typ
-    runtime_assignment_unavailable_typ
-
 let assignment_as_missing =
   Schema.add_type runtime_assignment_resolution_typ
     runtime_assignment_missing_typ
 
 let wrap_assignment_resolution = function
   | Runtime_resolved_view.Assignment_lane lane_id -> assignment_as_lane lane_id
-  | Runtime_resolved_view.Assignment_unavailable missing ->
-      assignment_as_unavailable missing
   | Runtime_resolved_view.Assignment_missing -> assignment_as_missing ()
 
 let runtime_keeper_assignment_typ =

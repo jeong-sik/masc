@@ -7269,19 +7269,11 @@ type RuntimeAssignmentMissing {
   missing: Boolean!
 }
 
-union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing | RuntimeAssignmentUnavailable
+union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing
 
 enum RuntimeAssignmentSource {
   EXPLICIT
   DEFAULT
-}
-
-type RuntimeAssignmentUnavailable {
-  runtimeId: String!
-  message: String!
-  providerId: String!
-  providerLabel: String!
-  modelId: String!
 }
 
 enum RuntimeAttemptFailure {

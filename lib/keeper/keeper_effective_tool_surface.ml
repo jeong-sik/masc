@@ -323,7 +323,7 @@ let candidate_ids ~keeper_name route =
   | `Lane lane ->
     Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane
     |> Runtime_lane.walk_ids
-  | `Unavailable _ | `Missing -> []
+  | `Missing -> []
 ;;
 
 let resolve_runtime_and_posture ~keeper_name ~declared =

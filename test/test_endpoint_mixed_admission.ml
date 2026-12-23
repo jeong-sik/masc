@@ -166,7 +166,7 @@ let execute_exact ?(on_receipt=(fun _ -> ())) ~net ~clock flow =
 let judge ~work ~sw ~net () =
   Fusion_judge.run ~base_dir:work ~sw ~net
     ~judge_system_prompt:"Return the requested synthesis."
-    ~judge_model:"openai.gpt-4o" ~question:"controlled endpoint concurrency"
+    ~judge_model:"main" ~question:"controlled endpoint concurrency"
     ~panel:[] ~web_tools:false ()
 
 let assert_released config =

@@ -116,13 +116,6 @@ const runtimeResolvedQuery = graphql`
           ... on RuntimeAssignmentMissing {
             missing
           }
-          ... on RuntimeAssignmentUnavailable {
-            runtimeId
-            message
-            providerId
-            providerLabel
-            modelId
-          }
         }
       }
       media {
@@ -496,19 +489,6 @@ function mapAssignment(
       break
     case 'RuntimeAssignmentMissing':
       resolved = { kind: 'missing', id: null }
-      break
-    case 'RuntimeAssignmentUnavailable':
-      resolved = {
-        kind: 'unavailable',
-        id: raw.resolved.runtimeId,
-        reason: {
-          kind: 'missing_catalog_model',
-          message: raw.resolved.message,
-          provider_id: raw.resolved.providerId,
-          provider_label: raw.resolved.providerLabel,
-          model_id: raw.resolved.modelId,
-        },
-      }
       break
     default: {
       const _: '%other' = raw.resolved.__typename

@@ -263,19 +263,6 @@ module Assignment_for_testing : sig
     (keeper_assignment_write, string) result
 end
 
-type missing_catalog_model = Runtime_config_projection.missing_catalog_model =
-  { runtime_id : string
-  ; provider_id : string
-  ; provider_label : string
-  ; model_id : string
-  }
-(** Runtime binding whose concrete provider/model pair is absent from the AGENT_CORE
-    capability catalog. [provider_label] is the exact AGENT_CORE capability namespace
-    used for lookup. *)
-
-val missing_catalog_model_to_string : missing_catalog_model -> string
-(** Exact configured runtime/provider/model identity for unavailable-route diagnostics. *)
-
 val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
@@ -610,7 +597,7 @@ type dashboard_runtime_resolved_snapshot =
       (** {!steps_passed_over}, and what would keep a job that is off from
           running. *)
   ; rs_resolve_assignment : string ->
-      [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+      [ `Lane of Runtime_lane.t | `Missing ]
   }
 
 val dashboard_runtime_resolved_snapshot : unit -> dashboard_runtime_resolved_snapshot
@@ -783,7 +770,7 @@ val lsp_servers : unit -> Lsp_process_manager.language -> string * string list
     language. Pass it as [~servers] to the language-server pool and spawn. *)
 
 val resolve_assignment :
-  string -> [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  string -> [ `Lane of Runtime_lane.t | `Missing ]
 (** Resolve the route of a turn to a lane: the name of an order, or the id of
     the runtime that answers a turn already under way, which comes to a lane
     holding that runtime alone. An order of that name is taken first.
@@ -797,7 +784,7 @@ module Routing : sig
   val capture : unit -> snapshot
   val resolve_assignment :
     snapshot -> string ->
-    [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+    [ `Lane of Runtime_lane.t | `Missing ]
   val get_runtime_by_id : snapshot -> string -> t option
 end
 (** One publication of runtime.toml for a route and all the bindings
@@ -807,14 +794,12 @@ end
 val resolve_assignment_for_keeper :
   keeper_name:string ->
   string ->
-  [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+  [ `Lane of Runtime_lane.t | `Missing ]
 (** Owner-scoped assignment resolution: in multi-account mode, a Person Keeper
     resolves ONLY person runtimes (never host lanes), an Operator Keeper
     resolves ONLY host lanes/runtimes (never person runtimes), and unregistered
-    keepers or uncertain zones return [`Missing].
-    [`Unavailable] preserves the configured identity when its capability catalog
-    entry is absent. [`Missing] means the id was not configured. Neither selects
-    the default in place of the requested runtime. *)
+    keepers or uncertain zones return [`Missing], as an id nobody configured
+    does. The default never answers in place of the requested runtime. *)
 
 (** Whether a walk goes on into [\[runtime\].spare] after its assignment's
     candidates. Only an operator Keeper's turn does; a person's Keeper turn, a

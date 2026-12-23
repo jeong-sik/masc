@@ -28,16 +28,14 @@ val notify : base_path:string -> keeper_name:string -> (unit, notify_error) resu
 type receipt_route =
   | Route_ready
   | Route_unpublished
-  | Route_catalog_unavailable of Runtime.missing_catalog_model
   | Route_cannot_consume
 
 val receipt_route : Keeper_meta_contract.keeper_meta -> receipt_route
 (** Every candidate the Keeper's walk may call must resolve to
     original-result delivery: the route's candidates and, for an operator
     Keeper, its spare candidates, since quota ordering or fallback may select
-    any of them. A runtime still being set up and a declared binding missing
-    from the catalog are distinguishable from a route that cannot consume
-    receipts. *)
+    any of them. A runtime still being set up is distinguishable from a route
+    that cannot consume receipts. *)
 
 val route_can_consume : Keeper_meta_contract.keeper_meta -> bool
 (** True only for {!Route_ready}. *)

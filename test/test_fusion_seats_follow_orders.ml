@@ -268,7 +268,7 @@ let test_a_rename_rewrites_fusion_seats () =
       check (list string) "the renamed order calls the same models, in order"
         [ "stub-http.stub-model"; "stub-http.stub-alt" ]
         (Runtime_lane.ordered_candidates lane)
-    | `Missing | `Unavailable _ -> fail "the committed renamed order does not resolve")
+    | `Missing -> fail "the committed renamed order does not resolve")
 ;;
 
 let test_a_removal_is_refused_while_a_seat_names_it () =

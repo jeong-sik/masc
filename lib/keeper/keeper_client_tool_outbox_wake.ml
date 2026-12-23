@@ -3,7 +3,6 @@ open Result.Syntax
 type receipt_route =
   | Route_ready
   | Route_unpublished
-  | Route_catalog_unavailable of Runtime.missing_catalog_model
   | Route_cannot_consume
 
 let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
@@ -24,7 +23,6 @@ let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
   | Some route ->
     match Runtime.resolve_assignment route with
     | `Missing -> Route_cannot_consume
-    | `Unavailable missing -> Route_catalog_unavailable missing
     | `Lane lane ->
       (* Dispatch may reorder candidates after quota/auth failure, and an
          operator Keeper's walk goes on into its spare candidates. Every
@@ -40,7 +38,7 @@ let receipt_route (meta : Keeper_meta_contract.keeper_meta) =
 let route_can_consume meta =
   match receipt_route meta with
   | Route_ready -> true
-  | Route_unpublished | Route_catalog_unavailable _ | Route_cannot_consume -> false
+  | Route_unpublished | Route_cannot_consume -> false
 
 let wake_hint ~base_path ~keeper_name =
   try

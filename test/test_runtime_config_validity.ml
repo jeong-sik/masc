@@ -3963,7 +3963,7 @@ tools-support = false
         let first =
           match assignment with
           | `Lane lane -> List.hd (Runtime_lane.ordered_candidates lane)
-          | `Missing | `Unavailable _ -> fail "initial route did not resolve"
+          | `Missing -> fail "initial route did not resolve"
         in
         check string "the budget starts from the captured lane" "local.a" first;
         check bool "concurrent reload cannot substitute a different binding" true
@@ -3974,7 +3974,7 @@ tools-support = false
         check_published before;
         let candidates snapshot = match snapshot.Runtime.rs_resolve_assignment "primary" with
           | `Lane lane -> Runtime_lane.ordered_candidates lane
-          | `Missing | `Unavailable _ -> fail "declared primary lane did not resolve" in
+          | `Missing -> fail "declared primary lane did not resolve" in
         check (list string) "captured resolver retains the old lane order"
           ["local.a"; "local.b"] (candidates before);
         check (list string) "new resolver follows the reloaded lane order"

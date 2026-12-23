@@ -148,7 +148,7 @@ let assignment_alerts ~config ~now =
   by_assignment
   |> List.filter_map (fun (assignment_id, keepers) ->
     match Runtime.resolve_assignment assignment_id with
-    | `Unavailable _ | `Missing -> None
+    | `Missing -> None
     | `Lane lane ->
       let walk = Runtime.lane_walk ~spill:Runtime.Operator_keeper_spill lane in
       (match Runtime_lane.walk_ids walk with

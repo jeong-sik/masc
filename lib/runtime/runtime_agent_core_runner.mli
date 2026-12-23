@@ -27,10 +27,6 @@ val is_eio_context_error : Agent_core.Error.t -> bool
     rather than on the rendered message, so an Eio wording change cannot
     silently break the heartbeat loop's fatal-environment promotion. *)
 
-val runtime_catalog_error_to_core_error : string -> Agent_core.Error.t
-(** Lift a runtime-catalog diagnostic into an [Agent_core.Error.Config]
-    error with field ["runtime_id"]. *)
-
 (** {1 Provider resolution} *)
 
 val resolve_runtime_providers_for_turn :

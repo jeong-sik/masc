@@ -184,23 +184,10 @@ const RuntimeExactLanesSchema = union([
   object({ state: literal('unavailable'), reason: string() }),
 ])
 
-const ResolvedAssignmentTargetSchema = union([
-  object({
-    kind: union([literal('lane'), literal('missing')]),
-    id: nullable(string()),
-  }),
-  object({
-    kind: literal('unavailable'),
-    id: string(),
-    reason: object({
-      kind: literal('missing_catalog_model'),
-      message: string(),
-      provider_id: string(),
-      provider_label: string(),
-      model_id: string(),
-    }),
-  }),
-])
+const ResolvedAssignmentTargetSchema = object({
+  kind: union([literal('lane'), literal('missing')]),
+  id: nullable(string()),
+})
 
 const RuntimeAssignmentSchema = object({
   keeper: string(),

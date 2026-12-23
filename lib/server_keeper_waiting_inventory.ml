@@ -1511,7 +1511,7 @@ let spent_route_what spent =
    resolve says nothing about a quota, so it keeps the route out. *)
 let spent_route_candidates ~now ~keeper_name route =
   match Runtime.resolve_assignment route with
-  | `Unavailable _ | `Missing -> None
+  | `Missing -> None
   | `Lane lane ->
     let rec all_spent acc = function
       | [] -> Some (List.rev acc)

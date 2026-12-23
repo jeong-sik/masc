@@ -1722,7 +1722,7 @@ type dashboard_runtime_resolved_snapshot =
   ; rs_source : (config_source_revision * Runtime_schema.config) option
   ; rs_order_refusals : order_refusal list
   ; rs_resolve_assignment : string ->
-      [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+      [ `Lane of Runtime_lane.t | `Missing ]
   }
 
 let dashboard_runtime_resolved_snapshot () =
@@ -1764,7 +1764,7 @@ let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name ~spill ~pe
         , Option.map
             (fun (runtime : t) -> runtime.candidate_backpressure)
             (Index.find state.runtimes id) ))
-    | Some (`Unavailable _ | `Missing) | None -> []
+    | Some `Missing | None -> []
   in
   { route; candidates }
 ;;
@@ -1827,7 +1827,7 @@ let entry_runtime_id_of_route ?keeper_name (route : string) : string option =
      | entry :: _ -> Some entry
      (* A lane with no candidates is refused while loading the configuration. *)
      | [] -> None)
-  | `Unavailable _ | `Missing -> None
+  | `Missing -> None
 ;;
 
 let temperature_of_runtime_id (id : string) : float option =

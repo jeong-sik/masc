@@ -507,12 +507,12 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
         ~spill
         order
     with
-    | Error (Assignment_missing | Catalog_unavailable _) -> [], []
+    | Error Assignment_missing -> [], []
     | Ok walk ->
       ( walk.order
       , (match snapshot.Runtime.rs_resolve_assignment order with
          | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ~keeper_name ~spill lane)
-         | `Unavailable _ | `Missing -> walk.declared) )
+         | `Missing -> walk.declared) )
   in
   let _, declared = walk ~now in
   let next, resumes_at =
@@ -675,7 +675,7 @@ let load ~now ~(config : Workspace.config) =
       { order with
         spare_unreached = unreached readings ~walked:(Runtime_lane.walk_ids walk) places
       }
-    | Some _, (`Unavailable _ | `Missing) | None, (`Lane _ | `Unavailable _ | `Missing) -> order
+    | Some _, `Missing | None, (`Lane _ | `Missing) -> order
   in
   let access = Runtime_account_access.read_once () in
   Ok

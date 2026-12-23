@@ -603,7 +603,7 @@ let delegate_roster config keeper_name =
     Option.bind (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name)
       (fun assignment ->
          match Runtime.resolve_assignment_for_keeper ~keeper_name assignment with
-         | `Missing | `Unavailable _ -> None
+         | `Missing -> None
          | `Lane lane ->
            let rest =
              Keeper_turn_driver.resolved_lane_walk_rest ~keeper_name

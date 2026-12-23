@@ -84,18 +84,6 @@ function makeRelayInput(
         assignmentSource: 'DEFAULT',
         resolved: { __typename: 'RuntimeAssignmentMissing', missing: true },
       },
-      {
-        keeper: 'broken',
-        assignmentSource: 'EXPLICIT',
-        resolved: {
-          __typename: 'RuntimeAssignmentUnavailable',
-          runtimeId: 'bad.rt',
-          message: 'Model missing',
-          providerId: 'bad',
-          providerLabel: 'Bad',
-          modelId: 'missing-model',
-        },
-      },
     ],
     media: { visionReader: 'openai.gpt-5', imageGenerator: null },
     ...overrides,
@@ -134,21 +122,6 @@ describe('runtime-resolved-relay', () => {
     expect(res.value.assignments).toEqual([
       { keeper: 'sangsu', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'main' } },
       { keeper: 'dreamer', assignment_source: 'default', resolved: { kind: 'missing', id: null } },
-      {
-        keeper: 'broken',
-        assignment_source: 'explicit',
-        resolved: {
-          kind: 'unavailable',
-          id: 'bad.rt',
-          reason: {
-            kind: 'missing_catalog_model',
-            message: 'Model missing',
-            provider_id: 'bad',
-            provider_label: 'Bad',
-            model_id: 'missing-model',
-          },
-        },
-      },
     ])
 
     const rt = res.value.runtimes[0]!

@@ -449,7 +449,7 @@ let resumed_walk_order ?keeper_name ~spill hint =
   let saved = deferred_runtime_ids hint in
   let candidates =
     match Runtime.resolve_assignment hint.assignment_id with
-    | `Missing | `Unavailable _ -> saved
+    | `Missing -> saved
     | `Lane lane ->
       let current = Runtime_lane.walk_ids (Runtime.lane_walk ?keeper_name ~spill lane) in
       let suffix =
@@ -651,14 +651,10 @@ type walk_order =
   ; order : string list
   }
 
-type assignment_refusal =
-  | Assignment_missing
-  | Catalog_unavailable of Runtime.missing_catalog_model
+type assignment_refusal = Assignment_missing
 
 let assignment_refusal_to_string = function
   | Assignment_missing -> "the assignment names no configured lane or runtime"
-  | Catalog_unavailable missing ->
-    "capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing
 ;;
 
 let ordered_visits ~now ~walk ~spill lane =
@@ -674,13 +670,12 @@ let assignment_walk_order ~now ~walk ~spill assignment_id =
     let lane_id = Runtime_lane.id lane in
     let declared = Runtime_lane.walk_ids (Runtime.lane_walk ~spill lane) in
     Ok { lane_id; declared; order = ordered_visits ~now ~walk ~spill lane }
-  | `Unavailable missing -> Error (Catalog_unavailable missing)
   | `Missing -> Error Assignment_missing
 ;;
 
 let first_request_head ~now ~walk ~spill ~model_choice assignment_id =
   match Runtime.resolve_assignment assignment_id with
-  | `Missing | `Unavailable _ -> None
+  | `Missing -> None
   | `Lane lane ->
     let keeper_name = keeper_name_of_walk_start walk in
     match Keeper_model_choice.for_request ~keeper_name model_choice lane with
@@ -713,7 +708,7 @@ let assignment_walk_rest ?keeper_name ~spill ~now assignment_id =
   | `Lane lane ->
     Option.value (resolved_lane_walk_rest ?keeper_name ~spill ~now lane)
       ~default:(Walk_head_serving { runtime_id = assignment_id })
-  | `Unavailable _ | `Missing ->
+  | `Missing ->
     Walk_head_serving { runtime_id = assignment_id }
 ;;
 
@@ -721,7 +716,7 @@ let assignment_walk_rest ?keeper_name ~spill ~now assignment_id =
    ends. The walk's shown rest can move at that moment without any write. *)
 let assignment_next_dated_release ~now ~spill assignment_id =
   match assignment_walk_order ~now ~walk:Every_mark_demotes ~spill assignment_id with
-  | Error (Assignment_missing | Catalog_unavailable _) -> None
+  | Error Assignment_missing -> None
   | Ok { order; _ } ->
     List.fold_left
       (fun earliest runtime_id ->
@@ -846,7 +841,7 @@ let next_dispatch_after_failure ?stated_paths ?keeper_name ?failure_release_at ~
           walk's own observed rest can delay all of its pending inputs. *)
        observed_walk_rest ()
      | Ok { order = [] | [ _ ]; _ }
-     | Error (Assignment_missing | Catalog_unavailable _) ->
+     | Error Assignment_missing ->
        let path, waiting_on, basis =
          match assignment_walk_rest ?keeper_name ~spill ~now assignment_id with
          | Walk_waits_until { release_at; release_basis = _; resting_runtime_id } ->
@@ -2228,14 +2223,8 @@ let runtime_candidate_missing_error id =
        })
 
 let resolve_runtime_candidate id =
-  match Runtime.get_runtime_by_id id with
-  | Some runtime -> Ok runtime
-  | None ->
-    (match Runtime.resolve_assignment id with
-     | `Unavailable missing ->
-       Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
-         ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
-     | `Missing | `Lane _ -> Error (runtime_candidate_missing_error id))
+  Runtime.get_runtime_by_id id
+  |> Option.to_result ~none:(runtime_candidate_missing_error id)
 
 let resolve_runtime_candidate_for_attempt ?on_missing id =
   match resolve_runtime_candidate id with
@@ -2950,7 +2939,7 @@ let run_named
   let assignment_walk assignment_id =
     match Runtime.resolve_assignment assignment_id with
     | `Lane lane -> Some (lane_walk lane)
-    | `Missing | `Unavailable _ -> None
+    | `Missing -> None
   in
   (* [walk_parts] tells own candidates from spare ones; an exact walk calls
      its one runtime and has neither. *)
@@ -2970,9 +2959,6 @@ let run_named
     | Provider_default, None ->
       (match Runtime.resolve_assignment runtime_id with
        | `Missing -> Ok (None, [])
-       | `Unavailable missing ->
-         Error (Runtime_agent_core_runner.runtime_catalog_error_to_core_error
-           ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing))
        | `Lane lane ->
          let* lane = Keeper_model_choice.for_request ~keeper_name:walk_keeper_name model_choice lane in
          let walk = lane_walk lane in

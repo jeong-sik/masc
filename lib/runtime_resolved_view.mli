@@ -74,7 +74,6 @@ type exact_lanes =
 
 type assignment_resolution =
   | Assignment_lane of string
-  | Assignment_unavailable of Runtime.missing_catalog_model
   | Assignment_missing
 
 type assignment =

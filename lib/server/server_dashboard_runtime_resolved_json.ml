@@ -160,18 +160,6 @@ let lane_json (lane : View.lane) : Yojson.Safe.t =
 
 let resolved_assignment_json : View.assignment_resolution -> Yojson.Safe.t = function
   | View.Assignment_lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
-  | View.Assignment_unavailable missing ->
-      `Assoc
-        [ "kind", `String "unavailable"
-        ; "id", `String missing.runtime_id
-        ; "reason", `Assoc
-            [ "kind", `String "missing_catalog_model"
-            ; "message", `String ("Capability catalog entry unavailable: " ^ Runtime.missing_catalog_model_to_string missing)
-            ; "provider_id", `String missing.provider_id
-            ; "provider_label", `String missing.provider_label
-            ; "model_id", `String missing.model_id
-            ]
-        ]
   | View.Assignment_missing -> `Assoc [ "kind", `String "missing"; "id", `Null ]
 ;;
 

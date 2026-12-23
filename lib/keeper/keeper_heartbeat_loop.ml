@@ -327,7 +327,6 @@ module Deferred_lane_slot = struct
   type lane_now =
     | Lane_candidates of string list
     | Lane_missing
-    | Lane_unavailable
 
   let current_lane ~keeper_name assignment_id =
     match Runtime.resolve_assignment assignment_id with
@@ -336,17 +335,13 @@ module Deferred_lane_slot = struct
         (Runtime_lane.walk_ids
            (Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane))
     | `Missing -> Lane_missing
-    | `Unavailable _ -> Lane_unavailable
   ;;
 
   (* The frozen suffix survives only while every id in it is still a candidate
      of the assignment. Membership, not a positional suffix: the walk that
-     froze it had already demoted quota-exhausted candidates. An unavailable
-     catalog entry says nothing about lane membership, so it keeps the hint and
-     the walk reports that entry as it would without one. *)
+     froze it had already demoted quota-exhausted candidates. *)
   let stale_reason ~lane_now (hint : Keeper_turn_driver.deferred_runtime_lane) =
     match lane_now with
-    | Lane_unavailable -> None
     | Lane_missing ->
       Some (Printf.sprintf "assignment %s is no longer configured" hint.assignment_id)
     | Lane_candidates candidates ->
@@ -2434,7 +2429,6 @@ module For_testing = struct
   type deferred_lane_now = Deferred_lane_slot.lane_now =
     | Lane_candidates of string list
     | Lane_missing
-    | Lane_unavailable
 
   let restore_deferred_lane_slot = Deferred_lane_slot.restore
   let current_deferred_lane = Deferred_lane_slot.current_lane

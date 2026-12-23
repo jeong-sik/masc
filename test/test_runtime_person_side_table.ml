@@ -316,7 +316,7 @@ let test_person_side_table () =
                  "lane has person runtime"
                  [ runtime_id_str ]
                  (Runtime_lane.ordered_candidates lane)
-             | `Unavailable _ | `Missing ->
+             | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
             (match Runtime.resolve_assignment "main" with
              | `Lane lane ->
@@ -324,7 +324,7 @@ let test_person_side_table () =
                  "an operator's order resolves as a host assignment"
                  [ "operator_cli.first" ]
                  (Runtime_lane.ordered_candidates lane)
-             | `Unavailable _ | `Missing ->
+             | `Missing ->
                Alcotest.fail "an operator's order must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
@@ -420,7 +420,7 @@ let test_person_side_table () =
               true
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" (Runtime.get_default_route ()) with
                | `Missing -> true
-               | `Lane _ | `Unavailable _ -> false);
+               | `Lane _ -> false);
             let op_name = get (Engine_name.of_string "op-side-table") in
             (match Authz_keeper.register_operator zone ~author:Authz_records.Author.Local_operator op_name with
              | Ok () -> ()
@@ -434,7 +434,7 @@ let test_person_side_table () =
               true
               (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
                | `Missing -> true
-               | `Lane _ | `Unavailable _ -> false);
+               | `Lane _ -> false);
             (* RFC operator-keeper-runtime-over-mcp D2: the MCP tool refuses a
                person's runtime to an operator Keeper and does not offer it. *)
             let before_assign = In_channel.with_open_bin toml_path In_channel.input_all in
@@ -660,7 +660,7 @@ tools-support = false
               (Option.is_none (old_lookup runtime_id_str));
             (match Runtime.resolve_assignment runtime_id_str with
              | `Missing -> ()
-             | `Lane _ | `Unavailable _ ->
+             | `Lane _ ->
                Alcotest.fail "uncertain zone resolve_assignment must fail closed")))
   )
 ;;

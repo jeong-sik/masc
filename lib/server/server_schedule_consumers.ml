@@ -850,10 +850,6 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
        | Route_ready -> Ok ()
        | Route_unpublished ->
          retryable_dispatch_failure (Printf.sprintf "keeper %s has no published runtime route" keeper_name)
-       | Route_catalog_unavailable missing ->
-         retryable_dispatch_failure
-           (Printf.sprintf "keeper %s has an unavailable runtime: %s" keeper_name
-              (Runtime.missing_catalog_model_to_string missing))
        | Route_cannot_consume ->
          terminal_dispatch_result
            (Error

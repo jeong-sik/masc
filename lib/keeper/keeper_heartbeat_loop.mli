@@ -586,7 +586,6 @@ module For_testing : sig
   type deferred_lane_now =
     | Lane_candidates of string list
     | Lane_missing
-    | Lane_unavailable
 
   (** The [lane_now] production passes for [keeper_name]: the candidates that
       Keeper's walk of the assignment calls, spare candidates included for an

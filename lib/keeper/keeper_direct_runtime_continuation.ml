@@ -43,7 +43,6 @@ let rebase_retry ~keeper_name (retry : Semantic.runtime_retry) =
   let assignment_id = current_assignment keeper_name in
   match Runtime.resolve_assignment_for_keeper ~keeper_name assignment_id with
   | `Missing -> Error "current direct retry assignment is unavailable"
-  | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
   | `Lane lane ->
     (match
        Runtime_lane.walk_ids
@@ -61,7 +60,6 @@ let restore_retry ~keeper_name (retry : Semantic.runtime_retry) =
   else
     match Runtime.resolve_assignment_for_keeper ~keeper_name retry.assignment_id with
     | `Missing -> Error "saved direct retry assignment is unavailable"
-    | `Unavailable missing -> Error (Runtime.missing_catalog_model_to_string missing)
     | `Lane lane ->
       let walked =
         Runtime_lane.walk_ids

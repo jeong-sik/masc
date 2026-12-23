@@ -1285,7 +1285,6 @@ let test_assignment_walk_order_refuses_a_missing_assignment () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "not.configured" with
     | Error Driver.Assignment_missing -> ()
-    | Error (Driver.Catalog_unavailable _) -> Alcotest.fail "missing, not unavailable"
     | Ok _ -> Alcotest.fail "an id that names nothing is refused, not walked")
 
 (* A route is a routing label; the binding a turn opens is the lane's entry
@@ -1390,7 +1389,7 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
          "loaded lane preserves spread_by_keeper order"
          Runtime_lane.Spread_by_keeper
          (Runtime_lane.order lane)
-     | `Missing | `Unavailable _ -> Alcotest.fail "spread_pool must resolve");
+     | `Missing -> Alcotest.fail "spread_pool must resolve");
     let now = Unix.gettimeofday () in
     let gamma_walk =
       Driver.Fresh_walk_by
@@ -1544,7 +1543,7 @@ let test_keeper_dispatch_snapshot_detects_lane_order_change () =
 let test_resolve_assignment_prefers_lane_over_runtime () =
   with_runtime_config runtime_toml_lane_shadows_runtime (fun () ->
     match Runtime.resolve_assignment "primary.test_model" with
-    | `Missing | `Unavailable _ -> Alcotest.fail "expected assignment to resolve"
+    | `Missing -> Alcotest.fail "expected assignment to resolve"
     | `Lane lane ->
       Alcotest.(check string)
         "lane id shadows runtime id"
@@ -1560,7 +1559,7 @@ let test_resolve_assignment_prefers_lane_over_runtime () =
 let test_bare_runtime_assignment_walks_only_itself () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "fallback.test_model" with
-    | `Missing | `Unavailable _ -> Alcotest.fail "expected runtime to resolve"
+    | `Missing -> Alcotest.fail "expected runtime to resolve"
     | `Lane lane ->
       Alcotest.(check string)
         "lane is named after the runtime it was assigned"
@@ -1749,7 +1748,7 @@ let test_resolve_assignment_missing () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "not.configured" with
     | `Missing -> ()
-    | `Lane _ | `Unavailable _ -> Alcotest.fail "expected missing assignment")
+    | `Lane _ -> Alcotest.fail "expected missing assignment")
 
 let runtime_toml_assignment_to_lane =
   {|
@@ -1902,7 +1901,7 @@ let test_prior_checkpoint_appends_current_goal_once () =
 let test_text_only_lane_has_no_image_candidate () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     match Runtime.resolve_assignment "resilient" with
-    | `Missing | `Unavailable _ ->
+    | `Missing ->
       Alcotest.fail "expected resilient assignment to resolve to a lane"
     | `Lane lane ->
       let first_candidate_id =
@@ -3814,7 +3813,7 @@ let test_text_official_client_history_stays_admissible () =
 let test_lane_media_reroute_prefers_lane_candidate () =
   with_runtime_config runtime_toml_media_lane_with_global_outside (fun () ->
     match Runtime.resolve_assignment "resilient" with
-    | `Missing | `Unavailable _ ->
+    | `Missing ->
       Alcotest.fail "expected resilient assignment to resolve to a lane"
     | `Lane lane ->
       let first_candidate_id, remaining_candidate_ids =
@@ -6570,7 +6569,7 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
             ~now:(Unix.gettimeofday ()) "quota_lane"
         with
         | Ok { Driver.order; _ } -> order
-        | Error (Driver.Assignment_missing | Driver.Catalog_unavailable _) ->
+        | Error Driver.Assignment_missing ->
           Alcotest.fail "the lane resolves"
       in
       let not_opened kind =
@@ -11689,10 +11688,6 @@ let test_restored_suffix_yields_to_edited_lane () =
       true
       (Option.is_none (Loop.deferred_lane_for_assignment ~assignment_id:"lane.edited" (restore unchanged_lane)));
     Loop.record_deferred_lane (restore unchanged_lane) hint;
-    Alcotest.(check bool)
-      "unavailable catalog entry keeps the suffix"
-      true
-      (Option.is_some (Loop.deferred_lane_for_assignment ~assignment_id:"lane.edited" (restore (fun _ -> Loop.Lane_unavailable))));
     Alcotest.(check bool)
       "removed assignment drops the suffix"
       true

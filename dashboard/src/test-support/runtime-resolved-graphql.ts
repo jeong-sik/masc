@@ -215,16 +215,6 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
     let resolved: Record<string, unknown>
     if (res.__typename) {
       resolved = res
-    } else if (res.kind === 'unavailable') {
-      const reason = asRecord(res.reason)
-      resolved = {
-        __typename: 'RuntimeAssignmentUnavailable',
-        runtimeId: String(res.id ?? ''),
-        message: String(reason.message ?? 'unavailable'),
-        providerId: String(reason.provider_id ?? ''),
-        providerLabel: String(reason.provider_label ?? ''),
-        modelId: String(reason.model_id ?? ''),
-      }
     } else if (res.kind === 'missing') {
       resolved = { __typename: 'RuntimeAssignmentMissing', missing: true }
     } else {

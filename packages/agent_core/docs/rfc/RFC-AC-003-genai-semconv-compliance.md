@@ -20,7 +20,7 @@ let semantic_attrs (attrs : Tracing.span_attrs) =
     ("gen_ai.operation.name", attrs.name) ]
 ```
 
-Metrics (`lib/metrics.mli`) do emit `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` which are spec-compliant.
+masc registers `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` (repository-root `lib/otel_metric_store.ml`), which are spec-compliant.
 
 ## 3. Gap Analysis
 

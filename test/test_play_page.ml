@@ -402,7 +402,8 @@ let with_dos_worker ~env ~sw ~base_path f =
             invoke (Option.map (fun c -> Lane_addon_call_context.Controller c) controller) in
         match Masc.Lane_addon_runtime.call_exported_tool_with_authority
           ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some authority)
-          ~principal:(Some (Lane_addon_call_context.Host_actor "operator"))
+          ~principal:(Some (Lane_addon_call_context.Host_actor
+            (Option.value holder ~default:"operator")))
           ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~reserved:[]
           ~export:(export name) ~arguments with
         | Error (Host_refusal (Rejected detail)) -> fail (name ^ ": " ^ detail)

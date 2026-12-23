@@ -1,12 +1,12 @@
 (** Host-authorized reasons for releasing a machine controller. The worker
     does not inspect Keeper registries or credential stores. *)
-type holder_departure =
+type holder_departure = Machine_pad_laws.departure =
   | Keeper_stopped
   | Credential_expired
   | No_credential
   | Participant_departed
 
-type admission = {
+type admission = Machine_pad_laws.admission = {
   observed_holder : string option;
   release : holder_departure option;
   handoff_target : string option;
@@ -26,6 +26,9 @@ val pass_target :
     and checked by [parse], which gets the trimmed text and returns the name.
     [None] is a call that frees the controller, and only a [to] that is left
     out or null means that: an empty, blank or non-string [to] is an [Error]. *)
+
+val asked_pass : (string option, string) result -> Machine_pad_laws.ask
+(** What {!pass_target} read, as the question that {!Machine_pad_laws} answers. *)
 
 (** {1 DOS tools}
 

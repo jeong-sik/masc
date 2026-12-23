@@ -1404,7 +1404,7 @@ let test_a_holder_departs_with_its_account () =
 ;;
 
 (* A seat listing that fails is not an empty list: nobody can say who sits at
-   the machine, so a pass is refused as [Seats_unknown] and nothing raises out
+   the machine, so a pass is refused as [Not_known] and nothing raises out
    of the gate. The listing is made to fail on one seat, a directory where
    that invite's participation record belongs. *)
 let test_a_pass_is_refused_when_the_seats_do_not_list () =
@@ -1415,11 +1415,12 @@ let test_a_pass_is_refused_when_the_seats_do_not_list () =
         (Filename.concat (Filename.concat (Filename.concat base_path ".masc") "play")
            "participation-minsu.state");
       match Masc.Play_participation.with_lock ~base_path (fun lock ->
-        Keeper_machine_controller_authority.pass_refusal ~lock
-          ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with
-      | Ok (Some (Keeper_machine_controller_authority.Seats_unknown _)) -> ()
-      | Ok (Some (Keeper_machine_controller_authority.Refused message)) ->
-          failf "a listing that failed is not the caller's fault: %s" message
+        Machine_pad_laws.recipient_refusal
+          (Keeper_machine_controller_authority.eyes ~lock
+             ~config:(Workspace.default_config base_path)) (Hand_to "minsu")) with
+      | Ok (Some (Not_known _)) -> ()
+      | Ok (Some (Unnamed | Caller_left | Recipient_misnamed _ | Recipient_absent _)) ->
+          fail "a listing that failed is not the caller's fault"
       | Ok None -> fail "handoff admission ignored an unreadable seat"
       | Error error -> fail error))
 ;;

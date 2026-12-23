@@ -1,40 +1,37 @@
 module Authority = Keeper_machine_controller_authority
+module Pad = Machine_pad_laws
 
-let refusal = function
-  | Authority.Refused message -> Lane_addon_call_context.Host_refusal (Rejected message)
-  | Authority.Seats_unknown message -> Lane_addon_call_context.Host_refusal (Unavailable message)
+let refusal (why : Pad.refusal) =
+  Lane_addon_call_context.Host_refusal
+    (match why with
+     | Unnamed -> Rejected "DOS controller calls require a verified named host principal"
+     | Caller_left -> Rejected "DOS input after disconnect; reconnect the play session first"
+     | Recipient_misnamed message -> Rejected message
+     | Recipient_absent name -> Rejected (Printf.sprintf
+         "%s is not at the DOS machine: pass to a Keeper, a person or an invited player" name)
+     | Not_known detail -> Unavailable detail)
 
 let pass_target arguments =
   Machine_controller_contract.pass_target arguments
     ~parse:(fun name -> Validation.Id_shape.parse name |> Result.map (fun _ -> name))
 
+(* The Play seat lock is held from the first fact read until the worker has
+   answered, so a seat cannot leave in between. *)
 let mediation ~config ~principal ~participation ~arguments ~handoff ~release_controller:_ ~snapshot ~invoke =
-  match principal with
-  | Lane_addon_call_context.Operator | Anonymous ->
-      Error (refusal (Authority.Refused "DOS controller calls require a verified named host principal"))
-  | Keeper who | Authenticated_agent who | Host_actor who ->
-      let admitted = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
-        let target = if handoff then pass_target arguments else Ok None in
-        let admission = Authority.participation_refusal ~lock ~config ~participation ~who in
-        let refused = if handoff then Authority.pass_refusal ~lock ~config ~target else None in
-        match admission, refused with
-        | Some reason, _ | None, Some reason -> Error (refusal reason)
-        | None, None ->
-            match snapshot () with
-            | Error detail -> Error (refusal (Authority.Seats_unknown detail))
-            | Ok observed_holder ->
-                let release = match observed_holder with
-                  | Some holder when not (String.equal holder who) ->
-                      Authority.holder_left ~lock ~config holder
-                  | Some _ | None -> None in
-                match target with
-                | Error message -> Error (refusal (Authority.Refused message))
-                | Ok handoff_target ->
-                    invoke (Some (Lane_addon_call_context.Controller
-                      {Machine_controller_contract.observed_holder;release;handoff_target}))) in
-      match admitted with
-      | Ok result -> result
-      | Error detail -> Error (refusal (Authority.Seats_unknown detail))
+  let caller = match principal with
+    | Lane_addon_call_context.Operator | Anonymous -> None
+    | Keeper who | Authenticated_agent who | Host_actor who -> Some who in
+  let ask = if handoff then Machine_controller_contract.asked_pass (pass_target arguments) else Pad.Play in
+  let look () = match snapshot () with
+    | Ok holder -> Pad.Seen holder
+    | Error detail -> Pad.Unseen detail in
+  let admitted = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
+    match Pad.admit (Authority.eyes ~lock ~config) participation caller ask look with
+    | Pad.Refuse why -> Error (refusal why)
+    | Pad.Send word -> invoke (Some (Lane_addon_call_context.Controller word))) in
+  match admitted with
+  | Ok result -> result
+  | Error detail -> Error (refusal (Pad.Not_known detail))
 
 let dos_event_batch ~author = Machine_addon_events.create ~author ~relay:Machine_dos_host_events.relay
 
@@ -168,9 +165,9 @@ let call_with_participation ~webhook_check ~principal ~config ~participation ~ac
   Machine_addon_events.drain ();
   result
 
-let call = call_with_participation ~webhook_check:None ~participation:Authority.Unverified_caller
+let call = call_with_participation ~webhook_check:None ~participation:Pad.Named_only
 let call_checked_webhook ~route ~recheck =
-  call_with_participation ~webhook_check:(Some (route,recheck)) ~participation:Authority.Unverified_caller
+  call_with_participation ~webhook_check:(Some (route,recheck)) ~participation:Pad.Named_only
 
 (* Every host tool name: an Add-on export under one of them is never served. *)
 let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
@@ -195,11 +192,11 @@ let call_shared_with_participation ~principal ~config ~participation ~name ~argu
             ~access ~reserved ~export ~arguments
 
 let call_shared =
-  call_shared_with_participation ~participation:Authority.Unverified_caller
+  call_shared_with_participation ~participation:Pad.Named_only
 
 let call_shared_for_account_seat ~config ~who ~name ~arguments =
   call_shared_with_participation ~principal:(Lane_addon_call_context.Host_actor who)
-    ~config ~participation:Authority.Verified_account_seat ~name ~arguments
+    ~config ~participation:Pad.Checked_seat ~name ~arguments
 
 let shared_skill_owner ~config ~name =
   let snapshot = Lane_addon_runtime.tool_execution_snapshot ~config

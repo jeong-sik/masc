@@ -1,5 +1,7 @@
 (* The workspace DOS machine and its input ledger. See dos_lane.mli. *)
 
+module Pad = Machine_pad_laws
+
 type observation = {
   steps : int;
   video_mode : int;
@@ -530,9 +532,14 @@ let running st f =
 ;;
 
 let refuse_other st ~who =
-  match st.controller with
-  | Some holder when not (String.equal holder who) -> Error (Held_by holder)
-  | Some _ | None -> Ok ()
+  match Pad.held_by_another st.controller who with
+  | Some holder -> Error (Held_by holder)
+  | None -> Ok ()
+;;
+
+(* Who holds a machine that [who] loads or restores in place of this one. *)
+let pad_after_install ~who =
+  Pad.after_call (Option.bind !state (fun (st : machine) -> st.controller)) who Play Ran
 ;;
 
 let with_control ~who f =
@@ -544,7 +551,8 @@ let with_control ~who f =
       (* Taken before the call so the observation it returns names the new
          holder, and given back if the call is refused. *)
       let before = st.controller in
-      st.controller <- Some who;
+      let pad_if ending = Pad.after_call before who Play ending in
+      st.controller <- pad_if Ran;
       let result =
         match running st (fun () -> f st) with
         | result -> result
@@ -556,7 +564,7 @@ let with_control ~who f =
              removal that fails goes on the activity feed, since the
              exception is the answer. *)
           let backtrace = Printexc.get_raw_backtrace () in
-          st.controller <- before;
+          st.controller <- pad_if Nothing_happened;
           (match forget_resume_mark st with
            | Ok () -> ()
            | Error message -> note_activity ~who (mark_not_removed message));
@@ -571,7 +579,7 @@ let with_control ~who f =
       | Error
           ( Activity_disabled | Activity_unobserved | No_machine | Invalid_request _ | Held_by _ | Unsaveable _ | Checkpoint_refused _
           | Other_program _ | Would_discard_previous_autosave _ | No_room _ ) ->
-        st.controller <- before;
+        st.controller <- pad_if Nothing_happened;
         result)
 ;;
 
@@ -1368,7 +1376,7 @@ let commit_load ~who prepared ~announce =
       | () ->
         let st = {m; steps=0; program=prepared.load_program; ledger_path; entries=[];
           saves_dir=prepared.load_saves_dir; checkpoint_dir=prepared.load_checkpoint_dir; kept;
-          controller=Some who; incarnation=Random_id.uuid_v7 (); previous_kept=false;
+          controller=pad_after_install ~who; incarnation=Random_id.uuid_v7 (); previous_kept=false;
           resume_marked=false; sound} in
         state := Some st;
         mark_change ();
@@ -1439,7 +1447,8 @@ let pass ~who ~to_ ~announce =
     match refuse_other st ~who with
     | Error e -> Error e
     | Ok () ->
-      st.controller <- to_;
+      let ask : Pad.ask = match to_ with Some name -> Hand_to name | None -> Free_the_pad in
+      st.controller <- Pad.after_call st.controller who ask Ran;
       note_activity ~who
         (match to_ with Some name -> "pass -> " ^ name | None -> "release control");
       announce ();
@@ -1452,13 +1461,13 @@ let pass ~who ~to_ ~announce =
    landed in between is kept. *)
 let release_left ~holder ~announce =
   with_machine (fun st ->
-    match st.controller with
-    | Some current when String.equal current holder ->
+    if Pad.holds st.controller holder then begin
       st.controller <- None;
       note_activity ~who:holder "released (idle)";
       announce ();
       Ok true
-    | Some _ | None -> Ok false)
+    end
+    else Ok false)
 ;;
 
 let check_key_name name = Result.map (fun (_ : int) -> ()) (Dos_machine.key_of_string name)
@@ -1958,7 +1967,7 @@ let commit_restore ~who prepared ~announce =
   locked (fun () ->
     let* () = require_activity () in
     let* () = match !state with None -> Ok () | Some st -> refuse_other st ~who in
-    commit_admitted ~controller:(Some who) ~by:who prepared ~announce)
+    commit_admitted ~controller:(pad_after_install ~who) ~by:who prepared ~announce)
 ;;
 
 let restore ~who ~dir ~slot ~previous_autosave ~ledger_dir ~saves_dir_of ~announce =

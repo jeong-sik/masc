@@ -116,7 +116,6 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_cost` | `masc-cost` | `bin/masc_cost.ml` | Token 사용량 집계, 비용 계산 CLI. |
 | `masc_trace` | `masc-trace` | `bin/masc_trace.ml` | 실행 트레이스 조회 및 분석 CLI. |
 | `masc_tui` | `masc-tui` | `bin/masc_tui.ml` | Terminal UI. Keeper 채팅·상태·보드·머신·설정 인터페이스. |
-| `fusion_run` | `masc-fusion-run` | `bin/fusion_run.ml` | 독립 Fusion 패널/심판 실행 CLI. |
 | `masc_checkpoint_purge` | `masc-checkpoint-purge` | `bin/masc_checkpoint_purge.ml` | 체크포인트 정리 유틸리티. |
 | `masc_exec_shim` | `masc-exec-shim` | `bin/masc_exec_shim.ml` | Keeper 명령 실행 격리 심(shim). |
 | `masc_exec_ssh_bootstrap` | `masc-exec-ssh-bootstrap` | `bin/masc_exec_ssh_bootstrap.ml` | `remote_ssh` 샌드박스 부트스트랩 헬퍼. |

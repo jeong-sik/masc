@@ -184,12 +184,10 @@ let workspace =
       (* Exact-lane inputs embed Librarian working contexts, HITL tool inputs,
          and Board attention requests, which can carry tool blob references. *)
     ; payload_tree Exact_lane_run_registry.payload_dirname
-    ; no_reference Fusion_run_registry.storage_filename
       (* A row names its deliverable by content address only. The bundle goes
          to the checker box and is never put in the blob store: a submission
          is compared with it by packing its own snapshot again. *)
     ; no_reference Keeper_check_run_record.storage_filename
-    ; no_reference Fusion_delivery_obligation.root_dirname
     ; attachment_only Artifact_draft_store.dirname
     ; no_reference Tool_misc_web_fetch.artifacts_dirname
     ; no_reference Voice_bridge_core.audio_dirname
@@ -197,6 +195,10 @@ let workspace =
     (* The voice session store was deleted; a workspace that ran it still has the
        directory, so the name stays a known writes-no-reference entry. *)
     ; no_reference "voice_sessions"
+    (* The run log and the delivery records of directly launched Fusion runs
+       were deleted; a workspace that ran them still has the files. *)
+    ; no_reference "fusion-runs.jsonl"
+    ; no_reference "fusion_delivery_obligations"
     ; no_reference Keeper_board_attention_candidate.dirname
     ; no_reference Keeper_board_attention_partition.dirname
     ; no_reference Keeper_connector_names.dirname

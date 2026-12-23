@@ -1241,6 +1241,18 @@ let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
   )
 ;;
 
+type claim_error =
+  | Claim_not_written of string
+  | Claim_may_be_written of string
+
+let claim_error_to_string = function
+  | Claim_not_written detail | Claim_may_be_written detail -> detail
+;;
+
+let claim_not_written result =
+  Result.map_error (fun detail -> Claim_not_written detail) result
+;;
+
 let claim_ready_exact
       ~now
       ~worker_epoch
@@ -1251,14 +1263,14 @@ let claim_ready_exact
   =
   Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
     ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
-  let* () = valid_time "partition claim time" now in
-  let* () = nonempty "partition claim id" partition_id in
+  let* () = claim_not_written (valid_time "partition claim time" now) in
+  let* () = claim_not_written (nonempty "partition claim id" partition_id) in
   let ledger_path = path ~base_path ~keeper_name in
   run_blocking "board-attention-partition-exact-claim" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* view = read_view_blocking ledger_path in
-      let* () = validate_keeper_identity ~keeper_name view in
+      let* view = claim_not_written (read_view_blocking ledger_path) in
+      let* () = claim_not_written (validate_keeper_identity ~keeper_name view) in
       match Id_map.find_opt partition_id view.by_id with
       | None -> Ok None
       | Some selected when Generation.equal selected.generation generation ->
@@ -1268,8 +1280,9 @@ let claim_ready_exact
              advance_state
                selected
                (Running { worker_epoch; started_at = now; progress = Unbound })
+             |> claim_not_written
            in
-           let* updated = apply_rows view [ claimed ] in
+           let* updated = claim_not_written (apply_rows view [ claimed ]) in
            let suffix = serialize [ claimed ] in
            (mark_attempt ();
             match
@@ -1281,7 +1294,27 @@ let claim_ready_exact
             | Error (Fs_compat.Cursor_mismatch _) ->
               Atomic.set entry.cached None;
               Ok None
-            | (Error (Fs_compat.Transaction_content_changed _ | Fs_compat.Invalid_transaction_suffix | (Fs_compat.Stable_lock_contended _ | (Fs_compat.Unexpected_stable_lock_permissions _ | (Fs_compat.Invalid_stable_lock_state _ | (Fs_compat.Unexpected_transaction_file_kind _ | (Fs_compat.Ambiguous_transaction_file_identity _ | (Fs_compat.Transaction_path_binding_changed _ | (Fs_compat.Incomplete_transaction_tail _ | (Fs_compat.Private_jsonl_operation_failed _ | (Fs_compat.Rewrite_stage_failed _ | (Fs_compat.Rewrite_published_durability_unknown _ | (Fs_compat.Transaction_settlement_failed _ | Fs_compat.Transaction_append_failed _)))))))))))) | Ok _) as append_result -> let* cursor = cursor_result ~ledger_path append_result in
+            | Error (Fs_compat.Stable_lock_contended _ as error) ->
+              Error (Claim_not_written (store_error error))
+            | (Error
+                 ( Fs_compat.Transaction_content_changed _
+                 | Fs_compat.Invalid_transaction_suffix
+                 | Fs_compat.Unexpected_stable_lock_permissions _
+                 | Fs_compat.Invalid_stable_lock_state _
+                 | Fs_compat.Unexpected_transaction_file_kind _
+                 | Fs_compat.Ambiguous_transaction_file_identity _
+                 | Fs_compat.Transaction_path_binding_changed _
+                 | Fs_compat.Incomplete_transaction_tail _
+                 | Fs_compat.Private_jsonl_operation_failed _
+                 | Fs_compat.Rewrite_stage_failed _
+                 | Fs_compat.Rewrite_published_durability_unknown _
+                 | Fs_compat.Transaction_settlement_failed _
+                 | Fs_compat.Transaction_append_failed _ )
+              | Ok _) as append_result ->
+              let* cursor =
+                cursor_result ~ledger_path append_result
+                |> Result.map_error (fun detail -> Claim_may_be_written detail)
+              in
               Atomic.set entry.cached (Some { updated with cursor });
               Ok (Some claimed))
          | Running _ | Completed _ | Failed _ | Settled _ | Blocked _ -> Ok None)

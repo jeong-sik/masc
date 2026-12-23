@@ -6,15 +6,6 @@ include module type of Server_dashboard_http_keeper_api_types
 
 val json_list_length : Yojson.Safe.t -> int
 
-(** Operator-initiated deliberation on behalf of [keeper]. The run is owned by
-    the keeper named in the route, so its wake, board post and chat delivery
-    are indistinguishable from a self-initiated run; the prompt, preset and
-    topology come from the request body. Omitted preset/topology fall back to
-    the tool's own defaults; validation stays in the tool so this endpoint
-    cannot drift from what a keeper-side call would accept. *)
-val handle_keeper_fusion_post :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
-
 val handle_keeper_operator_note_post :
   Mcp_server.server_state ->
   string ->

@@ -23,7 +23,7 @@ let check (source : Q.stimulus) =
     else validate (Q.completion_authority_rejection_post_id row)
         row.car_task_id row.car_verification_id row.car_authority None
   | Q.Board_signal _ | Q.Board_routing_pending _ | Q.Board_attention _ | Q.Bootstrap
-  | Q.Tool_result_ready _ | Q.Fusion_completed _ | Q.Schedule_due _ | Q.Connector_attention _
+  | Q.Tool_result_ready _ | Q.Schedule_due _ | Q.Connector_attention _
   | Q.Hitl_resolved _ | Q.Ask_answered _ | Q.Task_cancelled _ | Q.Workspace_message _
   | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Owned_job_completed _ | Q.Check_run_finished _ | Q.Fork_completed _
   | Q.Patchbay_event _ -> Ok ()

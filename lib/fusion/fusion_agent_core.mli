@@ -69,16 +69,8 @@ end
     panel/judge runtime id, so it patches that display boundary locally. *)
 val provider_error_detail : runtime_id:string -> string -> string
 
-(** Stable machine-readable panel failure class. *)
-val panel_failure_code : Fusion_types.panel_failure -> string
-
 (** Human-readable panel failure detail with runtime attribution when available. *)
 val panel_failure_detail : runtime_id:string -> Fusion_types.panel_failure -> string
-
-(** 이미 attribution된 실패를 재-attribution 없이 렌더 (sink 표시용). Provider_error는
-    detail 그대로(실패 시점에 raw model로 정규화됨), Timeout/Bridge/Empty는 사람용 문자열.
-    panelist 정체성을 [Provider '...'] 슬롯에 다시 입히지 않는다. *)
-val panel_failure_text : Fusion_types.panel_failure -> string
 
 (** Empty text response diagnostics. This records stop_reason, token usage, and
     content block counts only; it never exposes reasoning/thinking content. *)

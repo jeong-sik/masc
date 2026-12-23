@@ -13,12 +13,7 @@ val register_lane_fleet_backend : unit -> unit
     isolated host qualification, both with the same delivery implementation. *)
 
 type keeper_persistence_report =
-  { shutdown : Keeper_shutdown_runtime.restored_inventory
-  ; fusion_delivery :
-      ( Fusion_delivery_projector.recovery_report
-      , Fusion_delivery_obligation.error )
-        result
-  }
+  { shutdown : Keeper_shutdown_runtime.restored_inventory }
 
 type keeper_persistence_failure_phase =
   | Resolving_base_path

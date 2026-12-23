@@ -1,6 +1,5 @@
 open Result.Syntax
 open Keeper_msg_async_types
-open Keeper_msg_async_record
 open Keeper_msg_async_state
 open Keeper_msg_async_store
 open Keeper_msg_async_lifecycle
@@ -58,47 +57,6 @@ let load_canonical_request ~base_path ~caller request_id =
         match owner_rejection ~caller entry with
         | Some rejection -> Rejected rejection
         | None -> Found entry)
-;;
-
-let with_canonical_durable_terminal ~base_path ~caller request_id ~f =
-  match resolve_access_identity ~base_path ~caller with
-  | Error rejection -> Error (Canonical_terminal_access_rejected rejection)
-  | Ok (base_path, caller) ->
-    if not (is_safe_request_id request_id)
-    then Error (Canonical_terminal_access_rejected Invalid_request_id)
-    else
-      with_canonical_request_read ~base_path ~caller ~request_id (fun () ->
-        let key = request_key ~base_path ~submitted_by:caller ~request_id in
-        match
-          Eio.Mutex.use_ro mu (fun () -> Request_table.find_opt pending key)
-        with
-        | Some entry when is_terminal_status entry.status ->
-          Error (Canonical_terminal_publication_ambiguous entry.status)
-        | Some entry -> Error (Canonical_terminal_runtime_active entry.status)
-        | None ->
-          (match load_record_canonical_located ~base_path ~request_id with
-           | Located_absent -> Error Canonical_terminal_absent
-           | Located_unreadable reason ->
-             Error (Canonical_terminal_unreadable reason)
-           | Located_rejected rejection ->
-             Error (Canonical_terminal_access_rejected rejection)
-           | Located (entry, location) ->
-             (match owner_rejection ~caller entry with
-              | Some rejection ->
-                Error (Canonical_terminal_access_rejected rejection)
-              | None ->
-                if not (is_terminal_status entry.status)
-                then Error (Canonical_terminal_nonterminal entry.status)
-                else
-                  match location with
-                  | Terminal_location -> Ok (f { terminal_entry = entry })
-                  | Active_location ->
-                    Error
-                      (Canonical_terminal_noncanonical_location entry.status))))
-;;
-
-let load_canonical_durable_terminal ~base_path ~caller request_id =
-  with_canonical_durable_terminal ~base_path ~caller request_id ~f:Fun.id
 ;;
 
 let queued_proof_of_record ~caller ~location ~local (entry : entry) =

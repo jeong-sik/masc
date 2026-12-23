@@ -163,6 +163,19 @@ let registered ~base_path =
     (Keeper_registry.all ~base_path ())
 ;;
 
+let pulse ~base_path =
+  let reading = Runtime_account_access.read_once () in
+  let is_operators name =
+    match Runtime_account_access.engine_keeper_admission_of reading name with
+    | Registered_operator_keeper -> true
+    | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> false
+  in
+  Option.iter
+    (fun writers ->
+       Librarian_writers.pulse writers (List.filter is_operators (registered ~base_path)))
+    (find ~base_path)
+;;
+
 (* The lane value under the registry published now. A registry that is
    being replaced is not read: the end of the replacement signals the lane
    (§9.5). *)

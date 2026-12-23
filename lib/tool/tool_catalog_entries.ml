@@ -349,9 +349,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
         "Keeper code-query runtime tool; it asks the turn's language server, so it is \
          callable from a keeper and hidden from the public MCP schema surface."
         read_state_tool );
-    ("masc_fusion", Own_keepers, broadcast_tool);
-    ("masc_fusion_status", Own_keepers, read_state_tool);
-    ("masc_fusion_decision", Own_keepers, broadcast_tool);
     ("masc_wiki_list", No_keeper, read_state_tool);
     ("masc_wiki_read", No_keeper, read_state_tool);
     ("masc_wiki_create", No_keeper, broadcast_tool);

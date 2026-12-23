@@ -483,8 +483,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 - 사건은 행을 보낼 때의 검증 기록을 읽게 된다. 행은 실패나 재시작 뒤 다시 보내진다(`lib/patchbay_goal_producer.mli:67-81`). 그 사이 Goal 이 다시 열리면 확인이 `Completion_idle` 로 돌아가, 사건은 확인된 증거를 싣지 못한다(`lib/goal/goal_verification.ml:725-735`). 다시 확인되면 두 번째 증거가 첫 사건에 붙는다. 막으려면 Goal 사건 행이 확인 id 를 다시 읽어야 한다. 지금은 읽을 때 버린다(`lib/goal/goal_event_row.ml:455-457`).
 - 사건의 포인터가 늘면 walk 와 합의가 읽는 것도 는다. 둘은 포인터 하나라도 못 읽으면 멈춘다(`lib/patchbay_fusion_brief.ml:199-210`, `lib/patchbay_walk_host.ml:382-389`). Goal 완료에 이어 둔 walk 가 지워진 글 하나로 거절된다.
-- Goal 증거의 `fusion:<run>` 은 Keeper Fusion 의 게시글을 가리킨다. Patchbay 의 `Fusion_run_ref` 는 합의 요청 id 다(`lib/patchbay_fusion_host.ml:164`). 이름만 같은 다른 것이다.
-- Goal 증거는 `board:`·`fusion:`·`task:` 만 받는다(`lib/workspace_goals.ml:863-875`). `Task_ref` 를 실으면 `route_owner` 케이블이 저장 검사를 지난다. 하지만 엔진은 사건의 subject 인 Goal id 로 주인을 찾으니, 케이블은 `dispatch_one` 처럼 돈다(`lib/patchbay/patchbay_engine.ml:639-640`).
+- Goal 증거는 `board:`·`task:` 만 받는다(`lib/workspace_goals.ml:863-875`). `Task_ref` 를 실으면 `route_owner` 케이블이 저장 검사를 지난다. 하지만 엔진은 사건의 subject 인 Goal id 로 주인을 찾으니, 케이블은 `dispatch_one` 처럼 돈다(`lib/patchbay/patchbay_engine.ml:639-640`).
 - 이를 다 막아도 얻는 것은 헛걸음을 줄이는 것뿐이다. Goal 완료는 사람의 최종 확인으로만 일어난다(`docs/constitution.xml:46-48`). 헛걸음 하나는 내보내는 책상의 턴 하나와, Goal 읽기 한 번, 그 Goal 의 `board:` 증거 글 수만큼의 글 읽기다.
 
 지금의 기록을 읽는 Keeper 는 이것들을 겪지 않는다. 다시 열린 Goal 은 완료 상태가 아니니 넘어간다. 읽을 수 없는 글은 사람에게 묻는다.

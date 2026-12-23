@@ -29,7 +29,7 @@ boundary, never a branch in Workspace policy.
 | Channel / Connector | scoped external conversation identity | space and participant identity remain explicit |
 | Job | Keeper-owned isolated Docker job (`keeper_job_start`/`status`/`result`/`cancel`) | durable handle survives turn/server restarts; completion wakes or is polled by the originating lane |
 | Gate | durable pending/resolved decision | never blocks unrelated work or another Keeper lane |
-| Fusion | panel, runs, results, Judge result | asynchronous Job; no quorum authority |
+| Fusion | panel, runs, results, Judge result | started by a Patchbay cable; no quorum authority |
 
 Cross-domain references are typed ids with explicit versions. There is no
 shared status string that silently changes another domain.

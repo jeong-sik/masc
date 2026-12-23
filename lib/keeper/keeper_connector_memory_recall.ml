@@ -18,7 +18,7 @@ let connector_source (stimulus : Keeper_event_queue.stimulus) =
   match stimulus.payload with
   | Connector_attention { event_id; channel } -> Some (event_id, channel)
   | Bootstrap | Schedule_due _ | Board_routing_pending _ | Board_signal _
-  | Board_attention _ | Fusion_completed _ | Ask_answered _ | Hitl_resolved _
+  | Board_attention _ | Ask_answered _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
   | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
   | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> None

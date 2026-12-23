@@ -85,14 +85,14 @@ type item =
 
 - 영속 모양은 hard cut 이다. decoder 는 모르는 필드를 거절하고 기존 생성자의 필드 목록이 정해져 있다(`lib/workspace/workspace_verification_snapshot.ml:496-607`). 유일한 선택 필드는 `artifact_binary` 의 `body` 다. 그래서 기존 생성자의 모양을 바꾸면 옛 요청 기록 4,000여 개는 읽히지 않는다. 옛 모양의 reader 도 converter 도 만들지 않는다. 옛 요청의 증거는 이미 있는 typed 갈래인 `Evidence_unavailable` 로 읽힌다. 배포 전에 판정을 기다리는 요청을 비운다.
 - 본문은 blob 하나다. 판정자 입력에 실는지는 입력을 만들 때 정하고 저장 상태가 아니다. 합계 예산 안에 드는 것만 실고 나머지는 리더로 읽는다(D4). 잘림이란 상태가 없다.
-- 기존 board·fusion·task 캡처(#35536)가 이 모양의 앞부분이다. 그 코드를 넓힌다.
+- 기존 board·task 캡처(#35536)가 이 모양의 앞부분이다. 그 코드를 넓힌다.
 
 ### D2. 참조의 문자열 형태
 
 | 형태 | 뜻 |
 |---|---|
 | `artifact:sha256:<64 hex>` | blob store 의 주소. export 나 `masc_evidence_put` 이 돌려준 그대로 |
-| `board:<post-id>` · `fusion:<run-id>` · `task:<task-id>` | 지금과 같다 |
+| `board:<post-id>` · `task:<task-id>` | 지금과 같다 |
 | `gh:<github url>` | 첫 버전에서 받는 것: pull request(상태·reviews·files), commit(check-run 포함), compare, workflow run(모든 job 의 결론·step 결론·로그), job 로그, 고정 ref 의 파일과 디렉터리 목록 |
 | `note:<text>` | 서사. 확인할 주장이지 증거가 아니다 |
 

@@ -40,7 +40,7 @@ description = "Required for drop: why the Goal is dropped. It becomes the review
 name = "evidence_refs"
 type = "array"
 items = { type = "string" }
-description = "For request_complete: explicit board:<post_id>, fusion:<run_id> or task:<task_id> references. Their exact source is captured with this proof request. Task lifecycle state is not complete approval history or external acceptance. Omit on retry to keep the submitted snapshot. While verifying, changed evidence is refused because an earlier review may still be active."
+description = "For request_complete: explicit board:<post_id> or task:<task_id> references. Their exact source is captured with this proof request. Task lifecycle state is not complete approval history or external acceptance. Omit on retry to keep the submitted snapshot. While verifying, changed evidence is refused because an earlier review may still be active."
 
 [[params]]
 name = "expected_verification"

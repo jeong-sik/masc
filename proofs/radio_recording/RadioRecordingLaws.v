@@ -1173,6 +1173,93 @@ Definition single_spaced (t : text) : text :=
 (** Two texts with a blank between them. *)
 Definition beside (a b : text) : text := pieces (a ++ space :: b).
 
+(** Takes at most [most] steps. *)
+Fixpoint steps (step : text -> option text) (most : nat) (t : text) : text :=
+  match most with
+  | O => t
+  | S more =>
+      match step t with
+      | Some next => steps step more next
+      | None => t
+      end
+  end.
+
+(** Takes steps until there is none. Each has to shorten the text. *)
+Definition all_steps (step : text -> option text) (t : text) : text :=
+  steps step (length t) t.
+
+(** ---- Brackets ---- *)
+
+Definition brackets : list (string * string) := [("(", ")"); ("[", "]"); ("{", "}")]%string.
+
+Definition is_opener : piece -> bool := one_sign (map fst brackets).
+Definition is_closer : piece -> bool := one_sign (map snd brackets).
+Definition in_bracket (p : piece) : bool := negb (is_opener p || is_closer p).
+
+(** The sign that ends what this one begins. *)
+Definition partner (pairs : list (string * string)) (p : piece) : option string :=
+  option_map snd (find (fun ab => is_sign (fst ab) p) pairs).
+
+(** Splits a text at the first sign that [ends] it. *)
+Fixpoint up_to (ends : piece -> text -> bool) (t : text) : option (text * text) :=
+  match t with
+  | [] => None
+  | p :: rest =>
+      if ends p rest then Some ([], rest)
+      else
+        match up_to ends rest with
+        | Some (before, after) => Some (p :: before, after)
+        | None => None
+        end
+  end.
+
+(** Splits a text at the end of a bracket that was opened before it. Brackets of
+    the same kind inside it stay whole: [open] of them wait for their end. *)
+Fixpoint up_to_end (opening closing : string) (open : nat) (t : text) : option (text * text) :=
+  match t with
+  | [] => None
+  | p :: rest =>
+      let go_on (open : nat) :=
+        match up_to_end opening closing open rest with
+        | Some (inside, after) => Some (p :: inside, after)
+        | None => None
+        end in
+      if is_sign closing p then
+        match open with
+        | O => Some ([], rest)
+        | S fewer => go_on fewer
+        end
+      else go_on (if is_sign opening p then S open else open)
+  end.
+
+(** What stands before the bracket that ends a text, and what it holds. *)
+Definition last_bracket (t : text) : option (text * text) :=
+  match backwards t with
+  | [] => None
+  | c :: back =>
+      match drop_while in_bracket back with
+      | [] => None
+      | o :: before =>
+          if is_closer c && is_opener o
+          then Some (trim (backwards before), backwards (take_while in_bracket back))
+          else None
+      end
+  end.
+
+(** What stands before the parentheses that end a text, with all they hold:
+    [Song (a (b))] is [Song]. *)
+Definition before_last_parens (t : text) : option text :=
+  match backwards t with
+  | [] => None
+  | c :: back =>
+      if is_sign ")" c then
+        match up_to_end ")" "(" 0 back with
+        | Some (_, p :: before) => Some (trim (backwards (p :: before)))
+        | Some (_, []) | None => None
+        end
+      else None
+  end.
+
 (** ---- Phrases ---- *)
 
 (** What stands in a title besides the song's name comes in set phrases. A
@@ -1426,9 +1513,6 @@ Definition dashed (p : phrase) : phrase := Both gap (Both (One is_dash) (Both ga
 
 (** ---- Labels leave a title ---- *)
 
-Definition is_opener : piece -> bool := one_sign ["("; "["; "{"]%string.
-Definition is_closer : piece -> bool := one_sign [")"; "]"; "}"]%string.
-
 (** For every place in the text: the text from there with its labels gone, and,
     when a closing bracket is still to come, what stands before the next one
     and what follows it with its labels gone. *)
@@ -1613,90 +1697,25 @@ Definition studio_changed (e : edition_flags) : bool :=
 Definition any_edition (e : edition_flags) : bool :=
   ef_live e || ef_unplugged e || ef_acoustic e || studio_changed e.
 
-(** ---- Brackets at the end of a title ---- *)
+(** ---- A title without its brackets ---- *)
 
-Fixpoint to_opener (inside back : text) : option (text * text) :=
-  match back with
-  | [] => None
-  | p :: rest =>
-      if is_closer p then None
-      else if is_opener p then Some (inside, rest)
-      else to_opener (p :: inside) rest
-  end.
-
-(** What stands before the bracket that ends a text, and the bracket without
-    its opening sign. *)
-Definition last_bracket (t : text) : option (text * text) :=
-  match backwards t with
-  | [] => None
-  | c :: back =>
-      if is_closer c then
-        match to_opener [c] back with
-        | Some (inside, before) => Some (trim (backwards before), inside)
-        | None => None
-        end
-      else None
-  end.
-
-(** [open] closing parentheses wait for their opening ones. *)
-Fixpoint before_paren (open : nat) (back : text) : option text :=
-  match back with
-  | [] => None
-  | p :: rest =>
-      if is_sign ")" p then before_paren (S open) rest
-      else if is_sign "(" p then
-        match open with
-        | O => Some rest
-        | S fewer => before_paren fewer rest
-        end
-      else before_paren open rest
-  end.
-
-(** "Song (a (b))" loses the parentheses at its end with all they hold. *)
-Fixpoint without_last_parens (fuel : nat) (t : text) : text :=
-  match fuel with
-  | O => t
-  | S more =>
-      match backwards t with
-      | [] => t
-      | c :: back =>
-          if is_sign ")" c then
-            match before_paren 0 back with
-            | Some (p :: before) => without_last_parens more (trim (backwards (p :: before)))
-            | Some [] | None => t
-            end
-          else t
-      end
-  end.
-
-Fixpoint peel (fuel : nat) (t : text) : text :=
-  match fuel with
-  | O => t
-  | S more =>
-      match last_bracket t with
-      | Some (before, _) => peel more before
-      | None =>
-          let before := without_last_parens (length t) t in
-          if Nat.ltb (length before) (length t) then peel more before else t
-      end
+Definition before_last_bracket (t : text) : option text :=
+  match last_bracket t with
+  | Some (before, _) => Some before
+  | None => before_last_parens t
   end.
 
 Definition plain (t : text) : text :=
-  let t := trim t in single_spaced (peel (length t) t).
+  single_spaced (all_steps before_last_bracket (trim t)).
 
-(** Takes brackets off the end up to the first that names an edition. A
-    concert's own bracket goes too when [concerts] is true. *)
-Fixpoint core (fuel : nat) (concerts : bool) (t : text) : text :=
-  match fuel with
-  | O => t
-  | S more =>
-      match last_bracket t with
-      | None => t
-      | Some (before, inside) =>
-          let e := editions inside in
-          if any_edition e && negb (concerts && negb (studio_changed e)) then t
-          else core more concerts before
-      end
+(** A bracket stays when it names an edition. A concert's own bracket goes too
+    when [concerts] is true. *)
+Definition before_plain_bracket (concerts : bool) (t : text) : option text :=
+  match last_bracket t with
+  | None => None
+  | Some (before, inside) =>
+      let e := editions inside in
+      if any_edition e && negb (concerts && negb (studio_changed e)) then None else Some before
   end.
 
 (** ---- The names in a credit ---- *)
@@ -1712,43 +1731,20 @@ Definition channel_label : phrase :=
      Both (word "channel")
        (Both (maybe gap) (Both (word "artist") (Both (maybe gap) official_word)))].
 
-Fixpoint drop_labels (fuel : nat) (back : text) : text :=
-  match fuel with
-  | O => back
-  | S more =>
-      match read channel_label back Some with
-      | Some rest => drop_labels more (skip_blank rest)
-      | None => back
-      end
-  end.
+Definition past_channel_label (back : text) : option text :=
+  read channel_label back (fun rest => Some (skip_blank rest)).
 
 Definition name_of (t : text) : text :=
-  let back := backwards (trim t) in
-  backwards (drop_labels (length back) back).
-
-Definition closing (p : piece) : option string :=
-  if is_sign "(" p then Some ")"%string
-  else if is_sign "[" p then Some "]"%string
-  else if is_sign "{" p then Some "}"%string
-  else None.
-
-Fixpoint up_to (s : string) (t : text) : option (text * text) :=
-  match t with
-  | [] => None
-  | p :: rest =>
-      if is_sign s p then Some ([], rest)
-      else
-        match up_to s rest with
-        | Some (before, after) => Some (p :: before, after)
-        | None => None
-        end
-  end.
+  backwards (all_steps past_channel_label (backwards (trim t))).
 
 (** A credit without its brackets, and what each bracket held. *)
 Fixpoint asides (fuel : nat) (t : text) : text * list text :=
   match fuel, t with
   | S more, p :: rest =>
-      match (match closing p with Some s => up_to s rest | None => None end) with
+      match (match partner brackets p with
+             | Some s => up_to (fun q _ => is_sign s q) rest
+             | None => None
+             end) with
       | Some (inside, after) =>
           let (base, held) := asides more after in (space :: base, inside :: held)
       | None =>
@@ -1798,8 +1794,6 @@ Fixpoint names_in (name t : text) : list text :=
 Definition names (credit : text) : list text :=
   filter nonempty (map single_spaced (names_in [] (trim credit))).
 
-Definition in_bracket (p : piece) : bool := negb (is_opener p || is_closer p).
-
 (** The first guest a credit names. *)
 Fixpoint guest (credit : text) : text :=
   match credit with
@@ -1813,31 +1807,14 @@ Fixpoint guest (credit : text) : text :=
 
 (** ---- A title in quotes ---- *)
 
-Definition closing_quote (p : piece) : option string :=
-  if is_sign """" p then Some """"%string
-  else if is_sign "“" p then Some "”"%string
-  else if is_sign "'" p then Some "'"%string
-  else if is_sign "「" p then Some "」"%string
-  else if is_sign "『" p then Some "』"%string
-  else None.
+Definition quotes : list (string * string) :=
+  [("""", """"); ("“", "”"); ("'", "'"); ("「", "」"); ("『", "』")]%string.
 
 Definition quote_may_end (rest : text) : bool :=
   match rest with
   | [] => true
   | p :: _ =>
       is_blank p || one_sign ["("; "["; "{"; ","; "."; ";"; ":"; "!"; "?"]%string p
-  end.
-
-Fixpoint up_to_quote (s : string) (t : text) : option (text * text) :=
-  match t with
-  | [] => None
-  | p :: rest =>
-      if is_sign s p && quote_may_end rest then Some ([], rest)
-      else
-        match up_to_quote s rest with
-        | Some (before, after) => Some (p :: before, after)
-        | None => None
-        end
   end.
 
 (** Takes the quotes off the front of a title: ["Moon River" (Live)] is
@@ -1847,7 +1824,10 @@ Definition unquoted (t : text) : text :=
   match t with
   | [] => []
   | p :: rest =>
-      match (match closing_quote p with Some s => up_to_quote s rest | None => None end) with
+      match (match partner quotes p with
+             | Some s => up_to (fun q after => is_sign s q && quote_may_end after) rest
+             | None => None
+             end) with
       | None => t
       | Some (inside, after) =>
           match trim inside, trim after with
@@ -1941,6 +1921,12 @@ Inductive source_kind :=
 | Local
 | Vault.
 
+Definition is_youtube (s : source_kind) : bool :=
+  match s with
+  | Youtube => true
+  | Apple_music | Spotify | Soundcloud | Local | Vault => false
+  end.
+
 (** The track that is to be found on another service. *)
 Record reference := {
   r_source : source_kind;
@@ -1978,6 +1964,12 @@ Record plan := {
   pl_queries : list text;
   pl_storefront_query : option text
 }.
+
+Definition plan_editions (p : plan) : edition_flags :=
+  editions (beside (pl_raw_title p) (pl_title p)).
+
+Definition offered_editions (c : candidate) : edition_flags :=
+  editions (match c_full_title c with Some full => beside (c_title c) full | None => c_title c end).
 
 Inductive planned :=
 | Planned (p : plan)
@@ -2050,39 +2042,8 @@ Definition past_credit (credit : list text) (t : text) : option text :=
        shorter (match after_name n t with Some rest => after_credit rest | None => None end) best)
     None credit.
 
-Fixpoint past_credits (fuel : nat) (credit : list text) (t : text) : text :=
-  match fuel with
-  | O => t
-  | S more =>
-      match past_credit credit t with
-      | Some rest => past_credits more credit (trim rest)
-      | None => t
-      end
-  end.
-
 (** At most this many names go from the front of a title. *)
 Definition most_credits : nat := 12.
-
-(** [open] opening parentheses wait inside the first. *)
-Fixpoint to_paren (open : nat) (t : text) : option (text * text) :=
-  match t with
-  | [] => None
-  | p :: rest =>
-      if is_sign ")" p then
-        match open with
-        | O => Some ([], rest)
-        | S fewer =>
-            match to_paren fewer rest with
-            | Some (inside, after) => Some (p :: inside, after)
-            | None => None
-            end
-        end
-      else
-        match to_paren (if is_sign "(" p then S open else open) rest with
-        | Some (inside, after) => Some (p :: inside, after)
-        | None => None
-        end
-  end.
 
 (** The song's own name in parentheses after an English one: "Meaning of you
     (너의 의미)". *)
@@ -2090,7 +2051,7 @@ Definition own_name (inside : text) : option text :=
   let t := trim inside in
   if starts (Both feat gap) t || negb (has_cjk t) || any_edition (editions t) then None
   else
-    let t := without_brackets bracket_label (without_last_parens (length t) t) in
+    let t := without_brackets bracket_label (all_steps before_last_parens t) in
     let t := plain (without_guests t) in
     if has_cjk t then Some t else None.
 
@@ -2099,7 +2060,7 @@ Fixpoint find_own_name (fuel : nat) (back t : text) : option text :=
   | S more, p :: rest =>
       if is_sign "(" p then
         if only_ascii (trim (backwards back)) then
-          match to_paren 0 rest with
+          match up_to_end "(" ")" 0 rest with
           | None => None
           | Some (inside, after) =>
               first_some (own_name inside)
@@ -2115,7 +2076,7 @@ Definition inner_title (t : text) : option text :=
 
 (** Case and the width of blanks do not make another search. *)
 Definition folded (t : text) : string :=
-  fold_right (fun p s => ((if is_blank p then " " else p_folded p) ++ s)%string) ""%string (trim t).
+  fold_right (fun p s => (p_folded p ++ s)%string) ""%string (single_spaced t).
 
 (** At most this many searches follow the first. *)
 Definition more_queries : nat := 4.
@@ -2158,7 +2119,7 @@ Section Reading.
   Definition core_key (concerts : bool) (t : text) : list string :=
     let t := trim (without_labels t) in
     let t := if concerts then trim (cut (dashed concert) t) else t in
-    key (core (length t) concerts t).
+    key (all_steps (before_plain_bracket concerts) t).
 
   Definition same_title (a b : text) : bool :=
     nonempty (title_key a) && same_words (title_key a) (title_key b).
@@ -2208,10 +2169,9 @@ Section Reading.
       match past_credit before title with
       | None => title
       | Some _ =>
-          let steps := if Nat.leb (length before) most_credits then length before else most_credits in
-          let song :=
-            single_spaced
-              (without_brackets bracket_label (unquoted (past_credits steps before title))) in
+          let most := if Nat.leb (length before) most_credits then length before else most_credits in
+          let rest := steps (fun t => option_map trim (past_credit before t)) most title in
+          let song := single_spaced (without_brackets bracket_label (unquoted rest)) in
           if nonempty song && nonempty (key song) then song else title
       end.
 
@@ -2286,17 +2246,11 @@ Section Reading.
     let repair :=
       choose_pure_noise_repair true topic (only_labels (r_title r))
         (nonempty (title_key credit)) (nonempty (guest credit)) (nonempty channel_name) in
-    let artist :=
+    let '(artist, title, repaired) :=
       match repair with
-      | RC_none => credit
-      | RC_use_feat => guest credit
-      | RC_use_channel => channel_name
-      end in
-    let title := match repair with RC_none => r_title r | RC_use_feat | RC_use_channel => repaired_title end in
-    let repaired :=
-      match repair with
-      | RC_none => None
-      | RC_use_feat | RC_use_channel => Some (editions repaired_title)
+      | RC_none => (credit, r_title r, None)
+      | RC_use_feat => (guest credit, repaired_title, Some (editions repaired_title))
+      | RC_use_channel => (channel_name, repaired_title, Some (editions repaired_title))
       end in
     if match repaired with Some e => is_derivative_only e | None => false end then
       Refused RR_derivative_only_reference
@@ -2313,17 +2267,15 @@ Section Reading.
 
   (** What to search for, or why nothing is. *)
   Definition plan_for (r : reference) : planned :=
-    match r_source r with
-    | Youtube =>
-        if is_derivative_only (editions (r_title r)) then Refused RR_derivative_only_reference
-        else if Nat.leb (r_seconds r) 0 then Refused RR_unmeasured_reference_duration
-        else youtube_plan r
-    | Apple_music | Spotify =>
-        if Nat.leb (r_seconds r) 0 then Refused RR_unmeasured_reference_duration
-        else Planned (plan_with (trim (r_artist r)) (trim (r_title r)) None None None)
-    | Soundcloud | Local | Vault =>
-        if Nat.leb (r_seconds r) 0 then Refused RR_unmeasured_reference_duration
-        else
+    if is_youtube (r_source r) && is_derivative_only (editions (r_title r)) then
+      Refused RR_derivative_only_reference
+    else if Nat.leb (r_seconds r) 0 then Refused RR_unmeasured_reference_duration
+    else
+      match r_source r with
+      | Youtube => youtube_plan r
+      | Apple_music | Spotify =>
+          Planned (plan_with (trim (r_artist r)) (trim (r_title r)) None None None)
+      | Soundcloud | Local | Vault =>
           Planned
             {| pl_artist := trim (r_artist r);
                pl_title := trim (r_title r);
@@ -2333,7 +2285,7 @@ Section Reading.
                pl_repaired := None;
                pl_queries := [];
                pl_storefront_query := None |}
-    end.
+      end.
 
   (** ---- From the texts to the winner ---- *)
 
@@ -2358,16 +2310,10 @@ Section Reading.
          && nonempty (core_key true title)
          && same_words (core_key true title) (core_key true offered) |}.
 
-  Definition is_youtube (s : source_kind) : bool :=
-    match s with
-    | Youtube => true
-    | Apple_music | Spotify | Soundcloud | Local | Vault => false
-    end.
-
   Definition facts_of_reference (r : reference) (p : plan) : reference_facts :=
     {| rf_is_youtube := is_youtube (r_source r);
        rf_duration_s := r_seconds r;
-       rf_editions := editions (beside (pl_raw_title p) (pl_title p));
+       rf_editions := plan_editions p;
        rf_repaired_editions := pl_repaired p;
        rf_has_channel_alias := match pl_channel p with Some _ => true | None => false end;
        rf_swapped_editions :=
@@ -2395,8 +2341,7 @@ Section Reading.
        cf_isrc_rel := isrc_relation_of (r_isrc r) preferred (c_isrc c);
        cf_has_isrc := has_isrc c;
        cf_is_preferred_isrc := same_isrc preferred (c_isrc c);
-       cf_editions :=
-         editions (match c_full_title c with Some full => beside (c_title c) full | None => c_title c end);
+       cf_editions := offered_editions c;
        cf_primary_artist_matches := same_artist (pl_artist p) (c_artist c);
        cf_alias_artist_matches :=
          match pl_channel p with Some a => same_artist a (c_artist c) | None => false end;
@@ -2481,30 +2426,38 @@ Proof.
     + exists []. reflexivity.
 Qed.
 
-Lemma drop_labels_drops_the_front :
-  forall fuel back, exists dropped, back = dropped ++ drop_labels fuel back.
+Lemma steps_drop_the_front :
+  forall step,
+    (forall t next, step t = Some next -> exists dropped, t = dropped ++ next) ->
+    forall most t, exists dropped, t = dropped ++ steps step most t.
 Proof.
-  induction fuel as [|more IH]; intro back; cbn [drop_labels].
+  intros step Hstep most. induction most as [|more IH]; intro t; cbn [steps].
   - exists []. reflexivity.
-  - destruct (read channel_label back Some) as [rest|] eqn:H.
-    + destruct (read_sound _ _ _ _ _ H) as [x [y [Hback [_ Hy]]]].
-      injection Hy as Hy. subst y.
-      destruct (skip_blank_drops_the_front rest) as [skipped Hrest].
-      destruct (IH (skip_blank rest)) as [dropped Hd].
-      exists (x ++ skipped ++ dropped).
-      rewrite <- !app_assoc. rewrite <- Hd, <- Hrest. exact Hback.
+  - destruct (step t) as [next|] eqn:H.
+    + destruct (Hstep _ _ H) as [first Ht]. destruct (IH next) as [others Hnext].
+      exists (first ++ others). rewrite <- app_assoc, <- Hnext. exact Ht.
     + exists []. reflexivity.
+Qed.
+
+Lemma past_channel_label_drops_the_front :
+  forall back next, past_channel_label back = Some next -> exists dropped, back = dropped ++ next.
+Proof.
+  intros back next H. unfold past_channel_label in H.
+  destruct (read_sound _ _ _ _ _ H) as [label [rest [Hback [_ Hrest]]]].
+  injection Hrest as Hrest.
+  destruct (skip_blank_drops_the_front rest) as [blanks Hblanks].
+  exists (label ++ blanks). rewrite <- app_assoc, <- Hrest, <- Hblanks. exact Hback.
 Qed.
 
 (** Nothing before or inside a name changes: only its end goes. *)
 Theorem a_name_starts_its_label :
   forall t, exists dropped, trim t = name_of t ++ dropped.
 Proof.
-  intro t. unfold name_of. cbv zeta.
-  destruct (drop_labels_drops_the_front (length (backwards (trim t))) (backwards (trim t)))
-    as [dropped H].
+  intro t. unfold name_of, all_steps.
+  destruct (steps_drop_the_front _ past_channel_label_drops_the_front
+              (length (backwards (trim t))) (backwards (trim t))) as [dropped H].
   exists (rev dropped).
-  rewrite (backwards_rev (drop_labels _ _)), <- rev_app_distr, <- H, backwards_rev, rev_involutive.
+  rewrite (backwards_rev (steps _ _ _)), <- rev_app_distr, <- H, backwards_rev, rev_involutive.
   reflexivity.
 Qed.
 
@@ -2591,20 +2544,26 @@ Proof.
       as [first [others Hq]].
     rewrite Hq. apply searches_differ. }
   intros normal r p H. unfold plan_for in H.
-  destruct (r_source r).
-  - destruct (Nat.leb (r_seconds r) 0); [discriminate H|]. injection H as Hp. subst p. apply Hwith.
-  - destruct (Nat.leb (r_seconds r) 0); [discriminate H|]. injection H as Hp. subst p. apply Hwith.
-  - destruct (is_derivative_only (editions (r_title r))); [discriminate H|].
-    destruct (Nat.leb (r_seconds r) 0); [discriminate H|].
-    unfold youtube_plan in H. cbv zeta in H.
+  destruct (is_youtube (r_source r) && is_derivative_only (editions (r_title r))); [discriminate H|].
+  destruct (Nat.leb (r_seconds r) 0); [discriminate H|].
+  assert (Hnone : Planned {| pl_artist := trim (r_artist r); pl_title := trim (r_title r);
+                             pl_raw_title := r_title r; pl_channel := None; pl_swapped := None;
+                             pl_repaired := None; pl_queries := []; pl_storefront_query := None |}
+                  = Planned p ->
+                  length (pl_queries p) <= S more_queries /\
+                  NoDup (map folded (pl_queries p)) /\
+                  Forall (fun t => t <> []) (pl_queries p)).
+  { intro Hp. injection Hp as Hp. subst p. cbn [pl_queries].
+    split; [apply Nat.le_0_l|]. split; [apply NoDup_nil | apply Forall_nil]. }
+  destruct (r_source r); [| | | exact (Hnone H) | exact (Hnone H) | exact (Hnone H)].
+  - injection H as Hp. subst p. apply Hwith.
+  - injection H as Hp. subst p. apply Hwith.
+  - unfold youtube_plan in H. cbv zeta in H.
+    match type of H with
+    | (let '(_, _, _) := ?chosen in _) = _ => destruct chosen as [[artist title] repaired]
+    end.
     match type of H with (if ?refused then _ else _) = _ => destruct refused end; [discriminate H|].
     injection H as Hp. subst p. apply Hwith.
-  - destruct (Nat.leb (r_seconds r) 0); [discriminate H|]. injection H as Hp. subst p.
-    cbn [pl_queries]. split; [apply Nat.le_0_l|]. split; [apply NoDup_nil | apply Forall_nil].
-  - destruct (Nat.leb (r_seconds r) 0); [discriminate H|]. injection H as Hp. subst p.
-    cbn [pl_queries]. split; [apply Nat.le_0_l|]. split; [apply NoDup_nil | apply Forall_nil].
-  - destruct (Nat.leb (r_seconds r) 0); [discriminate H|]. injection H as Hp. subst p.
-    cbn [pl_queries]. split; [apply Nat.le_0_l|]. split; [apply NoDup_nil | apply Forall_nil].
 Qed.
 
 (** A video that is only a cover, a karaoke track or another speed is not
@@ -2621,24 +2580,35 @@ Qed.
 Definition title_agrees (tm : title_match_facts) : bool :=
   tm_exact tm || tm_core tm || tm_bilingual tm || tm_edition_core tm.
 
-(** Whether the artist and a title of the plan are the recording's. *)
+(** Whether the recording has the edition, the artist and a title of the plan. A
+    YouTube upload may have its credit the wrong way round. *)
 Definition names_agree (r : reference_facts) (c : candidate_facts) : Prop :=
-  ((cf_primary_artist_matches c = true \/
+  (editions_compatible (rf_editions r) (cf_editions c) = true /\
+   (cf_primary_artist_matches c = true \/
     (rf_has_channel_alias r = true /\ cf_alias_artist_matches c = true)) /\
    (title_agrees (cf_raw_title_match c) = true \/
     exists tm, cf_eff_title_match c = Some tm /\ title_agrees tm = true)) \/
-  (cf_swapped_artist_matches c = true /\ cf_swapped_title_matches c = true).
+  (exists e,
+     rf_swapped_editions r = Some e /\ editions_compatible e (cf_editions c) = true /\
+     cf_swapped_artist_matches c = true /\ cf_swapped_title_matches c = true).
+
+(** The furthest from the track's length that a recording may be. *)
+Definition longest_gap (th : thresholds) : nat :=
+  Nat.max (th_isrc_max_delta th)
+    (Nat.max (th_youtube_catalog_max_delta th) (th_extended_tail_max_delta th)).
 
 Lemma match_title_tier_needs :
   forall th wanted offered artist_ok tm delta t k te,
     match_title_tier th wanted offered artist_ok tm delta = TM_matched t k te ->
+    delta <= th_extended_tail_max_delta th /\ editions_compatible wanted offered = true /\
     artist_ok = true /\ title_agrees tm = true.
 Proof.
   intros th wanted offered artist_ok tm delta t k te H. unfold match_title_tier in H.
-  destruct (negb (Nat.leb delta (th_extended_tail_max_delta th))); [discriminate H|].
-  destruct (negb (editions_compatible wanted offered)); [discriminate H|].
+  destruct (Nat.leb delta (th_extended_tail_max_delta th)) eqn:Hd; cbn [negb] in H; [|discriminate H].
+  destruct (editions_compatible wanted offered); cbn [negb] in H; [|discriminate H].
   destruct artist_ok; cbn [negb] in H; [|discriminate H].
-  split; [reflexivity|]. unfold title_agrees.
+  split; [apply Nat.leb_le; exact Hd|]. split; [reflexivity|]. split; [reflexivity|].
+  unfold title_agrees.
   destruct (tm_exact tm); [reflexivity|].
   destruct (tm_core tm); [reflexivity|].
   destruct (tm_bilingual tm); [reflexivity|].
@@ -2649,6 +2619,8 @@ Qed.
 Lemma try_artist_match_needs :
   forall th r c artist_ok delta t k te,
     try_artist_match th r c artist_ok delta = TM_matched t k te ->
+    delta <= th_extended_tail_max_delta th /\
+    editions_compatible (rf_editions r) (cf_editions c) = true /\
     artist_ok = true /\
     (title_agrees (cf_raw_title_match c) = true \/
      exists tm, cf_eff_title_match c = Some tm /\ title_agrees tm = true).
@@ -2656,19 +2628,22 @@ Proof.
   intros th r c artist_ok delta t k te H. unfold try_artist_match in H.
   destruct (match_title_tier th (rf_editions r) (cf_editions c) artist_ok (cf_raw_title_match c) delta)
     as [t' k' te'|why] eqn:Hraw.
-  - destruct (match_title_tier_needs _ _ _ _ _ _ _ _ _ Hraw) as [Ha Ht].
-    split; [exact Ha | left; exact Ht].
+  - destruct (match_title_tier_needs _ _ _ _ _ _ _ _ _ Hraw) as [Hd [He [Ha Ht]]].
+    split; [exact Hd|]. split; [exact He|]. split; [exact Ha | left; exact Ht].
   - destruct (cf_eff_title_match c) as [tm|]; [|discriminate H].
-    destruct (match_title_tier_needs _ _ _ _ _ _ _ _ _ H) as [Ha Ht].
-    split; [exact Ha|]. right. exists tm. split; [reflexivity | exact Ht].
+    destruct (match_title_tier_needs _ _ _ _ _ _ _ _ _ H) as [Hd [He [Ha Ht]]].
+    split; [exact Hd|]. split; [exact He|]. split; [exact Ha|].
+    right. exists tm. split; [reflexivity | exact Ht].
 Qed.
 
 Lemma match_non_isrc_needs :
   forall th r c delta v,
     match_non_isrc th r c delta = EV_accepted v ->
-    av_id_rank v = cf_id_rank c /\ names_agree r c.
+    av_id_rank v = cf_id_rank c /\ delta <= longest_gap th /\ names_agree r c.
 Proof.
   intros th r c delta v H. unfold match_non_isrc in H.
+  assert (Hlong : delta <= th_extended_tail_max_delta th -> delta <= longest_gap th)
+    by (unfold longest_gap; lia).
   assert (Hswapped :
     forall why,
       (if match rf_swapped_editions r with
@@ -2681,34 +2656,38 @@ Proof.
        then EV_accepted (make_verdict c Tier_swapped 0 delta AE_swapped_youtube_credit
                            TE_exact_normalized (cf_has_isrc c) (cf_is_preferred_isrc c))
        else EV_rejected (cf_id_rank c) why) = EV_accepted v ->
-      av_id_rank v = cf_id_rank c /\ names_agree r c).
-  { intros why Hs. destruct (rf_swapped_editions r) as [sw_ed|]; [|discriminate Hs].
+      av_id_rank v = cf_id_rank c /\ delta <= longest_gap th /\ names_agree r c).
+  { intros why Hs. destruct (rf_swapped_editions r) as [sw_ed|] eqn:Hsw; [|discriminate Hs].
     destruct (Nat.leb delta (th_youtube_catalog_max_delta th) &&
               editions_compatible sw_ed (cf_editions c) &&
               cf_swapped_artist_matches c && cf_swapped_title_matches c) eqn:Hall; [|discriminate Hs].
-    injection Hs as Hv. subst v. split; [reflexivity|]. right.
-    apply andb_true_iff in Hall as [Hall Ht]. apply andb_true_iff in Hall as [_ Ha].
-    split; assumption. }
+    injection Hs as Hv. subst v. split; [reflexivity|].
+    apply andb_true_iff in Hall as [Hall Ht]. apply andb_true_iff in Hall as [Hall Ha].
+    apply andb_true_iff in Hall as [Hd He]. apply Nat.leb_le in Hd.
+    split; [unfold longest_gap; lia|]. right. exists sw_ed. repeat split; assumption. }
   destruct (try_artist_match th r c (cf_primary_artist_matches c) delta) as [t k te|why] eqn:Hp.
-  - injection H as Hv. subst v. split; [reflexivity|]. left.
-    destruct (try_artist_match_needs _ _ _ _ _ _ _ _ Hp) as [Ha Ht].
-    split; [left; exact Ha | exact Ht].
+  - injection H as Hv. subst v. split; [reflexivity|].
+    destruct (try_artist_match_needs _ _ _ _ _ _ _ _ Hp) as [Hd [He [Ha Ht]]].
+    split; [exact (Hlong Hd)|]. left.
+    split; [exact He|]. split; [left; exact Ha | exact Ht].
   - destruct (rf_has_channel_alias r && cf_alias_artist_matches c) eqn:Hal;
       [|exact (Hswapped why H)].
     destruct (try_artist_match th r c true delta) as [t k te|why'] eqn:Hc;
       [|exact (Hswapped why H)].
     destruct t; try discriminate H.
-    injection H as Hv. subst v. split; [reflexivity|]. left.
+    injection H as Hv. subst v. split; [reflexivity|].
     apply andb_true_iff in Hal.
-    destruct (try_artist_match_needs _ _ _ _ _ _ _ _ Hc) as [_ Ht].
-    split; [right; exact Hal | exact Ht].
+    destruct (try_artist_match_needs _ _ _ _ _ _ _ _ Hc) as [Hd [He [_ Ht]]].
+    split; [exact (Hlong Hd)|]. left.
+    split; [exact He|]. split; [right; exact Hal | exact Ht].
 Qed.
 
-(** A recording is accepted for its ISRC or for its artist and its title. *)
+(** A recording is accepted for its ISRC or for its edition, artist and title. *)
 Theorem accepted_by_code_or_by_names :
   forall th r c v,
     decide_candidate th r c = EV_accepted v ->
     av_id_rank v = cf_id_rank c /\
+    abs_diff (cf_duration_s c) (rf_duration_s r) <= longest_gap th /\
     (cf_isrc_rel c = IR_match \/ cf_isrc_rel c = IR_preferred_match \/ names_agree r c).
 Proof.
   intros th r c v H. unfold decide_candidate in H.
@@ -2719,41 +2698,50 @@ Proof.
   destruct (negb (cf_playable c)); [discriminate H|].
   destruct (Nat.leb (cf_duration_s c) 0); [discriminate H|].
   cbv zeta in H.
+  assert (Hcode : Nat.leb (abs_diff (cf_duration_s c) (rf_duration_s r)) (th_isrc_max_delta th) = true ->
+                  abs_diff (cf_duration_s c) (rf_duration_s r) <= longest_gap th).
+  { intro Hd. apply Nat.leb_le in Hd. unfold longest_gap. lia. }
   destruct (cf_isrc_rel c).
-  - destruct (match_non_isrc_needs _ _ _ _ _ H) as [Hr Hn].
-    split; [exact Hr | right; right; exact Hn].
-  - destruct (Nat.leb (abs_diff (cf_duration_s c) (rf_duration_s r)) (th_isrc_max_delta th));
+  - destruct (match_non_isrc_needs _ _ _ _ _ H) as [Hr [Hd Hn]].
+    split; [exact Hr|]. split; [exact Hd | right; right; exact Hn].
+  - destruct (Nat.leb (abs_diff (cf_duration_s c) (rf_duration_s r)) (th_isrc_max_delta th)) eqn:Hd;
       [|discriminate H].
-    injection H as Hv. subst v. split; [reflexivity | left; reflexivity].
+    injection H as Hv. subst v.
+    split; [reflexivity|]. split; [exact (Hcode eq_refl) | left; reflexivity].
   - discriminate H.
-  - destruct (Nat.leb (abs_diff (cf_duration_s c) (rf_duration_s r)) (th_isrc_max_delta th)).
-    + injection H as Hv. subst v. split; [reflexivity | right; left; reflexivity].
-    + destruct (match_non_isrc_needs _ _ _ _ _ H) as [Hr Hn].
-      split; [exact Hr | right; left; reflexivity].
+  - destruct (Nat.leb (abs_diff (cf_duration_s c) (rf_duration_s r)) (th_isrc_max_delta th)) eqn:Hd.
+    + injection H as Hv. subst v.
+      split; [reflexivity|]. split; [exact (Hcode eq_refl) | right; left; reflexivity].
+    + destruct (match_non_isrc_needs _ _ _ _ _ H) as [Hr [Hg _]].
+      split; [exact Hr|]. split; [exact Hg | right; left; reflexivity].
 Qed.
 
-(** Whether a title of the plan is the recording's. *)
-Definition plan_title_agrees (normal : string -> text) (p : plan) (c : candidate) : Prop :=
-  title_agrees (title_facts normal (pl_raw_title p) (pl_raw_title p) c) = true \/
-  title_agrees (title_facts normal (pl_title p) (pl_raw_title p) c) = true.
+(** Whether the recording is the one that the plan names. *)
+Definition named_by_plan (normal : string -> text) (p : plan) (c : candidate) : Prop :=
+  (editions_compatible (plan_editions p) (offered_editions c) = true /\
+   (same_artist normal (pl_artist p) (c_artist c) = true \/
+    exists a, pl_channel p = Some a /\ same_artist normal a (c_artist c) = true) /\
+   (title_agrees (title_facts normal (pl_raw_title p) (pl_raw_title p) c) = true \/
+    title_agrees (title_facts normal (pl_title p) (pl_raw_title p) c) = true)) \/
+  (exists a t,
+     pl_swapped p = Some (a, t) /\
+     editions_compatible (editions (beside t (pl_raw_title p))) (offered_editions c) = true /\
+     same_artist normal a (c_artist c) = true /\ same_title normal t (c_title c) = true).
 
 (** The winner is one of the recordings offered. It can be played, nobody
-    excluded it, and it carries the wanted ISRC or the plan's artist and
-    title. *)
+    excluded it, its length is within 45 seconds of the track's, and it carries
+    the wanted ISRC or is the one that the plan names. *)
 Theorem the_winner_is_the_track :
   forall normal r excluded preferred cs v said,
     choose_recording normal r excluded preferred cs = (Some v, said) ->
     exists p c,
       plan_for normal r = Planned p /\
       In c cs /\ c_rank c = av_id_rank v /\
-      c_playable c = true /\ ~ In (c_id c) excluded /\ 0 < c_seconds c /\
+      c_playable c = true /\ ~ In (c_id c) excluded /\
+      0 < c_seconds c /\ abs_diff (c_seconds c) (r_seconds r) <= 45 /\
       (same_isrc (r_isrc r) (c_isrc c) = true \/
        same_isrc preferred (c_isrc c) = true \/
-       ((same_artist normal (pl_artist p) (c_artist c) = true \/
-         exists a, pl_channel p = Some a /\ same_artist normal a (c_artist c) = true) /\
-        plan_title_agrees normal p c) \/
-       exists a t, pl_swapped p = Some (a, t) /\
-         same_artist normal a (c_artist c) = true /\ same_title normal t (c_title c) = true).
+       named_by_plan normal p c).
 Proof.
   intros normal r excluded preferred cs v said H. unfold choose_recording in H.
   destruct (plan_for normal r) as [p|why]; [|discriminate H].
@@ -2761,14 +2749,15 @@ Proof.
   destruct (select_winner_sound _ _ _ _ Hw) as [f [Hin Hdec]].
   apply in_map_iff in Hin as [c [Hf Hc]]. subst f.
   destruct (accepted_is_playable_nonexcluded_and_measured _ _ _ _ Hdec) as [Hex [Hpl [Hs _]]].
-  destruct (accepted_by_code_or_by_names _ _ _ _ Hdec) as [Hrank Hwhy].
-  cbn [cf_excluded cf_playable cf_duration_s cf_id_rank facts_of_candidate] in Hex, Hpl, Hs, Hrank.
+  destruct (accepted_by_code_or_by_names _ _ _ _ Hdec) as [Hrank [Hgap Hwhy]].
+  cbn [cf_excluded cf_playable cf_duration_s cf_id_rank rf_duration_s
+       facts_of_candidate facts_of_reference] in Hex, Hpl, Hs, Hrank, Hgap.
   exists p, c. split; [reflexivity|]. split; [exact Hc|]. split; [symmetry; exact Hrank|].
   split; [exact Hpl|]. split.
   { intro Hin. assert (Ht : existsb (String.eqb (c_id c)) excluded = true).
     { apply existsb_exists. exists (c_id c). split; [exact Hin | apply String.eqb_refl]. }
     rewrite Ht in Hex. discriminate Hex. }
-  split; [exact Hs|].
+  split; [exact Hs|]. split; [exact Hgap|].
   destruct Hwhy as [Hisrc | [Hisrc | Hnames]].
   - left. cbn [cf_isrc_rel facts_of_candidate] in Hisrc. unfold isrc_relation_of in Hisrc.
     destruct (c_isrc c) as [offered|]; [|discriminate Hisrc].
@@ -2781,11 +2770,11 @@ Proof.
     + destruct (same_isrc (Some wanted) (Some offered)); discriminate Hisrc.
     + destruct (same_isrc preferred (Some offered)); [reflexivity | discriminate Hisrc].
   - right. right. unfold names_agree in Hnames.
-    cbn [cf_primary_artist_matches cf_alias_artist_matches cf_raw_title_match cf_eff_title_match
-         cf_swapped_artist_matches cf_swapped_title_matches rf_has_channel_alias
-         facts_of_candidate facts_of_reference] in Hnames.
-    destruct Hnames as [[Ha Ht] | [Ha Ht]].
-    + left. split.
+    cbn [cf_editions cf_primary_artist_matches cf_alias_artist_matches cf_raw_title_match
+         cf_eff_title_match cf_swapped_artist_matches cf_swapped_title_matches rf_editions
+         rf_has_channel_alias rf_swapped_editions facts_of_candidate facts_of_reference] in Hnames.
+    destruct Hnames as [[He [Ha Ht]] | [e [He [Hed [Ha Ht]]]]].
+    + left. split; [exact He|]. split.
       * destruct Ha as [Ha | [_ Ha]]; [left; exact Ha|]. right.
         destruct (pl_channel p) as [a|]; [|discriminate Ha].
         exists a. split; [reflexivity | exact Ha].
@@ -2793,6 +2782,7 @@ Proof.
         destruct (nonempty (pl_title p) &&
                   negb (String.eqb (show (pl_title p)) (show (pl_raw_title p)))); [|discriminate Heff].
         injection Heff as Heff. subst tm. exact Ht.
-    + right. destruct (pl_swapped p) as [[a t]|]; [|discriminate Ha].
-      exists a, t. split; [reflexivity|]. split; assumption.
+    + right. destruct (pl_swapped p) as [[a t]|]; [|discriminate He].
+      injection He as He. subst e.
+      exists a, t. split; [reflexivity|]. repeat split; assumption.
 Qed.

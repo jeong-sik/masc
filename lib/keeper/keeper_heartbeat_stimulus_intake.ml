@@ -140,7 +140,7 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
      | Error error -> Stimulus_job_unavailable (completion.oj_job_id,error))
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Tool_result_ready _
-  | Keeper_event_queue.Bootstrap | Keeper_event_queue.Fusion_completed _
+  | Keeper_event_queue.Bootstrap
   | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Task_outcome _
@@ -262,7 +262,6 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
     Some Keeper_world_observation.Hitl_resolved_stimulus
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _
@@ -303,20 +302,6 @@ let observe_single_heartbeat_stimulus
   let intake_result =
     match stim.payload with
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _ ->
-      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Fusion_completed c ->
-      (* An async fusion deliberation finished and woke this keeper.
-         Surface the resolved answer as a pending_board_event so this turn acts
-         on it (a non-empty list, unlike Bootstrap which injects nothing). *)
-      let terminal =
-        match c.terminal with
-        | Keeper_event_queue.Fusion_succeeded _ -> "succeeded"
-        | Keeper_event_queue.Fusion_failed _ -> "failed"
-        | Keeper_event_queue.Fusion_cancelled -> "cancelled"
-      in
-      Log.Keeper.info
-        "turn entry: fusion result observed run_id=%s terminal=%s (keeper=%s)"
-        c.run_id terminal meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Schedule_due sw ->
       Log.Keeper.info
@@ -407,9 +392,9 @@ let observe_single_heartbeat_stimulus
         meta_after_triage.name;
       Stimulus_observed []
     | Keeper_event_queue.Delegate_completed dc ->
-      (* Same shape as [Fusion_completed]: a turn this Keeper asked another to
-         run has ended, and the answer is surfaced as a pending_board_event so
-         this turn acts on it. *)
+      (* A turn this Keeper asked another to run has ended. The answer is
+         surfaced as a pending_board_event so this turn acts on it (a non-empty
+         list, unlike Bootstrap which injects nothing). *)
       (* The level comes from the outcome: a delegation the asker is still
          waiting on that could not finish is not routine. *)
       (match dc.dc_terminal with
@@ -553,7 +538,6 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Bootstrap
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Schedule_due _
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Completion_authority_rejected _
@@ -636,7 +620,6 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
          | Keeper_event_queue.Board_attention _
          | Keeper_event_queue.Bootstrap
-         | Keeper_event_queue.Fusion_completed _
          | Keeper_event_queue.Schedule_due _
          | Keeper_event_queue.Connector_attention _
          | Keeper_event_queue.Ask_answered _
@@ -916,7 +899,6 @@ let reconcile_spent_selection_with
   | Board_routing_pending _ | Board_signal _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Completion_authority_rejected _
   (* A committed approval cannot be un-committed, so the selection stays worth
@@ -981,7 +963,7 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Keeper_event_queue.Tool_result_ready { tr_channel; _ }
     when not (Keeper_continuation_channel.is_routable tr_channel) -> General_sources
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Board_attention _ | Bootstrap
-  | Fusion_completed _ | Connector_attention _
+  | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
   | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Task_outcome _ | Patchbay_event _ ->
@@ -1070,7 +1052,6 @@ let intake
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
     | Keeper_event_queue.Board_attention _
     | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Fusion_completed _
     | Keeper_event_queue.Schedule_due _
     | Keeper_event_queue.Hitl_resolved _
     | Keeper_event_queue.Ask_answered _
@@ -1116,7 +1097,6 @@ let intake
            | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
            | Keeper_event_queue.Board_attention _
            | Keeper_event_queue.Bootstrap
-           | Keeper_event_queue.Fusion_completed _
            | Keeper_event_queue.Schedule_due _
            | Keeper_event_queue.Connector_attention _
            | Keeper_event_queue.Ask_answered _
@@ -1158,7 +1138,6 @@ let intake
     | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _ -> true
     | Keeper_event_queue.Ask_answered _
     | Keeper_event_queue.Bootstrap
-    | Keeper_event_queue.Fusion_completed _
     | Keeper_event_queue.Schedule_due _
     | Keeper_event_queue.Connector_attention _
     | Keeper_event_queue.Hitl_resolved _
@@ -1355,7 +1334,7 @@ let intake
                    snapshot in
                Some snapshot
              | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _ | Keeper_event_queue.Board_attention _
-             | Keeper_event_queue.Bootstrap | Keeper_event_queue.Fusion_completed _
+             | Keeper_event_queue.Bootstrap
              | Keeper_event_queue.Schedule_due _ | Keeper_event_queue.Connector_attention _
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
@@ -1564,7 +1543,6 @@ let intake
             | Keeper_world_observation.Board_comment_added _
             | Keeper_world_observation.Board_reaction_changed _
             | Keeper_world_observation.Board_vote_cast _
-            | Keeper_world_observation.Fusion_completed
             | Keeper_world_observation.External_attention _
             | Keeper_world_observation.Completion_authority_rejected _
             | Keeper_world_observation.Task_outcome _

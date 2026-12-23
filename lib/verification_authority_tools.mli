@@ -8,7 +8,7 @@
     refused, validated redirects, bounded extraction — live in the tool. Descriptor registry drift and unreadable
     producer state reject surface construction. Every dispatched call is
     validated and translated by the same descriptor that was advertised.
-    Exact Board/Fusion/Task source reads are also available. Task authority uses
+    Exact Board/Task source reads are also available. Task authority uses
     the actual producer identity; Goal authority permits shared workspace
     records. Task review can capture Direct posts authored by its producer
     or naming that producer in their immutable recorded readership.
@@ -39,7 +39,6 @@ type tool =
   | Search_files
   | Web_fetch
   | Board_source
-  | Fusion_source
   | Task_source
   | Artifact_source
 (** The tools a review surface may call. A call is matched to one of these at

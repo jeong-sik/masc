@@ -5,9 +5,6 @@
     surface. The three tools still in OCaml are explained in
     the implementation. *)
 
-val fusion : Masc_domain.tool_schema
-val fusion_decision : Masc_domain.tool_schema
-val fusion_status : Masc_domain.tool_schema
 val peer_artifact : Masc_domain.tool_schema
 val artifact_read : Masc_domain.tool_schema
 val artifact_draft : Masc_domain.tool_schema

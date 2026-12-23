@@ -73,7 +73,6 @@ let equal left right =
 
 let continuation_binding_of_source source =
   match source.Keeper_event_queue.payload with
-  | Keeper_event_queue.Fusion_completed completion -> Routed completion.channel
   | Keeper_event_queue.Connector_attention attention -> Routed attention.channel
   | Keeper_event_queue.Hitl_resolved resolution -> Routed resolution.channel
   (* The conversation the question was asked in, so a paused keeper's answer
@@ -176,7 +175,6 @@ let transfer_owner_to_yojson transfer =
 ;;
 
 let source_terminal_receipt_kind = function
-  | Keeper_event_queue_state.Fusion_terminal _ -> "fusion_terminal"
   | Keeper_event_queue_state.Hitl_terminal _ -> "hitl_terminal"
   | Keeper_event_queue_state.Turn_completed -> "turn_completed"
 ;;

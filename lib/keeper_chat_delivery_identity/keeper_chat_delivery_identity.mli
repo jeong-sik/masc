@@ -1,5 +1,5 @@
-(** Typed immutable identity shared by Keeper operations, Fusion runs,
-    durable delivery journals, and transcript idempotency slots. *)
+(** Typed immutable identity shared by Keeper operations, durable delivery
+    journals, and transcript idempotency slots. *)
 
 module Request_id : sig
   type t
@@ -30,7 +30,6 @@ type delivery_key =
   | Operation of Request_id.t
   | Operation_checkpoint of { operation_id : Request_id.t; checkpoint : Keeper_checkpoint_ref.t }
   | Operation_native of { operation_id : Request_id.t; continuation_id : Request_id.t }
-  | Fusion_run of Request_id.t
   | Workspace_message of Request_id.t
   | Connector_message of Request_id.t
   | Approval_lifecycle of Request_id.t

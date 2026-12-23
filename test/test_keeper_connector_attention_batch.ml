@@ -277,7 +277,7 @@ let connector_event_ids_of_queue queue =
        match s.Q.payload with
        | Q.Connector_attention { event_id; _ } -> Some event_id
        | Q.Board_signal _ | Q.Board_routing_pending _ | Q.Board_attention _ | Q.Bootstrap
-       | Q.Fusion_completed _ | Q.Schedule_due _ | Q.Hitl_resolved _
+       | Q.Schedule_due _ | Q.Hitl_resolved _
       | Q.Ask_answered _
        | Q.Completion_authority_rejected _
        | Q.Task_outcome _
@@ -2520,8 +2520,6 @@ let test_checkpoint_preserves_results_and_services_successors () =
     let payloads =
       [ Q.Delegate_completed {dc_operation_id="original-delegate";dc_keeper="delegate";
                               dc_terminal=Delegate_replied "complete original answer"}
-      ; Q.Fusion_completed {run_id="original-fusion";terminal=Fusion_succeeded "original decision";
-                            board_post_id="";channel}
       ; Q.Composition_completed {cc_request_id="original-composition";cc_tool="keeper_compose_original";
                                  cc_terminal=Composition_succeeded}
       ; Q.Owned_job_completed {oj_job_id=Keeper_owned_job_identity.Job_id.fresh ();

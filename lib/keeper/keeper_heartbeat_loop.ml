@@ -604,7 +604,6 @@ let stimulus_owns_turn_reaction (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Ask_answered _ -> true
   | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
-  | Keeper_event_queue.Fusion_completed _
   | Keeper_event_queue.Bootstrap
   | Keeper_event_queue.Connector_attention _
   | Keeper_event_queue.Completion_authority_rejected _
@@ -640,7 +639,6 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
          record_event_queue_stimulus_turn_started ~ctx ~keeper_name stimulus
        | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
        | Keeper_event_queue.Board_attention _
-       | Keeper_event_queue.Fusion_completed _
        | Keeper_event_queue.Bootstrap
        | Keeper_event_queue.Connector_attention _
        | Keeper_event_queue.Completion_authority_rejected _
@@ -837,7 +835,7 @@ type batch_disposition = Turn_exit.disposition =
 
 let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> Checkpoint.source = function
   | Keeper_event_queue.Connector_attention _
-  | Keeper_event_queue.Fusion_completed _ | Keeper_event_queue.Delegate_completed _
+  | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _
   | Keeper_event_queue.Owned_job_completed _ | Keeper_event_queue.Check_run_finished _ | Keeper_event_queue.Fork_completed _
   | Keeper_event_queue.Workspace_message _ | Keeper_event_queue.Ask_answered _
@@ -964,7 +962,7 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~s
       match stimulus.payload with
       | Keeper_event_queue.Hitl_resolved resolution -> Some resolution
       | Keeper_event_queue.Bootstrap | Board_routing_pending _ | Board_signal _
-      | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
+      | Board_attention _ | Schedule_due _ | Connector_attention _
       | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
       | Workspace_message _ | Delegate_completed _ | Composition_completed _
       | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
@@ -1018,7 +1016,7 @@ let hitl_selection_has_recorded_continuation ~projections
          | Ok Keeper_approval_queue.Continuation_projection_not_ready | Error _ -> false)
       projections
   | Keeper_event_queue.Bootstrap | Board_routing_pending _ | Board_signal _
-  | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
+  | Board_attention _ | Schedule_due _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
   | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> true

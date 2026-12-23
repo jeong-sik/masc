@@ -6,14 +6,14 @@ evidence_refs. The task must be claimed by you. This does not make the task \
 done: it moves to awaiting_verification and waits for a completion \
 authority's verdict, which no Keeper can produce. Every evidence_refs entry must be \
 artifact:<producer-root-relative-path>, note:<text>, board:<post-id>, \
-fusion:<run-id>, task:<task-id>, or check:<run-id>. Artifact paths include the checkout prefix: a file at \
+task:<task-id>, or check:<run-id>. Artifact paths include the checkout prefix: a file at \
 repo/evidence/build.log is artifact:repo/evidence/build.log even with Execute \
 cwd=repo. The response evidence_capture names this saved request and reports \
 unreadable or truncated artifacts, and each check: run that did not see exactly \
 the files you submit; submission success is not capture success. \
 Files and collaboration sources are captured at submission; \
-Board/Fusion/Task reads during review use those frozen bytes, including comments, \
-original Fusion producer identity and primary Task completion state. Task state \
+Board/Task reads during review use those frozen bytes, including comments \
+and primary Task completion state. Task state \
 is not complete approval history or external acceptance. check: copies the record \
 of a group check run that has ended; masc records beside it whether the files that \
 run saw are submitted unchanged, and names the submitted artifact: files it did not \
@@ -41,8 +41,7 @@ items = { type = "string" }
 min_items = 1
 description = """
 Trusted references substantiating completion: artifact:<producer-root-relative-path> \
-for files, board:<post-id> for a full thread, fusion:<run-id> for original advice \
-and recorded decisions, task:<task-id> for exact committed Task state, \
+for files, board:<post-id> for a full thread, task:<task-id> for exact committed Task state, \
 check:<run-id> for a group check run that has ended, or note:<text> for narrative. Collaboration and check capture must \
 succeed before submission commits; later edits, author changes and expiry do not \
 change the reviewer snapshot. A commit or URL in a note must still be inspected."""
@@ -60,7 +59,7 @@ short_description = "Submit your owned task for verification with a result summa
 when_to_use = "Use when the current keeper has finished an owned task and can cite concrete evidence_refs."
 key_constraints = [
   "Caller must own the task; no tool overrides task ownership.",
-  "Use artifact:, board:, fusion:, task:, check:, or note: references; the verifier judges their actual contents.",
+  "Use artifact:, board:, task:, check:, or note: references; the verifier judges their actual contents.",
   "The task moves to awaiting_verification, not done. Only a completion authority commits the verdict.",
 ]
 details_markdown = "Issues submit_for_verification. The task waits for an operator or auto-judge verdict, which no Keeper can produce; cancelling it discards the evidence you just submitted. For PR-bearing work, include the PR URL or artifact reference in evidence_refs."

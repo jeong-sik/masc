@@ -98,7 +98,6 @@ let workspace_memory_briefing = "workspace_memory_briefing"
    templates, but the instruction wording itself never lives beside the
    execution path. *)
 let fusion_judge = "fusion.judge"
-let fusion_judge_refine = "fusion.judge.refine"
 let fusion_judge_meta = "fusion.judge.meta"
 let fusion_judge_output = "fusion.judge.output"
 let mcp_full = "mcp.full"
@@ -475,26 +474,6 @@ let keeper_world_fleet_messages_row = "keeper.world.fleet_messages.row"
 
 (* Event-row titles and previews, rendered when the observation is created
    rather than when the prompt is assembled. *)
-let keeper_world_event_rows_fusion_title_succeeded =
-  "keeper.world.event_rows.fusion_title_succeeded"
-;;
-
-let keeper_world_event_rows_fusion_title_failed =
-  "keeper.world.event_rows.fusion_title_failed"
-;;
-
-let keeper_world_event_rows_fusion_title_cancelled =
-  "keeper.world.event_rows.fusion_title_cancelled"
-;;
-
-let keeper_world_event_rows_fusion_result_lookup =
-  "keeper.world.event_rows.fusion_result_lookup"
-;;
-
-let keeper_world_event_rows_fusion_cancelled_preview =
-  "keeper.world.event_rows.fusion_cancelled_preview"
-;;
-
 let keeper_world_event_rows_scheduled_wake_title =
   "keeper.world.event_rows.scheduled_wake_title"
 ;;

@@ -215,7 +215,7 @@ chore: bump version to 0.34.0
 9. For work tracked by a MASC Task, submit typed evidence when ready to verify.
    `artifact:<producer-root-relative-path>` snapshots a bounded file at
    submission; `note:<text>` carries narrative evidence. The current tool
-   schema also supports frozen `board:` and `fusion:` references. Public URLs in notes can be fetched by the verifier, but prose
+   schema also supports frozen `board:` references. Public URLs in notes can be fetched by the verifier, but prose
    alone is not a file snapshot. Save volatile evidence as an artifact. Submission
    moves the task to awaiting_verification; completion requires the authority's verdict.
 

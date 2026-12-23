@@ -364,7 +364,7 @@ MASC Task는 요약과 증거를 담아 `submit_for_verification`으로 제출�
 스스로 완료하는 방법이 아닙니다. 현재 도구 스키마와
 [증거 캡처 계약](../../lib/workspace/workspace_verification_store.mli)을 따르세요.
 문장에 적은 경로·커밋·PR이 곧 파일 snapshot은 아닙니다. 변하는 테스트 출력은 크기가
-정해진 artifact로 저장하고, 검증자가 읽어야 하는 공개 URL이나 고정된 Board/Fusion 참조를 제공합니다.
+정해진 artifact로 저장하고, 검증자가 읽어야 하는 공개 URL이나 고정된 Board 참조를 제공합니다.
 
 Goal의 측정 출처는 완료 판정자가 읽을 수 있어야 하며 목표값은 측정값과 비교할 수 있어야
 합니다. 끝난 Task나 완료를 알리는 글만으로 Goal을 증명하지 않습니다. 증거와 함께 완료를

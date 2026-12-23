@@ -5,6 +5,11 @@ open Keeper_msg_async_locks
 open Keeper_msg_async_store
 open Keeper_msg_async_recovery
 
+type status_outcome =
+  | Status_unchanged
+  | Status_now of request_status
+  | Status_unresolved
+
 let with_lock f = Eio.Mutex.use_rw ~protect:true mu (fun () -> f ())
 
 let validate_request_store_root ~base_path =
@@ -114,9 +119,9 @@ let project_canonical_integrity_failure_locked ~ops key transition_lock
     (attempted_entry : entry) =
   (* An integrity error means another durable record is already authoritative
      or the namespace cannot be trusted. Do not attempt a competing marker
-     write and do not shadow it with process-local polling truth. The closed
-     projection carries exact canonical lookup truth, including an explicit
-     load error when no terminal [request_status] can represent it. *)
+     write and do not shadow it with process-local polling truth: the request
+     has the status of the canonical record when that is terminal, and none
+     that this process can state otherwise. *)
   ops.before_integrity_projection ();
   let poll_result =
     load_record_canonical
@@ -132,13 +137,8 @@ let project_canonical_integrity_failure_locked ~ops key transition_lock
    | Found _ | Unreadable _ | Rejected _ ->
      remove_runtime_if_owned key transition_lock);
   match poll_result with
-  | Found canonical when is_terminal_status canonical.status ->
-    Status_settlement
-      { entry = canonical
-      ; durability = Durable
-      ; origin = Canonical_reconciliation
-      }
-  | (Absent | Unreadable _ | Rejected _ | Found _) as poll_result -> Settlement_projection_error { attempted_entry; poll_result }
+  | Found canonical when is_terminal_status canonical.status -> Status_now canonical.status
+  | Absent | Unreadable _ | Rejected _ | Found _ -> Status_unresolved
 ;;
 
 let persist_failure_locked ~ops key transition_lock (attempted_entry : entry) reason =
@@ -160,29 +160,14 @@ let persist_failure_locked ~ops key transition_lock (attempted_entry : entry) re
   with
   | Ok () ->
     remove_runtime_if_owned key transition_lock;
-    Status_settlement
-      { entry = failure_entry
-      ; durability = Durable
-      ; origin = Transition_commit
-      }
-  | Error (Write_failed (Published_uncertain _)) ->
+    Status_now failure_entry.status
+  | Error (Write_failed (Published_uncertain _ | Not_published _)) ->
+    (* An unpublished marker leaves the previous non-terminal status in the
+       durable row. Keep an explicit volatile terminal overlay in this process
+       so polling cannot hang indefinitely; restart recovery later converts
+       the stale durable row to typed [Lost]. *)
     publish_if_owned key transition_lock failure_entry;
-    Status_settlement
-      { entry = failure_entry
-      ; durability = Volatile_persistence_failure
-      ; origin = Transition_commit
-      }
-  | Error (Write_failed (Not_published _)) ->
-    (* The durable row still contains the previous non-terminal status. Keep
-       an explicit volatile terminal overlay in this process so polling cannot
-       hang indefinitely; restart recovery later converts the stale durable
-       row to typed [Lost]. *)
-    publish_if_owned key transition_lock failure_entry;
-    Status_settlement
-      { entry = failure_entry
-      ; durability = Volatile_persistence_failure
-      ; origin = Transition_commit
-      }
+    Status_now failure_entry.status
   | Error (Integrity_failed _) ->
     project_canonical_integrity_failure_locked
       ~ops
@@ -210,7 +195,7 @@ let with_canonical_request_read ~base_path ~caller ~request_id f =
 
 let set_status ~ops ?(preserve_terminal = false) key status =
   match transition_lock_for_key key with
-  | None -> None
+  | None -> Status_unchanged
   | Some transition_lock ->
     Eio.Mutex.use_rw ~protect:true transition_lock (fun () ->
       let current =
@@ -223,9 +208,10 @@ let set_status ~ops ?(preserve_terminal = false) key status =
           | _ -> None)
       in
       match current with
-      | None -> None
-      | Some entry when preserve_terminal && is_terminal_status entry.status -> None
-      | Some { status = Cancelling _; _ } when status = Running -> None
+      | None -> Status_unchanged
+      | Some entry when preserve_terminal && is_terminal_status entry.status ->
+        Status_unchanged
+      | Some { status = Cancelling _; _ } when status = Running -> Status_unchanged
       | Some
           ({ status =
                ( Queued
@@ -269,39 +255,22 @@ let set_status ~ops ?(preserve_terminal = false) key status =
            if is_terminal_status updated.status
            then remove_runtime_if_owned key transition_lock
            else publish_if_owned key transition_lock updated;
-           Some
-             (Status_settlement
-                { entry = updated
-                ; durability = Durable
-                ; origin = Transition_commit
-                })
+           Status_now updated.status
          | Error (Write_failed (Published_uncertain _)) ->
            (* The new bytes are visible but their parent-directory fsync did
               not commit. Keep the typed attempted state in memory so exact
-              poll cannot disagree with the currently published file, and
-              report volatile durability to every live projection. *)
+              poll cannot disagree with the currently published file. *)
            publish_if_owned key transition_lock updated;
-           Some
-             (Status_settlement
-                { entry = updated
-                ; durability = Volatile_persistence_failure
-                ; origin = Transition_commit
-                })
+           Status_now updated.status
          | Error (Write_failed (Not_published error)) ->
-           Some
-             (persist_failure_locked
-                ~ops
-                key
-                transition_lock
-                updated
-                (Keeper_fs.durable_write_error_to_string error))
+           persist_failure_locked
+             ~ops
+             key
+             transition_lock
+             updated
+             (Keeper_fs.durable_write_error_to_string error)
          | Error (Integrity_failed _) ->
-           Some
-             (project_canonical_integrity_failure_locked
-                ~ops
-                key
-                transition_lock
-                updated)))
+           project_canonical_integrity_failure_locked ~ops key transition_lock updated))
 ;;
 
 let set_status_protected ~ops ?preserve_terminal key status =

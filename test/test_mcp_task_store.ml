@@ -45,7 +45,7 @@ let read_disk_status ~base_path task_id =
 
 let test_create_is_on_disk_before_it_returns () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   check bool_ "record file exists when create returns" true
     (Sys.file_exists (record_file ~base_path r.task_id));
   check string_ "persisted status" "working" (read_disk_status ~base_path r.task_id);
@@ -55,7 +55,7 @@ let test_create_is_on_disk_before_it_returns () =
 
 let test_a_fresh_read_by_id_sees_the_same_record () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let _ =
     ok_or_fail
       (S.transition ~base_path ~task_id:r.task_id ~status_message:"round 2 of 3"
@@ -119,7 +119,7 @@ let test_status_walk_through_every_wire_name () =
 
 let test_a_terminal_status_never_moves () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let _ =
     ok_or_fail
       (S.transition ~base_path ~task_id:r.task_id ~now:t1 (S.Completed `Null))
@@ -140,7 +140,7 @@ let test_a_terminal_status_never_moves () =
 
 let test_cancel_wins_over_a_late_executor_result () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let c = ok_or_fail (S.cancel ~base_path ~owner ~task_id:r.task_id ~now:t1) in
   check string_ "cancelled" "cancelled" (S.status_wire_name c.status);
   (* The work was not stopped; its result arrives later and is dropped. *)
@@ -154,7 +154,7 @@ let test_cancel_wins_over_a_late_executor_result () =
 
 let test_another_caller_sees_not_found () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   check string_ "get" "not_found" (error_name (S.get ~base_path ~owner:stranger r.task_id));
   check string_ "cancel" "not_found"
     (error_name (S.cancel ~base_path ~owner:stranger ~task_id:r.task_id ~now:t1));
@@ -181,7 +181,7 @@ let test_ids_are_checked_before_any_path_is_built () =
 
 let test_unreadable_records_are_errors_not_defaults () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let path = record_file ~base_path r.task_id in
   let rewrite_status status =
     let json =
@@ -235,14 +235,14 @@ let test_method_names_are_exact () =
 
 let test_get_answers_from_disk () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let json = call ~base_path M.Get (task_param r.task_id) in
   check yojson "result is the task" (S.to_task_json r) (member "result" json);
   check yojson "id echoed" rpc_id (member "id" json)
 
 let test_result_waits_without_a_deadline_until_terminal () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   let waits = ref [] in
   let wait ~ms =
     waits := ms :: !waits;
@@ -292,7 +292,7 @@ let test_result_of_failed_and_cancelled_tasks () =
 
 let test_bad_requests_are_invalid_params () =
   with_base @@ fun base_path ->
-  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
+  let r = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
   List.iter
     (fun (label, json) ->
        check (Alcotest.option Alcotest.int) label (Some (-32602)) (error_code json))
@@ -309,8 +309,8 @@ let test_bad_requests_are_invalid_params () =
 
 let test_list_shows_only_the_callers_tasks () =
   with_base @@ fun base_path ->
-  let mine = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_fusion" ~now:t0) in
-  let _theirs = ok_or_fail (S.create ~base_path ~owner:stranger ~tool_name:"masc_fusion" ~now:t1) in
+  let mine = ok_or_fail (S.create ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:t0) in
+  let _theirs = ok_or_fail (S.create ~base_path ~owner:stranger ~tool_name:"masc_keeper_msg" ~now:t1) in
   let json = call ~base_path M.List None in
   check yojson "only mine" (`List [ S.to_task_json mine ])
     (member "tasks" (member "result" json))
@@ -330,7 +330,7 @@ let test_task_request_is_read_exactly () =
     (fun (label, params, expected) ->
        check string_ label expected (request_name (R.task_request_of_params params)))
     [ "no params", None, "not_requested"
-    ; "no task", Some (`Assoc [ "name", `String "masc_fusion" ]), "not_requested"
+    ; "no task", Some (`Assoc [ "name", `String "masc_keeper_msg" ]), "not_requested"
     ; "task object", Some (`Assoc [ "task", `Assoc [ "ttl", `Int 60000 ] ]), "requested"
     ; "empty task object", Some (`Assoc [ "task", `Assoc [] ]), "requested"
     ; "task true", Some (`Assoc [ "task", `Bool true ]), "invalid"
@@ -391,7 +391,7 @@ let test_start_answers_before_the_call_finishes () =
   let response =
     Eio.Switch.run @@ fun _request_sw ->
     R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw:server_sw ~base_path ~owner
-      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9) run
+      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9) run
   in
   check Alcotest.int "returned before executing the call" 0 !calls;
   let task_id = started_task_id response in
@@ -410,7 +410,7 @@ let test_a_raising_call_is_recorded_as_failed () =
   let settled, set_settled = Eio.Promise.create () in
   let response =
     R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
-      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
+      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
       (fun _task_sw -> failwith "boom")
   in
   Eio.Promise.await settled;
@@ -428,7 +428,7 @@ let test_a_cancel_during_the_call_stands () =
   let settled, set_settled = Eio.Promise.create () in
   let response =
     R.start ~on_settled:(Eio.Promise.resolve set_settled) ~sw ~base_path ~owner
-      ~tool_name:"masc_fusion" ~now:(fun () -> t0) ~id:(`Int 9)
+      ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0) ~id:(`Int 9)
       (fun _task_sw ->
         Eio.Promise.await release;
         `Assoc [ "result", `Assoc [] ])
@@ -443,7 +443,7 @@ let test_worker_cancellation_is_recorded () =
   with_base @@ fun base_path ->
   let response =
     Eio.Switch.run @@ fun sw ->
-    R.start ~sw ~base_path ~owner ~tool_name:"masc_fusion" ~now:(fun () -> t0)
+    R.start ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0)
       ~id:(`Int 9) (fun _task_sw -> raise (Eio.Cancel.Cancelled Exit))
   in
   let task_id = started_task_id response in
@@ -456,7 +456,7 @@ let test_shutdown_before_worker_starts_is_recorded () =
   (match
      Eio.Switch.run (fun sw ->
        let response =
-         R.start ~sw ~base_path ~owner ~tool_name:"masc_fusion" ~now:(fun () -> t0)
+         R.start ~sw ~base_path ~owner ~tool_name:"masc_keeper_msg" ~now:(fun () -> t0)
            ~id:(`Int 9) (fun _task_sw -> Alcotest.fail "worker ran after shutdown")
        in
        task_id := Some (started_task_id response);

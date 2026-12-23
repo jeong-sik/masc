@@ -1620,7 +1620,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "masc_dashboard"
     (* One HTTPS list call plus pure row rendering. *)
     ; "masc_file_list"
-    ; "masc_fusion_status"
     ; "masc_get_metrics"
     ; "masc_goal_list"
     (* Keeper file reads plus pure check evaluation. *)

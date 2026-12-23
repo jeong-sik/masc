@@ -34,7 +34,6 @@ type kind =
   | Kind_board_attention
   | Kind_bootstrap
   | Kind_tool_result
-  | Kind_fusion
   | Kind_schedule
   | Kind_connector
   | Kind_hitl
@@ -56,7 +55,6 @@ let kind_token = function
   | Kind_board_attention -> "board_attention"
   | Kind_bootstrap -> "bootstrap"
   | Kind_tool_result -> "tool_result"
-  | Kind_fusion -> "fusion"
   | Kind_schedule -> "schedule"
   | Kind_connector -> "connector"
   | Kind_hitl -> "hitl"
@@ -79,7 +77,6 @@ let kinds =
   ; Kind_board_attention
   ; Kind_bootstrap
   ; Kind_tool_result
-  ; Kind_fusion
   ; Kind_schedule
   ; Kind_connector
   ; Kind_hitl
@@ -158,7 +155,6 @@ let fields = function
     Kind_board_attention, (f_candidate, candidate) :: board_fields item
   | Bootstrap -> Kind_bootstrap, []
   | Tool_result { receipt } -> Kind_tool_result, [ f_receipt, receipt ]
-  | Fusion { run } -> Kind_fusion, [ f_run, run ]
   | Schedule { schedule; occurrence } ->
     Kind_schedule, [ f_schedule, schedule; f_occurrence, occurrence ]
   | Connector { attention } -> Kind_connector, [ f_attention, attention ]
@@ -266,10 +262,6 @@ let of_json json =
     let* () = exact [ f_receipt ] in
     let* receipt = text f_receipt in
     Ok (Tool_result { receipt })
-  | Kind_fusion ->
-    let* () = exact [ f_run ] in
-    let* run = text f_run in
-    Ok (Fusion { run })
   | Kind_schedule ->
     let* () = exact [ f_schedule; f_occurrence ] in
     let* schedule = text f_schedule in

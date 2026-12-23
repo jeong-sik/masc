@@ -381,8 +381,8 @@ let post_fields =
   ^ audience_fields
   ^ " classificationReason hearth threadId pinned votesUp votesDown votes \
      currentVote replyCount createdAt createdAtIso contentUpdatedAt updatedAt \
-     updatedAtIso expiresAt origin { turnRef source fusionRunId \
-     fusionProducer } closed { closedBy closedAt closedAtIso successorId \
+     updatedAtIso expiresAt origin { turnRef source } \
+     closed { closedBy closedAt closedAtIso successorId \
      summary } flair { name emoji label } reactions { emoji count reacted \
      recentUserIds } supportedReactionEmojis attachmentIds attachments { \
      attachmentId } metaJson successionChainRootId chainDepth"

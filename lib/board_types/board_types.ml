@@ -198,34 +198,28 @@ type post_kind =
   | System_post
 
 (* Typed provenance of a board post — which keeper turn produced
-   it and through which channel. Replaces the fusion [meta_json] [run_id]
-   smuggle with a first-class field that a real index can key on (no
-   meta_json substring scan).
+   it and through which channel. A first-class field that a real index can
+   key on (no meta_json substring scan).
 
    [source] is the channel's [Surface_ref.lane_label] string, NOT a typed
    [Surface_ref.t]: Surface_ref lives in the [masc] umbrella, which depends on
    [masc_board], so referencing the typed variant here would form a cycle.
 
-   [turn_ref] and [fusion_run_id] are distinct: turn_ref is the turn-level
-   join key, fusion_run_id correlates a fusion deliberation run.
+   [turn_ref] is the turn-level join key.
    All sub-fields optional; an all-[None] origin is represented as [origin = None]. *)
 type post_origin = {
   turn_ref: Ids.Turn_ref.t option;
   source: string option;
-  fusion_run_id: string option;
-  fusion_producer: Agent_id.t option;
 }
 
 (* Constructor for a keeper-authored post's origin. A keeper post
    is the output of a specific keeper turn, so [turn_ref] is the turn-level join
    key and [source] names the producing channel (e.g. "keeper_speech",
-   "keeper_alert"). [fusion_run_id] is always [None] here: fusion's
-   server-root-switch fork has its own constructor at the fusion sink. [turn_ref]
-   stays optional so callers that cannot reach a mint-once-safe turn reference
-   still set [source] (origin present, turn_ref absent) rather than fabricating
-   one. *)
+   "keeper_alert"). [turn_ref] stays optional so callers that cannot reach a
+   mint-once-safe turn reference still set [source] (origin present, turn_ref
+   absent) rather than fabricating one. *)
 let keeper_authored_origin ?turn_ref ~source () : post_origin =
-  { turn_ref; source = Some source; fusion_run_id = None; fusion_producer = None }
+  { turn_ref; source = Some source }
 
 type post_close_state = {
   closed_by: Agent_id.t;
@@ -1482,7 +1476,6 @@ type store = {
   mutable last_sweep: float;
   mutex: Eio.Mutex.t;
   persist_mutex: Eio.Mutex.t;
-  origin_create_mutex: Eio.Mutex.t;
   (* Phase 2 caches *)
   mutable karma_cache: ((string * int) list * (string * (string * int) list) list) option;       (** None = stale *)
   mutable hot_post_index: Hot_post_set.t;                 (** Incremental immutable Hot index *)
@@ -1497,9 +1490,8 @@ type store = {
   flusher_inbox_capacity: int;
   sub_boards: (string, sub_board) Hashtbl.t;               (** sub_board_id -> sub_board *)
   sub_boards_by_slug: (string, string) Hashtbl.t;          (** slug -> sub_board_id *)
-  (* Real secondary indexes for origin lookup, mirroring
+  (* Real secondary index for origin lookup, mirroring
      [sub_boards_by_slug]. Maintained on create and rebuilt on load (derive-on-
      load, no separately-persisted SSOT). Never a meta_json substring scan. *)
   posts_by_turn_ref: (string, string) Hashtbl.t;           (** Turn_ref.to_string -> post_id *)
-  posts_by_run_id: (string, string) Hashtbl.t;             (** fusion_run_id -> post_id *)
 }

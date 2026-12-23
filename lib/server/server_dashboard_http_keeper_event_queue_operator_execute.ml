@@ -227,7 +227,6 @@ let prior_transfer_for_request
        Ok (Some (Transfer_projected witness))
      | Keeper_event_queue_state.Projected_cancel _
      | Keeper_event_queue_state.Projected_transfer _
-     | Keeper_event_queue_state.Projected_fusion_terminal
      | Keeper_event_queue_state.Projected_hitl_terminal
      | Keeper_event_queue_state.Projected_turn_completed ->
        Error

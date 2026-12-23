@@ -28,11 +28,10 @@ type accepted_transfer = Keeper_event_queue_state_core.accepted_transfer =
     from projecting into a purged or same-name replacement Keeper. *)
 
 type source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
-(** Closed terminal source evidence. Fusion and HITL completion are intrinsically
-    represented by their durable event payload. [Turn_completed] records a
+(** Closed terminal source evidence. HITL completion is intrinsically
+    represented by its durable event payload. [Turn_completed] records a
     successful admitted turn; the exact source remains in the transition
     receipt instead of being discarded by a raw ACK. *)
 
@@ -65,7 +64,6 @@ type projected_disposition_kind =
       ; to_keeper : string
       ; target_trace_id : Keeper_id.Trace_id.t
       }
-  | Projected_fusion_terminal
   | Projected_hitl_terminal
   | Projected_turn_completed
 
@@ -73,7 +71,6 @@ type projected_source_kind = Keeper_event_queue_state_core.projected_source_kind
   | Source_board_signal
   | Source_board_attention
   | Source_bootstrap
-  | Source_fusion_completed
   | Source_schedule_due
   | Source_connector_attention
   | Source_hitl_resolved
@@ -390,8 +387,7 @@ val accepted_pending_source_terminal_ack_replay :
 
 val source_terminal_receipt_of_stimulus :
   Keeper_event_queue.stimulus -> (source_terminal_receipt, string) result
-(** Accept only [Fusion_completed] or [Hitl_resolved] and retain their exact
-    typed terminal payload. *)
+(** Accept only [Hitl_resolved] and retain its exact typed terminal payload. *)
 
 val mark_transition_projected
   :  transition_id:string

@@ -923,17 +923,14 @@ let start_impl ~before_prepare ~interval_s ~sw ~clock ~(config : Workspace.confi
            let compare_activity (a : Lane_addon_sources.activity) (b : Lane_addon_sources.activity) =
              match a, b with
              | Tool_completed, Tool_completed -> 0
-             | Tool_completed, (Machine_changed _ | Browser_changed | Fusion_changed _) -> -1
-             | (Machine_changed _ | Browser_changed | Fusion_changed _), Tool_completed -> 1
+             | Tool_completed, (Machine_changed _ | Browser_changed) -> -1
+             | (Machine_changed _ | Browser_changed), Tool_completed -> 1
              | Machine_changed a, Machine_changed b ->
                let rank = function Machine_lane.Msx -> 0 | Machine_lane.Dos -> 1 in
                Int.compare (rank a) (rank b)
-             | Machine_changed _, (Browser_changed | Fusion_changed _) -> -1
-             | (Browser_changed | Fusion_changed _), Machine_changed _ -> 1
+             | Machine_changed _, Browser_changed -> -1
+             | Browser_changed, Machine_changed _ -> 1
              | Browser_changed, Browser_changed -> 0
-             | Browser_changed, Fusion_changed _ -> -1
-             | Fusion_changed _, Browser_changed -> 1
-             | Fusion_changed a, Fusion_changed b -> String.compare a b
            in
            let activities = List.filter_map (fun (event : Agent_core.Event_bus.event) ->
              match event.payload with

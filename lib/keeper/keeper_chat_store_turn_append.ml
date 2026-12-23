@@ -153,8 +153,7 @@ let append_tool_calls_result ~base_dir ~keeper_name ~(tool_calls : tool_call lis
    assistant line — there is no user turn to pair it with.
 
    [append_assistant_message_result] surfaces a write failure as [Error msg] so
-   a caller bound by a no-silent-loss contract (e.g. {!Fusion_sink.emit}) can
-   propagate it, and returns the new row's id so a caller can name that row. The failure is still counted + warn-logged here so callers that
+   a caller bound by a no-silent-loss contract can propagate it, and returns the new row's id so a caller can name that row. The failure is still counted + warn-logged here so callers that
    use the unit wrapper below keep the existing swallow-and-count telemetry. *)
 let append_assistant_message_result ~base_dir ~keeper_name ~(content : string)
     ?(tool_calls = []) ?surface ?conversation_id ?audio

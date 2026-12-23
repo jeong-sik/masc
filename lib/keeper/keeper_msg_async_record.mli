@@ -2,12 +2,9 @@
 open Keeper_msg_async_types
 
 val record_schema_version : int
-val persistence_target_to_string : persistence_target -> string
 val status_to_string : request_status -> string
 val is_terminal_status : request_status -> bool
 val access_rejection_to_json : access_rejection -> Yojson.Safe.t
-val canonical_terminal_error_to_string : canonical_terminal_error -> string
-val durable_terminal_entry : durable_terminal_proof -> entry
 val submit_error_to_json : submit_error -> Yojson.Safe.t
 val submit_outcome_to_json : submit_outcome -> Yojson.Safe.t
 val cancel_result_to_json : request_id:string -> cancel_result -> Yojson.Safe.t

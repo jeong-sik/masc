@@ -849,7 +849,7 @@ let answered_ask_rows (observation : Keeper_world_observation.world_observation)
     | Keeper_world_observation.Ask_answered_row { answered_by; input; _ } ->
       Some (event, answered_by, input)
     | Keeper_world_observation.Board_post_created _ | Keeper_world_observation.Board_post_updated _
-    | Keeper_world_observation.Fusion_completed | Keeper_world_observation.Composition_completed
+    | Keeper_world_observation.Composition_completed
     | Keeper_world_observation.Owned_job_completed _ | Keeper_world_observation.Fork_completed _
     | Keeper_world_observation.Board_comment_added _
     | Keeper_world_observation.Board_reaction_changed _ | Keeper_world_observation.Board_vote_cast _
@@ -1117,7 +1117,6 @@ let format_completion_authority_rejection_observations
          | Keeper_world_observation.Board_comment_added _
          | Keeper_world_observation.Board_reaction_changed _
          | Keeper_world_observation.Board_vote_cast _
-         | Keeper_world_observation.Fusion_completed
          | Keeper_world_observation.Schedule_due _
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Task_cancelled _
@@ -1168,7 +1167,6 @@ let format_task_outcome_observations
          | Keeper_world_observation.Board_comment_added _
          | Keeper_world_observation.Board_reaction_changed _
          | Keeper_world_observation.Board_vote_cast _
-         | Keeper_world_observation.Fusion_completed
          | Keeper_world_observation.Schedule_due _
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Completion_authority_rejected _
@@ -1224,7 +1222,6 @@ let format_task_cancellation_observations
          | Keeper_world_observation.Board_comment_added _
          | Keeper_world_observation.Board_reaction_changed _
          | Keeper_world_observation.Board_vote_cast _
-         | Keeper_world_observation.Fusion_completed
          | Keeper_world_observation.Schedule_due _
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Completion_authority_rejected _
@@ -1280,7 +1277,6 @@ let format_work_event_observations
          | Keeper_world_observation.Board_comment_added _
          | Keeper_world_observation.Board_reaction_changed _
          | Keeper_world_observation.Board_vote_cast _
-         | Keeper_world_observation.Fusion_completed
          | Keeper_world_observation.Schedule_due _
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Completion_authority_rejected _
@@ -1403,7 +1399,7 @@ let board_references events =
        | None | Some _ -> event)
     | (Fork_completed _ | Board_post_created _ | Board_post_updated _
       | Board_comment_added _ | Board_reaction_changed _ | Board_vote_cast _
-      | Fusion_completed | Delegate_completed _ | Ask_answered_row _ | Composition_completed
+      | Delegate_completed _ | Ask_answered_row _ | Composition_completed
       | Owned_job_completed _ | Schedule_due _ | External_attention _ | Completion_authority_rejected _
       | Task_outcome _ | Task_cancelled _ | Work_event _),_ -> event) events in
   if !changed then Option.map Keeper_context_layers.prepare_content (board_activity events)

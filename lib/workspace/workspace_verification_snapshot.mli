@@ -29,7 +29,7 @@ type evidence_read_failure =
       (** The harness could not store a text too large for the record. The
           producer's file is not at fault. *)
 
-type collaboration_kind = Board_source | Fusion_source | Task_source
+type collaboration_kind = Board_source | Task_source
 
 type binary_format =
   | Bmp_png

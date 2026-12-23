@@ -104,7 +104,7 @@ let is_assistant = function
 
 let operation_answered = function
   | Keeper_chat_delivery_identity.Operation operation_id -> Some operation_id
-  | Operation_checkpoint _ | Operation_native _ | Fusion_run _ | Workspace_message _
+  | Operation_checkpoint _ | Operation_native _ | Workspace_message _
   | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ | Operator_reply _ -> None
 
 (* The Discord reply route writes an operator's reply under its own key. *)
@@ -113,7 +113,7 @@ let sent_by (row : Keeper_chat_store.chat_message) =
   | Some { delivery_key = Keeper_chat_delivery_identity.Operator_reply _; _ } -> Operator
   | Some
       { delivery_key =
-          ( Operation _ | Operation_checkpoint _ | Operation_native _ | Fusion_run _
+          ( Operation _ | Operation_checkpoint _ | Operation_native _
           | Workspace_message _ | Connector_message _ | Approval_lifecycle _ | Autonomous_turn _ );
         _ }
   | None -> Keeper
@@ -161,7 +161,7 @@ let sent_files (row : Keeper_chat_store.chat_message) =
         Some { name = Some name; media_type = mime_type;
                bytes = size_bytes }
     | Text _ | Heading _ | Unordered_list _ | Callout _ | Table _ | Code _ | Mermaid _
-    | Chart _ | Svg _ | Voice _ | Image _ | Link _ | Fusion _ | Status _ | Trace _
+    | Chart _ | Svg _ | Voice _ | Image _ | Link _ | Status _ | Trace _
     | Thinking _ -> None)
     (Option.value row.blocks ~default:[])
 

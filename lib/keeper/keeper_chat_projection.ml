@@ -268,7 +268,6 @@ let chat_stream_contract_json ~trace_lookup_available ~trace_block
               | Keeper_chat_blocks.Attach _
               | Keeper_chat_blocks.Image _
               | Keeper_chat_blocks.Link _
-              | Keeper_chat_blocks.Fusion _
               | Keeper_chat_blocks.Status _
               | Keeper_chat_blocks.Thinking _)
           | None ->
@@ -393,7 +392,7 @@ let carried_attachment_ids ~tool_made_attachments ~(blocks : chat_block list)
         | Keeper_chat_blocks.Table _ | Keeper_chat_blocks.Code _
         | Keeper_chat_blocks.Mermaid _ | Keeper_chat_blocks.Chart _
         | Keeper_chat_blocks.Svg _ | Keeper_chat_blocks.Link _
-        | Keeper_chat_blocks.Fusion _ | Keeper_chat_blocks.Status _
+        | Keeper_chat_blocks.Status _
         | Keeper_chat_blocks.Trace _ | Keeper_chat_blocks.Thinking _ -> None)
       blocks
   in

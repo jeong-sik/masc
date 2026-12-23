@@ -325,7 +325,12 @@ class PublishTests(unittest.TestCase):
                 for mode in (["--dry-run"], []):
                     self.assertIn(f"{name} names other keys", self.refusal(flag, other, *mode))
                 Path(other).chmod(0o644)
-                self.assertIn(name, self.refusal(flag, other))
+                self.assertIn("Pass the one built from the commit you publish", self.refusal(flag, other))
+        # The worker runs the copy. A program that reads a file beside it answers only where it was built.
+        leans = Path(self.program("masc-radio-decide", ""))
+        leans.with_name("names").write_text(clock_model.names_line())
+        leans.write_text('#!/bin/sh\ncat "$(dirname "$0")/names"\n')
+        self.assertIn("masc-radio-decide names other keys", self.refusal("--decide", str(leans)))
         self.assertFalse(self.declaration.exists())
 
     def test_ffmpeg_preserves_stable_homebrew_bin_path_instead_of_cellar_version(self):

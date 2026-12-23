@@ -55,9 +55,6 @@ val has_kind : pending_kind -> pending_message list -> bool
 
 type assistant_line =
   | Own_line  (** The Keeper's own reply or post. *)
-  | Fusion_conclusion
-      (** A Fusion run's judgement, which the host writes into the Keeper's
-          lane (its delivery key is [Fusion_run]). *)
   | Operator_reply of Outside_text_writer.identity
       (** A reply an operator wrote and sent on the Keeper's Discord account
           (its delivery key is [Operator_reply]), with who wrote it. The
@@ -123,13 +120,11 @@ val render_recent_direct_conversation_context
 val writers : recent_direct_line list -> Outside_text_writer.identity list
 (** Whose words the lines put in front of the model, through
     {!Outside_text_laws.entry_writers}: each user line's writer and each
-    operator reply's writer ([Embedded]), and [Unknown_writer] for a Fusion
-    judgement, whose row keeps no record of
-    what the deliberation read ([Carried_row None]). The Keeper's own lines
-    and tool names add none. What this session wrote after its record started
-    holds only writers the record has. A line from before a history clear is
-    the road RFC a-turn-that-read-others-text-asks-before-acting-outward §7
-    item 8 holds back. *)
+    operator reply's writer ([Embedded]). The Keeper's own lines and tool names
+    add none. What this session wrote after its record started holds only
+    writers the record has. A line from before a history clear is the road RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §7 item 8 holds
+    back. *)
 
 (** Pure source-ordered classification after the optional durable ack row.
     Paired turns are acknowledged by an assistant utterance with the same

@@ -2558,7 +2558,7 @@ let activity_as_unavailable =
 (* ------------------------------------------------------------------------- *)
 
 (* [evt_target] is the reference without its prefix: the artifact path, the
-   note text, or the board post, fusion run, or task id. *)
+   note text, or the board post or task id. *)
 type evidence_reference_target = {
   evt_reference : string;
   evt_target : string;
@@ -2568,7 +2568,6 @@ type evidence_reference_form =
   | Evidence_artifact of evidence_reference_target
   | Evidence_note of evidence_reference_target
   | Evidence_board_post of evidence_reference_target
-  | Evidence_fusion_run of evidence_reference_target
   | Evidence_task of evidence_reference_target
   | Evidence_unresolvable of evidence_reference_target
 
@@ -2596,9 +2595,6 @@ let classify_evidence_reference reference =
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Board_source, post_id) ->
       Ok (Evidence_board_post (target post_id))
-  | Workspace_verification_store.Collaboration_reference
-      (Workspace_verification_store.Fusion_source, run_id) ->
-      Ok (Evidence_fusion_run (target run_id))
   | Workspace_verification_store.Collaboration_reference
       (Workspace_verification_store.Task_source, task_id) ->
       Ok (Evidence_task (target task_id))
@@ -2633,10 +2629,6 @@ let evidence_as_board_post =
   Schema.add_type evidence_reference_typ
     (evidence_reference_target_typ "EvidenceBoardPost" ~target_field:"postId")
 
-let evidence_as_fusion_run =
-  Schema.add_type evidence_reference_typ
-    (evidence_reference_target_typ "EvidenceFusionRun" ~target_field:"runId")
-
 (* The Task is named by id only. A [Task] edge here would fail the whole
    answer when the Task store cannot be read. *)
 let evidence_as_task =
@@ -2651,7 +2643,6 @@ let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
-  | Evidence_fusion_run target -> evidence_as_fusion_run target
   | Evidence_task target -> evidence_as_task target
   | Evidence_unresolvable target -> evidence_as_unresolvable target
 

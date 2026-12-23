@@ -33,6 +33,8 @@ export interface ModelRef {
   readonly model: string
   /** What an account said of the model when it was asked for its list. It goes for one that the settings do not have. */
   readonly listed?: ListedModel | null
+  /** The accounts that have said they have it, for a model nobody else lists. */
+  readonly foundOn?: readonly string[]
 }
 
 export interface StepDraft extends ModelRef {
@@ -81,13 +83,14 @@ export function takesEffort({ efforts, thinkingSwitch }: Thinks, effort: string)
  * new model is called through the same one.
  */
 export function withModel(settings: ModelSettings, before: StepDraft | null, ref: ModelRef): StepDraft {
-  const { service, model, listed = null } = ref
+  const { service, model, listed = null, foundOn = [] } = ref
   const thinks = howItThinks(settings, ref)
   const isSameService = before?.service === service
   return {
     service,
     model,
     listed,
+    foundOn,
     effort: before !== null && before.effort !== null && takesEffort(thinks, before.effort) ? before.effort : null,
     thinking: thinks.thinkingSwitch ? before?.thinking ?? null : null,
     accounts: isSameService ? before.accounts : null,

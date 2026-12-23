@@ -82,7 +82,7 @@ export function Answers({ asking, namesAccount }: {
     <div className="mdl-answers" data-testid="models-answers">
       <div role="status">
         <ul aria-label=${say('불러 본 결과', 'What they answered')}>
-          ${asked.steps.map((_, at) => html`<${Line} key=${at} asked=${asked} at=${at} namesAccount=${namesAccount} onGo=${asking.close} />`)}
+          ${asked.steps.map((_, at) => html`<${Line} key=${at} asked=${asked} at=${at} namesAccount=${namesAccount} onGo=${() => { if (asked.steps.length === 1) asking.close() }} />`)}
         </ul>
       </div>
       ${asked.end === null

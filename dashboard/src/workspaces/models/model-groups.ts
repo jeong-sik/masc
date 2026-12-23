@@ -3,9 +3,9 @@
 import { resolveCopy } from '../../lib/copy'
 import type { ListedModel } from './connect/listed-models'
 import type { Listing, Listings } from './listings'
-import type { ModelAccount, ModelOffer, ModelService, ModelSettings } from './model-types'
+import { canServe, type ModelAccount, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
 import type { ModelRef } from './step-draft'
-import { accountName, billingWords, say } from './words'
+import { accountName, billingWords, counted, say } from './words'
 
 export interface ModelRow extends ModelRef {
   readonly kind: 'model'
@@ -38,7 +38,23 @@ export interface Group {
   readonly note: string | null
 }
 
-type Takes = (offer: ModelOffer) => boolean
+/** Whether a model can do everything it is wanted for. */
+const serves = (offer: ModelOffer, uses: readonly StepUse[]): boolean => uses.every((use) => canServe(offer, use))
+
+/** Said of the models an account has that do not serve. `count` of them were found. */
+function unfitWords(count: number, use: StepUse): string {
+  const models = `찾은 모델 ${count}개`
+  switch (use) {
+    case 'order':
+      return say(`${models}는 도구를 쓰지 못합니다.`, `The ${counted(count, 'model')} found cannot use tools.`)
+    case 'job':
+      return say(`${models}는 이 일을 할 수 없습니다.`, `The ${counted(count, 'model')} found cannot do this.`)
+    case 'reads_images':
+      return say(`${models}는 그림을 읽지 못합니다.`, `The ${counted(count, 'model')} found cannot read images.`)
+    case 'makes_images':
+      return say(`${models}는 그림을 만들지 못합니다.`, `The ${counted(count, 'model')} found cannot make images.`)
+  }
+}
 
 const plain = (text: string): string => text.toLowerCase().replace(/[-._]/g, '')
 
@@ -76,35 +92,56 @@ function foundIn({ accounts, offers }: ModelService, listings: Listings): readon
 const rowId = (service: string, model: string): string => `${service}/${model}`
 const moreId = (account: string): string => `+${account}`
 
-function offered(service: ModelService, query: string, takes: Takes): readonly Group[] {
+/** The accounts of the service that have said they have the model, and the first that says how large its context is. */
+function saidOf({ accounts }: ModelService, listings: Listings, model: string): { readonly foundOn: readonly string[]; readonly sized: ListedModel | null } {
+  const said = accounts.flatMap(({ name }) => {
+    const listing = listings.get(name)
+    const listed = listing?.kind === 'listed' ? listing.models.find((entry) => entry.model === model) : undefined
+    return listed ? [{ name, listed }] : []
+  })
+  return { foundOn: said.map(({ name }) => name), sized: said.find(({ listed }) => listed.window !== null)?.listed ?? null }
+}
+
+function offered(service: ModelService, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const rows = service.offers
-    .filter((offer) => takes(offer) && finds(query, service, offer.model))
-    .map(({ model, window }): ModelRow => ({
-      kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: window ?? null, isTyped: false, after: null,
-    }))
+    .filter((offer) => serves(offer, uses) && finds(query, service, offer.model))
+    .map(({ model, window }): ModelRow => {
+      // One the service lists without its size. An account that was asked can have said it.
+      const listed = typeof window === 'number' ? null : saidOf(service, listings, model).sized
+      return {
+        kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: window ?? listed?.window ?? null, listed, isTyped: false, after: null,
+      }
+    })
   return rows.length > 0 ? [{ id: service.name, head: serviceHead(service), rows, note: null }] : []
 }
 
 /** Each account that can say more: the row that asks it, and what it said in the place of that. */
-function more(settings: ModelSettings, service: ModelService, listings: Listings, query: string, takes: Takes): readonly Group[] {
+function more(settings: ModelSettings, service: ModelService, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const found = foundIn(service, listings)
   return service.accounts.filter(({ enabled, listsModels }) => enabled && listsModels).map(({ name }): Group => {
     const id = moreId(name)
     const listing = listings.get(name) ?? null
     if (listing?.kind !== 'listed') return { id, head: null, rows: [{ kind: 'more', id, account: name, listing }], note: null }
-    const fit = (found.find(({ account }) => account.name === name)?.models ?? []).filter((listed) => takes(asOffer(listed)))
+    const own = found.find(({ account }) => account.name === name)?.models ?? []
+    const fit = own.filter((listed) => serves(asOffer(listed), uses))
+    const lacking = uses.find((use) => own.every((listed) => !canServe(asOffer(listed), use))) ?? 'job'
     const rows = fit
       .filter(({ model }) => finds(query, service, model))
-      .map((listed): ModelRow => ({
-        kind: 'model', id: rowId(service.name, listed.model), label: listed.model, service: service.name, model: listed.model,
-        window: listed.window, listed, isTyped: false, after: id,
-      }))
+      .map((first): ModelRow => {
+        const { foundOn, sized } = saidOf(service, listings, first.model)
+        const listed = sized ?? first
+        return {
+          kind: 'model', id: rowId(service.name, listed.model), label: listed.model, service: service.name, model: listed.model,
+          window: listed.window, listed, foundOn, isTyped: false, after: id,
+        }
+      })
     const { ko, en } = accountName(settings, name)
     return {
       id,
       head: say(`${ko} 계정에서 찾은 모델`, `Found on ${en}`),
       rows,
-      note: fit.length === 0 ? say('위의 목록에 없는 모델은 없습니다.', 'It has none that is not on the list above.')
+      note: fit.length === 0 && own.length > 0 ? unfitWords(own.length, lacking)
+        : fit.length === 0 ? say('위의 목록에 없는 모델은 없습니다.', 'It has none that is not on the list above.')
         : rows.length === 0 ? say(`찾은 모델 ${fit.length}개 가운데 맞는 것이 없습니다.`, `None of the ${fit.length} found matches.`) : null,
     }
   })
@@ -117,20 +154,20 @@ function known(service: ModelService, listings: Listings, model: string): ModelO
 }
 
 /** The services that list a model that cannot do what one is wanted for. */
-export const unfitServices = (services: readonly ModelService[], listings: Listings, model: string, takes: Takes): readonly ModelService[] =>
+export const unfitServices = (services: readonly ModelService[], listings: Listings, model: string, uses: readonly StepUse[]): readonly ModelService[] =>
   services.filter((service) => {
     const offer = known(service, listings, model)
-    return offer !== undefined && !takes(offer)
+    return offer !== undefined && !serves(offer, uses)
   })
 
 /** The models that match, and at the end the typed text itself through each service that does not list it: it may still take it. */
-export function groupsFor(settings: ModelSettings, listings: Listings, query: string, takes: Takes): readonly Group[] {
+export function groupsFor(settings: ModelSettings, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const { services } = settings
   const typed = query.trim()
   const others = typed.length < 2 || /\s/.test(typed) ? [] : services.filter((service) => !known(service, listings, typed))
   return [
-    ...services.flatMap((service) => offered(service, query, takes)),
-    ...services.flatMap((service) => more(settings, service, listings, query, takes)),
+    ...services.flatMap((service) => offered(service, listings, query, uses)),
+    ...services.flatMap((service) => more(settings, service, listings, query, uses)),
     ...(others.length === 0 ? [] : [{
       id: '',
       head: say('목록에 없는 이름으로 부르기', 'Call it by this name'),

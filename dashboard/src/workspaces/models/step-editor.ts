@@ -10,7 +10,7 @@ import { resolveCopy } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { ModelPicker } from './model-picker'
-import { canServe, useOf, type Caller, type ModelOffer } from './model-types'
+import { useOf, type Caller } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
@@ -137,7 +137,7 @@ export function StepEditor(props: StepEditorProps) {
       <div className="mdl-editor-cols">
         <${Fields} saving=${saving}>
           <${ModelPicker}
-            takes=${(offer: ModelOffer) => canServe(offer, useOf(props.caller))}
+            uses=${[useOf(props.caller)]}
             isPicked=${(service: string, model: string) => drafts.some((entry) => entry.service === service && entry.model === model)}
             onPick=${pick}
           />

@@ -1,6 +1,6 @@
 /** Asks before an account is taken away, and again when steps that only it answers would go with it. */
 
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { disconnectAccount } from './account-edits'
@@ -94,9 +94,11 @@ function calledBy(settings: ModelSettings, account: string): string {
     ...seats.map((seat) => ({ kind: 'seat', seat }) as const),
   ]
   const names = listWords(callers.map((caller) => resolveCopy(callerWords(caller))))
-  return callers.length === 0
-    ? say('부르는 곳이 없습니다.', 'Nothing calls it.')
-    : say(`부르는 곳: ${names}.`, `Called by ${names}.`)
+  if (callers.length > 0) return say(`부르는 곳: ${names}.`, `Called by ${names}.`)
+  // The settings do not say which accounts those call.
+  return settings.keepers.some(({ outsideOrders }) => outsideOrders)
+    ? say('순서를 쓰지 않는 Keeper가 이 계정을 부를 수 있습니다.', 'A Keeper on no order may call this account.')
+    : say('부르는 곳이 없습니다.', 'Nothing calls it.')
 }
 
 export function AccountRemoval({ account, onClose }: { readonly account: ModelAccount; readonly onClose: () => void }) {
@@ -120,7 +122,10 @@ export function AccountRemoval({ account, onClose }: { readonly account: ModelAc
       </div>
       <div className="mdl-note-acts">
         ${lost
-          ? lost.emptied.length === 0 && html`<${SaveButton} key="with" saving=${saving} isSmall=${true} canSave=${true} label=${say('칸도 같이 빼기', 'Take the steps out too')} onPress=${() => send(lost)} />`
+          ? lost.emptied.length === 0 && html`<${SaveButton} key="with" saving=${saving} isSmall=${true} canSave=${true} label=${say('칸도 같이 빼기', 'Take the steps out too')} onPress=${(event: MouseEvent) => {
+              // It stands where the first button was. The second press of two is not an answer to what the person has not read.
+              if (event.detail <= 1) send(lost)
+            }} />`
           : html`<${SaveButton} key="alone" saving=${saving} isSmall=${true} canSave=${true} label=${say('연결 끊기', 'Disconnect')} onPress=${() => send(null)} />`}
         <button type="button" className="btn-ghost btn-sm" autoFocus data-focus-home onClick=${() => {
           onClose()

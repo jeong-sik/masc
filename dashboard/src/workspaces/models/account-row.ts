@@ -9,7 +9,7 @@ import { ShellIcon } from '../../shell/icons'
 import { canOrder, setAccount, setAside } from './account-edits'
 import { AccountRemoval } from './account-removal'
 import { Answers } from './answers'
-import { costWords, useAsking, type Asking } from './asking'
+import { costWords, isAsking, useAsking, type Asking } from './asking'
 import { ProgramKey } from './connect/connect-parts'
 import { openConnect } from './connect/opening'
 import { stepToAsk } from './connect/step-to-ask'
@@ -55,7 +55,7 @@ function askItem({ account }: AccountRowProps, { stored }: ModelsView, asking: A
   return [{
     id: 'ask', label: say('불러 보기', 'Try it'),
     description: step ? costWords(1) : say('불러 볼 모델이 아직 없습니다', 'There is no model to ask yet'),
-    disabled: step === null, onSelect: () => { if (step) asking.ask([step]) },
+    disabled: step === null || isAsking(asking), onSelect: () => { if (step) asking.ask([step]) },
   }]
 }
 
@@ -67,7 +67,7 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
   const moves = (to: number) => ({
     disabled: !canChange || !place?.names[to], onSelect: () => place?.onMove(place.index, to),
   })
-  const wayIn = account.enabled && account.billing !== 'LOCAL' ? wayInWords(service, account) : null
+  const wayIn = account.enabled ? wayInWords(service, account) : null
   const answering = [
     ...askItem(props, view, asking),
     ...(wayIn === null ? [] : [{ id: 'let_in', label: wayIn, onSelect: () => openConnect(service.name, account.name) }]),

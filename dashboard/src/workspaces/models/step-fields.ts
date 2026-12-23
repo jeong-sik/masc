@@ -5,7 +5,7 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { offerOf, serviceNamed, type Caller, type ModelService, type StepUse } from './model-types'
+import { accountsFor, offerOf, serviceNamed, type Caller, type ModelService, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { accountWords, toneOf } from './standing-words'
 import { useAreHeld } from './saving'
@@ -197,6 +197,19 @@ export function AlsoChanged({ draft, here }: { readonly draft: StepDraft; readon
   )}</p>`
 }
 
+/** Says of a model that only some accounts said they have, that others are called for it too. */
+export function FoundOn({ draft: { service, accounts, foundOn = [] } }: { readonly draft: StepDraft }) {
+  const { stored } = useModels()
+  const found = serviceNamed(stored, service)
+  if (!found || foundOn.length === 0) return null
+  const others = accountsFor(stored, service, accounts).filter(({ name, enabled }) => enabled && !foundOn.includes(name))
+  const labels = found.accounts.filter(({ name }) => foundOn.includes(name)).map(({ label }) => label)
+  return others.length > 0 && html`<p className="mdl-hint">${say(
+    `이 모델은 ${labels.map((label) => `「${label}」`).join(', ')} 계정에서 찾았습니다. 다른 계정에 없으면 그 계정은 지나갑니다.`,
+    `This model was found on ${labels.map((label) => `“${label}”`).join(', ')}. An account that does not have it is gone past.`,
+  )}</p>`
+}
+
 /** Values such as a temperature that go out with each call. They are written elsewhere; here they can be seen and dropped. */
 function RequestField({ draft, onChange }: FieldProps) {
   return html`
@@ -230,6 +243,7 @@ export function StepFields({ draft, use, onChange }: FieldProps & { readonly use
     <${EffortField} draft=${draft} thinks=${thinks} isApi=${service?.kind === 'API'} onChange=${onChange} />
     ${(thinks.thinkingSwitch || draft.thinking !== null) && html`<${ThinkingField} draft=${draft} thinks=${thinks} onChange=${onChange} />`}
     ${hasChoice && html`<${AccountsField} draft=${draft} service=${service} onChange=${onChange} />`}
+    <${FoundOn} draft=${draft} />
     ${draft.request.length > 0 && html`<${RequestField} draft=${draft} onChange=${onChange} />`}
   `
 }

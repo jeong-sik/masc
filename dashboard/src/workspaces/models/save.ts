@@ -2,6 +2,7 @@
 
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { apiMutate, type ApiError } from '../../core/transport'
+import type { BilingualCopy } from '../../lib/copy'
 import { isRecord, isStringArray } from '../../lib/type-guards'
 import type { Change } from './changes'
 import type { ModelSettings } from './model-types'
@@ -11,7 +12,7 @@ import { readRefusals, type Refusal } from './refusals'
 export type UndoChanges = readonly unknown[]
 
 export type SaveAnswer =
-  | { readonly kind: 'saved'; readonly revision: string; readonly undo: UndoChanges; readonly warnings: readonly string[] }
+  | { readonly kind: 'saved'; readonly revision: string; readonly undo: UndoChanges; readonly warnings: readonly BilingualCopy[] }
   | { readonly kind: 'refused'; readonly refusals: readonly Refusal[] }
   /** Nothing was saved, for a reason that is in no part of the settings: a lock, or a file the server cannot use. */
   | { readonly kind: 'turned_down'; readonly message: string }
@@ -31,12 +32,28 @@ export interface LineServer {
   save(revision: string, changes: readonly Change[] | UndoChanges): Promise<SaveAnswer>
 }
 
+/**
+ * What a save left for a person to know, `null` when the answer does not say. The server names the accounts whose keys
+ * are still in their files, and says the rest in sentences of its own.
+ */
+export function readWarnings(raw: unknown): readonly BilingualCopy[] | null {
+  if (!isRecord(raw) || !isStringArray(raw.keys_left) || !isStringArray(raw.warnings)) return null
+  return [
+    ...raw.keys_left.map((account) => ({
+      ko: `「${account}」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요.`,
+      en: `The key of “${account}” is still on this computer. If nothing else uses it, revoke it where it was made.`,
+    })),
+    ...raw.warnings.map((text) => ({ ko: text, en: text })),
+  ]
+}
+
 /** `undo` is `null` when something went that no change can write again. Like an empty list, it is no way back. */
 function decodeSaved(raw: unknown): Extract<SaveAnswer, { readonly kind: 'saved' }> {
-  if (!isRecord(raw) || typeof raw.revision !== 'string' || !(raw.undo === null || Array.isArray(raw.undo)) || !isStringArray(raw.warnings)) {
-    throw new Error('the answer to a model settings save has no revision, undo or warnings')
+  const warnings = readWarnings(raw)
+  if (!isRecord(raw) || typeof raw.revision !== 'string' || !(raw.undo === null || Array.isArray(raw.undo)) || warnings === null) {
+    throw new Error('the answer to a model settings save has no revision, undo, keys left or warnings')
   }
-  return { kind: 'saved', revision: raw.revision, undo: raw.undo ?? [], warnings: raw.warnings }
+  return { kind: 'saved', revision: raw.revision, undo: raw.undo ?? [], warnings }
 }
 
 function unsaved(error: ApiError): SaveAnswer {

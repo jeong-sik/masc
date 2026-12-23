@@ -35,7 +35,7 @@ it('sends a change again on what a newer read brings, when that one took the pla
       const { expected_revision: revision } = JSON.parse(String(init.body))
       sentOn.push(revision)
       return Promise.resolve(revision === 'r2'
-        ? answer({ ok: true, revision: 'r3', undo: [], warnings: [] })
+        ? answer({ ok: true, revision: 'r3', undo: [], keys_left: ['work'], warnings: [] })
         : answer({ ok: false, error: 'moved', code: 'revision_conflict' }, 409))
     }
     if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
@@ -54,6 +54,8 @@ it('sends a change again on what a newer read brings, when that one took the pla
 
   expect((await saved).kind).toBe('saved')
   expect(sentOn).toEqual(['r1', 'r2'])
+  // What the server says it left behind is told in both languages.
+  expect(modelsLine.undo.value?.warnings.map(({ ko, en }) => [ko, en].map((words) => words.includes('work')))).toEqual([[true, true]])
 })
 
 it('does not say that a change was not saved when the reads after it hang and fail', async () => {

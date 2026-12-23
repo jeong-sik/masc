@@ -2,9 +2,11 @@
 
 import { DEFAULT_POST_TIMEOUT_MS } from '../../../config/constants'
 import { apiMutate } from '../../../core/transport'
-import { isRecord, isStringArray } from '../../../lib/type-guards'
+import type { BilingualCopy } from '../../../lib/copy'
+import { isRecord } from '../../../lib/type-guards'
 import type { Change } from '../changes'
 import type { ModelSettings } from '../model-types'
+import { readWarnings } from '../save'
 import type { UndrawnAnswer } from '../save-line'
 import { readConnectRefusals, type ConnectRefusal } from './connect-refusals'
 import { isUnheard } from './unheard'
@@ -34,16 +36,17 @@ export type Connecting =
 /** The settings say the rest of it once they are read again: what calls it, and whether it can be taken out. */
 export interface Connected {
   readonly account: string
-  readonly warnings: readonly string[]
+  readonly warnings: readonly BilingualCopy[]
 }
 
 function decodeConnected(raw: unknown): Connected {
   // One that was sent along with changes comes back in a list.
   const made: unknown = isRecord(raw) && Array.isArray(raw.accounts) ? raw.accounts[0] : raw
-  if (!isRecord(raw) || !isStringArray(raw.warnings) || !isRecord(made) || typeof made.account !== 'string') {
+  const warnings = readWarnings(raw)
+  if (warnings === null || !isRecord(made) || typeof made.account !== 'string') {
     throw new Error('the answer to a connection does not say what was connected')
   }
-  return { account: made.account, warnings: raw.warnings }
+  return { account: made.account, warnings }
 }
 
 /**

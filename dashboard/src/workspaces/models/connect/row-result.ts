@@ -150,7 +150,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
           <p className="mdl-verdict" data-tone=${verdict.tone}><span className="mdl-dot" data-tone=${verdict.tone} aria-hidden="true" />${resolveCopy(verdict.short)}</p>
           ${verdict.more.map((line) => html`<p key=${line.en} className="mdl-hint">${resolveCopy(line)}</p>`)}
         `}
-        ${connected?.warnings.map((warning) => html`<p key=${warning} className="mdl-hint" data-tone="rest">${warning}</p>`)}
+        ${connected?.warnings.map((warning) => html`<p key=${warning.en} className="mdl-hint" data-tone="rest">${resolveCopy(warning)}</p>`)}
         ${!isReplacing && html`<${BusyLine} phase=${phase} />`}
       </div>
       ${back?.kind === 'terminal' && html`<${TerminalLogin} command=${back.command} />`}

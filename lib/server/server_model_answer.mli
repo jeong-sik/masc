@@ -6,7 +6,8 @@ type fields = (string * Yojson.Safe.t) list
 
 val saved : warnings:string list -> Runtime.models_edit -> fields
 (** The new revision, the changes that take the save back and what it left
-    beside the file, with the caller's own [warnings] last. *)
+    beside the file: the accounts whose key files are still there
+    ([keys_left]), and [warnings] in sentences, with the caller's own last. *)
 
 val connected :
   Server_model_connection.wanted ->

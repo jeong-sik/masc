@@ -428,11 +428,8 @@ let test_a_key_makes_an_account () =
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));
     check bool "its key is not" true (Sys.file_exists kept);
-    match texts "warnings" gone with
-    | [ warning ] ->
-      check bool ("the key is told by the name of its account: " ^ warning) true
-        (String_util.contains_substring warning "DeepSeek API")
-    | warnings -> failf "not one warning: %s" (String.concat " | " warnings))
+    check (list string) "it says whose key it is" [ "DeepSeek API" ] (texts "keys_left" gone);
+    check (list string) "and in no sentence of its own" [] (texts "warnings" gone))
 ;;
 
 let test_an_address_makes_an_account () =

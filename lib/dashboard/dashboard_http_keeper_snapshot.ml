@@ -310,24 +310,6 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
         ]
       in
       let runtime_id = Keeper_meta_contract.runtime_id_of_meta m in
-      (* An assignment names a declared [runtime.lanes.<id>] lane or
-         a runtime, and [Runtime.resolve_assignment] tries the lanes first.
-         They are two different things to pick, so they travel as two lists:
-         a route that is a declared lane is never carried as a runtime. *)
-      let lane_options = List.map Runtime_lane.id (Runtime.lanes ()) in
-      let runtime_options =
-        let catalog =
-          Runtime.get_runtime_ids ()
-          |> List.map String.trim
-          |> List.filter (fun id -> id <> "")
-        in
-        let with_current =
-          if List.mem runtime_id catalog || List.mem runtime_id lane_options
-          then catalog
-          else runtime_id :: catalog
-        in
-        List.sort_uniq String.compare with_current
-      in
       (* Result-returning resolver: on [Error] the
          canonical field surfaces as JSON [null] (parse-don't-validate
          honest signal) instead of the silent [Keeper_turn] rewrite the
@@ -343,10 +325,6 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
           ("selected_runtime_id", `String runtime_id);
           ( "selected_runtime_canonical",
             selected_runtime_canonical_json );
-          ( "runtime_options",
-            `List (List.map (fun id -> `String id) runtime_options) );
-          ( "lane_options",
-            `List (List.map (fun id -> `String id) lane_options) );
           ("models", `List []);
           ("active_model", `Null);
           ("active_model_label", `Null);

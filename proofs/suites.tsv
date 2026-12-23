@@ -58,3 +58,4 @@ proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_l
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125
+proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	11

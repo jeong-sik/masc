@@ -73,14 +73,8 @@ type sink = record -> unit
 let global_level = Atomic.make Info
 let global_sinks : sink list Atomic.t = Atomic.make []
 
-let rec atomic_update atom ~f =
-  let current = Atomic.get atom in
-  let next = f current in
-  if not (Atomic.compare_and_set atom current next) then atomic_update atom ~f
-;;
-
 let set_global_level level = Atomic.set global_level level
-let add_sink sink = atomic_update global_sinks ~f:(fun sinks -> sink :: sinks)
+let add_sink sink = Llm_provider.Atomic_update.apply global_sinks (fun sinks -> sink :: sinks)
 
 let clear_sinks () = Atomic.set global_sinks []
 
@@ -119,7 +113,7 @@ let error t message fields = emit t Error message fields
 
 let collector_sink () : sink * (unit -> record list) =
   let records = Atomic.make [] in
-  let sink record = atomic_update records ~f:(fun rs -> record :: rs) in
+  let sink record = Llm_provider.Atomic_update.apply records (fun rs -> record :: rs) in
   let get () = List.rev (Atomic.get records) in
   sink, get
 ;;

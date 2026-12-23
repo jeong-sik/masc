@@ -770,13 +770,14 @@ let test_approved_review_waits_for_accounts ~resuming () =
   install ();
   ok (Record.enter place [L.Web_domain "news.example.org"]);
   let ids = ref [] in
+  let gate ?cycle_grant review =
+    Outside.gate review ?cycle_grant ~causal_context:None
+      ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+  in
   let run ?cycle_grant () =
-    match Outside.check turn ~identity_tool_index ~tool_name ~input with
-    | Ask review ->
-      Outside.gate review ?cycle_grant ~causal_context:None
-        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
-    | Reject detail -> fail detail
-    | Run -> fail "a web source requires human approval"
+    Outside.before_call turn ~identity_tool_index
+      ~on_review:(fun review -> gate ?cycle_grant review)
+      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
   in
   let id =
     let outcome = run () in
@@ -797,11 +798,20 @@ let test_approved_review_waits_for_accounts ~resuming () =
   let state () = Queue.approved_resolution_state ~base_path ~id
     |> Result.map_error Result_row.grant_error_to_string |> ok in
   check bool "the approved call is ready" true (state () = Result_row.Resolution_unconsumed);
+  let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "a web source requires human approval"
+  in
   F.with_unreadable_zone (fun () ->
     let cycle_grant = if resuming then Some cycle_grant else None in
-    match run ?cycle_grant () with
-    | Block _ -> ()
-    | _ -> fail "the tool must wait for the reviewer check");
+    let waits what = function
+      | Agent_core.Hooks.Block _ -> ()
+      | _ -> fail what
+    in
+    waits "the tool must wait for the account records" (run ?cycle_grant ());
+    (* The records can also go away after the question was put. *)
+    waits "the tool must wait for the reviewer check" (gate ?cycle_grant review));
   install ();
   check bool "the same durable grant remains" true (state () = Result_row.Resolution_unconsumed);
   check int "the caller received no replacement question" 1 (List.length !ids);

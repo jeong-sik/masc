@@ -14,6 +14,7 @@ type runtime =
   ; provider_id : string
   ; model : string
   ; model_table_id : string
+  ; binding_table_key : string option
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; exact_slot_kind : exact_slot_kind
@@ -106,6 +107,7 @@ let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtim
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
   ; model_table_id = rt.model.table_id
+  ; binding_table_key = rt.binding.table_key
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =

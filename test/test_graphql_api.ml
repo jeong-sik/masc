@@ -2754,6 +2754,105 @@ let runtime_resolved_toml =
    [runtime.services.codex.models.sol]\n\
    max-context = 400000\n"
 
+let test_runtime_raw_matches_loaded_config () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+      mkdir_p root;
+      let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
+      let source model =
+        runtime_resolved_toml
+        ^ Printf.sprintf {|
+[providers.rr_http]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+[models.reader]
+api-name = %S
+max-context = 32000
+[rr_http.reader]
+|} model
+      in
+      let original = source "first" in
+      write_raw config_path original;
+      ok_or_fail "load fixture" (Runtime.init_default ~config_path);
+      let open Yojson.Safe.Util in
+      let resolved = exec_ok ~config
+        {|{ runtimeResolved { runtimes { runtimeId exactBodyDeadlineMissing } } }|}
+      in
+      let missing =
+        resolved |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+        |> List.filter_map (fun row ->
+          if row |> member "exactBodyDeadlineMissing" |> to_bool
+          then Some (row |> member "runtimeId" |> to_string)
+          else None)
+      in
+      Alcotest.(check (list string)) "only the HTTP slot lacks a body deadline"
+        [ "rr_http.reader" ] missing;
+      let matches () =
+        let raw = exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|} in
+        raw |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
+      in
+      Alcotest.(check bool) "active source" true (matches ());
+      write_raw config_path ("# comment only\n" ^ original);
+      Alcotest.(check bool) "same declarations" true (matches ());
+      write_raw config_path (source "second");
+      Alcotest.(check bool) "same slot with a pending model change" false (matches ());
+      write_raw config_path "[runtime\n";
+      Alcotest.(check bool) "unreadable source" false (matches ()))
+
+let test_runtime_binding_tables () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  mkdir_p root;
+  let config_path = Filename.concat root Config_dir_resolver.runtime_toml_filename in
+  let source = runtime_resolved_toml ^ {|
+[models.panel-high]
+api-name = "panel"
+max-context = 200000
+[models.panel-max]
+api-name = "panel"
+max-context = 200000
+|} in
+  let shared = source ^ {|
+[rr_claude.panel]
+efforts = ["high", "max"]
+max-concurrent = 3
+|} in
+  write_raw config_path shared;
+  ok_or_fail "load separate models with a shared binding" (Runtime.init_default ~config_path);
+  let open Yojson.Safe.Util in
+  let rows = exec_ok ~config
+    {|{ runtimeResolved { runtimes { runtimeId modelTableId bindingTableKey } } }|}
+    |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list in
+  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) rows in
+  List.iter (fun id ->
+    let r = row ("rr_claude." ^ id) in
+    Alcotest.(check string) "independent model table" id (member "modelTableId" r |> to_string);
+    Alcotest.(check string) "shared binding" "panel" (member "bindingTableKey" r |> to_string))
+    ["panel-high"; "panel-max"];
+  Alcotest.(check bool) "an order does not own an editable binding" true
+    (member "bindingTableKey" (row "rr_codex.sol") = `Null);
+  let matches () =
+    exec_ok ~config {|{ runtimeConfigRaw { matchesLoadedConfig } }|}
+    |> member "data" |> member "runtimeConfigRaw" |> member "matchesLoadedConfig" |> to_bool
+  in
+  Alcotest.(check bool) "the shared table is current" true (matches ());
+  write_raw config_path (source ^ {|
+[rr_claude.panel-high]
+effort = "high"
+max-concurrent = 3
+[rr_claude.panel-max]
+effort = "max"
+max-concurrent = 3
+|});
+  Alcotest.(check bool) "moving the bindings changes the editing target" false (matches ())
+
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
@@ -2808,6 +2907,7 @@ let test_runtime_resolved_query () =
                 declaredReasoningEffort
                 transport
                 exactSlotKind
+                exactBodyDeadlineMissing
                 isLocal
                 credentialState
                 supportsImageInput
@@ -2883,6 +2983,8 @@ let test_runtime_resolved_query () =
             (row |> member "transport" |> to_string);
           Alcotest.(check string) (r.runtime_id ^ " exactSlotKind: an official client is a CLI slot") "CLI"
             (row |> member "exactSlotKind" |> to_string);
+          Alcotest.(check bool) (r.runtime_id ^ " CLI slots need no HTTP deadline")
+            false (row |> member "exactBodyDeadlineMissing" |> to_bool);
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
             (row |> member "credentialState" |> to_string);
@@ -13597,6 +13699,10 @@ let () =
             `Quick test_runtime_resolved_query
         ; test_case "the binding marked is-default is the default"
             `Quick test_runtime_resolved_is_default
+        ; test_case "raw declarations match the active catalogue before editing"
+            `Quick test_runtime_raw_matches_loaded_config
+        ; test_case "model tables and editable binding tables have separate identities"
+            `Quick test_runtime_binding_tables
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

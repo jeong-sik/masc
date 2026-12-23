@@ -508,6 +508,69 @@ max_output_tokens = 8192
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
 - 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. 칸이 `accounts` 에 적은 계정은 그 칸을 먼저 고쳐야 제거된다. prompt preset 은 `slots` 를 쓰는 표를 저장하고 되돌리며, `steps` 를 쓰는 표는 건드리지 않는다.
 
+### 플러그인의 역할별 모델 배정
+
+한 역할에서 여러 모델의 전원 합의를 지원하려면 모델마다 독립적인 Exact 출력을 선언한다.
+설치에서는 각 역할의 첫 출력부터 순서대로 허용한다. 예를 들어 `check`, `check_peer`,
+`check_third` 중 앞의 두 개만 허용하면 단독 또는 두 모델의 합의를 고를 수 있다.
+세 번째만 추가해도 두 번째를 건너뛰지 않는다. 한 출력의 여러 슬롯은 대체 순서이며 한 표로 센다.
+
+플러그인의 비공개 `lane_operator` 입력 스키마에서 `properties.tool.enum`에
+`review_panel_v1`을 포함한다. 대시보드는 관리자용 `/api/v1/lane-addons/operator`에서
+설치의 `instance_id`와 `expected_incarnation`을 지정하고 `describe`로 지원 여부를 확인한다.
+`invoke`의 `arguments`에 다음 요청 중 하나를 보낸다.
+
+```json
+{"tool":"review_panel_v1","arguments":{"operation":"read"}}
+```
+
+```json
+{
+  "tool": "review_panel_v1",
+  "arguments": {
+    "operation": "save",
+    "expected_revision": "r1",
+    "plan": {
+      "check": [
+        {"output": "check", "model": "model-a", "slots": ["one.a", "two.a"]},
+        {"output": "check_peer", "model": "model-b", "slots": ["three.b"]}
+      ]
+    }
+  }
+}
+```
+
+조회와 저장이 성공하면 워커는 `status`가 `confirmed`인 응답의 `result`에 아래 형식을 돌려준다.
+이 예시는 저장 전 단독 배정이다. 저장 후에는 새 `revision`과 저장한 전체 `plan`을 읽어서 답한다.
+
+```json
+{
+  "protocol": "masc.lane.review-panel.v1",
+  "agreement": "all",
+  "revision": "r1",
+  "roles": [{
+    "id": "check", "title": "설계 검수", "task": "설계와 근거를 검토합니다.",
+    "images": false, "seats": ["check", "check_peer", "check_third"]
+  }],
+  "outputs": {"draft_ready": "초안 검토"},
+  "plan": {}
+}
+```
+
+- `roles[].id`는 첫 출력과 같고 모든 역할 사이에서 출력 이름을 공유하지 않는다.
+  `images`는 이 역할에 그림 입력이 필요한지 표시한다. `outputs`는 Patchbay에 보내는 신호의 표시 이름이다.
+- `plan`에는 팀과 단독 고정 역할을 넣는다. `single_model_guard: true`를 지원하는 워커에서
+  단독 모델을 고정할 때는 한 명만 넣고 그 항목에 `pinned: true`를 지정한다.
+  현재 경로를 따르는 단독 배정으로 되돌릴 때는 그 역할을 뺀 전체 명단을 저장한다.
+  각 표의 `model`은 실제 API 모델 ID이고 `slots`는 그 모델의 서로 겹치지 않는 대체 경로다.
+  계정과 추론 강도를 바꿔 같은 모델의 표를 늘릴 수 없다.
+- 워커는 저장 전에 `expected_revision`과 현재 버전을 비교하고 잘못된 명단이나 중복을 거절한다.
+  기존 의뢰의 명단은 보존한다. 모든 검수자에게 같은 자료를 보내고 개별 답을 확인한 후
+  전원 동의했을 때만 다음 단계로 넘기는 일은 워커가 맡는다.
+- 대시보드는 현재 설치와 실행 중인 설정을 재확인하고 변경된 모델 경로를 먼저 저장한다.
+  서버의 활성 경로를 대조한 뒤에 워커에 명단을 저장한다. 경로 저장과 명단 저장은 별개다.
+  권한이 줄어든 팀은 자동 축소하지 않는다. [모델 배정과 복구 방법](web-lane-addons.md#누가-검수하고-누가-다음-작업을-맡는지-정하기)을 참고한다.
+
 ### host 에게 요청하기
 
 유효한 exact output이나 운영자 질문, 웹 검색, 공유 폴더를 사용하는 패키지 worker는 비공개 도구 둘을 한 번씩 광고해야 한다.

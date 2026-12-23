@@ -55,6 +55,13 @@ val workspace_surface_json : keeper_meta -> Yojson.Safe.t
 val live_override_fields :
   keeper_meta -> keeper_profile_defaults -> string list
 
+val trace_changed_reason : string
+
+val matches_trace :
+  trace_id:string -> Keeper_registry.registry_entry option -> bool
+(** A missing registration is compatible with an offline read. A different
+    trace at the same name invalidates this read. *)
+
 val runtime_phase :
   Workspace_utils.config -> keeper_meta -> Keeper_state_machine.phase option
 (** The keeper's registry phase, [None] when it has no registry entry. *)
@@ -154,6 +161,9 @@ type runtime_reading =
   ; receipt : Keeper_execution_receipt.latest_observation
   ; actions : Keeper_execution_receipt.operator_actions
   }
+
+val trace_changed : runtime_reading -> bool
+val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** The registry entry supplies phase, blocker and streak. The reading
     captures the newest receipt once, even if a cause is forced later. *)

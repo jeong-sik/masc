@@ -289,15 +289,20 @@ let approval_event_timeline_event json =
   | _ -> None
 
 let decision_time json =
-  match json_float_opt_member "ts_unix" json with
-  | Some ts when Float.is_finite ts && ts > 0. -> Some ts
-  | Some _ | None -> None
+  match Keeper_row_facts.unique_member "ts_unix" json with
+  | Some (`Float ts) when Float.is_finite ts && ts > 0. -> Some ts
+  | Some (`Int ts) when ts > 0 -> Some (float_of_int ts)
+  | Some (`Float _ | `Int _ | `Null | `Assoc _ | `Bool _ | `List _ | `Intlit _ | `String _)
+  | None -> None
 ;;
 
 let receipt_time json =
-  match Option.bind (json_string_opt_member "ended_at" json) Masc_domain.parse_iso8601_opt with
-  | Some ts when ts > 0. -> Some ts
-  | Some _ | None -> None
+  match Keeper_row_facts.unique_member "ended_at" json with
+  | Some (`String at) ->
+    (match Masc_domain.parse_iso8601_opt at with
+     | Some ts when Float.is_finite ts && ts > 0. -> Some ts
+     | Some _ | None -> None)
+  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
 ;;
 
 let decision_timeline_event ?next_human_action json =

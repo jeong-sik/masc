@@ -212,6 +212,7 @@ let belongs_to_trace ~trace_id:expected = function
 ;;
 
 type reference_turn =
+  | Other_trace
   | During of { number : int; started_at : float }
   | After of { number : int; ended_at : float }
 
@@ -219,11 +220,8 @@ let belongs_to_turn ~trace_id:expected ~reference ~number_key ~observed_at row =
   let by_time () =
     match reference with
     | None -> true
-    | Some turn ->
-      let boundary = match turn with
-        | During { started_at; _ } -> started_at
-        | After { ended_at; _ } -> ended_at
-      in
+    | Some Other_trace -> false
+    | Some (During { started_at = boundary; _ } | After { ended_at = boundary; _ }) ->
       Option.exists (fun at -> Float.is_finite at && at >= boundary) (observed_at row)
   in
   belongs_to_trace ~trace_id:expected row &&
@@ -231,6 +229,7 @@ let belongs_to_turn ~trace_id:expected ~reference ~number_key ~observed_at row =
   | Some n ->
     let matches =
       match reference with
+      | Some Other_trace -> false
       | Some (During { number; _ }) -> n = number
       | Some (After { number; _ }) -> n >= number
       | None -> true

@@ -96,6 +96,7 @@ val belongs_to_trace : trace_id:string -> Yojson.Safe.t -> bool
     Reject empty, malformed and repeated fields. *)
 
 type reference_turn =
+  | Other_trace  (** The registered name belongs to another trace. *)
   | During of { number : int; started_at : float }
   | After of { number : int; ended_at : float }
 

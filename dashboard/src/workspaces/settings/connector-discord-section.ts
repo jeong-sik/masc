@@ -935,7 +935,7 @@ export function DiscordConnectorSection({
                 `
               : html`
                   <p className="conn-muted" data-testid="discord-disabled-readonly-note">
-                    관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Discord 커넥터를 켤 수 있습니다.
+                    관리자가 이 화면에서 Discord 커넥터를 켤 수 있습니다.
                   </p>
                 `}
           </div>

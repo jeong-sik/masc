@@ -79,10 +79,10 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'nav-settings',
     group: 'navigation',
     keys: [','],
-    label: { ko: '워크스페이스 설정', en: 'Workspace settings' },
+    label: { ko: '설정', en: 'Settings' },
     description: {
-      ko: '워크스페이스 설정(/settings)으로 이동합니다 (관리자 전용).',
-      en: 'Open workspace settings (/settings) for admin sessions.',
+      ko: '설정(/settings)으로 이동합니다 (관리자 전용).',
+      en: 'Open Settings (/settings) for admin sessions.',
     },
     keywords: [',', 'comma', 'settings', 'config', '설정', 'toml'],
   },

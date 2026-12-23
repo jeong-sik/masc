@@ -171,7 +171,7 @@ export function RoleFields(props: Props) {
         <p className="arp-warning">기존 ${seats.length}개 모델 중 ${limit}개만 이 설치에서 허용됩니다.
           ${limit ? '권한을 복원하거나 새 의뢰에 쓸 인원을 골라 주세요.' : '플러그인 설치 설정에서 이 역할을 다시 허용해 주세요.'}</p>
         <small>기존 팀 · ${base.panel.plan[role.id]?.map(v => seatLabel(base, v.slots, v.model)).join(' + ')}</small>
-        ${enabledCount < limit && html`<small>꺼 둔 검수 경로는 설정 → 고급의 runtime.toml 원문에서 다시 켤 수 있습니다.</small>`}
+        ${enabledCount < limit && html`<small>꺼 둔 검수 경로는 「설정 → 설정 파일」에서 다시 켤 수 있습니다.</small>`}
         ${limit > 0 && html`<div className="arp-modes" role="group" aria-label=${role.title + ' 인원 조정'}>
           ${role.seats.map((key, i) => html`<button key=${key} type="button" disabled=${i >= enabledCount} onClick=${() => resize(i + 1)}>
             ${i ? (i + 1) + '개 합의로 변경' : '한 모델로 변경'}
@@ -247,7 +247,7 @@ export function RoleFields(props: Props) {
       <p>${role.task}</p>
       ${disabledAt > 0 && (disabledAt === orderedAt
         ? html`<small>추가 검수자의 단계별 모델 순서는 모델 화면에서 바꾸세요.</small>`
-        : html`<small>추가 검수 경로가 꺼져 있습니다. 설정 → 고급의 runtime.toml 원문에서 다시 켜면 인원을 늘릴 수 있습니다.</small>`)}
+        : html`<small>추가 검수 경로가 꺼져 있습니다. 「설정 → 설정 파일」에서 다시 켜면 인원을 늘릴 수 있습니다.</small>`)}
       ${multi && available > 0 && available < enabledCount && html`
         <small>현재 조건을 충족하는 서로 다른 모델은 최대 ${available}개입니다.</small>`}
       ${!applied && html`<p className="arp-warning">저장된 연결과 지금 부르는 연결이 다릅니다. 모델 화면에서 계정의 상태를 확인하세요.</p>`}

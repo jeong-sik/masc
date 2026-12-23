@@ -90,7 +90,7 @@ diff from all edited tabs before applying the changes.
 | Tab | What it controls |
 |---|---|
 | Context | Set the context size. Clear it to follow the window of the model that is called. |
-| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board, Memory & Candle** for shared board and memory settings. |
+| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board & Memory** for shared board and memory settings. |
 | Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
 | Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
 | Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
@@ -671,7 +671,7 @@ changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
 Use the server CLI to register a folder, change its path or remove it.
-Then refresh **Settings → Storage** (`#/settings/storage`) in the Dashboard.
+Then refresh **Settings → Shared folders** (`#/settings/storage`) in the Dashboard.
 Admins with write access can manage Keeper and Lane Add-on grants individually.
 
 1. Select **Keeper 할당** on the folder. Choose a Keeper that has started at
@@ -703,7 +703,7 @@ capacity.
    ([the storage requests](guides/lane-addon-toml.md)). Set
    `operator_authority = true` at the top of the installation declaration.
    Only the operator can see this installation.
-2. In **Settings → Storage**, select **Add-on 할당** and choose a running
+2. In **Settings → Shared folders**, select **Add-on 할당** and choose a running
    installation. You can also open the installation in **Lanes → Add-ons**
    and select **공유 폴더 → 폴더 연결**. Read is the default. For a destination
    folder select **읽기 · 추가** to allow new files, then **할당 저장**.
@@ -1334,7 +1334,7 @@ The choice applies to this Keeper's first attempt on this question. Quota and
 tool restrictions can move another model ahead. Future questions and other
 Keepers keep their orders. Sending a question can incur cost and the
 connected tools retain their configured external delivery and submission behavior.
-Try the example under **Settings → External connections → Discord** without sending anything.
+Try the example under **Settings → Connections → Discord** without sending anything.
 
 ## Keeper turns with a Lane Add-on
 

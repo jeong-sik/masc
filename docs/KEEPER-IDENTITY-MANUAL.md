@@ -277,7 +277,7 @@ reaches this server.
 **2. Google Workspace personal setup**
 
 1. Open **앱 설정** on any Google service or **Google Drive OAuth 앱 설정** under
-   Settings → Storage. Choose the account alias first. Changing accounts
+   Settings → Shared folders. Choose the account alias first. Changing accounts
    clears the app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)
    from the form. Choose **Web application**, copy the exact Callback URL into

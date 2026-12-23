@@ -1,0 +1,158 @@
+import type { BilingualCopy } from '../../lib/copy'
+
+/** Values a settings page lists under one heading. */
+export interface SettingsSectionSpec {
+  readonly id: string
+  readonly title: BilingualCopy
+  /** Tables of runtime.toml, and single keys that go ahead of the rest of their table. */
+  readonly holds: readonly string[]
+  /** Starts closed: a person rarely has a reason to change these. */
+  readonly closed?: true
+}
+
+export interface SettingsPageSpec {
+  readonly id: string
+  readonly title: BilingualCopy
+  /** What a person changes here, in one sentence. */
+  readonly about: BilingualCopy
+  readonly sections: readonly SettingsSectionSpec[]
+}
+
+/** The pages of the workspace settings in menu order. */
+export const SETTINGS_PAGES = [
+  {
+    id: 'connectors',
+    title: { ko: '외부 연결', en: 'Connections' },
+    about: {
+      ko: 'Slack, Discord 같은 서비스를 잇고 Keeper가 언제 답할지 정합니다.',
+      en: 'Connect services such as Slack and Discord, and choose when a Keeper answers.',
+    },
+    sections: [
+      { id: 'slack', title: { ko: 'Slack 연결 시간', en: 'Slack timing' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
+      { id: 'files', title: { ko: '메신저 파일을 주고받는 시간', en: 'Messenger file transfer timing' }, holds: ['slack_files', 'discord_files'], closed: true },
+      { id: 'oauth', title: { ko: '서비스에 로그인할 때 쓰는 이름과 주소', en: 'Names and addresses used at sign-in' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
+      { id: 'one-password', title: { ko: '1Password', en: '1Password' }, holds: ['one_password'], closed: true },
+    ],
+  },
+  {
+    id: 'storage',
+    title: { ko: '공유 폴더', en: 'Shared folders' },
+    about: { ko: 'Keeper들이 함께 쓸 폴더와 읽고 쓸 수 있는 Keeper를 정합니다.', en: 'Choose the folders Keepers share, and who may read or write each one.' },
+    sections: [],
+  },
+  {
+    id: 'web-search',
+    title: { ko: '웹 검색', en: 'Web search' },
+    about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
+    sections: [
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider', 'web_search.provider_order', 'web_search.fallbacks'] },
+      { id: 'keys', title: { ko: 'API 키', en: 'API keys' }, holds: ['BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
+      { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
+      { id: 'addresses', title: { ko: '서비스 주소', en: 'Service addresses' }, holds: ['web_search'], closed: true },
+    ],
+  },
+  {
+    id: 'keepers',
+    title: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
+    about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴의 크기를 정합니다.', en: 'Choose when Keepers start work by themselves and how large a turn is.' },
+    sections: [
+      { id: 'start', title: { ko: '스스로 시작하기', en: 'Starting by itself' }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
+      { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
+      { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.batch_limit', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
+      { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
+      { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
+      { id: 'skills', title: { ko: 'Skill', en: 'Skills' }, holds: ['skills'], closed: true },
+      { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
+      { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
+      { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'bootstrap.listener_retry_interval_sec'], closed: true },
+    ],
+  },
+  {
+    id: 'board-memory',
+    title: { ko: '게시판 · 기억', en: 'Board & Memory' },
+    about: { ko: 'Keeper 기억의 크기와 새 글을 어느 Keeper에게 보일지 정합니다.', en: 'Choose how large Keeper memory is and which Keepers see a new post.' },
+    sections: [
+      { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os'] },
+      { id: 'typesafeai', title: { ko: 'TypeSafe AI로 고르기', en: 'Choosing with TypeSafe AI' }, holds: ['typesafeai'] },
+      { id: 'board', title: { ko: '게시판 저장', en: 'Saving the board' }, holds: ['board'], closed: true },
+      { id: 'candle', title: { ko: 'Candle', en: 'Candle' }, holds: ['candle'], closed: true },
+    ],
+  },
+  {
+    id: 'media',
+    title: { ko: '음성 · 이미지', en: 'Voice & Images' },
+    about: { ko: '주고받는 파일, 이미지, 음성의 크기와 시간을 정합니다.', en: 'Set the size and time limits of files, images and voice.' },
+    sections: [
+      { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },
+      { id: 'made', title: { ko: 'Keeper가 만들거나 건네는 파일', en: 'Files a Keeper makes or hands over' }, holds: ['generated_media', 'peer_artifact'] },
+      { id: 'vision', title: { ko: '이미지 읽기', en: 'Reading images' }, holds: ['vision', 'media_readers'] },
+      { id: 'voice', title: { ko: '음성', en: 'Voice' }, holds: ['voice_bridge', 'voice'] },
+    ],
+  },
+  {
+    id: 'sandbox',
+    title: { ko: '샌드박스', en: 'Sandbox' },
+    about: { ko: 'Keeper가 일하는 실행 환경의 크기와 격리를 정합니다.', en: 'Set the size and isolation of the environment a Keeper works in.' },
+    sections: [
+      { id: 'microvm', title: { ko: 'microVM', en: 'microVM' }, holds: ['sandbox.microvm_memory', 'sandbox.microvm_cpus', 'sandbox.microvm_work_volume_size', 'sandbox.microvm_build_volume_size', 'sandbox.microvm_dns', 'sandbox.microvm_remove_timeout_sec'] },
+      { id: 'container', title: { ko: '컨테이너', en: 'Containers' }, holds: ['sandbox.memory', 'sandbox.tmpfs_size', 'sandbox.pids_limit', 'sandbox.nofile_limit'] },
+      { id: 'isolation', title: { ko: '격리와 시작 전 확인', en: 'Isolation and checks before start' }, holds: ['sandbox.preflight_enabled', 'sandbox.require_rootless', 'sandbox.require_userns', 'sandbox.seccomp_profile'] },
+      { id: 'ssh', title: { ko: 'SSH', en: 'SSH' }, holds: ['exec.ssh', 'exec.ssh.endpoints', 'exec.ssh.pools', 'sandbox.ssh_preflight_disk_free_min_kib', 'sandbox.ssh_preflight_ttl_sec', 'sandbox.ssh_preflight_read_ttl_sec'], closed: true },
+      { id: 'lsp', title: { ko: '언어 서버 (LSP)', en: 'Language servers (LSP)' }, holds: ['lsp', 'lsp.servers'], closed: true },
+      { id: 'tools', title: { ko: '도구와 프로그램', en: 'Tools and programs' }, holds: ['sandbox', 'official_clients', 'result_filter', 'lane_addons', 'browser', 'machines'], closed: true },
+    ],
+  },
+  {
+    id: 'server',
+    title: { ko: '서버 · 네트워크', en: 'Server & Network' },
+    about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양을 정합니다.', en: 'Set the server address, its certificate and how many requests it takes.' },
+    sections: [
+      { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file', 'transport.dev_mutation_origins'] },
+      { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes', 'transport.channel_gate_max_content_bytes'] },
+      { id: 'shutdown', title: { ko: '켜고 끄기', en: 'Start and stop' }, holds: ['bootstrap', 'shutdown'] },
+      { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
+      { id: 'dashboard', title: { ko: '대시보드 응답', en: 'Dashboard responses' }, holds: ['dashboard', 'operator', 'tui'], closed: true },
+      { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport', 'host_pressure', 'supervisor'], closed: true },
+    ],
+  },
+  {
+    id: 'records',
+    title: { ko: '기록 보관', en: 'Records' },
+    about: { ko: '기록을 며칠 동안, 얼마나 크게 둘지 정합니다.', en: 'Choose how long records are kept and how large they get.' },
+    sections: [
+      { id: 'days', title: { ko: '보관하는 날', en: 'Days kept' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days'] },
+      { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
+      { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
+      { id: 'size', title: { ko: '기록 파일의 크기', en: 'Size of record files' }, holds: ['metrics'], closed: true },
+      { id: 'otel', title: { ko: '밖으로 보내기 (OpenTelemetry)', en: 'Sending out (OpenTelemetry)' }, holds: ['otel'], closed: true },
+      { id: 'cycles', title: { ko: '정리하고 확인하는 주기', en: 'Cleanup and check cycles' }, holds: ['maintenance', 'repositories'], closed: true },
+    ],
+  },
+  {
+    id: 'file',
+    title: { ko: '설정 파일', en: 'Settings file' },
+    about: { ko: 'runtime.toml을 직접 고치고, 다시 시작하지 않고 바꾸는 값을 고칩니다.', en: 'Edit runtime.toml itself, and the values that change without a restart.' },
+    sections: [],
+  },
+] as const satisfies readonly SettingsPageSpec[]
+
+export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
+
+/** Values the connection cards set. A card changes when Slack or Discord answers as a live value, which the server
+ *  uses ahead of the one in the file. */
+export const EDITED_ON_CONNECTION_CARDS: ReadonlySet<string> = new Set([
+  'slack.enabled', 'slack.trigger_policy', 'discord.enabled', 'discord.trigger_policy', 'telegram.enabled',
+  'imessage.enabled', 'imessage.reply_mode', 'imessage.poll_interval_sec', 'imessage.chat_db_path',
+  'imessage.self_chat_guid', 'imessage.cursor_path',
+])
+
+/** The page a table goes to when no section names it, by the server's category. */
+export const PAGE_OF_SERVER_CATEGORY: Readonly<Record<string, SettingsPageId>> = {
+  runtime_providers: 'connectors',
+  economy_connectors: 'connectors',
+  routing_failover: 'keepers',
+  keepers_autonomy: 'keepers',
+  memory_knowledge: 'board-memory',
+  sandbox_infra: 'sandbox',
+  observability_ops: 'records',
+}

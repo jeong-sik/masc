@@ -916,7 +916,7 @@ describe('SlackConnectorSection', () => {
     )
     expect(view.queryByTestId('slack-enable-btn')).toBeNull()
     expect(view.getByTestId('slack-disabled-readonly-note').textContent).toContain(
-      '관리자가 이 화면 또는 Settings → 워크스페이스 설정에서 Slack 커넥터를 켤 수 있습니다.',
+      '관리자가 이 화면에서 Slack 커넥터를 켤 수 있습니다.',
     )
   })
 

@@ -7,7 +7,8 @@
 
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH } from '../routes/paths'
-import { NAV_ACCESS_COPY, SETTINGS_CATEGORY_COPY, currentUiLang, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
+import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
   type ReactElement,
@@ -79,11 +80,8 @@ export interface PaletteCommand extends CommandSearchItem {
   readonly run: () => unknown
 }
 
-const settingShortcuts: readonly [SettingsCategoryKey, readonly string[]][] = [
-  ['keepers', ['keeper', 'compaction', '키퍼', '자율']],
-  ['sandbox', ['sandbox', 'microvm', 'docker', 'ssh', '보안']],
-  ['board_memory_candle', ['board', 'memory', 'search', '보드', '기억', '검색']],
-]
+/** Settings pages with an entry of their own among the routes or below. */
+const PAGES_LISTED_ELSEWHERE: ReadonlySet<string> = new Set(['connectors', 'storage', 'file'])
 
 export function buildPaletteCommands(session: AuthSession, mobile = false): readonly PaletteCommand[] {
   const cmds: PaletteCommand[] = []
@@ -163,14 +161,14 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     locked: !canManageWorkspaceContent(session),
     run: () => navigate(patchbayTriggersPath()),
   })
-  for (const [section, keywords] of settingShortcuts) {
-    const path = `${ROUTE.settings}?section=${section}`
-    const copy = SETTINGS_CATEGORY_COPY[section]
+  for (const page of SETTINGS_PAGES) {
+    if (PAGES_LISTED_ELSEWHERE.has(page.id)) continue
+    const path = `${ROUTE.settings}?section=${page.id}`
     cmds.push({
-      id: `setting:${section}`,
-      label: resolveCopy(copy),
+      id: `setting:${page.id}`,
+      label: resolveCopy(page.title),
       category: 'Setting',
-      keywords: ['setting:', '설정', copy.ko, copy.en, ...keywords],
+      keywords: ['setting:', '설정', page.title.ko, page.title.en, page.about.ko, ...page.sections.flatMap(({ title }) => [title.ko, title.en])],
       group: 'Setting',
       destination: path,
       locked: adminLocked,

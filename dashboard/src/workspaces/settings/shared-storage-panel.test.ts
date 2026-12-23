@@ -178,30 +178,30 @@ describe('Shared folder inventory', () => {
     }
     const view = render(html`<${RoutedSettings} />`)
     await view.findByText(studio.path)
-    const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    fireEvent.click(nav.getByRole('button', { name: /Keeper/ }))
+    const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
+    fireEvent.click(nav.getByRole('link', { name: /Keeper/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
-    fireEvent.click(nav.getByRole('button', { name: /샌드박스|Sandbox/ }))
+    fireEvent.click(nav.getByRole('link', { name: '샌드박스' }))
     expect(currentRoute.value.query).toEqual({ section: 'sandbox' })
-    // The settings address without a section opens the summary.
+    // The settings address without a section opens the home.
     navigate(ROUTE.settings)
-    await waitFor(() => expect(nav.getByRole('button', { name: '요약' }).getAttribute('aria-current')).toBe('page'))
+    await waitFor(() => expect(nav.getByRole('link', { name: '한눈에 보기' }).getAttribute('aria-current')).toBe('page'))
   })
 
-  it('moves focus to the shared folder heading when the command removes the search input', async () => {
+  it('moves focus to the shared folder heading when a command opens it', async () => {
     serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [studio] } }))
     resetRouterForTests(ROUTE.settings)
     function RoutedSettings() {
       return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedSettings} />`)
-    const search = await view.findByRole('combobox', { name: '설정 키 검색' })
+    const search = await view.findByRole('combobox', { name: '설정 찾기' })
     search.focus()
     fireEvent.input(search, { target: { value: '/storage' } })
     fireEvent.keyDown(search, { key: 'Enter' })
     await view.findByText(studio.path)
-    expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: '공유 폴더' }))
   })
 
   it('keeps a transient failure distinct from a revoked or empty registry', async () => {

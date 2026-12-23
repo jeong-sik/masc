@@ -506,7 +506,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
-    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('외부 연결')
+    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('설정')
     expect(view.getByTestId('connectors-readonly-notice').textContent).toContain(
       '현재 읽기 전용 모드입니다. 연결 추가·변경은 관리자만 할 수 있습니다.',
     )
@@ -525,10 +525,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some(isGateConnectorNamesRead)).toBe(false)
 
     // Left navigation shows ONLY 외부 연결 (no Storage or admin schema categories)
-    const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
+    const nav = within(view.getByRole('navigation', { name: '설정 메뉴' }))
     expect(nav.getByRole('link', { name: '외부 연결' }).getAttribute('aria-current')).toBe('page')
-    expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
-    expect(nav.queryAllByRole('button')).toHaveLength(0)
+    expect(nav.getAllByRole('link')).toHaveLength(1)
 
     // A member changes no connection, so nothing here leads to the wizard.
     expect(view.queryByRole('link', { name: /연결 추가|Webhook 추가/ })).toBeNull()
@@ -576,17 +575,15 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       expect(view.getByTestId('connector-detail-slack')).toBeTruthy()
     })
     expect(view.queryByTestId('connectors-readonly-notice')).toBeNull()
-    expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
+    // The values of the connections sit under the panel, for an administrator only.
+    expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(true)
     expect(requestedUrls.some(isGateConnectorsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
-    // SettingsCategoryNav puts 외부 연결 right above Storage · 공유 폴더
-    const navLinks = Array.from(
-      view.getByRole('navigation', { name: '설정 카테고리' }).querySelectorAll('.set-nav-desktop a'),
-    )
-    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['외부 연결', 'Storage · 공유 폴더'])
+    const current = within(view.getByRole('navigation', { name: '설정 메뉴' })).getByRole('link', { current: 'page' })
+    expect([current.textContent?.trim(), current.getAttribute('href')]).toEqual(['외부 연결', '#/settings/connectors'])
 
     // 4-messenger tab strip shows live metadata
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
@@ -859,7 +856,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       return html`<${RoutedScreen} screen=${SettingsWorkspace} subroute=${currentRoute.value.subroute} onNavigate=${navigate} onInspect=${vi.fn()} />`
     }
     const view = render(html`<${RoutedSettings} />`)
-    const search = await view.findByRole('combobox', { name: '설정 키 검색' })
+    const search = await view.findByRole('combobox', { name: '설정 찾기' })
     search.focus()
     fireEvent.input(search, { target: { value: '/connectors' } })
     fireEvent.keyDown(search, { key: 'Enter' })
@@ -868,7 +865,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       expect(currentRoute.value.path).toBe(ROUTE.settingsConnectors)
       expect(view.getByTestId('settings-connectors-panel')).toBeTruthy()
     })
-    expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
+    expect(document.activeElement).toBe(view.getByRole('heading', { level: 2, name: '외부 연결' }))
   })
 
   it('resolves Discord audit names only for the exact target and distinguishes an unbound padded ID', async () => {
@@ -1534,6 +1531,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       return jsonResponse({ ok: true })
     }) as typeof fetch
 
+    resetRouterForTests('/settings/connectors')
     const view = render(
       html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )

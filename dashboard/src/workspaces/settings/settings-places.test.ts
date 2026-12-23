@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import type { ConfigEntity, ConfigFieldSpec } from '../../api/config-schema'
+import { SETTINGS_PAGES, type SettingsSectionSpec } from './settings-catalog'
+import { placeSettings } from './settings-places'
+
+const field = (full_key: string, entity: ConfigEntity | null = null): ConfigFieldSpec => ({
+  table: full_key.split('.').slice(0, -1).join('.'), key: full_key.split('.').at(-1)!, full_key,
+  env: null, kind: { type: 'string' }, current_value: null, default_value: null, shipped_value: null,
+  provenance: 'default', value_state: 'inherited', reload_scope: 'hot_reload', secret: false, writable: true,
+  description: '', entity: entity && { entity, title: 'Title' },
+})
+
+const category = (id: string, fields: readonly ConfigFieldSpec[]) => ({ id, title: id, field_count: fields.length, fields })
+
+/** Page, section title, whether it starts closed, and its keys, for every section that holds something. */
+const placed = (...categories: ReturnType<typeof category>[]) => placeSettings(categories, 'ko')
+  .flatMap((page) => page.sections.map((section) => [
+    page.id, section.title, section.closed, section.fields.map((entry) => entry.full_key),
+  ]))
+
+describe('where a setting is listed', () => {
+  it('gives each table and key one section', () => {
+    const held = SETTINGS_PAGES.flatMap((page) => page.sections.flatMap((section: SettingsSectionSpec) => section.holds))
+    expect(held.filter((key, index) => held.indexOf(key) !== index)).toEqual([])
+  })
+
+  it('puts a key a section names ahead of the rest of its table', () => {
+    expect(placed(category('sandbox_infra', [
+      field('sandbox.exec_timeout_sec'), field('sandbox.pids_limit'), field('sandbox.memory'),
+    ]))).toEqual([
+      ['sandbox', '컨테이너', false, ['sandbox.memory', 'sandbox.pids_limit']],
+      ['sandbox', '도구와 프로그램', true, ['sandbox.exec_timeout_sec']],
+    ])
+  })
+
+  it('gives each table the workspace named a section of its own', () => {
+    expect(placed(
+      category('routing_failover', [field('fusion.enabled'), field('fusion.presets.trio.judge'), field('fusion.presets.duo.judge')]),
+      category('sandbox_infra', [field('exec.ssh.pools."build box".host', { kind: 'ssh_pool', id: 'build box' })]),
+    )).toEqual([
+      ['keepers', 'Fusion', true, ['fusion.enabled']],
+      ['keepers', 'Fusion · trio', true, ['fusion.presets.trio.judge']],
+      ['keepers', 'Fusion · duo', true, ['fusion.presets.duo.judge']],
+      ['sandbox', 'SSH · build box', true, ['exec.ssh.pools."build box".host']],
+    ])
+  })
+
+  it('puts a table no section names last on the page of its category', () => {
+    expect(placed(category('observability_ops', [
+      field('new_table.size', { kind: 'section', id: 'new_table' }), field('wire_capture.max_bytes'),
+    ]))).toEqual([
+      ['records', '모델과 주고받은 원문', false, ['wire_capture.max_bytes']],
+      ['records', 'Title', true, ['new_table.size']],
+    ])
+    expect(placed(category('a_category_added_later', [field('other.size')]))).toEqual([['server', 'other', true, ['other.size']]])
+    // A key above every table, and two tables under one unknown parent, still say which is which.
+    expect(placed(category('sandbox_infra', [field('loose'), field('new.first.size', { kind: 'section', id: 'new' }), field('new.second.size', { kind: 'section', id: 'new' })])))
+      .toEqual([
+        ['sandbox', '그 밖의 값', true, ['loose']],
+        ['sandbox', 'Title · first', true, ['new.first.size']],
+        ['sandbox', 'Title · second', true, ['new.second.size']],
+      ])
+  })
+
+  it('leaves out what the Models screen and the connection cards edit', () => {
+    expect(placed(
+      category('runtime_providers', [
+        field('providers.example.endpoint', { kind: 'provider', id: 'example' }),
+        field('models.example-1.effort', { kind: 'model', id: 'example-1' }),
+        field('example.example-1.max_concurrent', { kind: 'binding', provider: 'example', model: 'example-1', model_table: 'example-1' }),
+        field('model_sets.example', { kind: 'section', id: 'model_sets' }),
+        field('runtime.default', { kind: 'section', id: 'runtime:default' }),
+        field('runtime.assignments.example', { kind: 'section', id: 'runtime:assignments' }),
+        field('runtime.lanes.example.candidates', { kind: 'lane', id: 'example' }),
+        field('runtime.exact_output_lanes.example.slots', { kind: 'exact_lane', id: 'example' }),
+        field('runtime.addon_exact_lanes.example.slots', { kind: 'addon_lane', id: 'example' }),
+      ]),
+      category('economy_connectors', [field('slack.enabled'), field('slack.trigger_policy'), field('slack.ack_timeout_sec'), field('imessage.reply_mode')]),
+    )).toEqual([['connectors', 'Slack 연결 시간', true, ['slack.ack_timeout_sec']]])
+  })
+})

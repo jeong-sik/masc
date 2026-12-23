@@ -1,4 +1,3 @@
-import { SETTINGS_CATEGORY_COPY } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,15 +12,10 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
-import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
-import {
-  CANONICAL_SETTINGS_CATEGORIES,
-  SettingsWorkspace,
-  type WorkspaceInspectPayload,
-} from './index'
-import { sectionOfServerCategory, settingsCategories } from './types'
-import type { ConfigEntity, ConfigFieldSpec } from '../../api/config-schema'
-import { updateSettingsDrafts } from './settings-drafts'
+import type { WorkspaceInspectPayload } from '../types'
+import { SettingsWorkspace } from './index'
+import { SETTINGS_PAGES } from './settings-catalog'
+import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -86,7 +80,6 @@ const SAMPLE_SCHEMA = {
 
 describe('workspaces/settings', () => {
   let container: HTMLDivElement
-  let disposePrefs: () => void
   let originalFetch: typeof globalThis.fetch
 
   beforeEach(() => {
@@ -95,21 +88,15 @@ describe('workspaces/settings', () => {
     // Unsaved edits wait for the session; a new one starts each test clean.
     bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    // Category pages are tested from General; the summary test opens /settings itself.
-    resetRouterForTests('/settings?section=general')
+    resetRouterForTests('/settings?section=records')
     resetShellStateForTests()
     resourceCache.clearAll()
-    delete document.documentElement.dataset.theme
-    delete document.documentElement.dataset.contrast
     localStorage.clear()
-    resetUserPrefs()
-    disposePrefs = initUserPrefs()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
 
   afterEach(() => {
-    disposePrefs()
     render(null, { container })
     container.remove()
     resourceCache.clearAll()
@@ -117,7 +104,7 @@ describe('workspaces/settings', () => {
     vi.restoreAllMocks()
   })
 
-  it('renders all 7 TUI categories, Appearance dark/light + static High-Contrast toggles, and saves through the CAS dry_run preview', async () => {
+  it('lists every page and saves an edit after showing what it changes', async () => {
     const patchBodies: Record<string, unknown>[] = []
     let finishApply!: () => void
     const applying = new Promise<void>((done) => { finishApply = done })
@@ -170,33 +157,10 @@ describe('workspaces/settings', () => {
       return el!
     }, { timeout: 3000 })
 
-    // Verify root uses .set-shell without inline padding: 0 hack and AppearancePanel has no double marginBottom
-    const rootEl = container.querySelector('[data-testid="settings-workspace"]') as HTMLElement
-    expect(rootEl.classList.contains('set-shell')).toBe(true)
-    expect(rootEl.style.padding).toBe('')
-    const appearanceEl = container.querySelector('[data-testid="settings-appearance-panel"]') as HTMLElement
-    expect(appearanceEl.style.marginBottom).toBe('')
-
-    // Verify all 7 TUI categories exist in left category rail
-    const navButtons = Array.from(container.querySelectorAll('nav button'))
-    for (const cat of CANONICAL_SETTINGS_CATEGORIES) {
-      expect(navButtons.some((b) => b.getAttribute('title') === cat.title && b.textContent?.trim())).toBe(true)
-    }
-
-    // Verify Appearance Panel Dark/Light + Static High-Contrast toggles update user preferences
-    const lightBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Light · Warm Paper'),
-    ) as HTMLButtonElement
-    lightBtn.click()
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(activeTheme.value).toBe('light')
-
-    const hcBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'High Contrast',
-    ) as HTMLButtonElement
-    hcBtn.click()
-    expect(document.documentElement.dataset.contrast).toBe('high')
-    expect(activeContrast.value).toBe('high')
+    expect(Array.from(container.querySelectorAll('.set-nav-btn > span:first-child')).map((name) => name.textContent))
+      .toEqual(['한눈에 보기', ...SETTINGS_PAGES.map(({ title }) => title.ko)])
+    expect(container.querySelector('h1')?.textContent).toBe('설정')
+    expect(container.querySelector('.set-page-head h2')?.textContent?.trim()).toBe('기록 보관')
 
     // Nothing is unsaved yet, so the save bar is not drawn.
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
@@ -228,12 +192,18 @@ describe('workspaces/settings', () => {
     expect(card.textContent).toContain('바로 반영')
     expect(container.querySelector('.set-diff-details')!.hasAttribute('open')).toBe(false)
     expect(container.querySelector('[data-testid="settings-unified-diff"]')!.textContent).toContain('+log_level = "debug"')
-    expect(container.querySelector('[data-testid="settings-reload-scope-notice"]')!.className).toContain('set-reload-notice--warn')
+    const panel = container.querySelector('[data-testid="settings-dry-run-panel"]')!
+    expect(document.activeElement).toBe(panel.querySelector('h3'))
+    // The list opens with the bar it belongs to, and the same button closes it.
+    expect(panel.parentElement).toBe(saveBar.parentElement)
+    expect(previewBtn.getAttribute('aria-controls')).toBe(panel.id)
+    expect(previewBtn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(previewBtn)
+    expect(container.querySelector('[data-testid="settings-dry-run-panel"]')).toBeNull()
+    expect(previewBtn.getAttribute('aria-expanded')).toBe('false')
 
-    expect(document.activeElement).toBe(container.querySelector('[data-testid="settings-dry-run-panel"] h2'))
-
-    // Save (dry_run: false) -> renders snapshot_id receipt
-    const applyBtn = Array.from(container.querySelectorAll('[data-testid="settings-dry-run-panel"] button')).find((b) =>
+    // Save needs no preview (dry_run: false) -> renders snapshot_id receipt
+    const applyBtn = Array.from(saveBar.querySelectorAll('button')).find((b) =>
       b.textContent?.trim() === '저장',
     ) as HTMLButtonElement
     const generationBeforeApply = runtimeTomlSourceGeneration.peek()
@@ -258,6 +228,7 @@ describe('workspaces/settings', () => {
 
     expect(patchBodies).toHaveLength(2)
     expect(patchBodies[1]!.dry_run).toBe(false)
+    expect(patchBodies[1]!.expected_sha256).toBe('sha256-initial-11111111')
     // The commit makes other reads of runtime.toml old, such as the host key revision.
     expect(runtimeTomlSourceGeneration.peek()).toBe(generationBeforeApply + 1)
     expect(container.querySelector('[data-testid="settings-apply-receipt"]')!.textContent).toContain('snap-20261124-001')
@@ -325,7 +296,7 @@ describe('workspaces/settings', () => {
     select.value = 'debug'
     select.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(20)
-    expect(container.querySelector('.set-save-bar-missing')).toBeNull()
+    expect(container.querySelector('.set-save-bar-notices')).toBeNull()
 
     render(null, { container })
     schema = {
@@ -338,11 +309,11 @@ describe('workspaces/settings', () => {
     resourceCache.clearAll()
     render(screen, { container })
     const drop = await vi.waitFor(() => {
-      const button = container.querySelector<HTMLButtonElement>('.set-save-bar-missing button')
+      const button = container.querySelector<HTMLButtonElement>('.set-save-bar-notices button')
       expect(button).not.toBeNull()
       return button!
     }, { timeout: 3000 })
-    expect(container.querySelector('.set-save-bar-missing code')!.textContent).toBe('server.log_level')
+    expect(container.querySelector('.set-save-bar-notices strong')!.textContent).toBe('server.log_level')
     expect(drop.getAttribute('aria-label')).toBe('server.log_level 변경 빼기')
 
     drop.click()
@@ -360,13 +331,13 @@ describe('workspaces/settings', () => {
       return jsonResponse({})
     }) as typeof fetch
     for (const key of ['gone_a', 'gone_b']) {
-      updateSettingsDrafts('runtime', (prev) => ({
+      updateStagedEdits((prev) => ({
         ...prev,
-        [`server.${key}`]: { op: 'set_int', table: 'server', key, full_key: `server.${key}`, value: 1 },
+        [`server.${key}`]: { draft: { op: 'set_int', table: 'server', key, full_key: `server.${key}`, value: 1 }, from: 1 },
       }))
     }
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    const drops = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.set-save-bar-missing button'))
+    const drops = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.set-save-bar-notices button'))
     await vi.waitFor(() => expect(drops()).toHaveLength(2), { timeout: 3000 })
 
     drops()[0]!.click()
@@ -377,7 +348,7 @@ describe('workspaces/settings', () => {
     drops()[0]!.click()
     await flushUi(20)
     expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
-    expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
+    expect(document.activeElement).toBe(container.querySelector('.set-sections'))
   })
 
   // A save that is still running when the screen goes and comes back forgets
@@ -417,14 +388,7 @@ describe('workspaces/settings', () => {
     first.dispatchEvent(new Event('change', { bubbles: true }))
     await flushUi(20)
     Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
-      .find((b) => b.textContent?.includes('바뀌는 것 보기'))!.click()
-    const save = await vi.waitFor(() => {
-      const button = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-dry-run-panel"] button'))
-        .find((b) => b.textContent?.trim() === '저장')
-      expect(button).toBeDefined()
-      return button!
-    })
-    save.click()
+      .find((b) => b.textContent?.trim() === '저장')!.click()
     await vi.waitFor(() => expect(first.disabled).toBe(true))
 
     render(null, { container })
@@ -461,7 +425,7 @@ describe('workspaces/settings', () => {
             ...SAMPLE_SCHEMA,
             categories: [
               { id: 'incomplete', title: 'Incomplete' },
-              { id: 'general', title: 'General', fields: [numberField, { ...numberField, full_key: 'server.broken', type: null }] },
+              { id: 'observability_ops', title: 'General', fields: [numberField, { ...numberField, full_key: 'server.broken', type: null }] },
             ],
           },
         })
@@ -533,7 +497,7 @@ describe('workspaces/settings', () => {
       if (url.startsWith('/api/v1/config/schema')) {
         return jsonResponse({
           ...envelope,
-          data: { ...SAMPLE_SCHEMA, categories: [{ id: 'general', title: 'General', fields: [bytesField] }] },
+          data: { ...SAMPLE_SCHEMA, categories: [{ id: 'observability_ops', title: 'General', fields: [bytesField] }] },
         })
       }
       if (url === '/api/v1/config/patch') {
@@ -578,9 +542,11 @@ describe('workspaces/settings', () => {
 
     // A removal draws no number box, so no default reads as the value the
     // server will use after the save.
-    const restore = [...row().querySelectorAll<HTMLButtonElement>('.set-field-btn')]
-      .find((button) => button.textContent?.includes('기본값 복원'))!
-    restore.click()
+    const rowButton = (name: string) => [...row().querySelectorAll<HTMLButtonElement>('.set-field-btn')]
+      .find((button) => button.textContent?.includes(name))
+    expect(rowButton('기본값 복원')).toBeUndefined()
+    fireEvent.click(rowButton('변경 취소')!)
+    fireEvent.click(rowButton('기본값 복원')!)
     await vi.waitFor(() => expect(row().querySelector('.set-field-removed')).not.toBeNull())
     expect(row().querySelector('input')).toBeNull()
     expect(row().querySelector('[data-testid="settings-number-scale"]')).toBeNull()
@@ -628,7 +594,7 @@ describe('workspaces/settings', () => {
 
     const conflictBox = container.querySelector('[data-testid="settings-cas-conflict"]')
     expect(conflictBox).not.toBeNull()
-    expect(conflictBox!.textContent).toContain('409 CAS 충돌')
+    expect(conflictBox!.textContent).toContain('그 사이 설정 파일이 바뀌었습니다')
 
     const reloadBtn = conflictBox!.querySelector('button') as HTMLButtonElement
     reloadBtn.click()
@@ -638,7 +604,146 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-testid="settings-cas-conflict"]')).toBeNull()
   })
 
-  it('opens the section the address names', async () => {
+  // Another admin can change the same value while an edit waits. The hash of the file read last would let the save
+  // pass, so the bar says what the save writes over.
+  it('stops a save on a changed file and then names the value somebody else changed', async () => {
+    let logLevel = 'info'
+    const saves: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        const [records, connectors] = SAMPLE_SCHEMA.categories
+        return jsonResponse({
+          schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+          data: {
+            ...SAMPLE_SCHEMA,
+            file_sha256: `sha256-${logLevel}`,
+            categories: [{ ...records!, fields: [{ ...records!.fields[0]!, current_value: logLevel }] }, connectors],
+          },
+        })
+      }
+      if (url === '/api/v1/config/patch' && init?.method === 'POST') {
+        saves.push((JSON.parse(String(init.body)) as { expected_sha256: string }).expected_sha256)
+        return jsonResponse({ error: { code: 'conflict_cas', message: 'runtime.toml changed' } }, 409)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const select = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLSelectElement>('[data-field-key="server.log_level"] select')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    fireEvent.change(select, { target: { value: 'debug' } })
+    expect(container.querySelector('.set-save-bar-notices')).toBeNull()
+
+    logLevel = 'error'
+    const save = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-save-bar"] button'))
+      .find((button) => button.textContent?.trim() === '저장')!
+    fireEvent.click(save)
+    const conflict = await vi.waitFor(() => {
+      const box = container.querySelector('[data-testid="settings-cas-conflict"]')
+      expect(box).not.toBeNull()
+      return box!
+    })
+    expect(saves).toEqual(['sha256-info'])
+    expect(save.disabled).toBe(false)
+
+    fireEvent.click(conflict.querySelector('button')!)
+    const notice = await vi.waitFor(() => {
+      const item = container.querySelector('.set-save-bar-notices li')
+      expect(item).not.toBeNull()
+      return item!
+    })
+    expect(notice.textContent).toContain('info → error')
+    expect(notice.textContent).toContain('저장하면: debug')
+    // Picking the value the file has now leaves nothing to save.
+    fireEvent.change(container.querySelector('[data-field-key="server.log_level"] select')!, { target: { value: 'error' } })
+    expect(container.querySelector('[data-testid="settings-save-bar"]')).toBeNull()
+  })
+
+  it('moves focus to the way back when a value returns to its default', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000, data: SAMPLE_SCHEMA })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const button = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[data-field-key="server.log_level"] button'))
+      .find((entry) => entry.textContent?.trim().startsWith(label))
+    await vi.waitFor(() => expect(button('기본값 복원')).toBeDefined(), { timeout: 3000 })
+    fireEvent.click(button('기본값 복원')!)
+    const back = container.querySelector<HTMLButtonElement>('[data-field-key="server.log_level"] .set-field-btn--revert')!
+    expect(document.activeElement).toBe(back)
+    fireEvent.click(back)
+    expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
+  })
+
+  it('says where a value this page cannot write is set', async () => {
+    const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'otel', enum_values: undefined, writable: false, value_state: 'inherited', shipped_value: null, provenance: 'default' }
+    const fields = [
+      { ...base, key: 'token', full_key: 'otel.token', type: 'secret', secret: true, env: 'OTEL_TOKEN', env_precedence: 'env_over_file', current_value: { kind: 'secret_state', configured: false } },
+      { ...base, key: 'parts', full_key: 'otel.parts', type: 'structured', current_value: '<structured>' },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+          data: { ...SAMPLE_SCHEMA, categories: [{ id: 'observability_ops', title: 'Ops', field_count: 2, fields }] },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    resetRouterForTests('/settings?section=records')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-section^="records/"] button')).not.toBeNull(), { timeout: 3000 })
+    for (const heading of container.querySelectorAll<HTMLButtonElement>('.set-section h3 button[aria-expanded="false"]')) fireEvent.click(heading)
+    const row = (key: string) => container.querySelector(`[data-field-key="${key}"]`)!
+    expect(row('otel.token').querySelector('.set-field-readonly')?.textContent).toBe('비어 있음환경변수 OTEL_TOKEN')
+    expect(row('otel.parts').querySelector<HTMLAnchorElement>('.set-field-readonly a')?.textContent).toBe('「설정 파일」에서 고치기')
+    expect(container.querySelectorAll('.set-row input, .set-row textarea')).toHaveLength(0)
+  })
+
+  it('reaches a number that does not read, in a closed section and past a search', async () => {
+    const field = {
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: 'metrics', key: 'max_bytes', full_key: 'metrics.max_bytes', label: 'Max bytes', type: 'integer',
+      range: { kind: 'integer', min_inclusive: null, max_inclusive: null },
+      enum_values: undefined, current_value: 10, default_value: 10, provenance: 'default', value_state: 'inherited', shipped_value: null,
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_700_000_000,
+          data: { ...SAMPLE_SCHEMA, categories: [{ id: 'observability_ops', title: 'Ops', field_count: 1, fields: [field] }] },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const heading = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLButtonElement>('[data-section="records/size"] button')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    fireEvent.click(heading)
+    const input = () => container.querySelector<HTMLInputElement>('[data-field-key="metrics.max_bytes"] input')
+    fireEvent.input(input()!, { target: { value: '' } })
+    const goBack = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.set-invalid-fields button'))[0]!
+
+    fireEvent.click(container.querySelector('[data-section="records/size"] button')!)
+    expect(input()).toBeNull()
+    fireEvent.click(goBack())
+    await vi.waitFor(() => expect(document.activeElement).toBe(input()))
+
+    fireEvent.input(container.querySelector('.set-search')!, { target: { value: 'nothing here' } })
+    expect(input()).toBeNull()
+    fireEvent.click(goBack())
+    await vi.waitFor(() => expect(document.activeElement).toBe(input()))
+  })
+
+  it('opens the page the address names, and the home for a name no page has', async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({
       schema_version: 1,
       instance_id: 'inst-1',
@@ -646,70 +751,21 @@ describe('workspaces/settings', () => {
       data: SAMPLE_SCHEMA,
     })) as typeof fetch
 
-    navigate('/settings?section=candle')
+    navigate('/settings?section=board-memory')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      const activeCategory = container.querySelector('nav button[aria-current="page"]')
-      expect(activeCategory?.getAttribute('title')).toBe(SETTINGS_CATEGORY_COPY.board_memory_candle.en)
-    })
+    const current = () => container.querySelector('nav a[aria-current="page"] span')?.textContent
+    await vi.waitFor(() => { expect(current()).toBe('게시판 · 기억') })
+    navigate('/settings?section=nowhere')
+    await vi.waitFor(() => { expect(current()).toBe('한눈에 보기') })
   })
 
-  it('opens the section the server category names, and keeps any other category as its own', () => {
-    const category = (id: string) => ({ id, title: id, field_count: 0, fields: [] })
-    expect(sectionOfServerCategory(category('observability_ops'))).toBe('general')
-    expect(sectionOfServerCategory(category('runtime_providers'))).toBe('voice')
-    expect(sectionOfServerCategory(category('routing_failover'))).toBe('keepers')
-    expect(sectionOfServerCategory(category('keepers_autonomy'))).toBe('keepers')
-    expect(sectionOfServerCategory(category('sandbox_infra'))).toBe('sandbox')
-    expect(sectionOfServerCategory(category('economy_connectors'))).toBe('voice')
-    expect(sectionOfServerCategory(category('memory_knowledge'))).toBe('board_memory_candle')
-    // A title is never read: an id the server does not send keeps its own section.
-    expect(sectionOfServerCategory({ id: 'appearance', title: 'UI Preferences', field_count: 0, fields: [] })).toBe('appearance')
-  })
-
-  it('leaves the tables the Models screen edits to that screen and keeps every other one', () => {
-    const field = (full_key: string, entity: ConfigEntity | null): ConfigFieldSpec => ({
-      table: full_key.split('.').slice(0, -1).join('.'), key: full_key.split('.').at(-1)!, full_key,
-      env: null, kind: { type: 'string' }, current_value: null, default_value: null, shipped_value: null,
-      provenance: 'default', value_state: 'inherited', reload_scope: 'hot_reload', secret: false, writable: true,
-      description: '', entity: entity && { entity, title: 'Title' },
-    })
-    const kept = settingsCategories([
-      { id: 'runtime_providers', title: 'Providers & Models', field_count: 5, fields: [
-        field('providers.example.endpoint', { kind: 'provider', id: 'example' }),
-        field('models.example-1.effort', { kind: 'model', id: 'example-1' }),
-        field('example.example-1.max_concurrent', { kind: 'binding', provider: 'example', model: 'example-1', model_table: 'example-1' }),
-        field('model_sets.example', { kind: 'section', id: 'model_sets' }),
-        field('official_clients.read_timeout_s', { kind: 'section', id: 'official_clients' }),
-      ] },
-      { id: 'routing_failover', title: 'Routing & Failover', field_count: 6, fields: [
-        field('runtime.default', { kind: 'section', id: 'runtime:default' }),
-        field('runtime.assignments.example', { kind: 'section', id: 'runtime:assignments' }),
-        field('runtime.lanes.example.candidates', { kind: 'lane', id: 'example' }),
-        field('runtime.exact_output_lanes.example.slots', { kind: 'exact_lane', id: 'example' }),
-        field('runtime.addon_exact_lanes.example.slots', { kind: 'addon_lane', id: 'example' }),
-        field('fusion.enabled', { kind: 'section', id: 'fusion' }),
-      ] },
-      { id: 'sandbox_infra', title: 'Sandbox', field_count: 1, fields: [
-        field('exec.ssh.pools.build.host', { kind: 'ssh_pool', id: 'build' }),
-      ] },
-      { id: 'keepers_autonomy', title: 'Keepers', field_count: 1, fields: [field('keeper.name', null)] },
-    ])
-    expect(kept.filter((category) => category.fields.length > 0).map((category) => [
-      category.id, category.field_count, category.fields.map((entry) => entry.full_key),
-    ])).toEqual([
-      ['keepers', 2, ['fusion.enabled', 'keeper.name']],
-      ['sandbox', 1, ['exec.ssh.pools.build.host']],
-      ['voice', 1, ['official_clients.read_timeout_s']],
-    ])
-  })
-
-  // The sidebar counts only values that differ from this build's defaults,
-  // and a category page opens those first. Untouched and empty optional
-  // fields stay folded and are not drawn until their group opens.
-  it('counts the fields that differ from the defaults and folds the rest', async () => {
+  // The menu counts only values that differ from this build's defaults. A
+  // section of rarely changed values starts closed and says how many it holds;
+  // one with a changed value is open.
+  it('counts the values that differ from the defaults and opens the sections that hold them', async () => {
     const field = (fullKey: string, provenance: string, valueState: string) => ({
       ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: fullKey.split('.')[0]!,
       key: fullKey.split('.')[1]!,
       full_key: fullKey,
       label: fullKey,
@@ -731,11 +787,11 @@ describe('workspaces/settings', () => {
                 title: 'General & UI',
                 field_count: 5,
                 fields: [
-                  field('server.log_level', 'project', 'written_unlike_shipped'),
-                  field('server.token', 'env_override', 'inherited'),
-                  field('server.port', 'default', 'inherited'),
-                  field('server.host', 'project', 'written_as_shipped'),
-                  field('server.extra', 'default', 'optional_unset'),
+                  field('wire_capture.retention_days', 'project', 'written_as_shipped'),
+                  field('otel.endpoint', 'project', 'written_unlike_shipped'),
+                  field('otel.token', 'env_override', 'inherited'),
+                  field('otel.timeout', 'default', 'inherited'),
+                  field('metrics.max_bytes', 'default', 'inherited'),
                 ],
               },
               {
@@ -756,44 +812,39 @@ describe('workspaces/settings', () => {
       { container },
     )
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-field-key="server.log_level"]')).not.toBeNull()
+      expect(container.querySelector('[data-field-key="otel.endpoint"]')).not.toBeNull()
     }, { timeout: 3000 })
 
     const navCount = (label: string) => {
-      const button = Array.from(container.querySelectorAll('nav button'))
-        .find((b) => b.getAttribute('title') === label)
-      return button?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
+      const link = Array.from(container.querySelectorAll('.set-nav-btn'))
+        .find((a) => a.querySelector('span')?.textContent === label)
+      return link?.querySelector('.set-nav-count .sr-only')?.textContent ?? null
     }
-    expect(navCount(SETTINGS_CATEGORY_COPY.general.en)).toBe('기본값과 다른 값 2개')
-    expect(navCount(SETTINGS_CATEGORY_COPY.sandbox.en)).toBeNull()
+    expect(navCount('기록 보관')).toBe('기본값과 다른 값 2개')
+    expect(navCount('샌드박스')).toBeNull()
 
-    expect(container.querySelector('[data-field-key="server.token"]')).not.toBeNull()
-    for (const folded of ['server.port', 'server.host', 'server.extra']) {
-      expect(container.querySelector(`[data-field-key="${folded}"]`)).toBeNull()
+    for (const shown of ['wire_capture.retention_days', 'otel.endpoint', 'otel.token', 'otel.timeout']) {
+      expect(container.querySelector(`[data-field-key="${shown}"]`)).not.toBeNull()
     }
-    const asDefault = container.querySelector('[data-testid="settings-group-as_default"] button')!
-    expect(asDefault.getAttribute('aria-expanded')).toBe('false')
-    expect(asDefault.querySelector('.set-field-group-count')!.textContent).toBe('2')
+    expect(container.querySelector('[data-section="records/wire"] h3 button')).toBeNull()
+    expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).toBeNull()
+    const size = () => container.querySelector<HTMLButtonElement>('[data-section="records/size"] button')!
+    expect(size().getAttribute('aria-expanded')).toBe('false')
+    expect(size().querySelector('.set-section-count')!.textContent).toBe('1')
+    fireEvent.click(size())
+    expect(size().getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).not.toBeNull()
 
-    fireEvent.click(asDefault)
-    expect(container.querySelector('[data-field-key="server.port"]')).not.toBeNull()
-    expect(container.querySelector('[data-field-key="server.host"]')).not.toBeNull()
-    expect(container.querySelector('[data-field-key="server.extra"]')).toBeNull()
-
-    // A group opened on one category stays folded on another.
-    const sandboxNav = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'))
-      .find((b) => b.getAttribute('title') === SETTINGS_CATEGORY_COPY.sandbox.en)!
-    fireEvent.click(sandboxNav)
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="settings-group-as_default"] button')!.getAttribute('aria-expanded')).toBe('false')
-    })
-    expect(container.querySelector('[data-field-key="sandbox.mode"]')).toBeNull()
+    // A search reaches every page and names the page and section of each value.
+    fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value: 'sandbox.mode' } })
+    const found = [...container.querySelectorAll('.set-section')]
+    expect(found.map((section) => section.querySelector('h3')!.textContent!.trim())).toEqual(['샌드박스 · 도구와 프로그램'])
+    expect(found[0]!.querySelector('[data-field-key="sandbox.mode"]')).not.toBeNull()
   })
 
-  // The runtime settings open on a summary: what differs from the defaults,
-  // and when a save applies. A changed value opens on its own page with focus
+  // The settings open on a list of pages with the changed values under each. A changed value opens on its own page with focus
   // on its control, or on the field list when the control is read-only.
-  it('opens on a summary of changed values and reload timing', async () => {
+  it('opens on every page and its changed values', async () => {
     resetRouterForTests('/settings')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -839,25 +890,25 @@ describe('workspaces/settings', () => {
     }
     render(html`<${RoutedSettings} />`, { container })
     const changed = await vi.waitFor(() => {
-      const list = container.querySelector('[data-testid="settings-summary-changed"]')
+      const list = container.querySelector('[data-page="records"] .set-change-cards')
       expect(list).not.toBeNull()
       return list!
     }, { timeout: 3000 })
-    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('요약')
+    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('한눈에 보기')
     const card = changed.querySelector('[data-change-key="server.log_level"]')!
     // The value is set against what this build ships, which the file wrote
-    // over; a screen reader hears which side that is.
+    // over; each says which one it is.
     expect(card.querySelector('.set-change-before')?.textContent).toBe('기본값 warn')
-    expect(card.querySelector('.set-change-after')?.textContent).toBe('debug')
+    expect(card.querySelector('.set-change-after')?.textContent).toBe('지금 debug')
     expect(changed.querySelector('[data-change-key="server.port"]')).toBeNull()
     expect(changed.querySelector('[data-change-key="server.token"] .set-pill--env')).not.toBeNull()
-    // The summary draws no field editor.
+    // The home draws no field editor.
     expect(container.querySelector('[data-field-key]')).toBeNull()
-
-    expect(container.querySelectorAll('.set-reload-legend-item')).toHaveLength(3)
+    expect([...container.querySelectorAll('.set-home-open strong')].map((name) => name.textContent))
+      .toEqual(SETTINGS_PAGES.map(({ title }) => title.ko))
 
     fireEvent.click(card.querySelector('button')!)
-    expect(currentRoute.value.query).toEqual({ section: 'general' })
+    expect(currentRoute.value.query).toEqual({ section: 'records' })
     await vi.waitFor(() => {
       expect(document.activeElement).toBe(container.querySelector('[data-field-key="server.log_level"] select'))
     }, { timeout: 3000 })
@@ -870,7 +921,7 @@ describe('workspaces/settings', () => {
     }, { timeout: 3000 })
     fireEvent.click(tokenCard)
     await vi.waitFor(() => {
-      expect(document.activeElement).toBe(container.querySelector('.set-field-groups'))
+      expect(document.activeElement).toBe(container.querySelector('.set-sections'))
     }, { timeout: 3000 })
   })
 
@@ -925,149 +976,35 @@ describe('workspaces/settings', () => {
     expect(seenUrls).toEqual([])
   })
 
-  it('hides optional_unset behind the searchable picker and reveals full_key only when toggled or dot-searched', async () => {
-    const mk = (fullKey: string, label: string, valueState: string) => ({
-      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
-      table: fullKey.split('.')[0]!,
-      key: fullKey.split('.')[1]!,
-      full_key: fullKey,
-      label,
-      provenance: 'default',
-      value_state: valueState,
-      shipped_value: 'warn',
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('/api/v1/config/schema')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1,
-          data: {
-            ...SAMPLE_SCHEMA,
-            categories: [{
-              id: 'observability_ops',
-              title: 'General & UI',
-              field_count: 3,
-              fields: [
-                mk('server.log_level', '로그 레벨', 'written_unlike_shipped'),
-                mk('server.opt_alpha', '선택 알파', 'optional_unset'),
-                mk('server.opt_beta', '선택 베타', 'optional_unset'),
-              ],
-            }],
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
+  it('shows keys only when asked or when a key is searched', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => jsonResponse(String(input).startsWith('/api/v1/config/schema')
+      ? { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1, data: SAMPLE_SCHEMA }
+      : {})) as typeof fetch
 
-    resetRouterForTests('/settings?section=general')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
-    const logCard = await vi.waitFor(() => {
+    const row = await vi.waitFor(() => {
       const el = container.querySelector('[data-field-key="server.log_level"]')
       expect(el).not.toBeNull()
       return el!
     })
+    expect(row.querySelector('.set-field-key')).toBeNull()
+    expect(row.querySelector('.set-copy-key-btn')).toBeNull()
+    expect(row.querySelector('.set-field-title')?.getAttribute('title')).toBe('server.log_level')
 
-    // Default cards hide dot-path mono key behind title tooltip & copy button.
-    expect(logCard.querySelector('.set-field-key')).toBeNull()
-    expect(logCard.querySelector('.set-field-title')?.getAttribute('title')).toBe('server.log_level')
-    expect(logCard.querySelector('.set-copy-key-btn')?.getAttribute('aria-label')).toBe('server.log_level 키 경로 복사')
-
-    // Optional fields do NOT appear as a default group card.
-    expect(container.querySelector('[data-testid="settings-group-optional"]')).toBeNull()
-    const optToggle = container.querySelector<HTMLButtonElement>('[data-testid="settings-optional-toggle"]')!
-    expect(optToggle.textContent).toContain('선택 항목 추가 (2개)')
-    expect(container.querySelector('[data-field-key="server.opt_alpha"]')).toBeNull()
-
-    // Expanding opens inline searchable picker.
-    fireEvent.click(optToggle)
-    const optSearch = container.querySelector<HTMLInputElement>('input[aria-label="선택 항목 검색"]')!
-    expect(container.querySelector('[data-field-key="server.opt_alpha"]')).not.toBeNull()
-    expect(container.querySelector('[data-field-key="server.opt_beta"]')).not.toBeNull()
-    fireEvent.input(optSearch, { target: { value: 'beta' } })
-    expect(container.querySelector('[data-field-key="server.opt_alpha"]')).toBeNull()
-    expect(container.querySelector('[data-field-key="server.opt_beta"]')).not.toBeNull()
-
-    // Toggling "키 경로 표시" reveals mono dot-paths inline.
     const keyToggle = container.querySelector<HTMLButtonElement>('[data-testid="settings-toggle-key-paths"]')!
     expect(keyToggle.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(keyToggle)
     expect(keyToggle.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('[data-field-key="server.log_level"] .set-field-key')?.textContent).toBe('server.log_level')
+    expect(row.querySelector('.set-field-key')?.textContent).toBe('server.log_level')
+    expect(row.querySelector('.set-copy-key-btn')?.getAttribute('aria-label')).toBe('server.log_level 키 경로 복사')
 
-    // Turning off the toggle hides keys again, but typing a dot-key query reveals them.
     fireEvent.click(keyToggle)
-    expect(container.querySelector('[data-field-key="server.log_level"] .set-field-key')).toBeNull()
-    const mainSearch = container.querySelector<HTMLInputElement>('input[aria-label="설정 키 검색"]')!
-    fireEvent.input(mainSearch, { target: { value: 'server.log' } })
+    expect(row.querySelector('.set-field-key')).toBeNull()
+    fireEvent.input(container.querySelector('input[aria-label="설정 찾기"]')!, { target: { value: 'server.log' } })
     expect(container.querySelector('[data-field-key="server.log_level"] .set-field-key')?.textContent).toBe('server.log_level')
   })
 
-  it('embeds RuntimeConfigTab under the advanced category and links voice params inside /settings', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/config/schema')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1,
-          data: {
-            ...SAMPLE_SCHEMA,
-            categories: [{
-              id: 'economy_connectors',
-              title: 'Voice & Integrations',
-              field_count: 1,
-              fields: [SAMPLE_SCHEMA.categories[0]!.fields[0]!],
-            }],
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    resetRouterForTests('/settings?section=voice')
-    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
-    const paramsLink = await vi.waitFor(() => {
-      const el = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) => a.textContent?.includes('실시간 파라미터'))
-      expect(el).toBeDefined()
-      return el!
-    })
-    expect(paramsLink.getAttribute('href')).toBe('#/settings?section=params')
-
-    // Navigating to /settings?section=toml embeds RuntimeConfigTab.
-    navigate('/settings?section=toml')
-    const advPanel = await vi.waitFor(() => {
-      const el = container.querySelector('[data-testid="settings-advanced-panel"]')
-      expect(el).not.toBeNull()
-      return el!
-    })
-    expect(advPanel.querySelector('h2')?.textContent).toContain('고급 · TOML / 실시간 파라미터')
-    expect(container.querySelector('nav button[aria-current="page"]')?.textContent).toContain('고급 · TOML / 실시간 파라미터')
-    const separator = container.querySelector('.set-nav-divider')
-    expect(separator?.getAttribute('role')).toBe('separator')
-    expect(separator?.hasAttribute('aria-hidden')).toBe(false)
-    expect(advPanel.querySelector('[role="radiogroup"][aria-label="고급 설정"]')).not.toBeNull()
-
-    // Navigating to /settings?section=params selects the params pill inside RuntimeConfigTab.
-    navigate('/settings?section=params')
-    await vi.waitFor(() => {
-      const radios = [...advPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
-      const paramsBtn = radios.find((b) => b.textContent?.includes('실시간 파라미터'))
-      expect(paramsBtn?.getAttribute('aria-checked')).toBe('true')
-    })
-
-    // Toggling inside RuntimeConfigTab stays within /settings?section=toml|params.
-    const tomlBtn = [...advPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) =>
-      b.textContent?.includes('runtime.toml'),
-    )!
-    fireEvent.click(tomlBtn)
-    await vi.waitFor(() => {
-      expect(currentRoute.peek().workspace).toBe('settings')
-      expect(currentRoute.peek().query.section).toBe('toml')
-    })
-  })
-
-  it('mounts RuntimeConfigTab with 실시간 파라미터 active when opening /settings?section=params directly', async () => {
+  it('edits the file itself on its page, and opens the live parameters by address', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {
         return jsonResponse({
@@ -1083,10 +1020,12 @@ describe('workspaces/settings', () => {
     resetRouterForTests('/settings?section=params')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
     const advPanel = await vi.waitFor(() => {
-      const el = container.querySelector('[data-testid="settings-advanced-panel"]')
+      const el = container.querySelector('[data-testid="settings-file-panel"]')
       expect(el).not.toBeNull()
       return el!
     })
+    expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('설정 파일')
+    expect(container.querySelector('.set-nav-divider')?.getAttribute('role')).toBe('separator')
     const radios = [...advPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
     const paramsBtn = radios.find((b) => b.textContent?.includes('실시간 파라미터'))!
     const tomlBtn = radios.find((b) => b.textContent?.includes('runtime.toml'))!
@@ -1108,72 +1047,6 @@ describe('workspaces/settings', () => {
     })
   })
 
-  it('keeps staged optional fields visible outside the open picker without duplication even when picker search misses', async () => {
-    const mk = (fullKey: string, label: string, valueState: string) => ({
-      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
-      table: fullKey.split('.')[0]!,
-      key: fullKey.split('.')[1]!,
-      full_key: fullKey,
-      label,
-      provenance: 'default',
-      value_state: valueState,
-      shipped_value: 'warn',
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('/api/v1/config/schema')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1,
-          data: {
-            ...SAMPLE_SCHEMA,
-            categories: [{
-              id: 'observability_ops',
-              title: 'General & UI',
-              field_count: 2,
-              fields: [
-                mk('server.opt_alpha', '선택 알파', 'optional_unset'),
-                mk('server.opt_beta', '선택 베타', 'optional_unset'),
-              ],
-            }],
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    updateSettingsDrafts('runtime', (prev) => ({
-      ...prev,
-      'server.opt_alpha': {
-        op: 'set_string',
-        table: 'server',
-        key: 'opt_alpha',
-        full_key: 'server.opt_alpha',
-        value: 'debug',
-      },
-    }))
-    resetRouterForTests('/settings?section=general')
-    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
-    const optToggle = await vi.waitFor(() => {
-      const el = container.querySelector<HTMLButtonElement>('[data-testid="settings-optional-toggle"]')
-      expect(el).not.toBeNull()
-      return el!
-    })
-    expect(optToggle.textContent).toContain('선택 항목 추가 (1개)')
-    expect(container.querySelector('[data-testid="settings-group-optional-staged"] [data-field-key="server.opt_alpha"]')).not.toBeNull()
-
-    fireEvent.click(optToggle)
-    const optSearch = container.querySelector<HTMLInputElement>('input[aria-label="선택 항목 검색"]')!
-    fireEvent.input(optSearch, { target: { value: 'beta' } })
-    expect(container.querySelector('[data-testid="settings-group-optional-staged"] [data-field-key="server.opt_alpha"]')).not.toBeNull()
-    expect(container.querySelectorAll('[data-field-key="server.opt_alpha"]')).toHaveLength(1)
-    expect(container.querySelector('[data-testid="settings-optional-picker"] [data-field-key="server.opt_beta"]')).not.toBeNull()
-
-    fireEvent.input(optSearch, { target: { value: '' } })
-    expect(container.querySelectorAll('[data-field-key="server.opt_alpha"]')).toHaveLength(1)
-    expect(container.querySelector('[data-testid="settings-optional-picker"] [data-field-key="server.opt_alpha"]')).toBeNull()
-  })
-
   it('reports clipboard copy failure without showing a check mark and confirms copy on success', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {
@@ -1193,8 +1066,9 @@ describe('workspaces/settings', () => {
       Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
       Object.defineProperty(document, 'execCommand', { value: vi.fn(() => false), configurable: true })
 
-      resetRouterForTests('/settings?section=general')
       render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => { expect(container.querySelector('[data-field-key="server.log_level"]')).not.toBeNull() })
+      fireEvent.click(container.querySelector('[data-testid="settings-toggle-key-paths"]')!)
       const copyBtn = await vi.waitFor(() => {
         const el = container.querySelector<HTMLButtonElement>('[data-field-key="server.log_level"] .set-copy-key-btn')
         expect(el).not.toBeNull()

@@ -6,9 +6,10 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from keeper_access import PAGE_SIZE, enable_wal
-from protocol import InvalidInput, decode_json, encode_output
-from studio_reply import confirmed, refused
+from keeper_access import PAGE_SIZE, enable_wal, page_window
+from lane_worker_wire import WIDEST_HOST_ID
+from protocol import Frame, InvalidInput, decode_json, encode_output
+from studio_reply import StudioReply, confirmed, refused
 
 
 READ_ONLY = frozenset({"get_arrangement", "list_arrangements", "arrangement_source"})
@@ -24,16 +25,17 @@ def source_action(record, fields=None):
 class ArrangementRequests:
     def __init__(self, project_root, frame_size, run):
         self.path = Path(project_root).absolute().parent / "keeper-arrangements" / "requests.sqlite3"
-        # The host duplicates the result in a text receipt and structured data.
-        # Reserve space for escaping, the source-note page and the MCP envelope.
-        self.record_bytes = frame_size // 8
+        self.host_frame = Frame(WIDEST_HOST_ID, frame_size)
+        self.keeper_reply = StudioReply("lane_call", self.host_frame)
         self.run = run
 
-    def call(self, kind, fields, keeper=None):
+    def call(self, kind, fields, keeper=None, *, reply=None):
+        if reply is None:
+            reply = StudioReply("lane_operator" if keeper is None else "lane_call", self.host_frame)
         readonly = kind in READ_ONLY
         def missing_store():
             if kind == "list_arrangements":
-                return confirmed({"items": [], "total": 0, "offset": fields.get("offset", 0), "next_offset": None})
+                return reply.page(page_window([], fields.get("offset", 0), 0))
             return self.missing(keeper)
         try:
             if readonly:
@@ -66,8 +68,8 @@ class ArrangementRequests:
                         seq INTEGER PRIMARY KEY, project TEXT NOT NULL, id TEXT NOT NULL,
                         draft_part_id TEXT NOT NULL, document TEXT NOT NULL, UNIQUE(project, id))""")
                 if kind == "list_arrangements":
-                    return self.page(db, fields["project_id"], fields.get("offset", 0))
-                return self.dispatch(db, kind, fields, keeper)
+                    return reply.page(self.page(db, fields["project_id"], fields.get("offset", 0)))
+                return self.dispatch(db, kind, fields, keeper, reply)
         except (OSError, sqlite3.Error, json.JSONDecodeError, InvalidInput):
             status = "failed_before_effect" if readonly else "outcome_unknown"
             return refused("unavailable", "Read the arrangement before retrying. Its store is unavailable.", status)
@@ -81,20 +83,42 @@ class ArrangementRequests:
     def page(self, db, project, offset):
         total, = db.execute("SELECT COUNT(*) FROM requests WHERE project = ?", (project,)).fetchone()
         items = []
-        byte_count = 0
         for document, in db.execute("SELECT document FROM requests WHERE project = ? ORDER BY seq DESC LIMIT ? OFFSET ?",
                                     (project, PAGE_SIZE, offset)):
             summary = decode_json(document)
             summary.pop("notes", None)
-            size = len(encode_output(summary).encode())
-            if items and byte_count + size > self.record_bytes:
-                break
-            byte_count += size
             items.append(summary)
-        following = offset + len(items)
-        return confirmed({"items": items, "total": total, "offset": offset, "next_offset": following if following < total else None})
+        return page_window(items, offset, total)
 
-    def dispatch(self, db, kind, fields, keeper):
+    def check_selection(self, record, reply):
+        # The assigned Keeper must be able to open the source together
+        # with this request, including the channel chosen by the editor.
+        if not reply.fits(confirmed(record)):
+            return refused("invalid", "Arrangement receipt exceeds the Lane reply size")
+        source = self.run(source_action(record))
+        if source["status"] != "confirmed":
+            return source
+        if not self.keeper_reply.fits(confirmed({**record, "source": source["result"]})):
+            return refused("invalid", "Arrangement and source exceed the Keeper reply size")
+        return None
+
+    @staticmethod
+    def claim_application(db, part_id):
+        # Committing the intent must release SQLite's write lock before
+        # sending anything to Studio. A recovery can run in that gap and
+        # leave exactly the same "applying" document after a lost answer.
+        # Give each attempt a durable claim. A later attempt replaces it.
+        db.execute("""CREATE TABLE IF NOT EXISTS applying (
+            draft_part_id TEXT PRIMARY KEY, attempt TEXT NOT NULL) WITHOUT ROWID""")
+        attempt = str(uuid4())
+        db.execute("INSERT OR REPLACE INTO applying VALUES (?, ?)", (part_id, attempt))
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+        # The caller keeps this transaction until the final state is saved.
+        return db.execute("DELETE FROM applying WHERE draft_part_id = ? AND attempt = ?",
+                          (part_id, attempt)).rowcount == 1
+
+    def dispatch(self, db, kind, fields, keeper, reply):
         key = (fields["project_id"], fields["request_id"])
         row = db.execute("SELECT draft_part_id, document FROM requests WHERE project = ? AND id = ?", key).fetchone()
         record = decode_json(row[1]) if row else None
@@ -108,11 +132,9 @@ class ArrangementRequests:
             if fields["end_tick"] <= fields["start_tick"]:
                 return refused("invalid", "Select a nonempty tick range")
             record = {**fields, "state": "requested"}
-            if len(encode_output(record).encode()) > self.record_bytes:
-                return refused("invalid", "Arrangement instruction exceeds the Lane reply size")
-            source = self.run(source_action(record))
-            if source["status"] != "confirmed":
-                return source
+            failure = self.check_selection(record, reply)
+            if failure:
+                return failure
             db.execute("INSERT INTO requests(project,id,draft_part_id,document) VALUES (?,?,?,?)",
                        (*key, str(uuid4()), encode_output(record)))
             return confirmed(record)
@@ -125,7 +147,7 @@ class ArrangementRequests:
             if state not in ("requested", "proposed"):
                 return confirmed(record)
             source = self.run(source_action(record, fields))
-            return confirmed({**record, "source": source["result"]}) if source["status"] == "confirmed" else source
+            return reply.page({**record, "source": source["result"]}) if source["status"] == "confirmed" else source
         part_id = row[0]
         if kind == "propose_arrangement":
             notes, part = fields["notes"], fields["new_part"]
@@ -136,33 +158,40 @@ class ArrangementRequests:
             if any(n["tick"] < record["start_tick"] or n["tick"] + n["duration"] > record["end_tick"] for n in notes):
                 return refused("invalid", "Every note must fit inside the selected tick range")
             record.update(state="proposed", new_part=part, notes=notes)
-            if len(encode_output(record).encode()) > self.record_bytes:
-                return refused("invalid", "Phrase exceeds the Lane reply size")
             view = self.run(self.phrase_action(record, part_id, "validate_phrase"))
             if view["status"] != "confirmed":
                 return view
             record["channel"] = view["result"]["channel"]
+            failure = self.check_selection(record, reply)
+            if failure:
+                return failure
         elif kind == "discard_arrangement":
             if state in ("applying", "applied"):
                 return refused("conflict", "This proposal already entered application. Check its result.")
             record["state"] = "discarded"
+            if not reply.fits(confirmed(record)):
+                return refused("invalid", "Discard receipt exceeds the Lane reply size")
         elif kind == "apply_arrangement":
             if state == "applied":
                 return confirmed(record)
             if state not in ("proposed", "applying"):
                 return refused("conflict", "Only a submitted phrase can be applied")
+            # Both revisions are hashes from the same Studio writer.
+            applied = {**record, "state": "applied", "applied_revision": record["expected_revision"]}
+            if not reply.fits(confirmed(applied)):
+                if state == "applying":
+                    return refused("unavailable", "Recover the previous save with a larger reply frame.", "outcome_unknown")
+                return refused("invalid", "Apply receipt exceeds the Lane reply size")
             if state == "proposed":
-                # Persist intent before the project writer runs. A crashed worker
-                # may leave its child finishing a CAS after the lock is released.
                 record["state"] = "applying"
                 self.update(db, key, record)
-                db.commit()
-                db.execute("BEGIN IMMEDIATE")
-                record = decode_json(db.execute("SELECT document FROM requests WHERE project = ? AND id = ?", key).fetchone()[0])
-                if record["state"] == "applied":
-                    return confirmed(record)
-                if record["state"] != "applying":
-                    return refused("conflict", "Arrangement state changed. Read it before retrying.")
+            if not self.claim_application(db, part_id):
+                current = decode_json(db.execute("SELECT document FROM requests WHERE project = ? AND id = ?", key).fetchone()[0])
+                if current["state"] == "applied":
+                    return confirmed(current)
+                if current["state"] == "applying":
+                    return refused("unavailable", "Another worker attempted the save. Recover its receipt.", "outcome_unknown")
+                return refused("conflict", "Arrangement state changed. Read it before retrying.")
             saved = self.run(self.phrase_action(record, part_id, "apply_phrase"))
             if saved["status"] != "confirmed":
                 # A proven first refusal clears our intent. After an uncertain

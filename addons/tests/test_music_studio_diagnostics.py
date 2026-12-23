@@ -278,6 +278,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
             sys.path.insert(0, path)
         try:
             import arrangement_requests
+            import lane_worker_wire
             import studio_reply
             import keeper_access
             import protocol
@@ -287,6 +288,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
                 if path in sys.path:
                     sys.path.remove(path)
         cls.arrangement_requests = arrangement_requests
+        cls.host_id = lane_worker_wire.WIDEST_HOST_ID
         cls.studio_reply = studio_reply
         cls.keeper_access = keeper_access
         cls.protocol = protocol
@@ -406,6 +408,208 @@ class MusicStudioHardeningTest(unittest.TestCase):
         with patch.object(sys, "argv", argv), patch.object(self.server, "serve_tools", run):
             self.server.main()
         return replies[0]
+
+    def confirmation_size(self, name, rpc_id, result):
+        answer = self.studio_reply.confirmed(result)
+        return len(self.protocol.reply(rpc_id, self.studio_reply.tool_reply(name, answer)))
+
+    @staticmethod
+    def selection(number=0, instruction="Bass"):
+        return {"project_id": "song", "request_id": f"arr-{number}", "expected_revision": "rev1",
+                "part_id": "bass", "start_tick": 0, "end_tick": 480,
+                "keeper": "arranger", "instruction": instruction}
+
+    def test_selection_must_fit_the_future_keeper_source_exactly(self):
+        source = {"notes": [{"tick": 12}], "name": '따옴표"\\' * 9}
+        for idx, adjustment in enumerate((-1, 0, 1)):
+            fields = self.selection(idx, '노래"\\' * 120)
+            record = {**fields, "state": "requested"}
+            shown = {**record, "source": source}
+            capacity = self.confirmation_size("lane_call", self.host_id, shown) + adjustment
+            self.assertGreater(len(self.protocol.encode_output(record).encode()), capacity // 8)
+            store = self.arrangement_requests.ArrangementRequests(
+                self.root, capacity, lambda _: self.studio_reply.confirmed(source))
+            answer = store.call("request_arrangement", fields)
+            key = {k: fields[k] for k in ("project_id", "request_id")}
+            if adjustment < 0:
+                self.assertEqual(answer["status"], "failed_before_effect")
+                self.assertEqual(store.call("get_arrangement", key)["result"]["code"], "missing")
+            else:
+                self.assertEqual(answer, self.studio_reply.confirmed(record))
+                self.assertEqual(store.call("arrangement_source", key, fields["keeper"]),
+                                 self.studio_reply.confirmed(shown))
+
+    def test_proposal_must_fit_with_the_assigned_channel_and_the_source(self):
+        source = {"notes": [{"tick": 120}], "name": "Soprano"}
+        def query(action):
+            return self.studio_reply.confirmed({"channel": 15} if action["kind"] == "validate_phrase" else source)
+        for idx, adjustment in enumerate((-1, 0)):
+            request = self.selection(idx)
+            key = {k: request[k] for k in ("project_id", "request_id")}
+            phrase = {**key, "new_part": {"name": "Lute"},
+                      "notes": [{"tick": t, "pitch": 57, "duration": 15, "velocity": 84} for t in range(0, 480, 15)]}
+            proposed = {**request, "state": "proposed", "new_part": phrase["new_part"],
+                        "notes": phrase["notes"], "channel": 15}
+            capacity = self.confirmation_size("lane_call", self.host_id, {**proposed, "source": source}) + adjustment
+            store = self.arrangement_requests.ArrangementRequests(self.root, capacity, query)
+            self.assertEqual(store.call("request_arrangement", request)["status"], "confirmed")
+            answer = store.call("propose_arrangement", phrase, "arranger")
+            self.assertEqual(answer["status"], "confirmed" if adjustment == 0 else "failed_before_effect")
+            stored = store.call("get_arrangement", key)["result"]
+            self.assertEqual(stored, proposed if adjustment == 0 else {**request, "state": "requested"})
+
+    def test_all_studio_lists_fit_the_actual_port_without_skipping_a_row(self):
+        access = self.keeper_access.KeeperAccess(self.root)
+        store = self.arrangement_requests.ArrangementRequests(
+            self.root, 262144, lambda _: self.studio_reply.confirmed({"notes": []}))
+        for i in range(5):
+            access.set_access('음악"\\' * 80 + str(i), "arranger", True)
+            access.set_access("song", '현악"\\' * 14 + str(i), True)
+            fields = self.selection(i, '보표"\\' * 20)
+            self.assertEqual(store.call("request_arrangement", fields)["status"], "confirmed")
+        for name, action in [("lane_call", "music_projects"), ("lane_operator", "project_keepers"),
+                             ("lane_operator", "list_arrangements")]:
+            def page(offset, limit):
+                args = ({"tool": action, "caller": {"kind": "keeper", "name": "arranger"},
+                         "arguments": {"offset": offset}} if name == "lane_call" else
+                        {"action": {"kind": action, "project_id": "song", "offset": offset}})
+                out = self.framed(name, args, self.protocol.Frame('한글"\n', limit))
+                return out["structuredContent"]["result"]
+            all_items = page(0, 262144)["items"]
+            self.assertEqual(len(all_items), 5)
+            partial = {"items": all_items[:3], "total": 5, "offset": 0, "next_offset": 3}
+            limit = self.confirmation_size(name, '한글"\n', partial)
+            self.assertEqual(page(0, limit), partial)
+            first = page(0, limit - 1)
+            self.assertEqual(first["items"], all_items[:2])
+            self.assertEqual(first["next_offset"], 2)
+            # The last cursor is null, not a single decimal digit.
+            last = {"items": all_items[2:], "total": 5, "offset": 2, "next_offset": None}
+            tail_limit = self.confirmation_size(name, '한글"\n', last)
+            self.assertEqual(page(2, tail_limit), last)
+            middle = page(2, tail_limit - 1)
+            self.assertEqual(middle["next_offset"], 4)
+            tail = page(middle["next_offset"], tail_limit - 1)
+            self.assertIsNone(tail["next_offset"])
+            self.assertEqual(first["items"] + middle["items"] + tail["items"], all_items)
+            one = {"items": all_items[:1], "total": 5, "offset": 0, "next_offset": 1}
+            too_small = self.confirmation_size(name, '한글"\n', one) - 1
+            self.assertEqual(page(0, too_small)["code"], "invalid")
+
+    def test_too_small_an_ack_leaves_the_arrangement_unchanged(self):
+        fields = self.selection(instruction="하나" * 88)
+        self.keeper_access.KeeperAccess(self.root).set_access("song", "arranger", True)
+        record = {**fields, "state": "requested"}
+        args = {"action": {"kind": "request_arrangement", **fields}}
+        size = self.confirmation_size("lane_operator", self.host_id, record)
+        store = self.arrangement_requests.ArrangementRequests(self.root, 262144, None)
+        key = {k: fields[k] for k in ("project_id", "request_id")}
+        with patch.object(self.server.Worker, "query", return_value=self.studio_reply.confirmed({"notes": []})):
+            for delta in (-1, 0):
+                out = self.framed("lane_operator", args, self.protocol.Frame(self.host_id, size + delta))
+                status = "failed_before_effect" if delta < 0 else "confirmed"
+                self.assertEqual(out["structuredContent"]["status"], status)
+                current = store.call("get_arrangement", key)
+                self.assertEqual(current["status"], status)
+                if delta == 0:
+                    self.assertEqual(current["result"], record)
+        discard = {"action": {"kind": "discard_arrangement", **key}}
+        size = self.confirmation_size("lane_operator", self.host_id, {**record, "state": "discarded"})
+        out = self.framed("lane_operator", discard, self.protocol.Frame(self.host_id, size - 1))
+        self.assertEqual(out["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(store.call("get_arrangement", key)["result"], record)
+
+    def test_arrangement_meter_and_note_cursors_fit_together_on_later_pages(self):
+        fields = self.selection(instruction='가사"\\' * 80)
+        key = {k: fields[k] for k in ("project_id", "request_id")}
+        notes = [{"tick": i, "velocity": (1 if i < 100 else 127)} for i in range(200)]
+        timing = [{"tick": 100 * i, "bpm": 120} for i in range(3)]
+        bars = [{"number": i + 1} for i in range(8)]
+        def run(action):
+            def window(rows, cursor, size):
+                start = action.get(cursor, 0)
+                return self.keeper_access.page_window(rows[start:start + size], start, len(rows))
+            return self.studio_reply.confirmed({"timing": window(timing, "timing_offset", 2),
+                                                "bars": window(bars, "bars_offset", 4),
+                                                "notes": window(notes, "offset", 100)})
+        record = {**fields, "state": "requested"}
+        first = {**record, "source": run({})["result"]}
+        limit = self.confirmation_size("lane_call", self.host_id, first)
+        store = self.arrangement_requests.ArrangementRequests(self.root, limit, run)
+        self.assertEqual(store.call("request_arrangement", fields)["status"], "confirmed")
+        offset, seen = 100, []
+        while offset is not None:
+            read = {**key, "offset": offset, "timing_offset": 1, "bars_offset": 4}
+            out = store.call("arrangement_source", read, "arranger")["result"]
+            self.assertLessEqual(self.confirmation_size("lane_call", self.host_id, out), limit)
+            page = out["source"]
+            self.assertEqual(page["timing"]["items"], timing[1:])
+            self.assertEqual(page["bars"]["items"], bars[4:])
+            self.assertEqual(page["notes"]["offset"], offset)
+            self.assertTrue(page["notes"]["items"])
+            seen.extend(page["notes"]["items"])
+            offset = page["notes"]["next_offset"]
+        self.assertEqual(seen, notes[100:])
+
+    def proposed_arrangement(self, apply):
+        def query(action):
+            if action["kind"] == "validate_phrase":
+                return self.studio_reply.confirmed({"channel": 15})
+            if action["kind"] == "arrangement_source":
+                return self.studio_reply.confirmed({"notes": []})
+            self.assertEqual(action["kind"], "apply_phrase")
+            return apply(action)
+
+        store = self.arrangement_requests.ArrangementRequests(self.root, 262144, query)
+        fields = self.selection(instruction="멜로디" * 90)
+        key = {k: fields[k] for k in ("project_id", "request_id")}
+        phrase = {**key, "new_part": {"name": "Lute"},
+                  "notes": [{"tick": 12, "pitch": 57, "duration": 15, "velocity": 84}]}
+        self.assertEqual(store.call("request_arrangement", fields)["status"], "confirmed")
+        self.assertEqual(store.call("propose_arrangement", phrase, "arranger")["status"], "confirmed")
+        return store, key
+
+    def test_interleaved_application_cannot_reject_an_earlier_save(self):
+        saves = []
+        def publish(action):
+            saves.append(action["draft_part_id"])
+            return self.studio_reply.refused("unavailable", "Lost answer", "outcome_unknown")
+        other, key = self.proposed_arrangement(publish)
+        first = self.arrangement_requests.ArrangementRequests(
+            self.root, 262144, lambda _: self.studio_reply.refused("missing", "Project moved"))
+        # Enter on a second connection after the durable intent is visible,
+        # before the first caller reacquires the write transaction.
+        connect = sqlite3.connect
+        class Interleaved(sqlite3.Connection):
+            def commit(connection):
+                super().commit()
+                with patch.object(sqlite3, "connect", connect):
+                    self.assertEqual(other.call("apply_arrangement", key)["status"], "outcome_unknown")
+        with patch.object(sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Interleaved, **kw)):
+            answer = first.call("apply_arrangement", key)
+        self.assertEqual(len(saves), 1)
+        self.assertEqual(answer["status"], "outcome_unknown")
+        self.assertEqual(other.call("get_arrangement", key)["result"]["state"], "applying")
+        self.assertEqual(other.call("discard_arrangement", key)["result"]["code"], "conflict")
+
+    def test_apply_budget_cannot_cancel_an_uncertain_attempt(self):
+        attempts = []
+        def publish(action):
+            attempts.append(action)
+            return self.studio_reply.refused("unavailable", "Lost answer", "outcome_unknown")
+        store, key = self.proposed_arrangement(publish)
+        args = {"action": {"kind": "apply_arrangement", **key}}
+        frame = self.protocol.Frame(self.host_id, 390)
+        with patch.object(self.server.Worker, "query") as query:
+            refused = self.framed("lane_operator", args, frame)
+            self.assertEqual(refused["structuredContent"]["status"], "failed_before_effect")
+            self.assertEqual(store.call("get_arrangement", key)["result"]["state"], "proposed")
+            self.assertEqual(store.call("apply_arrangement", key)["status"], "outcome_unknown")
+            retry = self.framed("lane_operator", args, frame)
+            self.assertEqual(retry["structuredContent"]["status"], "outcome_unknown")
+            self.assertEqual(store.call("get_arrangement", key)["result"]["state"], "applying")
+            query.assert_not_called()
+        self.assertEqual(len(attempts), 1)
 
     def test_revoke_checks_actual_ack_before_persisting(self):
         access = self.keeper_access.KeeperAccess(self.root)

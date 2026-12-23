@@ -73,7 +73,7 @@ let required name fields =
   | Some (`String value) when String.trim value <> "" && String.is_valid_utf_8 value -> Ok value
   | _ -> Error (name ^ " must be a nonblank UTF-8 string")
 
-let optional name fields =
+let optional_text name fields =
   match List.assoc_opt name fields with
   | None | Some `Null -> Ok None
   | Some (`String value) when String.trim value <> "" && String.is_valid_utf_8 value -> Ok (Some value)
@@ -164,8 +164,8 @@ let revision_of_json json =
   let* author = required "author" fields in
   let* created_at = required "created_at" fields in
   let* format = format_of_json (Option.value ~default:`Null (List.assoc_opt "format" fields)) in
-  let* task_id = optional "task_id" fields in
-  let* goal_id = optional "goal_id" fields in
+  let* task_id = optional_text "task_id" fields in
+  let* goal_id = optional_text "goal_id" fields in
   let* body = match List.assoc_opt "body" fields with
     | Some json ->
       (match Tool_output.normalized_artifact_ref_of_json json with

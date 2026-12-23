@@ -343,8 +343,7 @@ end
 
 val claim_error_to_string : claim_error -> string
 val core_error_of_claim_error : claim_error -> Agent_core.Error.t
-(** Preserve an operator-held input rejection as a typed MASC recovery cause.
-    Other claim refusals retain the official-client claim configuration error. *)
+(** The configuration error a turn fails with when its claim is refused. *)
 
 type superseded_input_rejection =
   | Not_superseding_input_rejection
@@ -485,10 +484,9 @@ val claim :
 (** Claim the next exact turn. A terminal binding may start fresh when its
     declared client kind or runtime id changes. Resuming the same settled
     client/runtime requires an identical tool surface. A same-process Start,
-    Active, or Turn_inflight phase rejects a concurrent claim. A completed
-    failure observation other than [Input_rejected] may be superseded atomically
-    by a fresh-session claim. Same-identity [Input_rejected] remains held for
-    explicit recovery resolution. *)
+    Active, or Turn_inflight phase rejects a concurrent claim. A claim over a
+    completed failure observation supersedes it atomically with a fresh
+    session. *)
 
 val mark_active :
   base_path:string ->

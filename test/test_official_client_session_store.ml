@@ -424,9 +424,9 @@ let test_duplicate_claim_and_cas_are_fail_closed () =
 
 (* A deployment that adds a tool or edits a descriptor moves the surface
    digest. Before this, a settled session then refused every turn with
-   "tool surface changed before session resume", and had no way out: [Settled]
-   never becomes [Recovery_required], so the resolve endpoint had no id to act
-   on. Live fleet went 99.0% -> 71.4% on one such deploy (#27992). *)
+   "tool surface changed before session resume", and had no way out: a
+   [Settled] session was never replaced. Live fleet went 99.0% -> 71.4% on one
+   such deploy (#27992). *)
 let test_moved_tool_surface_starts_fresh () =
   with_workspace "masc-official-client-store-surface-" (fun base_path ->
     let keeper_name = "surface" in
@@ -2241,6 +2241,35 @@ let test_restart_fresh_leaves_the_frontier_unacknowledged () =
     | None -> fail "restart dropped the frontier")
 ;;
 
+(* A frontier the vendor session holds is not this claim's to re-certify, so
+   releasing the claim returns it as the claim wrote it. *)
+let test_release_leaves_a_vendor_held_frontier_alone () =
+  with_workspace "masc-release-held-" (fun base_path ->
+    let keeper_name = "release-held" in
+    let session_id = "conversation-1" in
+    let context_frontier = Some { message_count = 2; delivery = Held_by_vendor_session;
+      acknowledged_turn = None; held_context = [] } in
+    let claim ~expected ~updated_at =
+      claim_with_context_frontier ~context_frontier ~base_path ~keeper_name ~expected
+        ~client_kind:Codex ~owner_epoch ~runtime_id:"codex.default"
+        ~tool_surface_sha256:empty_surface ~updated_at |> Result.get_ok in
+    let active = mark_active ~base_path ~keeper_name
+      ~expected:(claim ~expected:None ~updated_at:1.) ~session_id ~updated_at:2. |> Result.get_ok in
+    let starting = mark_turn_starting ~base_path ~keeper_name ~expected:active
+      ~session_id ~updated_at:3. |> Result.get_ok in
+    let started = mark_turn_started ~base_path ~keeper_name ~expected:starting ~session_id
+      ~turn_id:"turn-1" ~turn_count:starting.turn_count ~updated_at:4. |> Result.get_ok in
+    let settled = settle ~base_path ~keeper_name ~expected:started ~session_id
+      ~turn_id:"turn-1" ~updated_at:5. |> Result.get_ok in
+    let resumed = claim ~expected:(Some settled) ~updated_at:6. in
+    let released = release_transient ~base_path ~keeper_name ~expected:resumed
+      ~failure:Pre_dispatch_failed ~released_at:7. |> Result.get_ok in
+    check bool "the settled conversation is back" true
+      (released.phase = Settled { session_id; turn_id = "turn-1" });
+    check bool "its frontier is the claim's" true
+      (released.context_frontier = resumed.context_frontier))
+;;
+
 let test_retryable_terminal_requires_acknowledged_identity () =
   with_workspace "masc-retryable-terminal-" (fun base_path ->
     let keeper_name = "retryable-terminal" in
@@ -2474,6 +2503,8 @@ let () =
             test_a_held_section_no_layer_names_refuses_load_and_preflight
         ; test_case "restart fresh leaves the frontier unacknowledged" `Quick
             test_restart_fresh_leaves_the_frontier_unacknowledged
+        ; test_case "a release leaves a vendor-held frontier alone" `Quick
+            test_release_leaves_a_vendor_held_frontier_alone
         ; test_case "changed canonical source claims a fresh session" `Quick
             test_changed_canonical_source_claims_a_fresh_session
         ; test_case "unchanged canonical source still resumes" `Quick

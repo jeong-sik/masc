@@ -350,7 +350,7 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 - hook이 꼴을 바꿀 때 blob 하나를 쓰고 파일과 부모 폴더를 fsync한다. 크기는 `Inline` 글과 같다. 11-07 첫 번째 사고라면 약 12 MB다. 비용은 재지 않았다.
 - 호출 하나를 찾으려면 blob을 앞에서부터 나눠 읽어야 한다. receipt마다 따로 읽는 꼴은 버렸다(§11의 9).
 - 이 RFC가 배포되기 전에는 #49698이 receipt 하나를 흉내 값 기준 약 36분의 1로 줄인다. 그 사이 다시 잠기면 11-07처럼 receipt를 옮긴다.
-  - 배포 뒤 floor 거절로 이미 잠긴 Keeper는 `restart_fresh` 한 번이면 풀린다. 다음 run의 첫 요청이 넘치면 hook이 꼴을 바꾼다. receipt를 옮길 필요가 없다.
+  - 배포 뒤 floor 거절로 이미 잠긴 Keeper는 다음 run이 새 세션으로 시작해 저절로 풀린다. 그 run의 첫 요청이 넘치면 hook이 꼴을 바꾼다. receipt를 옮길 필요가 없다.
 
 ## 10. Rocq 형식 모델과 추출 코드
 
@@ -461,7 +461,6 @@ PR A와 PR B는 이 PR 위에 `gh stack`으로 쌓는다.
 
 **5. 배포 뒤(운영자 승인)**
 
-- 이미 잠긴 Keeper에 `restart_fresh`를 한 번 보낸다.
 - 시험용 base path의 Keeper에 11-07 백업 receipt 248개를 넣고 한 턴을 돌린다. floor 거절 없이 끝나는지, outbox가 비는지 본다.
 
 **6. 마무리**

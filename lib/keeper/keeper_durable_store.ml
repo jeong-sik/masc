@@ -436,8 +436,7 @@ let official_client_session_store =
   { store = "official-client session state"
   ; on_refusal =
       "every turn of that keeper fails before the provider call, because the \
-       Claude Code, Codex and Antigravity runtimes cannot plan a claim, and \
-       the operator's Restart_fresh reads the same file first"
+       Claude Code, Codex and Antigravity runtimes cannot plan a claim"
   ; scan =
       (fun ~base_path ->
          Keeper_official_client_session_store.stored_bindings ~base_path

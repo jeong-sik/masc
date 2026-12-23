@@ -369,7 +369,7 @@ let test_retry_action () =
   with_composite "retry-action" @@ fun trace append _ read ->
   append (composite_failure ~trace ~turn:5 ~at:"2026-01-01T00:00:00Z" ~code:"api_error_rate_limited"
     [ "operator_disposition", `String "retry_later"
-    ; "operator_disposition_reason", `String "transient_runtime_retry"
+    ; "operator_disposition_reason", `String "provider_runtime_error"
     ; "error", `Assoc ["kind", `String "provider"] ]);
   let open Yojson.Safe.Util in
   let state = read () in

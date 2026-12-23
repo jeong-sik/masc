@@ -1,12 +1,24 @@
 import { act, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthStateForTests } from '../../core/auth'
+import type { ObserverFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { connectorTimelinePath, connectorTimelineTarget, type ConnectorTimelineTarget } from '../../routes/paths'
 import { resolveRoute } from '../../routes/router'
 import { renderInShell } from '../../test-support/relay-shell'
 import { ConnectorFeed } from './connector-feed'
+import { NEWS_DELAY_MS, waitingPosts } from './connector-feed-read'
+
+const frameListeners = vi.hoisted(() => new Set<(frame: ObserverFrame) => void>())
+vi.mock('../../core/observer', async () => ({
+  ...await vi.importActual<typeof import('../../core/observer')>('../../core/observer'),
+  subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+    frameListeners.add(listener)
+    return () => { frameListeners.delete(listener) }
+  },
+  subscribeObserverReconnect: () => () => {},
+}))
 
 const SEEN = 'feed.seen'
 const DAY = 1_766_000_000
@@ -57,14 +69,14 @@ interface PageFixture {
 }
 
 /** Answers each read from `pages`, by the cursor it asks after and the Keepers it names. */
-function serve(answer: (variables: { after?: string | null; keepers?: string[] | null }) => PageFixture | Response) {
+function serve(answer: (variables: { after?: string | null; keepers?: string[] | null }) => PageFixture | Response | Promise<PageFixture>) {
   const asked: { after?: string | null; keepers?: string[] | null }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost')
     if (!url.searchParams.get('operationName')?.startsWith('ConnectorFeed')) return Response.json({})
     const variables = JSON.parse(url.searchParams.get('variables') ?? '{}') as (typeof asked)[number]
     asked.push(variables)
-    const page = answer(variables)
+    const page = await answer(variables)
     if (page instanceof Response) return page
     const oldest = page.turns.at(-1)?.at ?? 0
     return Response.json({ data: { connectorTurns: {
@@ -75,6 +87,20 @@ function serve(answer: (variables: { after?: string | null; keepers?: string[] |
     } } })
   }))
   return asked
+}
+
+/** Lets the time from a finished turn's notice to the look for its post go by. */
+async function finishTurn(during: () => void = () => {}) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    for (const listener of frameListeners) {
+      listener({ data: { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'keeper_turns' } } as ObserverFrame)
+    }
+    during()
+    await act(() => vi.advanceTimersByTimeAsync(NEWS_DELAY_MS))
+  } finally {
+    vi.useRealTimers()
+  }
 }
 
 /** Reports the elements the feed watches, so a test can bring one onto the screen. */
@@ -372,6 +398,110 @@ describe('connector feed', () => {
     expect(asked.map(({ keepers }) => keepers ?? null)).toEqual([null, ['beta'], null])
   })
 
+  it('draws the list it read before at once, and what is newer when the server answers', async () => {
+    serve(() => ({ turns: [{ at: 100 }] }))
+    const first = feed()
+    await first.findByText('post 100')
+    first.unmount()
+
+    let answer = (_page: PageFixture) => {}
+    serve(() => new Promise(resolve => { answer = resolve }))
+    const second = feed()
+    expect(texts(list(second))).toEqual(['post 100'])
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    answer({ turns: [{ at: 200 }, { at: 100 }] })
+    await second.findByText('post 200')
+    expect(texts(list(second))).toEqual(['post 200', 'post 100'])
+  })
+
+  it('shows a picked Keeper what the whole list has of it until its own list is read', async () => {
+    let answer = (_page: PageFixture) => {}
+    serve(({ keepers }) => keepers == null
+      ? { turns: [{ at: 300 }, { at: 200, keeper: 'beta' }], next: 'page-2', unread: [['gamma', 'bad line']] }
+      : new Promise(resolve => { answer = resolve }))
+    const view = feed({ connected: ['alpha', 'beta'] })
+    await view.findByText('post 300')
+    fireEvent.click(within(view.getByRole('group', { name: 'Keeper 고르기' })).getByRole('button', { name: /beta/ }))
+    expect(texts(list(view))).toEqual(['post 200'])
+    expect(list(view).getByText('글을 불러오는 중…')).toBeTruthy()
+    // What the whole list says of its pages is not said of this Keeper's.
+    expect(list(view).queryByText('이전 글 더 보기')).toBeNull()
+    expect(list(view).queryByText(/기록을 다 읽지 못한/)).toBeNull()
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    answer({ turns: [{ at: 200, keeper: 'beta' }, { at: 50, keeper: 'beta' }] })
+    await view.findByText('post 50')
+    expect(texts(list(view))).toEqual(['post 200', 'post 50'])
+    expect(list(view).queryByText('글을 불러오는 중…')).toBeNull()
+  })
+
+  it('counts the posts that came, and leaves the list alone until the reader asks for them', async () => {
+    let turns: readonly TurnFixture[] = [{ at: 100 }]
+    serve(() => ({ turns }))
+    const view = feed()
+    await view.findByText('post 100')
+    await finishTurn()
+    expect(view.queryByRole('button', { name: /보기$/ })).toBeNull()
+
+    turns = [{ at: 300 }, { at: 200 }, { at: 100 }]
+    await finishTurn()
+    const waiting = await view.findByRole('button', { name: '새 글 2개 보기' })
+    expect(texts(list(view))).toEqual(['post 100'])
+    fireEvent.click(waiting)
+    await view.findByText('post 300')
+    expect(texts(list(view))).toEqual(['post 300', 'post 200', 'post 100'])
+    expect(view.queryByRole('button', { name: /보기$/ })).toBeNull()
+  })
+
+  it('says when it cannot tell whether newer posts came, and keeps the list', async () => {
+    let down = false
+    serve(() => down ? Response.json({ errors: [{ message: 'not now' }] }) : { turns: [{ at: 100 }] })
+    const view = feed()
+    await view.findByText('post 100')
+    down = true
+    await finishTurn()
+    expect((await view.findByText(/새 글이 있는지 확인하지 못했습니다/)).textContent).toContain('not now')
+    expect(texts(list(view))).toEqual(['post 100'])
+  })
+
+  it('does not look for newer posts while its tab is hidden, and looks once it is shown', async () => {
+    const asked = serve(() => ({ turns: [{ at: 100 }] }))
+    const view = feed()
+    await view.findByText('post 100')
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await finishTurn()
+    expect(asked).toHaveLength(1)
+    await finishTurn(() => {
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(asked).toHaveLength(2))
+  })
+
+  it('reads the page before as the reader comes near the end, until a page brings no post', async () => {
+    const pages: Record<string, PageFixture> = {
+      '': { turns: [{ at: 300 }], next: 'page-2' },
+      'page-2': { turns: [{ at: 200 }], next: 'page-3' },
+      'page-3': { turns: [], next: 'page-4', lookedBackTo: 50 },
+      'page-4': { turns: [{ at: 40 }] },
+    }
+    const asked = serve(({ after }) => pages[after ?? '']!)
+    const bring = watchScreen()
+    const view = feed()
+    const end = async () => {
+      await older(view)
+      bring(view.container.querySelector('.cf-near-end')!)
+    }
+    await end()
+    await view.findByText('post 200')
+    await end()
+    await waitFor(() => expect(asked).toHaveLength(3))
+    await end()
+    expect(asked.map(({ after }) => after ?? null)).toEqual([null, 'page-2', 'page-3'])
+    fireEvent.click(await older(view))
+    await view.findByText('post 40')
+  })
+
   it('says how far it looked when a page holds no post, and reads on from there', async () => {
     const asked = serve(({ after }) => after == null
       ? { turns: [], next: 'before-the-quiet-hours', lookedBackTo: 100 } : { turns: [{ at: 50 }] })
@@ -423,6 +553,21 @@ describe('connector feed', () => {
     await readAgain(view)
     await view.findByRole('alert')
     expect(view.queryByText('post 100')).toBeNull()
+  })
+})
+
+describe('posts the list does not have', () => {
+  const ids = (count: number, from = 0) => Array.from({ length: count }, (_, n) => `turn-${from + n}`)
+
+  it.each([
+    ['none when the list has them all', ids(50), ids(50), { count: 0, more: false }],
+    ['the ones above the list', ids(50), ids(50, 2), { count: 2, more: false }],
+    ['one between two loaded posts', ['a', 'late', 'b'], ['a', 'b'], { count: 1, more: false }],
+    ['not the ones after the last loaded post', ['a', 'b', 'older'], ['a', 'b'], { count: 0, more: false }],
+    ['at least a page when no loaded post is on it', ids(50), ids(50, 100), { count: 50, more: true }],
+    ['every one when the list is empty', ['a'], [], { count: 1, more: false }],
+  ])('counts %s', (_what, newest, loaded, expected) => {
+    expect(waitingPosts(newest, new Set(loaded))).toEqual(expected)
   })
 })
 

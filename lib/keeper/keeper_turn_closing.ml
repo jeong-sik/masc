@@ -88,13 +88,18 @@ let decode ~at row =
        Error (Printf.sprintf "the row at byte %d: %s" at (Journal.decode_failure_to_string failure)))
 ;;
 
+(* What the journals read last held, by the version of the file. The journal of
+   a finished turn is written no more, and a page of the feed reads fifty. *)
+let kept : t File_version_cache.Strict.t = File_version_cache.Strict.create ~max_entries:1024 ()
+
 let read ~base_path ~keeper_name ~turn_ref =
   let path = Journal.turn_journal_path ~base_dir:base_path ~keeper_name ~turn_ref in
-  match
-    Scan.fold_back_from_end_decoded path ~rows_per_read ~decode ~init:Between_blocks ~f:back
-  with
-  | Ok None -> Ok No_journal
-  | Ok (Some (Scan.Reached_end (Between_blocks | In_block _))) -> Ok Nothing_written
-  | Ok (Some (Scan.Stopped closing)) -> closing
-  | Error error -> Error (Scan.error_to_string error)
+  File_version_cache.Strict.load_lstat_regular kept path ~decode:(fun () ->
+    match
+      Scan.fold_back_from_end_decoded path ~rows_per_read ~decode ~init:Between_blocks ~f:back
+    with
+    | Ok None -> Ok No_journal
+    | Ok (Some (Scan.Reached_end (Between_blocks | In_block _))) -> Ok Nothing_written
+    | Ok (Some (Scan.Stopped closing)) -> closing
+    | Error error -> Error (Scan.error_to_string error))
 ;;

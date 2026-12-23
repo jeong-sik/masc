@@ -385,10 +385,9 @@ let test_fold_spans_reads_the_rows_of_wanted_tools () =
   let seen =
     require_ok "fold"
       (Keeper_tool_call_index.fold_spans ~store
-         ~spans:[ span "alpha"; span "beta" ]
+         ~start:(fun ~ledger_from:_ -> [ span "alpha"; span "beta" ], [])
          ~wants:(fun ~keeper_name ~tool ->
            List.mem (keeper_name, tool) [ ("alpha", "mail"); ("beta", "shell") ])
-         ~init:[]
          ~f:(fun seen ~keeper_name row ->
            (keeper_name, Yojson.Safe.Util.(to_float (member "ts" row))) :: seen))
   in
@@ -417,12 +416,32 @@ let test_a_name_the_first_read_cuts_is_not_mistaken () =
   let handed_over =
     require_ok "fold"
       (Keeper_tool_call_index.fold_spans ~store
-         ~spans:[ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ]
+         ~start:(fun ~ledger_from:_ ->
+           [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ], 0)
          ~wants:(fun ~keeper_name:_ ~tool -> String.equal tool "mail")
-         ~init:0
          ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> count + 1))
   in
   Alcotest.(check int) "every row is of the wanted tool" rows handed_over
+
+let test_fold_spans_starts_from_what_the_ledger_holds () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ row "beta" 100.0 [ tool "mail" ]; row "alpha" 101.0 [ tool "mail" ] ]
+  in
+  let fold start =
+    Keeper_tool_call_index.fold_spans ~store ~start
+      ~wants:(fun ~keeper_name:_ ~tool:_ -> true)
+      ~f:(fun (oldest, rows) ~keeper_name:_ (_ : Yojson.Safe.t) -> oldest, rows + 1)
+  in
+  let window ~from ~until = { Keeper_tool_call_index.keeper_name = "alpha"; from; until } in
+  Alcotest.(check (pair (option (float 0.0)) int))
+    "the oldest row of any Keeper, and the rows of the window" (Some 100.0, 1)
+    (require_ok "fold" (fold (fun ~ledger_from -> [ window ~from:0.0 ~until:1000.0 ], (ledger_from, 0))));
+  Alcotest.(check bool) "a window that ends before it starts is refused" true
+    (Result.is_error (fold (fun ~ledger_from -> [ window ~from:2.0 ~until:1.0 ], (ledger_from, 0))));
+  Alcotest.(check bool) "the refusal does not cost the index" true
+    (Sys.file_exists (Keeper_tool_call_index.database_path ~ledger_dir))
 
 (* The last row is passed over by its tool, so nothing reads as far as the end
    it loses. The rows are read again from the file as it is now. *)
@@ -438,14 +457,14 @@ let test_a_file_cut_under_a_read_is_read_again () =
   let handed_over =
     require_ok "fold"
       (Keeper_tool_call_index.fold_spans ~store
-         ~spans:[ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ]
+         ~start:(fun ~ledger_from:_ ->
+           [ { Keeper_tool_call_index.keeper_name = "alpha"; from = 0.0; until = 1000.0 } ], 0)
          ~wants:(fun ~keeper_name:_ ~tool ->
            if String.equal tool "shell" && not !cut
            then (
              cut := true;
              Unix.truncate path (String.length first + 500));
            String.equal tool "mail")
-         ~init:0
          ~f:(fun count ~keeper_name:_ (_ : Yojson.Safe.t) -> incr reads; count + 1))
   in
   Alcotest.(check bool) "the file was cut while it was read" true !cut;
@@ -483,6 +502,8 @@ let () =
             test_rows_between_on_an_empty_ledger;
           Alcotest.test_case "fold_spans hands over the rows of wanted tools" `Quick
             test_fold_spans_reads_the_rows_of_wanted_tools;
+          Alcotest.test_case "fold_spans starts from what the ledger holds" `Quick
+            test_fold_spans_starts_from_what_the_ledger_holds;
           Alcotest.test_case "a name the first read cuts is not mistaken" `Quick
             test_a_name_the_first_read_cuts_is_not_mistaken;
           Alcotest.test_case "a file cut under a read is read again" `Quick

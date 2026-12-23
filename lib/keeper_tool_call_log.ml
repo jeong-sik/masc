@@ -1600,11 +1600,13 @@ let read_between ?keeper_name ~from ~until ~limit () =
     Keeper_tool_call_index.rows_between ~store ?keeper_name ~from ~until ~limit ()
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
-let fold_spans ~spans ~wants ~init ~f =
+let fold_spans ~start ~wants ~f =
   match store () with
-  | None -> Ok init
+  | None ->
+    let (_ : Keeper_tool_call_index.span list), init = start ~ledger_from:None in
+    Ok init
   | Some store ->
-    Keeper_tool_call_index.fold_spans ~store ~spans ~wants ~init ~f
+    Keeper_tool_call_index.fold_spans ~store ~start ~wants ~f
     |> Result.map_error (fun detail -> Index_unavailable detail)
 
 

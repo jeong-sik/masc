@@ -938,7 +938,8 @@ let test_the_autosave_takes_back_the_jobs_a_restore_wrote () =
       left)
 ;;
 
-(* The default order is there, and it calls Codex alone, which does not judge. *)
+(* The default order is there. The one server it calls answers Keepers and does no
+   job, as the catalog does not know it. *)
 let test_a_job_back_in_the_default_order_may_have_nobody () =
   with_base (fun ~base_path ~keepers:_ ~config ->
     write_file
@@ -946,18 +947,18 @@ let test_a_job_back_in_the_default_order_may_have_nobody () =
       {|[runtime]
 default = "main"
 
-[providers.coder]
-display-name = "Coder"
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-account-home = "/nowhere/coder"
-max-concurrent = 1
+[providers.own]
+display-name = "Own server"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 60.0
 
-[runtime.services.codex.models."gpt-6.2-sol"]
-max-context = 272000
+[runtime.services.own.models.tiny]
+max-context = 65536
+tools-support = true
 
 [runtime.orders.main]
-steps = [{ service = "codex", model = "gpt-6.2-sol" }]
+steps = [{ service = "own", model = "tiny" }]
 
 [runtime.exact_output_lanes.librarian_exact]
 enabled = false
@@ -966,8 +967,10 @@ enabled = false
 enabled = false
 |};
     let now = or_fail (Preset.capture ~base_path ~name:"now" ~description:"") in
-    Alcotest.check back_to_default_rows "each is judged by whom the order calls"
-      [ "librarian_exact", (false, None); "verifier_exact", (false, Some "ABLE_ACCOUNT") ]
+    Alcotest.check back_to_default_rows "nobody the order calls can do either"
+      [ "librarian_exact", (false, Some "ABLE_ACCOUNT")
+      ; "verifier_exact", (false, Some "ABLE_ACCOUNT")
+      ]
       (back_to_default ~base_path { now with lanes = [] }))
 ;;
 

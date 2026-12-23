@@ -75,7 +75,7 @@ the product.
 | [`turn_fsm`](turn_fsm/) | `lib/turn_fsm/turn_fsm.ml` |
 | [`agent_lifecycle`](agent_lifecycle/) | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` |
 | [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` |
-| [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` |
+| [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml`, `lib/server/server_dashboard_http_composite_claims.ml` |
 | [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
 | [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |
 | [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
@@ -391,6 +391,14 @@ freeze contract. The scheduler cannot guarantee that a pending child will
 run, return or recover from an ambiguous store failure.
 
 ### Keeper turn admission
+
+[Composite recommendations](keeper_state_machine/KeeperStateMachineLaws.v)
+use `Advice.recommend`. A diagnosed effect takes priority over a restart.
+Recovery requires a confirmed crash with no active turn, pause, stop request
+or blocker. Only a running Keeper with overdue pending work gets the idle
+probe. The observer checks the lifecycle, reads one pending queue and uses
+the configured age threshold. These observations and the operator's final
+authorization to act are outside the proof.
 
 [The phase gate](keeper_state_machine/Composition.v) uses the stop cell
 and phase of the same registry entry. `Keeper_unified_turn_phase_gate`

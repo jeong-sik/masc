@@ -423,3 +423,76 @@ let plan_turn executable stopped read_phase lookup =
     else let p = read_phase entry in
          if executable p then Phase_executable p else Phase_not_executable p
   | None -> Registry_phase_missing
+
+module Advice =
+ struct
+  type activity =
+  | In_progress
+  | Waiting_empty
+  | Waiting_queued of bool
+  | Not_running
+
+  type blocker =
+  | Effect
+  | Setup
+  | Operator
+
+  type response =
+  | Inspect_effect
+  | Inspect_setup
+  | Inspect_operator_action
+  | Inspect_stop
+  | Inspect_idle
+  | Inspect_stall
+  | Inspect_mismatch
+  | No_response
+
+  (** val assess : phase -> activity -> response **)
+
+  let assess lifecycle work =
+    match lifecycle with
+    | Offline -> No_response
+    | Running ->
+      (match work with
+       | In_progress -> No_response
+       | Waiting_empty -> No_response
+       | Waiting_queued overdue ->
+         if overdue then Inspect_idle else No_response
+       | Not_running -> No_response)
+    | Draining -> No_response
+    | Paused -> No_response
+    | Stopped -> No_response
+    | Crashed ->
+      (match work with
+       | In_progress -> No_response
+       | Waiting_empty -> No_response
+       | Waiting_queued _ -> No_response
+       | Not_running -> Inspect_stall)
+    | Restarting -> No_response
+
+  (** val recommend :
+      phase option -> activity -> bool -> bool -> blocker option -> response **)
+
+  let recommend observed work stop paused = function
+  | Some b ->
+    (match b with
+     | Effect -> Inspect_effect
+     | Setup -> Inspect_setup
+     | Operator -> Inspect_operator_action)
+  | None ->
+    if stop
+    then (match observed with
+          | Some p ->
+            (match p with
+             | Offline -> Inspect_stop
+             | Running -> Inspect_stop
+             | Draining -> Inspect_stop
+             | Paused -> Inspect_stop
+             | Stopped -> No_response
+             | Crashed -> Inspect_stop
+             | Restarting -> Inspect_stop)
+          | None -> Inspect_stop)
+    else (match observed with
+          | Some p -> if paused then No_response else assess p work
+          | None -> Inspect_mismatch)
+ end

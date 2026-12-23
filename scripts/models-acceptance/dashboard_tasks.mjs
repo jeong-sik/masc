@@ -124,7 +124,8 @@ async function save(act) {
 }
 async function menu() {
   await click(page.locator('nav').getByText('모델', { exact: true }).first())
-  await page.getByTestId('models-order').first().waitFor({ timeout: OPEN_MS })
+  // Without an order, the form of the first one stands open.
+  await page.getByTestId('models-order').or(page.getByTestId('models-new-order')).first().waitFor({ timeout: OPEN_MS })
   await page.waitForTimeout(SETTLE_MS)
 }
 const read = async (locator) => (await locator.allInnerTexts()).map((said) => said.replace(/\s+/g, ' ').trim())
@@ -299,6 +300,42 @@ const tasks = {
     const changed = (await read(line)).join(' ')
     await save(() => click(button('되돌리기', line)))
     return { changed, back: (await read(line)).join(' ') }
+  },
+  'on-no-order': async ({ keepers }) => {
+    const said = {}
+    for (const name of Object.keys(keepers)) {
+      await click(page.locator(`button[data-keeper="${name}"]`))
+      const head = page.getByTestId('keeper-meta-popover')
+      await click(page.getByTestId('keeper-meta-menu'))
+      await head.locator('.kp-models p').first().waitFor()
+      said[`the head of ${name}`] = (await read(head)).join(' ')
+      await click(page.getByTestId('keeper-meta-menu'))
+      await click(page.locator('.kp-tabs').getByText('설정', { exact: true }))
+      const card = page.getByTestId('keeper-order-card')
+      await card.locator('p:not([role="status"])').first().waitFor()
+      said[`the settings of ${name}`] = (await read(card)).join(' ')
+    }
+    await menu()
+    said.list = (await read(page.getByTestId('models-no-order'))).join(' ')
+    for (const name of Object.keys(keepers)) {
+      await click(keeper(name))
+      said[name] = (await read(page.getByTestId('models-keeper-reason'))).join(' ')
+    }
+    return said
+  },
+  'first-order': async ({ model }) => {
+    await menu()
+    await click(option(model))
+    await save(() => click(button('만들기')))
+  },
+  'everybody-over': async (want) => {
+    await tasks['first-order'](want)
+    await click(page.getByTestId('models-order').getByRole('button', { name: /순서 고치기$/ }))
+    await save(() => click(page.getByRole('menuitem', { name: '모든 Keeper가 쓰기' })))
+  },
+  'everybody-back': async (want) => {
+    await tasks['everybody-over'](want)
+    await save(() => click(button('되돌리기', page.getByTestId('models-undo'))))
   },
   window: async ({ order: name }) => {
     await menu()

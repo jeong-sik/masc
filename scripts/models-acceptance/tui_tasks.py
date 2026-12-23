@@ -29,6 +29,7 @@ NOT_SAVED = "아직 저장하지 않았습니다"
 MORE = "계정에서 더 찾기"
 # A step that goes with an account, on the list in the window that asks about it.
 LOST = re.compile(r"^ [ ▎]\s+「[^」]+」 (순서|작업) \d+번$")
+NO_ORDER = "순서를 쓰지 않는 Keeper"
 CONNECTED = "계정을 연결했습니다"
 ANSWERED = "답했습니다"
 # The letters somebody types to find a thing on a list: the part of its name that tells it from the ones around it.
@@ -245,6 +246,33 @@ def undo(at: Models, want: Want) -> None:
     at.save(lambda: at.person.press("u"))
 
 
+def on_no_order(at: Models, want: Want) -> Mapping[str, object]:
+    said = {"list": " ".join(row.strip() for row in at.rows() if NO_ORDER in row)}
+    for keeper in want["keepers"]:
+        at.person.press("w")
+        at.person.type(SEARCHED[keeper])
+        said[keeper] = " ".join(at.foot())
+        at.person.press("esc")
+    return said
+
+
+def first_order(at: Models, want: Want) -> None:
+    at.person.press("n")
+    # The order takes the name of its model.
+    at.person.press("enter")
+    at.pick(want["model"])
+
+
+def everybody_over(at: Models, want: Want) -> None:
+    first_order(at, want)
+    at.everybody(want["model"])
+
+
+def everybody_back(at: Models, want: Want) -> None:
+    everybody_over(at, want)
+    at.save(lambda: at.person.press("u"))
+
+
 def window(at: Models, want: Want) -> Mapping[str, object]:
     order = at.order(want["order"])
     at.person.go(f"the order {want['order']}", order)
@@ -358,6 +386,7 @@ TASKS: Mapping[str, Callable[[Models, Want], Mapping[str, object] | None]] = {
     "everybody": everybody, "move-keeper": move_keeper, "why": why, "resting": resting, "replace": replace,
     "first-model": first_model, "listed-model": listed_model, "effort": effort, "account-order": account_order, "job": job,
     "disconnect": disconnect, "undo": undo, "window": window,
+    "on-no-order": on_no_order, "first-order": first_order, "everybody-over": everybody_over, "everybody-back": everybody_back,
     "fault-service": fault_service, "fault-account": fault_account, "fault-window": fault_window, "fault-effort": fault_effort,
 }
 

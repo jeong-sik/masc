@@ -18,7 +18,7 @@ from typing import Any
 
 from hands import Hand
 from rig import Running, say, settings, standing
-from world import KEEPERS, Adds, clock, kept_aside
+from world import FROM_0_88, KEEPERS, ON_ORDERS, WITH_ONE_KEPT_ASIDE, Start, clock
 
 type Want = Mapping[str, Any]
 TURN_TIMEOUT_S = 120
@@ -40,11 +40,11 @@ class Task:
     title: str
     want: Want
     judge: Callable[[Running, Want, Hand], Verdict]
-    # Two Keepers get a message before the task, so that the server knows who rests and who is refused.
-    asked_first: bool = False
+    # The Keepers that get a message before the task, so that the server knows who answers, who rests and who is refused.
+    asked_first: tuple[str, ...] = ()
     writes: bool = True
     screens: tuple[str, ...] = BOTH
-    adds: Adds | None = None
+    start: Start = ON_ORDERS
 
 
 # --- What is on the disk ------------------------------------------------------------------------------------------
@@ -135,9 +135,9 @@ def check(running: Running, asked: Sequence[Mapping[str, object]]) -> tuple[Sent
     return sent(running, "check", began)
 
 
-def meet_the_accounts(running: Running) -> None:
-    """Two messages that go past every account that rests or refuses: a question on the side leaves no trace of those."""
-    for keeper in ("planner", "discord-host"):
+def meet_the_accounts(running: Running, keepers: Sequence[str]) -> None:
+    """Messages that go past the accounts that rest or refuse: a question on the side leaves no trace of those."""
+    for keeper in keepers:
         say(f"    a message to {keeper}: " + ("; ".join(map(str, ask_a_keeper(running, keeper))) or "no call went out"))
     for service in settings(running.server)["services"]:
         for account in service["accounts"]:
@@ -336,12 +336,66 @@ def taken_back(running: Running, want: Want, hand: Hand) -> Verdict:
                    f"saves: {answers}; it said: {dict(hand.said)}")
 
 
+def answered_by(running: Running, wanted: Mapping[str, Sequence[str]]) -> Verdict:
+    """Each of these Keepers gets a message, and the last call that goes out for it is on this account and this model."""
+    went = {keeper: ask_a_keeper(running, keeper) for keeper in wanted}
+    ok = all(calls and [calls[-1].account, calls[-1].model] == list(wanted[keeper]) for keeper, calls in went.items())
+    return Verdict(ok, "; ".join(f"a message to {keeper}: " + ("; ".join(map(str, calls)) or "no call went out")
+                                 for keeper, calls in went.items()))
+
+
+def on_no_order(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The screen says of each Keeper that it is on no order and who answered it last, and calls nothing an order that is none."""
+    said = {name: str(words) for name, words in hand.said.items()}
+    runtime = file(running)["runtime"]
+    wrong = [f"the list has no {part}" for part in ("순서를 쓰지 않는 Keeper", *want["keepers"]) if part not in said.get("list", "")]
+    for keeper, (_, model) in want["keepers"].items():
+        wrong += [f"{keeper}: no «{part}»" for part in ("순서를 쓰지 않아", model) if part not in said.get(keeper, "")]
+    for place, words in said.items():
+        if place != "list" and not any(part in words for part in ("순서를 쓰지 않아", "아직 모델 순서가 없습니다")):
+            wrong.append(f"{place}: no reason")
+        wrong += [f"{place}: calls {name} an order" for name in (runtime["default"], *runtime["lanes"]) if f"「{name}」 순서" in words]
+    return Verdict(not wrong, f"wrong: {'; '.join(wrong) or 'nothing'}; it said: {json.dumps(said, ensure_ascii=False)}")
+
+
+def nobody_on_it(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The new order is there and nobody is on it: every old line stands, and the Keepers are answered as they were."""
+    stored = file(running)
+    orders = stored["runtime"].pop("orders", {})
+    changed = difference(running)
+    gone = [row for row in changed.splitlines()[2:] if row.startswith("-")]
+    answers = [save.status for save in hand.saves]
+    in_file = Verdict(stored == tomllib.loads(running.untouched.decode()) and not gone
+                      and [step["model"] for order in orders.values() for step in order["steps"]] == [want["model"]]
+                      and answers == want["saves"], f"saves: {answers}; the file has changed by:\n{changed}")
+    return both(in_file, answered_by(running, want["keepers"]))
+
+
+def all_on_it(running: Running, want: Want, hand: Hand) -> Verdict:
+    """The new order is the default and nobody is set apart. The lane, the runtimes and the jobs of the old file stand."""
+    stored, before = file(running), tomllib.loads(running.untouched.decode())
+    orders, apart = stored["runtime"].pop("orders", {}), stored["runtime"].pop("assignments", {})
+    default = stored["runtime"].pop("default")
+    del before["runtime"]["assignments"], before["runtime"]["default"]
+    answers = [save.status for save in hand.saves]
+    in_file = Verdict(stored == before and list(orders) == [default] and not apart
+                      and [step["model"] for step in orders[default]["steps"]] == [want["model"]]
+                      and answers == want["saves"], f"saves: {answers}; the file has changed by:\n{difference(running)}")
+    return both(in_file, answered_by(running, want["keepers"]))
+
+
 def difference(running: Running) -> str:
     before, now = running.untouched.decode().splitlines(), running.world.settings.read_text().splitlines()
     return "\n".join(difflib.unified_diff(before, now, "before", "now", n=1, lineterm=""))
 
 
 # --- The tasks ----------------------------------------------------------------------------------------------------
+
+# Between them, these two go past every account that rests or refuses.
+PAST_EVERY_ACCOUNT = ("planner", "discord-host")
+# Who answers the two Keepers of the 0.88.0 file: the one model of its default, and the end of its lane, whose first rests.
+AS_IN_0_88 = {"planner": ["codex-a@example.com", "gpt-6.2-sol"], "writer": ["studio-box", "Inkling-2-Base"]}
+ON_THE_NEW_ONE = {keeper: ["codex-a@example.com", "gpt-6.3-astra"] for keeper in AS_IN_0_88}
 
 TASKS: tuple[Task, ...] = (
     # Every account the default order has before the last step rests, so a new one is called first.
@@ -366,9 +420,9 @@ TASKS: tuple[Task, ...] = (
     # A terminal has no pointer that drags.
     Task("drag-keeper", 5, "Keeper 하나를 다른 순서로 (끌기)",
          {"keeper": "writer", "from": "main", "to": "review"}, moved, screens=("dashboard",)),
-    Task("why", 6, "왜 지금 그 모델로 답하는지", {"keeper": "planner"}, why, asked_first=True, writes=False),
+    Task("why", 6, "왜 지금 그 모델로 답하는지", {"keeper": "planner"}, why, asked_first=PAST_EVERY_ACCOUNT, writes=False),
     Task("resting", 7, "쉬거나 막힌 계정과 돌아오는 때",
-         {"accounts": ["claude-a", "glm-a", "router-a", "codex-b"]}, resting, asked_first=True, writes=False),
+         {"accounts": ["claude-a", "glm-a", "router-a", "codex-b"]}, resting, asked_first=PAST_EVERY_ACCOUNT, writes=False),
     Task("replace", 8, "새 모델로 쓰던 곳 모두 바꾸기",
          {"from": "claude-opus-5-5", "to": "claude-opus-5-6", "places": 4}, replaced),
     Task("first-model", None, "기본 순서의 1번 모델 바꾸기", {"order": "main", "model": "gpt-6.3-astra"}, first_model),
@@ -390,8 +444,17 @@ TASKS: tuple[Task, ...] = (
          {"account": "router-a", "service": "openrouter", "lost": {"quick": 1}, "saves": [[200], [400, 200]]}, disconnected),
     Task("disconnect", None, "계정 연결 끊기 (설정만 봐서는 모르는 칸이 하나 더)",
          {"account": "attic-box", "service": "attic-box", "lost": {"attic": 2, "drafts": 1}, "saves": [[400, 200]]},
-         disconnected, adds=kept_aside),
+         disconnected, start=WITH_ONE_KEPT_ASIDE),
     Task("undo", None, "기본 순서의 1번 모델을 바꾸고 되돌리기", {"order": "main", "model": "gpt-6.3-astra"}, taken_back),
     Task("window", None, "상한이 모델보다 넓은 순서의 실제 창 크기와 그것을 정한 모델",
          {"order": "quick", "says": ["131k", "4번 Inkling-2-Mini"]}, window, writes=False),
+    # What somebody sees first who comes from 0.88.0 with the settings file they had.
+    Task("on-no-order", None, "0.88 설정 파일: 순서 없는 Keeper 의 까닭 읽기", {"keepers": AS_IN_0_88}, on_no_order,
+         asked_first=tuple(AS_IN_0_88), writes=False, start=FROM_0_88),
+    Task("first-order", None, "0.88 설정 파일: 첫 순서를 만들기만 하기",
+         {"model": "gpt-6.3-astra", "keepers": AS_IN_0_88, "saves": [200]}, nobody_on_it, start=FROM_0_88),
+    Task("everybody-over", None, "0.88 설정 파일: 첫 순서로 모두 옮기기",
+         {"model": "gpt-6.3-astra", "keepers": ON_THE_NEW_ONE, "saves": [200, 200]}, all_on_it, start=FROM_0_88),
+    Task("everybody-back", None, "0.88 설정 파일: 모두 옮긴 것을 되돌리기",
+         {"model": "gpt-6.3-astra", "keepers": AS_IN_0_88, "saves": [200, 200, 200]}, nobody_on_it, start=FROM_0_88),
 )

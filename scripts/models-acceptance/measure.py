@@ -138,9 +138,9 @@ def named_as_shown(running: Running, want: Want) -> Want:
 
 
 def do(tools: Tools, screen: str, at: int, task: Task, perform: screens.Do) -> Row:
-    with fresh(tools, f"{screen}-{at:02d}-{task.id}", task.adds) as running:
+    with fresh(tools, f"{screen}-{at:02d}-{task.id}", task.start) as running:
         if task.asked_first:
-            meet_the_accounts(running)
+            meet_the_accounts(running, task.asked_first)
         if "code" in task.want:
             worlds.next_claude_login(running.world.state, task.want["code"])
         hand = perform(running, task.id, named_as_shown(running, task.want))

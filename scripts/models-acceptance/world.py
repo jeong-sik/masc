@@ -24,9 +24,6 @@ from zoneinfo import ZoneInfo
 
 from provider import Key, Provider
 
-# What one task needs in the settings file besides the workspace all start from, by its folder and the provider's port.
-type Adds = Callable[[Path, int], str]
-
 HERE = Path(__file__).resolve().parent
 CLAUDE_RESTS_FOR_S = 2 * 3600 + 600
 GLM_RETRY_AFTER_S = 1800
@@ -283,6 +280,95 @@ path = "{root / "keys" / "studio-box"}"
 """
 
 
+def written_for_0_88(root: Path, port: int) -> str:
+    """The models as the file of 0.88.0 has them: a table for each model, one for each account that takes it, and a lane.
+
+    One Keeper goes by the default, which is one model of one account, and one by the lane. The accounts are those this
+    computer is signed in to, as in the file that came with 0.88.0, and so are the names of the tables.
+    """
+    jobs = "".join(f"""
+[runtime.exact_output_lanes.{name}]
+slots = ["studio-box.inkling-2-base"]
+max_output_tokens = 8192
+""" for name in ("librarian_exact", "librarian_memory", "hitl_auto_judge", "board_attention_exact", "verifier_exact"))
+    return f"""
+[runtime]
+default = "codex_subscription.codex-gpt-6-2-sol"
+
+# Tried from the top.
+[runtime.lanes.coding]
+candidates = [
+  "claude_code.claude-code-opus-5-5-high", # rests at night
+  "studio-box.inkling-2-base",
+]
+
+[runtime.assignments]
+writer = "coding"
+{jobs}
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "claude"
+
+[models.claude-code-opus-5-5]
+api-name = "claude-opus-5-5"
+max-context = 1000000
+tools-support = true
+streaming = true
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+[claude_code.claude-code-opus-5-5]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+[providers.codex_subscription]
+display-name = "Codex ChatGPT Subscription"
+protocol = "codex-app-server"
+command = "codex"
+
+[models.codex-gpt-6-2-sol]
+api-name = "gpt-6.2-sol"
+max-context = 500000
+tools-support = true
+streaming = true
+
+[codex_subscription.codex-gpt-6-2-sol]
+wizard-default = true
+
+[providers.studio-box]
+display-name = "Studio box"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:{port}/studio-box/v1"
+exact-body-timeout-s = 120.0
+
+[providers.studio-box.credentials]
+type = "file"
+path = "{root / "keys" / "studio-box"}"
+
+[models.inkling-2-base]
+api-name = "Inkling-2-Base"
+max-context = 1000000
+tools-support = true
+streaming = true
+
+[studio-box.inkling-2-base]
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Start:
+    """What a task starts from: who is there, and the models of the settings by the folder of the task and the provider's port."""
+
+    keepers: tuple[str, ...]
+    models: Callable[[Path, int], str]
+    # Whether this computer is signed in to Claude Code and to Codex, outside any account folder of masc.
+    signed_in_here: bool = False
+
+
+ON_ORDERS = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port))
+WITH_ONE_KEPT_ASIDE = Start(tuple(KEEPERS), lambda root, port: ORDERS + accounts(root, port) + kept_aside(root, port))
+FROM_0_88 = Start(("planner", "writer"), written_for_0_88, signed_in_here=True)
+
+
 def before_the_models(seed: str) -> str:
     """The seeded settings without their models: all that stands before the first account or order."""
     head = re.search(r"(?m)^\[(runtime|providers\.[^\]]+)\]\s*$", seed)
@@ -315,16 +401,22 @@ def keeper_meta(repo: Path, name: str) -> str:
     return json.dumps(meta) + "\n"
 
 
-def make(root: Path, repo: Path, provider: Provider, adds: Adds | None = None) -> World:
+def make(root: Path, repo: Path, provider: Provider, start: Start = ON_ORDERS) -> World:
     """The files that do not need the server binary. `run.py` seeds the rest first."""
     base, state, home = root / "workspace", root / "state", root / "home"
     for folder in (state, home, root / "keys", root / "homes"):
         private_folder(folder)
     install_programs(root / "bin", state)
     rests_until = int(time.time()) + CLAUDE_RESTS_FOR_S
-    claude_login(root / "homes/claude-a", Login("claude-a@example.com", "org-claude-a", "person-a",
-                                                "rests", rests_until))
-    codex_login(root / "homes/codex-a", Login("codex-a@example.com", "org-codex-a", "person-a"))
+    claude_a = Login("claude-a@example.com", "org-claude-a", "person-a", "rests", rests_until)
+    codex_a = Login("codex-a@example.com", "org-codex-a", "person-a")
+    claude_login(root / "homes/claude-a", claude_a)
+    codex_login(root / "homes/codex-a", codex_a)
+    if start.signed_in_here:
+        claude_login(home / ".claude", claude_a)
+        # Without an account folder, Claude Code keeps whose login it is beside its folder.
+        shutil.copy2(home / ".claude/.claude.json", home / ".claude.json")
+        codex_login(home / ".codex", codex_a)
     codex_login(root / "homes/codex-b", Login("codex-b@example.com", "org-codex-b", "person-b",
                                               "signed_out"))
     next_claude_login(state)
@@ -340,15 +432,13 @@ def make(root: Path, repo: Path, provider: Provider, adds: Adds | None = None) -
     provider.set_keys({f"stand-in-key-{name}": key for name, key in keys.items()})
     config = base / ".masc/config"
     settings = config / "runtime.toml"
-    settings.write_text(before_the_models(settings.read_text()) + ORDERS
-                        + accounts(root, provider.port)
-                        + (adds(root, provider.port) if adds else ""))
+    settings.write_text(before_the_models(settings.read_text()) + start.models(root, provider.port))
     labels = {name: str(account.get("display-name", name))
               for name, account in tomllib.loads(settings.read_text())["providers"].items()}
     (config / "sandbox-image-builds.toml").write_text(
         f'[images.base.docker]\nreference = "{SANDBOX_IMAGE}"\n')
     shutil.rmtree(config / "keepers", ignore_errors=True)
-    for name in KEEPERS:
+    for name in start.keepers:
         toml = config / "keepers" / f"{name}.toml"
         toml.parent.mkdir(parents=True, exist_ok=True)
         toml.write_text('[keeper]\nsandbox_profile = "docker"\nsandbox_image = "base"\n'

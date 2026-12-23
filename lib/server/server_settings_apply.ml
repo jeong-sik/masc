@@ -110,6 +110,7 @@ let write_runtime { config; _ } { here; text; name = _ } =
     (match
        Runtime.save_config_text_if_current
          ~runtime_config_path:path
+         ~key_files:Runtime.May_follow
          ~expected_source_path:path
          ~expected_source_revision:
            Runtime.(config_source_revision_to_string (config_source_revision_of_text judged))
@@ -543,14 +544,9 @@ let write place item ~name = function
    file has was left out, or was refused before it. *)
 let still_in_the_file = function
   | Plan.Needs_group group -> Some (Printf.sprintf "its group %s is not here yet" group)
+  | Plan.Needs_keeper keeper -> Some (Printf.sprintf "its Keeper %s is not here yet" keeper)
   | Plan.Needs_services services ->
     Some ("the services it requires are not here yet: " ^ String.concat ", " services)
-  | Plan.Allows_every_tool
-  | Plan.Everyone_reads_transcripts
-  | Plan.Approval_rules_off
-  | Plan.Runs_without_asking
-  | Plan.Already_registered
-  | Plan.Starts_at_once
   | Plan.Accounts_not_ready _ -> None
 ;;
 

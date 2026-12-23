@@ -19,11 +19,6 @@ let error_status = function
 
 let failure message = `Assoc [ "ok", `Bool false; "error", `String message ]
 
-let round_to_string = function
-  | Item.First -> "first"
-  | Item.After_keepers_start -> "after_keepers_start"
-;;
-
 let survey_row_to_yojson (item, held) =
   let held =
     match held with
@@ -31,12 +26,7 @@ let survey_row_to_yojson (item, held) =
     | Error error ->
       [ "documents", `Null; "error", `String (Capture.error_to_string error) ]
   in
-  `Assoc
-    ([ "item", `String (Item.to_string item)
-     ; "selected_by_default", `Bool (Item.selected_by_default item)
-     ; "round", `String (round_to_string (Item.round item))
-     ]
-     @ held)
+  `Assoc (("item", `String (Item.to_string item)) :: held)
 ;;
 
 let secret_place_to_yojson = function
@@ -82,20 +72,9 @@ let requested_items body =
 ;;
 
 let change_to_yojson = function
-  | Settings_arrival.Patch_enabled enabled ->
-    `Assoc [ "kind", `String "patch_enabled"; "enabled", `Bool enabled ]
-  | Settings_arrival.Addon_enabled enabled ->
-    `Assoc [ "kind", `String "addon_enabled"; "enabled", `Bool enabled ]
-  | Settings_arrival.Auto_sync enabled ->
-    `Assoc [ "kind", `String "auto_sync"; "enabled", `Bool enabled ]
   | Settings_arrival.Next_due due_at ->
     `Assoc
       [ "kind", `String "next_due"; "due_at", `String (Time_codec.rfc3339_of_unix due_at) ]
-  | Settings_arrival.Activation_mode mode ->
-    `Assoc
-      [ "kind", `String "activation_mode"
-      ; "mode", Option.fold ~none:`Null ~some:Keeper_activation_mode.to_yojson mode
-      ]
   | Settings_arrival.Goals_dropped goals ->
     `Assoc
       [ "kind", `String "goals_dropped"
@@ -113,20 +92,12 @@ let change_to_yojson = function
       ]
 ;;
 
+(* What a document needs beside it is in the same file, and an apply names what
+   was left out. An account can need this machine. *)
 let note_to_yojson = function
-  | Plan.Needs_group group ->
-    `Assoc [ "kind", `String "needs_group"; "group", `String group ]
-  | Plan.Needs_services services ->
-    `Assoc
-      [ "kind", `String "needs_services"
-      ; "services", `List (List.map (fun service -> `String service) services)
-      ]
-  | Plan.Allows_every_tool -> `Assoc [ "kind", `String "allows_every_tool" ]
-  | Plan.Everyone_reads_transcripts -> `Assoc [ "kind", `String "everyone_reads_transcripts" ]
-  | Plan.Approval_rules_off -> `Assoc [ "kind", `String "approval_rules_off" ]
-  | Plan.Runs_without_asking -> `Assoc [ "kind", `String "runs_without_asking" ]
-  | Plan.Already_registered -> `Assoc [ "kind", `String "already_registered" ]
-  | Plan.Starts_at_once -> `Assoc [ "kind", `String "starts_at_once" ]
+  | Plan.Needs_group (_ : string)
+  | Plan.Needs_keeper (_ : string)
+  | Plan.Needs_services (_ : string list) -> None
   | Plan.Accounts_not_ready missing ->
     let row (provider, missing) =
       let of_kind kind fields =
@@ -137,7 +108,9 @@ let note_to_yojson = function
       | Plan.Environment name -> of_kind "environment" [ "variable", `String name ]
       | Plan.Login -> of_kind "login" []
     in
-    `Assoc [ "kind", `String "accounts_not_ready"; "accounts", `List (List.map row missing) ]
+    Some
+      (`Assoc
+          [ "kind", `String "accounts_not_ready"; "accounts", `List (List.map row missing) ])
 ;;
 
 let standing_to_yojson = function
@@ -154,7 +127,7 @@ let plan_row_to_yojson (row : Plan.row) =
     ; "standing", standing_to_yojson row.standing
     ; "seen", Option.fold ~none:`Null ~some:(fun digest -> `String digest) row.seen
     ; "changes", `List (List.map change_to_yojson row.changes)
-    ; "notes", `List (List.map note_to_yojson row.notes)
+    ; "notes", `List (List.filter_map note_to_yojson row.notes)
     ]
 ;;
 
@@ -268,7 +241,7 @@ let survey_to_yojson rows =
   `Assoc [ "ok", `Bool true; "items", `List (List.map survey_row_to_yojson rows) ]
 ;;
 
-(* The second file. A passphrase is a field of the body and is in no answer
+(* The secrets of the file. A passphrase is a field of the body and is in no answer
    and no log. *)
 
 let secret_groups = function
@@ -340,16 +313,15 @@ let opened_secrets field =
   |> Result.map_error Settings_secrets.open_error_to_string
 ;;
 
-(* The server reads references when it starts, and until then a scope that has
-   one refuses the commands of its Keepers. *)
+(* The server reads references and the tokens of its connectors when it starts. *)
 let waits_for_a_restart = function
-  | Settings_secrets.References _ -> true
-  | Settings_secrets.Env _
-  | Settings_secrets.File _
-  | Settings_secrets.Provider_key _
+  | Settings_secrets.References _
   | Settings_secrets.Discord_token _
   | Settings_secrets.Telegram_token _
-  | Settings_secrets.Slack_app _ -> false
+  | Settings_secrets.Slack_app _ -> true
+  | Settings_secrets.Env _
+  | Settings_secrets.File _
+  | Settings_secrets.Provider_key _ -> false
 ;;
 
 let secret_row_to_yojson ({ secret; standing } : Secrets.row) =

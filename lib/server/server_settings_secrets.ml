@@ -320,35 +320,26 @@ let judge_slack_app ~(config : Workspace.config) ~keeper ~app_id (tokens : Slack
   let base_path = config.base_path in
   settled
     (let* () = operators ~config keeper in
-     let* keepers = Slack.declared_keeper_names config in
-     if not (List.mem keeper keepers)
-     then Error (Printf.sprintf "the Keeper %s is not here yet" keeper)
+     let path = Slack_apps.app_file ~base_path ~keeper_name:keeper in
+     if Sys.file_exists path
+     then (
+       match Slack.read_app_file path with
+       | Ok here
+         when String.equal here.app_token tokens.app_token
+              && String.equal here.bot_token tokens.bot_token -> Ok Same
+       | Ok (_ : Slack.tokens) -> Error "another app is here, and it stays"
+       | Error (_ : Slack_app.refusal) -> Error "an app file that does not read is here")
      else (
-       let path = Slack_apps.app_file ~base_path ~keeper_name:keeper in
-       if Sys.file_exists path
-       then (
-         match Slack.read_app_file path with
-         | Ok here
-           when String.equal here.app_token tokens.app_token
-                && String.equal here.bot_token tokens.bot_token -> Ok Same
-         | Ok (_ : Slack.tokens) -> Error "another app is here, and it stays"
-         | Error (_ : Slack_app.refusal) -> Error "an app file that does not read is here")
-       else (
-         match Slack.check_files ~base_path ~except_keeper:keeper tokens with
-         | Error reason -> Error reason
-         | Ok (Slack.Token_conflict owner) ->
-           Error (Printf.sprintf "the Keeper %s has this app here" owner)
-         | Ok (Slack.Other_reservations reservations) ->
-           (match
-              List.find_opt (fun ((_ : string), held) -> String.equal held app_id) reservations
-            with
-            | Some (owner, _) -> Error (Printf.sprintf "the Keeper %s has this app here" owner)
-            | None -> Ok Add))))
-;;
-
-(* The settings are the ones this server read when it started. *)
-let one_password_first =
-  "set [one_password] in this server's runtime.toml and restart it before importing references"
+       match Slack.check_files ~base_path ~except_keeper:keeper tokens with
+       | Error reason -> Error reason
+       | Ok (Slack.Token_conflict owner) ->
+         Error (Printf.sprintf "the Keeper %s has this app here" owner)
+       | Ok (Slack.Other_reservations reservations) ->
+         (match
+            List.find_opt (fun ((_ : string), held) -> String.equal held app_id) reservations
+          with
+          | Some (owner, _) -> Error (Printf.sprintf "the Keeper %s has this app here" owner)
+          | None -> Ok Add)))
 ;;
 
 let judge ~(config : Workspace.config) ~contents secret =
@@ -391,21 +382,16 @@ let judge ~(config : Workspace.config) ~contents secret =
       | (Same | Refused _) as standing -> Ok standing
       | Add ->
         let* refs = Keeper_secret_ref.parse_refs_file text in
-        let* () =
-          List.fold_left
-            (fun checked (name, _) ->
-              let* () = checked in
-              let* stored, _ = Store.env_entry_as_stored ~name ~value:"reference" in
-              let* () = only_as_stored ~given:name stored in
-              if List.mem_assoc name contents.env
-              then Error (Printf.sprintf "%s already has an env value here" name)
-              else Ok ())
-            (Ok ())
-            refs
-        in
-        (match Env_config_secret_refs.op_path (), Env_config_secret_refs.token_file () with
-         | Some op, Some _ when not (Filename.is_relative op) -> Ok Add
-         | _ -> Error one_password_first))
+        List.fold_left
+          (fun checked (name, _) ->
+            let* (_ : standing) = checked in
+            let* stored, _ = Store.env_entry_as_stored ~name ~value:"reference" in
+            let* () = only_as_stored ~given:name stored in
+            if List.mem_assoc name contents.env
+            then Error (Printf.sprintf "%s already has an env value here" name)
+            else Ok Add)
+          (Ok Add)
+          refs)
   | Secrets.Provider_key { provider; key } -> judge_provider_key ~config ~provider ~key
   | Secrets.Discord_token token ->
     judge_bot_token

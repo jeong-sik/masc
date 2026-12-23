@@ -1,6 +1,6 @@
 (** Reads the secret values of this server for a move and writes those of
     another server here
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 6).
+    (RFC a-servers-settings-move-in-one-file, 6).
 
     A value that is here is never replaced: the one it would replace could not
     be brought back. *)

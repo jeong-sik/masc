@@ -2,11 +2,7 @@ module Editor = Toml_line_editor
 module Table = Runtime_toml_namespace
 
 type change =
-  | Patch_enabled of bool
-  | Addon_enabled of bool
-  | Auto_sync of bool
   | Next_due of float
-  | Activation_mode of Keeper_activation_mode.t option
   | Goals_dropped of string list
   | Tables_of_this_server of string list
   | Key_files_of_this_server of string list
@@ -18,83 +14,8 @@ type t =
 
 let ( let* ) = Result.bind
 
-(* Every table is named, so a new one has to be put on a side here. The tuning
-   tables of a connector travel: they say how long to wait, not whom to be. *)
-let namespace_stays = function
-  | Table.Transport
-  | Table.Otel
-  | Table.Graphql_hive
-  | Table.Slack
-  | Table.Discord
-  | Table.Telegram
-  | Table.Imessage -> true
-  | Table.Providers
-  | Table.Models
-  | Table.Media_readers
-  | Table.Model_sets
-  | Table.Runtime
-  | Table.Exec
-  | Table.Egress
-  | Table.Lsp
-  | Table.Typesafeai
-  | Table.Skills
-  | Table.Fusion
-  | Table.Keeper_readers
-  | Table.Voice
-  | Table.Tui
-  | Table.Repositories
-  | Table.Browser
-  | Table.Machines
-  | Table.Memory_os
-  | Table.Keeper_settings
-  | Table.Bootstrap
-  | Table.Reactive
-  | Table.Autonomous
-  | Table.Heartbeat
-  | Table.Wire_capture
-  | Table.Debug
-  | Table.Turn
-  | Table.Supervisor
-  | Table.Metrics
-  | Table.Wiki_contents
-  | Table.Vision
-  | Table.Generated_media
-  | Table.Peer_artifact
-  | Table.Result_filter
-  | Table.Attachments
-  | Table.Maintenance
-  | Table.Operator
-  | Table.Host_pressure
-  | Table.Sandbox
-  | Table.Web_search
-  | Table.Dashboard
-  | Table.Lane_addons
-  | Table.Session
-  | Table.Shutdown
-  | Table.Voice_bridge
-  | Table.Board
-  | Table.Process_memory_log
-  | Table.Official_clients
-  | Table.Slack_socket
-  | Table.Discord_files
-  | Table.Slack_files
-  | Table.Slack_events
-  | Table.Slack_caches
-  | Table.Patch_walks -> false
-;;
-
-(* [one_password] is read by its own leaf and is not a namespace table. *)
-let is_one_password name =
-  String.starts_with ~prefix:(name ^ ".") Env_config_secret_refs.op_toml_key
-;;
-
-let table_stays name =
-  is_one_password name
-  ||
-  match Table.of_key name with
-  | Some table -> namespace_stays table
-  | None -> false
-;;
+(* Where a server listens, and its certificates, are its own. *)
+let table_stays name = Table.of_key name = Some Table.Transport
 
 type section =
   { table : string option  (** The top-level table; [None] above the first header. *)
@@ -230,80 +151,6 @@ let runtime ~here ~key_file incoming =
           @
           if moved = [] then [] else [ Key_files_of_this_server (List.rev moved) ]
       })
-;;
-
-let activation_mode_key = "activation_mode"
-
-let keeper ~here ~registered ~name incoming =
-  let* declared =
-    Keeper_types_profile.materialization_defaults_of_content ~path:name incoming
-    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
-  in
-  let* () =
-    if Person_keeper_declaration.written_for_a_person incoming
-    then Error "it was written for a person's Keeper"
-    else Ok ()
-  in
-  let declared = declared.activation_mode in
-  let mode =
-    match here with
-    | Some mode -> mode
-    | None -> if registered then Some Keeper_activation_mode.Manual else declared
-  in
-  if mode = declared
-  then Ok { text = incoming; changes = [] }
-  else (
-    let edit =
-      match mode with
-      | None -> Keeper_toml_loader.Remove
-      | Some mode ->
-        Keeper_toml_loader.Set
-          (Keeper_toml_loader.Toml_string (Keeper_activation_mode.to_string mode))
-    in
-    let* text =
-      Keeper_toml_loader.edit_keeper_fields_in_content incoming [ activation_mode_key, edit ]
-    in
-    Ok { text; changes = [ Activation_mode mode ] })
-;;
-
-let patch ~here ~id incoming =
-  let* patch =
-    Patchbay_toml.parse_stored ~id incoming
-    |> Result.map_error Patchbay_toml.parse_error_to_string
-  in
-  let* () =
-    match patch.authority with
-    | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) -> Error "it is a person's patch"
-    | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> Ok ()
-  in
-  let enabled = Option.value here ~default:false in
-  Ok
-    { text = Patchbay_toml.to_toml_string { patch with enabled }
-    ; changes = (if enabled = patch.enabled then [] else [ Patch_enabled enabled ])
-    }
-;;
-
-let lane_addon ~here incoming =
-  let* declared = Lane_addon_config.source_enabled incoming in
-  let enabled = Option.value here ~default:false in
-  if Bool.equal enabled declared
-  then Ok { text = incoming; changes = [] }
-  else
-    let* text =
-      Lane_addon_binding_edit.(edit incoming (Set_enabled { enabled }))
-      |> Result.map_error Lane_addon_binding_edit.refusal_message
-    in
-    Ok { text; changes = [ Addon_enabled enabled ] }
-;;
-
-let repository ~base_path ~here ~id incoming =
-  let* repository = Settings_repository.of_text ~id incoming in
-  let auto_sync = Option.value here ~default:false in
-  Ok
-    { text = Settings_repository.to_text ~base_path { repository with auto_sync }
-    ; changes =
-        (if Bool.equal auto_sync repository.auto_sync then [] else [ Auto_sync auto_sync ])
-    }
 ;;
 
 let schedule_text request =

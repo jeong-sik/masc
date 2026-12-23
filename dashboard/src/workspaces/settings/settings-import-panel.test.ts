@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { html } from '../../lib/html'
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { SettingsImportPanel } from './settings-import-panel'
+
+const PASSPHRASE = 'correct horse battery'
+const SETTINGS = { schema_version: 2 }
+const SECRETS = { kind: 'masc.settings_secrets', sealed: 'fixture' }
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -21,20 +25,33 @@ const ROWS = [
   ], [
     { kind: 'accounts_not_ready', accounts: [
       { provider: 'one', missing: 'environment', variable: 'ONE_KEY' }, { provider: 'two', missing: 'login' },
+      { provider: 'three', missing: 'key_file' },
     ] },
   ]),
-  row('keepers', 'alpha.toml', { kind: 'add' }, [], [{ kind: 'needs_group', group: 'lab' }, { kind: 'allows_every_tool' }, { kind: 'already_registered' }]),
+  row('keepers', 'alpha.toml', { kind: 'add' }),
   row('keepers', 'beta.toml', { kind: 'refused', reason: 'its group gone is neither here nor in the file' }),
-  row('patches', 'line.toml', { kind: 'add' }, [{ kind: 'patch_enabled', enabled: false }]),
-  row('candle_policy', 'candle.toml', { kind: 'add' }, [], [{ kind: 'starts_at_once' }]),
+  row('patches', 'line.toml', { kind: 'add' }),
 ]
 
-describe('Settings: what a settings file would do here', () => {
+const SECRET_ROWS = [
+  { group: 'keeper_values', name: 'alpha: TOKEN', standing: { kind: 'add' }, restart_required: false },
+  { group: 'keeper_values', name: 'alpha: KEPT', standing: { kind: 'refused', reason: 'another value is here, and it stays' }, restart_required: false },
+  { group: 'provider_keys', name: 'provider three', standing: { kind: 'add' }, restart_required: false },
+  { group: 'connector_tokens', name: 'discord', standing: { kind: 'add' }, restart_required: true },
+]
+
+describe('Settings: opening the file of another server', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
-  let sent: unknown[]
-  let applied: unknown[]
-  let answer: () => Response
+  let sent: { path: string; body: unknown }[]
+  let answers: Record<string, () => Response>
+
+  const find = <T extends Element>(testId: string) => container.querySelector<T>(`[data-testid="${testId}"]`)
+  const press = (testId: string) => find<HTMLButtonElement>(testId)!.click()
+  const paths = () => sent.map(({ path }) => path)
+  const line = (name: string) =>
+    [...container.querySelectorAll<HTMLElement>('[data-standing]')].find((li) => li.textContent?.includes(name))!
+  const box = (name: string) => line(name).querySelector<HTMLInputElement>('input[type="checkbox"]')
 
   beforeEach(() => {
     originalFetch = globalThis.fetch
@@ -43,22 +60,22 @@ describe('Settings: what a settings file would do here', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     sent = []
-    applied = []
-    answer = () => jsonResponse({ ok: true, rows: ROWS })
+    answers = {
+      preview: () => jsonResponse({ ok: true, rows: ROWS }),
+      apply: () => jsonResponse({
+        ok: true,
+        rows: [
+          { item: 'runtime', name: 'runtime.toml', outcome: { kind: 'conflict' } },
+          { item: 'keepers', name: 'alpha.toml', outcome: { kind: 'written' } },
+        ],
+      }),
+      'secrets/preview': () => jsonResponse({ ok: true, rows: SECRET_ROWS }),
+      'secrets/apply': () => jsonResponse({ ok: true, rows: ['alpha: TOKEN', 'discord'].map((name) => ({ name, outcome: { kind: 'written' } })) }),
+    }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/settings/transfer/apply') {
-        applied.push(JSON.parse(String(init?.body)))
-        return jsonResponse({
-          ok: true,
-          rows: [
-            { item: 'runtime', name: 'runtime.toml', outcome: { kind: 'conflict' } },
-            { item: 'keepers', name: 'alpha.toml', outcome: { kind: 'written' } },
-          ],
-        })
-      }
-      if (String(input) !== '/api/v1/settings/transfer/preview') return jsonResponse({ error: 'unexpected' }, 404)
-      sent.push(JSON.parse(String(init?.body)))
-      return answer()
+      const path = String(input).replace('/api/v1/settings/transfer/', '')
+      sent.push({ path, body: JSON.parse(String(init?.body)) })
+      return answers[path]?.() ?? jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
     render(html`<${SettingsImportPanel} />`, { container })
   })
@@ -71,75 +88,112 @@ describe('Settings: what a settings file would do here', () => {
   })
 
   const pick = (text: string) => {
-    const input = container.querySelector<HTMLInputElement>('[data-testid="settings-import-file"]')!
-    const file = new File([text], 'masc-settings.json', { type: 'application/json' })
-    Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+    const input = find<HTMLInputElement>('settings-import-file')!
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([text], 'masc-settings.json')] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
   }
 
-  it('says per document what would happen, what is changed on the way, and what to look at', async () => {
-    pick('{"schema_version":2}')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-plan"]')).not.toBeNull())
-    expect(sent).toEqual([{ bundle: { schema_version: 2 } }])
-    const standing = (name: string) =>
-      [...container.querySelectorAll<HTMLElement>('[data-standing]')]
-        .find((li) => li.textContent?.includes(name))
-    expect(standing('alpha.toml')?.dataset.standing).toBe('add')
-    expect(standing('alpha.toml')?.textContent).toContain('그룹 lab 도 같이 받아야 합니다.')
-    expect(standing('beta.toml')?.textContent).toContain('its group gone is neither here nor in the file')
-    expect(standing('line.toml')?.textContent).toContain('끈 채로 들어옵니다.')
-    expect(standing('runtime.toml')?.textContent).toContain('transport')
-    expect(standing('runtime.toml')?.textContent).toContain('one (환경 변수 ONE_KEY 없음), two (로그인 필요)')
-    // A document that changes nothing is only counted.
-    expect(standing('kept.toml')).toBeUndefined()
-    expect(container.textContent).toContain('여기와 같은 것 1개')
-  })
+  const compared = () => vi.waitFor(() => expect(find('settings-import-plan')).not.toBeNull())
 
-  it('writes what is new unless it is unticked, and what replaces something only when it is ticked', async () => {
-    pick('{"schema_version":2}')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-plan"]')).not.toBeNull())
-    const row = (name: string) =>
-      [...container.querySelectorAll<HTMLElement>('[data-standing]')].find((li) => li.textContent?.includes(name))!
-    const box = (name: string) => row(name).querySelector<HTMLInputElement>('input[type="checkbox"]')
-    expect(box('alpha.toml')?.checked).toBe(true)
-    expect(box('line.toml')?.checked).toBe(true)
-    expect(box('runtime.toml')?.checked).toBe(false)
-    // New here, but it would be running the moment it is written.
-    expect(box('candle.toml')?.checked).toBe(false)
-    // What cannot be written cannot be ticked.
+  it('ticks everything that can go in, and saves the secrets and then the settings with one press', async () => {
+    pick(JSON.stringify({ settings: SETTINGS, secrets: SECRETS }))
+    await vi.waitFor(() => expect(find('settings-import-open')).not.toBeNull())
+    fireEvent.input(find('settings-import-passphrase')!, { target: { value: PASSPHRASE } })
+    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).toContain('열기'))
+    press('settings-import-open')
+    await compared()
+    expect(sent).toEqual([
+      { path: 'preview', body: { bundle: SETTINGS } },
+      { path: 'secrets/preview', body: { file: SECRETS, passphrase: PASSPHRASE } },
+    ])
+    for (const name of ['runtime.toml', 'alpha.toml', 'line.toml', 'alpha: TOKEN', 'provider three', 'discord']) {
+      expect(box(name)?.checked, name).toBe(true)
+    }
+    // What cannot be saved has no box and says why.
     expect(box('beta.toml')).toBeNull()
+    expect(line('beta.toml').textContent).toContain('its group gone is neither here nor in the file')
+    expect(box('alpha: KEPT')).toBeNull()
+    expect(line('runtime.toml').textContent).toContain('transport')
+    // The key of the third account is in the same file.
+    expect(line('runtime.toml').textContent).toContain('one (환경 변수 ONE_KEY 없음), two (로그인 필요)')
+    expect(line('runtime.toml').textContent).not.toContain('three')
+    expect(line('discord').textContent).toContain('서버를 다시 켜면 쓰입니다.')
 
-    box('runtime.toml')!.click()
     box('line.toml')!.click()
     await vi.waitFor(() => expect(box('line.toml')?.checked).toBe(false))
-    container.querySelector<HTMLButtonElement>('[data-testid="settings-import-apply"]')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-again"]')).not.toBeNull())
-    expect(applied).toEqual([{
-      bundle: { schema_version: 2 },
-      selected: [
-        { item: 'runtime', name: 'runtime.toml', seen: 'abc' },
-        { item: 'keepers', name: 'alpha.toml', seen: null },
-      ],
-    }])
-    expect(row('runtime.toml').querySelector('[data-outcome="conflict"]')).not.toBeNull()
-    expect(row('alpha.toml').querySelector('[data-outcome="written"]')).not.toBeNull()
+    press('settings-import-apply')
+    await vi.waitFor(() => expect(find('settings-import-saved')).not.toBeNull())
+    expect(sent.slice(2)).toEqual([
+      {
+        path: 'secrets/apply',
+        body: { file: SECRETS, passphrase: PASSPHRASE, selected: ['alpha: TOKEN', 'provider three', 'discord'] },
+      },
+      {
+        path: 'apply',
+        body: {
+          bundle: SETTINGS,
+          selected: [
+            { item: 'runtime', name: 'runtime.toml', seen: 'abc' },
+            { item: 'keepers', name: 'alpha.toml', seen: null },
+          ],
+        },
+      },
+    ])
+    expect(find('settings-import-saved')?.textContent).toContain('3개를 저장했습니다.')
+    expect(find('settings-import-saved')?.textContent).toContain('서버를 다시 켜면 쓰이는 것: discord')
+    expect(line('runtime.toml').querySelector('[data-outcome="conflict"]')).not.toBeNull()
+    expect(line('alpha.toml').querySelector('[data-outcome="written"]')).not.toBeNull()
+    expect(line('alpha: TOKEN').querySelector('[data-outcome="written"]')).not.toBeNull()
 
     // The same file is compared again without picking it again.
-    container.querySelector<HTMLButtonElement>('[data-testid="settings-import-again"]')!.click()
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-apply"]')).not.toBeNull())
-    expect(sent).toHaveLength(2)
+    press('settings-import-again')
+    await vi.waitFor(() => expect(find('settings-import-apply')).not.toBeNull())
+    expect(paths().slice(4)).toEqual(['preview', 'secrets/preview'])
   })
 
-  it('does not send a file that is not JSON', async () => {
-    pick('[keeper]')
+  it('opens the settings without the secrets when no passphrase is typed', async () => {
+    pick(JSON.stringify({ settings: SETTINGS, secrets: SECRETS }))
+    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).toContain('비밀값 없이 열기'))
+    press('settings-import-open')
+    await compared()
+    expect(paths()).toEqual(['preview'])
+    expect(line('runtime.toml').textContent).toContain('three (키 파일 없음)')
+  })
+
+  it('opens a file that holds no secret at once', async () => {
+    pick(JSON.stringify({ settings: SETTINGS }))
+    await compared()
+    expect(paths()).toEqual(['preview'])
+  })
+
+  it('does not save the settings when no answer came for the secrets', async () => {
+    answers['secrets/apply'] = () => jsonResponse({ ok: false, error: 'the disk is full' }, 500)
+    pick(JSON.stringify({ settings: SETTINGS, secrets: SECRETS }))
+    await vi.waitFor(() => expect(find('settings-import-open')).not.toBeNull())
+    fireEvent.input(find('settings-import-passphrase')!, { target: { value: PASSPHRASE } })
+    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).not.toContain('없이'))
+    press('settings-import-open')
+    await compared()
+    press('settings-import-apply')
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
+    expect(paths()).not.toContain('apply')
+  })
+
+  it.each([['[keeper]'], ['{}'], ['[]']])('does not send %s', async (text) => {
+    pick(text)
     await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
     expect(sent).toEqual([])
   })
 
-  it('shows why the server refused the file', async () => {
-    answer = () => jsonResponse({ ok: false, error: 'the file is of another version' }, 400)
-    pick('{}')
+  it('lets a wrong passphrase be typed again', async () => {
+    answers['secrets/preview'] = () => jsonResponse({ ok: false, error: 'the passphrase is wrong' }, 400)
+    pick(JSON.stringify({ settings: SETTINGS, secrets: SECRETS }))
+    await vi.waitFor(() => expect(find('settings-import-open')).not.toBeNull())
+    fireEvent.input(find('settings-import-passphrase')!, { target: { value: PASSPHRASE } })
+    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).not.toContain('없이'))
+    press('settings-import-open')
     await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull())
-    expect(container.querySelector('[data-testid="settings-import-plan"]')).toBeNull()
+    expect(find('settings-import-plan')).toBeNull()
+    expect(find('settings-import-open')).not.toBeNull()
   })
 })

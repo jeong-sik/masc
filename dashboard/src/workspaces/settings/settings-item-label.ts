@@ -1,4 +1,5 @@
 import type { SettingsItem } from '../../api/settings-transfer'
+import type { SecretGroup } from '../../api/settings-secrets'
 
 /** What the settings export and import call each item. */
 export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
@@ -18,4 +19,10 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
   lane_subscriptions: 'Lane 구독',
   channel_bindings: '채널 연결',
   schedules: '예약',
+}
+
+export const SECRET_GROUP_LABEL: Readonly<Record<SecretGroup, string>> = {
+  keeper_values: 'Keeper 비밀값',
+  provider_keys: 'API 키',
+  connector_tokens: 'Discord·Telegram·Slack 토큰',
 }

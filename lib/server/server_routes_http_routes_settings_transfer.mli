@@ -1,9 +1,8 @@
 (** Move settings between servers
-    (RFC a-servers-settings-move-in-one-file-and-arrive-switched-off, 7).
+    (RFC a-servers-settings-move-in-one-file, 7).
 
     - GET [/api/v1/settings/transfer/items]: every item, how many documents it
-      holds now or why it cannot be exported, and whether its box starts
-      ticked.
+      holds now or why it cannot be exported.
     - POST [/api/v1/settings/transfer/export] with [{"items": [...]}]: the
       settings file of those items.
     - POST [/api/v1/settings/transfer/preview] with [{"bundle": <file>}]: what

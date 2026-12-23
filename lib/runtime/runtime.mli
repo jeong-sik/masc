@@ -1079,8 +1079,15 @@ val save_config_text :
     [\[runtime.lanes.<id>\]] table here is refused while a seat names it, as it
     is through {!remove_runtime_lane}. *)
 
+type key_files =
+  | Are_here  (** An account whose key file is missing refuses the save. *)
+  | May_follow
+      (** It does not: the account answers nothing until its file arrives, as
+          when the file goes away after a save. *)
+
 val save_config_text_if_current :
   ?runtime_config_path:string ->
+  ?key_files:key_files ->
   expected_source_path:string ->
   expected_source_revision:string ->
   string ->
@@ -1090,6 +1097,7 @@ val save_config_text_if_current :
     write lock. A conflict returns the current immutable observation without
     writing the file or changing runtime/registry state. A matching revision
     uses {!save_config_text}'s validation, durability and application contract.
+    [key_files] is {!Are_here} when left out.
     Invalid revisions and read/validation/write failures are [Config_edit_failed]. *)
 
 type models_edit =
@@ -1254,7 +1262,11 @@ val edit_config_text_if_changed :
     message is the result. *)
 
 val validate_config_text :
-  ?runtime_config_path:string -> ?called:string -> string -> (unit, string) result
+  ?runtime_config_path:string ->
+  ?called:string ->
+  ?key_files:key_files ->
+  string ->
+  (unit, string) result
 (** Run the raw runtime.toml save precondition — TOML parse, ordered Skill
     source validation, config materialization, dispatch-cap validation, the
     [\[fusion\]] section, the Fusion seats {!save_config_text} judges, and
@@ -1264,7 +1276,8 @@ val validate_config_text :
     this so [can_save] reflects the same rejection {!save_config_text}
     enforces. Returns [Ok ()] when the text would be accepted for save;
     [Error msg] with the reason otherwise. The reason names the file as
-    [called], its path when left out: an HTTP answer carries no path. *)
+    [called], its path when left out: an HTTP answer carries no path.
+    [key_files] is {!Are_here} when left out. *)
 
 val preview_config_text :
   ?runtime_config_path:string -> string -> (string list, string) result

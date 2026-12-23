@@ -2068,7 +2068,10 @@ status: reference
   `previous_autosave` 필드로 알려 준다. 파일이 있는데 읽히지 않으면(다른 체크포인트 형식,
   손상) `{"unreadable": 이유}` 로 그렇게 말한다. 워커가 시작할 때 되살리지 못한 `autosave` 는
   그 이유(`restore_failed_at_start`)와 함께 알리고, 되살리는 명령은 붙이지 않는다.
-  → [Dos_lane.lookup_autosave](../../lib/dos_lane/dos_lane.mli),
+  무엇을 덮어도 되는지와 재시작 때 무엇을 되살리는지는 `proofs/dos_saves` 에서 증명하고 뽑은
+  규칙이 정한다.
+  → [Dos_save_laws](../../lib/dos_save_laws/dos_save_laws.mli),
+  [Dos_lane.lookup_autosave](../../lib/dos_lane/dos_lane.mli),
   [Dos_lane.resume_autosave](../../lib/dos_lane/dos_lane.mli),
   [Dos_lane.lookup_previous_autosave](../../lib/dos_lane/dos_lane.mli),
   [Machine_checkpoint.read_meta](../../lib/machine_checkpoint/machine_checkpoint.mli)

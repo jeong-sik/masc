@@ -16,6 +16,7 @@
   masc.machine_configuration
   masc.machine_checkpoint
   masc.machine_pad_laws
+  (re_export masc.dos_save_laws)
   masc.fs_compat
   masc.machine_action_feed)
  (preprocess

@@ -96,23 +96,6 @@ let verifier_lane = {|
 steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
 |}
 
-(* Only a [models] table can say that a client takes no tools: a client an
-   order calls always does. *)
-let runtime_config_without_tools command = Printf.sprintf {|
-[providers.official]
-protocol = "claude-code"
-command = %S
-[models.verifier-fixture]
-max-context = 400000
-tools-support = false
-[models.verifier-fixture.capabilities]
-supports-image-input = true
-[official.verifier-fixture]
-max-concurrent = 2
-[runtime]
-default = "official.verifier-fixture"
-|} command
-
 (* What an owner answers for an official client: its session reports only to the
    walk that runs it. *)
 let no_report_remains ~runtime_id:_ = false
@@ -358,8 +341,7 @@ let test_unsafe_slots_refused_before_spawn () =
       else scan (offset + 1)
     in scan 0 in
   let cases =
-    [ "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
-    ; "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier-fixture"
+    [ "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier-fixture"
     ; "missing runtime", runtime_config command, "missing.runtime"
     ; "lane", runtime_config command ^ "\n[runtime.orders.verifier_lane]\nsteps = [{ service = \"claude-code\", model = \"verifier-fixture\", accounts = [\"official\"] }]\n", "verifier_lane"
     ] in

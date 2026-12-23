@@ -7,7 +7,7 @@
     그룹 여럿을 가질 수 있다. 닫힌 record. *)
 type panel_group =
   { models : string list
-      (** 자리마다 경로 이름 하나: [\[runtime.lanes\]] lane 이름 또는 런타임 id. *)
+      (** 자리마다 순서([\[runtime.orders.<이름>\]]) 이름 하나. *)
   ; label : string
       (** 패널 정체성 라벨. 같은 model을 다른 system_prompt로 여러 그룹에
           둘 때 패널을 구분한다. ""(기본)이면 정체성=model 그대로 → legacy byte-identical.
@@ -30,7 +30,7 @@ type panel_group =
     단수다(심판은 한 모델이 한 종합을 낸다). 필드는 [j] 접두 — panel_group의 동명 필드와
     타입 추론 충돌을 피한다. 정체성 derive는 {!panelist_id}([jlabel]/[jmodel]). *)
 type judge_spec =
-  { jmodel : string  (** 경로 이름: lane 이름 또는 런타임 id. *)
+  { jmodel : string  (** 순서 이름. *)
   ; jlabel : string  (** 정체성 라벨. ""면 정체성=jmodel *)
   ; jsystem_prompt : string  (** 이 1차 심판의 lens — config에서 필수(코드 default 없음). *)
   ; jweb_tools : bool  (** web_search/web_fetch 주입 여부. *)
@@ -42,7 +42,7 @@ type judge_spec =
 [@@deriving show, eq]
 
 (** 패널 preset — 이종 패널 그룹 리스트 + 단일 심판.
-    [judge]는 경로 이름(lane 이름 또는 런타임 id)이며, 심의의 결론을 내는 심판이다.
+    [judge]는 순서 이름이며, 심의의 결론을 내는 심판이다.
     자리 배선({!Fusion_seat_graph})이 1차 심판을 이으면 그 종합을 읽는다.
     legacy flat 문법(panel=[...])은 {!Fusion_config}가 정확히 길이-1 그룹으로
     desugar한다 — 그 경우 오늘과 byte-identical 동작. *)

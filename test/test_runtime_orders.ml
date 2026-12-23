@@ -514,23 +514,6 @@ let test_refusals_name_the_step () =
     {|service = "own", model = "big/model/1"|}
 ;;
 
-let test_a_name_means_one_thing () =
-  let table = "[models.small]\ntools-support = true\nmax-context = 8192\n\n[own.small]\n\n" in
-  refused_at
-    "a step that comes to a runtime with a table"
-    ~path:"runtime.orders.main.steps.1"
-    ~saying:"own.small"
-    (three_accounts ^ table ^ order [ {|service = "own", model = "small"|} ]);
-  refused_at
-    "an order called as a lane is"
-    ~path:"runtime.orders.main"
-    ~saying:"lane"
-    (three_accounts
-     ^ table
-     ^ "[runtime.lanes.main]\ncandidates = [\"own.small\"]\n"
-     ^ order [ own ])
-;;
-
 (* A file that names no service yet may call an HTTP account what it likes. *)
 let test_a_client's_name_is_the_client's () =
   let account =
@@ -593,31 +576,13 @@ let test_a_media_seat_calls_one_account () =
        ^ claude_account "third"
        ^ own_server
        ^ "[runtime.services.claude-code]\naccounts = [\"first\", \"second\", \"third\"]\n"
-       ^ reads_images opus
-       ^ "image_generator = \"own.painter\"\n")
+       ^ reads_images opus)
   in
   check
     (option string)
     "the first that is on"
     (Some "second.claude-opus-5-6-high")
-    config.media.vision_reader;
-  check
-    (option string)
-    "the other seat names a runtime"
-    (Some "own.painter")
-    config.media.image_generator
-;;
-
-let test_a_job_names_its_models_one_way () =
-  let refuse key line =
-    refused_at
-      (key ^ " beside steps")
-      ~path:(librarian ^ "." ^ key)
-      ~saying:key
-      (own_server ^ listing librarian ~head:(line ^ "\n") [ own ])
-  in
-  refuse "slots" {|slots = ["own.small"]|};
-  refuse "thinking" "thinking = false"
+    config.media.vision_reader
 ;;
 
 (* A save refuses a job that is on and that nobody answers, and a start goes on
@@ -662,7 +627,7 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
        ^ order [ opus; own ]
        ^ order ~id:"night" [ own ]
        ^ Printf.sprintf "[%s]\nmax_output_tokens = 8000\n" librarian
-       ^ "[runtime.exact_output_lanes.candle_appraiser]\nenabled = false\nthinking = false\n"
+       ^ "[runtime.exact_output_lanes.candle_appraiser]\nenabled = false\n"
        ^ "[runtime.addon_exact_lanes.quiz.grade]\n"
        ^ listing "runtime.exact_output_lanes.verifier_exact" [ own ])
   in
@@ -683,7 +648,7 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
           Schema.exact_lane_key job.owner, Schema.follows_default job, job.slot_ids)
        config.exact_output_lane_decls
      |> List.sort compare);
-  check bool "one turned off stays off, whatever its table says of thinking" false
+  check bool "one turned off stays off" false
     (job config "candle_appraiser").enabled;
   check (option int) "a limit is the job's own" (Some 8000)
     (job config "librarian_exact").max_output_tokens;
@@ -697,24 +662,15 @@ let test_a_job_that_names_no_model_follows_the_default_order () =
           | Order name -> name
           | Job owner -> Schema.exact_lane_key owner
           | Seat seat -> Schema.media_seat_key seat)
-       (Schema.steps_by_place config));
-  refused_at
-    "how the models of another place think"
-    ~path:(librarian ^ ".thinking")
-    ~saying:"default order"
-    (default_is_main ^ accounts ^ order [ own ] ^ Printf.sprintf "[%s]\nthinking = false\n" librarian)
+       (Schema.steps_by_place config))
 ;;
 
 let test_only_an_order_is_followed () =
-  let runtime = "[models.small]\ntools-support = true\nmax-context = 8192\n\n[own.small]\n" in
-  let text = own_server ^ runtime ^ "[runtime]\ndefault = \"own.small\"\n" ^ order [ own ] in
-  check int "a file whose default is a runtime has the jobs it lists" 0
-    (List.length (loaded text).exact_output_lane_decls);
   refused_at
     "a job left without a model"
     ~path:librarian
     ~saying:"[runtime].default"
-    (text ^ Printf.sprintf "[%s]\n" librarian);
+    (own_server ^ order [ own ] ^ Printf.sprintf "[%s]\n" librarian);
   let memory = "librarian_memory" in
   let config text = loaded (default_is_main ^ own_server ^ order [ own ] ^ text) in
   let is_there config =
@@ -744,6 +700,33 @@ let test_refusals_name_the_job_or_the_seat () =
     ~path:"runtime.media.vision_reader.effort"
     ~saying:"huge"
     (own_server ^ reads_images wrong)
+;;
+
+(* A table or a key nobody reads would look like a setting that is in force. *)
+let test_refusals_name_the_table () =
+  let main = "runtime.orders.main" in
+  let service = "runtime.services.own" in
+  let model = service ^ ".models.small" in
+  List.iter
+    (fun (label, path, saying, text) -> refused_at label ~path ~saying (own_server ^ text))
+    [ "a table of [runtime] nobody reads", "runtime.profile", "profile", "[runtime.profile]\nnote = 1\n"
+    ; "a key no order has", main ^ ".note", "note", order ~head:"note = 1\n" [ own ]
+    ; "an order without a step", main ^ ".steps", "one at least", order []
+    ; "a key no service has", service ^ ".note", "note", Printf.sprintf "[%s]\nnote = 1\n" service
+    ; ( "a start nobody knows"
+      , service ^ ".start"
+      , "by_keeper"
+      , Printf.sprintf "[%s]\nstart = \"round_robin\"\n" service )
+    ; ( "a key no model has"
+      , model ^ ".note"
+      , "note"
+      , Printf.sprintf "[%s]\ntools-support = true\nnote = 1\n" model )
+    ; "a key no job has", librarian ^ ".note", "note", listing ~head:"note = 1\n" librarian [ own ]
+    ; ( "a seat that names a runtime"
+      , "runtime.media.vision_reader"
+      , "a step must be a table"
+      , "[runtime.media]\nvision_reader = \"own.big-model-1\"\n" )
+    ]
 ;;
 
 (* MASC writes the request of a job for its one question. A value it left out
@@ -787,14 +770,13 @@ let () =
         ; test_case "a switch goes out or is refused" `Quick test_a_switch_goes_out_or_is_refused
         ; test_case "an account has one limit" `Quick test_an_account_has_one_limit
         ; test_case "refusals name the step" `Quick test_refusals_name_the_step
-        ; test_case "a name means one thing" `Quick test_a_name_means_one_thing
+        ; test_case "refusals name the table" `Quick test_refusals_name_the_table
         ; test_case "a client's name is the client's" `Quick test_a_client's_name_is_the_client's
         ; test_case "a cap needs a step" `Quick test_a_cap_needs_a_step
         ] )
     ; ( "jobs and media seats"
       , [ test_case "a job calls its steps in turn" `Quick test_a_job_calls_its_steps_in_turn
         ; test_case "a media seat calls one account" `Quick test_a_media_seat_calls_one_account
-        ; test_case "a job names its models one way" `Quick test_a_job_names_its_models_one_way
         ; test_case
             "a job may wait for an account"
             `Quick

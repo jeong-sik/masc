@@ -660,7 +660,6 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
     { prompt = "fixture"
     ; answer_schemas = { range = `Null; item_alone = `Null; room = `Null }
     ; max_output_tokens = 1024
-    ; thinking = None
     }
   in
   let trigger = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 1 } in

@@ -773,8 +773,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
         # withdraw_at: 'ready' or 'load', the answer before which that
         # holder withdraws its announcement, as a server that shuts down does.
         # while_waiting: 'withdraws' or 'leaves'. The stand-in is not ready,
-        # and at the first readiness read the holder withdraws its
-        # announcement, or ends.
+        # and at the first readiness read after the model check the holder
+        # withdraws its announcement, or ends.
         # own_server: nothing holds the workspace and the port is free, so
         # setup starts the real server and waits for the kernel to name it.
         # reads_another_directory: the server that was already running reads
@@ -864,6 +864,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             posted = []
             link_requests = []
             accepted_auth = []
+            late_sign_ins = []
             model_requests = []
             held = {}
             def withdraw_before(answer):
@@ -875,9 +876,13 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                     # /health/ready and the compact /health: setup reads no
                     # identity from the port, the kernel names the server.
                     if self.path == '/health/ready':
-                        withdraw_before('ready')
+                        # The model check reads it once, and the server step after it.
+                        checked = 'checked' in held
+                        held['checked'] = True
+                        if checked:
+                            withdraw_before('ready')
                         if while_waiting is not None:
-                            if 'waited' not in held:
+                            if checked and 'waited' not in held:
                                 held['waited'] = True
                                 if while_waiting == 'withdraws':
                                     held['holder'].withdraw()
@@ -890,6 +895,10 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                             read = root / 'other-config' if reads_another_directory else config
                             self.send({'source_text': runtime.read_text(), 'source_revision': revision,
                                        'path': str(read / 'runtime.toml')})
+                        return
+                    if self.path == '/auth/session':
+                        if self.signed_in():
+                            self.send({})
                         return
                     self.send({'server': 'masc', 'version': '0.0.0', 'ready': True})
                 def signed_in(self):
@@ -942,6 +951,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                            usage=dict(prompt_tokens=1,completion_tokens=1,total_tokens=2)))
                         return
                     if self.path == '/api/v1/auth/local-login':
+                        if 'withdrawn' in held:
+                            late_sign_ins.append(self.path)
                         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                         if body.get('key') != fixture_key:
                             self.send({'error': 'invalid_key'}, status=401)
@@ -968,6 +979,17 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                             self.send({'code': 'fixture-link-code'})
                         return
                     if not self.signed_in():
+                        return
+                    if self.path == '/api/v1/runtime/models/check':
+                        # The model answers the server, which says so step by step.
+                        self.rfile.read(int(self.headers['Content-Length']))
+                        said = {'step': 0, 'account': 'setup_fixture', 'answered': True, 'usable': True}
+                        data = f'event: step\ndata: {json.dumps(said)}\n\n'.encode()
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'text/event-stream')
+                        self.send_header('Content-Length', str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
                         return
                     posted.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length'])))))
                     if self.path == '/api/v1/runtime/models':
@@ -998,10 +1020,12 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 thread.start()
                 holding = contextlib.ExitStack()
                 try:
-                    if not foreign and not own_server:
+                    if not foreign and not own_server and not missing_key:
                         # The kernel names this helper as the server of the
                         # workspace on the stand-in's port. A listener with
-                        # no lease holder behind it is not that server.
+                        # no lease holder behind it is not that server. Without
+                        # a server setup asks the model itself, so it needs the
+                        # key.
                         held['holder'] = holding.enter_context(
                             Announcement(base, server.server_port, holder_kind, env))
                     if linked_root:
@@ -1135,10 +1159,11 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
                 self.assertIn('Nothing was signed in to', result.stderr)
             elif withdraw_at == 'ready':
-                # The kernel is asked again before the operator is signed in.
+                # The model check signed in to it. The kernel is asked again
+                # after that, and the operator is not.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
+                self.assertEqual(late_sign_ins, [])
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
             elif withdraw_at == 'load':
                 # And again once the server loaded the model settings: a server
@@ -1153,7 +1178,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 # sandbox and the server.
                 self.assertEqual(result.returncode, 3 if missing_key else 1, result.stdout + result.stderr)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
+                # Only the model check of a running server signs in.
+                self.assertEqual((base / '.masc/auth/local-operator.session').exists(), unsupported_sandbox)
                 self.assertIn('MASC_SETUP_TEST_KEY' if missing_key else 'microsandbox: ' if unsupported_sandbox
                               else f'Port {server.server_port} is in use by a process that does not hold', result.stderr)
             elif reads_another_directory:
@@ -1186,7 +1212,8 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertRegex(result.stdout, r'init: \d+ written, \d+ skipped, \d+ failed')
                 self.assertNotIn('\x1b[', result.stdout)
                 self.assertNotIn('\U0001F56F', result.stdout)
-                self.assertEqual(len(model_requests),4)
+                # runtime-verify asked it. The server answers for it in setup.
+                self.assertEqual(len(model_requests),2)
                 self.assertTrue(all(request['model']=='setup-fixture-owned-model' for request in model_requests))
                 self.assertTrue(any(message['role']=='tool' for message in model_requests[-1]['messages']))
                 self.assertNotIn(persisted, result.stdout)

@@ -381,7 +381,7 @@ type seat_attempt =
 
 type seat_route =
   { seat : seat
-  ; route : string  (** 자리에 적힌 경로 이름 (lane 이름 또는 런타임 id) *)
+  ; route : string  (** 자리에 적힌 순서 이름 *)
   ; answered_by : string option
       (** 답을 낸 후보 런타임 id. 모든 후보가 실패했거나 경로를 못 풀었으면 [None]. *)
   ; failed_attempts : seat_attempt list

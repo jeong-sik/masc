@@ -231,8 +231,3 @@ let seat_routes_of_toml (toml : Otoml.t) =
   with
   | seats -> Ok seats
   | exception Otoml.Type_error msg -> Error (Toml_type_error msg)
-
-let seats_a_run_calls (toml : Otoml.t) =
-  match if is_enabled toml then seat_routes_of_toml toml else Ok [] with
-  | Ok seats -> seats
-  | Error (_ : config_error) | exception Otoml.Type_error (_ : string) -> []

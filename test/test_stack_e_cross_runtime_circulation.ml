@@ -416,7 +416,6 @@ let test_declared_lane () : Masc.Librarian_machine.declared =
           { prompt = "test librarian prompt"
           ; answer_schemas = Masc.Librarian_answer.schemas
           ; max_output_tokens = 1024
-          ; thinking = None
           }
       ; slots =
           [ { id = "test.fast"

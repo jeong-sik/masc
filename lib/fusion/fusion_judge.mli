@@ -45,11 +45,10 @@ val compose_prompt : question:string -> panel:Fusion_types.panel_outcome list ->
     토큰 소비 전 실패(빌드/실행/provider 에러)는 [Fusion_types.zero_usage]를 싣는다. 이로써
     파싱 실패한 심판의 비용이 실행 합계에 남는다.
 
-    [judge_model]은 자리에 적힌 경로 이름이다 ({!Fusion_seat.resolve}: lane 이름 또는
-    런타임 id). 후보를 차례로 시도하고 처음 파싱을 통과한 종합에서 멈춘다. 빌드·실행·
+    [judge_model]은 자리에 적힌 순서 이름이다 ({!Fusion_seat.resolve}). 후보를 차례로 시도하고 처음 파싱을 통과한 종합에서 멈춘다. 빌드·실행·
     빈 응답·파싱 실패는 모두 다음 후보로 넘어가고, 전부 실패하면 마지막 실패를
-    돌려준다. usage 는 답한 시도와 실패한 시도가 쓴 토큰의 합이다. 경로를 못 풀면
-    [Unknown_route] / [Route_unavailable] 이고 후보를 시도하지 않는다.
+    돌려준다. usage 는 답한 시도와 실패한 시도가 쓴 토큰의 합이다. 그 이름의 순서가
+    없으면 [Unknown_route] 이고 후보를 시도하지 않는다.
 
     공식 클라이언트 후보(Claude Code·Codex·Antigravity)는 Agent 를 빌드하지 않고
     {!Fusion_official_client.run_panelist}로 한 턴을 돈다. [base_dir]는 그 클라이언트가

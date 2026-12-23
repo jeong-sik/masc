@@ -3109,47 +3109,6 @@ let test_runtime_resolved_query () =
              else None)
            lanes))
 
-(* [is-default] is a key of a binding table, and [isDefault] is what it says. *)
-let test_runtime_resolved_is_default () =
-  with_workspace @@ fun ~base_path ~config ->
-  let saved = Runtime.For_testing.snapshot () in
-  Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
-    (fun () ->
-      let config_path = Filename.concat base_path "runtime.toml" in
-      write_raw config_path
-        "[providers.rr_claude]\n\
-         protocol = \"claude-code\"\n\
-         command = \"/usr/bin/true\"\n\
-         \n\
-         [models.sonnet]\n\
-         api-name = \"sonnet\"\n\
-         max-context = 200000\n\
-         \n\
-         [models.opus]\n\
-         api-name = \"opus\"\n\
-         max-context = 200000\n\
-         \n\
-         [rr_claude.sonnet]\n\
-         is-default = true\n\
-         \n\
-         [rr_claude.opus]\n\
-         \n\
-         [runtime]\n\
-         default = \"rr_claude.sonnet\"\n";
-      (match Runtime.init_default ~config_path with
-       | Ok () -> ()
-       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
-      let open Yojson.Safe.Util in
-      Alcotest.(check (list (pair string bool))) "the marked binding alone is the default"
-        [ "rr_claude.opus", false; "rr_claude.sonnet", true ]
-        (exec_ok ~config ~allow_mutations:false
-           "{ runtimeResolved { runtimes { runtimeId isDefault } } }"
-         |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
-         |> List.map (fun row ->
-              row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
-         |> List.sort compare))
-
 (* A folder where the database file should be: the read fails, and does not
    answer as a workspace that has no World Memory yet. *)
 let test_an_unreadable_world_memory_is_an_error () =
@@ -13212,13 +13171,11 @@ let test_preset_detail_query_union_and_cache () =
                   }
                 ]
           ; max_output_tokens = Some 2048
-          ; names_runtimes = false
           }
         ; { owner = Runtime_schema.Builtin Standalone_lane.Verifier
           ; enabled = false
           ; steps = None
           ; max_output_tokens = None
-          ; names_runtimes = false
           }
         ]
     }
@@ -13926,8 +13883,6 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
-        ; test_case "the binding marked is-default is the default"
-            `Quick test_runtime_resolved_is_default
         ; test_case "only an HTTP slot can lack a body deadline"
             `Quick test_runtime_without_a_body_deadline
         ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"

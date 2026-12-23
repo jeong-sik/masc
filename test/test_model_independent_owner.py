@@ -18,28 +18,7 @@ from urllib.error import HTTPError, URLError
 BINARY = None
 
 # A line v0.89.0's shipped file carried and nothing reads any more.
-RETIRED = '''
-[dashboard]
-execution_timeout_sec = 120.0
-'''
-
-# The default is one model and no order, so the internal jobs have none to follow.
-WITHOUT_JOBS = '''[runtime]
-default = "claude-code.opus"
-
-[providers.claude-code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "claude"
-
-[models.opus]
-api-name = "claude-opus-5-6"
-max-context = 200000
-tools-support = true
-streaming = true
-
-[claude-code.opus]
-'''
+RETIRED = '[dashboard]\nexecution_timeout_sec = 120.0\n'
 
 
 def local_operator_login(port, base):
@@ -74,13 +53,9 @@ def local_operator_login(port, base):
 class OwnerWithoutModel(unittest.TestCase):
     def test_owner_auth_and_settings_survive_missing_or_invalid_runtime(self):
         invalid = '[runtime]\ndefault = "missing.model"\n'
-        # The file at boot, what the server lacks with it, and what the save that
-        # corrects it answers of the internal jobs.
-        started = {'status': 'applied', 'requires_restart': False}
-        no_jobs = {'status': 'unpublished', 'requires_restart': False, 'reason': None}
-        for contents, reason, registry in [(None, 'config_missing', None), (invalid, 'config_invalid', started),
-                                           (invalid, 'config_invalid', no_jobs), ('shipped', None, None)]:
-            with self.subTest(reason=reason, registry=registry), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
+        # The file at boot, and what the server lacks with it.
+        for contents, reason in [(None, 'config_missing'), (invalid, 'config_invalid'), ('shipped', None)]:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory(prefix='masc-owner-no-model-') as tmp:
                 root = Path(tmp).resolve()
                 base = root / 'workspace'
                 home = root / 'home'
@@ -156,18 +131,21 @@ class OwnerWithoutModel(unittest.TestCase):
                             self.assertIn('setup required', rejected.exception.read().decode())
                         self.assertFalse((base / '.masc/keepers/first.json').exists())
                         self.assertEqual(runtime.read_text() if runtime.exists() else None, contents)
-                        if registry:
+                        corrected = reason == 'config_invalid'
+                        if corrected:
                             # The save that corrects the file starts what waited for
-                            # a model, whether or not the file has internal jobs. A
-                            # retired setting in the file does not refuse the save.
+                            # a model, and the internal jobs with it. A retired
+                            # setting in the file does not refuse the save.
                             raw = get('/api/v1/runtime/config/raw', session_get)[1]
-                            body = {'source_text': shipped if registry == started else WITHOUT_JOBS + RETIRED,
+                            body = {'source_text': shipped.replace('[dashboard]\n', RETIRED, 1),
                                     'expected_source_revision': raw['source_revision'],
                                     'expected_source_path': raw['path']}
                             with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
                                                  headers=session_post), timeout=10) as response:
                                 saved = json.load(response)
-                            self.assertEqual(saved['application']['exact_output_registry'], registry)
+                            self.assertEqual(saved['application']['exact_output_registry'],
+                                             {'status': 'applied', 'requires_restart': False})
+                            self.assertIn(RETIRED, runtime.read_text())
                             self.assertEqual(runtime.read_text(), body['source_text'])
                             self.assertEqual(get('/health', session_get)[1]['startup']['model_runtime'],
                                              {'status': 'available', 'reason': None, 'message': None})
@@ -188,7 +166,7 @@ class OwnerWithoutModel(unittest.TestCase):
                             self.assertIn(rejected.exception.code, (401, 403))
                         def model_status():
                             return get('/health', session_get)[1]['startup']['model_runtime']['status']
-                        self.assertEqual(model_status(), 'available' if registry else observation['status'])
+                        self.assertEqual(model_status(), 'available' if corrected else observation['status'])
                         with save(session_post) as response:
                             saved = json.load(response)
                         # The jobs inside the server call models too: a warning

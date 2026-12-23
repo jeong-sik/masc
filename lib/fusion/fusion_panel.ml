@@ -105,7 +105,6 @@ let bridge_failure_of_error (error : Agent_core.Error.t) : Fusion_types.panel_fa
 let panel_failure_of_route_failure : Fusion_seat.route_failure -> Fusion_types.panel_failure
   = function
   | Fusion_seat.Unknown_route route -> Fusion_types.Unknown_route route
-  | Fusion_seat.Route_unavailable detail -> Fusion_types.Route_unavailable detail
 
 let official_gap_trace ~panelist =
   { Fusion_types.empty_tool_trace with

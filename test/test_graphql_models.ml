@@ -146,7 +146,9 @@ steps = [
 ]
 
 [runtime.exact_output_lanes.librarian_memory]
-slots = ["second.claude-opus-5-6-high"]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high", accounts = ["second"] },
+]
 max_output_tokens = 4000
 
 [runtime.addon_exact_lanes.quiz.grade]
@@ -651,53 +653,6 @@ judge = "backup"
   check (list string) "and the seat of another order is not told" [ "trio.judge" ] (seats "backup")
 ;;
 
-let test_a_keeper_on_no_order_says_nothing_of_who_answers () =
-  with_settings
-    ~text:(with_part {|assigned = "backup"|} (Printf.sprintf "assigned = %S" own))
-  @@ fun ~config ~config_path:_ ->
-  let settings = settings config in
-  let assigned = keeper_of settings "assigned" in
-  check
-    (list json)
-    "it has no order, though the spare order calls the same runtime"
-    [ `Bool true; `Null; `Null; `List []; `Null; `List [] ]
-    (List.map
-       (fun field -> member field assigned)
-       [ "outsideOrders"; "order"; "next"; "nextAfter"; "resumesAt"; "skipped" ]);
-  check json "one on an order is not outside them" (`Bool false)
-    (keeper_of settings "follower" |> member "outsideOrders")
-;;
-
-let test_a_spare_that_is_no_order_is_called_outside_them () =
-  with_settings
-    ~text:
-      (with_part {|spare = "backup"|} {|spare = "old"|}
-       ^ Printf.sprintf "\n[runtime.lanes.old]\ncandidates = [%S]\n" own)
-  @@ fun ~config ~config_path:_ ->
-  let answers () =
-    let follower = keeper_of (settings config) "follower" in
-    List.map (fun field -> member field follower) [ "order"; "outsideOrders"; "next"; "nextAfter" ]
-  in
-  check
-    (list json)
-    "after its own accounts, one that these orders do not have"
-    [ `String "main"
-    ; `Bool true
-    ; place "main" "first" first
-    ; `List [ place "main" "second" second ]
-    ]
-    (answers ());
-  let accounts = [ first; second ] in
-  List.iter refuse_credential accounts;
-  Fun.protect ~finally:(fun () -> List.iter forgive accounts)
-  @@ fun () ->
-  check
-    (list json)
-    "with none of its own, that one alone"
-    [ `String "main"; `Bool true; `Null; `List [] ]
-    (answers ())
-;;
-
 let test_the_last_answer_names_the_model_while_the_settings_have_it () =
   with_settings
   @@ fun ~config ~config_path:_ ->
@@ -1082,12 +1037,13 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
   check
     (list (pair string (pair (triple bool bool bool) int)))
     "whether MASC needs it, whether it is on, whether it follows the default order, how many steps \
-     it has; not the one of runtime ids"
+     it has"
     [ "librarian_exact", ((false, false, false), 1)
     ; "hitl_auto_judge", ((true, true, false), 2)
     ; "board_attention_exact", ((true, true, false), 1)
     ; "verifier_exact", ((false, true, true), 1)
     ; "candle_appraiser", ((false, true, true), 1)
+    ; "librarian_memory", ((false, true, false), 1)
     ; "workspace_memory_curator", ((false, true, true), 1)
     ; "quiz/grade", ((false, true, false), 2)
     ]
@@ -1141,9 +1097,7 @@ let test_the_media_seats () =
       , Some ([ first; "resting.claude-opus-5-6-high" ], true) )
     ; "MAKES_IMAGES", None
     ]
-    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|});
-  check (list seat) "one that names a runtime id is not here" [ "MAKES_IMAGES", None ]
-    (seats (Printf.sprintf "%S" own))
+    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})
 ;;
 
 let revision text =
@@ -1596,14 +1550,6 @@ let () =
             "an order names only the Fusion seats on it"
             `Quick
             test_an_order_names_only_the_fusion_seats_on_it
-        ; test_case
-            "a Keeper on no order says nothing of who answers"
-            `Quick
-            test_a_keeper_on_no_order_says_nothing_of_who_answers
-        ; test_case
-            "a spare that is no order is called outside them"
-            `Quick
-            test_a_spare_that_is_no_order_is_called_outside_them
         ; test_case
             "the last answer names the model while the settings have it"
             `Quick

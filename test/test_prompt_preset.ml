@@ -115,7 +115,7 @@ let step ?effort ?accounts service model : Runtime_schema.order_step =
 ;;
 
 let job ?(enabled = true) ?max_output_tokens ?steps owner : Runtime_models_edit.job =
-  { owner; enabled; max_output_tokens; steps; names_runtimes = false }
+  { owner; enabled; max_output_tokens; steps }
 ;;
 
 (* The jobs of [jobs_table]. *)

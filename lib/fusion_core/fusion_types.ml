@@ -317,7 +317,7 @@ let judge_failure_text = function
   | Build_error detail -> detail
   | Parse_error detail -> detail
   | Panels_unavailable reason -> render_skip_reason reason
-  | Unknown_route route -> Printf.sprintf "judge route %s does not resolve to a loaded lane or runtime" route
+  | Unknown_route route -> Printf.sprintf "the judge is on %S, and no order has that name" route
   | Route_unavailable detail -> detail
 
 let judge_failure_tag = function

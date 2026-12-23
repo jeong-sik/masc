@@ -54,19 +54,6 @@ let apple_settings ~rosetta ~kernel =
 let inspect = Onboarding_status.inspect
   ~run:(fst (fixture_runner healthy_docker))
 
-(* Drops a TOML table and its body, so a fixture can lose one declaration while
-   the binding that names it stays. *)
-let without_table prefix text =
-  let rec go kept dropping = function
-    | [] -> List.rev kept
-    | line :: rest ->
-      if String.starts_with ~prefix line then go kept true rest
-      else if String.length line > 0 && line.[0] = '[' then go (line :: kept) false rest
-      else if dropping then go kept true rest
-      else go (line :: kept) false rest
-  in
-  String.concat "\n" (go [] false (String.split_on_char '\n' text))
-
 let absent_workspace () =
   let observed = inspect ~base_path:None in
   check bool "offers a workspace when none is chosen" true
@@ -109,10 +96,8 @@ let a_saved_model_is_not_verified () = with_workspace @@ fun base ->
     (Sys.file_exists (Filename.concat root "keepers"));
   let invalid_configs = [
     String.concat "\n" (List.filter (fun line -> not (String.starts_with ~prefix:"default = " line)) (String.split_on_char '\n' runtime_before))
-      ^ "\n[runtime.assignments]\nscout = \"ollama_cloud.deepseek-v4.1-flash\"\n";
-    runtime_before ^ "\n[runtime.lanes.broken]\ncandidates = [\"not.configured\"]\n";
-    (* An assignment naming neither a declared lane nor a runtime is rejected
-       at load, whatever the admission domain. *)
+      ^ "\n[runtime.assignments]\nscout = \"main\"\n";
+    runtime_before ^ "\n[runtime.orders.broken]\nsteps = [{ service = \"nobody\", model = \"any\" }]\n";
     runtime_before ^ "\n[runtime.assignments]\nscout = \"never-declared-anywhere\"\n"
   ] in
   List.iter (fun invalid ->
@@ -123,12 +108,10 @@ let a_saved_model_is_not_verified () = with_workspace @@ fun base ->
     check bool "and keep the journey" true
       (Onboarding_status.opening state = Onboarding_status.Needs_journey);
     check string "invalid config preserved" invalid (read runtime_path)) invalid_configs;
-  (* An assignment may name a declared lane; the file still loads. *)
-  write runtime_path
-    (runtime_before ^ "\n[runtime.lanes.only_lane]\ncandidates = [\"ollama_cloud.deepseek-v4.1-flash\"]\n[runtime.assignments]\nscout = \"only_lane\"\n");
-  let lane_named = inspect ~base_path:(Some base) in
-  check bool "an assignment naming a declared lane is not a load failure" true
-    (condition Onboarding_status.Model_connection lane_named = Onboarding_status.Needs_verification);
+  write runtime_path (runtime_before ^ "\n[runtime.assignments]\nscout = \"main\"\n");
+  let assigned = inspect ~base_path:(Some base) in
+  check bool "an assignment to an order of the file loads" true
+    (condition Onboarding_status.Model_connection assigned = Onboarding_status.Needs_verification);
   write runtime_path runtime_before;
   let metadata_dir = Filename.concat root "keepers" in
   Unix.mkdir metadata_dir 0o700;
@@ -164,21 +147,25 @@ let a_load_failure_says_what_failed () = with_workspace @@ fun base ->
   let runtime_path = Filename.concat config "runtime.toml" in
   let fixture = read "../scripts/fixtures/release-evidence/runtime.toml" in
 
-  write runtime_path (fixture ^ "\n[runtime.assignments]\nscout = \"ollama_cloud.absent\"\n");
+  write runtime_path (fixture ^ "\n[runtime.assignments]\nscout = \"absent\"\n");
   let assignment = inspect ~base_path:(Some base) in
   check bool "an unresolved assignment names the site it was written at" true
     (String_util.contains_substring
        (message Onboarding_status.Runtime_configuration assignment)
        "[runtime.assignments]");
 
-  write runtime_path (without_table "[models.\"deepseek-v4.1-flash\"]" fixture);
-  let dangling = inspect ~base_path:(Some base) in
-  check bool "a binding without its declaration needs the file edited" true
-    (condition Onboarding_status.Runtime_configuration dangling = Onboarding_status.Invalid);
-  check bool "the message names the binding that cannot resolve" true
+  let no_such_default line =
+    if String.equal line "default = \"main\"" then "default = \"absent\"" else line
+  in
+  write runtime_path
+    (String.concat "\n" (List.map no_such_default (String.split_on_char '\n' fixture)));
+  let default = inspect ~base_path:(Some base) in
+  check bool "a default that names no order needs the file edited" true
+    (condition Onboarding_status.Runtime_configuration default = Onboarding_status.Invalid);
+  check bool "the message names the order nobody declared" true
     (String_util.contains_substring
-       (message Onboarding_status.Runtime_configuration dangling)
-       "ollama_cloud.deepseek-v4.1-flash")
+       (message Onboarding_status.Runtime_configuration default)
+       "absent")
 
 (* History belongs to the workspace, not to one name: any Keeper the boot
    reconcile admits opens it. *)

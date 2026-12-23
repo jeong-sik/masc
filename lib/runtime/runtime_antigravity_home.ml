@@ -109,16 +109,6 @@ let unix_error_detail error fn arg =
     (if String.equal arg "" then "" else " " ^ arg)
 ;;
 
-let file_kind_name = function
-  | Unix.S_REG -> "regular_file"
-  | Unix.S_DIR -> "directory"
-  | Unix.S_CHR -> "character_device"
-  | Unix.S_BLK -> "block_device"
-  | Unix.S_LNK -> "symbolic_link"
-  | Unix.S_FIFO -> "fifo"
-  | Unix.S_SOCK -> "socket"
-;;
-
 let effective_uid = Unix.geteuid ()
 
 let verify_runtime_root path =
@@ -140,7 +130,7 @@ let verify_runtime_root path =
              (Printf.sprintf
                 "%s has kind %s"
                 path
-                (file_kind_name stat.Unix.st_kind)))
+                (Fs_compat.file_kind_to_string stat.Unix.st_kind)))
       else if stat.Unix.st_uid <> effective_uid
       then
         Error
@@ -170,7 +160,7 @@ let verify_private_directory path =
       Error
         (Unsafe_directory
            { path
-           ; detail = "expected directory, found " ^ file_kind_name stat.Unix.st_kind
+           ; detail = "expected directory, found " ^ Fs_compat.file_kind_to_string stat.Unix.st_kind
            })
     else if stat.Unix.st_uid <> effective_uid
     then
@@ -298,7 +288,7 @@ let write_private_file ~make_error path contents =
        let mode = stat.Unix.st_perm land 0o7777 in
        if stat.Unix.st_kind <> Unix.S_REG
        then
-         Error (make_error path ("expected regular file, found " ^ file_kind_name stat.Unix.st_kind))
+         Error (make_error path ("expected regular file, found " ^ Fs_compat.file_kind_to_string stat.Unix.st_kind))
        else if stat.Unix.st_uid <> effective_uid || mode <> 0o600
        then
          Error
@@ -390,7 +380,7 @@ let verify_owned_directory path =
   try
     let stat = Unix.lstat path in
     if stat.Unix.st_kind <> Unix.S_DIR
-    then Error ("expected directory, found " ^ file_kind_name stat.Unix.st_kind)
+    then Error ("expected directory, found " ^ Fs_compat.file_kind_to_string stat.Unix.st_kind)
     else if stat.Unix.st_uid <> effective_uid
     then
       Error
@@ -482,7 +472,7 @@ let inspect_keychain_path path =
   try
     let stat = Unix.lstat path in
     if stat.Unix.st_kind <> Unix.S_REG
-    then `Unusable ("expected regular file, found " ^ file_kind_name stat.Unix.st_kind)
+    then `Unusable ("expected regular file, found " ^ Fs_compat.file_kind_to_string stat.Unix.st_kind)
     else if stat.Unix.st_uid <> effective_uid
     then
       `Unusable
@@ -576,7 +566,7 @@ let create_login_keychain ~home_dir path =
     then
       Error
         ("created, but could not narrow to 0600: expected regular file, found "
-         ^ file_kind_name lstat.Unix.st_kind)
+         ^ Fs_compat.file_kind_to_string lstat.Unix.st_kind)
     else if lstat.Unix.st_uid <> effective_uid
     then
       Error

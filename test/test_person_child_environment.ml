@@ -61,9 +61,9 @@ let no_operator_token label environment =
 
 let test_claude_code () =
   on_a_person_home (fun account_home ->
-    match Runtime_claude_code.login_environment ~account_home with
+    match Runtime_claude_auth_status.login_environment ~account_home with
     | Ok environment -> no_operator_token "Claude Code" environment
-    | Error error -> Alcotest.failf "no environment: %s" (Runtime_claude_code.error_to_string error))
+    | Error error -> Alcotest.failf "no environment: %s" (Runtime_claude_error.error_to_string error))
 ;;
 
 (* A key account of Claude Code builds the environment of its child apart
@@ -88,9 +88,9 @@ let test_claude_code_on_a_key () =
 
 let test_codex () =
   on_a_person_home (fun account_home ->
-    match Runtime_codex_app_server.login_environment ~account_home with
+    match Runtime_codex_process.login_environment ~account_home with
     | Ok environment -> no_operator_token "Codex" environment
-    | Error error -> Alcotest.failf "no environment: %s" (Runtime_codex_app_server.error_to_string error))
+    | Error error -> Alcotest.failf "no environment: %s" (Runtime_codex_error.error_to_string error))
 ;;
 
 let test_codex_projection_enforces_strict_denylist () =

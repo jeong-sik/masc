@@ -80,7 +80,7 @@ type failure =
   | Not_signed_in
   | Key_refused
       (** The provider refused the API key of the account
-          ({!Runtime_claude_code.key_refused}). *)
+          ({!Runtime_claude_account.key_refused}). *)
   | No_quota
   | Silent
   | Not_started

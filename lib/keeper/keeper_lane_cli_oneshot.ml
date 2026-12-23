@@ -40,9 +40,9 @@ let failure_to_string = function
    quota blocked; Codex tags a failed turn with spent usage, session budget,
    rate limit, or server overload; an ACP Rpc_error surfaces classified
    quota / rate-limit refusals. *)
-let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
-  | Runtime_claude_code.Quota_blocked _ -> true
-  | Runtime_claude_code.Turn_failed_with_observation
+let claude_error_is_binding_rest : Runtime_claude_error.error -> bool = function
+  | Runtime_claude_error.Quota_blocked _ -> true
+  | Runtime_claude_error.Turn_failed_with_observation
       { api_error_cause
       ; api_error_status
       ; tool_effect_attempted
@@ -55,77 +55,77 @@ let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
     else (
       match api_error_cause with
       | Some
-          ( Runtime_claude_code.Billing_error
-          | Runtime_claude_code.Oauth_org_not_allowed
-          | Runtime_claude_code.Rate_limit ) -> true
+          ( Runtime_claude_turn.Billing_error
+          | Runtime_claude_turn.Oauth_org_not_allowed
+          | Runtime_claude_turn.Rate_limit ) -> true
       | Some
-          ( Runtime_claude_code.Authentication_failed
-          | Runtime_claude_code.Other_api_error_cause )
+          ( Runtime_claude_turn.Authentication_failed
+          | Runtime_claude_turn.Other_api_error_cause )
       | None ->
         (match api_error_status with
          | Some (402 | 429) -> true
          | Some _ | None -> false))
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Spawn_refused _
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Context_window_exceeded _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> false
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Spawn_refused _
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Context_window_exceeded _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> false
 ;;
 
 let codex_info_is_binding_rest :
-  Runtime_codex_app_server.Codex_error_info.t -> bool
+  Runtime_codex_error.Codex_error_info.t -> bool
   = function
-  | Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-  | Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
-  | Runtime_codex_app_server.Codex_error_info.Rate_limit_exceeded
-  | Runtime_codex_app_server.Codex_error_info.Server_overloaded -> true
-  | Runtime_codex_app_server.Codex_error_info.Cyber_policy
-  | Runtime_codex_app_server.Codex_error_info.Misalignment_policy_violation
-  | Runtime_codex_app_server.Codex_error_info.Internal_server_error
-  | Runtime_codex_app_server.Codex_error_info.Unauthorized
-  | Runtime_codex_app_server.Codex_error_info.Bad_request
-  | Runtime_codex_app_server.Codex_error_info.Thread_rollback_failed
-  | Runtime_codex_app_server.Codex_error_info.Sandbox_error
-  | Runtime_codex_app_server.Codex_error_info.Other
-  | Runtime_codex_app_server.Codex_error_info.Http_connection_failed _
-  | Runtime_codex_app_server.Codex_error_info.Response_stream_connection_failed _
-  | Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected _
-  | Runtime_codex_app_server.Codex_error_info.Response_too_many_failed_attempts _
-  | Runtime_codex_app_server.Codex_error_info.Active_turn_not_steerable _
-  | Runtime_codex_app_server.Codex_error_info.Unrecognized _ -> false
+  | Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
+  | Runtime_codex_error.Codex_error_info.Session_budget_exceeded
+  | Runtime_codex_error.Codex_error_info.Rate_limit_exceeded
+  | Runtime_codex_error.Codex_error_info.Server_overloaded -> true
+  | Runtime_codex_error.Codex_error_info.Cyber_policy
+  | Runtime_codex_error.Codex_error_info.Misalignment_policy_violation
+  | Runtime_codex_error.Codex_error_info.Internal_server_error
+  | Runtime_codex_error.Codex_error_info.Unauthorized
+  | Runtime_codex_error.Codex_error_info.Bad_request
+  | Runtime_codex_error.Codex_error_info.Thread_rollback_failed
+  | Runtime_codex_error.Codex_error_info.Sandbox_error
+  | Runtime_codex_error.Codex_error_info.Other
+  | Runtime_codex_error.Codex_error_info.Http_connection_failed _
+  | Runtime_codex_error.Codex_error_info.Response_stream_connection_failed _
+  | Runtime_codex_error.Codex_error_info.Response_stream_disconnected _
+  | Runtime_codex_error.Codex_error_info.Response_too_many_failed_attempts _
+  | Runtime_codex_error.Codex_error_info.Active_turn_not_steerable _
+  | Runtime_codex_error.Codex_error_info.Unrecognized _ -> false
 ;;
 
-let codex_error_is_binding_rest (error : Runtime_codex_app_server.error) : bool =
-  Runtime_codex_app_server.refused_for_spent_usage error
+let codex_error_is_binding_rest (error : Runtime_codex_error.error) : bool =
+  Runtime_codex_error.refused_for_spent_usage error
   ||
   match error with
-  | Runtime_codex_app_server.Turn_failed { codex_error_info = Some info; _ } ->
+  | Runtime_codex_error.Turn_failed { codex_error_info = Some info; _ } ->
     codex_info_is_binding_rest info
-  | Runtime_codex_app_server.Turn_failed { codex_error_info = None; _ }
-  | Runtime_codex_app_server.Invalid_config _
-  | Runtime_codex_app_server.Spawn_refused _
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Thread_not_isolated
-  | Runtime_codex_app_server.Account_read_failed _
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Unsupported_server_request _
-  | Runtime_codex_app_server.Context_window_exceeded _
-  | Runtime_codex_app_server.Stopped_by_host _
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down
-  | Runtime_codex_app_server.Process_exited _
-  | Runtime_codex_app_server.Timeout _ -> false
+  | Runtime_codex_error.Turn_failed { codex_error_info = None; _ }
+  | Runtime_codex_error.Invalid_config _
+  | Runtime_codex_error.Spawn_refused _
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Thread_not_isolated
+  | Runtime_codex_error.Account_read_failed _
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Rpc_error _
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Unsupported_server_request _
+  | Runtime_codex_error.Context_window_exceeded _
+  | Runtime_codex_error.Stopped_by_host _
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down
+  | Runtime_codex_error.Process_exited _
+  | Runtime_codex_error.Timeout _ -> false
 ;;
 
 let signal_refusal_is_binding_rest = function
@@ -140,18 +140,18 @@ let signal_refusal_is_binding_rest = function
   | None -> false
 ;;
 
-let acp_error_is_binding_rest : Runtime_acp_client.error -> bool = function
-  | Runtime_acp_client.Rpc_error { refusal; _ }
-  | Runtime_acp_client.Host_turn_failed { refusal; _ } ->
+let acp_error_is_binding_rest : Runtime_acp_error.error -> bool = function
+  | Runtime_acp_error.Rpc_error { refusal; _ }
+  | Runtime_acp_error.Host_turn_failed { refusal; _ } ->
     signal_refusal_is_binding_rest refusal
-  | Runtime_acp_client.Invalid_config _
-  | Runtime_acp_client.Login_missing
-  | Runtime_acp_client.Spawn_refused _
-  | Runtime_acp_client.Protocol_error _
-  | Runtime_acp_client.Timeout _
-  | Runtime_acp_client.Process_exited _
-  | Runtime_acp_client.Client_closed
-  | Runtime_acp_client.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Protocol_error _
+  | Runtime_acp_error.Timeout _
+  | Runtime_acp_error.Process_exited _
+  | Runtime_acp_error.Client_closed
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;
 
 let refused_for_binding_rest = function
@@ -174,42 +174,42 @@ let refused_for_binding_rest = function
   | Invalid_domain_output _ -> false
 ;;
 
-let claude_error_is_input_size : Runtime_claude_code.error -> bool = function
-  | Runtime_claude_code.Context_window_exceeded _ -> true
-  | Runtime_claude_code.Quota_blocked _
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Spawn_refused _
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> false
+let claude_error_is_input_size : Runtime_claude_error.error -> bool = function
+  | Runtime_claude_error.Context_window_exceeded _ -> true
+  | Runtime_claude_error.Quota_blocked _
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Spawn_refused _
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Turn_failed_with_observation _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> false
 ;;
 
-let codex_error_is_input_size : Runtime_codex_app_server.error -> bool = function
-  | Runtime_codex_app_server.Context_window_exceeded _ -> true
-  | Runtime_codex_app_server.Turn_failed _
-  | Runtime_codex_app_server.Invalid_config _
-  | Runtime_codex_app_server.Spawn_refused _
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Thread_not_isolated
-  | Runtime_codex_app_server.Account_read_failed _
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Rpc_error _
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Unsupported_server_request _
-  | Runtime_codex_app_server.Stopped_by_host _
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down
-  | Runtime_codex_app_server.Process_exited _
-  | Runtime_codex_app_server.Timeout _ -> false
+let codex_error_is_input_size : Runtime_codex_error.error -> bool = function
+  | Runtime_codex_error.Context_window_exceeded _ -> true
+  | Runtime_codex_error.Turn_failed _
+  | Runtime_codex_error.Invalid_config _
+  | Runtime_codex_error.Spawn_refused _
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Thread_not_isolated
+  | Runtime_codex_error.Account_read_failed _
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Rpc_error _
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Unsupported_server_request _
+  | Runtime_codex_error.Stopped_by_host _
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down
+  | Runtime_codex_error.Process_exited _
+  | Runtime_codex_error.Timeout _ -> false
 ;;
 
 let refused_for_input_size = function
@@ -222,21 +222,21 @@ let refused_for_input_size = function
   | Execution_failed
       { cause =
           Fusion_official_client.Acp_failure
-            ( Runtime_acp_client.Rpc_error
+            ( Runtime_acp_error.Rpc_error
                 { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-            | Runtime_acp_client.Host_turn_failed
+            | Runtime_acp_error.Host_turn_failed
                 { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-            | Runtime_acp_client.Message_over_client_limit _ )
+            | Runtime_acp_error.Message_over_client_limit _ )
       ; runtime_id = _
       } -> true
   | Execution_failed
       { cause =
           Fusion_official_client.Acp_failure
-            ( Runtime_acp_client.Invalid_config _
-            | Runtime_acp_client.Login_missing
-            | Runtime_acp_client.Spawn_refused _
-            | Runtime_acp_client.Protocol_error _
-            | Runtime_acp_client.Rpc_error
+            ( Runtime_acp_error.Invalid_config _
+            | Runtime_acp_error.Login_missing
+            | Runtime_acp_error.Spawn_refused _
+            | Runtime_acp_error.Protocol_error _
+            | Runtime_acp_error.Rpc_error
                 { refusal =
                     ( None
                     | Some
@@ -248,7 +248,7 @@ let refused_for_input_size = function
                         | Llm_provider.Retry.Signal_provider_unavailable _ ) )
                 ; _
                 }
-            | Runtime_acp_client.Host_turn_failed
+            | Runtime_acp_error.Host_turn_failed
                 { refusal =
                     ( None
                     | Some
@@ -260,9 +260,9 @@ let refused_for_input_size = function
                         | Llm_provider.Retry.Signal_provider_unavailable _ ) )
                 ; _
                 }
-            | Runtime_acp_client.Timeout _
-            | Runtime_acp_client.Process_exited _
-            | Runtime_acp_client.Client_closed )
+            | Runtime_acp_error.Timeout _
+            | Runtime_acp_error.Process_exited _
+            | Runtime_acp_error.Client_closed )
       ; runtime_id = _
       }
   | Execution_failed { cause = Fusion_official_client.Missing_reply; runtime_id = _ }
@@ -404,12 +404,12 @@ let run_selected ?runner ?observe ~base_dir ~(runtime : Runtime_instance.t) ~sys
 
 type input_capacity =
   { runtime_id : string
-  ; capacity : Runtime_codex_app_server.input_capacity
+  ; capacity : Runtime_codex_error.input_capacity
   }
 
 let input_capacity = function
   | Execution_failed { runtime_id; cause = Fusion_official_client.Codex_failure error } ->
-    Runtime_codex_app_server.input_capacity_refusal error
+    Runtime_codex_error.input_capacity_refusal error
     |> Option.map (fun capacity -> {runtime_id; capacity})
   | Execution_failed
       { cause =

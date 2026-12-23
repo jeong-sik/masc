@@ -279,48 +279,48 @@ type cli_observation = { runtime_id : string; cause : cli_cause } [@@deriving yo
 let native_cause (cause : Fusion_official_client.failure) =
   match cause with
   | Codex_failure
-      (Runtime_codex_app_server.Context_window_exceeded { message; tool_effect_attempted; _ }) ->
+      (Runtime_codex_error.Context_window_exceeded { message; tool_effect_attempted; _ }) ->
     (* The [response_emitted] axis stays on the adapter error for parity
        but is not projected here, as the Codex fence reads only the
        tool-effect axis. *)
     Codex_context_refused {message;tool_effect_attempted}
   | Claude_failure
-      (Runtime_claude_code.Context_window_exceeded
+      (Runtime_claude_error.Context_window_exceeded
          { message; tool_effect_attempted; response_emitted }) ->
     Claude_context_refused {message;tool_effect_attempted;response_emitted}
   | Missing_reply | Setup_failure _ -> Native_failed Host
   | Codex_failure
-      ( Runtime_codex_app_server.Invalid_config _
-      | Runtime_codex_app_server.Spawn_refused _
-      | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-      | Runtime_codex_app_server.Thread_not_isolated
-      | Runtime_codex_app_server.Account_read_failed _
-      | Runtime_codex_app_server.Turn_input_write_failed _
-      | Runtime_codex_app_server.Protocol_error _
-      | Runtime_codex_app_server.Rpc_error _
-      | Runtime_codex_app_server.Subscription_required _
-      | Runtime_codex_app_server.Unsupported_server_request _
-      | Runtime_codex_app_server.Turn_failed _
-      | Runtime_codex_app_server.Stopped_by_host _
-      | Runtime_codex_app_server.Turn_interrupted
-      | Runtime_codex_app_server.Runtime_shutting_down
-      | Runtime_codex_app_server.Process_exited _
-      | Runtime_codex_app_server.Timeout _ ) -> Native_failed Codex
+      ( Runtime_codex_error.Invalid_config _
+      | Runtime_codex_error.Spawn_refused _
+      | Runtime_codex_error.Reasoning_effort_admission_failed _
+      | Runtime_codex_error.Thread_not_isolated
+      | Runtime_codex_error.Account_read_failed _
+      | Runtime_codex_error.Turn_input_write_failed _
+      | Runtime_codex_error.Protocol_error _
+      | Runtime_codex_error.Rpc_error _
+      | Runtime_codex_error.Subscription_required _
+      | Runtime_codex_error.Unsupported_server_request _
+      | Runtime_codex_error.Turn_failed _
+      | Runtime_codex_error.Stopped_by_host _
+      | Runtime_codex_error.Turn_interrupted
+      | Runtime_codex_error.Runtime_shutting_down
+      | Runtime_codex_error.Process_exited _
+      | Runtime_codex_error.Timeout _ ) -> Native_failed Codex
   | Claude_failure
-      ( Runtime_claude_code.Invalid_config _
-      | Runtime_claude_code.Spawn_refused _
-      | Runtime_claude_code.Protocol_error _
-      | Runtime_claude_code.Subscription_required _
-      | Runtime_claude_code.Unsupported_control_request _
-      | Runtime_claude_code.Turn_transport_interrupted _
-      | Runtime_claude_code.Turn_failed _
-      | Runtime_claude_code.Turn_failed_with_observation _
-      | Runtime_claude_code.Startup_refused _
-      | Runtime_claude_code.Stopped_by_host _
-      | Runtime_claude_code.Quota_blocked _
-      | Runtime_claude_code.Process_exited _
-      | Runtime_claude_code.Unhandled_exception _
-      | Runtime_claude_code.Timeout _ ) -> Native_failed Claude
+      ( Runtime_claude_error.Invalid_config _
+      | Runtime_claude_error.Spawn_refused _
+      | Runtime_claude_error.Protocol_error _
+      | Runtime_claude_error.Subscription_required _
+      | Runtime_claude_error.Unsupported_control_request _
+      | Runtime_claude_error.Turn_transport_interrupted _
+      | Runtime_claude_error.Turn_failed _
+      | Runtime_claude_error.Turn_failed_with_observation _
+      | Runtime_claude_error.Startup_refused _
+      | Runtime_claude_error.Stopped_by_host _
+      | Runtime_claude_error.Quota_blocked _
+      | Runtime_claude_error.Process_exited _
+      | Runtime_claude_error.Unhandled_exception _
+      | Runtime_claude_error.Timeout _ ) -> Native_failed Claude
   | Claude_admission_failure _ -> Native_failed Claude_admission
   | Acp_failure _ -> Native_failed Antigravity
 ;;
@@ -359,7 +359,7 @@ let of_cli_observation observation = match observation.cause with
   | Codex_measured_input_refused capacity ->
     {empty with historical_range_size=true;named_input_capacity=true;
      measured_cli_capacity=Some {Keeper_lane_cli_oneshot.runtime_id=observation.runtime_id;
-       capacity={Runtime_codex_app_server.actual_chars=capacity.actual_chars;max_chars=capacity.max_chars}}}
+       capacity={Runtime_codex_error.actual_chars=capacity.actual_chars;max_chars=capacity.max_chars}}}
   | Codex_context_refused {tool_effect_attempted=true;message=_}
   | Claude_context_refused {tool_effect_attempted=true;response_emitted=_;message=_}
   | Claude_context_refused {tool_effect_attempted=false;response_emitted=true;message=_}

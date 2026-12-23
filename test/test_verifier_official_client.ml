@@ -248,7 +248,7 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
   let argv = member "argv" invocation |> Yojson.Safe.Util.to_list in
   let managed = Prompt_registry.render_prompt_template Prompt_names.verification_system [] |> Result.get_ok in
   (* The contract travels in a file the client is told to read, not in argv:
-     [Runtime_claude_code.command] writes it before the spawn and passes
+     [Runtime_claude_command.command] writes it before the spawn and passes
      [--system-prompt-file <path>] so no prompt bytes sit in the process list
      (#36035). This case read argv for the text and so stopped reading the
      contract at all. *)

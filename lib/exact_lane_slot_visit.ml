@@ -148,7 +148,7 @@ let execution (bodies : 'rejection bodies) (cause : Exact.execution_error_cause)
   (* The body deadline of a request that was sent. *)
   | Response_body_deadline_exceeded -> Silent Overdue
 
-let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection Outcome.unanswered =
+let codex_info (info : Runtime_codex_error.Codex_error_info.t) : 'rejection Outcome.unanswered =
   match info with
   | Cyber_policy | Misalignment_policy_violation | Bad_request -> Refused Unsized
   | Usage_limit_exceeded | Rate_limit_exceeded | Server_overloaded | Internal_server_error ->
@@ -167,7 +167,7 @@ let codex_info (info : Runtime_codex_app_server.Codex_error_info.t) : 'rejection
    deadline did not finish in time. The error does not say which. It is
    [Lost], as the idle phases of {!timeout_phase} are. *)
 
-let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswered =
+let codex (error : Runtime_codex_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted = false; _ } -> Refused (Sized Input_too_large)
   | Context_window_exceeded { tool_effect_attempted = true; _ } -> Refused (Sized Window_reached)
@@ -180,7 +180,7 @@ let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswer
   | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down | Process_exited _
   | Timeout _ -> Silent Lost
 
-let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
+let claude (error : Runtime_claude_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Context_window_exceeded { tool_effect_attempted; response_emitted; _ } ->
     (match tool_effect_attempted, response_emitted with
@@ -209,7 +209,7 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
 (* JSON-RPC's own refusals: the host did not run the request, so nothing was
    generated. *)
 let acp_request_not_run code =
-  match Runtime_acp_client.jsonrpc_code_of_int code with
+  match Runtime_acp_error.jsonrpc_code_of_int code with
   | Jsonrpc_parse_error | Jsonrpc_invalid_request | Jsonrpc_method_not_found
   | Jsonrpc_invalid_params -> true
   | Jsonrpc_internal_error | Jsonrpc_server_error _ | Jsonrpc_http_status _
@@ -226,7 +226,7 @@ let acp_refusal ~(overflow : Outcome.size_fact) (signal : Llm_provider.Retry.sig
   | Signal_hard_quota _ | Signal_rate_limited _ | Signal_provider_unavailable _ -> Silent Busy
   | Signal_auth_error _ | Signal_authorization_error _ -> Silent Unavailable
 
-let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
+let acp (error : Runtime_acp_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
   | Rpc_error { code; refusal = Some signal; _ } when acp_request_not_run code ->

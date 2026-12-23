@@ -93,7 +93,7 @@ let test_cli_failures () =
          { runtime_id = "r"; cause = Masc.Fusion_official_client.Acp_failure cause })
   in
   let refused ~code data =
-    acp (Runtime_acp_client.rpc_error ~method_name:"session/prompt" ~code ~message:"" ~data)
+    acp (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message:"" ~data)
   in
   (* What Muse Code 1.5.1 answers a prompt over its frame limit. *)
   check failure "an overflow an ACP host types refuses the input" (F.Input_refused F.Context_overflow)

@@ -5,7 +5,6 @@ open Result.Syntax
 module Host = Keeper_official_client_host
 module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
-module Acp = Runtime_acp_client
 module Session = Keeper_acp_session
 module Start_list = Keeper_acp_start_list
 module Muse_log = Runtime_muse_session_log
@@ -60,7 +59,7 @@ let rollover_of_usage ~context_used ~context_size ~input_limit ~threshold =
    session. *)
 let rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest =
   match latest with
-  | Some { Runtime_acp_client.held_tokens; window_tokens } when not is_gate_continuation ->
+  | Some { Runtime_acp_connection.held_tokens; window_tokens } when not is_gate_continuation ->
     rollover_of_usage
       ~threshold
       ~context_used:(Some held_tokens)
@@ -201,23 +200,23 @@ let host_message_length message =
 ;;
 
 let acp_error_to_core_error ?response_clock = function
-  | Acp.Invalid_config detail -> config_error ~field:"acp" detail
-  | Acp.Login_missing as missing ->
+  | Runtime_acp_error.Invalid_config detail -> config_error ~field:"acp" detail
+  | Runtime_acp_error.Login_missing as missing ->
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError
-         { provider = "acp"; detail = Acp.error_to_string missing })
-  | Acp.Spawn_refused refusal ->
+         { provider = "acp"; detail = Runtime_acp_error.error_to_string missing })
+  | Runtime_acp_error.Spawn_refused refusal ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "acp"
          ; detail =
              "ACP client spawn refused: " ^ Process_eio.spawn_refusal_to_string refusal
          })
-  | Acp.Protocol_error { stage; detail } ->
+  | Runtime_acp_error.Protocol_error { stage; detail } ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ParseError
          { detail = Printf.sprintf "ACP protocol error (%s): %s" stage detail })
-  | Acp.Rpc_error { method_name; code; message; refusal; _ } ->
+  | Runtime_acp_error.Rpc_error { method_name; code; message; refusal; _ } ->
     let detail =
       Printf.sprintf
         "ACP RPC error in %s (code %d): %s"
@@ -239,7 +238,7 @@ let acp_error_to_core_error ?response_clock = function
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some (Printf.sprintf "rpc_%d" code); detail }))
       refusal
-  | Acp.Host_turn_failed { code; message; refusal } ->
+  | Runtime_acp_error.Host_turn_failed { code; message; refusal } ->
     let detail =
       Printf.sprintf
         "ACP host recorded the prompt as failed (%s): %s"
@@ -255,25 +254,25 @@ let acp_error_to_core_error ?response_clock = function
            (Llm_provider.Error.ProviderReportedError
               { provider = "acp"; error_type = Some code; detail }))
       refusal
-  | Acp.Timeout { seconds; stage = Some stage; _ } ->
+  | Runtime_acp_error.Timeout { seconds; stage = Some stage; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message = Printf.sprintf "ACP timeout in %s after %.1fs" stage seconds
          ; phase = None
          })
-  | Acp.Timeout { seconds; _ } ->
+  | Runtime_acp_error.Timeout { seconds; _ } ->
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
          { message = Printf.sprintf "ACP timeout after %.1fs" seconds
          ; phase = None
          })
-  | Acp.Process_exited _ as exited ->
+  | Runtime_acp_error.Process_exited _ as exited ->
     (* The rendering carries the agent's last activity, so the blocker summary
        and the turn record say where the agent stopped. *)
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
-         { provider = "acp"; detail = Acp.error_to_string exited })
-  | Acp.Client_closed ->
+         { provider = "acp"; detail = Runtime_acp_error.error_to_string exited })
+  | Runtime_acp_error.Client_closed ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "acp"; detail = "ACP client closed" })
@@ -282,10 +281,10 @@ let acp_error_to_core_error ?response_clock = function
      [Attempt_rejected] moves the walk to the next candidate, records
      [Rejected_before_dispatch], and rests no account; it is not a size
      refusal, so the same candidate gets no shorter retry. *)
-  | Acp.Message_over_client_limit _ as over ->
+  | Runtime_acp_error.Message_over_client_limit _ as over ->
     Agent_core.Error.Api
       (Llm_provider.Retry.InvalidRequest
-         { message = Acp.error_to_string over
+         { message = Runtime_acp_error.error_to_string over
          ; reason = Llm_provider.Retry.Attempt_rejected
          })
 ;;
@@ -295,7 +294,7 @@ let acp_error_to_core_error ?response_clock = function
    storms. Transport, timeout, protocol, and non-quota RPC failures still evict
    the entry to keep session state clean. *)
 let should_evict_persistent_child_on_error = function
-  | Acp.Rpc_error { refusal; _ } | Acp.Host_turn_failed { refusal; _ } ->
+  | Runtime_acp_error.Rpc_error { refusal; _ } | Runtime_acp_error.Host_turn_failed { refusal; _ } ->
     (match refusal with
      | Some (Llm_provider.Retry.Signal_hard_quota _ | Llm_provider.Retry.Signal_rate_limited _) -> false
      | Some (Llm_provider.Retry.Signal_context_overflow _)
@@ -304,26 +303,26 @@ let should_evict_persistent_child_on_error = function
      | Some (Llm_provider.Retry.Signal_authorization_error _)
      | Some (Llm_provider.Retry.Signal_provider_unavailable _)
      | None -> true)
-  | Acp.Invalid_config _
-  | Acp.Login_missing
-  | Acp.Spawn_refused _
-  | Acp.Protocol_error _
-  | Acp.Timeout _
-  | Acp.Process_exited _
-  | Acp.Client_closed -> true
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Protocol_error _
+  | Runtime_acp_error.Timeout _
+  | Runtime_acp_error.Process_exited _
+  | Runtime_acp_error.Client_closed -> true
   (* Refused before sending: the child and its session saw nothing. *)
-  | Acp.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;
 
 let session_failure_of_acp_error : _ -> Session_store.failure = function
-  | Acp.Invalid_config _ | Acp.Login_missing -> Transient Pre_dispatch_failed
-  | Acp.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
-  | Acp.Protocol_error _ -> Recovery Protocol_failed
-  | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing -> Transient Pre_dispatch_failed
+  | Runtime_acp_error.Spawn_refused refusal -> Session_store.failure_of_spawn_refusal refusal
+  | Runtime_acp_error.Protocol_error _ -> Recovery Protocol_failed
+  | Runtime_acp_error.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
+  | Runtime_acp_error.Host_turn_failed
       { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ } ->
     Recovery (Input_rejected Bootstrap_floor_exceeded)
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Host_turn_failed
       { refusal =
           ( None
           | Some
@@ -335,7 +334,7 @@ let session_failure_of_acp_error : _ -> Session_store.failure = function
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
       }
-  | Acp.Rpc_error
+  | Runtime_acp_error.Rpc_error
       { refusal =
           ( None
           | Some
@@ -347,8 +346,8 @@ let session_failure_of_acp_error : _ -> Session_store.failure = function
               | Llm_provider.Retry.Signal_provider_unavailable _ ) )
       ; _
       } -> Recovery Provider_rejected
-  | Acp.Timeout _ | Acp.Process_exited _ | Acp.Client_closed -> Recovery Transport_interrupted
-  | Acp.Message_over_client_limit _ -> Transient Pre_dispatch_failed
+  | Runtime_acp_error.Timeout _ | Runtime_acp_error.Process_exited _ | Runtime_acp_error.Client_closed -> Recovery Transport_interrupted
+  | Runtime_acp_error.Message_over_client_limit _ -> Transient Pre_dispatch_failed
 ;;
 
 (* A context overflow is judged by when it came: in a Gate continuation the
@@ -382,8 +381,8 @@ let classify_context_overflow
 let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observed
   : _ -> Session_store.failure * Agent_core.Error.t
   = function
-  | ( Acp.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
-    | Acp.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+  | ( Runtime_acp_error.Rpc_error {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
+    | Runtime_acp_error.Host_turn_failed {refusal=Some (Llm_provider.Retry.Signal_request_body_too_large _); _}
     ) as err ->
     (match Keeper_fork_laws.body_decision Provider_413 activity_observed with
      | Refused_body -> session_failure_of_acp_error err, acp_error_to_core_error err
@@ -393,7 +392,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
          (Llm_provider.Error.ProviderReportedError
             { provider="acp"; error_type=Some "body_refused_after_activity"
             ; detail="ACP returned a body refusal after observed activity" }))
-  | Acp.Rpc_error
+  | Runtime_acp_error.Rpc_error
       { method_name
       ; code
       ; message
@@ -417,7 +416,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
            code
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error rpc_err)
-  | Acp.Host_turn_failed
+  | Runtime_acp_error.Host_turn_failed
       { code; message; refusal = Some (Llm_provider.Retry.Signal_context_overflow _) } as
     failed ->
     classify_context_overflow
@@ -436,11 +435,11 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
            code
            (host_message_length message))
       ~before_activity_error:(acp_error_to_core_error failed)
-  | ( Acp.Invalid_config _
-    | Acp.Login_missing
-    | Acp.Spawn_refused _
-    | Acp.Protocol_error _
-    | Acp.Rpc_error
+  | ( Runtime_acp_error.Invalid_config _
+    | Runtime_acp_error.Login_missing
+    | Runtime_acp_error.Spawn_refused _
+    | Runtime_acp_error.Protocol_error _
+    | Runtime_acp_error.Rpc_error
         { refusal =
             ( None
             | Some
@@ -451,7 +450,7 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
                 | Llm_provider.Retry.Signal_provider_unavailable _ ) )
         ; _
         }
-    | Acp.Host_turn_failed
+    | Runtime_acp_error.Host_turn_failed
         { refusal =
             ( None
             | Some
@@ -462,25 +461,25 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
                 | Llm_provider.Retry.Signal_provider_unavailable _ ) )
         ; _
         }
-    | Acp.Timeout _
-    | Acp.Process_exited _
-    | Acp.Client_closed
-    | Acp.Message_over_client_limit _ ) as err ->
+    | Runtime_acp_error.Timeout _
+    | Runtime_acp_error.Process_exited _
+    | Runtime_acp_error.Client_closed
+    | Runtime_acp_error.Message_over_client_limit _ ) as err ->
     session_failure_of_acp_error err, acp_error_to_core_error ?response_clock err
 ;;
 
 let should_evict_on_session_setup_error = function
-  | Acp.Timeout _ | Acp.Protocol_error _ | Acp.Process_exited _ | Acp.Client_closed -> true
-  | Acp.Invalid_config _
-  | Acp.Login_missing
-  | Acp.Spawn_refused _
-  | Acp.Rpc_error _
-  | Acp.Host_turn_failed _
-  | Acp.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Timeout _ | Runtime_acp_error.Protocol_error _ | Runtime_acp_error.Process_exited _ | Runtime_acp_error.Client_closed -> true
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Rpc_error _
+  | Runtime_acp_error.Host_turn_failed _
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;
 
-let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage =
-  let normalized = Acp.normalize_usage driver u in
+let api_usage_of_acp_usage ~driver (u : Runtime_acp_usage.usage) : Agent_core.Types.api_usage =
+  let normalized = Runtime_acp_usage.normalize_usage driver u in
   { Agent_core.Types.input_tokens = normalized.input_tokens
   ; output_tokens = normalized.output_tokens
   ; cache_creation_input_tokens = normalized.cache_creation_input_tokens
@@ -492,7 +491,7 @@ let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage 
 (* The cache counts as the client reported them, read as
    [api_usage_of_acp_usage] reads them for spend: a count the client left
    out stays unreported. *)
-let reported_cache_usage_of_acp_usage (u : Acp.usage) : Agent_core.Types.reported_cache_usage =
+let reported_cache_usage_of_acp_usage (u : Runtime_acp_usage.usage) : Agent_core.Types.reported_cache_usage =
   { Agent_core.Types.cache_creation_input_tokens = Option.map (Int.max 0) u.cached_write_tokens
   ; cache_read_input_tokens = Option.map (Int.max 0) u.cached_read_tokens
   }
@@ -509,9 +508,9 @@ let usage_is_nonzero (u : Agent_core.Types.api_usage) =
    running total is a conversation counter: the turn spent its difference from
    the count the turn before it left, not the whole total again. *)
 let usage_scope_of_driver driver =
-  match (Acp.profile_of_driver driver).usage_count_span with
-  | Acp.Counts_per_prompt -> Runtime_usage_scope.Turn_total
-  | Acp.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
+  match (Runtime_acp_profile.profile_of_driver driver).usage_count_span with
+  | Runtime_acp_driver.Counts_per_prompt -> Runtime_usage_scope.Turn_total
+  | Runtime_acp_driver.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
 ;;
 
 (* A host count as the spend ledger's report, or [None] when it carries no
@@ -527,7 +526,7 @@ let client_usage_report
       ~conversation_id
       ~position
       ~vendor_total_tokens
-      (raw : Acp.usage)
+      (raw : Runtime_acp_usage.usage)
   =
   let usage = api_usage_of_acp_usage ~driver raw in
   if usage_is_nonzero usage
@@ -555,10 +554,10 @@ let client_usage_report
    apart. An observer still running or linked without a journal adds nothing,
    and the line counts them. A journal that could not be read leaves the turn
    without counts, and the line says why. *)
-let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
+let log_usage_source ~keeper_name ~turn_id (source : Runtime_acp_client.usage_source) =
   match source with
-  | Acp.Usage_from_acp -> ()
-  | Acp.Usage_from_muse_journal turn ->
+  | Runtime_acp_client.Usage_from_acp -> ()
+  | Runtime_acp_client.Usage_from_muse_journal turn ->
     let main = turn.Muse_log.main
     and review = turn.Muse_log.review
     and observers = turn.Muse_log.observers in
@@ -587,7 +586,7 @@ let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
       observer_counts.Muse_log.cache_read_tokens
       observer_counts.Muse_log.output_tokens
       observer_counts.Muse_log.reasoning_tokens
-  | Acp.Usage_unreadable err ->
+  | Runtime_acp_client.Usage_unreadable err ->
     Log.Keeper.warn
       ~keeper_name
       "Muse turn usage unreadable turn_id=%s: %s"
@@ -598,12 +597,12 @@ let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
 (* What the session holds after the turn, as the host counted it: ACP's
    [usage_update.used] ("tokens currently in context"), or for Muse the newest
    request's counted input plus output from its journal
-   ({!Runtime_acp_client.usage_channel}). The rollover rule, the ledger and the
+   ({!Runtime_acp_driver.usage_channel}). The rollover rule, the ledger and the
    gauge all read this count. The turn's [inputTokens] is no size: it sums
    every model request of the turn (and, on Muse, reviews and observers), and
    ACP keeps per-turn token accounting an open question apart from the
    session's context (End-Turn Token Usage RFD, Draft). No count, no rollover. *)
-let effective_context_used (u : Acp.usage) =
+let effective_context_used (u : Runtime_acp_usage.usage) =
   match u.context_used with
   | Some used when used > 0 -> Some used
   | Some _ | None -> None
@@ -612,7 +611,7 @@ let effective_context_used (u : Acp.usage) =
 (* The gauge's reading of that count. The window stays the configured one:
    [usage_update.size] is the agent's model window, which can be larger than
    the limit the operator declared for this lane. *)
-let held_context_of_usage (u : Acp.usage) : Runtime_observation.request_context option =
+let held_context_of_usage (u : Runtime_acp_usage.usage) : Runtime_observation.request_context option =
   Option.map
     (fun used ->
        { Runtime_observation.input_tokens = used
@@ -626,7 +625,7 @@ let held_context_of_usage (u : Acp.usage) : Runtime_observation.request_context 
 let process_config_sha256
       ~(native_posture : Runtime_native_tools.posture)
       ~(skills_dirs : string list)
-      ~(agent_compaction : Acp.agent_compaction option)
+      ~(agent_compaction : Runtime_acp_protocol.agent_compaction option)
       (config : Runtime_execution.acp_client)
   =
   let strings xs = `List (List.map (fun s -> `String s) xs) in
@@ -635,7 +634,7 @@ let process_config_sha256
   let compaction =
     match agent_compaction with
     | None -> []
-    | Some { Acp.limit_tokens; threshold } ->
+    | Some { Runtime_acp_protocol.limit_tokens; threshold } ->
       [ ( "agent_compaction"
         , `Assoc [ "limit_tokens", `Int limit_tokens; "threshold", `Float threshold ] )
       ]
@@ -643,19 +642,19 @@ let process_config_sha256
   (* The same goes for a host that starts at an effort. One that takes effort
      per session serves them all. *)
   let effort =
-    match (Acp.profile_of_driver config.driver).effort_channel, config.effort with
-    | Acp.Effort_at_start, Some effort ->
+    match (Runtime_acp_profile.profile_of_driver config.driver).effort_channel, config.effort with
+    | Runtime_acp_driver.Effort_at_start, Some effort ->
       [ "reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort) ]
-    | Acp.Effort_at_start, None | Acp.Effort_in_session _, (Some _ | None) -> []
+    | Runtime_acp_driver.Effort_at_start, None | Runtime_acp_driver.Effort_in_session _, (Some _ | None) -> []
   in
   let payload =
     `Assoc
-      ([ "driver", `String (Acp.driver_to_string config.driver)
+      ([ "driver", `String (Runtime_acp_driver.driver_to_string config.driver)
       ; "cli_path", `String config.cli_path
       ; "args", strings config.args
       ; "strip_env", strings config.strip_env
       ; "skills_dirs", strings skills_dirs
-      ; "contributor_mode", `String (Acp.contributor_mode_to_string config.contributor_mode)
+      ; "contributor_mode", `String (Runtime_acp_driver.contributor_mode_to_string config.contributor_mode)
       ; "oauth_source_present", `Bool (Option.is_some config.oauth_source)
       ; "oauth_source", `String (Option.value config.oauth_source ~default:"")
       ; "native_posture", `String (Runtime_native_tools.to_string native_posture)
@@ -667,13 +666,13 @@ let process_config_sha256
   Agent_core_sha256.(digest_string payload |> to_hex)
 ;;
 
-let stop_reason_of_acp_stop_reason : Acp.stop_reason -> Agent_core.Types.stop_reason = function
-  | Acp.End_turn -> Agent_core.Types.EndTurn
-  | Acp.Max_tokens -> Agent_core.Types.MaxTokens
-  | Acp.Refusal -> Agent_core.Types.Refusal
-  | Acp.Max_turn_requests -> Agent_core.Types.PauseTurn
-  | Acp.Cancelled -> Agent_core.Types.PauseTurn
-  | Acp.Other_stop_reason _ -> Agent_core.Types.PauseTurn
+let stop_reason_of_acp_stop_reason : Runtime_acp_protocol.stop_reason -> Agent_core.Types.stop_reason = function
+  | Runtime_acp_protocol.End_turn -> Agent_core.Types.EndTurn
+  | Runtime_acp_protocol.Max_tokens -> Agent_core.Types.MaxTokens
+  | Runtime_acp_protocol.Refusal -> Agent_core.Types.Refusal
+  | Runtime_acp_protocol.Max_turn_requests -> Agent_core.Types.PauseTurn
+  | Runtime_acp_protocol.Cancelled -> Agent_core.Types.PauseTurn
+  | Runtime_acp_protocol.Other_stop_reason _ -> Agent_core.Types.PauseTurn
 ;;
 
 let provider_turn_identity ~session_id ~turn_count =
@@ -702,7 +701,7 @@ let tool_result (result : Host.dynamic_tool_result) : Runtime_official_client_mc
 (* ── Per-Keeper persistent ACP process & MCP bridge pool ──────────────────── *)
 
 type active_turn_binding =
-  { client : Acp.t
+  { client : Runtime_acp_connection.t
   ; tools : Host.dynamic_tool list
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
@@ -711,9 +710,9 @@ type active_turn_binding =
 
 (* The owner's switch keeps the ACP child and its MCP bridge alive between turns. *)
 type pool_entry =
-  { client : Acp.t
+  { client : Runtime_acp_connection.t
   ; bridge : Runtime_official_client_mcp_http.t
-  ; mcp_server : Acp.mcp_http_server
+  ; mcp_server : Runtime_acp_protocol.mcp_http_server
   ; acp_cwd : string
   ; turn_slot : active_turn_binding option ref
   ; turn_slot_mutex : Stdlib.Mutex.t
@@ -731,7 +730,7 @@ let registered_root_switch : Eio.Switch.t option ref = ref None
 let close_pool_entry (entry : pool_entry) =
   Eio.Cancel.protect (fun () ->
     Keeper_acp_pool.close_owned_client
-      ~close_client:(fun () -> Acp.close_awaiting_reap entry.client)
+      ~close_client:(fun () -> Runtime_acp_connection.close_awaiting_reap entry.client)
       ~stop_owner:entry.stop_owner)
 ;;
 
@@ -741,8 +740,8 @@ let close_pool_entry (entry : pool_entry) =
    here. *)
 let release_pool_entry (entry : pool_entry) =
   match close_pool_entry entry with
-  | Acp.Closed | Acp.Host_folders_left _ -> ()
-  | Acp.Child_not_reaped ->
+  | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> ()
+  | Runtime_acp_host_folders.Child_not_reaped ->
     Log.Keeper.warn
       "persistent ACP host in %s closed; its child was not reaped in time"
       entry.acp_cwd
@@ -755,7 +754,7 @@ let release_pool_entry (entry : pool_entry) =
    per name that has a host running or a removal to report. *)
 type hosts_of_name =
   { running : int
-  ; folders : Acp.host_folders
+  ; folders : Runtime_acp_host_folders.host_folders
   }
 
 let hosts_by_name : (string, hosts_of_name) Hashtbl.t = Hashtbl.create 16
@@ -763,7 +762,7 @@ let hosts_by_name_mutex = Stdlib.Mutex.create ()
 
 (* Every host a Keeper lane starts reports here, whoever closes it later: a
    turn error, a rollover, a pool slot taken over, a turn switch that ends. *)
-let observe_host ~keeper_name (event : Acp.host_event) =
+let observe_host ~keeper_name (event : Runtime_acp_host_folders.host_event) =
   Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
     let held =
       match Hashtbl.find_opt hosts_by_name keeper_name with
@@ -772,9 +771,9 @@ let observe_host ~keeper_name (event : Acp.host_event) =
     in
     let next =
       match event, held.folders with
-      | Acp.Host_began, (Ok () | Error _) -> { held with running = held.running + 1 }
-      | Acp.Host_ended folders, Ok () -> { running = held.running - 1; folders }
-      | Acp.Host_ended (Ok () | Error _), Error _ -> { held with running = held.running - 1 }
+      | Runtime_acp_host_folders.Host_began, (Ok () | Error _) -> { held with running = held.running + 1 }
+      | Runtime_acp_host_folders.Host_ended folders, Ok () -> { running = held.running - 1; folders }
+      | Runtime_acp_host_folders.Host_ended (Ok () | Error _), Error _ -> { held with running = held.running - 1 }
     in
     match next with
     | { running = 0; folders = Ok () } -> Hashtbl.remove hosts_by_name keeper_name
@@ -786,13 +785,13 @@ let observe_host ~keeper_name (event : Acp.host_event) =
 let take_hosts ~keeper_name =
   Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
     match Hashtbl.find_opt hosts_by_name keeper_name with
-    | None -> Acp.Closed
+    | None -> Runtime_acp_host_folders.Closed
     | Some { running = 0; folders } ->
       Hashtbl.remove hosts_by_name keeper_name;
       (match folders with
-       | Ok () -> Acp.Closed
-       | Error (first, rest) -> Acp.Host_folders_left (first, rest))
-    | Some { running = _; folders = Ok () | Error _ } -> Acp.Child_not_reaped)
+       | Ok () -> Runtime_acp_host_folders.Closed
+       | Error (first, rest) -> Runtime_acp_host_folders.Host_folders_left (first, rest))
+    | Some { running = _; folders = Ok () | Error _ } -> Runtime_acp_host_folders.Child_not_reaped)
 ;;
 
 let with_slot_lock mutex f =
@@ -814,7 +813,7 @@ let evict_entry_if_same key (target : pool_entry) =
    included, so this close logs nothing and the caller says what is left. *)
 let close_for_eviction (entry : pool_entry) =
   match close_pool_entry entry with
-  | Acp.Closed | Acp.Child_not_reaped | Acp.Host_folders_left _ -> ()
+  | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Child_not_reaped | Runtime_acp_host_folders.Host_folders_left _ -> ()
 ;;
 
 let evict_keeper ~keeper_name =
@@ -824,8 +823,8 @@ let evict_keeper ~keeper_name =
 
 let evict_keeper_for_workspace ~base_path ~keeper_name =
   (match evict_keeper ~keeper_name with
-   | Acp.Closed | Acp.Host_folders_left _ -> ()
-   | Acp.Child_not_reaped ->
+   | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> ()
+   | Runtime_acp_host_folders.Child_not_reaped ->
      Log.Keeper.warn ~keeper_name "an ACP host of this Keeper has not ended yet");
   clear_rollover_marker ~base_path ~keeper_id:keeper_name
 ;;
@@ -877,7 +876,7 @@ let run_serialized_turn
         on_holder_exception ();
         Printexc.raise_with_backtrace exn bt)
   with
-  | Eio.Mutex.Poisoned _ -> Error (acp_error_to_core_error Acp.Client_closed)
+  | Eio.Mutex.Poisoned _ -> Error (acp_error_to_core_error Runtime_acp_error.Client_closed)
 ;;
 
 let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_response =
@@ -916,7 +915,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
     (* The bridge is named for its Keeper here, once. The policy and the
        stream projection read the name back from the started bridge, never
        from the driver. *)
-    ~server_name:(Acp.bridge_server_name driver ~owner:keeper_name)
+    ~server_name:(Runtime_acp_profile.bridge_server_name driver ~owner:keeper_name)
     (* The pool key pins tool_surface_sha256, so returning the pinned tool schemas
        unconditionally ensures tools/list serves the full MASC tool catalog
        during Acp.start and session/new before any turn_slot is bound. *)
@@ -957,7 +956,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
               ~finally:(fun () ->
                 Eio.Cancel.protect (fun () -> b.on_tool_finished ~call_id))
               (fun () ->
-                Acp.with_external_activity b.client (fun () ->
+                Runtime_acp_connection.with_external_activity b.client (fun () ->
                   let result = tool.call ~call_id arguments in
                   let on_response_sent =
                     Runtime_official_client_tool.response_observer Mcp result
@@ -1019,7 +1018,7 @@ let start_unless_stopped ~(stop : unit Eio.Promise.t) start =
     ~combine:(fun _stopped started -> started)
     (fun () ->
       Eio.Promise.await stop;
-      Error Acp.Client_closed)
+      Error Runtime_acp_error.Client_closed)
     start
 ;;
 
@@ -1046,7 +1045,7 @@ let spawn_persistent_entry
       ~muse_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
-  : (pool_entry, Acp.error) result
+  : (pool_entry, Runtime_acp_error.error) result
   =
   let ready_promise, resolve_ready = Eio.Promise.create () in
   let shutdown_promise, resolve_shutdown = Eio.Promise.create () in
@@ -1061,12 +1060,12 @@ let spawn_persistent_entry
     (try
        Eio.Switch.run (fun keeper_sw ->
          if Atomic.get stop_flag
-         then Eio.Promise.resolve resolve_ready (Error Acp.Client_closed)
+         then Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
          else (
            let acp_cwd_res =
              match key.cwd with
              | Keeper_acp_pool.Isolated_per_spawn ->
-               Acp.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
+               Runtime_acp_host_folders.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
              | Keeper_acp_pool.Keeper_folder dir -> Ok dir
            in
            match acp_cwd_res with
@@ -1082,8 +1081,8 @@ let spawn_persistent_entry
                  ~turn_slot
                  ~turn_slot_mutex
              in
-             let mcp_server = Acp.mcp_http_server_of_bridge bridge in
-             let acp_config : Acp.config =
+             let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
+             let acp_config : Runtime_acp_protocol.config =
                { driver = config.driver
                ; cli_path = config.cli_path
                ; args = config.args
@@ -1100,7 +1099,7 @@ let spawn_persistent_entry
              in
              match
                start_unless_stopped ~stop:shutdown_promise (fun () ->
-                 Acp.start
+                 Runtime_acp_client.start
                    ~on_initialize_error
                    ~sw:keeper_sw
                    ~proc_mgr
@@ -1119,8 +1118,8 @@ let spawn_persistent_entry
              | Ok client ->
                if Atomic.get stop_flag
                then (
-                 Acp.close client;
-                 Eio.Promise.resolve resolve_ready (Error Acp.Client_closed))
+                 Runtime_acp_connection.close client;
+                 Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed))
                else (
                  let entry =
                    { client
@@ -1143,7 +1142,7 @@ let spawn_persistent_entry
      with
      | Eio.Cancel.Cancelled _ as exn ->
        (match Eio.Promise.peek ready_promise with
-        | None -> Eio.Promise.resolve resolve_ready (Error Acp.Client_closed)
+        | None -> Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
         | Some _ -> ());
        raise exn
      | exn ->
@@ -1151,7 +1150,7 @@ let spawn_persistent_entry
         | None ->
           Eio.Promise.resolve
             resolve_ready
-            (Error (Acp.Protocol_error { stage = "persistent_spawn"; detail = Printexc.to_string exn }))
+            (Error (Runtime_acp_error.Protocol_error { stage = "persistent_spawn"; detail = Printexc.to_string exn }))
         | Some _ -> ()));
     `Stop_daemon);
   try Eio.Promise.await ready_promise with
@@ -1179,7 +1178,7 @@ let acquire_persistent_entry
       ~muse_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
-  : (pool_entry, Acp.error) result
+  : (pool_entry, Runtime_acp_error.error) result
   =
   ensure_root_switch_cleanup root_sw;
   Keeper_acp_pool.evict_idle
@@ -1190,7 +1189,7 @@ let acquire_persistent_entry
     ~is_busy:(fun entry -> Atomic.get entry.in_flight)
     ~close:release_pool_entry;
   match Keeper_acp_pool.find_opt pool key with
-  | Some entry when Acp.is_alive entry.client -> Ok entry
+  | Some entry when Runtime_acp_connection.is_alive entry.client -> Ok entry
   | previous ->
     Option.iter (evict_entry_if_same key) previous;
     let* fresh =
@@ -1215,7 +1214,7 @@ let acquire_persistent_entry
         pool
         ~key
         ~fresh
-        ~is_alive:(fun entry -> Acp.is_alive entry.client)
+        ~is_alive:(fun entry -> Runtime_acp_connection.is_alive entry.client)
         ~close:release_pool_entry
     in
     Ok winner
@@ -1224,11 +1223,11 @@ let acquire_persistent_entry
 (* ── SSE stream projection ────────────────────────────────────────────────── *)
 
 let should_fence_tool_call_started
-      ?(server_isolation = Acp.Shared_or_multi_server)
+      ?(server_isolation = Runtime_acp_driver.Shared_or_multi_server)
       ~native_posture
       ~mcp_server_name
       ~allowed_tool_names
-      (identity : Acp.tool_call_identity)
+      (identity : Runtime_acp_protocol.tool_call_identity)
   =
   (* Pinned MASC MCP tools report their own exact effect boundary via
      Host.dynamic_tools, and MASC-managed lazy MCP schema reads are read-only
@@ -1236,24 +1235,24 @@ let should_fence_tool_call_started
      Implicit_mcp_kind call under Shared_or_multi_server isolation, or
      posture-disallowed native CLI tool fences same-turn retry. *)
   match identity with
-  | (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) as mcp_or_schema ->
+  | (Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _) as mcp_or_schema ->
     not
-      (Acp.should_allow_tool_call
+      (Runtime_acp_permission.should_allow_tool_call
          ~server_isolation
-         ~policy:(Acp.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
+         ~policy:(Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
          mcp_or_schema)
   (* The host's plan list and MCP tool search leave nothing outside the
      session, so a retry after them repeats no effect. *)
-  | Acp.Host_session_tool (Acp.Plan_list | Acp.Mcp_tool_search) -> false
-  | Acp.Native_tool { kind; _ } ->
+  | Runtime_acp_protocol.Host_session_tool (Runtime_acp_protocol.Plan_list | Runtime_acp_protocol.Mcp_tool_search) -> false
+  | Runtime_acp_protocol.Native_tool { kind; _ } ->
     (match native_posture with
      | Runtime_native_tools.Native_full -> true
-     | Runtime_native_tools.Native_read -> not (Acp.is_read_only_tool_kind kind)
+     | Runtime_native_tools.Native_read -> not (Runtime_acp_tool_call.is_read_only_tool_kind kind)
      | Runtime_native_tools.Native_none -> true)
 ;;
 
 type stream_projection =
-  { on_acp_event : Acp.stream_event -> unit
+  { on_acp_event : Runtime_acp_protocol.stream_event -> unit
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
   ; on_tool_finished : call_id:string -> unit
@@ -1265,14 +1264,14 @@ type stream_projection =
   }
 
 let completion_of_acp_tool_status
-  : Acp.tool_call_status -> Runtime_native_tools.completion option
+  : Runtime_acp_protocol.tool_call_status -> Runtime_native_tools.completion option
   = function
-  | Acp.Tool_pending | Acp.Tool_in_progress -> None
-  | Acp.Tool_completed ->
+  | Runtime_acp_protocol.Tool_pending | Runtime_acp_protocol.Tool_in_progress -> None
+  | Runtime_acp_protocol.Tool_completed ->
     Some { Runtime_native_tools.outcome = Completion_reported; exit_code = None }
-  | Acp.Tool_failed ->
+  | Runtime_acp_protocol.Tool_failed ->
     Some { Runtime_native_tools.outcome = Error_reported; exit_code = None }
-  | Acp.Tool_other_status s ->
+  | Runtime_acp_protocol.Tool_other_status s ->
     Some { Runtime_native_tools.outcome = Unrecognized_status s; exit_code = None }
 ;;
 
@@ -1618,7 +1617,7 @@ let make_stream_projection
     drain_events_if_owner should_drain
   in
   let on_acp_event = function
-    | Acp.Text_delta { text = delta; message_id = _ } ->
+    | Runtime_acp_protocol.Text_delta { text = delta; message_id = _ } ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix = ensure_message_started_locked () @ close_open_thought_locked () in
@@ -1643,7 +1642,7 @@ let make_stream_projection
           @ [ Agent_core.Types.ContentBlockDelta
                 { index = idx; delta = Agent_core.Types.TextDelta delta }
             ])
-    | Acp.Thought_delta delta ->
+    | Runtime_acp_protocol.Thought_delta delta ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix = ensure_message_started_locked () @ close_open_text_locked () in
@@ -1668,7 +1667,7 @@ let make_stream_projection
           @ [ Agent_core.Types.ContentBlockDelta
                 { index = idx; delta = Agent_core.Types.ThinkingDelta delta }
             ])
-    | Acp.Media_output media ->
+    | Runtime_acp_protocol.Media_output media ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix =
@@ -1697,7 +1696,7 @@ let make_stream_projection
                 }
             ; Agent_core.Types.ContentBlockStop { index = idx }
             ])
-    | Acp.Usage_updated
+    | Runtime_acp_protocol.Usage_updated
         { prompt_tokens
         ; completion_tokens
         ; cached_tokens
@@ -1708,8 +1707,8 @@ let make_stream_projection
         } ->
       (match on_usage_report, prompt_tokens, completion_tokens with
        | Some report, Some raw_input, Some raw_output ->
-         let raw : Acp.usage =
-           { Acp.empty_usage with
+         let raw : Runtime_acp_usage.usage =
+           { Runtime_acp_usage.empty_usage with
              input_tokens = raw_input
            ; output_tokens = raw_output
            ; cached_read_tokens = cached_tokens
@@ -1730,7 +1729,7 @@ let make_stream_projection
               ~vendor_total_tokens:total_tokens
               raw)
        | _ -> ())
-    | Acp.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
+    | Runtime_acp_protocol.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
       observe_activity ();
       if should_fence_tool_call_started
            ~server_isolation
@@ -1741,15 +1740,15 @@ let make_stream_projection
       then observe_effect_attempted ();
       let anonymous_idx =
         match identity with
-        | Acp.Native_tool { name; _ } ->
+        | Runtime_acp_protocol.Native_tool { name; _ } ->
           record_native_tool_started ~tool_call_id ~title ~name ~raw_input
-        | Acp.Host_session_tool tool ->
+        | Runtime_acp_protocol.Host_session_tool tool ->
           record_native_tool_started
             ~tool_call_id
             ~title
-            ~name:(Some (Acp.host_session_tool_name tool))
+            ~name:(Some (Runtime_acp_protocol.host_session_tool_name tool))
             ~raw_input
-        | Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ -> None
+        | Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _ -> None
       in
       (* A fast native tool can arrive in one piece: a single tool_call whose
          status is already terminal, with no tool_call_update behind it. Its
@@ -1758,7 +1757,7 @@ let make_stream_projection
        | None -> ()
        | Some completion ->
          finish_native_tool ?anonymous_idx ~tool_call_id completion)
-    | Acp.Tool_call_updated
+    | Runtime_acp_protocol.Tool_call_updated
         { tool_call_id; title; kind = _; status; raw_input; raw_output = _; media_outputs; identity } ->
       observe_activity ();
       (match identity with
@@ -1776,7 +1775,7 @@ let make_stream_projection
          observe_effect_attempted ());
       let anonymous_idx =
         match identity with
-        | Some (Acp.Native_tool { name; _ }) ->
+        | Some (Runtime_acp_protocol.Native_tool { name; _ }) ->
           let fallback_title =
             match title, name with
             | Some t, _ when String.trim t <> "" -> t
@@ -1784,18 +1783,18 @@ let make_stream_projection
             | (Some _ | None), (Some _ | None) -> "tool_call"
           in
           record_native_tool_started ~tool_call_id ~title:fallback_title ~name ~raw_input
-        | Some (Acp.Host_session_tool tool) ->
-          let name = Acp.host_session_tool_name tool in
+        | Some (Runtime_acp_protocol.Host_session_tool tool) ->
+          let name = Runtime_acp_protocol.host_session_tool_name tool in
           let title =
             match title with
             | Some t when String.trim t <> "" -> t
             | Some _ | None -> name
           in
           record_native_tool_started ~tool_call_id ~title ~name:(Some name) ~raw_input
-        | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) | None -> None
+        | Some (Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _) | None -> None
       in
       List.iter
-        (fun (media : Acp.media_output) ->
+        (fun (media : Runtime_acp_media.media_output) ->
            let dedupe_key = tool_call_id, media.mime_type, media.data_bytes in
            let is_new =
              Stdlib.Mutex.protect stream_mu (fun () ->
@@ -1841,7 +1840,7 @@ let make_stream_projection
             | None -> ()
             | Some completion ->
               finish_native_tool ?anonymous_idx ~tool_call_id completion))
-    | (Acp.Mode_updated _ | Acp.Config_options_updated _) as meta_ev ->
+    | (Runtime_acp_protocol.Mode_updated _ | Runtime_acp_protocol.Config_options_updated _) as meta_ev ->
       on_session_meta_updated meta_ev
   in
   let on_tool_started ~call_id ~tool_name ~arguments =
@@ -2391,10 +2390,10 @@ let effective_held_for_resume ~resume_system_notice previously_held =
    it is loaded with another profile in place. *)
 let host_tool_profile ~driver native_posture =
   match driver, native_posture with
-  | Acp.Kimi_code, Runtime_native_tools.Native_none ->
+  | Runtime_acp_driver.Kimi_code, Runtime_native_tools.Native_none ->
     Some Runtime_kimi_agent_profile.surface_revision
-  | Acp.Kimi_code, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full)
-  | ( (Acp.Antigravity | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build)
+  | Runtime_acp_driver.Kimi_code, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full)
+  | ( (Runtime_acp_driver.Antigravity | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build)
     , ( Runtime_native_tools.Native_none
       | Runtime_native_tools.Native_read
       | Runtime_native_tools.Native_full ) ) -> None
@@ -2546,7 +2545,7 @@ let seed_past_max_context
    caller required has no Keeper file to read a sandbox from, as on the Codex
    path. *)
 let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox_profile
-    ~(driver : Acp.driver) ~(posture_source : Runtime_native_tools.posture_source)
+    ~(driver : Runtime_acp_driver.driver) ~(posture_source : Runtime_native_tools.posture_source)
     native_posture =
   let keeper_folder resolved =
     resolved
@@ -2556,10 +2555,10 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
   match (native_posture : Runtime_native_tools.posture) with
   | Native_none ->
     (match driver, posture_source with
-     | Acp.Muse_code, Declared_on_disk ->
+     | Runtime_acp_driver.Muse_code, Declared_on_disk ->
        keeper_folder (Keeper_native_cwd.muse_empty_workspace ~temp_dir ~base_path ~keeper_name)
-     | Acp.Muse_code, Program_defined _
-     | ( (Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build)
+     | Runtime_acp_driver.Muse_code, Program_defined _
+     | ( (Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build)
        , (Declared_on_disk | Program_defined _) ) -> Ok Keeper_acp_pool.Isolated_per_spawn)
   | Native_read | Native_full ->
     keeper_folder
@@ -2570,16 +2569,16 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
 (* A Muse Code Keeper's host starts with the Keeper's own HOME, kept across
    starts so the sessions it resumes are still there ({!Keeper_native_cwd}).
    Other drivers take none. *)
-let muse_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
+let muse_home_of_driver ~base_path ~keeper_name (driver : Runtime_acp_driver.driver) =
   match driver with
-  | Acp.Muse_code ->
+  | Runtime_acp_driver.Muse_code ->
     Keeper_native_cwd.muse_home
       ~config_dir:(Env_config_core.masc_config_dir_opt ())
       ~base_path
       ~keeper_name
     |> Result.map Option.some
     |> Result.map_error (config_error ~field:"acp.muse_home")
-  | Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build -> Ok None
+  | Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build -> Ok None
 ;;
 
 (* Antigravity advertises built-in host tools whose calls MASC rejects under
@@ -2588,7 +2587,7 @@ let muse_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
    commands and workspace access through MASC MCP tools instead of treating
    host policy refusals as operator denial. *)
 let native_posture_note ~driver = function
-  | Runtime_native_tools.Native_none when Acp.equal_driver driver Acp.Antigravity ->
+  | Runtime_native_tools.Native_none when Runtime_acp_driver.equal_driver driver Runtime_acp_driver.Antigravity ->
     Prompt_registry.render_prompt_template Prompt_names.keeper_antigravity_native_none []
     |> Result.map (fun note ->
       match String.trim note with
@@ -2687,7 +2686,7 @@ let run_without_lifecycle
   in
   let native_client = Keeper_native_posture.acp config in
   let runtime_label = Keeper_native_posture.label native_client in
-  let profile = Acp.profile_of_driver config.driver in
+  let profile = Runtime_acp_profile.profile_of_driver config.driver in
   let hooks = Option.value hooks ~default:Agent_core.Hooks.empty in
   let receipts =
     Option.map
@@ -2753,7 +2752,7 @@ let run_without_lifecycle
       List.fold_right
         (fun folder roots ->
            let* roots = roots in
-           Acp.read_root_of_dir folder
+           Runtime_acp_permission.read_root_of_dir folder
            |> Result.map (fun root -> root :: roots)
            |> Result.map_error (config_error ~field:"acp.native_workspace"))
         (dir :: skills_dirs) (Ok [])
@@ -3075,13 +3074,13 @@ let run_without_lifecycle
     else None, []
   in
   let effective_effort =
-    Acp.resolve_effective_effort
+    Runtime_acp_driver.resolve_effective_effort
       ?turn_effort:prepared.reasoning_effort
       ?model_effort:config.effort
       ()
   in
   let effective_mode =
-    Acp.resolve_mode_for_posture
+    Runtime_acp_protocol.resolve_mode_for_posture
       ~driver:config.driver
       ~posture:native_posture
       ~configured_mode:config.mode
@@ -3092,7 +3091,7 @@ let run_without_lifecycle
       ~keeper_name
       ~raw_trace
       ~prompt:raw_trace_prompt
-      ~model:(Acp.model_selection_to_string config.model)
+      ~model:(Runtime_acp_driver.model_selection_to_string config.model)
       ?reasoning_effort:(Option.map Llm_provider.Reasoning_effort.to_string effective_effort)
       ()
   in
@@ -3155,7 +3154,7 @@ let run_without_lifecycle
   let agent_compaction =
     Option.map
       (fun threshold ->
-         { Acp.limit_tokens = Llm_provider.Input_budget.to_int input_limit; threshold })
+         { Runtime_acp_protocol.limit_tokens = Llm_provider.Input_budget.to_int input_limit; threshold })
       (Runtime.agent_compaction_threshold_of_runtime_id runtime_id)
   in
   let key : Keeper_acp_pool.key =
@@ -3170,10 +3169,10 @@ let run_without_lifecycle
     }
   in
   let blocks_of_prompt text =
-    Acp.Text_block text
+    Runtime_acp_protocol.Text_block text
     :: List.map
          (fun (img : Runtime_official_client_tool.image_input) ->
-            Acp.Image_block
+            Runtime_acp_protocol.Image_block
               { mime_type = img.media_type; base64_data = img.base64_data })
          goal_images
   in
@@ -3206,7 +3205,7 @@ let run_without_lifecycle
     | Ok { prompt; system_prompt_append; messages } -> Ok (prompt, system_prompt_append, messages)
     | Error (Keeper_acp_start_fit.Failed error) -> Error error
     | Error (Keeper_acp_start_fit.Over over) ->
-      let err = Acp.Message_over_client_limit over in
+      let err = Runtime_acp_error.Message_over_client_limit over in
       Claim.fails_as claim (session_failure_of_acp_error err);
       Error (acp_error_to_core_error err)
   in
@@ -3221,7 +3220,7 @@ let run_without_lifecycle
   let module Response = Keeper_official_client_attempt.Response_clock in
   let execute_with_entry (entry : pool_entry) ~persistent =
     let evict_or_close () =
-      if persistent then evict_entry_if_same key entry else Acp.close entry.client
+      if persistent then evict_entry_if_same key entry else Runtime_acp_connection.close entry.client
     in
     let setup_failure err =
       Response.record response_clock (Time_compat.now ());
@@ -3230,11 +3229,11 @@ let run_without_lifecycle
       acp_error_to_core_error ~response_clock err
     in
     let close_session_best_effort sid =
-      if (Acp.capabilities entry.client).close_session && Acp.is_alive entry.client
+      if (Runtime_acp_connection.capabilities entry.client).close_session && Runtime_acp_connection.is_alive entry.client
       then
         ignore
-          (Acp.close_session ~timeout_s:1.5 entry.client ~session_id:sid
-           : (unit, Acp.error) result)
+          (Runtime_acp_session.close_session ~timeout_s:1.5 entry.client ~session_id:sid
+           : (unit, Runtime_acp_error.error) result)
     in
     run_serialized_turn
       ~mutex:entry.turn_mutex
@@ -3249,7 +3248,7 @@ let run_without_lifecycle
           Atomic.set entry.in_flight false)
         (fun () ->
       let* () =
-        if goal_images <> [] && not (Acp.capabilities entry.client).image_prompt
+        if goal_images <> [] && not (Runtime_acp_connection.capabilities entry.client).image_prompt
         then (
           Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error
@@ -3257,19 +3256,19 @@ let run_without_lifecycle
                (Llm_provider.Error.ProviderReportedError
                   { provider = "acp"
                   ; error_type = Some "image_input_unsupported"
-                  ; detail = Acp.image_input_unsupported_detail config.driver
+                  ; detail = Runtime_acp_client.image_input_unsupported_detail config.driver
                   })))
         else Ok ()
       in
-      let caps = Acp.capabilities entry.client in
+      let caps = Runtime_acp_connection.capabilities entry.client in
       let use_meta_append =
-        profile.system_prompt_channel = Acp.Meta_antigravity_append
+        profile.system_prompt_channel = Runtime_acp_driver.Meta_antigravity_append
         && caps.antigravity_system_prompt_append
       in
       let open_fresh_session ~prompt_text:fresh_prompt ~system_prompt_append:sys_append ~msgs =
         let* session =
           Session.start entry.session ~close:close_session_best_effort ~open_session:(fun () ->
-            Acp.new_session
+            Runtime_acp_session.new_session
               entry.client
               ~cwd:entry.acp_cwd
               ?before_send
@@ -3304,7 +3303,7 @@ let run_without_lifecycle
           match claim_plan.previous_settlement, Session.current entry.session with
           | Some { session_id; _ }, Some session
             when String.equal session_id (Session.info session).session_id ->
-            let latest = Acp.latest_session_context entry.client ~session_id in
+            let latest = Runtime_acp_connection.latest_session_context entry.client ~session_id in
             Session.observe_latest session latest;
             (match
                rollover_before_resume
@@ -3354,7 +3353,7 @@ let run_without_lifecycle
               if caps.resume_session
               then (
                 match
-                  Acp.resume_session
+                  Runtime_acp_session.resume_session
                     entry.client
                     ~session_id
                     ~cwd:entry.acp_cwd
@@ -3366,10 +3365,10 @@ let run_without_lifecycle
                     ()
                 with
                 | Ok info -> `Resumed info
-                | Error (Acp.Rpc_error _ | Acp.Protocol_error _)
-                  when caps.load_session && Acp.is_alive entry.client ->
+                | Error (Runtime_acp_error.Rpc_error _ | Runtime_acp_error.Protocol_error _)
+                  when caps.load_session && Runtime_acp_connection.is_alive entry.client ->
                   (match
-                     Acp.load_session
+                     Runtime_acp_session.load_session
                        entry.client
                        ~session_id
                        ~cwd:entry.acp_cwd
@@ -3383,21 +3382,21 @@ let run_without_lifecycle
                    | Ok info -> `Resumed info
                    | Error err -> `Failed err)
                 | Error
-                    (( Acp.Invalid_config _
-                     | Acp.Login_missing
-                     | Acp.Spawn_refused _
-                     | Acp.Protocol_error _
-                     | Acp.Rpc_error _
-                     | Acp.Host_turn_failed _
-                     | Acp.Timeout _
-                     | Acp.Process_exited _
-                     | Acp.Client_closed
-                     | Acp.Message_over_client_limit _ ) as err) ->
+                    (( Runtime_acp_error.Invalid_config _
+                     | Runtime_acp_error.Login_missing
+                     | Runtime_acp_error.Spawn_refused _
+                     | Runtime_acp_error.Protocol_error _
+                     | Runtime_acp_error.Rpc_error _
+                     | Runtime_acp_error.Host_turn_failed _
+                     | Runtime_acp_error.Timeout _
+                     | Runtime_acp_error.Process_exited _
+                     | Runtime_acp_error.Client_closed
+                     | Runtime_acp_error.Message_over_client_limit _ ) as err) ->
                   `Failed err)
               else if caps.load_session
               then (
                 match
-                  Acp.load_session
+                  Runtime_acp_session.load_session
                     entry.client
                     ~session_id
                     ~cwd:entry.acp_cwd
@@ -3442,7 +3441,7 @@ let run_without_lifecycle
                  Error
                    (Keeper_official_client_session_refusal.core_error
                       Keeper_official_client_session_refusal.Gate_continuation_unresumable))
-               else if not (Acp.is_alive entry.client)
+               else if not (Runtime_acp_connection.is_alive entry.client)
                then (
                  (* A resume failure followed by a fresh start is no
                     longer the turn's result. Adopt only the returned one. *)
@@ -3475,19 +3474,19 @@ let run_without_lifecycle
       let effective_model =
         match session_info.current_model_id with
         | Some m when String.trim m <> "" -> m
-        | Some _ | None -> Acp.model_selection_to_string config.model
+        | Some _ | None -> Runtime_acp_driver.model_selection_to_string config.model
       in
       let prompt_blocks = blocks_of_prompt active_prompt_text in
       (* [Acp.prompt] makes the same check, but only after the session is
          marked active and the input recorded as sent. A message the host
          would cut is refused here, before either (#41906). *)
       let* () =
-        Acp.check_message_bytes
+        Runtime_acp_profile.check_message_bytes
           config.driver
-          ~message_bytes:(Acp.prompt_text_bytes prompt_blocks)
+          ~message_bytes:(Runtime_acp_client.prompt_text_bytes prompt_blocks)
         |> Result.map_error (fun over ->
           ignore (reduce_previous () : bool);
-          let err = Acp.Message_over_client_limit over in
+          let err = Runtime_acp_error.Message_over_client_limit over in
           Claim.fails_as claim (session_failure_of_acp_error err);
           acp_error_to_core_error err)
       in
@@ -3502,7 +3501,7 @@ let run_without_lifecycle
         make_stream_projection
           ~driver:config.driver
           ~mcp_server_name:(Runtime_official_client_mcp_http.server_name entry.bridge)
-          ~server_isolation:(Acp.mcp_server_isolation entry.client)
+          ~server_isolation:(Runtime_acp_connection.mcp_server_isolation entry.client)
           ~keeper_name
           ~raw_trace_run
           ~model:effective_model
@@ -3563,7 +3562,7 @@ let run_without_lifecycle
         with_slot_lock entry.turn_slot_mutex (fun () -> entry.turn_slot := None)
       in
       let permission_policy =
-        Acp.permission_policy_of_posture
+        Runtime_acp_permission.permission_policy_of_posture
           ~mcp_server_name:(Runtime_official_client_mcp_http.server_name entry.bridge)
           ~allowed_tool_names
           ~read_roots
@@ -3594,7 +3593,7 @@ let run_without_lifecycle
             Watched_work.run
               (fun () ->
                 let res =
-                  Acp.prompt
+                  Runtime_acp_client.prompt
                     entry.client
                     ?before_send
                     ?on_prompt_sent
@@ -3609,26 +3608,26 @@ let run_without_lifecycle
                 let returned_at = Time_compat.now () in
                 (match res with
                  | Ok prompt_res ->
-                   prompt_compaction := Some prompt_res.Acp.context_compaction;
-                   prompt_context_used := effective_context_used prompt_res.Acp.usage;
+                   prompt_compaction := Some prompt_res.Runtime_acp_client.context_compaction;
+                   prompt_context_used := effective_context_used prompt_res.Runtime_acp_client.usage;
                    cancel_settled := true
-                 | Error (Acp.Rpc_error _ | Acp.Host_turn_failed _) -> cancel_settled := true
+                 | Error (Runtime_acp_error.Rpc_error _ | Runtime_acp_error.Host_turn_failed _) -> cancel_settled := true
                  | Error
-                     ( Acp.Invalid_config _
-                     | Acp.Login_missing
-                     | Acp.Spawn_refused _
-                     | Acp.Protocol_error _
-                     | Acp.Timeout _
-                     | Acp.Process_exited _
-                     | Acp.Client_closed
-                     | Acp.Message_over_client_limit _ ) -> ());
+                     ( Runtime_acp_error.Invalid_config _
+                     | Runtime_acp_error.Login_missing
+                     | Runtime_acp_error.Spawn_refused _
+                     | Runtime_acp_error.Protocol_error _
+                     | Runtime_acp_error.Timeout _
+                     | Runtime_acp_error.Process_exited _
+                     | Runtime_acp_error.Client_closed
+                     | Runtime_acp_error.Message_over_client_limit _ ) -> ());
                 `Runtime (returned_at, res))
               ~watcher:(fun () ->
                 let stop = Runtime_official_client_mcp_http.await_host_stop entry.bridge in
                 host_stop_ref := Some (Time_compat.now (), stop);
                 clear_slot ();
-                Acp.cancel entry.client ~session_id;
-                if persistent && is_gate_pause stop && Acp.is_alive entry.client
+                Runtime_acp_connection.cancel entry.client ~session_id;
+                if persistent && is_gate_pause stop && Runtime_acp_connection.is_alive entry.client
                 then Eio.Time.sleep clock 1.5;
                 `Abort stop))
       in
@@ -3656,7 +3655,7 @@ let run_without_lifecycle
           persistent
           && prompt_settled
           && is_gate_pause stop
-          && Acp.is_alive entry.client
+          && Runtime_acp_connection.is_alive entry.client
         in
         if preserve_for_gate_continuation
         then Session.stopped session !prompt_context_used
@@ -3683,10 +3682,10 @@ let run_without_lifecycle
         let compacted =
           Session.settlement_clears_held
             ~keeper_name
-            ~session_id:prompt_res.Acp.session_id
+            ~session_id:prompt_res.Runtime_acp_client.session_id
             (Session.compaction_reading
                ~baseline_at_start
-               (Some prompt_res.Acp.context_compaction))
+               (Some prompt_res.Runtime_acp_client.context_compaction))
         in
         let rollover =
           rollover_of_usage
@@ -3756,9 +3755,9 @@ let run_without_lifecycle
       | `Runtime (Error err) ->
         if persistent
         then (
-          if should_evict_persistent_child_on_error err || not (Acp.is_alive entry.client)
+          if should_evict_persistent_child_on_error err || not (Runtime_acp_connection.is_alive entry.client)
           then evict_entry_if_same key entry)
-        else Acp.close entry.client;
+        else Runtime_acp_connection.close entry.client;
         let activity_observed =
           Atomic.get response_or_tool_activity || has_effect_attempted ()
         in
@@ -3767,14 +3766,14 @@ let run_without_lifecycle
            [Observation_unavailable] can downgrade cleanly to [No_effect_observed]
            (never clearing [Effect_attempted]). *)
         (match err with
-         | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
+         | Runtime_acp_error.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
            when not activity_observed ->
            observe_effect_quiet ()
-         | Acp.Invalid_config _
-         | Acp.Login_missing
-         | Acp.Spawn_refused _
-         | Acp.Protocol_error _
-         | Acp.Rpc_error
+         | Runtime_acp_error.Invalid_config _
+         | Runtime_acp_error.Login_missing
+         | Runtime_acp_error.Spawn_refused _
+         | Runtime_acp_error.Protocol_error _
+         | Runtime_acp_error.Rpc_error
              { refusal =
                  ( None
                  | Some
@@ -3787,11 +3786,11 @@ let run_without_lifecycle
                      | Llm_provider.Retry.Signal_provider_unavailable _ ) )
              ; _
              }
-         | Acp.Host_turn_failed _
-         | Acp.Timeout _
-         | Acp.Process_exited _
-         | Acp.Client_closed
-         | Acp.Message_over_client_limit _ -> ());
+         | Runtime_acp_error.Host_turn_failed _
+         | Runtime_acp_error.Timeout _
+         | Runtime_acp_error.Process_exited _
+         | Runtime_acp_error.Client_closed
+         | Runtime_acp_error.Message_over_client_limit _ -> ());
         let failure, core_err =
           classify_prompt_error ~response_clock ~is_gate_continuation ~activity_observed err
         in
@@ -3839,7 +3838,7 @@ let run_without_lifecycle
         let* acp_cwd =
           (match key.cwd with
            | Keeper_acp_pool.Isolated_per_spawn ->
-             Acp.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
+             Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
            | Keeper_acp_pool.Keeper_folder dir -> Ok dir)
           |> Result.map_error (fun err ->
             Claim.fails_as claim (session_failure_of_acp_error err);
@@ -3857,8 +3856,8 @@ let run_without_lifecycle
             ~turn_slot
             ~turn_slot_mutex
         in
-        let mcp_server = Acp.mcp_http_server_of_bridge bridge in
-        let acp_config : Acp.config =
+        let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
+        let acp_config : Runtime_acp_protocol.config =
           { driver = config.driver
           ; cli_path = config.cli_path
           ; args = config.args
@@ -3874,7 +3873,7 @@ let run_without_lifecycle
           }
         in
         let* client =
-          Acp.start
+          Runtime_acp_client.start
             ~on_initialize_error
             ~sw
             ~proc_mgr
@@ -3908,7 +3907,7 @@ let run_without_lifecycle
            the switch cancels its process daemon, including on an early
            session refusal. Some terminal paths have already closed it. *)
         Fun.protect
-          ~finally:(fun () -> if Acp.is_alive client then Acp.close client)
+          ~finally:(fun () -> if Runtime_acp_connection.is_alive client then Runtime_acp_connection.close client)
           (fun () -> execute_with_entry entry ~persistent:false))
   in
   let stage_history ~tool_calls_json ~assistant_output ~usage_json ~after_append =
@@ -4057,7 +4056,7 @@ let run_without_lifecycle
          | None -> ());
         let media_blocks =
           List.map
-            (fun (media : Acp.media_output) ->
+            (fun (media : Runtime_acp_media.media_output) ->
                Agent_core.Types.Image
                  { media_type = media.mime_type
                  ; source =
@@ -4166,7 +4165,7 @@ let run_without_lifecycle
           Runtime_observation.runtime_observation_of_capture
             ~selected_model:(Some effective_model)
             ~capture
-            ~attempt_details_source:("acp_" ^ Acp.driver_to_string config.driver)
+            ~attempt_details_source:("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
             ~agent_core_internal_runtime_allowed:false
             ~usage_scope:(usage_scope_of_driver config.driver)
             ?request_context:
@@ -4568,7 +4567,7 @@ module For_testing = struct
   let overflow_trigger = overflow_trigger
 
   let project_stream_for_testing
-        ?(server_isolation = Acp.Shared_or_multi_server)
+        ?(server_isolation = Runtime_acp_driver.Shared_or_multi_server)
         ?official_turn
         ?(position = Keeper_usage_resolution.Fresh)
         ?on_effect_attempted

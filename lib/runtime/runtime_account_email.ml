@@ -318,11 +318,11 @@ let resolve_provider (provider : Runtime_schema.provider) =
        non-interactive session uses it before the account signed in to the
        home. *)
     Some (Error Environment_credential)
-  | Claude_code_runtime, _ when Runtime_claude_code.runs_on_environment_credential
+  | Claude_code_runtime, _ when Runtime_claude_account.runs_on_environment_credential
       (Runtime_official_account.Current provider.account_home) ->
     Some (Error Environment_credential)
   | Claude_code_runtime, _ ->
-    native (Runtime_claude_code.account_file (Runtime_official_account.Current provider.account_home))
+    native (Runtime_claude_account.account_file (Runtime_official_account.Current provider.account_home))
       (fun path -> Claude_account path)
   | (Acp_runtime), Some (Runtime_schema.File path) ->
     Some (Ok (Google_oauth path))
@@ -352,7 +352,7 @@ let home_source client ~account_home =
   | Runtime_account_home_layout.Codex_home ->
     Ok (Codex_auth (Runtime_verification_codex_home.auth_path ~codex_home:account_home))
   | Runtime_account_home_layout.Claude_home ->
-    (match Runtime_claude_code.account_file (Runtime_official_account.Current (Some account_home)) with
+    (match Runtime_claude_account.account_file (Runtime_official_account.Current (Some account_home)) with
      | Some path -> Ok (Claude_account path)
      | None -> Error Source_unavailable)
 

@@ -165,7 +165,7 @@ val prompt_with_schema :
 
 type input_capacity =
   { runtime_id : string
-  ; capacity : Runtime_codex_app_server.input_capacity
+  ; capacity : Runtime_codex_error.input_capacity
   }
 val input_capacity : failure -> input_capacity option
 (** Server-reported capacity for the failed official-client slot, never inferred

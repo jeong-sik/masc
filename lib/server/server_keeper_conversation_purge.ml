@@ -143,7 +143,7 @@ let purge_vendor_copy ~env in_call (person : Login.person) ~base_path ~records c
         | Ok project ->
           let clock = Eio.Stdenv.clock env in
           (match
-             Runtime_claude_code.purge_project
+             Runtime_claude_project_purge.purge_project
                ~mgr:(client_mgr clock)
                ~clock
                ~cwd:Eio.Path.(Eio.Stdenv.fs env / Filename.get_temp_dir_name ())
@@ -152,8 +152,8 @@ let purge_vendor_copy ~env in_call (person : Login.person) ~base_path ~records c
                ~timeout_s:vendor_timeout_s
                ~project
            with
-           | Runtime_claude_code.Project_purged -> Event.Removed
-           | Runtime_claude_code.Project_not_purged detail -> kept detail)))
+           | Runtime_claude_project_purge.Project_purged -> Event.Removed
+           | Runtime_claude_project_purge.Project_not_purged detail -> kept detail)))
 ;;
 
 (* The third step. A turns file that was not read says nothing, so the CLI

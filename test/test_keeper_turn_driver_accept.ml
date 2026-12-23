@@ -1943,11 +1943,11 @@ let test_55931_rbac_fixture_coexistence () =
     Alcotest.(check bool)
       "Operator Keeper authorized for host Antigravity"
       true
-      (Result.is_ok (Keeper_turn_account.authorize_host op_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
+      (Result.is_ok (Keeper_turn_account.authorize_host op_req (Runtime_account_access.Acp_client Runtime_acp_driver.Antigravity)));
     Alcotest.(check bool)
       "Person Keeper REFUSED host Antigravity"
       true
-      (Result.is_error (Keeper_turn_account.authorize_host person_req (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)));
+      (Result.is_error (Keeper_turn_account.authorize_host person_req (Runtime_account_access.Acp_client Runtime_acp_driver.Antigravity)));
     (* No .masc/accounts directory exists yet -> Operator Keeper MAY use Native_full;
        Person Keeper is STILL refused Native_full. *)
     Alcotest.(check bool)

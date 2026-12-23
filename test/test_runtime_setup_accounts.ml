@@ -270,7 +270,7 @@ let live_login_emails () = fixture (fun directory _ ->
     let unset =
       List.filter_map
         (fun name -> if List.mem_assoc name env then None else Some (name, None))
-        Runtime_claude_code.environment_credential_names in
+        Runtime_claude_account.environment_credential_names in
     with_env (env @ unset) (fun () -> inventory_rows config) in
   let inherited_env = ["HOME", Some home; "CODEX_HOME", None; "CLAUDE_CONFIG_DIR", None] in
   check (list (pair string string)) "a missing login file says so for every account, HTTP providers have none"

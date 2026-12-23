@@ -8,7 +8,7 @@ let read_timeout_s = 20.0
 
 let codex_config (exec : Runtime_execution.codex_app_server) =
   let bound = Float.min read_timeout_s exec.timeout_s in
-  { (Runtime_codex_app_server.default_config ()) with
+  { (Runtime_codex_config.default_config ()) with
     cli_path = exec.cli_path
   ; model = exec.model
   ; admission_timeout_s = bound
@@ -60,16 +60,16 @@ let how_of_runtime (rt : Runtime_instance.t) =
   | Runtime_execution.Codex_app_server codex -> Some (Codex codex)
   | Runtime_execution.Acp acp ->
     (match acp.driver with
-     | Runtime_acp_client.Muse_code -> Some (Muse acp)
-     | Runtime_acp_client.Antigravity ->
+     | Runtime_acp_driver.Muse_code -> Some (Muse acp)
+     | Runtime_acp_driver.Antigravity ->
        (* The read seeds its HOME from the account's OAuth file; a binding
           that names none leaves agy on whatever sign-in its HOME holds. *)
        Option.map
          (fun oauth_source -> Antigravity { cli_path = acp.cli_path; oauth_source })
          acp.oauth_source
-     | Runtime_acp_client.Kimi_code
-     | Runtime_acp_client.Mistral_vibe
-     | Runtime_acp_client.Grok_build -> None)
+     | Runtime_acp_driver.Kimi_code
+     | Runtime_acp_driver.Mistral_vibe
+     | Runtime_acp_driver.Grok_build -> None)
   | Runtime_execution.Claude_code _ -> None
 ;;
 
@@ -90,13 +90,13 @@ let readable_scopes () =
    the caller's ([read_codex_after_spent_usage_refusal]). *)
 let read_codex_report ~mgr ~clock ~cwd ~scope ~account codex =
   match
-    Runtime_codex_app_server.read_rate_limits ~mgr ~clock ~cwd ~account (codex_config codex)
+    Runtime_codex_account_probe.read_rate_limits ~mgr ~clock ~cwd ~account (codex_config codex)
   with
   | Ok report ->
     let observed_at = Time_compat.now () in
     Runtime_provider_usage_window.record ~scope ~observed_at report;
     Ok (observed_at, report)
-  | Error error -> Error (Runtime_codex_app_server.error_to_string error)
+  | Error error -> Error (Runtime_codex_error.error_to_string error)
 ;;
 
 (* The start read is a call of the operator, who reads
@@ -121,7 +121,7 @@ let read_antigravity ~scope (antigravity : antigravity_read) =
   match
     Runtime_account_access.authorize_host_for
       Runtime_account_access.Operator_call
-      (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)
+      (Runtime_account_access.Acp_client Runtime_acp_driver.Antigravity)
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok host ->
@@ -150,7 +150,7 @@ let read_muse ~scope (muse : Runtime_execution.acp_client) =
   match
     Runtime_account_access.authorize_host_for
       Runtime_account_access.Operator_call
-      (Runtime_account_access.Acp_client Runtime_acp_client.Muse_code)
+      (Runtime_account_access.Acp_client Runtime_acp_driver.Muse_code)
   with
   | Error refusal -> Error (Runtime_account_access.refusal_to_string refusal)
   | Ok (_ : Runtime_account_access.host_account) ->

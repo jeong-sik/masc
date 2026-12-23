@@ -14,7 +14,7 @@ let recorded classification label (expected : Keeper_official_client_session_sto
 let account_read_refusal_is_pre_dispatch () =
   recorded
     (Keeper_codex_runtime.session_failure_of_client_error
-       (Runtime_codex_app_server.Account_read_failed
+       (Runtime_codex_error.Account_read_failed
           { code = Some (-32000)
           ; message = "account lookup failed"
           ; data = None
@@ -25,7 +25,7 @@ let account_read_refusal_is_pre_dispatch () =
 let thread_resume_refusal_stays_protocol_failed () =
   recorded
     (Keeper_codex_runtime.session_failure_of_client_error
-       (Runtime_codex_app_server.Rpc_error
+       (Runtime_codex_error.Rpc_error
           { method_ = "thread/resume"
           ; code = Some (-32000)
           ; message = "thread not found"

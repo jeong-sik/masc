@@ -1,7 +1,7 @@
 (* An official client reads instructions, skills and settings from its cwd.
    Codex reads AGENTS.md and repo [.agents/skills] up to the nearest project
    root (codex-rs/core/src/agents_md.rs, codex-rs/ext/skills/src/host_roots.rs),
-   and [Runtime_codex_app_server.client_argv] sets [project_root_markers=[]] so
+   and [Runtime_codex_process.client_argv] sets [project_root_markers=[]] so
    that walk stops at the cwd. Vibe reads AGENTS.md, [.vibe/config.toml] and
    [.vibe/agents/] in a folder it trusts. Codex and Vibe also read inside the
    cwd without asking, and at [Native_full] write there

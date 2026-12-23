@@ -55,21 +55,21 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
     Alcotest.fail "no runtime produces an Antigravity CLI session"
   | S.Acp ->
     let config : Runtime_execution.acp_client =
-      { driver = Runtime_acp_client.Antigravity
+      { driver = Runtime_acp_driver.Antigravity
       ; cli_path
       ; args = [ "acp" ]
       ; strip_env = []
       ; skills_dirs = []
-      ; model = Runtime_acp_client.model_selection_of_string "synthetic-model"
+      ; model = Runtime_acp_driver.model_selection_of_string "synthetic-model"
       ; effort = None
       ; mode = None
-      ; contributor_mode = Runtime_acp_client.default_contributor_mode
+      ; contributor_mode = Runtime_acp_driver.default_contributor_mode
       ; oauth_source = None
       }
     in
     let acp_host =
       Masc_test_deps.host_account
-        (Runtime_account_access.Acp_client Runtime_acp_client.Antigravity)
+        (Runtime_account_access.Acp_client Runtime_acp_driver.Antigravity)
     in
     let outcome =
       Keeper_acp_runtime.run ~input_speaker:None

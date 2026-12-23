@@ -112,65 +112,65 @@ let spawn_refusal refusal =
   | Process_eio.Resources_may_free | Process_eio.Cause_unknown -> Transient
 
 let codex_error = function
-  | Runtime_codex_app_server.Invalid_config _
+  | Runtime_codex_error.Invalid_config _
   (* The same Codex answers the same thread/start the same way. *)
-  | Runtime_codex_app_server.Thread_not_isolated
-  | Runtime_codex_app_server.Subscription_required _
-  | Runtime_codex_app_server.Unsupported_server_request _ -> Configuration_refused
-  | Runtime_codex_app_server.Context_window_exceeded _ -> Input_refused Context_overflow
-  | Runtime_codex_app_server.Rpc_error {code=Some (-32700 | -32600 | -32601 | -32602);_} -> Configuration_refused
-  | Runtime_codex_app_server.Rpc_error _ as error ->
-    (match Runtime_codex_app_server.input_capacity_refusal error with
+  | Runtime_codex_error.Thread_not_isolated
+  | Runtime_codex_error.Subscription_required _
+  | Runtime_codex_error.Unsupported_server_request _ -> Configuration_refused
+  | Runtime_codex_error.Context_window_exceeded _ -> Input_refused Context_overflow
+  | Runtime_codex_error.Rpc_error {code=Some (-32700 | -32600 | -32601 | -32602);_} -> Configuration_refused
+  | Runtime_codex_error.Rpc_error _ as error ->
+    (match Runtime_codex_error.input_capacity_refusal error with
      | Some _ -> Input_refused Input_capacity | None -> Transient)
-  | Runtime_codex_app_server.Turn_failed {codex_error_info=Some info;_} ->
+  | Runtime_codex_error.Turn_failed {codex_error_info=Some info;_} ->
     (match info with
-     | Runtime_codex_app_server.Codex_error_info.Cyber_policy
-     | Runtime_codex_app_server.Codex_error_info.Misalignment_policy_violation
-     | Runtime_codex_app_server.Codex_error_info.Bad_request -> Input_refused Invalid_request
-     | Runtime_codex_app_server.Codex_error_info.Unauthorized -> Auth_refused
-     | Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
-     | Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-     | Runtime_codex_app_server.Codex_error_info.Rate_limit_exceeded
-     | Runtime_codex_app_server.Codex_error_info.Server_overloaded
-     | Runtime_codex_app_server.Codex_error_info.Internal_server_error
-     | Runtime_codex_app_server.Codex_error_info.Thread_rollback_failed
-     | Runtime_codex_app_server.Codex_error_info.Sandbox_error
-     | Runtime_codex_app_server.Codex_error_info.Other
-     | Runtime_codex_app_server.Codex_error_info.Http_connection_failed _
-     | Runtime_codex_app_server.Codex_error_info.Response_stream_connection_failed _
-     | Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected _
-     | Runtime_codex_app_server.Codex_error_info.Response_too_many_failed_attempts _
-     | Runtime_codex_app_server.Codex_error_info.Active_turn_not_steerable _
-     | Runtime_codex_app_server.Codex_error_info.Unrecognized _ -> Transient)
+     | Runtime_codex_error.Codex_error_info.Cyber_policy
+     | Runtime_codex_error.Codex_error_info.Misalignment_policy_violation
+     | Runtime_codex_error.Codex_error_info.Bad_request -> Input_refused Invalid_request
+     | Runtime_codex_error.Codex_error_info.Unauthorized -> Auth_refused
+     | Runtime_codex_error.Codex_error_info.Session_budget_exceeded
+     | Runtime_codex_error.Codex_error_info.Usage_limit_exceeded
+     | Runtime_codex_error.Codex_error_info.Rate_limit_exceeded
+     | Runtime_codex_error.Codex_error_info.Server_overloaded
+     | Runtime_codex_error.Codex_error_info.Internal_server_error
+     | Runtime_codex_error.Codex_error_info.Thread_rollback_failed
+     | Runtime_codex_error.Codex_error_info.Sandbox_error
+     | Runtime_codex_error.Codex_error_info.Other
+     | Runtime_codex_error.Codex_error_info.Http_connection_failed _
+     | Runtime_codex_error.Codex_error_info.Response_stream_connection_failed _
+     | Runtime_codex_error.Codex_error_info.Response_stream_disconnected _
+     | Runtime_codex_error.Codex_error_info.Response_too_many_failed_attempts _
+     | Runtime_codex_error.Codex_error_info.Active_turn_not_steerable _
+     | Runtime_codex_error.Codex_error_info.Unrecognized _ -> Transient)
   (* Admission also wraps transient model/list transport failures. *)
-  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Account_read_failed _
-  | Runtime_codex_app_server.Turn_failed {codex_error_info=None;_}
-  | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Protocol_error _
-  | Runtime_codex_app_server.Stopped_by_host _
-  | Runtime_codex_app_server.Turn_interrupted
-  | Runtime_codex_app_server.Runtime_shutting_down
-  | Runtime_codex_app_server.Process_exited _
-  | Runtime_codex_app_server.Timeout _ -> Transient
-  | Runtime_codex_app_server.Spawn_refused refusal -> spawn_refusal refusal
+  | Runtime_codex_error.Reasoning_effort_admission_failed _
+  | Runtime_codex_error.Account_read_failed _
+  | Runtime_codex_error.Turn_failed {codex_error_info=None;_}
+  | Runtime_codex_error.Turn_input_write_failed _
+  | Runtime_codex_error.Protocol_error _
+  | Runtime_codex_error.Stopped_by_host _
+  | Runtime_codex_error.Turn_interrupted
+  | Runtime_codex_error.Runtime_shutting_down
+  | Runtime_codex_error.Process_exited _
+  | Runtime_codex_error.Timeout _ -> Transient
+  | Runtime_codex_error.Spawn_refused refusal -> spawn_refusal refusal
 
 let claude_error = function
-  | Runtime_claude_code.Invalid_config _
-  | Runtime_claude_code.Subscription_required _
-  | Runtime_claude_code.Unsupported_control_request _ -> Configuration_refused
-  | Runtime_claude_code.Context_window_exceeded _ -> Input_refused Context_overflow
-  | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Turn_transport_interrupted _
-  | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
-  | Runtime_claude_code.Startup_refused _
-  | Runtime_claude_code.Stopped_by_host _
-  | Runtime_claude_code.Quota_blocked _
-  | Runtime_claude_code.Process_exited _
-  | Runtime_claude_code.Unhandled_exception _
-  | Runtime_claude_code.Timeout _ -> Transient
-  | Runtime_claude_code.Spawn_refused refusal -> spawn_refusal refusal
+  | Runtime_claude_error.Invalid_config _
+  | Runtime_claude_error.Subscription_required _
+  | Runtime_claude_error.Unsupported_control_request _ -> Configuration_refused
+  | Runtime_claude_error.Context_window_exceeded _ -> Input_refused Context_overflow
+  | Runtime_claude_error.Protocol_error _
+  | Runtime_claude_error.Turn_transport_interrupted _
+  | Runtime_claude_error.Turn_failed _
+  | Runtime_claude_error.Turn_failed_with_observation _
+  | Runtime_claude_error.Startup_refused _
+  | Runtime_claude_error.Stopped_by_host _
+  | Runtime_claude_error.Quota_blocked _
+  | Runtime_claude_error.Process_exited _
+  | Runtime_claude_error.Unhandled_exception _
+  | Runtime_claude_error.Timeout _ -> Transient
+  | Runtime_claude_error.Spawn_refused refusal -> spawn_refusal refusal
 
 (* What an ACP host typed about its refusal. [None]: it typed nothing. A size
    and the credentials are named as Codex's are; a quota, a rate or the
@@ -203,17 +203,17 @@ let cli_failure = function
      | Fusion_official_client.Claude_failure error
      | Fusion_official_client.Claude_admission_failure error -> claude_error error
      | Fusion_official_client.Acp_failure
-         (Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Login_missing) ->
+         (Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing) ->
        Configuration_refused
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Spawn_refused refusal) ->
+     | Fusion_official_client.Acp_failure (Runtime_acp_error.Spawn_refused refusal) ->
        spawn_refusal refusal
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Message_over_client_limit _) ->
+     | Fusion_official_client.Acp_failure (Runtime_acp_error.Message_over_client_limit _) ->
        Input_refused Request_body
      | Fusion_official_client.Acp_failure
-         ( Runtime_acp_client.Rpc_error { refusal; _ }
-         | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
+         ( Runtime_acp_error.Rpc_error { refusal; _ }
+         | Runtime_acp_error.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
      | Fusion_official_client.Acp_failure
-         ( Runtime_acp_client.Timeout _
-         | Runtime_acp_client.Protocol_error _
-         | Runtime_acp_client.Process_exited _
-         | Runtime_acp_client.Client_closed ) -> Transient)
+         ( Runtime_acp_error.Timeout _
+         | Runtime_acp_error.Protocol_error _
+         | Runtime_acp_error.Process_exited _
+         | Runtime_acp_error.Client_closed ) -> Transient)

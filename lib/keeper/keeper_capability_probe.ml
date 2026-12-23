@@ -511,7 +511,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
               | Error refusal ->
                 Error (Account_not_authorized (Runtime_account_access.refusal_to_string refusal))
               | Ok account ->
-             let config : Runtime_claude_code.config =
+             let config : Runtime_claude_command.config =
                { cli_path = exec.cli_path
                ; cwd = base_path
                ; model = exec.model
@@ -530,7 +530,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
                }
              in
              let reasoning_effort =
-               Option.map Runtime_claude_code.cli_admitted_reasoning_effort
+               Option.map Runtime_claude_command.cli_admitted_reasoning_effort
                  rt.model.reasoning_effort
              in
              (match
@@ -548,8 +548,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
               | Error error ->
                 Ok
                   (Provider_rejected
-                     { detail = Runtime_claude_code.error_to_string error })
-              | Ok (turn : Runtime_claude_code.turn_result) ->
+                     { detail = Runtime_claude_error.error_to_string error })
+              | Ok (turn : Runtime_claude_turn.turn_result) ->
                 Ok
                   (classify_official_client_turn
                      ~model_facing_name
@@ -568,7 +568,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
               | Error refusal ->
                 Error (Account_not_authorized (Runtime_account_access.refusal_to_string refusal))
               | Ok account ->
-             let config : Runtime_codex_app_server.config =
+             let config : Runtime_codex_config.config =
                { cli_path = exec.cli_path
                ; isolated_home = None
                ; model = exec.model
@@ -591,7 +591,7 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
              (match
                 Runtime_codex_app_server.run_turn
                   ~dynamic_tools
-                  ~thread:Runtime_codex_app_server.Ephemeral
+                  ~thread:Runtime_codex_config.Ephemeral
                   ?reasoning_effort
                   ~mgr
                   ~clock
@@ -604,8 +604,8 @@ let probe_official_client_invocation ~mgr ~clock ~fs ~base_path ~now ~runtime_id
               | Error error ->
                 Ok
                   (Provider_rejected
-                     { detail = Runtime_codex_app_server.error_to_string error })
-              | Ok (turn : Runtime_codex_app_server.turn_result) ->
+                     { detail = Runtime_codex_error.error_to_string error })
+              | Ok (turn : Runtime_codex_turn.turn_result) ->
                 Ok
                   (classify_official_client_turn
                      ~model_facing_name

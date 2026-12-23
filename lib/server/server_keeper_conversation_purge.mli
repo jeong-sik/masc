@@ -16,7 +16,7 @@
     + The owner writes [Purge_pending] ({!Authz_purge.start}). From this
       record on, no read shows the conversation and no turn goes on in it.
     + The copy the vendor keeps. Claude Code is asked to purge the project
-      the turns started in ({!Runtime_claude_code.purge_project}) when a
+      the turns started in ({!Runtime_claude_project_purge.purge_project}) when a
       client of the conversation may have been started with a message. The
       CLI exits 1 alike for a project it holds nothing of and for a failure,
       so it is not asked when no client was.

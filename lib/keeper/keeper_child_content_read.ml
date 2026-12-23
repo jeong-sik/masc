@@ -180,11 +180,11 @@ let decode_record json =
   let* observation=Child.of_json raw |> Result.map_error (fun error -> Invalid_child error) in
   Ok {seq;recorded_at;observation}
 module Observation_key_set = Set.Make (struct
-    type t = string * int * Runtime_claude_code.content_channel
+    type t = string * int * Runtime_claude_stream_event.content_channel
 
     let channel_rank = function
-      | Runtime_claude_code.Text_content -> 0
-      | Runtime_claude_code.Thinking_content -> 1
+      | Runtime_claude_stream_event.Text_content -> 0
+      | Runtime_claude_stream_event.Thinking_content -> 1
 
     let compare (id_a, ord_a, ch_a) (id_b, ord_b, ch_b) =
       let cmp = String.compare id_a id_b in

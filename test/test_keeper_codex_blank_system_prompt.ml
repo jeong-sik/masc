@@ -1,5 +1,5 @@
 (* A blank composed developer-instructions string must not reach
-   [Runtime_codex_app_server.config.developer_instructions] as [None]. [None]
+   [Runtime_codex_config.config.developer_instructions] as [None]. [None]
    means "omit developerInstructions": the app-server starts the thread on
    Codex's own default instructions while masc's tool surface stays attached,
    a failure that looks like it is working. The refusal is checked on the

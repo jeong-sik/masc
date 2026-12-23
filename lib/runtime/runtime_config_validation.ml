@@ -274,8 +274,8 @@ let call_of_binding snapshot (provider : provider) binding spec =
 let window_below_client_floor { window; way } =
   match way, window with
   | By_claude_code, Some tokens ->
-    (match Runtime_claude_code.autocompact_window tokens with
-     | Ok (_ : Runtime_claude_code.autocompact_window) -> None
+    (match Runtime_claude_command.autocompact_window tokens with
+     | Ok (_ : Runtime_claude_command.autocompact_window) -> None
      | Error (_ : string) -> Some tokens)
   | By_claude_code, None | (Over_http _ | By_another_client), (Some _ | None) -> None
 ;;
@@ -286,7 +286,7 @@ let client_compact_window_refusal (r : t) =
        Client_compact_window_below_floor
          { runtime_id = r.id
          ; declared_window
-         ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
+         ; client_floor = Runtime_claude_command.autocompact_window_floor_tokens
          })
     (window_below_client_floor (call_of_runtime r))
 ;;

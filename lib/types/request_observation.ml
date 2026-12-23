@@ -30,9 +30,7 @@ let to_json observation =
   `Assoc ["runtime_profile", `String observation.runtime_profile;
     "attempt", `Int observation.attempt; "evidence", evidence]
 
-let fields keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare keys -> Ok fields
-  | _ -> Error "request_observation: missing, duplicate or unknown fields"
+let fields required json = Json_decode_fields.object_fields ~context:"request_observation" ~required json
 let text = function
   | `String value when String.trim value <> "" -> Ok value
   | _ -> Error "request_observation: expected nonempty string"

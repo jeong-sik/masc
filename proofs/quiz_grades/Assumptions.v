@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascQuizGrades Require Import QuizGradeLaws.
+From MascQuizGrades Require Composition.
 
 Print Assumptions a_choice_counts_in_any_order.
 Print Assumptions no_answer_is_lost.
@@ -19,3 +20,10 @@ Print Assumptions learned_means_right_on_a_later_day.
 Print Assumptions a_miss_waits_for_a_later_day.
 Print Assumptions a_longer_window_holds_the_shorter.
 Print Assumptions the_card_names_what_was_missed_most.
+Print Assumptions Composition.a_question_is_asked_as_it_was_checked.
+Print Assumptions Composition.no_item_waits_on_the_screen_twice.
+Print Assumptions Composition.a_question_with_choices_can_be_right_and_wrong.
+Print Assumptions Composition.a_missed_item_is_told_unless_it_waits.
+Print Assumptions Composition.a_cut_write_loses_at_most_a_reason.
+Print Assumptions Composition.the_next_quiz_starts_after_one_that_asked.
+Print Assumptions Composition.a_judgment_lands_on_one_question.

@@ -62,7 +62,10 @@ val reads : t -> Session.t -> (Addon_records.Read.t list, [> error ]) result
 (** The session's reads, each with what the listing keeps of its result. *)
 
 val history : Session.t -> Session.t list -> (Operator_quiz_grading.item list, [> error ]) result
-(** The review items every other session posed. *)
+(** The review items the other sessions posed, without those that an open
+    question is about ({!Quiz_course_laws.free_to_ask}). Only a session that
+    was asked and has no answer yet has open questions. A failed one has none,
+    also when the host still lists what it had shown before it refused. *)
 
 val next_read_id : Session.t -> string
 (** Identifies the next possible read even if a cursor page is unavailable.
@@ -84,12 +87,13 @@ val material :
 
 val request_author :
   t -> Session.t -> history:Operator_quiz_grading.item list -> scope:Operator_quiz_parts.History_scope.t ->
-  Addon_records.Material.t list -> (Event.t list, [> error ]) result
+  Addon_records.Material.t list -> (Event.t Quiz_course_laws.once_read, [> error ]) result
 (** Keeps the body of the session's next author request and returns the
     [exact_requested] and [author_context_recorded] lines that name it.
     While the request does not fit the frame, the material is cut to its
     newer half, as after an input refusal (§7); one record that still does
-    not fit fails the session ([author_request_exceeds_frame]). *)
+    not fit gives the [session_failed] line instead
+    ([author_request_exceeds_frame]). *)
 
 val request_grade :
   t -> Session.t -> Event.Posed.t -> Operator_quiz_parts.Response.t ->

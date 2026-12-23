@@ -557,11 +557,13 @@ If the log cannot be read, every write action fails before effect. An unreadable
 
 The request body file exists so a restarted worker can list the same request with the same digest (§4.4 Recovery after a crash). `Session_failed` and `Grade_failed` exist because a delivered final result must be consumed by a durable event. Without one, a restarted package would list the same request again and could not tell that it had already decided.
 
+What the last read leads to is written together with it, in one write. A write that is cut keeps its first whole lines, so the `author` request comes before that `Material_read`: if anything is kept, the author is asked. If the `Material_read` is lost, the next session reads that page again. When the reading ends without a request, `Session_failed` comes after the read, because a failed session takes no more lines. If only that read is kept, the session stays `writing` with nothing to ask for, and the next `compose` supersedes it.
+
 **Compose, step by step.**
 1. List `read_records` from each grant's cursor until each reports `complete`. The cursor is the last one recorded by a session that reached `asked`; material read by a failed or superseded session is read again. With no such cursor the read starts `since` the first session the log holds, the time the operator turned the quiz on, not from the start of the history: the author only ever sees the newest material that fits one request, and reading a workspace's whole Board and history first ran the worker out of memory on its first live session (#44537). List `read_file` for the files the new commits changed under the grant paths. While reading, the worker keeps only each result's status, cursor and, for a repository page, the commit ids and covered paths; record bodies and file contents stay in the retained pages. A worker that kept every page it read, or read every kept page back after a restart, ran out of memory on that same first session (#44537).
 2. List `exact_output author` with:
    - the material, each record with its retained SHA-256, read back from the retained pages from the last read backwards and only as far as one request can hold, since the request keeps only the newer part that fits;
-   - every review item's attempt history (§7);
+   - every review item's attempt history, without the items that an open question is about (§7);
    - the requested count and the language.
 
    The material may be empty: with no new record, the history alone lets the `author` ask a missed item again, citing its earlier sources (§7).
@@ -574,7 +576,7 @@ The request body file exists so a restarted worker can list the same request wit
 4. A question that fails is dropped as `Draft_rejected`, with the reason. The package does not list another `author` request to replace it. If no question passes, the session fails with `no_question_passed`.
 5. Append the `Posed` rows. Only after that write succeeds, list the `ask`, without keys or sources.
 
-The only follow-up `author` requests inside one session are the reductions of §7 after an input refusal. Each one is smaller than the one before. When nothing is left to drop, the session fails.
+The only follow-up `author` requests inside one session are the reductions of §7 after an input refusal. Each one is smaller than the one before, unless an answer arrives in between: a request holds the items as they are when it is written, so a question answered wrongly by then adds its item. The reductions still end, because each one leaves out the items that are not owed or half of the records. When nothing is left to drop, the session fails.
 
 **Sessions.** A session is the package's record, not a host state. The host knows only requests, results, questions and answers. A session's state is a fold of the log; only the events in the Log table are stored.
 
@@ -594,7 +596,7 @@ The only follow-up `author` requests inside one session are the reductions of §
 - `author_outcome_unknown {request_id}`;
 - `author_request_exceeds_frame {request_id}`: one material record alone made the author request larger than the package's reply frame, so it could not be listed (§7);
 - `result_exceeds_frame {request_id}`: an author or ask result was larger than the frame. Read results are read back in pieces instead;
-- `no_material`: every grant was read and held no new record, and no question was asked before, so nothing can be asked again either;
+- `no_material`: every grant was read and held no new record, and no item can be asked again: none was asked before, or an open question is about each of them;
 - `no_question_passed`: every draft became `Draft_rejected`, each with its own reason.
 
 Every state ends on an event the package sees. None ends on elapsed time or on a count.
@@ -714,6 +716,7 @@ New host state is limited to the first three rows. Each one holds a fact that wo
   - leave longer gaps after each correct answer;
   - stop asking an item after several correct answers spread over time.
 - The package checks that every `reask_of` names a known item.
+- While a question about an item is open (its session is `asked`), the `author` is not told of the item and a `reask_of` cannot name it. So an item waits for one answer at a time, and the answer to one question never shows the key or the sources of another that is still open. Once the question is answered, the item can be asked again.
 - If the provider refuses the `author` request as too large, the package sends the open-debt items (latest attempt a miss) alone and marks the session `history_scope = open_debt_only`. If it is still too large, the package sends the newer half of the material, and halves again on each refusal. A request that would not fit the package's own reply frame is cut the same way before it is listed; the frame is the transport limit the worker already has. The older half is not asked about in this session; the next session reads from this session's cursors. When one record is left and the provider still refuses, the session fails with `author_input_refused`. These react to the provider's typed refusal. They are not size rules.
 - Trade-off: this is less predictable than a coded schedule. Every re-ask shows in the item history, and R (§14) shows whether it works. If R stays low, a coded schedule is the next RFC.
 

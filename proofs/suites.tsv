@@ -65,7 +65,7 @@ proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	
 proofs/kept_requests	MascKeptRequests	KeptRequestLaws.v	kept_request_laws	lib/kept_request_laws	10
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	47
 proofs/radio_schedule	MascRadioSchedule	RadioScheduleLaws.v	radio_schedule_laws	lib/radio_schedule_laws	24
-proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	16
+proofs/quiz_course	MascQuizCourse	QuizCourseLaws.v	quiz_course_laws	lib/quiz_course_laws	17
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	20
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
@@ -73,7 +73,7 @@ proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/
 proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_laws	lib/browser_opening_laws	9
 proofs/browser_space	MascBrowserSpace	BrowserSpaceLaws.v	browser_space_laws	lib/browser_space_laws	11
 proofs/browser_outcome	MascBrowserOutcome	BrowserOutcomeLaws.v	browser_outcome_laws	lib/browser_outcome_laws	23
-proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	16
+proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	23
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	130
 proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	13
 proofs/page_access	MascPageAccess	PageAccessLaws.v	page_access_laws	lib/page_access_laws	7

@@ -16,11 +16,13 @@ Extraction "quiz_course_laws.ml"
   when_answered
   when_failed
   when_another_opens
+  free_to_ask
   may_pose
   wanted
   in_order
   refusal_ends_it
   when_all_is_read
+  with_the_last_read
   told
   smaller
   after_a_refusal

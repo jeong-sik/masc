@@ -339,12 +339,9 @@ let test_a_request_in_flight_is_not_run_twice () =
         Unix.symlink root alias_path;
         List.iter (fun alias_root ->
           let alias=Store.create ~root:alias_root in
+          let unused, _, _ = counting_runner alias (ref []) in
           check bool "an alias cannot acquire a second execution claim" true
-            (match require (Exact.with_cut_exclusion ~store:alias ~declaration_id ~schema (request "r7")
-                ~use:(fun _ -> fail "an entered host call must exclude recovery")
-                |> Result.map_error Exact.describe_recovery_error) with
-             | Exact.Cut_busy -> true
-             | Cut_not_retained _ | Cut_excluded _ -> false))
+            (run_request alias unused (request "r7") = Exact.Not_final Exact.Attempt_in_progress))
           [Filename.concat root ".";alias_path;Filename.concat (Filename.concat alias_path "missing") ".."];
         check bool "claim lookup creates no missing suffix" false (Sys.file_exists (Filename.concat root "missing"));
         let unused, _, _ = counting_runner same_root (ref []) in
@@ -500,66 +497,6 @@ let proof_address original =
   let tuple values=Yojson.Safe.to_string (`List values) in
   tuple [`String "exact-original-execution";`String declaration_id],
   tuple [`String "original-request";`String original.Exact.request_id;`String (Exact.digest original)]
-
-(* A waiting owner reads the host record by the request's ID and digest. *)
-let test_an_open_record_is_observed_by_identity () =
-  with_root (fun root ->
-    let store = Store.create ~root in
-    let observe_open identity = Eio_unix.run_in_systhread (fun () ->
-      Exact.observe_open ~store ~declaration_id identity) in
-    let is expected identity = match observe_open identity with
-      | Ok actual -> actual = expected
-      | Error _ -> false in
-    let invalid identity = match observe_open identity with
-      | Error (Exact.Recovery_invalid _) -> true
-      | Error (Exact.Recovery_unavailable _) | Ok _ -> false in
-    let record ?(digest_of) (stored : Exact.request) = `Assoc
-      [ "declaration_id", `String declaration_id; "request_id", `String stored.request_id
-      ; "digest", `String (Exact.digest (Option.value digest_of ~default:stored))
-      ; "request", Exact.request_to_json stored
-      ; "attempts", `List [other_process_marker]; "final", `Null ] in
-    let original = request "o1" in
-    check bool "no record and no link is No_record" true (is Exact.No_record (Exact.identity original));
-    require (Store.save_exact_request store ~declaration_id ~request_id:"o1" (record original));
-    check bool "a self-consistent open record of the same digest is Open" true
-      (is Exact.Open (Exact.identity original));
-    check bool "the digest an owner kept names the same record" true
-      (is Exact.Open (Exact.identity_of_digest ~request_id:"o1" ~digest:(Exact.digest original)));
-    check bool "another caller digest is invalid" true
-      (invalid (Exact.identity (request ~message:"Another input." "o1")));
-    let instance_id, link_id = proof_address original in
-    require (Store.save_host_result store ~instance_id ~request_id:link_id (`Assoc ["executions", `List []]));
-    check bool "an execution link needs the whole request, whatever it holds" true
-      (is Exact.Needs_request (Exact.identity original));
-    let forged = request ~message:"Another input." "o2" in
-    require (Store.save_exact_request store ~declaration_id ~request_id:"o2"
-      (record ~digest_of:(request "o2") forged));
-    check bool "a stored request that is not the one its digest names is invalid" true
-      (invalid (Exact.identity (request "o2")));
-    require (Store.save_exact_request store ~declaration_id ~request_id:"o5" (match record (request "o6") with
-      | `Assoc fields -> `Assoc (("request_id", `String "o5") :: List.remove_assoc "request_id" fields)));
-    check bool "a stored request of another ID is invalid" true
-      (invalid (Exact.identity_of_digest ~request_id:"o5" ~digest:(Exact.digest (request "o6"))));
-    let disordered = request "o7" in
-    require (Store.save_exact_request store ~declaration_id ~request_id:"o7" (match record disordered with
-      | `Assoc fields -> `Assoc (("attempts", `List [other_process_marker; other_process_marker])
-          :: List.remove_assoc "attempts" fields)));
-    check bool "an open record with two started attempts is invalid" true
-      (invalid (Exact.identity disordered));
-    let linked = request "o3" in
-    let instance_id, link_id = proof_address linked in
-    require (Store.save_host_result store ~instance_id ~request_id:link_id (`Assoc ["executions", `List []]));
-    check bool "a link without a record needs the whole request" true
-      (is Exact.Needs_request (Exact.identity linked));
-    check bool "and that read refuses it as it does now" true
-      (match Eio.Cancel.protect (fun () -> Eio_unix.run_in_systhread (fun () ->
-         Exact.recover_retained ~store ~declaration_id ~schema linked)) with
-       | Error (Exact.Recovery_invalid _) -> true
-       | Error (Exact.Recovery_unavailable _) | Ok _ -> false);
-    let runner, _, _ = counting_runner store (ref [Answer question]) in
-    check bool "a request is answered" true (answered_with question (run_request store runner (request "o4")));
-    check bool "a record with a final needs the whole request" true
-      (is Exact.Needs_request (Exact.identity (request "o4"))))
 
 (* A proof names its request by request_id and digest and holds no request
    body (RFC exact-request-skips-a-slot-that-refused-its-input, section 3.3).
@@ -1871,19 +1808,10 @@ let test_host_cause_codec_keeps_worker_wire () =
   List.iter (fun cause ->
     let retained=Exact.Retained_unknown cause in
     let wire=Exact.retained_final_to_json retained in
-    check bool "host evidence round-trips its cause" true
-      (require (Exact.retained_final_of_json ~schema wire)=retained);
     check bool "worker receives the unchanged unknown shape" true
       (Exact.final_to_json (Exact.delivered retained)=`Assoc ["status",`String "outcome_unknown"]);
     check bool "worker decoder cannot accept host-only cause" true
-      (Result.is_error (Exact.final_of_json ~schema wire))) [Exact.Interrupted;Exact.Cut;Exact.Raised];
-  List.iter (fun wire ->
-    check bool "host evidence refuses missing, unknown, extra and duplicate causes" true
-      (Result.is_error (Exact.retained_final_of_json ~schema wire)))
-    [`Assoc ["status",`String "outcome_unknown"];
-     `Assoc ["status",`String "outcome_unknown";"cause",`String "other"];
-     `Assoc ["status",`String "outcome_unknown";"cause",`String "cut";"exception",`String "no"];
-     `Assoc ["status",`String "outcome_unknown";"cause",`String "cut";"cause",`String "raised"]]
+      (Result.is_error (Exact.final_of_json ~schema wire))) [Exact.Interrupted;Exact.Cut;Exact.Raised]
 
 let test_host_record_hard_cut_and_attempt_order ()=with_root (fun root ->
   let store=Store.create ~root in
@@ -2329,113 +2257,6 @@ let test_preflight_skips_a_staged_write () =
     check (list (pair string (list string))) "nothing is refused" [] (refused report);
     check (list bool) "the staged writes stay" [true; true; true] (List.map Sys.file_exists staged))
 
-let cut_original store original =
-  let cancelled ~before_dispatch ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-    Ok (fun ~validate:_ -> require (before_dispatch Exact.Generation);raise (Eio.Cancel.Cancelled Exit)) in
-  (match Exact.run ~authorize_request ~store ~declaration_id ~package ~runner:cancelled original with
-   | _ -> fail "the fixture cancels after its real started marker"
-   | exception Eio.Cancel.Cancelled Exit -> ());
-  let unused,_,_=counting_runner store (ref []) in
-  check bool "the joined original becomes host Cut without another call" true
-    (run_request store unused original=Exact.Final Exact.Outcome_unknown)
-
-let exclusion store original use =
-  Eio_unix.run_in_systhread (fun () -> Exact.with_cut_exclusion ~store ~declaration_id ~schema original ~use)
-  |> Result.map_error Exact.describe_recovery_error |> require
-
-let test_cut_exclusion_is_scoped_and_never_replays () = with_root (fun root ->
-  let store=Store.create ~root and original=request "excluded-cut" in
-  cut_original store original;
-  let before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id) in
-  let escaped=ref None in
-  let result=exclusion store original (fun witness ->
-    escaped:=Some witness;
-    let evidence=Exact.confirm_cut_exclusion ~store ~declaration_id ~schema original witness
-      |> Result.map_error Exact.describe_recovery_error |> require in
-    check int "the witness names the actual latest attempt" 1 evidence.attempt_ordinal;
-    check string "the identity is the original" original.request_id evidence.key.request_id;
-    check bool "another input cannot use the active witness" true
-      (Result.is_error (Exact.confirm_cut_exclusion ~store ~declaration_id ~schema
-        (request ~message:"another input" original.request_id) witness));
-    let unused,_,_=counting_runner store (ref []) in
-    check bool "the claim remains held through the consumer callback" true
-      (run_request store unused original=Exact.Not_final Exact.Attempt_in_progress);
-    check bool "recovery only observes while this callback owns the claim" true
-      (require (Exact.recover_retained ~store ~declaration_id ~schema original
-        |> Result.map_error Exact.describe_recovery_error)=Exact.Retained_terminal (Exact.Retained_unknown Exact.Cut));
-    (match Exact.with_cut_exclusion ~store ~declaration_id ~schema original ~use:Fun.id with
-     | Ok Exact.Cut_busy -> ()
-     | Ok (Cut_not_retained _ | Cut_excluded _) | Error _ -> fail "nested exclusion acquired the same original");
-    Error "consumer did not publish") in
-  check bool "a consumer failure remains the consumer's result" true
-    (result=Exact.Cut_excluded (Error "consumer did not publish"));
-  let witness=Option.get !escaped in
-  check bool "an escaped witness has expired" true
-    (Result.is_error (Exact.confirm_cut_exclusion ~store ~declaration_id ~schema original witness));
-  check bool "the original Unknown remains byte-for-byte unchanged" true
-    (before=require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id));
-  (match exclusion store original (fun _ -> raise (Eio.Cancel.Cancelled Exit)) with
-   | _ -> fail "callback cancellation must propagate"
-   | exception Eio.Cancel.Cancelled Exit -> ());
-  (match exclusion store original (fun witness ->
-     Exact.confirm_cut_exclusion ~store ~declaration_id ~schema original witness) with
-   | Exact.Cut_excluded (Ok _) -> ()
-   | Cut_busy | Cut_not_retained _ | Cut_excluded (Error _) -> fail "cancelled callback did not release its claim"))
-
-let test_cut_exclusion_refuses_other_terminals_and_changed_evidence () = with_root (fun root ->
-  let store=Store.create ~root in
-  let missing=request "not-retained-cut" in
-  let save original attempts final = require (Store.save_exact_request store ~declaration_id
-    ~request_id:original.Exact.request_id (`Assoc ["declaration_id",`String declaration_id;
-      "request_id",`String original.request_id;"digest",`String (Exact.digest original);
-      "request",Exact.request_to_json original;"attempts",`List attempts;"final",final])) in
-  let opened=request "open-original" in
-  save opened [other_process_marker] `Null;
-  let interrupted=request "interrupted-original" in
-  save interrupted [other_process_marker] `Null;
-  let unused,_,_=counting_runner store (ref []) in
-  ignore (run_request store unused interrupted);
-  let answered=request "answered-original" in
-  let answering,_,_=counting_runner store (ref [Answer question]) in
-  ignore (run_request store answering answered);
-  let raised=request "raised-original" in
-  let raising ~before_dispatch ~admission_class:_ ~lane_key:_ ~schema:_ ~size_refused:_ _ =
-    Ok (fun ~validate:_ -> require (before_dispatch Exact.Generation);raise Exit) in
-  ignore (run_request store raising raised);
-  let denied=request ~output:"undeclared" "denied-original" in
-  ignore (run_request store unused denied);
-  List.iter (fun original -> match exclusion store original (fun _ -> fail "a non-Cut reached the exclusion callback") with
-    | Exact.Cut_not_retained _ -> ()
-    | Cut_busy | Cut_excluded _ -> fail "a non-Cut acquired recovery authority")
-    [missing;opened;interrupted;answered;raised;denied];
-  let original=request "changed-cut" in
-  cut_original store original;
-  let before=Option.get (require (Store.load_exact_request store ~declaration_id ~request_id:original.request_id)) in
-  let field name value = match before with `Assoc fields ->
-    `Assoc (List.map (fun (key,old) -> key,(if key=name then value else old)) fields)
-    | _ -> fail "original Exact object" in
-  (match exclusion store original (fun witness ->
-     check bool "another original cannot use this witness" true (Result.is_error
-       (Exact.confirm_cut_exclusion ~store ~declaration_id ~schema (request ~message:"different" original.request_id) witness));
-     require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id
-       (field "attempts" (`List [])));
-     check bool "changed record evidence refuses the effect boundary" true
-       (Result.is_error (Exact.confirm_cut_exclusion ~store ~declaration_id ~schema original witness))) with
-   | Exact.Cut_excluded () -> ()
-   | Cut_busy | Cut_not_retained _ -> fail "the retained Cut did not enter its exclusive callback");
-  require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id before);
-  let completed=request "completed-elsewhere" in
-  let answer,_,_=counting_runner store (ref [Answer question]) in
-  ignore (run_request store answer completed);
-  let proof=Yojson.Safe.from_file (link_file store completed) in
-  require (Store.save_exact_request store ~declaration_id ~request_id:original.request_id before);
-  let path=link_file store original in
-  let bytes=Yojson.Safe.to_string proof in
-  Out_channel.with_open_bin path (fun channel -> output_string channel bytes);
-  check bool "a proof of another original rejects the whole guarded read" true
-    (Result.is_error (Exact.with_cut_exclusion ~store ~declaration_id ~schema original ~use:(fun _ ->
-      fail "conflicting proof reached recovery callback"))))
-
 let () =
   run "lane add-on exact requests"
     [ ( "retention"
@@ -2457,9 +2278,6 @@ let () =
         ; test_case "an undeclared output is not allowed" `Quick test_an_undeclared_output_is_not_allowed
         ; test_case "selection hides but preserves a retained answer" `Quick test_selection_hides_but_preserves_a_retained_answer
         ; test_case "a request in flight is not run twice" `Quick test_a_request_in_flight_is_not_run_twice
-        ; test_case "Cut exclusion is scoped and never replays" `Quick test_cut_exclusion_is_scoped_and_never_replays
-        ; test_case "Cut exclusion refuses other terminals and changed evidence" `Quick
-            test_cut_exclusion_refuses_other_terminals_and_changed_evidence
         ; test_case "a cancelled call leaves its attempt started" `Quick test_a_cancelled_call_leaves_its_attempt_started
         ; test_case "a call cut off before its dispatch is tried again" `Quick
             test_a_call_cut_off_before_its_dispatch_is_tried_again
@@ -2477,8 +2295,6 @@ let () =
             test_a_retained_answer_is_checked_against_the_schema_declared_now
         ; test_case "confirmed proof recovers lost outcome publication" `Quick
             test_confirmed_proof_recovers_lost_outcome_publication
-        ; test_case "an open record is observed by ID and digest" `Quick
-            test_an_open_record_is_observed_by_identity
         ; test_case "v2 proof recovers lost outcome publication" `Quick
             test_v2_proof_recovers_lost_outcome_publication
         ; test_case "publication recovery preserves an unproven original" `Quick

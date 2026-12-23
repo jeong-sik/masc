@@ -172,9 +172,8 @@ type retained_final =
 val delivered : retained_final -> final
 (** Remove host-only cause evidence for worker delivery. *)
 val retained_final_to_json : retained_final -> Yojson.Safe.t
-val retained_final_of_json : schema:Yojson.Safe.t -> Yojson.Safe.t -> (retained_final, string) result
-(** Strict host evidence codec. Unknown outcomes require one of [interrupted],
-    [cut], [raised]; cause-less worker results are not host evidence. *)
+(** Host evidence. An unknown outcome names its cause, one of [interrupted],
+    [cut], [raised]. *)
 
 (** Why the add-on lane could not take a call. Nothing was sent. *)
 type lane_unavailable =
@@ -353,15 +352,6 @@ type execution_authority =
     [Not_allowed {reason=Replaced_declaration}]. Retained terminal
     replay uses only original validation and never invokes this guard. *)
 
-type identity = private { identity_request_id : string; identity_digest : string }
-(** What names one original Exact request without holding it: its ID and
-    {!digest}. *)
-val identity : request -> identity
-val identity_of_digest : request_id:string -> digest:string -> identity
-(** For an owner that kept the digest of a request it validated and retained.
-    Nothing is checked here; {!observe_open} compares the digest with the host
-    record. *)
-
 module Retained_key : sig
   type t = private { declaration_id : string; request_id : string; digest : string }
 
@@ -369,23 +359,9 @@ module Retained_key : sig
   (** The declaration, request ID and request digest a retained record of the
       Exact store names, read without decoding the rest of the record. *)
 
-  val of_request : declaration_id:string -> request -> t
-  (** The key [declaration_id] keeps this request's record and proof link
-      under. *)
-
-  val of_identity : declaration_id:string -> identity -> t
-  (** The same paths from an original's retained identity alone. This does
-      not validate that identity or grant execution or recovery authority. *)
-
-  val equal : t -> t -> bool
-
   val proof_path : t -> string
   (** The proof link of that request, below {!Lane_addon_store.root}. *)
 end
-
-val retained_final : Yojson.Safe.t -> (final option, string) result
-(** The final a retained record of the Exact store holds, [None] while it is
-    open. Reads the record's shape only; it binds the record to no request. *)
 
 val proof_store_roots : Yojson.Safe.t -> string list
 (** The store roots the entries of a proof link name, read without decoding
@@ -481,12 +457,6 @@ val observe_retained : store:Lane_addon_store.t -> declaration_id:string ->
     the full domain answer and rechecks authority before its separate effects.
     Run the complete blocking read/validation scope on a system thread in Eio. *)
 
-val observe_record : declaration_id:string -> schema:Yojson.Safe.t -> request ->
-  Yojson.Safe.t option -> (retained_observation, string) result
-(** What {!observe_retained} answers when the original's Exact record holds
-    this JSON ([None] when there is no record). Reads nothing and writes
-    nothing. *)
-
 type recovery_error =
   | Recovery_unavailable of string
       (** The record could not be read at all. A later attempt may find it. *)
@@ -541,71 +511,6 @@ val reconcile_replaced : store:Lane_addon_store.t -> declaration_id:string ->
     with no permission to submit or declare the original unexecuted. Caller
     holds the workspace lease and domain owner; blocking store work is joined
     through the existing offload boundary. *)
-
-type open_observation =
-  | No_record      (** Neither a host record nor an execution link exists. *)
-  | Open           (** A host record exists with no final and no execution link. *)
-  | Needs_request  (** A final or an execution link exists. Read it again with
-                       the whole request through {!recover_retained}. *)
-val observe_open : store:Lane_addon_store.t -> declaration_id:string -> identity ->
-  (open_observation, recovery_error) result
-(** Read the original host Exact record and whether its execution link exists,
-    for a caller that holds only the request's identity. Nothing is written
-    and no claim is held.
-
-    The record is checked against itself as {!recover_retained} checks it:
-    the complete canonical envelope, declaration and request ID, the stored
-    request decoding to the same canonical body, that request's digest equal
-    to the record's, and the attempt order. It is bound to the caller by
-    comparing the record's digest with [identity_digest]. Any mismatch is
-    [Recovery_invalid]; a file that cannot be read is [Recovery_unavailable].
-
-    An execution link is found by request ID and digest and is not decoded:
-    decoding and binding it to an attempt need the whole request, so its
-    existence alone answers [Needs_request], as does a record with a final.
-    [Open] and [No_record] therefore say only that there is nothing for the
-    whole request to read yet. Each read of an [Open] record still parses the
-    stored request and hashes it once. Run the blocking read on a system
-    thread in Eio. *)
-
-type cut_exclusion
-(** A callback-scoped witness of the actual original claim and its terminal
-    Cut. This does not prove remote provider termination or grant retry,
-    Memory or source ACK authority. Keep domain effects and strict readback
-    inside the callback under the workspace lease and serialized owner.
-    Join any work using this witness before leaving the callback; do not
-    pass it to detached work or reuse it outside that scope. *)
-type cut_exclusion_evidence = private {
-  key : Retained_key.t;
-  attempt_ordinal : int;
-  record_sha256 : string;
-  proof_sha256 : string option;
-}
-(** Bound immutable observations, not a persisted source-unconsumed grant.
-    Hashes cover canonical JSON. [proof_sha256 = None] means the proof file
-    was absent, after checking the record and latest execution binding. *)
-type 'a cut_exclusion_outcome =
-  | Cut_busy
-  | Cut_not_retained of retained_observation
-  | Cut_excluded of 'a
-val with_cut_exclusion : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> use:(cut_exclusion -> 'a) ->
-  ('a cut_exclusion_outcome, recovery_error) result
-(** Try the same claim as run/recover_retained without waiting. Busy returns
-    Cut_busy, never an observation mistaken for exclusion. Validate the full
-    request, schema, attempts and proof link; only retained terminal Cut with
-    no completed latest execution enters use. Other states return
-    Cut_not_retained; unreadable or contradictory evidence is an error.
-    All three claim users resolve existing store-root ancestors to the same
-    physical path without creating missing directories. The caller's lease
-    must keep that store root stable for the callback's lifetime.
-    Performs no publication, runner, worker or provider call. Offload the
-    whole blocking callback scope in Eio, preserving cancellation and join. *)
-val confirm_cut_exclusion : store:Lane_addon_store.t -> declaration_id:string ->
-  schema:Yojson.Safe.t -> request -> cut_exclusion ->
-  (cut_exclusion_evidence, recovery_error) result
-(** Recheck identity, evidence and witness lifetime in its callback before
-    a domain effect. Expired, foreign or changed witnesses refuse. *)
 
 val run :
   store:Lane_addon_store.t ->

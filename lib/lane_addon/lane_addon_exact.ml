@@ -429,34 +429,6 @@ let retained_final_to_json = function
   | (Retained_call _ | Retained_not_allowed _ | Retained_request_id_reused) as retained ->
       final_to_json (delivered retained)
 
-let host_final_shape_of_json json =
-  let* normalized = Lane_addon_action.canonical json in
-  match normalized with
-  | `Assoc fields when List.assoc_opt "status" fields = Some (`String "outcome_unknown") ->
-      let* cause = match List.assoc_opt "cause" fields with
-        | Some cause -> cause_of_json cause
-        | None -> Error "unknown Exact outcome has no host cause" in
-      let retained = Retained_unknown cause in
-      let* encoded = Lane_addon_action.canonical (retained_final_to_json retained) in
-      if Yojson.Safe.equal encoded normalized then Ok retained
-      else Error "invalid or unknown retained final fields"
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      let* final = final_shape_of_json normalized in
-      (match final with
-       | Call_final final -> Ok (Retained_call final)
-       | Not_allowed {reason} -> Ok (Retained_not_allowed {reason})
-       | Request_id_reused -> Ok Retained_request_id_reused
-       | Outcome_unknown -> Error "unknown Exact outcome has no host cause")
-
-let retained_final_of_json ~schema json =
-  let* retained = host_final_shape_of_json json in
-  match retained with
-  | Retained_call (Answered {output;slot;usage}) ->
-      let* output = Lane_addon_action.validate_input ~schema ~name:"model result" output in
-      Ok (Retained_call (Answered {output;slot;usage}))
-  | Retained_call (Invalid_output _ | Input_refused _ | Output_limit_reached _)
-  | Retained_unknown (Interrupted | Cut | Raised) | Retained_not_allowed _ | Retained_request_id_reused -> Ok retained
-
 let not_final_reason = function
   | Lane_unavailable Lane_unconfigured -> "lane_unconfigured"
   | Lane_unavailable Lane_off -> "lane_off"
@@ -754,10 +726,6 @@ let observe_retained ~store ~declaration_id ~schema request =
   Result.map_error describe_recovery_error
     (observe_retained_classified ~store ~declaration_id ~schema (Digested.make request))
 
-let observe_record ~declaration_id ~schema request record =
-  let* schema = original_schema ~declaration_id ~schema request in
-  observation ~declaration_id ~schema (Digested.make request) record
-
 (* The host link belongs to the original request owner, not to a worker
    evidence address. Canonical tagged tuples keep both ID spaces unambiguous. *)
 let proof_tuple values = Yojson.Safe.to_string (`List values)
@@ -773,51 +741,6 @@ let proof_key ~declaration_id bound =
   proof_instance_id ~declaration_id,
   proof_request_key ~request_id:(Digested.request bound).request_id
     ~digest:(Digested.digest bound)
-(* What a waiting owner needs of the host record, from the request's ID and
-   digest alone. *)
-(* Field names differ from [request]'s so [request.request_id] keeps resolving
-   to the request everywhere this module is opened or qualified. *)
-type identity = { identity_request_id : string; identity_digest : string }
-let identity (request : request) =
-  { identity_request_id = request.request_id; identity_digest = digest request }
-let identity_of_digest ~request_id ~digest =
-  { identity_request_id = request_id; identity_digest = digest }
-type open_observation = No_record | Open | Needs_request
-
-(* [recover_retained] without the caller's request: the record is checked
-   against itself and bound to the caller by its digest. It only reads, so it
-   holds no claim. Decoding a proof link and binding it to an attempt needs the
-   whole request, so a link that exists at all answers [Needs_request]. *)
-let observe_open ~store ~declaration_id identity =
-  let* wire = unreadable (Lane_addon_store.load_exact_request store ~declaration_id
-    ~request_id:identity.identity_request_id) in
-  let* proof = unreadable (Lane_addon_store.load_host_result store
-    ~instance_id:(proof_instance_id ~declaration_id)
-    ~request_id:(proof_request_key ~request_id:identity.identity_request_id ~digest:identity.identity_digest)) in
-  match wire with
-  | None -> Ok (match proof with None -> No_record | Some _ -> Needs_request)
-  | Some wire ->
-    let* observed = invalid (
-      let* wire = Lane_addon_action.canonical wire in
-      let* record = record_of_json wire in
-      let* encoded = Lane_addon_action.canonical
-        (record_to_json ~declaration_id ~request_id:identity.identity_request_id record) in
-      let* () = if Yojson.Safe.equal wire encoded then Ok ()
-        else Error "retained Exact record has different identity or unknown fields" in
-      let* original = request_of_json record.request in
-      let* captured = Lane_addon_action.canonical (request_to_json original) in
-      let* () = if Yojson.Safe.equal captured record.request
-          && String.equal original.request_id identity.identity_request_id
-          && String.equal record.digest (digest original) then Ok ()
-        else Error "retained Exact record differs from its own request or digest" in
-      let* () = if String.equal record.digest identity.identity_digest then Ok ()
-        else Error "retained Exact record differs from the original request or digest" in
-      validate_record ~request:original ~schema:None record) in
-    Ok (match observed, proof with
-      | Retained_open, None -> Open
-      | Retained_open, Some _ | (Retained_terminal _ | Retained_absent), (None | Some _) ->
-        Needs_request)
-
 let proof_directory ~declaration_id =
   Lane_addon_store.host_result_directory ~instance_id:(proof_instance_id ~declaration_id)
 
@@ -1006,24 +929,12 @@ module Retained_key = struct
       Ok { declaration_id; request_id; digest }
     | _ -> Error "record must be an object"
 
-  let of_request ~declaration_id (request : request) =
-    { declaration_id; request_id = request.request_id; digest = digest request }
-
-  let of_identity ~declaration_id (identity : identity) =
-    { declaration_id; request_id = identity.identity_request_id; digest = identity.identity_digest }
-
-  let equal left right =
-    String.equal left.declaration_id right.declaration_id
-    && String.equal left.request_id right.request_id
-    && String.equal left.digest right.digest
-
   let proof_path key =
     Lane_addon_store.host_result_path
       ~instance_id:(proof_instance_id ~declaration_id:key.declaration_id)
       ~request_id:(proof_request_key ~request_id:key.request_id ~digest:key.digest)
 end
 
-let retained_final json = Result.map (fun record -> record.final) (record_of_json json)
 
 let proof_store_roots = function
   | `Assoc fields ->
@@ -1289,61 +1200,6 @@ let recover_retained ~store ~declaration_id ~schema request =
   if not (claim key) then observe_retained_classified ~store ~declaration_id ~schema bound
   else Fun.protect ~finally:(fun () -> release key) (fun () ->
     recover_claimed ~store ~declaration_id ~schema bound)
-
-type cut_exclusion_evidence = {
-  key:Retained_key.t; attempt_ordinal:int; record_sha256:string; proof_sha256:string option;
-}
-type cut_exclusion = {
-  claim_key:string*string*string; bound:Digested.t; schema:Yojson.Safe.t;
-  evidence:cut_exclusion_evidence; active:bool Atomic.t;
-}
-type 'a cut_exclusion_outcome = Cut_busy | Cut_not_retained of retained_observation | Cut_excluded of 'a
-let exclusion_hash wire =
-  let+ canonical=invalid (Lane_addon_action.canonical wire) in
-  Lane_addon_store.digest (Yojson.Safe.to_string canonical)
-let cut_snapshot ~store ~declaration_id ~schema bound =
-  let request=Digested.request bound in
-  let* wire=unreadable (Lane_addon_store.load_exact_request store ~declaration_id ~request_id:request.request_id) in
-  let* proof=unreadable (load_proof_wire ~store ~declaration_id bound) in
-  let* observed=invalid (observe_record ~declaration_id ~schema request wire) in
-  let* latest=invalid (latest_bound ~store ~declaration_id ~schema bound ~record:wire ~proof:(fun () -> Ok proof)) in
-  match observed,latest with
-  | Retained_terminal (Retained_unknown Cut),No_completed_latest ->
-    let* wire=invalid (Option.to_result ~none:"Cut original has no retained record" wire) in
-    let* record=invalid (bound_record ~declaration_id bound wire) in
-    let* record_sha256=exclusion_hash wire in
-    let+ proof_sha256=match proof with None -> Ok None | Some wire -> Result.map Option.some (exclusion_hash wire) in
-    observed,Some {key=Retained_key.of_request ~declaration_id request;
-      attempt_ordinal=latest_attempt_ordinal record;record_sha256;proof_sha256}
-  | Retained_terminal (Retained_unknown Cut),Completed_latest _ ->
-    invalid (Error "Cut original has a completed latest execution")
-  | (Retained_absent | Retained_open | Retained_terminal (Retained_call _
-      | Retained_unknown (Interrupted | Raised) | Retained_not_allowed _
-      | Retained_request_id_reused)),
-      (No_completed_latest | Completed_latest _) -> Ok (observed,None)
-let with_cut_exclusion ~store ~declaration_id ~schema request ~use =
-  let* schema=invalid (original_schema ~declaration_id ~schema request) in
-  let bound=Digested.make request in
-  let* key=unreadable (claim_key ~store ~declaration_id ~request_id:request.request_id) in
-  if not (claim key) then Ok Cut_busy else
-  let active=Atomic.make true in
-  Fun.protect ~finally:(fun () -> Atomic.set active false;release key) (fun () ->
-    let* observed,evidence=cut_snapshot ~store ~declaration_id ~schema bound in
-    match evidence with
-    | None -> Ok (Cut_not_retained observed)
-    | Some evidence -> Ok (Cut_excluded (use {claim_key=key;bound;schema;evidence;active})))
-let confirm_cut_exclusion ~store ~declaration_id ~schema request witness =
-  let require condition detail=if condition then Ok () else invalid (Error detail) in
-  let* ()=require (Atomic.get witness.active) "Exact Cut exclusion witness has expired" in
-  let* schema=invalid (original_schema ~declaration_id ~schema request) in
-  let bound=Digested.make request in
-  let* key=unreadable (claim_key ~store ~declaration_id ~request_id:request.request_id) in
-  let* ()=require (key=witness.claim_key && Digested.digest bound=Digested.digest witness.bound
-    && Yojson.Safe.equal schema witness.schema) "Exact Cut exclusion belongs to another original" in
-  let* _,evidence=cut_snapshot ~store ~declaration_id ~schema bound in
-  let* ()=require (Atomic.get witness.active && evidence=Some witness.evidence)
-    "Exact Cut exclusion evidence changed" in
-  Ok witness.evidence
 
 (* Created once before the first started marker, shared by all roots and
    domains in this process. The lock guards only this short initialization;

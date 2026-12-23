@@ -249,80 +249,32 @@ let wake_message target settled ~original =
     ((("[github_checks_watch] " ^ headline) :: lines) @ [ target_url target; ""; original ])
 ;;
 
-let watch_of_body body =
-  match List.assoc_opt watch_field body with
-  | None -> Ok None
-  | Some value -> Result.map Option.some (target_of_yojson value)
+let kind =
+  { Run_watch.field = watch_field
+  ; parse = target_of_yojson
+  ; url = target_url
+  ; ended =
+      (function
+        | Not_settled -> None
+        | Settled runs -> Some (Checks_completed runs))
+  ; unreadable = (fun failure -> Checks_unreadable failure)
+  ; message = wake_message
+  }
 ;;
 
-let watch_of_payload payload =
-  match Run_watch.keeper_wake_body payload with
-  | None -> Ok None
-  | Some body -> watch_of_body body
-;;
+let watch_of_body body = Run_watch.watch_in_body kind body
+let watch_of_payload payload = Run_watch.watch_in_payload kind payload
 
 let settle_payload payload target settled =
-  Run_watch.settle_body_payload payload ~field:watch_field ~message:(fun original ->
-    wake_message target settled ~original)
+  Run_watch.payload_without_watch kind payload target settled
 ;;
 
 (* --- One pass --- *)
 
-type verdict =
-  | Woken of settled
-  | Waiting_for_checks
-  | Waiting_to_read of Run_watch.read_failure
-  | Not_woken of string
+type verdict = settled Run_watch.judgement
 
-type outcome =
-  { schedule_id : string
-  ; target : target option
-  ; verdict : verdict
-  }
-
-let watched_row (request : Schedule_domain.schedule_request) =
-  if not (Run_watch.one_shot_scheduled request)
-  then None
-  else (
-    match watch_of_payload (Schedule_domain.payload_to_yojson request.payload) with
-    | Ok None -> None
-    | Ok (Some target) -> Some (request, Ok target)
-    | Error detail -> Some (request, Error detail))
-;;
-
-let wake config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_request) target settled =
-  match settle_payload (Schedule_domain.payload_to_yojson scanned.payload) target settled with
-  | Error detail -> Not_woken detail
-  | Ok payload ->
-    (match Run_watch.make_due config ~now ~runner_tick_sec scanned ~payload with
-     | Ok () -> Woken settled
-     | Error detail -> Not_woken detail)
-;;
+type outcome = (target, settled) Run_watch.row_outcome
 
 let tick config ~now ~runner_tick_sec ~read =
-  match Schedule_store.read_state_result config with
-  | Error failure -> Error (Schedule_store.read_error_to_string failure)
-  | Ok state ->
-    let read_once = Run_watch.reads_once ~key:target_url ~read in
-    let judge ((request : Schedule_domain.schedule_request), watch) =
-      match watch with
-      | Error detail ->
-        { schedule_id = request.schedule_id
-        ; target = None
-        ; verdict = Not_woken ("the stored watch cannot be read: " ^ detail)
-        }
-      | Ok target ->
-        let wake_with settled = wake config ~now ~runner_tick_sec request target settled in
-        let verdict =
-          match read_once target with
-          | Ok Not_settled -> Waiting_for_checks
-          | Ok (Settled runs) -> wake_with (Checks_completed runs)
-          | Error failure ->
-            if Run_watch.read_failure_is_permanent failure
-            then wake_with (Checks_unreadable failure)
-            else Waiting_to_read failure
-        in
-        { schedule_id = request.schedule_id; target = Some target; verdict }
-    in
-    Ok (List.filter_map watched_row state.Schedule_store.schedules |> List.map judge)
+  Run_watch.pass kind config ~now ~runner_tick_sec ~read
 ;;

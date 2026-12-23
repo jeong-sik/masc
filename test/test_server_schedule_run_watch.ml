@@ -423,7 +423,7 @@ let test_pause_after () =
     (fun (label, expected, outcomes) ->
       check (float 0.0) label expected (Loop.pause_after ~now:1000.0 outcomes))
     [ "nothing watched", Loop.poll_interval_sec, []
-    ; "a run still going", Loop.poll_interval_sec, [ outcome Watch.Waiting_for_run ]
+    ; "a run still going", Loop.poll_interval_sec, [ outcome Watch.Waiting ]
     ; "a limit that lifts later", 1500.0, [ limited (Some 2500.0) ]
     ; "the longest of two limits", 2000.0, [ limited (Some 2500.0); limited (Some 3000.0) ]
     ; "a limit that lifted already", Loop.poll_interval_sec, [ limited (Some 900.0) ]

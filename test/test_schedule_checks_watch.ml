@@ -480,7 +480,7 @@ let tick_ok config ~read =
 let outcome_of outcomes schedule_id =
   match
     List.find_opt
-      (fun (o : Checks.outcome) -> String.equal o.Checks.schedule_id schedule_id)
+      (fun (o : Checks.outcome) -> String.equal o.Watch.schedule_id schedule_id)
       outcomes
   with
   | Some outcome -> outcome
@@ -488,20 +488,20 @@ let outcome_of outcomes schedule_id =
 ;;
 
 let verdict_to_string = function
-  | Checks.Woken (Checks.Checks_completed runs) ->
+  | Watch.Woken (Checks.Checks_completed runs) ->
     Printf.sprintf "woken: %d check runs completed" (List.length runs)
-  | Checks.Woken (Checks.Checks_unreadable failure) ->
+  | Watch.Woken (Checks.Checks_unreadable failure) ->
     "woken: unreadable, " ^ Watch.read_failure_to_string failure
-  | Checks.Waiting_for_checks -> "waiting for the checks"
-  | Checks.Waiting_to_read failure -> "waiting to read: " ^ Watch.read_failure_to_string failure
-  | Checks.Not_woken detail -> "not woken: " ^ detail
+  | Watch.Waiting -> "waiting for the checks"
+  | Watch.Waiting_to_read failure -> "waiting to read: " ^ Watch.read_failure_to_string failure
+  | Watch.Not_woken detail -> "not woken: " ^ detail
 ;;
 
 (* The reason of a [Not_woken] is a sentence for a person, so only the case is
    compared. *)
 let same_verdict a b =
   match a, b with
-  | Checks.Not_woken _, Checks.Not_woken _ -> true
+  | Watch.Not_woken _, Watch.Not_woken _ -> true
   | _ -> a = b
 ;;
 
@@ -526,7 +526,7 @@ let test_checks_that_are_still_going_change_nothing () =
   let before = create_row config (keeper_wake ~message:"check" (Some target)) in
   let read, urls = counting_reader ~answer:(fun _ -> Ok Checks.Not_settled) in
   let outcomes = tick_ok config ~read in
-  check verdict "the verdict" Checks.Waiting_for_checks (outcome_of outcomes "s-1").Checks.verdict;
+  check verdict "the verdict" Watch.Waiting (outcome_of outcomes "s-1").Watch.verdict;
   check (list string) "one read" [ commit_url ] (urls ());
   let after = row config "s-1" in
   check
@@ -547,8 +547,8 @@ let test_settled_checks_make_the_schedule_due_now () =
   check
     verdict
     "the verdict"
-    (Checks.Woken (Checks.Checks_completed settled_runs))
-    (outcome_of outcomes "s-1").Checks.verdict;
+    (Watch.Woken (Checks.Checks_completed settled_runs))
+    (outcome_of outcomes "s-1").Watch.verdict;
   let after = row config "s-1" in
   check
     bool
@@ -589,8 +589,8 @@ let test_a_read_that_can_never_work_wakes_early () =
   check
     verdict
     "the verdict"
-    (Checks.Woken (Checks.Checks_unreadable Watch.Not_visible))
-    (outcome_of outcomes "s-1").Checks.verdict;
+    (Watch.Woken (Checks.Checks_unreadable Watch.Not_visible))
+    (outcome_of outcomes "s-1").Watch.verdict;
   check
     string
     "the message says why"
@@ -605,7 +605,7 @@ let test_a_read_that_can_pass_keeps_the_fallback () =
   let failure = Watch.Transport_failed "curl exit code 28" in
   let read, _ = counting_reader ~answer:(fun _ -> Error failure) in
   let outcomes = tick_ok config ~read in
-  check verdict "the verdict" (Checks.Waiting_to_read failure) (outcome_of outcomes "s-1").Checks.verdict;
+  check verdict "the verdict" (Watch.Waiting_to_read failure) (outcome_of outcomes "s-1").Watch.verdict;
   check
     string
     "same instance"
@@ -642,7 +642,7 @@ let test_a_rate_limit_stops_the_pass () =
   check int "one read only" 1 (List.length (urls ()));
   List.iter
     (fun id ->
-      check verdict id (Checks.Waiting_to_read limited) (outcome_of outcomes id).Checks.verdict)
+      check verdict id (Watch.Waiting_to_read limited) (outcome_of outcomes id).Watch.verdict)
     [ "a"; "b" ]
 ;;
 
@@ -680,8 +680,8 @@ let test_a_stored_watch_that_cannot_be_read_is_reported () =
   let read, urls = counting_reader ~answer:(fun _ -> Ok Checks.Not_settled) in
   let outcome = outcome_of (tick_ok config ~read) "s-1" in
   check (list string) "nothing was read" [] (urls ());
-  check bool "it names no commit" true (Option.is_none outcome.Checks.target);
-  check verdict "it is reported and not woken" (Checks.Not_woken "") outcome.Checks.verdict;
+  check bool "it names no commit" true (Option.is_none outcome.Watch.target);
+  check verdict "it is reported and not woken" (Watch.Not_woken "") outcome.Watch.verdict;
   check string "the row is untouched" "check" (message_of (row config "s-1"))
 ;;
 
@@ -714,7 +714,7 @@ let test_an_edit_made_while_the_commit_is_read_is_kept () =
   in
   let outcomes = tick_ok config ~read in
   let after = row config "s-1" in
-  check verdict "refused as a stale instance" (Checks.Not_woken "") (outcome_of outcomes "s-1").Checks.verdict;
+  check verdict "refused as a stale instance" (Watch.Not_woken "") (outcome_of outcomes "s-1").Watch.verdict;
   check string "the edit stays" "edited" (message_of after);
   check (float 0.0) "its due time stays" 300.0 after.Schedule_domain.due_at
 ;;

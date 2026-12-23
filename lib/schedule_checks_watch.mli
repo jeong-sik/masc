@@ -111,20 +111,9 @@ val settle_payload : Yojson.Safe.t -> target -> settled -> (Yojson.Safe.t, strin
 (** The payload with the watch removed and {!wake_message} in place of the
     message. The removed watch is what stops a second wake. *)
 
-type verdict =
-  | Woken of settled
-  | Waiting_for_checks
-  | Waiting_to_read of Schedule_run_watch.read_failure
-      (** A read failed in a way that can pass; the fallback time still holds. *)
-  | Not_woken of string
-      (** The row changed, or the store refused the update. *)
+type verdict = settled Schedule_run_watch.judgement
 
-type outcome =
-  { schedule_id : string
-  ; target : target option
-        (** [None] when the stored watch field cannot be read. *)
-  ; verdict : verdict
-  }
+type outcome = (target, settled) Schedule_run_watch.row_outcome
 
 val tick :
   Workspace_utils.config ->

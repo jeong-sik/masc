@@ -993,7 +993,7 @@ let test_a_commit_row_the_tool_created_is_woken_and_still_dispatchable () =
   in
   check int "one watched row" 1 (List.length outcomes);
   (match outcomes with
-   | [ { Checks.verdict = Checks.Woken (Checks.Checks_completed _); _ } ] -> ()
+   | [ { Watch.verdict = Watch.Woken (Checks.Checks_completed _); _ } ] -> ()
    | _ -> fail "the row was not woken for settled checks");
   let woken = stored_exn config "watched" in
   check (float 0.0) "due at the current second" (Float.floor now) woken.Schedule_domain.due_at;

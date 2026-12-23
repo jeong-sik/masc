@@ -7,4 +7,3 @@ type activity = Enabled | Disabled | Unobserved
 
 val default : t
 val parse : Otoml.t -> (t, string) result
-val activity_to_wire : activity -> string

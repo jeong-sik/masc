@@ -443,8 +443,7 @@ let test_read_meta_refusals_match_read () =
       (match read_meta dir "flip" with Error (C.Corrupt _) -> true | _ -> false))
 ;;
 
-(* The slot a checkpoint call names. The MSX tool and its HTTP route both read
-   their arguments through this one definition. *)
+(* The slot a checkpoint call names. *)
 let test_slot_of_arguments () =
   let named json =
     match C.slot_of_arguments ~default:"quick" json with

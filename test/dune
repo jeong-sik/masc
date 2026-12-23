@@ -4462,11 +4462,6 @@
 
 (include stanzas/test_keeper_repetition_scope.inc)
 
-(test
- (name test_msx_wire)
- (modules test_msx_wire)
- (libraries masc.msx_wire alcotest))
-
 (rule
  (alias runtest-test_browser_elements)
  (deps

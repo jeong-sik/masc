@@ -140,7 +140,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 ### 1.5 자격 없이 부른 결과
 
 - 127.0.0.1:8935 에 자격 없이 GET 했다(상태 코드만, 실측). 401 이 12개다. `/api/v1/board`, `/api/v1/wiki`, `/api/v1/workspace/{tree,file,search}`, `/api/v1/git/{log,branches}`, `/api/v1/dashboard/{config,workspace}`, `/api/v1/status`, `/api/v1/openapi.json`, `/graphql`.
-- 200 은 `/health`, `/api/v1/board/flairs`(고정 말머리 목록), `/api/v1/msx/carts`(ROM 파일 이름 목록)다.
+- 200 은 `/health` 다.
 - 터널을 지나 공개 호스트로 부르면 `/health` 와 `/` 는 200, `/api/v1/workspace/tree` 는 401 이다(2026-12-18 실측, §1.7).
 
 ### 1.6 브라우저 lane

@@ -1133,6 +1133,15 @@ let with_no_host_msx_roms f =
   Unix.putenv "MSX_ROMS" "";
   Fun.protect ~finally:(fun () -> Unix.putenv "MSX_ROMS" (Option.value host_roms ~default:"")) f
 
+let load_cart config cart =
+  match
+    Machine_addon_host.call_shared ~config
+      ~principal:(Lane_addon_call_context.Host_actor "operator") ~name:"masc_msx_load"
+      ~arguments:(`Assoc [ "roms_dir", `String ""; "cart", `String cart ])
+  with
+  | Ok result -> if result.is_error = Some true then `Refused else `Loaded
+  | Error _ -> `Unanswered
+
 let test_human_press_wakes_machine_watchers_once () =
   with_no_host_msx_roms @@ fun () ->
   with_held_machine_observation (fun env _sw config dir _state ~entered ~hold_next ~release ->
@@ -1144,8 +1153,7 @@ let test_human_press_wakes_machine_watchers_once () =
       Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
       stage_fixture_cart config;
       check bool "attached worker loads the fixture machine" true
-        (fst (Server_routes_http_routes_msx.load_response ~config
-          ~agent_name:"operator" ~body:{|{"roms_dir":"","cart":"fixture.rom"}|}) = `OK);
+        (load_cart config "fixture.rom" = `Loaded);
       await_machine_publication clock config;
       let id = attach_machine_watcher config dir in
       let sequence () = int "observation_seq" (instance config id) in
@@ -1187,11 +1195,8 @@ let test_human_load_wakes_machine_watchers_once () =
       let id = attach_machine_watcher config dir in
       let sequence () = int "observation_seq" (instance config id) in
       await clock (fun () -> sequence () = 1);
-      let load body =
-        fst (Server_routes_http_routes_msx.load_response ~config
-          ~agent_name:"operator" ~body) in
       check bool "a missing cartridge is refused" true
-        (load {|{"roms_dir":"","cart":"missing.rom"}|} = `Bad_request);
+        (load_cart config "missing.rom" = `Refused);
       check bool "missing cartridge leaves the machine unloaded" true
         (Msx_lane.live ~since:None = Msx_lane.Nothing_loaded);
       check Alcotest.int "missing cartridge creates no input ledger" 0
@@ -1202,7 +1207,7 @@ let test_human_load_wakes_machine_watchers_once () =
       hold_next ();
       stage_fixture_cart config;
       check bool "a human load is accepted" true
-        (load {|{"roms_dir":"","cart":"fixture.rom"}|} = `OK);
+        (load_cart config "fixture.rom" = `Loaded);
       Eio.Promise.await entered;
       check_no_extra_machine_wake config id;
       release ();
@@ -2469,13 +2474,10 @@ let test_machine_activity_applies_to_worker_calls () = with_fixture (fun env _sw
     check Alcotest.int "off cannot reach worker mutation" before (List.length !(state.admissions)))
     ["masc_msx_step";"masc_dos_step"];
   let module Route = Server_routes_http_routes_msx in
-  check bool "HTTP activity follows host Off configuration" true
-    (member "activity" (Route.activity_json ~config) = `String "off");
   let before_http = List.length !(state.admissions) in
   let press_status,press_body = Route.press_response ~config ~who:"fixture" ~body:{|{"keys":["space"]}|} in
-  check bool "HTTP press preserves conflict and typed activity code" true
-    (press_status=`Conflict && member "ok" press_body=`Bool false
-     && member "code" press_body=`String "activity_disabled");
+  check bool "HTTP press answers a conflict while the machine is off" true
+    (press_status=`Conflict && member "ok" press_body=`Bool false);
   check Alcotest.int "HTTP activity refusals never invoke a worker mutation" before_http (List.length !(state.admissions));
   List.iter (fun name -> check bool "off retains observation, save and eject" true
     (Result.is_ok (call name (`Assoc []))))

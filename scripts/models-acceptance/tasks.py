@@ -344,16 +344,25 @@ def answered_by(running: Running, wanted: Mapping[str, Sequence[str]]) -> Verdic
                                  for keeper, calls in went.items()))
 
 
+NOT_ON_ONE = "순서를 쓰지 않아"
+GOES_ON = "Keeper는 지금 쓰는 모델을 그대로 씁니다"
+
+
 def on_no_order(running: Running, want: Want, hand: Hand) -> Verdict:
-    """The screen says of each Keeper that it is on no order and who answered it last, and calls nothing an order that is none."""
+    """The screen says of each Keeper that it is on no order and who answered it last, and calls nothing an order that is none.
+
+    Where the dashboard has the orders of the workspace or of one Keeper, it also says that the Keepers go on as before.
+    """
     said = {name: str(words) for name, words in hand.said.items()}
     runtime = file(running)["runtime"]
     wrong = [f"the list has no {part}" for part in ("순서를 쓰지 않는 Keeper", *want["keepers"]) if part not in said.get("list", "")]
     for keeper, (_, model) in want["keepers"].items():
-        wrong += [f"{keeper}: no «{part}»" for part in ("순서를 쓰지 않아", model) if part not in said.get(keeper, "")]
+        for place in (keeper, f"the head of {keeper}", f"the settings of {keeper}"):
+            if place == keeper or place in said:
+                wrong += [f"{place}: no «{part}»" for part in (NOT_ON_ONE, model) if part not in said.get(place, "")]
     for place, words in said.items():
-        if place != "list" and not any(part in words for part in ("순서를 쓰지 않아", "아직 모델 순서가 없습니다")):
-            wrong.append(f"{place}: no reason")
+        if (place == "the orders" or place.startswith("the settings of ")) and GOES_ON not in words:
+            wrong.append(f"{place}: no «{GOES_ON}»")
         wrong += [f"{place}: calls {name} an order" for name in (runtime["default"], *runtime["lanes"]) if f"「{name}」 순서" in words]
     return Verdict(not wrong, f"wrong: {'; '.join(wrong) or 'nothing'}; it said: {json.dumps(said, ensure_ascii=False)}")
 

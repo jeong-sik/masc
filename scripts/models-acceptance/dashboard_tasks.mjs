@@ -124,8 +124,8 @@ async function save(act) {
 }
 async function menu() {
   await click(page.locator('nav').getByText('모델', { exact: true }).first())
-  // Without an order, the form of the first one stands open.
-  await page.getByTestId('models-order').or(page.getByTestId('models-new-order')).first().waitFor({ timeout: OPEN_MS })
+  // A settings file of 0.88.0 has no order, and the screen says so in their place.
+  await page.getByTestId('models-order').or(page.getByTestId('models-old-ways')).first().waitFor({ timeout: OPEN_MS })
   await page.waitForTimeout(SETTLE_MS)
 }
 const read = async (locator) => (await locator.allInnerTexts()).map((said) => said.replace(/\s+/g, ' ').trim())
@@ -316,6 +316,7 @@ const tasks = {
       said[`the settings of ${name}`] = (await read(card)).join(' ')
     }
     await menu()
+    said['the orders'] = (await read(page.getByTestId('models-old-ways'))).join(' ')
     said.list = (await read(page.getByTestId('models-no-order'))).join(' ')
     for (const name of Object.keys(keepers)) {
       await click(keeper(name))
@@ -325,6 +326,7 @@ const tasks = {
   },
   'first-order': async ({ model }) => {
     await menu()
+    await click(button('새 순서'))
     await click(option(model))
     await save(() => click(button('만들기')))
   },

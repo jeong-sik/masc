@@ -147,7 +147,7 @@ def do(tools: Tools, screen: str, at: int, task: Task, perform: screens.Do) -> R
         verdict = Verdict(False, hand.error) if hand.error else task.judge(running, task.want, hand)
         say(f"  {'ok  ' if verdict.ok else 'FAIL'} {task.title}: {hand.clicks} presses, {hand.fields} boxes "
             f"({hand.letters} letters), {hand.drags} drags, {hand.scrolls} scrolls, {hand.screens} screens")
-        say(f"       {verdict.because[:1500]}")
+        say(f"       {verdict.because[:3000]}")
         for save in hand.saves:
             say(f"       save {', '.join(save.changes)} -> {save.status} in {save.ms} ms "
                 f"{save.code or ''} {list(save.refusals) or ''} {list(save.warnings) or ''}".rstrip())

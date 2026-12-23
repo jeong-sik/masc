@@ -8,7 +8,7 @@
 (** What a stream was producing when an idle gap ended it. A stall before
     the first output is {!First_token}; the two "awaiting" labels a reader
     holds before then are never a {!Stream_idle}. *)
-type stream_production =
+type stream_production = Llm_provider.Http_client.stream_production =
   | Streaming_answer
   | Streaming_thinking
   | Streaming_tool_call

@@ -2,7 +2,7 @@
     MASC. This boundary classifies transport facts only; it never decides a
     Keeper lifecycle transition. *)
 
-type stream_production =
+type stream_production = Llm_provider.Http_client.stream_production =
   | Streaming_answer
   | Streaming_thinking
   | Streaming_tool_call
@@ -12,17 +12,7 @@ type stream_production =
   | Streaming_unknown
 [@@deriving enumerate]
 
-let stream_production_label = function
-  | Streaming_answer -> "streaming_answer"
-  | Streaming_thinking -> "streaming_thinking"
-  | Streaming_tool_call -> "streaming_tool_call"
-  | Streaming_heartbeat -> "streaming_heartbeat"
-  | Streaming_substrate -> "streaming_substrate"
-  | Streaming_done -> "streaming_done"
-  | Streaming_unknown -> "streaming_unknown"
-;;
-
-let stream_production_of_label s = List.find_opt (fun v -> String.equal (stream_production_label v) s) all_of_stream_production
+let stream_production_of_label s = List.find_opt (fun v -> String.equal (Llm_provider.Http_client.stream_production_to_label v) s) all_of_stream_production
 ;;
 
 type timeout_phase =
@@ -42,7 +32,7 @@ let timeout_phase_label = function
   | Http_operation -> "http_operation"
   | Non_streaming_body -> "non_streaming_body"
   | Stream_body -> "stream_body"
-  | Stream_idle production -> "stream_idle:" ^ stream_production_label production
+  | Stream_idle production -> "stream_idle:" ^ Llm_provider.Http_client.stream_production_to_label production
   | Provider_step -> "provider_step"
   | Wall_clock -> "wall_clock"
   | Capacity_backpressure -> "capacity_backpressure"
@@ -100,21 +90,9 @@ type t =
 
 (* Direct variant-to-variant translation: this used to render
    the agent-core phase to its label and re-parse the label into the MASC
-   vocabulary — a typed->string->typed round trip inside one function. Both
-   matches are exhaustive and total, so a new constructor on either side is
-   a compile error here. *)
-let stream_production_of_agent_core :
-      Llm_provider.Http_client.stream_production -> stream_production
-  = function
-  | Llm_provider.Http_client.Streaming_answer -> Streaming_answer
-  | Streaming_thinking -> Streaming_thinking
-  | Streaming_tool_call -> Streaming_tool_call
-  | Streaming_heartbeat -> Streaming_heartbeat
-  | Streaming_substrate -> Streaming_substrate
-  | Streaming_done -> Streaming_done
-  | Streaming_unknown -> Streaming_unknown
-;;
-
+   vocabulary — a typed->string->typed round trip inside one function. The
+   match is exhaustive and total, so a new constructor on either side is a
+   compile error here. *)
 let timeout_phase_of_agent_core_phase :
       Llm_provider.Http_client.timeout_phase -> timeout_phase
   = function
@@ -122,7 +100,7 @@ let timeout_phase_of_agent_core_phase :
   | Http_operation -> Http_operation
   | Non_streaming_body -> Non_streaming_body
   | Stream_body -> Stream_body
-  | Stream_idle production -> Stream_idle (stream_production_of_agent_core production)
+  | Stream_idle production -> Stream_idle production
   | Provider_step -> Provider_step
   | Wall_clock -> Wall_clock
   | Capacity_backpressure -> Capacity_backpressure

@@ -59,7 +59,7 @@ describe('the Keeper status sentence', () => {
     expect(read({
       ownership: { kind: 'person', ownerAccountId: 'someone' },
       operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused',
-    }).next).toBe('「이 Keeper의 모델」에서 다른 모델을 고르세요.')
+    }).next).toBe('이 Keeper의 주인이 「Personal」의 「이 Keeper의 모델」에서 다른 모델을 골라야 합니다.')
     expect(read({ health: 'failing' })).toMatchObject({ tone: 'bad', next: '아래 디버깅용 세부 정보에서 최근 오류를 읽어 주세요.' })
     // The step names the lifecycle button only when this viewer has it.
     expect(read({ phase: 'stopped' }, { restartButton: 'boot' })).toEqual({ tone: 'warn', says: '꺼져 있습니다.', next: 'Boot를 눌러 다시 켜 주세요.' })

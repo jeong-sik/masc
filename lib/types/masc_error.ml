@@ -216,20 +216,10 @@ let is_task_not_found = function
          | Task_error.VerificationSuperseded _ ) -> false
   | Agent _ | Auth _ | System _ -> false
 
-(* [dashboard_auth_error_code] is the SSOT mapping from a typed
-   [masc_error] to the stable dashboard auth-error-code string that the
-   dashboard's shell auth summary / keeper stream 401 retry gate
-   consume (TS enum in
-   dashboard/src/types/dashboard-execution.ts). Introduced in #21040
-   for the shell summary; this top-level home lets both
-   [server_dashboard_http_core] (shell JSON) and [server_auth]
-   (401 error body) emit the same typed code without a second copy of
-   the classifier or a backward dependency.
-
-   The match is exhaustive on the outer [t] so a new auth-relevant
-   variant trips Warning 8 here instead of silently falling through.
-   [SameOriginBlocked] is a distinct typed producer outcome; this mapping
-   therefore cannot drift when a human-readable error message changes. *)
+(* [dashboard_auth_error_code] names a typed [masc_error] with the stable code
+   that an HTTP 401 or 403 body ([server_auth], the MCP transport) and a refused
+   tool call ([mcp_server_eio_execute]) carry. The match over [t] names every
+   case, so a new error has to choose its code. *)
 module Auth_error_code = struct
   type t =
     | Invalid_token

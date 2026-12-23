@@ -820,7 +820,9 @@ server does not know them and does not boot while they are there.
 
 Before upgrading past `v0.89.0`, remove these keys from `runtime.toml`. The
 shipped file carried all of them. The new server does not know them and does
-not boot while one is there.
+not boot while one is there. A settings file exported from `v0.89.0` carries
+them too, and its `runtime.toml` is refused on import: remove the keys on the
+server it came from and export the file again.
 
 - `[bootstrap]`: `listener_retry_interval_sec`
 - `[operator]`: `refresh_interval_sec`

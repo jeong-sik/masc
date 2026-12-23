@@ -190,28 +190,6 @@ let trigger_to_json = function
       ]
 ;;
 
-let trigger_of_json = function
-  | `Assoc fields ->
-    let sorted = List.sort (fun (a, _) (b, _) -> String.compare a b) fields in
-    (match sorted with
-     | [ "kind", `String "provider_context_overflow"; "provider_limit_tokens", `Null ] ->
-       Ok (Provider_context_overflow { provider_limit_tokens = None })
-     | [ "kind", `String "provider_context_overflow"; "provider_limit_tokens", `Int n ] ->
-       Ok (Provider_context_overflow { provider_limit_tokens = Some n })
-     | [ "capacity_bytes", `Int capacity_bytes
-       ; "kind", `String "explicit_hard_limit"
-       ; "observed_bytes", `Int observed_bytes
-       ] ->
-       Ok (Explicit_hard_limit { capacity_bytes; observed_bytes })
-     | [ "kind", `String "provider_counted_window"
-       ; "limit_tokens", `Int limit_tokens
-       ; "used_tokens", `Int used_tokens
-       ] ->
-       Ok (Provider_counted_window { used_tokens; limit_tokens })
-     | _ -> Error "unknown or malformed compaction_trigger")
-  | _ -> Error "expected JSON object for compaction_trigger"
-;;
-
 (* --- Anchor rendering as pinned Agent_core message --- *)
 
 let render_anchor_text (a : compaction_anchor) =

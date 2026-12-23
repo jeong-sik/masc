@@ -23,10 +23,6 @@ type bin
 val bins : bin list
 (** Every bin once, the newest (under an hour) first. *)
 
-val index : bin -> int
-(** The bin's place in {!bins} and in the wire array: 0 for under an hour,
-    23 for 30 days or older. *)
-
 (** {1 The exact edges} *)
 
 type edge =
@@ -34,9 +30,6 @@ type edge =
   | Day
   | Week
   | Month
-
-val edges : edge list
-(** The four edges, the youngest (one hour) first. *)
 
 (** An age in the unit a person reads it in. *)
 type span =
@@ -61,13 +54,5 @@ val of_first_seen : now:float -> float list -> t
 
 val count : t -> bin -> int
 
-val total : t -> int
-
-val add : t -> t -> t
-
 val to_json : t -> Yojson.Safe.t
 (** A JSON array of the {!bin_count} counts, bin 0 first. *)
-
-val of_json : Yojson.Safe.t -> (t, string) result
-(** Takes exactly an array of {!bin_count} non-negative integers. Anything
-    else, an object included, is an [Error]. *)

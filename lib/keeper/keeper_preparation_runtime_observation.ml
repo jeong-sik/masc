@@ -22,28 +22,6 @@ let report_to_json report =
     ]
 ;;
 
-let report_of_json json =
-  let open Result.Syntax in
-  match json with
-  | `Assoc fields when List.sort String.compare (List.map fst fields) =
-      ["boundary"; "execution_scope"; "report_id"; "schema_version"; "scopes"; "turn_ref"] ->
-    let* () = match List.assoc "schema_version" fields with
-      | `Int 1 -> Ok () | _ -> Error "unsupported preparation report schema" in
-    let* report_id = match List.assoc "report_id" fields with
-      | `String value when Option.is_some (Uuidm.of_string value) -> Ok value
-      | _ -> Error "preparation report ID must be a UUID" in
-    let* boundary = match List.assoc "boundary" fields with
-      | `String "returned" -> Ok Returned | `String "raised" -> Ok Raised
-      | `String "cancelled" -> Ok Cancelled | _ -> Error "unknown preparation report boundary" in
-    let* turn_ref = match List.assoc "turn_ref" fields with
-      | `Null -> Ok None | value -> Result.map Option.some (Ids.Turn_ref.of_yojson value) in
-    let* execution_scope = match List.assoc "execution_scope" fields with
-      | `Null -> Ok None | value -> Result.map Option.some (Keeper_execution_scope_id.of_json value) in
-    let* timeline = Keeper_turn_preview.preparation_timeline_of_json (List.assoc "scopes" fields) in
-    Ok {report_id; boundary; turn_ref; execution_scope; timeline}
-  | _ -> Error "preparation report requires exactly its version, identity, boundary and scopes"
-;;
-
 let with_report ~preview ~on_report operation =
   let emit boundary =
     try

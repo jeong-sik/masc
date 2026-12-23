@@ -10,9 +10,7 @@ type report = private
   }
 
 val report_to_json : report -> Yojson.Safe.t
-val report_of_json : Yojson.Safe.t -> (report, string) result
-(** Strict wire inverse, including scope/parent/clock validation. Report IDs
-    distinguish observation snapshots, including continuations of the same
+(** Report IDs distinguish observation snapshots, including continuations of the same
     execution; they never create or resume an execution. *)
 
 val with_report :

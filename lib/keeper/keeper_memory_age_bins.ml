@@ -10,8 +10,6 @@ type span =
   | Hours of int
   | Days of int
 
-let edges = [ Hour; Day; Week; Month ]
-
 let edge_span = function
   | Hour -> Hours 1
   | Day -> Days 1
@@ -42,7 +40,6 @@ let edge_bin = function
 let oldest = edge_bin Month
 let bin_count = oldest + 1
 let bins = List.init bin_count Fun.id
-let index bin = bin
 
 let segments =
   [ Hour, Day, hour_to_day_bins; Day, Week, day_to_week_bins; Week, Month, week_to_month_bins ]
@@ -84,35 +81,5 @@ let of_first_seen ~now timestamps =
 ;;
 
 let count t bin = t.(bin)
-let total t = Array.fold_left ( + ) 0 t
-let add a b = Array.init bin_count (fun k -> a.(k) + b.(k))
 let to_json t = `List (Array.to_list (Array.map (fun n -> `Int n) t))
 
-let of_json = function
-  | `List items ->
-    let rec counts acc = function
-      | [] -> Ok (List.rev acc)
-      | `Int n :: rest when n >= 0 -> counts (n :: acc) rest
-      | `Int n :: _ -> Error (Printf.sprintf "age_bins count %d is negative" n)
-      | other :: _ ->
-        Error
-          (Printf.sprintf
-             "age_bins count must be an int, got %s"
-             (Yojson.Safe.to_string other))
-    in
-    (match counts [] items with
-     | Error err -> Error err
-     | Ok counts when List.length counts = bin_count -> Ok (Array.of_list counts)
-     | Ok counts ->
-       Error
-         (Printf.sprintf
-            "age_bins must hold %d counts, got %d"
-            bin_count
-            (List.length counts)))
-  | other ->
-    Error
-      (Printf.sprintf
-         "expected age_bins array of %d counts, got %s"
-         bin_count
-         (Yojson.Safe.to_string other))
-;;

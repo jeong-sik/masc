@@ -1,5 +1,5 @@
 (** Revisions and milliseconds are nonnegative integers, so [nat] extracts to
-    OCaml [int]. The random names are OCaml [string]s. *)
+    OCaml [int]. Names and header values are OCaml [string]s. *)
 
 From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNativeString.
 From MascCameraPreview Require Import CameraPreviewLaws.
@@ -13,4 +13,4 @@ Extract Inlined Constant Init.Nat.sub => "(fun a b -> if a <= b then 0 else a - 
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "camera_preview_laws.ml" fresh shown settle remaining ask hear.
+Extraction "camera_preview_laws.ml" fresh shown settle remaining ask hear answered.

@@ -14,3 +14,6 @@ Print Assumptions a_stranger_is_not_believed.
 Print Assumptions a_heartbeat_is_not_a_change.
 Print Assumptions asking_again_buys_no_time.
 Print Assumptions a_wait_ends_at_the_change.
+Print Assumptions another_name_gets_no_answer.
+Print Assumptions only_the_page_itself_acts.
+Print Assumptions another_site_only_leads_to_the_page.

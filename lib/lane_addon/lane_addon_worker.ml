@@ -464,7 +464,7 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
                  ~args:(Engine.start_arguments runtime id)
                  ~stderr:(stderr_w :> Eio.Flow.sink_ty Eio.Resource.t)
                  ~max_response_bytes:(Lane_addon_types.max_reply_bytes package)
-                 ?sampling_handler ())
+                 ~offload:Protocol.message_offload ?sampling_handler ())
           |> Result.map_error protocol_error in
         Eio.Promise.resolve set_connected client;
         let* () = Protocol.initialize protocol client |> protocol_result in

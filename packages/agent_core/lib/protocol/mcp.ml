@@ -5,17 +5,68 @@
     MCP servers that paginate [tools/list] and add non-standard fields. *)
 
 include Mcp_schema
+
+type offload = { offload : 'a. (unit -> 'a) -> 'a }
+
+let in_place = { offload = (fun work -> work ()) }
+
+(* The SDK's stdio transport parses and prints each message on the fiber that
+   reads and writes it. A reply can hold a whole screen or file, so this
+   transport hands both to [offload] and keeps only the flow on the caller's
+   domain. *)
 module Stdio_transport = struct
-  module Transport = Mcp_protocol_eio.Stdio_transport
+  module J = Mcp_protocol.Jsonrpc
+
+  (* The SDK's own bound for a connection that names none. *)
+  let default_max_size = 1024 * 1024
+
   type t =
-    { transport : Transport.t
+    { reader : Eio.Buf_read.t
+    ; sink : Eio.Flow.sink_ty Eio.Resource.t
     ; max_size : int option
+    ; offload : offload
+    ; mutable closed : bool
     }
-  let create ~stdin ~stdout ?max_size () =
-    {transport = Transport.create ~stdin ~stdout ?max_size (); max_size}
-  let close t = Transport.close t.transport
+
+  let create ~stdin ~stdout ?max_size ~offload () =
+    { reader =
+        Eio.Buf_read.of_flow stdin
+          ~max_size:(Option.value max_size ~default:default_max_size)
+    ; sink = (stdout :> Eio.Flow.sink_ty Eio.Resource.t)
+    ; max_size
+    ; offload
+    ; closed = false
+    }
+  ;;
+
+  let close t = t.closed <- true
+
+  let decode text =
+    match Yojson.Safe.from_string text with
+    | exception Yojson.Json_error detail -> Error ("JSON parse error: " ^ detail)
+    | json ->
+      J.message_of_yojson json
+      |> Result.map_error (fun detail -> "JSON-RPC parse error: " ^ detail)
+  ;;
+
+  let rec read_message t =
+    if t.closed
+    then None
+    else (
+      match String.trim (Eio.Buf_read.line t.reader) with
+      | "" -> read_message t
+      | text ->
+        (* The line has left the reader. A cancellation from here on must not
+           drop the message it holds. *)
+        Some (Eio.Cancel.protect (fun () -> t.offload.offload (fun () -> decode text)))
+      | exception End_of_file -> None
+      | exception (Eio.Io _ as exn) ->
+        close t;
+        Some (Error ("Transport read error: " ^ Printexc.to_string exn)))
+  ;;
+
   let read t =
-    try Transport.read t.transport with
+    try read_message t with
     | Eio.Buf_read.Buffer_limit_exceeded ->
       close t;
       Some (Error "MCP response exceeds the connection's byte limit")
@@ -23,22 +74,53 @@ module Stdio_transport = struct
       close t;
       Some (Error "MCP response nesting exceeds the parser's capacity")
   ;;
+
+  (* What goes on the wire for [msg], or [None] when not even the short error
+     that replaces an oversized reply fits. *)
+  let encode ~max_size msg =
+    let print msg = Yojson.Safe.to_string (J.message_to_yojson msg) in
+    let bounded msg =
+      let text = print msg in
+      match max_size with
+      | Some max_size when String.length text > max_size -> None
+      | Some _ | None -> Some text
+    in
+    let bounded_reply id =
+      match bounded msg with
+      | Some _ as text -> text
+      | None ->
+        bounded
+          (J.make_error ~id ~code:(-32603) ~message:"response exceeds byte limit" ())
+    in
+    match msg with
+    | J.Request _ | J.Notification _ -> Some (print msg)
+    | J.Response { id; _ } -> bounded_reply id
+    | J.Error { id; _ } -> bounded_reply id
+  ;;
+
   let write t msg =
-    let module J = Mcp_protocol.Jsonrpc in
-    let fits msg = Option.fold ~none:true ~some:(fun max_size ->
-      String.length (Yojson.Safe.to_string (J.message_to_yojson msg)) <= max_size) t.max_size in
-    let refuse () = close t; Error "MCP outgoing message exceeds the connection's byte limit" in
-    let fallback id =
-      let reply = J.make_error ~id ~code:(-32603)
-        ~message:"response exceeds byte limit" () in
-      if fits reply then Transport.write t.transport reply else refuse () in
-    try
-      match msg with
-      | J.Request _ | J.Notification _ -> Transport.write t.transport msg
-      | J.Response _ | J.Error _ when fits msg -> Transport.write t.transport msg
-      | J.Response response -> fallback response.id
-      | J.Error response -> fallback response.id
-    with Stack_overflow | Yojson.Json_error _ | Invalid_argument _ -> refuse ()
+    let refuse () =
+      close t;
+      Error "MCP outgoing message exceeds the connection's byte limit"
+    in
+    let closed = Error "Transport is closed" in
+    if t.closed
+    then closed
+    else (
+      try
+        match t.offload.offload (fun () -> encode ~max_size:t.max_size msg) with
+        | None -> refuse ()
+        (* Closed while the message was being printed. *)
+        | Some _ when t.closed -> closed
+        | Some text ->
+          Eio.Flow.copy_string (text ^ "\n") t.sink;
+          Ok ()
+      with
+      | Eio.Io _ as exn ->
+        close t;
+        Error ("Transport write error: " ^ Printexc.to_string exn)
+      | Stack_overflow | Yojson.Json_error _ | Invalid_argument _ -> refuse ())
+  ;;
 end
 
 module Sdk_client = Mcp_protocol_eio.Generic_client.Make (Stdio_transport)
@@ -57,12 +139,12 @@ let valid_response_limit = function
 module Channel = struct
   type t = Sdk_client.t
 
-  let create ~input ~output ?max_response_bytes ?sampling_handler () =
+  let create ~input ~output ?max_response_bytes ?sampling_handler ?(offload = in_place) () =
     match valid_response_limit max_response_bytes with
     | Error detail -> Error detail
     | Ok () ->
       let transport = Stdio_transport.create ~stdin:input ~stdout:output
-          ?max_size:max_response_bytes () in
+          ?max_size:max_response_bytes ~offload () in
       let client = Sdk_client.create ~transport () in
       let client = match sampling_handler with
         | None -> client
@@ -138,7 +220,7 @@ let close_quiet flow =
     [command] is the executable path, [args] are command-line arguments.
     [env] optionally overrides the process environment. *)
 let connect ~sw ~(mgr : _ Eio.Process.mgr) ~command ~args ?env ?cwd
-    ?max_response_bytes ?stderr ?sampling_handler () =
+    ?max_response_bytes ?stderr ?sampling_handler ?offload () =
   match valid_response_limit max_response_bytes with
   | Error detail -> Error (Error.Mcp (ServerStartFailed { command; detail }))
   | Ok () ->
@@ -187,7 +269,7 @@ let connect ~sw ~(mgr : _ Eio.Process.mgr) ~command ~args ?env ?cwd
          Channel.create
            ~input:(r_child_stdout :> Eio.Flow.source_ty Eio.Resource.t)
            ~output:(w_child_stdin :> Eio.Flow.sink_ty Eio.Resource.t)
-           ?max_response_bytes ?sampling_handler ()
+           ?max_response_bytes ?sampling_handler ?offload ()
        with
        | exn ->
          let bt = Printexc.get_raw_backtrace () in

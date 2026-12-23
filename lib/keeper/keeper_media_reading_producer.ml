@@ -278,7 +278,9 @@ let invoke t retained prepared =
     | Ok retained -> latest := retained
     | Error _ -> () in
   let run ~input ~output =
-    let* channel = Channel.create ~input ~output ()
+    let* channel = Channel.create ~input ~output
+        ~offload:{ Agent_core.Mcp.offload = (fun work ->
+          Systhread_host.run ~label:"media-reading-message" work) } ()
         |> Result.map_error (fun detail -> Media.Channel_unavailable detail) in
     close_channel channel (fun () ->
       let* () =

@@ -18,8 +18,10 @@ if mode == "descendant":
         for fd in (0,1,2): os.close(fd)
         with open(os.path.join(root,"child"),"w") as output: output.write(str(os.getpid()))
         while True: signal.pause()
-with open(os.path.join(root,"spawned"),"w") as output:
+# The test stops this process as soon as the file is there, so it appears whole.
+with open(os.path.join(root,"spawned.part"),"w") as output:
     json.dump({"pid":os.getpid(),"cwd":os.getcwd(),"env":os.getenv("MASC_NATIVE_TEST")},output)
+os.rename(os.path.join(root,"spawned.part"),os.path.join(root,"spawned"))
 print("native stderr " + mode, file=sys.stderr, flush=True)
 schema = {"type":"object","properties":{"value":{"type":"integer"}},
     "required":["value"],"additionalProperties":False}

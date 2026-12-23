@@ -209,8 +209,8 @@ let with_owned_channel_flows f =
       | `Signaled signal -> Alcotest.failf "channel fixture signaled %d" signal))
 ;;
 
-let channel_or_fail ~input ~output ?max_response_bytes () =
-  match Mcp.Channel.create ~input ~output ?max_response_bytes () with
+let channel_or_fail ~input ~output ?max_response_bytes ?offload () =
+  match Mcp.Channel.create ~input ~output ?max_response_bytes ?offload () with
   | Ok channel -> channel
   | Error detail -> Alcotest.fail detail
 ;;
@@ -269,6 +269,50 @@ let test_channel_distinguishes_null_and_absent_structured_content () =
     Alcotest.(check bool) "absent structured content stays absent" true
       ((call "absent").structured_content = None);
     Mcp.Channel.close channel)
+;;
+
+(* The host gives the channel a runner that leaves the calling domain. Every
+   message is parsed and printed there, and the reply is the same. *)
+let test_channel_parses_and_prints_on_the_given_runner () =
+  with_owned_channel_flows (fun ~input ~output ->
+    let caller = Domain.self () in
+    let elsewhere = Atomic.make 0 in
+    let offload = { Mcp.offload = (fun work ->
+      Domain.join (Domain.spawn (fun () ->
+        if Domain.self () <> caller then Atomic.incr elsewhere;
+        work ()))) } in
+    let channel = channel_or_fail ~input ~output ~offload () in
+    (match Mcp.Channel.initialize channel ~client_version:"channel-test" with
+     | Ok () -> () | Error error -> Alcotest.fail (Error.to_string error));
+    let before = Atomic.get elsewhere in
+    let arguments = `Assoc ["value", `String "over there"; "error", `Bool false] in
+    (match Mcp.Channel.call_tool_full channel ~name:"echo" ~arguments with
+     | Error error -> Alcotest.fail (Error.to_string error)
+     | Ok result ->
+       Alcotest.(check bool) "structured content is preserved" true
+         (result.structured_content = Some arguments));
+    Alcotest.(check int) "one print and one parse left the caller's domain"
+      2 (Atomic.get elsewhere - before);
+    Mcp.Channel.close channel)
+;;
+
+let test_channel_closed_while_printing_writes_nothing () =
+  with_owned_channel_flows (fun ~input ~output ->
+    let after_work = ref (fun () -> ()) in
+    let offload = { Mcp.offload = (fun work ->
+      let value = work () in
+      !after_work ();
+      value) } in
+    let channel = channel_or_fail ~input ~output ~offload () in
+    (match Mcp.Channel.initialize channel ~client_version:"channel-test" with
+     | Ok () -> () | Error error -> Alcotest.fail (Error.to_string error));
+    after_work := (fun () -> Mcp.Channel.close channel);
+    let arguments = `Assoc ["value", `String "late"; "error", `Bool false] in
+    (match Mcp.Channel.call_tool_full channel ~name:"echo" ~arguments with
+     | Error _ -> () | Ok _ -> Alcotest.fail "closed channel sent a call");
+    (* The server answers every request it reads, so its next line is the
+       owner's own probe only when the call was never written. *)
+    expect_owner_flows_open ~input ~output)
 ;;
 
 let test_channel_rejects_limit_without_consuming_flows () =
@@ -360,6 +404,10 @@ let () =
             test_channel_preserves_full_results_and_flow_ownership
         ; test_case "null and absent structured content stay distinct" `Quick
             test_channel_distinguishes_null_and_absent_structured_content
+        ; test_case "messages are parsed and printed on the given runner" `Quick
+            test_channel_parses_and_prints_on_the_given_runner
+        ; test_case "a channel closed while printing writes nothing" `Quick
+            test_channel_closed_while_printing_writes_nothing
         ; test_case "invalid limit leaves flows untouched" `Quick
             test_channel_rejects_limit_without_consuming_flows
         ; test_case "response limit applies to borrowed flows" `Quick

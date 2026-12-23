@@ -1,5 +1,6 @@
 (** Unprivileged closed Child read views, never runtime/binding/publication grants. *)
-type receiver = { receiver_generation : string; session_id : string; client_uuid : string }
+type receiver = Keeper_child_content_journal.receiver =
+  { receiver_generation : string; session_id : string; client_uuid : string }
 type scope = { keeper_name : string; receiver : receiver }
 type cursor = { store_id : string; after_sequence : int }
 type error_code =
@@ -28,19 +29,19 @@ type decode_error = Invalid_shape of string | Invalid_number of string
   | Invalid_child of Keeper_child_content.error | Scope_mismatch | Cursor_mismatch
   | Sequence_mismatch | Duplicate_observation | Duplicate_receiver | Unexpected_response
 val decode_error_to_string : decode_error -> string
-val error_code_of_journal : Keeper_child_content_journal.error -> error_code
+val error_code_of_journal : Keeper_receiver_journal.error -> error_code
 val failure : error_code -> response
 val records_of_journal : redact_text:(string -> string) -> scope:scope ->
   snapshot:Keeper_child_content_journal.snapshot ->
-  cleanup_failures:Keeper_child_content_journal.cleanup_failure list -> response
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> response
 (** [Failure Invalid_scope] unless [scope] is the snapshot's own store scope,
     including for an empty suffix. *)
 val receivers_of_journal : keeper_name:string ->
-  entries:Keeper_child_content_journal.discovery_entry list ->
-  cleanup_failures:Keeper_child_content_journal.cleanup_failure list -> response
+  entries:Keeper_receiver_journal.validation Keeper_child_content_journal.entry list ->
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> response
 val hints_of_journal : keeper_name:string ->
-  entries:Keeper_child_content_journal.hint_entry list ->
-  cleanup_failures:Keeper_child_content_journal.cleanup_failure list -> response
+  entries:Keeper_receiver_journal.change_hint Keeper_child_content_journal.entry list ->
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> response
 (** One-way authoritative projections. Human body/model are redacted again at
     read serialization; protocol identities/evidence/refusal/absence stay exact. *)
 val to_json : response -> Yojson.Safe.t

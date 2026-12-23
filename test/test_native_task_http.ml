@@ -219,7 +219,7 @@ let test_authenticated_routes () = with_fixture (fun ~base_path ~state:_ ~admin 
       | _ -> fail "issue was not an object"])) protocols;
   let reader = require_ok Keeper_native_task_journal.error_to_string
     (Keeper_native_task_journal.open_reader ~base_path ~keeper_name:"alpha"
-      ~receiver_generation:"receiver" ~session_id:"session") in
+      {receiver_generation="receiver";session_id="session"}) in
   let path = Keeper_native_task_journal.path reader in
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun out -> output_string out "not a database");

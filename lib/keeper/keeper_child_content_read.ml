@@ -1,8 +1,10 @@
 module Journal = Keeper_child_content_journal
+module Receiver_journal = Keeper_receiver_journal
 module Child = Keeper_child_content
 open Result.Syntax
 
-type receiver = { receiver_generation : string; session_id : string; client_uuid : string }
+type receiver = Journal.receiver =
+  { receiver_generation : string; session_id : string; client_uuid : string }
 type scope = { keeper_name : string; receiver : receiver }
 type cursor = { store_id : string; after_sequence : int }
 type error_code =
@@ -38,7 +40,7 @@ let decode_error_to_string = function
   | Duplicate_receiver -> "duplicate Child invocation receiver"
   | Unexpected_response -> "unexpected Child read response"
 let error_code_of_journal = function
-  | Journal.Missing_store -> Store_missing
+  | Receiver_journal.Missing_store -> Store_missing
   | Invalid_scope _ -> Invalid_scope | Invalid_observation _ -> Invalid_observation
   | Cursor_store_mismatch -> Cursor_store_mismatch | Cursor_ahead -> Cursor_ahead
   | Corrupt _ -> Store_corrupt | Conflicting_observation _ -> Conflicting_observation
@@ -59,27 +61,25 @@ let code_of_string s =
   | None -> Error (Invalid_shape "unknown error code")
 let failure error = Failure {error;coverage=Unavailable}
 let cleanup_of_journal failures =
-  List.map (fun (failure:Journal.cleanup_failure) -> failure.operation) failures
-let receiver_of_journal (receiver:Journal.receiver) : receiver =
-  {receiver_generation=receiver.receiver_generation;session_id=receiver.session_id;client_uuid=receiver.client_uuid}
+  List.map (fun (failure:Receiver_journal.cleanup_failure) -> failure.operation) failures
 (* The page label comes from the opened store, not from the caller: a caught-up
    empty suffix has no row whose origin could expose a mislabelled scope. *)
 let records_of_journal ~redact_text ~scope ~(snapshot:Journal.snapshot) ~cleanup_failures =
-  let store_scope:scope={keeper_name=snapshot.keeper_name;receiver=receiver_of_journal snapshot.receiver} in
+  let store_scope:scope={keeper_name=snapshot.keeper_name;receiver=snapshot.receiver} in
   if scope<>store_scope then failure Invalid_scope else
   Records {scope;records=List.map (fun (row:Journal.record) ->
     {seq=row.seq;recorded_at=row.recorded_at;observation=Child.redact redact_text row.observation}) snapshot.records;
     next_cursor={store_id=snapshot.validation.store_id;after_sequence=snapshot.validation.through_sequence};
     cleanup_failures=cleanup_of_journal cleanup_failures;coverage=Unavailable}
 let receivers_of_journal ~keeper_name ~entries ~cleanup_failures =
-  Receivers {keeper_name;receivers=List.map (fun (entry:Journal.discovery_entry) ->
-    {receiver=receiver_of_journal entry.receiver;storage=match entry.state with
+  Receivers {keeper_name;receivers=List.map (fun (entry:Receiver_journal.validation Journal.entry) ->
+    {receiver=entry.receiver;storage=match entry.state with
       | Error error -> Failed (error_code_of_journal error)
       | Ok validation -> Audited {store_id=validation.store_id;after_sequence=validation.through_sequence}}) entries;
     cleanup_failures=cleanup_of_journal cleanup_failures;coverage=Unavailable}
 let hints_of_journal ~keeper_name ~entries ~cleanup_failures =
-  Hints {keeper_name;hints=List.map (fun (entry:Journal.hint_entry) ->
-    {receiver=receiver_of_journal entry.receiver;hint=match entry.state with
+  Hints {keeper_name;hints=List.map (fun (entry:Receiver_journal.change_hint Journal.entry) ->
+    {receiver=entry.receiver;hint=match entry.state with
       | Error error -> Hint_failed (error_code_of_journal error)
       | Ok hint -> Unchecked {store_id=hint.store_id;after_sequence=hint.through_sequence}}) entries;
     cleanup_failures=cleanup_of_journal cleanup_failures;coverage=Unavailable}

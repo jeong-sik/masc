@@ -48,7 +48,7 @@ let records_query fields =
         | Some store_id, Some raw ->
             (match int_of_string_opt raw with
              | Some after_sequence when String.equal raw (string_of_int after_sequence) ->
-                 Journal.cursor ~store_id ~after_sequence |> Result.map Option.some
+                 Keeper_receiver_journal.cursor ~store_id ~after_sequence |> Result.map Option.some
                  |> Result.map_error (fun _ -> ())
              | Some _ | None -> Error ())
         | _ -> Error () in
@@ -61,8 +61,8 @@ let records_response ~base_path ~keeper_name request =
   match Result.bind fields records_query with
   | Error () -> error `Bad_request Read.Invalid_query
   | Ok (receiver_generation, session_id, client_uuid, after) ->
-      match Journal.open_reader ~base_path ~keeper_name
-          ~receiver_generation ~session_id ~client_uuid with
+      let receiver : Read.receiver = {receiver_generation; session_id; client_uuid} in
+      match Journal.open_reader ~base_path ~keeper_name receiver with
       | Error e -> store_error e
       | Ok reader ->
           let result = Journal.read ?after reader in
@@ -71,8 +71,7 @@ let records_response ~base_path ~keeper_name request =
           | Ok snapshot ->
               let redact_text = Keeper_secret_redaction.redact_text
                 (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) in
-              let scope : Read.scope =
-                {keeper_name; receiver={receiver_generation; session_id; client_uuid}} in
+              let scope : Read.scope = {keeper_name; receiver} in
               `OK, Read.records_of_journal ~redact_text ~scope ~snapshot
                 ~cleanup_failures:result.cleanup_failure
 

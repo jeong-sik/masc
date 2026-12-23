@@ -19,7 +19,8 @@ type decode_error =
   | Unexpected_response
 val decode_error_to_string : decode_error -> string
 
-type receiver = { receiver_generation : string; session_id : string }
+type receiver = Keeper_native_task_journal.receiver =
+  { receiver_generation : string; session_id : string }
 type scope = { keeper_name : string; receiver : receiver }
 type cursor = { store_id : string; after_sequence : int }
 type record = private
@@ -53,15 +54,15 @@ type failure = private { error : error_code; health : health option }
     nested storage/issue errors never carry health. *)
 type response = Records of records | Receivers of receivers | Hints of hints | Failure of failure
 
-val error_code_of_journal : Keeper_native_task_journal.error -> error_code
+val error_code_of_journal : Keeper_receiver_journal.error -> error_code
 val failure : ?health:health -> error_code -> response
 val health_of_journal :
-  (Keeper_native_task_journal.issue_snapshot, Keeper_native_task_journal.error) result -> health
+  (Keeper_native_task_journal.issue_snapshot, Keeper_receiver_journal.error) result -> health
 val records_of_journal : redact_text:(string -> string) -> scope:scope -> snapshot:Keeper_native_task_journal.snapshot ->
-  cleanup_failures:Keeper_native_task_journal.cleanup_failure list -> health:health -> response
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> health:health -> response
 val receivers_of_journal : keeper_name:string ->
-  entries:Keeper_native_task_journal.discovery_entry list ->
-  cleanup_failures:Keeper_native_task_journal.cleanup_failure list -> health:health -> response
+  entries:Keeper_receiver_journal.validation Keeper_native_task_journal.entry list ->
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> health:health -> response
 (** One-way projections from authoritative reads. Never a public-to-private cast. *)
 
 val to_json : response -> Yojson.Safe.t
@@ -87,8 +88,8 @@ val receivers_of_response : keeper_name:string -> response ->
   (receivers, decode_error) result
 
 val hints_of_journal : keeper_name:string ->
-  entries:Keeper_native_task_journal.hint_entry list ->
-  cleanup_failures:Keeper_native_task_journal.cleanup_failure list -> health:health -> response
+  entries:Keeper_receiver_journal.change_hint Keeper_native_task_journal.entry list ->
+  cleanup_failures:Keeper_receiver_journal.cleanup_failure list -> health:health -> response
 val hints_of_response : keeper_name:string -> response -> (hints, decode_error) result
 (** Exact Keeper matching; unchecked hints cannot be accepted as audited receivers
     or records. Historical integrity is established only by a subsequent full read. *)

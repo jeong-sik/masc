@@ -1,4 +1,5 @@
 module Journal = Keeper_native_task_journal
+module Receiver_journal = Keeper_receiver_journal
 module Task = Runtime_native_tasks
 open Result.Syntax
 
@@ -24,7 +25,8 @@ let decode_error_to_string = function
   | Duplicate_receiver -> "duplicate task read receiver"
   | Unexpected_response -> "unexpected task read response kind"
 
-type receiver = { receiver_generation : string; session_id : string }
+type receiver = Journal.receiver =
+  { receiver_generation : string; session_id : string }
 type scope = { keeper_name : string; receiver : receiver }
 type cursor = { store_id : string; after_sequence : int }
 type record = { seq : int; recorded_at : float; observation : Task.t }
@@ -51,12 +53,12 @@ type failure = { error : error_code; health : health option }
 type response = Records of records | Receivers of receivers | Hints of hints | Failure of failure
 
 let error_code_of_journal = function
-  | Journal.Missing_store -> Store_missing
+  | Receiver_journal.Missing_store -> Store_missing
   | Invalid_scope _ | Invalid_observation _ -> Invalid_scope
   | Cursor_store_mismatch -> Cursor_store_mismatch
   | Cursor_ahead -> Cursor_ahead
   | Corrupt _ -> Store_corrupt
-  | Conflicting_uuid _ -> Conflicting_uuid
+  | Conflicting_observation _ -> Conflicting_uuid
   | Sequence_exhausted -> Sequence_exhausted
   | Io_failed _ -> Io_failed
   | Directory_prepare_failed _ -> Directory_prepare_failed
@@ -76,15 +78,13 @@ let error_of_name s =
   | None -> Error (Invalid_shape "unknown error code")
 let failure ?health error = Failure {error;health}
 let cleanup_of_journal failures =
-  List.map (fun (f:Journal.cleanup_failure) -> f.operation) failures
-let receiver_of_journal (receiver:Journal.receiver) =
-  {receiver_generation=receiver.receiver_generation;session_id=receiver.session_id}
+  List.map (fun (f:Receiver_journal.cleanup_failure) -> f.operation) failures
 let health_of_journal = function
   | Error error -> Unavailable (error_code_of_journal error)
   | Ok (snapshot:Journal.issue_snapshot) -> Process_only
       {process_epoch=snapshot.process_epoch;
        issues=List.map (fun (entry:Journal.process_issue) ->
-         {receiver=Option.map receiver_of_journal entry.receiver;
+         {receiver=entry.receiver;
           event_uuid=entry.issue.event_uuid;
           error=Option.map error_code_of_journal entry.issue.error;
           cleanup_failures=cleanup_of_journal entry.issue.cleanup_failure}) snapshot.issues}
@@ -95,8 +95,8 @@ let records_of_journal ~redact_text ~scope ~(snapshot:Journal.snapshot) ~cleanup
       after_sequence=snapshot.validation.through_sequence};
     cleanup_failures=cleanup_of_journal cleanup_failures;health}
 let receivers_of_journal ~keeper_name ~entries ~cleanup_failures ~health =
-  Receivers {keeper_name; receivers=List.map (fun (entry:Journal.discovery_entry) ->
-    {receiver=receiver_of_journal entry.receiver;
+  Receivers {keeper_name; receivers=List.map (fun (entry:Receiver_journal.validation Journal.entry) ->
+    {receiver=entry.receiver;
      storage=(match entry.state with
       | Error error -> Failed (error_code_of_journal error)
       | Ok validation -> Audited {store_id=validation.store_id;
@@ -104,8 +104,8 @@ let receivers_of_journal ~keeper_name ~entries ~cleanup_failures ~health =
     cleanup_failures=cleanup_of_journal cleanup_failures;health}
 
 let hints_of_journal ~keeper_name ~entries ~cleanup_failures ~health =
-  Hints {keeper_name; hints=List.map (fun (entry:Journal.hint_entry) ->
-    {receiver=receiver_of_journal entry.receiver;
+  Hints {keeper_name; hints=List.map (fun (entry:Receiver_journal.change_hint Journal.entry) ->
+    {receiver=entry.receiver;
      hint=(match entry.state with
        | Error error -> Hint_failed (error_code_of_journal error)
        | Ok hint -> Unchecked {store_id=hint.store_id;

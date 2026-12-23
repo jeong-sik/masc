@@ -4537,13 +4537,14 @@ let test_task_binding_freezes_exact_envelope_and_dispatch () =
    | _ -> fail "two actual driver calls required")
 ;;
 
+module Receiver_journal = Keeper_receiver_journal
 module Task_journal = Keeper_native_task_journal
 
-let task_journal_ok (outcome : 'a Task_journal.outcome) =
+let task_journal_ok (outcome : 'a Receiver_journal.outcome) =
   match outcome.result, outcome.cleanup_failure with
   | Ok value, [] -> value
   | Error error, _ -> fail (Task_journal.error_to_string error)
-  | Ok _, failure :: _ -> fail (Task_journal.cleanup_failure_to_string failure)
+  | Ok _, failure :: _ -> fail (Receiver_journal.cleanup_failure_to_string failure)
 ;;
 
 let task_journal_rows reader = (task_journal_ok (Task_journal.read reader)).records
@@ -4600,7 +4601,7 @@ let with_task_journal_bindings ?on_bound f =
 
 module Child_journal = Keeper_child_content_journal
 
-let child_journal_ok (outcome : 'a Child_journal.outcome) =
+let child_journal_ok (outcome : 'a Receiver_journal.outcome) =
   match outcome.result,outcome.cleanup_failure with
   | Ok value,[] -> value
   | Error error,_ -> fail (Child_journal.error_to_string error)
@@ -4660,7 +4661,7 @@ let test_child_journal_driver_replay_redaction_and_scope () =
       Result.get_ok (Child_journal.prepare sink ~attempt observation)) observations in
     let reader=Child_journal.reader_of_publication (List.hd publications) in
     (match (Child_journal.read reader).result with
-     | Error Child_journal.Missing_store -> () | _ -> fail "missing read must remain distinct");
+     | Error Receiver_journal.Missing_store -> () | _ -> fail "missing read must remain distinct");
     check bool "READONLY missing read does not create receiver file" false (Sys.file_exists (Child_journal.path reader));
     let commits=List.map (fun publication -> child_journal_ok (Child_journal.append publication)) publications in
     let snapshot=child_journal_ok (Child_journal.read reader) in
@@ -4696,29 +4697,29 @@ let test_child_journal_driver_replay_redaction_and_scope () =
       (List.length (child_journal_ok (Child_journal.read ~after reader)).records);
     let invocation=(List.hd rows).observation.origin.invocation in
     let foreign=Result.get_ok (Child_journal.open_reader ~base_path ~keeper_name
-      ~receiver_generation:invocation.receiver_generation ~session_id:invocation.session_id
-      ~client_uuid:(invocation.client_uuid ^ "foreign")) in
+      {receiver_generation=invocation.receiver_generation;session_id=invocation.session_id;
+       client_uuid=invocation.client_uuid ^ "foreign"}) in
     (match (Child_journal.read foreign).result with
-     | Error Child_journal.Missing_store -> () | _ -> fail "foreign client cannot read this store");
+     | Error Receiver_journal.Missing_store -> () | _ -> fail "foreign client cannot read this store");
     check bool "foreign missing store is not created" false (Sys.file_exists (Child_journal.path foreign));
     Fs_compat.mkdir_p (Filename.dirname (Child_journal.path foreign));
     Out_channel.with_open_bin (Child_journal.path foreign) (fun out -> output_string out bytes);
     (match (Child_journal.read foreign).result with
-     | Error (Child_journal.Corrupt _) -> () | _ -> fail "copied rows cannot establish foreign client scope");
-    let forged=Result.get_ok (Child_journal.cursor ~store_id:"foreign-incarnation" ~after_sequence:0) in
+     | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "copied rows cannot establish foreign client scope");
+    let forged=Result.get_ok (Receiver_journal.cursor ~store_id:"foreign-incarnation" ~after_sequence:0) in
     (match (Child_journal.read ~after:forged reader).result with
-     | Error Child_journal.Cursor_store_mismatch -> () | _ -> fail "foreign incarnation cannot look empty");
+     | Error Receiver_journal.Cursor_store_mismatch -> () | _ -> fail "foreign incarnation cannot look empty");
     let attempt,observation=List.hd observations in
     let other=Child_journal.create ~base_path ~keeper_name ~redact_text
       ~source:(task_journal_operation "other-source") in
     (match (Child_journal.observe other ~attempt observation).result with
-     | Error (Child_journal.Conflicting_observation _) -> () | _ -> fail "same composite key with changed source cannot replay");
+     | Error (Receiver_journal.Conflicting_observation _) -> () | _ -> fail "same composite key with changed source cannot replay");
     check int "failure retained by exact collector" 1 (List.length (Child_journal.health other));
     check int "collision adds no sequence" 4 (List.length (child_journal_ok (Child_journal.read reader)).records);
     Unix.rename (Child_journal.path reader) (Child_journal.path reader ^ ".previous");
     ignore (child_journal_ok (Child_journal.append (List.hd publications)));
     (match (Child_journal.read ~after reader).result with
-     | Error Child_journal.Cursor_store_mismatch -> () | _ -> fail "replacement cannot inherit old incarnation cursor"))
+     | Error Receiver_journal.Cursor_store_mismatch -> () | _ -> fail "replacement cannot inherit old incarnation cursor"))
 ;;
 
 let test_child_journal_concurrent_exact_replay () =
@@ -4730,8 +4731,8 @@ let test_child_journal_concurrent_exact_replay () =
     let workers=List.init 4 (fun _ -> Domain.spawn (fun () ->
       Eio_main.run (fun _ -> Child_journal.append publication))) in
     let outcomes=List.map Domain.join workers |> List.map (fun outcome ->
-      match outcome.Child_journal.result with
-      | Error (Child_journal.Store_unavailable _ | Child_journal.Commit_unconfirmed _) ->
+      match outcome.Receiver_journal.result with
+      | Error (Receiver_journal.Store_unavailable _ | Receiver_journal.Commit_unconfirmed _) ->
           (* Immediate SQLite busy refusal or unconfirmed commit is explicit, then
              the test retries the same publication once all concurrent workers have joined. *)
           child_journal_ok (Child_journal.append publication)
@@ -4760,7 +4761,7 @@ let test_child_journal_commit_uncertainty_and_cleanup () =
       ~commit:(fun db -> ignore (Sqlite3.exec db "COMMIT");Sqlite3.Rc.IOERR)
       ~close:Sqlite3.db_close second in
     (match uncertain.result with
-     | Error (Child_journal.Commit_unconfirmed _) -> () | _ -> fail "uncertain commit cannot be guessed");
+     | Error (Receiver_journal.Commit_unconfirmed _) -> () | _ -> fail "uncertain commit cannot be guessed");
     (match child_journal_ok (Child_journal.append second) with
      | Child_journal.Replayed row -> check int "same sealed publication reconciles uncertain commit" 2 row.seq
      | _ -> fail "uncertain retry must not remint or duplicate");
@@ -4789,7 +4790,7 @@ let test_child_journal_full_audit_cannot_hide_prefix () =
       sql "BEGIN IMMEDIATE";sql "DROP TRIGGER immutable_observations";
       sql "UPDATE observations SET payload='{}' WHERE seq=1";sql trigger;sql "COMMIT");
     (match (Child_journal.read ~after reader).result with
-     | Error (Child_journal.Corrupt {seq=1;_}) -> ()
+     | Error (Receiver_journal.Corrupt {seq=1;_}) -> ()
      | _ -> fail "unchanged cursor must still refuse corrupted prefix"))
 ;;
 
@@ -4851,7 +4852,7 @@ let test_native_task_journal_announces_each_append () =
       ~source:(task_journal_operation "native-announce") ~redact_text:Fun.id in
     let observe_all () =
       List.iter (fun (attempt, bound) ->
-        ignore (Task_journal.observe journal ~attempt bound : Task_journal.commit Task_journal.outcome))
+        ignore (Task_journal.observe journal ~attempt bound : Task_journal.commit Receiver_journal.outcome))
         observations
     in
     hearing_journal_appends ~event:Keeper_runtime_journal_broadcast.native_tasks_appended_event
@@ -4871,7 +4872,7 @@ let test_child_content_journal_announces_each_append () =
       ~source:(task_journal_operation "child-announce") ~redact_text:Fun.id in
     let observe_all () =
       List.iter (fun (attempt, observation) ->
-        ignore (Child_journal.observe journal ~attempt observation : Child_journal.commit Child_journal.outcome))
+        ignore (Child_journal.observe journal ~attempt observation : Child_journal.commit Receiver_journal.outcome))
         observations
     in
     hearing_journal_appends ~event:Keeper_runtime_journal_broadcast.child_content_appended_event
@@ -4895,7 +4896,7 @@ let test_child_journal_failure_preserves_root () =
       failures:=Child_journal.observe sink ~attempt observation :: !failures)
     (fun ~base_path:_ _ ->
       check int "all driver child callbacks return typed failures without root mutation" 4 (List.length !failures);
-      List.iter (fun (outcome:Child_journal.commit Child_journal.outcome) -> match outcome.result with
+      List.iter (fun (outcome:Child_journal.commit Receiver_journal.outcome) -> match outcome.result with
         | Error _ -> () | Ok _ -> fail "failed path cannot acknowledge body") !failures)
 ;;
 
@@ -5020,10 +5021,10 @@ let test_child_read_hints_do_not_audit_tampered_history () =
     let hints=child_journal_ok (Child_journal.discover_hints ~base_path ~keeper_name:scope.keeper_name) in
     (match hints with [entry] -> check bool "discovery hint remains explicitly unchecked success" true (Result.is_ok entry.state)
      | _ -> fail "one hint required");
-    (match (Child_journal.read reader).result with Error (Child_journal.Corrupt {seq=1;_}) -> ()
+    (match (Child_journal.read reader).result with Error (Receiver_journal.Corrupt {seq=1;_}) -> ()
      | _ -> fail "full audit concealed same-tail corruption");
     let entries=child_journal_ok (Child_journal.discover ~base_path ~keeper_name:scope.keeper_name) in
-    (match entries with [entry] -> (match entry.state with Error (Child_journal.Corrupt _) -> ()
+    (match entries with [entry] -> (match entry.state with Error (Receiver_journal.Corrupt _) -> ()
        | _ -> fail "audited discovery became hint") | _ -> fail "one audited entry required");
     Unix.rename (Child_journal.path reader) (Child_journal.path reader ^ ".corrupt");
     ignore (child_journal_ok (Child_journal.append (List.hd publications)));
@@ -5050,7 +5051,7 @@ let test_child_read_discovery_bound_directory_authority () =
     let session_path=Filename.dirname (Child_journal.path reader) in
     let generation_path=Filename.dirname session_path in
     let keeper_path=Filename.dirname generation_path in
-    (match (Child_journal.read_hint reader).result with Error Child_journal.Missing_store -> ()
+    (match (Child_journal.read_hint reader).result with Error Receiver_journal.Missing_store -> ()
      | _ -> fail "missing hint must refuse without creating store");
     check bool "missing hint never creates leaf" false (Sys.file_exists (Child_journal.path reader));
     let masc_root=Common.masc_dir_from_base_path ~base_path in
@@ -5058,7 +5059,7 @@ let test_child_read_discovery_bound_directory_authority () =
     Fun.protect ~finally:(fun () -> Unix.chmod masc_root mode) (fun () ->
       Unix.chmod masc_root 0o777;
       (match (Child_journal.discover_hints ~base_path ~keeper_name).result with
-       | Error (Child_journal.Store_unavailable _) -> () | _ -> fail "unsafe ancestor cannot grant cold absence"));
+       | Error (Receiver_journal.Store_unavailable _) -> () | _ -> fail "unsafe ancestor cannot grant cold absence"));
     check int "cold missing descendant is valid empty discovery" 0
       (List.length (child_journal_ok (Child_journal.discover_hints ~base_path ~keeper_name)));
     List.iter (fun directory ->
@@ -5067,12 +5068,12 @@ let test_child_read_discovery_bound_directory_authority () =
       Fun.protect ~finally:(fun () -> Unix.chmod directory mode) (fun () ->
         Unix.chmod directory 0o777;
         (match (Child_journal.discover_hints ~base_path ~keeper_name).result with
-         | Error (Child_journal.Store_unavailable _) -> () | _ -> fail "unsafe empty directory was authoritative")))
+         | Error (Receiver_journal.Store_unavailable _) -> () | _ -> fail "unsafe empty directory was authoritative")))
       [keeper_path;generation_path;session_path];
     let result=Child_journal.For_testing.discover_hints ~base_path ~keeper_name
       ~before_read:(fun _ -> ()) ~after_read:(fun directory ->
         if directory=generation_path then Unix.rmdir session_path) in
-    (match result.result with Error (Child_journal.Store_unavailable _) -> ()
+    (match result.result with Error (Receiver_journal.Store_unavailable _) -> ()
      | _ -> fail "enumerated session disappearance became cold empty");
     ignore (child_journal_ok (Child_journal.append publication));
     let removed=ref false in
@@ -5081,7 +5082,7 @@ let test_child_read_discovery_bound_directory_authority () =
         if directory=session_path && not !removed then begin removed:=true;
           Unix.rename (Child_journal.path reader) (Child_journal.path reader ^ ".gone") end) in
     let entries=child_journal_ok result in
-    (match entries with [entry] -> (match entry.state with Error Child_journal.Missing_store -> ()
+    (match entries with [entry] -> (match entry.state with Error Receiver_journal.Missing_store -> ()
        | _ -> fail "enumerated leaf disappearance became success") | _ -> fail "captured receiver identity lost"))
 ;;
 
@@ -5127,7 +5128,7 @@ let test_native_task_journal_commit_replay_and_scope () =
     let foreign_source = Task_journal.create ~base_path ~keeper_name
         ~source:(task_journal_operation "member-request-alias") ~redact_text in
     (match (Task_journal.observe foreign_source ~attempt bound).result with
-     | Error (Task_journal.Conflicting_uuid "task-journal-start") -> ()
+     | Error (Receiver_journal.Conflicting_observation "task-journal-start") -> ()
      | _ -> fail "same UUID with different source was acknowledged");
     check int "conflict is retained as task persistence health" 1
       (List.length (Task_journal.health foreign_source));
@@ -5152,7 +5153,7 @@ let test_native_task_journal_commit_replay_and_scope () =
     (* Copying a valid row from another authority cannot establish that scope. *)
     Out_channel.with_open_bin (Task_journal.path other_reader) (fun out -> output_string out bytes);
     (match (Task_journal.append other).result with
-     | Error (Task_journal.Corrupt _) -> () | _ -> fail "foreign-scope copied journal was accepted"))
+     | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "foreign-scope copied journal was accepted"))
 ;;
 
 let test_native_task_journal_atomicity_recovery_and_failure () =
@@ -5166,8 +5167,8 @@ let test_native_task_journal_atomicity_recovery_and_failure () =
     let workers = List.init 4 (fun _ -> Domain.spawn (fun () ->
       Eio_main.run (fun _ -> Task_journal.append first))) in
     let outcomes = List.map Domain.join workers |> List.map (fun outcome ->
-      match outcome.Task_journal.result with
-      | Error (Task_journal.Store_unavailable _ | Task_journal.Commit_unconfirmed _) ->
+      match outcome.Receiver_journal.result with
+      | Error (Receiver_journal.Store_unavailable _ | Receiver_journal.Commit_unconfirmed _) ->
           (* SQLITE_BUSY is an immediate explicit refusal; COMMIT failure is
              unconfirmed. Reconcile after the concurrent workers have completed,
              with the identical UUID. *)
@@ -5192,7 +5193,7 @@ let test_native_task_journal_atomicity_recovery_and_failure () =
       match Sqlite3.exec db "UPDATE metadata SET next_sequence=99" with
       | Sqlite3.Rc.OK -> () | rc -> fail (Sqlite3.Rc.to_string rc));
     (match (Task_journal.append third).result with
-     | Error (Task_journal.Corrupt _) -> () | _ -> fail "inconsistent sequence metadata was accepted");
+     | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "inconsistent sequence metadata was accepted");
     let blocked = Filename.concat base_path "file-instead-of-directory" in
     Out_channel.with_open_bin blocked (fun out -> output_string out "unchanged");
     let unavailable = Task_journal.create ~base_path:blocked ~keeper_name:"claude-fixture"
@@ -5435,7 +5436,7 @@ let test_native_task_http_reads_actual_bound_observations () =
     let conflict = Task_journal.create ~base_path ~keeper_name
       ~source:(task_journal_operation "other-source") ~redact_text:Fun.id in
     (match (Task_journal.observe conflict ~attempt bound).result with
-     | Error (Task_journal.Conflicting_uuid _) -> ()
+     | Error (Receiver_journal.Conflicting_observation _) -> ()
      | _ -> fail "fixture failed to produce real persistence conflict");
     let _, discovery = get "receivers" in
     let health = discovery |> member "observed_persistence_health" in
@@ -5472,7 +5473,7 @@ let test_native_task_journal_callback_failure_preserves_root_answer () =
       outcomes := Task_journal.observe sink ~attempt bound :: !outcomes)
     (fun ~base_path:_ _ ->
       check int "all actual driver callbacks returned typed persistence failures" 3 (List.length !outcomes);
-      List.iter (fun (outcome:Task_journal.commit Task_journal.outcome) ->
+      List.iter (fun (outcome:Task_journal.commit Receiver_journal.outcome) ->
         match outcome.result with Error _ -> ()
         | Ok _ -> fail "blocked task store reported a receipt") !outcomes)
 ;;
@@ -5496,7 +5497,7 @@ let test_native_task_journal_autonomous_closed_root () =
         (List.length (Keeper_autonomous_stream.task_journal_health stream));
       let _,(bound:Keeper_claude_task_binding.bound) = List.hd observations in
       let reader = Result.get_ok (Task_journal.open_reader ~base_path ~keeper_name:"claude-fixture"
-        ~receiver_generation:bound.ticket.receiver_generation ~session_id:bound.ticket.session_id) in
+        {receiver_generation=bound.ticket.receiver_generation;session_id=bound.ticket.session_id}) in
       let rows = task_journal_rows reader in
       check int "all late bound observations persisted without reopening root" 3 (List.length rows);
       List.iter (fun (r:Task_journal.record) -> match r.observation.origin.source with
@@ -5516,7 +5517,7 @@ let test_native_task_journal_wait_does_not_hold_root_stream () =
         let stream = Keeper_autonomous_stream.create ~sw ~base_path ~keeper_name ~turn_ref in
         let attempt, (bound : Keeper_claude_task_binding.bound) = List.hd observations in
         let reader = Result.get_ok (Task_journal.open_reader ~base_path ~keeper_name
-          ~receiver_generation:bound.ticket.receiver_generation ~session_id:bound.ticket.session_id) in
+          {receiver_generation=bound.ticket.receiver_generation;session_id=bound.ticket.session_id}) in
         let entered, signal_entered = Eio.Promise.create () in
         let release, signal_release = Eio.Promise.create () in
         let callback_entered, signal_callback = Eio.Promise.create () in
@@ -5575,7 +5576,7 @@ let test_native_task_sqlite_validation_scope_and_cursor () =
     and third = List.nth publications 2 in
     let reader = Task_journal.reader_of_publication first in
     (match (Task_journal.read reader).result with
-     | Error Task_journal.Missing_store -> () | _ -> fail "missing read must not create a database");
+     | Error Receiver_journal.Missing_store -> () | _ -> fail "missing read must not create a database");
     check bool "read leaves missing database absent" false (Sys.file_exists (Task_journal.path reader));
     ignore (task_journal_ok (Task_journal.append first));
     let snapshot = task_journal_ok (Task_journal.read reader) in
@@ -5585,12 +5586,12 @@ let test_native_task_sqlite_validation_scope_and_cursor () =
     check (list int) "incarnation cursor returns only later committed rows" [2]
       (List.map (fun (r:Task_journal.record) -> r.seq) suffix.records);
     check int "full audit still names entire snapshot boundary" 2 suffix.validation.through_sequence;
-    let foreign = Result.get_ok (Task_journal.cursor ~store_id:"another-store" ~after_sequence:0) in
+    let foreign = Result.get_ok (Receiver_journal.cursor ~store_id:"another-store" ~after_sequence:0) in
     (match (Task_journal.read ~after:foreign reader).result with
-     | Error Task_journal.Cursor_store_mismatch -> () | _ -> fail "foreign cursor accepted");
-    let ahead = Result.get_ok (Task_journal.cursor ~store_id:cursor.store_id ~after_sequence:3) in
+     | Error Receiver_journal.Cursor_store_mismatch -> () | _ -> fail "foreign cursor accepted");
+    let ahead = Result.get_ok (Receiver_journal.cursor ~store_id:cursor.store_id ~after_sequence:3) in
     (match (Task_journal.read ~after:ahead reader).result with
-     | Error Task_journal.Cursor_ahead -> () | _ -> fail "future cursor accepted");
+     | Error Receiver_journal.Cursor_ahead -> () | _ -> fail "future cursor accepted");
     (* Deliberate bypass of the application immutability trigger. Restore its
        exact schema so this isolates changed OLD payload detection timing. *)
     let db = Sqlite3.db_open (Task_journal.path reader) in
@@ -5608,16 +5609,16 @@ let test_native_task_sqlite_validation_scope_and_cursor () =
      | Task_journal.Appended row -> check int "warm append does not audit unrelated historical payload" 3 row.seq
      | Replayed _ -> fail "third event was not new");
     (match (Task_journal.read reader).result with
-     | Error (Task_journal.Corrupt {line=1;_}) -> () | _ -> fail "full read failed to detect old corruption");
+     | Error (Receiver_journal.Corrupt {seq=1;_}) -> () | _ -> fail "full read failed to detect old corruption");
     (match (Task_journal.append first).result with
-     | Error (Task_journal.Corrupt {line=1;_}) -> () | _ -> fail "addressed UUID corruption was acknowledged");
+     | Error (Receiver_journal.Corrupt {seq=1;_}) -> () | _ -> fail "addressed UUID corruption was acknowledged");
     let attempt,bound = List.nth observations 2 in
     (match (Task_journal.observe (sink ()) ~attempt bound).result with
-     | Error (Task_journal.Corrupt {line=1;_}) -> () | _ -> fail "fresh writer skipped complete startup audit");
+     | Error (Receiver_journal.Corrupt {seq=1;_}) -> () | _ -> fail "fresh writer skipped complete startup audit");
     let inventory = task_journal_ok (Task_journal.discover ~base_path ~keeper_name) in
     check int "corrupt canonical receiver remains discoverable" 1 (List.length inventory);
     match (List.hd inventory).state with
-    | Error (Task_journal.Corrupt _) -> () | _ -> fail "discovery advertised corrupt history as validated")
+    | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "discovery advertised corrupt history as validated")
 ;;
 
 let test_native_task_change_hints_keep_full_audit_separate () =
@@ -5630,7 +5631,7 @@ let test_native_task_change_hints_keep_full_audit_separate () =
     let first=List.hd publications and second=List.nth publications 1 in
     let reader=Task_journal.reader_of_publication first in
     (match (Task_journal.read_hint reader).result with
-     | Error Task_journal.Missing_store -> () | _ -> fail "missing hint created a store");
+     | Error Receiver_journal.Missing_store -> () | _ -> fail "missing hint created a store");
     check bool "hint leaves missing database absent" false (Sys.file_exists (Task_journal.path reader));
     check int "cold hints return explicit empty inventory" 0
       (List.length (task_journal_ok (Task_journal.discover_hints ~base_path ~keeper_name)));
@@ -5663,18 +5664,18 @@ let test_native_task_change_hints_keep_full_audit_separate () =
      | [{Task_journal.state=Ok hint;_}] -> check bool "hint discovery preserves unchecked result" true (hint=after)
      | _ -> fail "hint discovery performed historical audit or lost receiver");
     (match (Task_journal.read reader).result with
-     | Error (Task_journal.Corrupt {line=1;_}) -> () | _ -> fail "full read lost historical corruption refusal");
+     | Error (Receiver_journal.Corrupt {seq=1;_}) -> () | _ -> fail "full read lost historical corruption refusal");
     let audited=task_journal_ok (Task_journal.discover ~base_path ~keeper_name) in
     (match audited with
-     | [{Task_journal.state=Error (Task_journal.Corrupt {line=1;_});_}] -> ()
+     | [{Task_journal.state=Error (Receiver_journal.Corrupt {seq=1;_});_}] -> ()
      | _ -> fail "audited discovery adopted unchecked hint semantics");
     let foreign=Result.get_ok (Task_journal.open_reader ~base_path ~keeper_name
-      ~receiver_generation:"another generation" ~session_id:"another session") in
+      {receiver_generation="another generation";session_id="another session"}) in
     Fs_compat.mkdir_p (Filename.dirname (Task_journal.path foreign));
     let bytes=In_channel.with_open_bin (Task_journal.path reader) In_channel.input_all in
     Out_channel.with_open_bin (Task_journal.path foreign) (fun out -> output_string out bytes);
     (match (Task_journal.read_hint foreign).result with
-     | Error (Task_journal.Corrupt _) -> () | _ -> fail "hint accepted copied foreign-scope database");
+     | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "hint accepted copied foreign-scope database");
     Sys.remove (Task_journal.path foreign);
     Sys.remove (Task_journal.path reader);
     ignore (task_journal_ok (Task_journal.append first));
@@ -5686,10 +5687,10 @@ let test_native_task_change_hints_keep_full_audit_separate () =
       match Sqlite3.exec db "UPDATE metadata SET next_sequence=3" with
       | Sqlite3.Rc.OK -> () | rc -> fail (Sqlite3.Rc.to_string rc));
     (match (Task_journal.read_hint reader).result with
-     | Error (Task_journal.Corrupt _) -> () | _ -> fail "hint ignored tail/metadata disagreement");
+     | Error (Receiver_journal.Corrupt _) -> () | _ -> fail "hint ignored tail/metadata disagreement");
     let hints=task_journal_ok (Task_journal.discover_hints ~base_path ~keeper_name) in
     match hints with
-    | [{Task_journal.state=Error (Task_journal.Corrupt _);_}] -> ()
+    | [{Task_journal.state=Error (Receiver_journal.Corrupt _);_}] -> ()
     | _ -> fail "failed hint became absent or successful receiver")
 ;;
 
@@ -5707,7 +5708,7 @@ let test_native_task_change_hint_directory_authority () =
     Unix.chmod keeper 0o777;
     Fun.protect ~finally:(fun () -> Unix.chmod keeper 0o700) (fun () ->
       match (Task_journal.discover_hints ~base_path ~keeper_name).result with
-      | Error (Task_journal.Store_unavailable _) -> ()
+      | Error (Receiver_journal.Store_unavailable _) -> ()
       | _ -> fail "empty unsafe Keeper became successful hint inventory");
     Fs_compat.mkdir_p generation;
     let removed=ref false in
@@ -5717,7 +5718,7 @@ let test_native_task_change_hint_directory_authority () =
           if path=keeper then (Unix.rmdir generation;removed:=true)) in
       check bool "hint fixture reached actual enumeration boundary" true !removed;
       match outcome.result with
-      | Error (Task_journal.Store_unavailable _) -> ()
+      | Error (Receiver_journal.Store_unavailable _) -> ()
       | _ -> fail "enumerated generation disappearance became cold hint absence"))
 ;;
 
@@ -5747,7 +5748,7 @@ let test_native_task_sqlite_commit_cleanup_and_known_issues () =
       ~commit:(fun db -> ignore (Sqlite3.exec db "COMMIT");Sqlite3.Rc.IOERR)
       ~close:Sqlite3.db_close second in
     (match uncertain.result with
-     | Error (Task_journal.Commit_unconfirmed _) -> () | _ -> fail "ambiguous commit reported definite failure or success");
+     | Error (Receiver_journal.Commit_unconfirmed _) -> () | _ -> fail "ambiguous commit reported definite failure or success");
     (match task_journal_ok (Task_journal.append second) with
      | Task_journal.Replayed row -> check int "same UUID reconciles an uncertain committed write" 2 row.seq
      | Appended _ -> fail "uncertain commit was duplicated");
@@ -5755,7 +5756,7 @@ let test_native_task_sqlite_commit_cleanup_and_known_issues () =
       ~commit:(fun db -> ignore (Sqlite3.exec db "COMMIT");raise (Sqlite3.SqliteError "injected commit"))
       ~close:Sqlite3.db_close second in
     (match uncertain_exception.result with
-     | Error (Task_journal.Commit_unconfirmed _) -> ()
+     | Error (Receiver_journal.Commit_unconfirmed _) -> ()
      | Error _ | Ok _ -> fail "commit exception lost unknown-outcome classification");
     (* Block only this receiver file after binding. The process registry must
        expose a failed first append even though no authority DB exists. *)
@@ -5773,11 +5774,11 @@ let test_native_task_sqlite_commit_cleanup_and_known_issues () =
     check int "failed first append is registered without a database" 1 (List.length known.issues);
     let inventory = task_journal_ok (Task_journal.discover ~base_path ~keeper_name:failure_keeper) in
     check int "discovery preserves failed receiver identity without a file" 1 (List.length inventory);
-    (match (List.hd inventory).state with Error Task_journal.Missing_store -> ()
+    (match (List.hd inventory).state with Error Receiver_journal.Missing_store -> ()
      | _ -> fail "failed receiver advertised committed history");
     let hints=task_journal_ok (Task_journal.discover_hints ~base_path ~keeper_name:failure_keeper) in
     (match hints with
-     | [{Task_journal.state=Error Task_journal.Missing_store;_}] -> ()
+     | [{Task_journal.state=Error Receiver_journal.Missing_store;_}] -> ()
      | _ -> fail "unchecked inventory dropped known failed first-append receiver");
     let after_hint=Result.get_ok (Task_journal.issue_snapshot ~base_path ~keeper_name:failure_keeper) in
     check bool "hint does not clear process failure evidence" true (after_hint=known);
@@ -5800,10 +5801,10 @@ let test_native_task_invalid_database_remains_typed () =
     Out_channel.with_open_bin (Task_journal.path reader) (fun out ->
       output_string out "not a SQLite database");
     (match (Task_journal.read reader).result with
-     | Error (Task_journal.Store_unavailable _) -> ()
+     | Error (Receiver_journal.Store_unavailable _) -> ()
      | Error _ | Ok _ -> fail "non-SQLite read did not retain typed SQLite failure");
     (match (Task_journal.observe sink ~attempt bound).result with
-     | Error (Task_journal.Store_unavailable _) -> ()
+     | Error (Receiver_journal.Store_unavailable _) -> ()
      | Error _ | Ok _ -> fail "non-SQLite append did not retain typed SQLite failure");
     check int "observe records failed prepare/statement as process issue" 1
       (List.length (Result.get_ok (Task_journal.issue_snapshot ~base_path ~keeper_name)).issues);
@@ -5822,8 +5823,8 @@ let test_native_task_sqlite_empty_directory_authority () =
     let generation = Filename.dirname (Task_journal.path reader) in
     let keeper = Filename.dirname generation in
     let discover () = Task_journal.discover ~base_path ~keeper_name in
-    let expect_failure outcome = match outcome.Task_journal.result with
-      | Error (Task_journal.Store_unavailable _) -> ()
+    let expect_failure outcome = match outcome.Receiver_journal.result with
+      | Error (Receiver_journal.Store_unavailable _) -> ()
       | _ -> fail "unsafe empty directory became authoritative discovery" in
     let writable directory f =
       let permissions = (Unix.stat directory).Unix.st_perm in
@@ -5865,7 +5866,7 @@ let test_native_task_sqlite_bound_directory_failure () =
         ~after_read:(fun _ -> ()) in
     check bool "fault reached the actual Keeper directory bind" true (!bound_path=Some keeper);
     (match after_binding.result with
-     | Error (Task_journal.Store_unavailable _) -> ()
+     | Error (Receiver_journal.Store_unavailable _) -> ()
      | _ -> fail "bound directory ENOENT became initial empty discovery");
     Fs_compat.mkdir_p generation;
     let removed = ref false in
@@ -5877,7 +5878,7 @@ let test_native_task_sqlite_bound_directory_failure () =
           end) in
       check bool "generation removed after names were read" true !removed;
       match after_enumeration.result with
-      | Error (Task_journal.Store_unavailable _) -> ()
+      | Error (Receiver_journal.Store_unavailable _) -> ()
       | _ -> fail "enumerated generation disappearance became successful partial inventory"))
 ;;
 

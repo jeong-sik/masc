@@ -27,21 +27,32 @@ type runtime_attention_state =
 
 val runtime_attention_state_to_wire : runtime_attention_state -> string
 
-type response =
+type response = Keeper_state_machine_laws.Advice.response =
   | Inspect_effect
   | Inspect_setup
   | Inspect_operator_action
   | Inspect_stop
   | Inspect_idle
   | Inspect_stall
+  | Inspect_mismatch
   | No_response
 
-type blocker_source = Registry_failure | Execution_receipt
+type blocker_source =
+  | Registry_failure
+  | Execution_receipt
+  | Turn_decision
+  | Turn_evidence of Keeper_status_bridge.turn_problem
+  | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
+
+type pending_window = private {
+  idle_since : float;
+  stale_after_s : float;
+}
 
 type composite_runtime_attention = private {
   cra_is_live : bool;
   cra_fiber_stop_requested : bool;
-  cra_idle_attention : bool;
+  cra_pending_window : pending_window option;
   cra_blocker_source : blocker_source option;
   cra_execution_current : bool;
   cra_stale_execution_receipt : bool;
@@ -53,6 +64,7 @@ type composite_runtime_attention = private {
   cra_response : response;
 }
 val composite_runtime_attention :
+  config:Workspace.config ->
   entry:Keeper_registry.registry_entry ->
   snapshot:Keeper_composite_observer.snapshot ->
   execution:execution -> composite_runtime_attention

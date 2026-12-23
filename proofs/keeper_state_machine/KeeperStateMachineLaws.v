@@ -937,3 +937,115 @@ Theorem stopped_does_not_need_phase {E P : Type} (allowed : P -> bool)
   plan_turn allowed stop read lookup = Supervisor_stopped /\
   plan_turn allowed stop other lookup = Supervisor_stopped.
 Proof. intros Seen StoppedNow. unfold plan_turn. rewrite Seen, StoppedNow. auto. Qed.
+
+(** * Composite operator recommendations
+
+    The observer supplies a phase only if the recorded phase agrees with
+    the fiber conditions. A missing turn can be normal between requests.
+    Only a pending source with measured overdue work warrants an idle
+    probe. A probe neither admits the source nor posts another message. *)
+Module Advice.
+
+Inductive activity :=
+| In_progress
+| Waiting_empty
+| Waiting_queued (overdue : bool)
+| Not_running.
+
+Inductive blocker := Effect | Setup | Operator.
+
+Inductive response :=
+| Inspect_effect
+| Inspect_setup
+| Inspect_operator_action
+| Inspect_stop
+| Inspect_idle
+| Inspect_stall
+| Inspect_mismatch
+| No_response.
+
+Definition assess (lifecycle : phase) (work : activity) :=
+  match lifecycle with
+  | Running =>
+    match work with
+    | Waiting_queued true => Inspect_idle
+    | Waiting_queued false | In_progress | Waiting_empty | Not_running => No_response
+    end
+  | Crashed =>
+    match work with
+    | Not_running => Inspect_stall
+    | In_progress | Waiting_empty | Waiting_queued _ => No_response
+    end
+  | Offline | Draining | Paused | Stopped | Restarting => No_response
+  end.
+
+Definition recommend (observed : option phase) (work : activity)
+    (stop paused : bool) (blocking : option blocker) :=
+  match blocking with
+  | Some Effect => Inspect_effect
+  | Some Setup => Inspect_setup
+  | Some Operator => Inspect_operator_action
+  | None =>
+    if stop then
+      match observed with
+      | Some Stopped => No_response
+      | Some (Offline | Running | Draining | Paused | Crashed | Restarting)
+      | None => Inspect_stop
+      end
+    else match observed with
+    | None => Inspect_mismatch
+    | Some p => if paused then No_response else assess p work
+    end
+  end.
+
+Theorem effect_first observed work stop paused :
+  recommend observed work stop paused (Some Effect) = Inspect_effect.
+Proof. reflexivity. Qed.
+
+Theorem stop_before_recovery observed work paused :
+  recommend observed work true paused None <> Inspect_stall.
+Proof. now destruct observed as [[]|]. Qed.
+
+Theorem stopped_clean work stop paused :
+  recommend (Some Stopped) work stop paused None = No_response.
+Proof. now destruct stop, paused. Qed.
+
+Theorem inconsistent_observation work paused :
+  recommend None work false paused None = Inspect_mismatch.
+Proof. reflexivity. Qed.
+
+Theorem empty_wait paused :
+  recommend (Some Running) Waiting_empty false paused None = No_response.
+Proof. now destruct paused. Qed.
+
+Theorem running_turn p paused :
+  recommend (Some p) In_progress false paused None = No_response.
+Proof. now destruct paused, p. Qed.
+
+Theorem recovery_iff observed work stop paused blocking :
+  recommend observed work stop paused blocking = Inspect_stall <->
+  blocking = None /\ stop = false /\ observed = Some Crashed /\
+  paused = false /\ work = Not_running.
+Proof.
+  split.
+  - destruct blocking as [[]|]; try discriminate.
+    destruct stop; [destruct observed as [[]|]; discriminate|]. destruct observed as [p|]; [|discriminate].
+    destruct paused; [discriminate|].
+    destruct p, work as [| |[]|]; try discriminate; auto.
+  - intros [-> [-> [-> [-> ->]]]]. reflexivity.
+Qed.
+
+Theorem idle_probe_iff observed work stop paused blocking :
+  recommend observed work stop paused blocking = Inspect_idle <->
+  blocking = None /\ stop = false /\ observed = Some Running /\
+  paused = false /\ work = Waiting_queued true.
+Proof.
+  split.
+  - destruct blocking as [[]|]; try discriminate.
+    destruct stop; [destruct observed as [[]|]; discriminate|]. destruct observed as [p|]; [|discriminate].
+    destruct paused; [discriminate|].
+    destruct p, work as [| |[]|]; try discriminate; auto.
+  - intros [-> [-> [-> [-> ->]]]]. reflexivity.
+Qed.
+
+End Advice.

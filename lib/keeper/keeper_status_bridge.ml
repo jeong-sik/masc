@@ -224,13 +224,10 @@ let operator_blocker_with_code ~code ((kind, reason) as decision : Receipt.opera
     match reason with
     | Reason_provider_attempt_effect_fenced | Reason_tool_correction_lost
     | Reason_terminal_effect_failed ->
-      Option.map
-        (fun cause ->
-           let code =
-             Option.value code ~default:(Receipt.operator_disposition_reason_to_string reason)
-           in
-           effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
-        (Receipt.effect_review_of_disposition decision)
+      Option.bind (Receipt.effect_review_of_disposition decision) (fun cause ->
+        match code with
+        | Some code -> Some (effect_review_blocker ~reason:cause ~code ~detail:None ~runtime_id:None)
+        | None -> surface Blocked_by_effect_review (lazy (Keeper_turn_disposition.effect_review_summary cause)))
     | Reason_authorization_refused ->
       surface Blocked_by_turn_configuration_error
         (lazy "The runtime refused authorization. Check the account and its permissions.")
@@ -263,24 +260,21 @@ let visible_entry (actions : Receipt.operator_actions) registry_entry =
   if actions.reference = Some Receipt.Other_trace then None
   else match actions.report with
   | Active_report _ | Unreported -> registry_entry
-  | Superseded_by_receipt ->
+  | Superseded_by_receipt | Decision_review ->
     Option.map (fun entry -> Keeper_registry_error_tracking.with_failure_reason entry None)
       registry_entry
 ;;
 
-let blocker_with_actions config meta ~registry_entry ~latest_receipt (actions : Receipt.operator_actions) =
-  let from_receipt =
+let blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal
+    (actions : Receipt.operator_actions) =
+  let selected_blocker =
     match actions.report with
     | Active_report _ | Unreported -> None
-    | Superseded_by_receipt ->
-      let code =
-        match latest_receipt () with
-        | Receipt.Latest_receipt row -> Some row.latest_terminal_reason_code
-        | No_receipt | Latest_receipt_undecodable _ | Receipt_store_unreadable _ -> None
-      in
+    | Decision_review | Superseded_by_receipt ->
+      let code = Option.map Keeper_turn_terminal.code terminal in
       Option.bind actions.effective (operator_blocker_with_code ~code)
   in
-  match from_receipt with
+  match selected_blocker with
   | Some surface -> Some { surface; failed_at_unix = None }
   | None -> blocker_of_entry config meta ~registry_entry ~latest_receipt
 ;;
@@ -335,6 +329,8 @@ type runtime_reading =
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
   ; actions : Keeper_execution_receipt.operator_actions
+  ; latest_decision : Yojson.Safe.t option
+  ; turn : Keeper_runtime_trust_turn.t
   }
 
 let trace_changed (reading : runtime_reading) =
@@ -355,43 +351,116 @@ let keepalive_json reading =
   if trace_changed reading then `Null else `Bool reading.keepalive_running
 ;;
 
-let with_read_diagnostics reading json =
-  if not (trace_changed reading) then json
+type turn_problem =
+  { reason : Keeper_attention_reason.t
+  ; detail : string
+  ; completeness : Dashboard_projection_read.completeness
+  }
+
+(* A failed read must be retried. A damaged verdict is a complete
+   observation. Both need inspection before a new turn can be advised. *)
+let turn_problem reading =
+  let unreadable detail =
+    Some { reason = Keeper_attention_reason.Turn_read_failure; detail
+         ; completeness = Dashboard_projection_read.Partial detail }
+  in
+  if trace_changed reading then unreadable trace_changed_reason
   else
+    match reading.turn.issue with
+    | Some (Store_unreadable _ as issue) -> unreadable (Keeper_runtime_trust_turn.issue_to_wire issue)
+    | Some ((Invalid_receipt_disposition | Invalid_decision_terminal | Conflicting_effect_review) as issue) ->
+      Some { reason = Keeper_attention_reason.Invalid_turn_verdict
+           ; detail = Keeper_runtime_trust_turn.issue_to_wire issue
+           ; completeness = Dashboard_projection_read.Complete }
+    | None -> None
+;;
+
+let completeness_of_problem = function
+  | Some problem -> problem.completeness
+  | None -> Dashboard_projection_read.Complete
+;;
+
+let read_completeness reading = completeness_of_problem (turn_problem reading)
+
+let runtime_attention ~(meta : keeper_meta) reading =
+  let attention = attention_of_blocker ~disposition:reading.actions.effective
+      ~wakes_on_its_own:(reading.keepalive_running && not meta.paused) reading.fault in
+  match attention, turn_problem reading with
+  | Attention_blocked _, _ | _, None -> attention, None
+  | (Attention_clear | Attention_retrying), Some problem ->
+    let message = lazy (
+      match Option.bind reading.actions.effective operator_blocker with
+      | Some blocker -> Lazy.force blocker.summary
+      | None -> "Cannot verify the latest turn (" ^ problem.detail ^ "). Inspect the Keeper before retrying.")
+    in
+    Attention_blocked message, Some problem
+;;
+
+let with_read_diagnostics reading json =
+  match read_completeness reading with
+  | Complete -> json
+  | Partial _ as completeness ->
     Dashboard_projection_read.json_with_read_diagnostics
-      { json; completeness = Partial trace_changed_reason; next_deadline_unix = None }
+      { json; completeness; next_deadline_unix = None }
 ;;
 
-let fault_and_keepalive ~registry_entry ~latest_receipt surface =
-  let fault = effective_fault_of_entry ~entry:registry_entry ~latest_receipt surface in
+let fault_and_keepalive ~registry_entry ~latest_receipt ~disposition surface =
   let phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
-  fault, Keeper_status_runtime.keepalive_running_of_phase phase
+  let keepalive = Keeper_status_runtime.keepalive_running_of_phase phase in
+  (* A verified intervention precedes a failure count. It cannot
+     displace a registry or lane failure, or create a registry report. *)
+  let attention_surface =
+    match surface with
+    | Some _ -> surface
+    | None when keepalive -> Option.bind disposition operator_blocker
+    | None -> None
+  in
+  effective_fault_of_entry ~entry:registry_entry ~latest_receipt attention_surface, keepalive
 ;;
 
-let read_runtime ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
+let read_runtime ?decision ?receipt (config : Workspace_utils.config) (meta : keeper_meta) ~registry_entry =
+  let module Turn = Keeper_runtime_trust_turn in
+  let decision = match decision with
+    | Some result -> result
+    | None -> Turn.observe_decision ~config ~keeper_name:meta.name
+  in
   let receipt = match receipt with
     | None -> Receipt.observe_latest config meta.name
     | Some observation -> observation
   in
   let trace_id = trace_of meta in
-  let actions = operator_actions ~trace_id ~registry_entry receipt in
+  let proposed = operator_actions ~trace_id ~registry_entry receipt in
+  let turn = Turn.select ~trace_id ~actions:proposed ~decision ~receipt in
+  let latest_decision = Result.value ~default:None decision in
+  let failure =
+    match registry_entry with
+    | None | Some { last_failure_reason = None; _ } -> Receipt.No_live_failure
+    | Some { failure_precedes_turn = Some inherited; _ } -> Receipt.Inherited_by inherited
+    | Some { failure_precedes_turn = None; _ } -> Receipt.Current_failure
+  in
+  let actions = Turn.select_actions ~failure turn proposed in
   let latest_receipt () =
     Receipt.diagnosis_for_trace ?turn:actions.reference ~trace_id receipt
   in
+  (* Project only the report displaced by the selected evidence.
+     Independent heartbeat failures remain on the observed entry. *)
   let registry_entry = visible_entry actions registry_entry in
   let blocker =
     if actions.reference = Some Receipt.Other_trace then None
-    else blocker_with_actions config meta ~registry_entry ~latest_receipt actions
+    else blocker_with_actions config meta ~registry_entry ~latest_receipt ~terminal:turn.terminal actions
   in
   let surface = Option.map (fun observation -> observation.surface) blocker in
-  let fault, keepalive_running = fault_and_keepalive ~registry_entry ~latest_receipt surface in
-  { registry_entry; blocker; fault; keepalive_running; receipt; actions }
+  let fault, keepalive_running =
+    fault_and_keepalive ~registry_entry ~latest_receipt ~disposition:actions.effective surface
+  in
+  { registry_entry; blocker; fault; keepalive_running; receipt; actions; latest_decision; turn }
 ;;
 
 let observe_runtime config (meta : keeper_meta) =
+  let decision = Keeper_runtime_trust_turn.observe_decision ~config ~keeper_name:meta.name in
   let receipt = Receipt.observe_latest config meta.name in
   let registry_entry = runtime_registry_entry config meta.name in
-  read_runtime ~receipt config meta ~registry_entry
+  read_runtime ~decision ~receipt config meta ~registry_entry
 ;;
 
 let runtime_blocker_observation_opt (config : Workspace_utils.config) (meta : keeper_meta) =
@@ -512,7 +581,14 @@ let attention_of_reading meta reading approval_queue =
       attention_of_surface_reading ~meta ~disposition:reading.actions.effective
         ~keepalive_running:reading.keepalive_running reading.fault approval_queue
     in
-    attention, completeness
+    let problem = turn_problem reading in
+    let attention =
+      match attention with
+      | Some _ -> attention
+      | None -> Option.map (fun problem -> problem.reason) problem
+    in
+    attention, Dashboard_projection_read.combine_completeness
+      (completeness_of_problem problem) completeness
 ;;
 
 let attention_fields_json_of
@@ -606,12 +682,11 @@ let attention_fields_with_runtime_trust attention_fields runtime_trust =
       match List.assoc_opt "next_human_action" attention_fields with
       | Some (`String value) when String.trim value <> "" -> Some value
       | _ ->
+        (* The last terminal action is history. Only the current verdict can
+           authorize a retry, including after a failed evidence read. *)
         (match json_string_opt_member runtime_trust "next_human_action" with
          | Some _ as value -> value
-         | None ->
-           (match json_string_opt_member runtime_trust "latest_next_action" with
-            | Some _ as value -> value
-            | None -> Some "inspect_keeper_runtime_trust"))
+         | None -> Some Keeper_attention_reason.inspect_runtime_trust)
     in
     let attention_fields = assoc_upsert attention_fields "needs_attention" (`Bool true) in
     let attention_fields =

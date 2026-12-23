@@ -875,7 +875,7 @@ type observed_row =
 
 type latest_observation =
   { row : observed_row option
-  ; diagnosis : latest_receipt_reading Lazy.t
+  ; diagnosis : (latest_receipt_reading Lazy.t, Dated_jsonl.read_error) result
   }
 
 type reference_turn = Keeper_row_facts.reference_turn =
@@ -887,6 +887,7 @@ type intervention_state =
   | Unreported
   | Active_report of intervention
   | Superseded_by_receipt
+  | Decision_review
 
 type operator_actions =
   { recorded : operator_disposition option
@@ -903,7 +904,8 @@ let recorded_at row =
 ;;
 
 let applies_to_turn ~trace_id ~reference observation =
-  Option.exists (fun row ->
+  Result.is_ok observation.diagnosis
+  && Option.exists (fun row ->
     Keeper_row_facts.belongs_to_turn ~trace_id ~reference ~number_key:"turn_count"
       ~observed_at:recorded_at row.json) observation.row
 ;;
@@ -920,6 +922,13 @@ let replaces_report intervention (kind, _reason) =
     kind = Disp_effect_review_required || kind = Disp_operator_action_required
 ;;
 
+(* A matching clock can select a legacy record, but only the explicit
+   pair written by this turn can displace a live report. *)
+let on_reported_turn ~key (trace, number) json =
+  Keeper_row_facts.trace_id json = Some (Keeper_id.Trace_id.to_string trace)
+  && Keeper_row_facts.turn_number key json = Some number
+;;
+
 let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
   let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
   let receipt_current = applies_to_turn ~trace_id ~reference:turn observation in
@@ -927,8 +936,7 @@ let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observ
     match failure_precedes_turn, observation.row with
     | Some (trace, number), Some row
       when receipt_current && Option.exists (replaces_report intervention) recorded ->
-      Keeper_row_facts.trace_id row.json = Some (Keeper_id.Trace_id.to_string trace)
-      && Keeper_row_facts.turn_number "turn_count" row.json = Some number
+      on_reported_turn ~key:"turn_count" (trace, number) row.json
     | Some _, Some _ | None, _ | Some _, None -> false
   in
   let report, effective =
@@ -940,8 +948,41 @@ let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observ
   { recorded; effective; reference = turn; receipt_current; report }
 ;;
 
+type failure_standing =
+  | No_live_failure
+  | Current_failure
+  | Inherited_by of (Keeper_id.Trace_id.t * int)
+
+let select_turn_actions actions ~failure ~receipt_selected ~decision_review =
+  let receipt_current = actions.receipt_current && receipt_selected in
+  let follows_failure json =
+    match failure with
+    | No_live_failure -> true
+    | Current_failure -> false
+    | Inherited_by turn -> on_reported_turn ~key:"turn_id" turn json
+  in
+  let report, effective =
+    match decision_review with
+    | Some (row, reason) when follows_failure row ->
+      Decision_review, Some (intervention_disposition (Review_effect reason))
+    | Some _ | None ->
+      (match actions.report with
+       | Active_report _ -> actions.report, actions.effective
+       | Unreported | Superseded_by_receipt | Decision_review ->
+         if receipt_current && Option.is_none decision_review then actions.report, actions.effective
+         else Unreported, None)
+  in
+  { actions with receipt_current; report; effective }
+;;
+
+let diagnosis observation =
+  match observation.diagnosis with
+  | Ok reading -> Lazy.force reading
+  | Error error -> Receipt_store_unreadable error
+;;
+
 let diagnosis_for_trace ?turn ~trace_id observation =
-  match Lazy.force observation.diagnosis with
+  match diagnosis observation with
   | (Receipt_store_unreadable _ | No_receipt) as result -> result
   | (Latest_receipt _ | Latest_receipt_undecodable _) as result ->
     if applies_to_turn ~trace_id ~reference:turn observation then result else No_receipt
@@ -996,7 +1037,12 @@ let read_latest_receipt config keeper_name =
 let observe_latest config keeper_name =
   let source = newest_receipt_row config keeper_name in
   let row = Option.map observe_row (json_of_latest source) in
-  { row; diagnosis = lazy (strict_reading (Result.map (fun _ -> row) source)) }
+  let diagnosis =
+    match source with
+    | Ok _ -> Ok (lazy (strict_reading (Ok row)))
+    | Error (_, error) -> Error error
+  in
+  { row; diagnosis }
 ;;
 
 let latest_json_by_keeper (config : Workspace.config) keeper_names =

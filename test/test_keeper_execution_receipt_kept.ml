@@ -178,10 +178,10 @@ let test_observation_stays_with_its_row () =
     Receipt.append config (receipt ~ended_at:first);
     let held = Receipt.observe_latest config keeper_name in
     Receipt.append config (receipt ~ended_at:second);
-    (match empty.row, Lazy.force empty.diagnosis with
+    (match empty.row, Receipt.diagnosis empty with
      | None, Receipt.No_receipt -> ()
      | _ -> fail "a later append filled an empty observation");
-    match held.row, Lazy.force held.diagnosis with
+    match held.row, Receipt.diagnosis held with
     | Some row, Receipt.Latest_receipt summary ->
       check (option string) "source receipt" (Some first)
         (Json_util.assoc_string_opt "ended_at" row.json);
@@ -240,7 +240,7 @@ let test_a_store_the_strict_read_refuses () =
       (latest_json_ended_at config);
     let captured = Receipt.observe_latest config keeper_name in
     Sys.remove foreign;
-    (match captured.row, Lazy.force captured.diagnosis with
+    (match captured.row, Receipt.diagnosis captured with
      | Some row, Receipt.Receipt_store_unreadable _ ->
        check (option string) "lenient evidence and strict refusal coexist"
          (Some first) (Json_util.assoc_string_opt "ended_at" row.json)

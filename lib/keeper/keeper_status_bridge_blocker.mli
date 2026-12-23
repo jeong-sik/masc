@@ -98,6 +98,9 @@ val owner_of_class : runtime_blocker_class -> fault_owner
 val reason_spends_the_runtime :
   Keeper_execution_receipt.operator_disposition_reason -> bool
 
+val receipt_waits_on_person : Keeper_execution_receipt.operator_disposition option -> bool
+(** A verified decision requires operator intervention or has exhausted its runtime. *)
+
 (** [disposition] is the newest receipt's disposition kind and reason, when
     the receipt names them. A kind only a person resolves, or a reason that
     says the runtime is spent, turns a fault the next attempt would clear

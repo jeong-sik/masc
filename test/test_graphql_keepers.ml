@@ -174,16 +174,20 @@ let test_roster_receipt_and_live_action () =
               ; "runtime", `Assoc [ "lane_evidence", `Null ] ])
   in
   let open Yojson.Safe.Util in
-  let read ~review () =
+  let observation () =
     let result = exec_ok ~config
       {|query { keepers(fresh: true, name: "receipt-action") {
            members { observation { ... on KeeperRosterReady {
              operatorDisposition operatorDispositionReason receiptDisposition { kind reason }
+             attention { state summary }
            } } }
          } }|} in
     Alcotest.(check (list string)) "query resolves" [] (error_messages result);
-    let row = result |> member "data" |> member "keepers" |> member "members" |> index 0
-      |> member "observation" in
+    result |> member "data" |> member "keepers" |> member "members" |> index 0
+      |> member "observation"
+  in
+  let read ~review () =
+    let row = observation () in
     Alcotest.(check (option string)) "current review"
       (if review then Some "effect_review_required" else None)
       (row |> member "operatorDisposition" |> to_string_option);
@@ -202,7 +206,25 @@ let test_roster_receipt_and_live_action () =
   Alcotest.(check bool) "the old receipt remains history when the current failure clears"
     true (read ~review:false () = recorded);
   append "healthy";
-  Alcotest.(check bool) "contradictory evidence" true (read ~review:false () = `Null)
+  Alcotest.(check bool) "contradictory evidence" true (read ~review:false () = `Null);
+  Dated_jsonl.append receipt
+    (`Assoc [ "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+            ; "turn_count", `Int 43; "ended_at", `String "2026-10-20T00:00:01Z"
+            ; "operator_disposition", `String "pass"; "operator_disposition_reason", `String "healthy" ]);
+  let action row = row |> member "operatorDisposition" |> to_string_option in
+  Alcotest.(check (option string)) "verified pass" (Some "pass") (action (observation ()));
+  let decisions = Keeper_types_support.keeper_decision_log_path config name in
+  mkdir_p decisions;
+  let partial = observation () in
+  Alcotest.(check (option string)) "unverified pass" None (action partial);
+  Alcotest.(check string) "receipt history stays intact" "PASS"
+    (partial |> member "receiptDisposition" |> member "kind" |> to_string);
+  Alcotest.(check string) "attention distinguishes a read failure" "BLOCKED"
+    (partial |> member "attention" |> member "state" |> to_string);
+  Alcotest.(check bool) "the read failure has a summary" true
+    (Option.is_some (partial |> member "attention" |> member "summary" |> to_string_option));
+  Unix.rmdir decisions;
+  Alcotest.(check (option string)) "verified on repair" (Some "pass") (action (observation ()))
 
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->

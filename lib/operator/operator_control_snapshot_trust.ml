@@ -44,24 +44,24 @@ let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
-(* Revalidate invalid rows until the key includes the turn evidence.
-   A partial projection must never become a complete cache hit. *)
+(* A partial projection must never become a complete cache hit. *)
 exception Uncached_observation of Dashboard_projection_read.observation
 
 let load_compact read_policy (source : Trust.summary_source) =
   let read () = compact_observation (source.read_summary ()) in
   match read_policy with
   | Dashboard_projection_read.Current -> Ok (read ())
-  | Reuse when Keeper_status_bridge.trace_changed (source.read_runtime ()) -> Ok (read ())
+  | Reuse when Keeper_status_bridge.read_completeness (source.read_runtime ()) <> Complete ->
+    Ok (read ())
   | Reuse ->
     (* Even on a hit, pair the lookup key with the registration this very
        row observed. A name lookup before forcing the runtime can race it. *)
     let key = compact_key (source.observed_identity ()) in
     let fill () =
       let observation = read () in
-      match observation.completeness, Json_util.assoc_member_opt "turn_issue" observation.json with
-      | Complete, (None | Some `Null) -> observation.json
-      | Complete, Some _ | Partial _, _ -> raise_notrace (Uncached_observation observation)
+      match observation.completeness with
+      | Complete -> observation.json
+      | Partial _ -> raise_notrace (Uncached_observation observation)
     in
     match Dashboard_cache.get_or_compute_fresh key
             ~ttl:compact_runtime_trust_cache_ttl_sec

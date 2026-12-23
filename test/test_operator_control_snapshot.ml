@@ -937,10 +937,16 @@ let test_current_nested_reads_observe_actual_commits_inside_the_request_ttl () =
           ; "ts_unix", `Float (Time_compat.now ())
           ; "terminal_reason", `Assoc [ "code", `String "success" ]
           ]);
-      Alcotest.(check bool) "a decision-log write leaves the reuse key unchanged" true
-        (trust Reuse = initial_trust);
-      Alcotest.(check string) "Current reads the committed terminal decision" "success"
-        Yojson.Safe.Util.(trust Current |> member "latest_terminal_reason" |> member "code" |> to_string);
+      let terminal json =
+        match Yojson.Safe.Util.member "latest_terminal_reason" json with
+        | `Null -> None
+        | reason -> Yojson.Safe.Util.(reason |> member "code" |> to_string_option)
+      in
+      Alcotest.(check (option string)) "no terminal decision before the write" None
+        (terminal initial_trust);
+      List.iter (fun policy ->
+        Alcotest.(check (option string)) "a new decision invalidates both reads" (Some "success")
+          (terminal (trust policy))) [Reuse; Current];
       let before_audit = trust Reuse in
       (* An audit append does not change the lane's registration. Only a
          Current read bypasses this still-valid compact cache entry. *)

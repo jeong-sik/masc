@@ -12,7 +12,8 @@ type error = Addon_records.Errors.log_error
 
 val recovered : Operator_quiz_grading.item -> Iana_zone.t -> (bool option, [> error ]) result
 (** Whether the first graded attempt on a later local day than the item's
-    first such miss was correct; [None] when no miss has a later-day attempt. *)
+    first such miss was correct; [None] when no miss has a later-day attempt.
+    [Quiz_grade_laws.recovered] decides it from the days. *)
 
 val scorecard_rows : Session.t list -> Iana_zone.t -> (Operator_quiz_row.t list, [> error ]) result
 (** One [quiz/scorecard] row per window, [day], [7d], [30d] and [all]: the

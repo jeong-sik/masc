@@ -27,4 +27,9 @@ Extraction "quiz_grade_laws.ml"
   graded
   is_a_try
   owed
-  streak.
+  streak
+  tallied
+  in_the_score
+  recovered
+  scored_in
+  most_missed.

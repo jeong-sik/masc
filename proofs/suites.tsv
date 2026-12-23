@@ -62,7 +62,7 @@ proofs/browser_input	MascBrowserInput	BrowserInputLaws.v	browser_input_laws	lib/
 proofs/browser_opening	MascBrowserOpening	BrowserOpeningLaws.v	browser_opening_laws	lib/browser_opening_laws	6
 proofs/browser_space	MascBrowserSpace	BrowserSpaceLaws.v	browser_space_laws	lib/browser_space_laws	10
 proofs/browser_outcome	MascBrowserOutcome	BrowserOutcomeLaws.v	browser_outcome_laws	lib/browser_outcome_laws	8
-proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	11
+proofs/quiz_grades	MascQuizGrades	QuizGradeLaws.v	quiz_grade_laws	lib/quiz_grade_laws	16
 proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125
 proofs/camera_preview	MascCameraPreview	CameraPreviewLaws.v	camera_preview_laws	lib/camera_worker	14
 proofs/machine_pad	MascMachinePad	MachinePadLaws.v	machine_pad_laws	lib/machine_pad_laws	16

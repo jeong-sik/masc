@@ -7,7 +7,7 @@
  */
 
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
-import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, stripAnsi } from '../../../core/setup-login-stream'
+import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath } from '../../../core/setup-login-stream'
 import { apiGet } from '../../../core/transport'
 import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
@@ -20,10 +20,12 @@ export type SignInEvent =
   | { readonly kind: 'page'; readonly url: string }
   /** What to type on that page. */
   | { readonly kind: 'code'; readonly code: string }
-  /** What the program shows. A `whole` one replaces what it showed before, and another is added to it. */
-  | { readonly kind: 'text'; readonly text: string; readonly whole: boolean }
-  /** The program takes a line. After one is sent, it does again once this comes. */
-  | { readonly kind: 'asks' }
+  /** Another piece of what the program writes. */
+  | { readonly kind: 'output'; readonly text: string }
+  /** The whole screen of a program that runs in a terminal. It replaces the one before. */
+  | { readonly kind: 'screen'; readonly text: string }
+  /** The line that was sent has reached the program. It does not say that the program asks for another. */
+  | { readonly kind: 'delivered' }
 
 export type SignInEnd =
   | { readonly kind: 'done'; readonly id: string }
@@ -74,11 +76,11 @@ export function readSignInEvent(name: string, data: string): SignInRead | null {
     }
     case 'output':
     case 'screen': {
-      const shown = text(raw.text)
-      return shown === null ? null : { kind: 'text', text: stripAnsi(shown), whole: name === 'screen' }
+      const written = text(raw.text)
+      return written === null ? null : { kind: name, text: written }
     }
     case 'input_ready':
-      return { kind: 'asks' }
+      return { kind: 'delivered' }
     case 'complete': {
       const id = text(raw.login_id)
       return id === null ? null : { kind: 'done', id }

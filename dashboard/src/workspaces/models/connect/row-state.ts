@@ -54,8 +54,8 @@ export type Undone =
 /** What the last press came to, where the account itself does not show it. */
 export type RowOutcome =
   | { readonly kind: 'undone'; readonly act: Act; readonly why: Undone }
-  /** No answer came, and the settings do not tell whether it was done. The account is asked then. */
-  | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'replace_key' }
+  /** No answer came, and the settings do not tell whether it was done. An account that is here is asked then. */
+  | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' }
   /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */
   | { readonly kind: 'perhaps'; readonly account: string; readonly put: Put; readonly first: FirstModel | null }
   | { readonly kind: 'taken_back'; readonly warnings: readonly string[] }

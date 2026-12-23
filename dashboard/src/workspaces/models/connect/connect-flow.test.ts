@@ -182,7 +182,7 @@ it.each([
 it('asks the account when a login for it was cut off, and connects none by such a login', async () => {
   const { server, flow, row, onFailed } = start(BEFORE, [], { signIn: async () => ({ kind: 'unheard' }) })
   await flow.signInAgain(ROW, 'glm-1')
-  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in' }, account: { name: 'glm-1', check: { kind: 'over' } } })
+  expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in_again' }, account: { name: 'glm-1', check: { kind: 'over' } } })
   await flow.signIn(ROW, 'glm', BY_KEY)
   expect(row()).toMatchObject({ outcome: { kind: 'unheard', act: 'sign_in' }, account: null })
   expect(server.connect).not.toHaveBeenCalled()

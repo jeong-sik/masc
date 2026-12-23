@@ -153,6 +153,10 @@ function reasonsOf(why: Undone, settings: ModelSettings): readonly string[] {
 
 const UNKNOWN: Readonly<Record<Extract<RowOutcome, { readonly kind: 'unheard' }>['act'], BilingualCopy>> = {
   sign_in: {
+    ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다. 위 목록에 나타나면 그것을 연결하세요.',
+    en: 'The connection was cut. The login may have gone through. If it shows up in the list above, connect it there.',
+  },
+  sign_in_again: {
     ko: '서버와 연결이 끊겼습니다. 로그인이 됐을 수도 있습니다.',
     en: 'The connection was cut. The login may have gone through.',
   },

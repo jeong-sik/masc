@@ -49,7 +49,7 @@ it('ends with the login the account is connected by, or with the reason it did n
   }
 
   const done = await run(frames(['started', { login_id: 'l1' }], ['device_code', { code: 'AB-12' }], ['input_ready', {}], ['complete', { login_id: 'l1' }]))
-  expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'asks' }] })
+  expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
   expect((await run(frames(['started', { login_id: 'l1' }], ['error', { message: 'cancelled there' }]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
   expect((await run('')).end).toEqual({ kind: 'failed', message: '' })
 })

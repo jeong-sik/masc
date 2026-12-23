@@ -169,7 +169,7 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     })
     if (end.kind === 'failed') fail(row, attempt, 'sign_in', end)
     if (end.kind === 'unheard') {
-      tell(row, attempt, { kind: 'unheard', act: 'sign_in' })
+      tell(row, attempt, { kind: 'unheard', act: 'account' in who ? 'sign_in_again' : 'sign_in' })
       if (!isClosed) onFailed()
     }
     return signal.aborted ? { kind: 'stopped' } : end
@@ -226,13 +226,13 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
       const { phase } = stateOf(row)
       const attempt = attempts.get(row)
       if (phase.kind !== 'signing_in' || phase.login.id === null || !attempt) return
-      const update = (change: Partial<LoginView>) => {
+      const update = (sent: LoginView['sent']) => {
         const now = stateOf(row).phase
-        if (now.kind === 'signing_in') attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, ...change } } })
+        if (now.kind === 'signing_in') attempt.put({ phase: { kind: 'signing_in', login: { ...now.login, sent } } })
       }
-      update({ asks: false, unsent: null })
-      const unsent = await server.say(phase.login.id, line)
-      if (unsent !== null) update({ asks: true, unsent })
+      update({ kind: 'sending' })
+      const why = await server.say(phase.login.id, line)
+      if (why !== null) update({ kind: 'not_sent', why })
     },
     async ask(row, name) {
       const account = inHand(row, name)

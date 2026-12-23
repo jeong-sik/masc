@@ -848,7 +848,7 @@ let setup ?(docker = "docker") () =
         | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
           Error
             (Image_not_built
-               { image = image_name; reason = "docker build " ^ With_process.status_phrase status })
+               { image = image_name; reason = "docker build " ^ Process_exit_text.of_status status })
         | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
           Error (Image_not_built { image = image_name; reason = Local_io_failure.detail exn })
       in

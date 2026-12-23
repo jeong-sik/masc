@@ -394,7 +394,7 @@ let runtime_toml_media_lane_with_global_outside =
 default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
@@ -422,9 +422,6 @@ steps = [
   { service = "primary", model = "text_model" },
   { service = "lanevision", model = "vision_model" },
 ]
-
-[runtime.orders.outsidevision]
-steps = [{ service = "outsidevision", model = "vision_model" }]
 
 [runtime.services.primary.models.text_model]
 max-context = 200000
@@ -456,7 +453,7 @@ let runtime_toml_media_lane_with_two_vision_candidates =
 default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
@@ -491,9 +488,6 @@ steps = [
   { service = "lanevision", model = "vision_model" },
   { service = "backupvision", model = "vision_model" },
 ]
-
-[runtime.orders.outsidevision]
-steps = [{ service = "outsidevision", model = "vision_model" }]
 
 [runtime.services.primary.models.text_model]
 max-context = 200000

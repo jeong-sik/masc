@@ -63,11 +63,12 @@ let vision_model ?effort () =
   | None -> "vision-request-model"
   | Some effort -> "vision-request-model-" ^ effort
 
+(* [vision_reader] is the account that reads the images. *)
 let runtime_config ?effort ~command ~fallback ?(include_fallback = true)
     ?(vision_input = true) ?vision_reader () =
   let step account =
     Printf.sprintf
-      {|steps = [{ service = "codex", model = "vision-request-model", accounts = [%S]%s }]|}
+      {|{ service = "codex", model = "vision-request-model", accounts = [%S]%s }|}
       account
       (match effort with
        | None -> ""
@@ -76,12 +77,12 @@ let runtime_config ?effort ~command ~fallback ?(include_fallback = true)
   let media_section =
     match vision_reader with
     | None -> ""
-    | Some id -> Printf.sprintf "[runtime.media]\nvision_reader = %S\n" id
+    | Some account -> Printf.sprintf "[runtime.media]\nvision_reader = %s\n" (step account)
   in
   let fallback_section =
     if include_fallback then
       Printf.sprintf
-        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\nmax-concurrent = 2\n[runtime.orders.fallback]\n%s\n"
+        "[providers.fallback]\nprotocol = \"codex-app-server\"\ncommand = %S\nmax-concurrent = 2\n[runtime.orders.fallback]\nsteps = [%s]\n"
         fallback (step "fallback")
     else ""
   in
@@ -93,17 +94,13 @@ max-concurrent = 2
 [runtime]
 default = "main"
 [runtime.orders.main]
-%s
+steps = [%s]
 %s
 [runtime.services.codex.models.vision-request-model]
 max-context = 400000
 [runtime.services.codex.models.vision-request-model.capabilities]
 supports-image-input = %b
-%s
-[runtime.exact_output_lanes.verifier_exact]
-slots = [%S]
-|} command (step "official") fallback_section vision_input media_section
-    ("official." ^ vision_model ?effort ())
+%s|} command (step "official") fallback_section vision_input media_section
 
 let with_fixture mode test =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -154,7 +151,7 @@ let records path = In_channel.with_open_bin path In_channel.input_lines
 let request name rows = List.find (fun row -> member "method" row = `String name) rows
 
 let test_response mode = with_fixture mode @@ fun ~root:_ ~load ~run ~execute:_ ~capture ~fallback_capture:_ ->
-  load ~include_fallback:false ~vision_reader:"official.vision-request-model" ();
+  load ~include_fallback:false ~vision_reader:"official" ();
   (match mode, run () with
    | "valid", V.Vo_ok reading ->
      check string "validated text" "A red pixel." reading.text;
@@ -191,7 +188,7 @@ let test_selection () = with_fixture "malformed" @@ fun ~root:_ ~load ~run ~exec
   load ~vision_input:false ();
   (match run () with V.Vo_no_runtime _ -> () | _ -> fail "non-vision runtime leaked into vision candidates");
   check bool "no non-vision dispatch" false (Sys.file_exists capture);
-  load ~vision_reader:"official.vision-request-model" ();
+  load ~vision_reader:"official" ();
   (match run ~runtime_id:"official.vision-request-model" () with
    | V.Vo_invalid_structured_response _ -> () | _ -> fail "explicit selection unexpectedly succeeded");
   check bool "explicit runtime never falls back" false (Sys.file_exists fallback_capture);
@@ -240,7 +237,7 @@ let test_transport_failure mode = with_fixture mode @@ fun ~root:_ ~load ~run ~e
 let test_reasoning_metadata_refusal mode =
   with_fixture mode @@ fun ~root:_ ~load ~run ~execute ~capture ~fallback_capture ->
   let effort = "ultra" in
-  load ~effort ~include_fallback:false ~vision_reader:("official." ^ vision_model ~effort ()) ();
+  load ~effort ~include_fallback:false ~vision_reader:"official" ();
   let execution = execute () in
   check bool "metadata refusal is proven before any effect" true
     (execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
@@ -300,8 +297,6 @@ supports-image-input = true
 max-context = 400000
 [runtime.services.codex.models.vision-request-model.capabilities]
 supports-image-input = true
-[runtime.exact_output_lanes.verifier_exact]
-slots = ["fallback.vision-request-model"]
 |} command fallback in
   let config_path = Filename.concat root "runtime.toml" in
   write config_path config_text;

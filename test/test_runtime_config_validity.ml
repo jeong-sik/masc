@@ -1079,49 +1079,51 @@ let test_model_without_reasoning_effort_leaves_it_unset () =
          (model.Runtime_schema.reasoning_effort = None)
      | _ -> fail "exactly one model must parse")
 
+(* What the one service of a text says of its one model. *)
+let described_model_spec (config : Runtime_schema.config) =
+  match config.orders.services with
+  | [ { Runtime_schema.models = [ { Runtime_schema.spec; _ } ]; _ } ] -> spec
+  | _ -> fail "exactly one service must describe exactly one model"
+
+let described_probe_config accepted_efforts =
+  Printf.sprintf
+    {|
+[providers.local]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+
+[runtime.services.local.models.probe]
+tools-support = true
+
+[runtime.services.local.models.probe.capabilities]
+accepted-reasoning-efforts = %s
+|}
+    accepted_efforts
+
 (* [accepted-reasoning-efforts] answers the pre-dispatch refusal an
    uncatalogued model on a categorical effort wire otherwise gets: the list
    is what the dispatch check reads, so it has to reach the capabilities
    block as the typed ladder rather than as loose strings. *)
 let test_model_accepted_reasoning_efforts_parse_into_the_typed_list () =
-  let config =
-    {|
-[models.probe]
-api-name = "probe"
-
-[models.probe.capabilities]
-accepted-reasoning-efforts = ["low", "high", "max"]
-|}
-  in
+  let config = described_probe_config {|["low", "high", "max"]|} in
   match Runtime_toml.parse_string config with
   | Error _ -> fail "a capabilities block declaring accepted efforts must parse"
   | Ok parsed ->
-    (match parsed.Runtime_schema.models with
-     | [ model ] ->
-       (match model.Runtime_schema.capabilities with
-        | None -> fail "the capabilities block must parse"
-        | Some caps ->
-          check
-            bool
-            "accepted-reasoning-efforts reaches the capabilities as the typed ladder"
-            true
-            (caps.Runtime_schema.accepted_reasoning_efforts
-             = Some
-                 [ Llm_provider.Reasoning_effort.Low
-                 ; Llm_provider.Reasoning_effort.High
-                 ; Llm_provider.Reasoning_effort.Max ]))
-     | _ -> fail "exactly one model must parse")
+    (match (described_model_spec parsed).Runtime_schema.capabilities with
+     | None -> fail "the capabilities block must parse"
+     | Some caps ->
+       check
+         bool
+         "accepted-reasoning-efforts reaches the capabilities as the typed ladder"
+         true
+         (caps.Runtime_schema.accepted_reasoning_efforts
+          = Some
+              [ Llm_provider.Reasoning_effort.Low
+              ; Llm_provider.Reasoning_effort.High
+              ; Llm_provider.Reasoning_effort.Max ]))
 
 let test_model_accepted_reasoning_efforts_reject_unknown_value_at_load () =
-  let config =
-    {|
-[models.probe]
-api-name = "probe"
-
-[models.probe.capabilities]
-accepted-reasoning-efforts = ["low", "turbo"]
-|}
-  in
+  let config = described_probe_config {|["low", "turbo"]|} in
   match Runtime_toml.parse_string config with
   | Ok _ -> fail "an unknown accepted effort must be rejected at load"
   | Error errors ->
@@ -1205,26 +1207,54 @@ let test_model_with_turn_timeout_fails_to_load () =
          errors)
   | Ok _ -> fail "a model row with turn-timeout-s must fail to load"
 
+(* An account of each kind, and the models the steps of a job name. *)
+let job_accounts =
+  {|[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+exact-body-timeout-s = 120.0
+
+[providers.client]
+protocol = "claude-code"
+command = "claude"
+max-concurrent = 1
+
+[runtime.services.own.models.small]
+max-context = 8192
+tools-support = false
+
+[runtime.services.own.models.large]
+max-context = 8192
+tools-support = false
+
+|}
+;;
+
+let small_step = {|{ service = "own", model = "small" }|}
+let large_step = {|{ service = "own", model = "large" }|}
+let client_step = {|{ service = "claude-code", model = "opus" }|}
+let steps_line steps = Printf.sprintf "steps = [%s]\n" (String.concat ", " steps)
+
 let test_exact_lane_activity_preserves_configuration () =
   let parse lane body = Runtime_toml.parse_string
-    ("[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
+    (job_accounts ^ "[runtime.exact_output_lanes." ^ lane ^ "]\n" ^ body) in
   let one body = match parse "librarian_exact" body with
     | Ok config -> (match config.Runtime_schema.exact_output_lane_decls with
       | [lane] -> lane | _ -> fail "expected one lane")
     | Error _ -> fail "lane activity did not parse" in
-  let original = one "slots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let configured = steps_line [ large_step; client_step; small_step ] ^ "max_output_tokens=123\n" in
+  let original = one configured in
   check bool "omission accepts existing configuration" true original.enabled;
-  let off = one "enabled=false\nslots=[\"slot-b\",\"cli\",\"slot-a\"]\nthinking=false\nmax_output_tokens=123\n" in
+  let off = one ("enabled=false\n" ^ configured) in
   check bool "disable changes only activity" true
     (Runtime_schema.equal_exact_output_lane_decl {original with enabled=false} off);
   check bool "off can be configured before selecting candidates" false (one "enabled=false\n").enabled;
   List.iter (fun (lane,body) -> match parse lane body with
     | Error _ -> () | Ok _ -> fail "invalid activity accepted")
-    ["librarian_exact", "enabled=\"false\"\nslots=[\"slot\"]\n";
+    ["librarian_exact", "enabled=\"false\"\n" ^ steps_line [ small_step ];
      "librarian_exact", "enabled=true\n";
-     "librarian_exact", "enabled=false\nslots=[\"duplicate\",\"duplicate\"]\n";
-     "board_attention_exact", "enabled=false\nslots=[\"slot\"]\n";
-     "hitl_auto_judge", "enabled=false\nslots=[\"slot\"]\n"]
+     "board_attention_exact", "enabled=false\n" ^ steps_line [ small_step ];
+     "hitl_auto_judge", "enabled=false\n" ^ steps_line [ small_step ]]
 ;;
 
 let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
@@ -1239,12 +1269,17 @@ let test_exact_output_lane_config_is_ordered_and_rejects_duplicates () =
         check (list string) "declaration order is preserved"
           [ "slot-b"; "slot-a" ] lane.slot_ids
       | _ -> fail "exactly one exact-output lane must parse"));
-  let duplicate =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\", \"slot-a\"]\n"
-  in
-  match Runtime_toml.parse_string duplicate with
-  | Error _ -> ()
-  | Ok _ -> fail "duplicate exact-output slots must fail config parsing"
+  List.iter
+    (fun activity ->
+       match
+         Runtime_toml.parse_string
+           (Printf.sprintf
+              "[runtime.exact_output_lanes.librarian_exact]\n%sslots = [\"slot-a\", \"slot-a\"]\n"
+              activity)
+       with
+       | Error _ -> ()
+       | Ok _ -> fail "duplicate exact-output slots must fail config parsing")
+    [ ""; "enabled = false\n" ]
 
 (* An exact lane writes every slot in one [slots] list, in walk order, and
    the parser keeps that order whatever the ids name: their kind comes from
@@ -1289,9 +1324,10 @@ let test_exact_output_lane_slots_mix_kinds_in_order () =
 
 let test_exact_output_lane_rejects_unknown_key () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\n\
-     slots = [\"slot-a\"]\n\
-     slost = [\"slot-b\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "max_output_token = 4096\n"
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1300,7 +1336,7 @@ let test_exact_output_lane_rejects_unknown_key () =
          (fun (error : Runtime_toml.parse_error) ->
             String.equal
               error.path
-              "runtime.exact_output_lanes.librarian_exact.slost")
+              "runtime.exact_output_lanes.librarian_exact.max_output_token")
          errors)
   | Ok _ -> fail "unknown exact-output lane key must fail config parsing"
 
@@ -1326,8 +1362,7 @@ let test_a_runtime_toml_with_the_slack_poll_keys_loads () =
    table under any other name published and then showed nowhere. *)
 let test_exact_output_lane_rejects_unknown_lane_id () =
   let config =
-    "[runtime.exact_output_lanes.librarain_exact]\n\
-     slots = [\"slot-a\"]\n"
+    job_accounts ^ "[runtime.exact_output_lanes.librarain_exact]\n" ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1346,11 +1381,16 @@ let test_exact_output_lane_rejects_unknown_lane_id () =
    and was ignored without a word. *)
 let test_addon_exact_output_lanes_load_with_builtin_rules () =
   let config =
-    "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"slot-a\"]\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.author]\nslots = [\"slot-a\", \"rt.x\"]\n\
-     max_output_tokens = 8192\n\n\
-     [runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\nslots = [\"slot-b\"]\n\n\
-     [runtime.addon_exact_lanes.\"team.quiz\".author]\nslots = [\"slot-a\"]\n"
+    job_accounts
+    ^ "[runtime.exact_output_lanes.librarian_exact]\n"
+    ^ steps_line [ small_step ]
+    ^ "[runtime.addon_exact_lanes.operator-quiz.author]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "max_output_tokens = 8192\n"
+    ^ "[runtime.addon_exact_lanes.operator-quiz.grade]\nenabled = false\n"
+    ^ steps_line [ large_step ]
+    ^ "[runtime.addon_exact_lanes.\"team.quiz\".author]\n"
+    ^ steps_line [ small_step ]
   in
   match Runtime_toml.parse_string config with
   | Error errors ->
@@ -1367,7 +1407,7 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
           (Runtime_schema.exact_lane_owner_of_key (key lane) = Some lane.owner))
       lanes;
     let find wanted = List.find (fun lane -> key lane = wanted) lanes in
-    check (list string) "an add-on lane keeps its slots in order" [ "slot-a"; "rt.x" ]
+    check (list string) "an add-on lane keeps its steps in order" [ "own.small"; "client.opus" ]
       (find "operator-quiz/author").slot_ids;
     check (option int) "and its output budget" (Some 8192) (find "operator-quiz/author").max_output_tokens;
     check bool "an add-on lane may be off: none is required" false (find "operator-quiz/grade").enabled;
@@ -1382,7 +1422,11 @@ let test_addon_exact_output_lanes_load_with_builtin_rules () =
         "an upper-case output", "quiz", "Author" ]
 
 let test_curator_models_belong_to_the_actual_installation () =
-  let retired = "[runtime.exact_output_lanes.workspace_curator_exact]\nslots = [\"model.http\"]\n" in
+  let retired =
+    job_accounts
+    ^ "[runtime.exact_output_lanes.workspace_curator_exact]\n"
+    ^ steps_line [ small_step ]
+  in
   (match Runtime_toml.parse_string retired with
    | Ok _ -> fail "a retained observation cannot configure a builtin model route"
    | Error errors ->
@@ -1390,8 +1434,12 @@ let test_curator_models_belong_to_the_actual_installation () =
        (List.exists (fun (error : Runtime_toml.parse_error) ->
           String.equal error.path "runtime.exact_output_lanes.workspace_curator_exact") errors));
   let source =
-    "[runtime.addon_exact_lanes.\"custom.curator\".classification]\nslots = [\"model.classify\", \"cli.classify\"]\n\n\
-     [runtime.addon_exact_lanes.\"custom.curator\".briefing]\nslots = [\"model.brief\", \"cli.brief\"]\n" in
+    job_accounts
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".classification]\n"
+    ^ steps_line [ small_step; client_step ]
+    ^ "[runtime.addon_exact_lanes.\"custom.curator\".briefing]\n"
+    ^ steps_line [ large_step; client_step ]
+  in
   match Runtime_toml.parse_string source with
   | Error _ -> fail "actual installation output routes must parse"
   | Ok config ->
@@ -1406,29 +1454,32 @@ let test_curator_models_belong_to_the_actual_installation () =
         check string "actual installation identity" "custom.curator" owner.declaration_id;
         check string "declared output identity" output owner.output
       | Runtime_schema.Builtin _ -> fail "an Addon output became a builtin route")
-      ["classification","model.classify","cli.classify"; "briefing","model.brief","cli.brief"]
+      ["classification","own.small","client.opus"; "briefing","own.large","client.opus"]
 
 let test_addon_exact_output_lane_tables_are_refused_where_wrong () =
   List.iter (fun (label, config, path) ->
-      match Runtime_toml.parse_string config with
+      match Runtime_toml.parse_string (job_accounts ^ config) with
       | Ok _ -> failf "%s loaded" label
       | Error errors ->
         check bool (label ^ " is named at its table") true
           (List.exists (fun (error : Runtime_toml.parse_error) -> String.equal error.path path) errors))
     [ ( "an unknown key"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = [\"slot-a\"]\nslost = [\"slot-b\"]\n"
-      , "runtime.addon_exact_lanes.quiz.author.slost" )
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line [ small_step ] ^ "max_output_token = 1\n"
+      , "runtime.addon_exact_lanes.quiz.author.max_output_token" )
     ; ( "an output name that is not one"
-      , "[runtime.addon_exact_lanes.quiz.Author]\nslots = [\"slot-a\"]\n"
+      , "[runtime.addon_exact_lanes.quiz.Author]\n" ^ steps_line [ small_step ]
       , "runtime.addon_exact_lanes.quiz.Author" )
-    ; ( "an enabled lane with no slot"
-      , "[runtime.addon_exact_lanes.quiz.author]\nslots = []\n"
+    ; ( "an enabled lane with nothing to call"
+      , "[runtime.addon_exact_lanes.quiz.author]\n"
       , "runtime.addon_exact_lanes.quiz.author" )
+    ; ( "a list of steps with none in it"
+      , "[runtime.addon_exact_lanes.quiz.author]\n" ^ steps_line []
+      , "runtime.addon_exact_lanes.quiz.author.steps" )
     ; ( "a declaration with no output"
       , "[runtime.addon_exact_lanes.quiz]\n"
       , "runtime.addon_exact_lanes.quiz" )
     ; ( "an output that is not a table"
-      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"slot-a\"\n"
+      , "[runtime.addon_exact_lanes.quiz]\nauthor = \"own.small\"\n"
       , "runtime.addon_exact_lanes.quiz.author" )
     ; ( "a scalar in place of the tables"
       , "[runtime]\naddon_exact_lanes = 1\n"
@@ -2708,13 +2759,15 @@ let test_runtime_toml_reserves_web_search_namespace () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
      [runtime]\n\
-     default = \"local.sample\"\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
      \n\
      [web_search]\n\
      searxng_url = \"http://localhost:8888\"\n"
@@ -2736,7 +2789,7 @@ let test_runtime_toml_reserves_web_search_namespace () =
        check (option int) "missing max-concurrent means no static cap" None
          binding.Runtime_schema.max_concurrent
      | _ -> ());
-    check (option string) "default runtime" (Some "local.sample")
+    check (option string) "default route" (Some "main")
       cfg.Runtime_schema.default_runtime_id
 
 let test_runtime_toml_rejects_unknown_runtime_key () =
@@ -2745,15 +2798,16 @@ let test_runtime_toml_rejects_unknown_runtime_key () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
-     defualt = \"local.typo\"\n"
+     default = \"main\"\n\
+     defualt = \"local.typo\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Ok _ -> failf "unknown [runtime] key should fail parse"
@@ -2775,14 +2829,15 @@ let test_runtime_toml_allows_runtime_profile_tables () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
      \n\
      [runtime.primary_profile]\n\
      members = [\"local.sample\"]\n\
@@ -2802,7 +2857,7 @@ let test_runtime_toml_allows_runtime_profile_tables () =
     in
     failf "runtime TOML should allow [runtime.<profile>] tables:\n%s" rendered
   | Ok cfg ->
-    check (option string) "default runtime" (Some "local.sample")
+    check (option string) "default route" (Some "main")
       cfg.Runtime_schema.default_runtime_id;
     check int "profile tables are not provider bindings" 1
       (List.length cfg.Runtime_schema.bindings)
@@ -2813,15 +2868,16 @@ let test_runtime_toml_rejects_removed_media_failover () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
-     media_failover = [\"local.sample\"]\n"
+     default = \"main\"\n\
+     media_failover = [\"local.sample\"]\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Ok _ -> failf "removed [runtime].media_failover should fail parse"
@@ -2843,17 +2899,18 @@ let test_runtime_toml_parses_optional_media_table () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
      \n\
      [runtime.media]\n\
-     vision_reader = \"local.sample\"\n"
+     vision_reader = { service = \"local\", model = \"sample\" }\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -2900,16 +2957,17 @@ let test_runtime_toml_parses_optional_max_concurrent () =
     "[providers.local]\n\
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
      max-concurrent = 7\n\
      \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -2927,7 +2985,7 @@ let test_runtime_toml_parses_optional_max_concurrent () =
          binding.Runtime_schema.max_concurrent
      | bindings -> failf "expected one binding, got %d" (List.length bindings))
 
-(* return-progress is a binding-level opt-in (like keep-alive /
+(* return-progress is a step's opt-in (like keep-alive /
    num-ctx) that asks an OpenAI-compat server to stream prompt_progress chunks
    during prefill. Omitted must stay None — only an explicit declaration may
    put the field on the wire. *)
@@ -2937,15 +2995,15 @@ let test_runtime_toml_parses_optional_return_progress () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     return-progress = true\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\", return-progress = true }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -2966,24 +3024,23 @@ let test_runtime_toml_parses_optional_return_progress () =
 (* An R1-style reasoning model can restate the same thought until the turn
    dies, and Ollama's own control for that is repeat_penalty over
    repeat_last_n tokens. Neither could be declared at all, so the remedy was
-   unreachable from configuration. Binding-level like keep-alive / num-ctx,
-   because both are Ollama options rather than a portable sampling knob. *)
+   unreachable from configuration. A step states them, as it does keep-alive
+   and num-ctx: both are Ollama options rather than a portable sampling knob. *)
 let test_runtime_toml_parses_repetition_samplers () =
   let content =
     "[providers.local]\n\
      protocol = \"ollama-http\"\n\
      endpoint = \"http://127.0.0.1:11434\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     repeat-penalty = 1.15\n\
-     repeat-last-n = 1024\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\", repeat-penalty = 1.15, repeat-last-n = 1024 }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -3009,14 +3066,15 @@ let test_runtime_toml_omitted_repetition_samplers_stay_none () =
      protocol = \"ollama-http\"\n\
      endpoint = \"http://127.0.0.1:11434\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n" in
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n" in
   match Runtime_toml.parse_string content with
   | Error _ -> failf "runtime TOML without the samplers should still parse"
   | Ok cfg ->
@@ -3035,22 +3093,22 @@ let test_runtime_toml_rejects_non_positive_repeat_penalty () =
      protocol = \"ollama-http\"\n\
      endpoint = \"http://127.0.0.1:11434\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     repeat-penalty = 0.0\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n" in
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\", repeat-penalty = 0.0 }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n" in
   match Runtime_toml.parse_string content with
   | Ok _ -> failf "repeat-penalty = 0.0 should be rejected"
   | Error errs ->
     check bool "names the offending key" true
       (List.exists
          (fun (err : Runtime_toml.parse_error) ->
-           String.equal err.path "local.sample.repeat-penalty")
+           String.equal err.path "runtime.orders.main.steps.1.repeat-penalty")
          errs)
 
 (* Interactive chat turns reserve [Priority] via [admission_class_of_caller];
@@ -3127,22 +3185,22 @@ let test_runtime_toml_rejects_repeat_last_n_below_minus_one () =
      protocol = \"ollama-http\"\n\
      endpoint = \"http://127.0.0.1:11434\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     repeat-last-n = -2\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n" in
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\", repeat-last-n = -2 }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n" in
   match Runtime_toml.parse_string content with
   | Ok _ -> failf "repeat-last-n = -2 should be rejected"
   | Error errs ->
     check bool "names the offending key" true
       (List.exists
          (fun (err : Runtime_toml.parse_error) ->
-           String.equal err.path "local.sample.repeat-last-n")
+           String.equal err.path "runtime.orders.main.steps.1.repeat-last-n")
          errs)
 
 (* The samplers above are Ollama /api/chat [options] fields. Declared against a
@@ -3158,16 +3216,15 @@ let test_runtime_toml_rejects_repetition_samplers_off_the_ollama_wire () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://example.invalid/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [cloud.sample]\n\
-     repeat-penalty = 1.15\n\
-     repeat-last-n = 1024\n\
-     \n\
      [runtime]\n\
-     default = \"cloud.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"cloud\", model = \"sample\", repeat-penalty = 1.15, repeat-last-n = 1024 }]\n\
+     \n\
+     [runtime.services.cloud.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Ok _ ->
@@ -3178,8 +3235,10 @@ let test_runtime_toml_rejects_repetition_samplers_off_the_ollama_wire () =
         (fun (err : Runtime_toml.parse_error) -> String.equal err.path path)
         errs
     in
-    check bool "names repeat-penalty" true (named "cloud.sample.repeat-penalty");
-    check bool "names repeat-last-n" true (named "cloud.sample.repeat-last-n")
+    check bool "names repeat-penalty" true
+      (named "runtime.orders.main.steps.1.repeat-penalty");
+    check bool "names repeat-last-n" true
+      (named "runtime.orders.main.steps.1.repeat-last-n")
 
 (* The same declaration on the wire that does carry it must keep parsing, so the
    Gate above is about the wire and not about the keys. *)
@@ -3189,15 +3248,15 @@ let test_runtime_toml_keeps_repetition_samplers_on_the_ollama_wire () =
      protocol = \"ollama-http\"\n\
      endpoint = \"http://127.0.0.1:11434\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     repeat-penalty = 1.15\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\", repeat-penalty = 1.15 }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Error _ -> failf "ollama-http must still accept the samplers"
@@ -3213,22 +3272,22 @@ let test_runtime_toml_keeps_repetition_samplers_on_the_ollama_wire () =
    86 -- the provider's own cap, reached only by generations that had collapsed
    into single-token repetition. Nothing at all landed in 8192..65535. Without a
    declared budget AGENT_CORE omits the wire field and every collapse runs to that
-   cap, so the value has to be declarable per binding. *)
+   cap, so a step has to be able to declare the value. *)
 let test_runtime_toml_parses_max_tokens () =
   let content =
     "[providers.cloud]\n\
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://example.invalid/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1048576\n\
-     \n\
-     [cloud.sample]\n\
-     max-tokens = 16384\n\
-     \n\
      [runtime]\n\
-     default = \"cloud.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"cloud\", model = \"sample\", max-tokens = 16384 }]\n\
+     \n\
+     [runtime.services.cloud.models.sample]\n\
+     max-context = 1048576\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Error errs ->
@@ -3257,17 +3316,18 @@ let test_runtime_toml_omitted_max_tokens_stays_none () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://example.invalid/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [cloud.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"cloud.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"cloud\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.cloud.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
-  | Error _ -> failf "a binding without max-tokens must still parse"
+  | Error _ -> failf "a step without max-tokens must still parse"
   | Ok cfg ->
     (match cfg.Runtime_schema.bindings with
      | [ binding ] ->
@@ -3283,15 +3343,15 @@ let test_runtime_toml_rejects_non_positive_max_tokens () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://example.invalid/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [cloud.sample]\n\
-     max-tokens = 0\n\
-     \n\
      [runtime]\n\
-     default = \"cloud.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"cloud\", model = \"sample\", max-tokens = 0 }]\n\
+     \n\
+     [runtime.services.cloud.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Ok _ -> failf "max-tokens = 0 should be rejected"
@@ -3299,7 +3359,7 @@ let test_runtime_toml_rejects_non_positive_max_tokens () =
     check bool "names the offending key" true
       (List.exists
          (fun (err : Runtime_toml.parse_error) ->
-           String.equal err.path "cloud.sample.max-tokens")
+           String.equal err.path "runtime.orders.main.steps.1.max-tokens")
          errs)
 
 (* [edit_config_text] exists so a caller does not have to load runtime.toml
@@ -3384,23 +3444,24 @@ let test_runtime_config_validation_admits_official_client_runtime () =
        protocol = \"claude-code\"\n\
        command = \"/usr/bin/true\"\n\
        \n\
-       [models.sample]\n\
-       api-name = \"sample\"\n\
-       max-context = 1024\n\
-       \n\
-       [models.seeded]\n\
-       api-name = \"seeded\"\n\
-       max-context = 200000\n\
-       \n\
-       [local.sample]\n\
-       \n\
-       [subscription.seeded]\n\
-       \n\
        [runtime]\n\
-       default = \"local.sample\"\n\
+       default = \"main\"\n\
        \n\
        [runtime.assignments]\n\
-       \"probe\" = \"subscription.seeded\"\n"
+       \"probe\" = \"seeded\"\n\
+       \n\
+       [runtime.orders.main]\n\
+       steps = [{ service = \"local\", model = \"sample\" }]\n\
+       \n\
+       [runtime.orders.seeded]\n\
+       steps = [{ service = \"claude-code\", model = \"seeded\" }]\n\
+       \n\
+       [runtime.services.local.models.sample]\n\
+       max-context = 1024\n\
+       tools-support = false\n\
+       \n\
+       [runtime.services.claude-code.models.seeded]\n\
+       max-context = 200000\n"
   in
   let attempt text =
     let snapshot = Runtime.For_testing.snapshot () in
@@ -3421,33 +3482,33 @@ let test_runtime_config_validation_admits_official_client_runtime () =
     failf "an official-client Keeper runtime with only a window must load: %s" detail
 ;;
 
-(* Two bindings of one account, so both share one admission identity. *)
-let two_binding_allowance_content ?(provider = "") ~endpoint ~sample ~lane () =
+(* Two models of one account, so both share one admission identity. *)
+let two_model_allowance_content ?(provider = "") ~endpoint ~max_concurrent () =
   Printf.sprintf
     "[providers.local]\n\
      protocol = \"openai-compatible-http\"\n\
-     endpoint = %S\n%s\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.lane]\n\
-     api-name = \"lane\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     max-concurrent = %d\n\
-     \n\
-     [local.lane]\n\
-     max-concurrent = %d\n\
+     endpoint = %S\n\
+     max-concurrent = %d\n%s\
      \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.orders.lane]\n\
+     steps = [{ service = \"local\", model = \"lane\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.local.models.lane]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
     endpoint
+    max_concurrent
     provider
-    sample
-    lane
 ;;
 
 let published_provider_config id =
@@ -3493,14 +3554,14 @@ let with_admitted_account ~first f =
    under the new allowance. *)
 let test_a_save_changes_an_admitted_allowance_live () =
   let content =
-    two_binding_allowance_content ~endpoint:"http://127.0.0.1:1/live-allowance/v1"
+    two_model_allowance_content ~endpoint:"http://127.0.0.1:1/live-allowance/v1"
   in
-  with_admitted_account ~first:(content ~sample:2 ~lane:2 ())
+  with_admitted_account ~first:(content ~max_concurrent:2 ())
   @@ fun ~path ~admitted ->
   (match
      Runtime.save_config_text
        ~runtime_config_path:path
-       (content ~provider:"admission-priority-run-limit = 3\n" ~sample:3 ~lane:3 ())
+       (content ~provider:"admission-priority-run-limit = 3\n" ~max_concurrent:3 ())
    with
    | Ok _receipt -> ()
    | Error detail -> failf "a save that changes the allowance should apply: %s" detail);
@@ -3520,12 +3581,12 @@ let test_a_save_changes_an_admitted_allowance_live () =
    admitted account's allowance applies there too. *)
 let test_a_resume_changes_an_admitted_allowance_live () =
   let content =
-    two_binding_allowance_content ~endpoint:"http://127.0.0.1:1/resumed-allowance/v1"
+    two_model_allowance_content ~endpoint:"http://127.0.0.1:1/resumed-allowance/v1"
   in
-  with_admitted_account ~first:(content ~sample:2 ~lane:2 ())
+  with_admitted_account ~first:(content ~max_concurrent:2 ())
   @@ fun ~path ~admitted ->
   let oc = open_out path in
-  output_string oc (content ~sample:4 ~lane:4 ());
+  output_string oc (content ~max_concurrent:4 ());
   close_out oc;
   (match Runtime.init_default_degraded_report ~config_path:path with
    | Ok _ -> ()
@@ -3534,17 +3595,35 @@ let test_a_resume_changes_an_admitted_allowance_live () =
   check int "the running scheduler takes the new permit count" 4 (admitted_permits admitted)
 ;;
 
-(* Runtimes on one account must declare one allowance; a file that gives
-   them different values is refused at save and at load, and names each
-   runtime with what it declares. *)
+(* Two provider tables that name one endpoint and one key are one account, and
+   its runtimes must declare one allowance; a file that gives them different
+   values is refused at save and at load, and names each runtime with what it
+   declares. *)
 let test_runtimes_on_one_account_that_disagree_are_refused () =
   with_config_save_model_catalog @@ fun () ->
+  let provider name max_concurrent =
+    Printf.sprintf
+      "[providers.%s]\n\
+       protocol = \"openai-compatible-http\"\n\
+       endpoint = \"http://127.0.0.1:1/disagreeing-allowance/v1\"\n\
+       max-concurrent = %d\n\
+       \n\
+       [runtime.services.%s.models.sample]\n\
+       max-context = 1024\n\
+       tools-support = false\n\
+       \n"
+      name
+      max_concurrent
+      name
+  in
   let content =
-    two_binding_allowance_content
-      ~endpoint:"http://127.0.0.1:1/disagreeing-allowance/v1"
-      ~sample:2
-      ~lane:3
-      ()
+    provider "local" 2
+    ^ provider "mirror" 3
+    ^ "[runtime]\n\
+       default = \"main\"\n\
+       \n\
+       [runtime.orders.main]\n\
+       steps = [{ service = \"local\", model = \"sample\" }, { service = \"mirror\", model = \"sample\" }]\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   let path = Filename.temp_file "disagreeing_allowance_" ".toml" in
@@ -3559,7 +3638,7 @@ let test_runtimes_on_one_account_that_disagree_are_refused () =
            (fun needle ->
               check bool (label ^ " names " ^ needle) true
                 (String_util.contains_substring detail needle))
-           [ "local.sample: max-concurrent = 2"; "local.lane: max-concurrent = 3" ]
+           [ "local.sample: max-concurrent = 2"; "mirror.sample: max-concurrent = 3" ]
        in
        (match Runtime.save_config_text ~runtime_config_path:path content with
         | Ok _receipt -> fail "a save with two allowances on one account should be refused"
@@ -3631,34 +3710,27 @@ let render_parse_errors errs =
   |> String.concat "\n"
 ;;
 
-(* [admission-priority-run-limit] is declared once on the provider and orders
-   the permit queue of the bindings that declare [max-concurrent]. *)
-let run_limit_config ~run_limit ~sample_binding ~lane_binding =
+(* [admission-priority-run-limit] is declared on the provider and orders the
+   permit queue its [max-concurrent] makes. *)
+let run_limit_config ~run_limit ~max_concurrent =
   Printf.sprintf
     "[providers.local]\n\
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      admission-priority-run-limit = %s\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.lane]\n\
-     api-name = \"lane\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     %s\n\
-     \n\
-     [local.lane]\n\
      %s\n\
      \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
     run_limit
-    sample_binding
-    lane_binding
+    max_concurrent
 ;;
 
 let run_limit_error_paths content =
@@ -3670,13 +3742,10 @@ let run_limit_error_paths content =
 let test_runtime_toml_parses_the_provider_priority_run_limit () =
   match
     Runtime_toml.parse_string
-      (run_limit_config
-         ~run_limit:"3"
-         ~sample_binding:"max-concurrent = 2"
-         ~lane_binding:"max-concurrent = 2")
+      (run_limit_config ~run_limit:"3" ~max_concurrent:"max-concurrent = 2")
   with
   | Error errs ->
-    failf "a run limit over bindings with max-concurrent should parse:\n%s"
+    failf "a run limit beside max-concurrent should parse:\n%s"
       (render_parse_errors errs)
   | Ok cfg ->
     (match cfg.Runtime_schema.providers with
@@ -3691,10 +3760,7 @@ let test_runtime_toml_rejects_a_priority_run_limit_below_one () =
     (List.exists
        (String.ends_with ~suffix:".admission-priority-run-limit")
        (run_limit_error_paths
-          (run_limit_config
-             ~run_limit:"0"
-             ~sample_binding:"max-concurrent = 2"
-             ~lane_binding:"max-concurrent = 2")))
+          (run_limit_config ~run_limit:"0" ~max_concurrent:"max-concurrent = 2")))
 ;;
 
 (* A binding without [max-concurrent] runs outside admission, so the run
@@ -3705,7 +3771,26 @@ let test_a_priority_run_limit_reaches_only_bindings_with_max_concurrent () =
   let oc = open_out path in
   output_string
     oc
-    (run_limit_config ~run_limit:"3" ~sample_binding:"max-concurrent = 2" ~lane_binding:"");
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     admission-priority-run-limit = 3\n\
+     \n\
+     [models.sample]\n\
+     api-name = \"sample\"\n\
+     max-context = 1024\n\
+     \n\
+     [models.lane]\n\
+     api-name = \"lane\"\n\
+     max-context = 1024\n\
+     \n\
+     [local.sample]\n\
+     max-concurrent = 2\n\
+     \n\
+     [local.lane]\n\
+     \n\
+     [runtime]\n\
+     default = \"local.sample\"\n";
   close_out oc;
   Fun.protect
     ~finally:(fun () ->
@@ -3735,8 +3820,7 @@ let test_a_priority_run_limit_reaches_only_bindings_with_max_concurrent () =
 let test_runtime_toml_rejects_a_priority_run_limit_no_binding_can_use () =
   check (list string) "names the provider's key"
     [ "providers.local.admission-priority-run-limit" ]
-    (run_limit_error_paths
-       (run_limit_config ~run_limit:"3" ~sample_binding:"" ~lane_binding:""))
+    (run_limit_error_paths (run_limit_config ~run_limit:"3" ~max_concurrent:""))
 ;;
 
 let test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client () =
@@ -3747,16 +3831,16 @@ let test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client () =
         protocol = \"claude-code\"\n\
         command = \"/usr/bin/true\"\n\
         admission-priority-run-limit = 3\n\
-        \n\
-        [models.seeded]\n\
-        api-name = \"seeded\"\n\
-        max-context = 1024\n\
-        \n\
-        [subscription.seeded]\n\
         max-concurrent = 2\n\
         \n\
         [runtime]\n\
-        default = \"subscription.seeded\"\n")
+        default = \"main\"\n\
+        \n\
+        [runtime.orders.main]\n\
+        steps = [{ service = \"claude-code\", model = \"seeded\" }]\n\
+        \n\
+        [runtime.services.claude-code.models.seeded]\n\
+        max-context = 1024\n")
 ;;
 
 (* A binding declares a closed set of keys. A misspelled key must stop the
@@ -3787,10 +3871,58 @@ let test_runtime_toml_rejects_an_unknown_binding_key () =
          errs)
 ;;
 
-(* The accepted keys are the keys the binding parser reads, so a binding that
-   declares every one of them loads and each value lands in its field. A read
+(* The accepted keys are the keys the parsers read, so a step, its account and
+   its model that declare them load and each value lands in its field. A read
    placed after the unknown-key check would refuse its own key and fail here. *)
 let test_runtime_toml_accepts_every_binding_key_it_reads () =
+  (* The Ollama options (repeat-penalty, repeat-last-n) load only on an
+     ollama-http provider, so the step calls one. *)
+  let toml =
+    {|[providers.local]
+protocol = "ollama-http"
+endpoint = "http://127.0.0.1:11434"
+enabled = true
+max-concurrent = 2
+
+[runtime]
+default = "main"
+
+[runtime.orders.main]
+steps = [
+  { service = "local", model = "sample", disable-parallel-tool-use = true, max-tokens = 128, keep-alive = "5m", num-ctx = 4096, repeat-penalty = 1.1, repeat-last-n = 64, return-progress = true },
+]
+
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
+price-input = 0.5
+price-output = 1.5
+|}
+  in
+  match Runtime_toml.parse_string toml with
+  | Error errs ->
+    fail
+      (String.concat "; "
+         (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errs))
+  | Ok cfg ->
+    (match cfg.Runtime_schema.bindings with
+     | [ (b : Runtime_schema.binding) ] ->
+       check bool "enabled" true b.enabled;
+       check (option int) "max-concurrent" (Some 2) b.max_concurrent;
+       check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
+       check (option int) "max-tokens" (Some 128) b.max_tokens;
+       check (option (float 1e-9)) "price-input" (Some 0.5) b.price_input;
+       check (option (float 1e-9)) "price-output" (Some 1.5) b.price_output;
+       check (option string) "keep-alive" (Some "5m") b.keep_alive;
+       check (option int) "num-ctx" (Some 4096) b.num_ctx;
+       check (option (float 1e-9)) "repeat-penalty" (Some 1.1) b.repeat_penalty;
+       check (option int) "repeat-last-n" (Some 64) b.repeat_last_n;
+       check (option bool) "return-progress" (Some true) b.return_progress
+     | _ -> fail "exactly one binding must parse")
+;;
+
+(* The same of a binding table, which has the markers of a default too. *)
+let test_a_binding_table_accepts_every_key_it_reads () =
   let extra =
     "enabled = true\n\
      wizard-default = false\n\
@@ -3861,16 +3993,17 @@ let test_runtime_toml_rejects_non_positive_max_concurrent () =
       "[providers.local]\n\
        protocol = \"openai-compatible-http\"\n\
        endpoint = \"http://127.0.0.1:1/v1\"\n\
-       \n\
-       [models.sample]\n\
-       api-name = \"sample\"\n\
-       max-context = 1024\n\
-       \n\
-       [local.sample]\n\
        max-concurrent = %d\n\
        \n\
        [runtime]\n\
-       default = \"local.sample\"\n"
+       default = \"main\"\n\
+       \n\
+       [runtime.orders.main]\n\
+       steps = [{ service = \"local\", model = \"sample\" }]\n\
+       \n\
+       [runtime.services.local.models.sample]\n\
+       max-context = 1024\n\
+       tools-support = false\n"
       n
   in
   List.iter
@@ -3917,8 +4050,8 @@ let with_temp_runtime_toml content f =
 let test_http_admission_account_parses_and_stays_out_of_person_credentials () =
   with_config_save_model_catalog @@ fun () ->
   let config value =
-    let content = run_limit_config ~run_limit:"3"
-        ~sample_binding:"max-concurrent = 2" ~lane_binding:"" in
+    let content =
+      run_limit_config ~run_limit:"3" ~max_concurrent:"max-concurrent = 2" in
     String.concat "\n" (List.concat_map (function
       | "[providers.local]" as header -> [ header; "admission-account = " ^ value ]
       | line -> [ line ]) (String.split_on_char '\n' content))
@@ -3999,20 +4132,22 @@ let test_runtime_locality_uses_provider_schema () =
      type = \"env\"\n\
      key = \"REMOTE_API_KEY\"\n\
      \n\
-     [models.chat]\n\
-     api-name = \"chat\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.remote]\n\
-     api-name = \"remote\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.chat]\n\
-     \n\
-     [remote.remote]\n\
-     \n\
      [runtime]\n\
-     default = \"local.chat\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"chat\" }]\n\
+     \n\
+     [runtime.orders.remote]\n\
+     steps = [{ service = \"remote\", model = \"remote\" }]\n\
+     \n\
+     [runtime.services.local.models.chat]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.remote.models.remote]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -4032,9 +4167,22 @@ let test_runtime_locality_uses_provider_schema () =
            (Runtime.get_runtime_by_id "missing.runtime"
             |> Option.map Runtime_instance.is_local_runtime))
 
+(* The catalog answers for a model no table describes, once it has a row for
+   the service. *)
+let ollama_cloud_provider_row =
+  "[[providers]]\n\
+   id = \"ollama_cloud\"\n\
+   kind = \"openai_compat\"\n\
+   base_url = \"https://ollama.com/v1\"\n\
+   request_path = \"/chat/completions\"\n\
+   auth = \"none\"\n\
+   capabilities_base = \"openai_chat\"\n\
+   \n"
+
 let test_runtime_capability_gate_uses_provider_qualified_catalog () =
   let catalog =
-    "[[models]]\n\
+    ollama_cloud_provider_row
+    ^ "[[models]]\n\
      model_id = \"shared-thinking\"\n\
      provider_name = \"ollama_cloud\"\n\
      base = \"ollama_cloud\"\n\
@@ -4049,16 +4197,11 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.shared]\n\
-     api-name = \"shared-thinking\"\n\
-     max-context = 1024\n\
-     tools-support = true\n\
-     thinking-support = true\n\
-     \n\
-     [ollama_cloud.shared]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.shared\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"shared-thinking\", thinking = true }]\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -4074,7 +4217,7 @@ let test_runtime_capability_gate_uses_provider_qualified_catalog () =
              msg
        | Ok () ->
          check (option bool) "provider-qualified preserve policy" None
-           (Runtime_inference.for_runtime ~name:"ollama_cloud.shared")
+           (Runtime_inference.for_runtime ~name:(Runtime.get_default_runtime_id ()))
              .Runtime_thinking_seed.preserve_thinking))
 
 (* Proves F048: a Gemini-format provider resolves capabilities under its own
@@ -4099,7 +4242,15 @@ let test_gemini_provider_resolves_capabilities_under_its_own_label () =
      model_id = \"gemini-probe\"\n\
      provider_name = \"my_gemini\"\n\
      base = \"gemini\"\n\
-     max_context_tokens = 4096\n"
+     max_context_tokens = 4096\n\
+     \n\
+     [[providers]]\n\
+     id = \"my_gemini\"\n\
+     kind = \"gemini\"\n\
+     base_url = \"https://generativelanguage.googleapis.com/v1beta\"\n\
+     request_path = \"\"\n\
+     auth = \"api-key\"\n\
+     capabilities_base = \"gemini\"\n"
   in
   let runtime_toml =
     "[providers.my_gemini]\n\
@@ -4110,25 +4261,23 @@ let test_gemini_provider_resolves_capabilities_under_its_own_label () =
      type = \"env\"\n\
      key = \"MY_GEMINI_API_KEY\"\n\
      \n\
-     [models.probe]\n\
-     api-name = \"gemini-probe\"\n\
-     \n\
-     [my_gemini.probe]\n\
-     \n\
      [runtime]\n\
-     default = \"my_gemini.probe\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"my_gemini\", model = \"gemini-probe\" }]\n"
   in
   with_model_catalog_content catalog @@ fun () ->
   with_temp_runtime_toml runtime_toml (fun path ->
     match load_list_text ~config_path:path with
     | Error error -> failf "gemini-http runtime should load: %s" error
     | Ok (_, default, _, _, _) ->
-      check string "default id" "my_gemini.probe" default.id;
+      check string "default id" "my_gemini.gemini-probe" default.id;
       let config = agent_core_provider_config default in
       check (option string) "capability label is the provider id"
         (Some "my_gemini") config.provider_id;
       (match Llm_provider.Provider_config.capabilities_for_config_model config with
-       | None -> fail "my_gemini.probe must resolve capabilities"
+       | None -> fail "my_gemini.gemini-probe must resolve capabilities"
        | Some caps ->
          check (option int) "my_gemini row wins over the bare gemini-probe row"
            (Some 4096) caps.max_context_tokens))
@@ -4140,9 +4289,9 @@ let test_gemini_provider_resolves_capabilities_under_its_own_label () =
    2026-10-12: 294 log lines of "Invalid `signature` in `thinking` block" on the
    direct Anthropic runtime, each a 400 that retrying cannot clear.
 
-   The row leaves thinking-support out. The replay policy does not read it,
-   and a row that states it with no thinking-control policy for its provider
-   is refused at load (#28447). *)
+   The step asks for no thinking. The replay policy does not read it, and a
+   step that asks for it with no thinking-control policy for its provider is
+   refused at load (#28447). *)
 let anthropic_messages_runtime_toml =
   "[providers.my_claude]\n\
    kind = \"anthropic\"\n\
@@ -4154,19 +4303,19 @@ let anthropic_messages_runtime_toml =
    type = \"env\"\n\
    key = \"MY_CLAUDE_API_KEY\"\n\
    \n\
-   [models.probe]\n\
-   api-name = \"claude-sonnet-5-5\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"my_claude\", model = \"claude-sonnet-5-5\" }]\n\
+   \n\
+   [runtime.services.my_claude.models.claude-sonnet-5-5]\n\
    max-context = 200000\n\
    tools-support = true\n\
    streaming = true\n\
    \n\
-   [models.probe.capabilities]\n\
-   max-output-tokens = 64000\n\
-   \n\
-   [my_claude.probe]\n\
-   \n\
-   [runtime]\n\
-   default = \"my_claude.probe\"\n"
+   [runtime.services.my_claude.models.claude-sonnet-5-5.capabilities]\n\
+   max-output-tokens = 64000\n"
 
 let anthropic_replay_policy_of_loaded_runtime () =
   with_temp_runtime_toml anthropic_messages_runtime_toml (fun path ->
@@ -4199,9 +4348,9 @@ let test_anthropic_catalog_row_replay_stays_authoritative () =
 (* Seen live 2026-10-19: an operator-own Anthropic endpoint (a second account
    id the catalog answers no policy for) reads no thinking-control policy, so
    every Keeper turn on it failed before dispatch with "has no
-   catalog-declared Anthropic thinking-control policy" once the binding
-   stated thinking-support. The deployment now states the policy its endpoint
-   speaks; the catalog stays the authority wherever it answers. *)
+   catalog-declared Anthropic thinking-control policy" once it was to think.
+   The deployment now states the policy its endpoint speaks; the catalog stays
+   the authority wherever it answers. *)
 let anthropic_operator_own_policy_runtime_toml ~policy_line =
   "[providers.my_claude]\n\
    kind = \"anthropic\"\n\
@@ -4213,21 +4362,21 @@ let anthropic_operator_own_policy_runtime_toml ~policy_line =
    type = \"env\"\n\
    key = \"MY_CLAUDE_API_KEY\"\n\
    \n\
-   [models.probe]\n\
-   api-name = \"claude-sonnet-5-5\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"my_claude\", model = \"claude-sonnet-5-5\", thinking = true }]\n\
+   \n\
+   [runtime.services.my_claude.models.claude-sonnet-5-5]\n\
    max-context = 200000\n\
    tools-support = true\n\
    thinking-support = true\n\
    streaming = true\n\
    \n\
-   [models.probe.capabilities]\n\
+   [runtime.services.my_claude.models.claude-sonnet-5-5.capabilities]\n\
    max-output-tokens = 64000\n\
-   " ^ policy_line ^ "\n\
-   \n\
-   [my_claude.probe]\n\
-   \n\
-   [runtime]\n\
-   default = \"my_claude.probe\"\n"
+   " ^ policy_line ^ "\n"
 
 (* A bare row the provider cannot read: the policy below differs from every
    declaration in these tests on purpose, so a resolved value proves the
@@ -4277,17 +4426,21 @@ let test_operator_own_anthropic_without_policy_still_refuses_explicit_thinking (
     (anthropic_operator_own_policy_runtime_toml ~policy_line:"")
     (fun path ->
       match Runtime.load_list ~config_path:path with
-      | Error (Runtime_config_error.Thinking_requests_inadmissible refusals) ->
-        check (list string) "a row stating thinking-support is refused at load"
-          [ "my_claude.probe" ]
-          (List.map
-             (fun (refusal : Runtime_config_error.thinking_request_refusal) ->
-               refusal.runtime_id)
-             refusals)
+      | Error
+          (Runtime_config_error.Orders_refused
+             [ Runtime_config_error.Step_refused
+                 { place = Runtime_schema.Order order
+                 ; index
+                 ; step = _
+                 ; fault = Runtime_config_error.Request_refused _
+                 }
+             ]) ->
+        check (pair string int) "a step that asks for thinking is refused at load"
+          ("main", 0) (order, index)
       | Error failure ->
         failf "refused for another reason: %s"
           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
-      | Ok _ -> fail "a row stating thinking-support without a policy loaded");
+      | Ok _ -> fail "a step asking for thinking without a policy loaded");
   with_temp_runtime_toml anthropic_messages_runtime_toml (fun path ->
     match load_list_text ~config_path:path with
     | Error error -> failf "operator-own anthropic runtime should load: %s" error
@@ -4359,17 +4512,18 @@ let test_anthropic_thinking_control_on_foreign_wire_is_refused () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.probe]\n\
-     api-name = \"probe-model\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.probe.capabilities]\n\
-     anthropic-thinking-control = \"adaptive_default\"\n\
-     \n\
-     [local.probe]\n\
-     \n\
      [runtime]\n\
-     default = \"local.probe\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"probe-model\" }]\n\
+     \n\
+     [runtime.services.local.models.probe-model]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.local.models.probe-model.capabilities]\n\
+     anthropic-thinking-control = \"adaptive_default\"\n"
   in
   with_model_catalog_content catalog @@ fun () ->
   with_temp_runtime_toml runtime_toml (fun path ->
@@ -4402,12 +4556,9 @@ let parsed_probe_policy ~policy_line =
        |> List.map (fun (error : Runtime_toml.parse_error) -> error.message)
        |> String.concat "; ")
   | Ok cfg ->
-    (match Runtime_schema.model_of_id cfg "probe" with
-     | None -> fail "probe model should parse"
-     | Some spec ->
-       (match spec.Runtime_schema.capabilities with
-        | None -> fail "probe capabilities should parse"
-        | Some caps -> caps.Runtime_schema.anthropic_thinking_control))
+    (match (described_model_spec cfg).Runtime_schema.capabilities with
+     | None -> fail "probe capabilities should parse"
+     | Some caps -> caps.Runtime_schema.anthropic_thinking_control)
 
 let test_anthropic_thinking_control_accepts_both_spellings () =
   List.iter
@@ -4426,17 +4577,17 @@ let test_anthropic_thinking_control_on_official_client_is_refused () =
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
      \n\
-     [models.seeded]\n\
-     api-name = \"seeded\"\n\
+     [runtime]\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"claude-code\", model = \"seeded\" }]\n\
+     \n\
+     [runtime.services.claude-code.models.seeded]\n\
      max-context = 1024\n\
      \n\
-     [models.seeded.capabilities]\n\
-     anthropic-thinking-control = \"adaptive_default\"\n\
-     \n\
-     [subscription.seeded]\n\
-     \n\
-     [runtime]\n\
-     default = \"subscription.seeded\"\n"
+     [runtime.services.claude-code.models.seeded.capabilities]\n\
+     anthropic-thinking-control = \"adaptive_default\"\n"
   in
   match Runtime_toml.parse_string content with
   | Error errors ->
@@ -4460,14 +4611,15 @@ let test_runtime_toml_enabled_defaults_true () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string runtime_toml with
   | Error errors ->
@@ -4498,15 +4650,22 @@ let test_runtime_provider_disable_excludes_its_bindings () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:2/v1\"\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [active.sample]\n\
-     [dormant.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"active.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [\n\
+     \  { service = \"active\", model = \"sample\" },\n\
+     \  { service = \"dormant\", model = \"sample\", accounts = [\"dormant\"] },\n\
+     ]\n\
+     \n\
+     [runtime.services.active.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.dormant.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   with_temp_runtime_toml runtime_toml (fun path ->
     match load_list_text ~config_path:path with
@@ -4572,14 +4731,15 @@ let exact_lane_runtime_toml ~lane ~slot =
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      exact-body-timeout-s = 120.0\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
      \n\
      [runtime.exact_output_lanes.%s]\n\
      slots = [\"local.sample\", %S]\n"
@@ -4644,31 +4804,25 @@ let exact_deadline_body_timeout_s = 120.0
 
 let exact_deadline_runtime_toml ~body_timeout ~lane =
   Printf.sprintf
-    "[providers.local]\n\
+    "[providers.openai-responses]\n\
      protocol = \"openai-compatible-http\"\n\
-     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     endpoint = \"http://127.0.0.1:1\"\n\
+     credentials = { type = \"inline\", value = \"synthetic-no-network\" }\n\
      connect-timeout-s = 30.0\n\
-     %s\
-     \n\
+     %s\n\
      [providers.subscription]\n\
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
-     \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.seeded]\n\
-     api-name = \"seeded\"\n\
-     max-context = 200000\n\
-     \n\
-     [local.sample]\n\
-     \n\
-     [subscription.seeded]\n\
      max-concurrent = 2\n\
      \n\
      [runtime]\n\
-     default = \"local.sample\"\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n\
+     \n\
+     [runtime.services.claude-code.models.seeded]\n\
+     max-context = 200000\n\
      \n\
      %s"
     (match body_timeout with
@@ -4678,16 +4832,18 @@ let exact_deadline_runtime_toml ~body_timeout ~lane =
     lane
 ;;
 
-let http_slot_lane =
-  "[runtime.exact_output_lanes.librarian_exact]\nslots = [\"local.sample\"]\n"
+let http_lane lane_id =
+  Printf.sprintf
+    "[runtime.exact_output_lanes.%s]\n\
+     steps = [{ service = \"openai-responses\", model = \"gpt-5.6-luna\" }]\n"
+    lane_id
 ;;
+
+let http_slot_lane = http_lane "librarian_exact"
 
 (* Two lanes on the same deadline-less provider, so a report that stops at
    the first slot shows up as one entry where two are owed. *)
-let two_http_slot_lanes =
-  http_slot_lane
-  ^ "\n[runtime.exact_output_lanes.hitl_auto_judge]\nslots = [\"local.sample\"]\n"
-;;
+let two_http_slot_lanes = http_slot_lane ^ "\n" ^ http_lane "hitl_auto_judge"
 
 (* Load the file the way boot does and hand back the degraded record it left,
    with the runtime state restored afterwards. *)
@@ -4718,7 +4874,9 @@ let test_exact_slot_without_body_deadline_loads_degraded () =
       (exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes)
   in
   check (list string) "every offending lane, slot and provider is recorded"
-    [ "librarian_exact/local.sample/local"; "hitl_auto_judge/local.sample/local" ]
+    [ "librarian_exact/openai-responses.gpt-5.6-luna/openai-responses"
+    ; "hitl_auto_judge/openai-responses.gpt-5.6-luna/openai-responses"
+    ]
     (gap_triples gaps);
   let open Yojson.Safe.Util in
   check string "the startup report is degraded" "degraded"
@@ -4745,9 +4903,9 @@ let test_exact_slot_with_body_deadline_loads () =
     Yojson.Safe.Util.(report |> member "status" |> to_string)
 ;;
 
-(* Official clients are not HTTP targets: the rule reads the HTTP runtimes
-   among [slots] only, so the same provider without the key records nothing
-   when the lane walks an official client. *)
+(* Official clients are not HTTP targets: the rule reads the HTTP runtimes of a
+   lane only, so the same provider without the key records nothing when the lane
+   walks an official client. *)
 let test_exact_cli_slots_carry_no_body_deadline_rule () =
   let gaps, _report =
     gaps_after_boot_load
@@ -4755,13 +4913,12 @@ let test_exact_cli_slots_carry_no_body_deadline_rule () =
          ~body_timeout:None
          ~lane:
            "[runtime.exact_output_lanes.librarian_exact]\n\
-            slots = [\"subscription.seeded\"]\n")
+            steps = [{ service = \"claude-code\", model = \"seeded\" }]\n")
   in
   check (list string) "CLI slots carry no body deadline rule" [] (gap_triples gaps)
 ;;
 
 let test_saving_an_exact_slot_without_body_deadline_is_refused () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline =
     exact_deadline_runtime_toml
       ~body_timeout:(Some exact_deadline_body_timeout_s)
@@ -4788,11 +4945,10 @@ let test_saving_an_exact_slot_without_body_deadline_is_refused () =
 ;;
 
 let test_saving_off_lane_without_body_deadline_preserves_candidates () =
-  with_config_save_model_catalog @@ fun () ->
   let baseline = exact_deadline_runtime_toml
     ~body_timeout:(Some exact_deadline_body_timeout_s) ~lane:"" in
   let dormant = exact_deadline_runtime_toml ~body_timeout:None
-    ~lane:"[runtime.exact_output_lanes.librarian_exact]\nenabled = false\nslots = [\"local.sample\"]\n" in
+    ~lane:(http_slot_lane ^ "enabled = false\n") in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
   with_temp_runtime_toml baseline (fun path ->
@@ -4816,15 +4972,13 @@ let save_over_on_disk ~on_disk text =
 let gap_on_disk = exact_deadline_runtime_toml ~body_timeout:None ~lane:http_slot_lane
 
 let test_an_existing_gap_does_not_block_an_unrelated_save () =
-  with_config_save_model_catalog @@ fun () ->
-  let assigned = gap_on_disk ^ "\n[runtime.assignments]\nkeeper_a = \"local.sample\"\n" in
+  let assigned = gap_on_disk ^ "\n[runtime.assignments]\nkeeper_a = \"main\"\n" in
   match save_over_on_disk ~on_disk:gap_on_disk assigned with
   | Ok _receipt, written -> check string "the assignment is written" assigned written
   | Error detail, _ -> failf "a gap already on disk must not block this save: %s" detail
 ;;
 
 let test_a_save_adding_a_gap_names_only_the_added_one () =
-  with_config_save_model_catalog @@ fun () ->
   let added = exact_deadline_runtime_toml ~body_timeout:None ~lane:two_http_slot_lanes in
   match save_over_on_disk ~on_disk:gap_on_disk added with
   | Ok _, _ -> fail "a save adding a gap must be refused"
@@ -4941,12 +5095,6 @@ let test_non_provider_namespaces_are_not_bindings () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.good]\n\
-     api-name = \"good\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.good]\n\
-     \n\
      [voice.local_playback]\n\
      enabled = true\n\
      \n\
@@ -4954,7 +5102,14 @@ let test_non_provider_namespaces_are_not_bindings () =
      quorum = \"three\"\n\
      \n\
      [runtime]\n\
-     default = \"local.good\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"good\" }]\n\
+     \n\
+     [runtime.services.local.models.good]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   with_temp_runtime_toml runtime_toml (fun path ->
     match load_list_text ~config_path:path with
@@ -5069,6 +5224,32 @@ let test_runtime_toml_rejects_non_boolean_enabled () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
+     [runtime]\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.local.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
+  in
+  match Runtime_toml.parse_string runtime_toml with
+  | Ok _ -> failf "a non-boolean enabled field should be rejected"
+  | Error errors ->
+    check bool "provider enabled path" true
+      (List.exists
+         (fun (error : Runtime_toml.parse_error) ->
+            String.equal error.path "providers.local.enabled")
+         errors)
+;;
+
+let test_a_binding_table_rejects_non_boolean_enabled () =
+  let runtime_toml =
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     \n\
      [models.sample]\n\
      api-name = \"sample\"\n\
      max-context = 1024\n\
@@ -5080,18 +5261,13 @@ let test_runtime_toml_rejects_non_boolean_enabled () =
      default = \"local.sample\"\n"
   in
   match Runtime_toml.parse_string runtime_toml with
-  | Ok _ -> failf "non-boolean enabled fields should be rejected"
+  | Ok _ -> failf "a non-boolean enabled field should be rejected"
   | Error errors ->
-    let rendered =
-      errors
-      |> List.map (fun (error : Runtime_toml.parse_error) ->
-        Printf.sprintf "%s: %s" error.path error.message)
-      |> String.concat "\n"
-    in
-    check bool "provider enabled path" true
-      (String_util.contains_substring rendered "providers.local.enabled");
     check bool "binding enabled path" true
-      (String_util.contains_substring rendered "local.sample.enabled")
+      (List.exists
+         (fun (error : Runtime_toml.parse_error) ->
+            String.equal error.path "local.sample.enabled")
+         errors)
 ;;
 
 (* One validator now decides every [runtime] field that names a routing target
@@ -5109,14 +5285,15 @@ let routing_reference_base =
    protocol = \"openai-compatible-http\"\n\
    endpoint = \"http://127.0.0.1:1/v1\"\n\
    \n\
-   [models.good]\n\
-   api-name = \"chat\"\n\
-   max-context = 1024\n\
-   \n\
-   [local.good]\n\
-   \n\
    [runtime]\n\
-   default = \"local.good\"\n"
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"local\", model = \"good\" }]\n\
+   \n\
+   [runtime.services.local.models.good]\n\
+   max-context = 1024\n\
+   tools-support = false\n"
 
 let load_error_of_runtime_toml ~what content =
   with_temp_runtime_toml content (fun path ->
@@ -5134,29 +5311,36 @@ let test_every_routing_field_names_itself_in_its_diagnostic () =
     (String_util.contains_substring assignment "[runtime.assignments].keeper_a = \"local.typo\"");
   let media =
     load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming an unknown runtime"
-      (routing_reference_base ^ "\n[runtime.media]\nvision_reader = \"local.typo\"\n")
+      ~what:"a [runtime.media].vision_reader nobody answers"
+      (routing_reference_base
+       ^ "\n[runtime.media]\nvision_reader = { service = \"typo\", model = \"good\" }\n")
   in
   check bool "media override diagnostic names the field" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"local.typo\"")
+    (String_util.contains_substring media "runtime.media.vision_reader")
 
 let test_routing_reference_domains_stay_distinct () =
-  let lane = "\n[runtime.lanes.safe]\ncandidates = [\"local.good\"]\n" in
+  let order =
+    "\n[runtime.orders.safe]\nsteps = [{ service = \"local\", model = \"good\" }]\n" in
   with_temp_runtime_toml
-    (routing_reference_base ^ lane ^ "\n[runtime.assignments]\nkeeper_a = \"safe\"\n")
+    (routing_reference_base ^ order ^ "\n[runtime.assignments]\nkeeper_a = \"safe\"\n")
     (fun path ->
        match load_list_text ~config_path:path with
-       | Error msg -> failf "an assignment naming a lane must load: %s" msg
+       | Error msg -> failf "an assignment naming an order must load: %s" msg
        | Ok (_runtimes, _default, assignments, _media, _lanes) ->
-         check (option string) "assignment keeps its lane target" (Some "safe")
+         check (option string) "assignment keeps its order target" (Some "safe")
            (List.assoc_opt "keeper_a" assignments));
-  let media =
-    load_error_of_runtime_toml
-      ~what:"a [runtime.media].vision_reader naming a lane"
-      (routing_reference_base ^ lane ^ "\n[runtime.media]\nvision_reader = \"safe\"\n")
-  in
-  check bool "media override refuses a lane id" true
-    (String_util.contains_substring media "[runtime.media].vision_reader = \"safe\"")
+  List.iter
+    (fun (what, id) ->
+       let media =
+         load_error_of_runtime_toml
+           ~what:("a [runtime.media].vision_reader naming " ^ what)
+           (routing_reference_base ^ order
+            ^ Printf.sprintf "\n[runtime.media]\nvision_reader = %S\n" id)
+       in
+       check bool ("media override refuses " ^ what) true
+         (String_util.contains_substring media
+            (Printf.sprintf "[runtime.media].vision_reader = %S" id)))
+    [ "an order's name", "safe"; "a runtime nobody made", "local.typo" ]
 
 let test_strict_init_rejects_assigned_runtime_absent_from_agent_core_catalog () =
   let catalog =
@@ -5254,7 +5438,13 @@ let test_runtime_capability_gate_reports_missing_catalog_models () =
            (String_util.contains_substring
               (Runtime.strict_init_error_to_string
                  (Runtime.Missing_catalog_models report))
-              "provider_label=custom"))
+              "provider_label=custom");
+         match Runtime.init_default_degraded_report ~config_path:path with
+         | Error (Runtime.Runtime_config_error msg) ->
+           check bool "a degraded boot has no runtime left to run" true
+             (String_util.contains_substring msg "all configured runtime models are absent")
+         | Error (Runtime.Missing_catalog_models _) | Ok _ ->
+           fail "a degraded boot came up with no model the catalog knows")
 
 let test_degraded_assignment_isolation_preserves_routing_and_recovers () =
   Eio_main.run @@ fun env ->
@@ -5720,7 +5910,9 @@ let test_server_degraded_init_rejects_uncatalogued_default () =
          check bool "error names missing default runtime" true
            (String_util.contains_substring msg "ollama.missing");
          check bool "error rejects alternate default routing" true
-           (String_util.contains_substring msg "default fallback"))
+           (String_util.contains_substring msg "default fallback");
+         check bool "error says the configured default stays" true
+           (String_util.contains_substring msg "will not select a different default runtime"))
 
 let test_runtime_toml_max_concurrent_flows_to_provider_config () =
   with_fake_runtime_model_catalog @@ fun () ->
@@ -5729,21 +5921,27 @@ let test_runtime_toml_max_concurrent_flows_to_provider_config () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.no-cap]\n\
-     api-name = \"no-cap\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.capped]\n\
-     api-name = \"capped\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.no-cap]\n\
-     \n\
-     [local.capped]\n\
+     [providers.limited]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
      max-concurrent = 5\n\
      \n\
      [runtime]\n\
-     default = \"local.no-cap\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"no-cap\" }]\n\
+     \n\
+     [runtime.orders.capped]\n\
+     steps = [{ service = \"limited\", model = \"capped\" }]\n\
+     \n\
+     [runtime.services.local.models.no-cap]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.limited.models.capped]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   with_temp_runtime_toml content (fun path ->
     match load_list_text ~config_path:path with
@@ -5778,15 +5976,63 @@ let test_runtime_toml_max_concurrent_flows_to_provider_config () =
             selected_provider_config.max_concurrent_requests
       in
       expect "local.no-cap" None;
-      expect "local.capped" (Some 5))
+      expect "limited.capped" (Some 5))
 
 (* Under the Reasoning_effort dialect the wire field comes from the declared
-   effort, not from enable_thinking, so a model row that names an effort has
-   to reach the materialized provider config. It did not: only the
-   official-client path read spec.reasoning_effort, which left an HTTP model
-   whose endpoint honours the control reasoning on every turn with no way to
-   say otherwise. *)
+   effort, not from enable_thinking, so the effort a step names has to reach
+   the materialized provider config. It did not: only the official-client path
+   read it, which left an HTTP model whose endpoint honours the control
+   reasoning as it liked on every turn with no way to say otherwise. *)
 let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
+  with_fake_runtime_model_catalog @@ fun () ->
+  let content =
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     \n\
+     [runtime]\n\
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"undeclared\" }]\n\
+     \n\
+     [runtime.orders.quiet]\n\
+     steps = [{ service = \"local\", model = \"quiet\", effort = \"low\" }]\n\
+     \n\
+     [runtime.services.local.models.undeclared]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.local.models.quiet]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     thinking-support = true\n\
+     \n\
+     [runtime.services.local.models.quiet.capabilities]\n\
+     thinking-control-format = \"reasoning-effort\"\n\
+     accepted-reasoning-efforts = [\"low\", \"high\"]\n"
+  in
+  with_temp_runtime_toml content (fun path ->
+    match load_list_text ~config_path:path with
+    | Error msg -> failf "runtime TOML should materialize: %s" msg
+    | Ok (runtimes, _default, _assignments, _media_failover, _lanes) ->
+      let effort id =
+        match
+          List.find_opt (fun (rt : Runtime_instance.t) -> String.equal rt.id id) runtimes
+        with
+        | None -> failf "expected runtime %s" id
+        | Some rt ->
+          Option.map
+            Llm_provider.Reasoning_effort.to_string
+            (agent_core_provider_config rt).reasoning_effort
+      in
+      check (option string) "declared effort reaches the provider config"
+        (Some "low") (effort "local.quiet-low");
+      check (option string) "omitted effort stays absent" None
+        (effort "local.undeclared"))
+
+(* The old tables state the effort on the model's row. *)
+let test_a_model_row_effort_flows_to_provider_config () =
   with_fake_runtime_model_catalog @@ fun () ->
   let content =
     "[providers.local]\n\
@@ -5830,7 +6076,7 @@ let test_runtime_toml_reasoning_effort_flows_to_provider_config () =
 
 let test_load_allows_a_lane_that_mixes_checkpoint_owners () =
   with_fake_runtime_model_catalog @@ fun () ->
-  let base =
+  with_temp_runtime_toml
     "[providers.local]\n\
      display-name = \"Local\"\n\
      protocol = \"ollama-http\"\n\
@@ -5841,36 +6087,28 @@ let test_load_allows_a_lane_that_mixes_checkpoint_owners () =
      protocol = \"claude-code\"\n\
      command = \"/usr/bin/true\"\n\
      \n\
-     [models.chat]\n\
-     api-name = \"chat\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.other]\n\
-     api-name = \"other\"\n\
-     max-context = 1024\n\
-     \n\
-     [models.sonnet]\n\
-     api-name = \"sonnet\"\n\
-     max-context = 200000\n\
-     \n\
-     [local.chat]\n\
-     \n\
-     [local.other]\n\
-     \n\
-     [subscription.sonnet]\n\
-     \n\
      [runtime]\n\
-     default = \"local.chat\"\n"
-  in
-  with_temp_runtime_toml
-    (base
-     ^ "\n\
-        [runtime.lanes.\"subscription.sonnet\"]\n\
-        candidates = [\"subscription.sonnet\", \"local.chat\"]\n")
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"chat\" }]\n\
+     \n\
+     [runtime.orders.\"subscription.sonnet\"]\n\
+     steps = [\n\
+     \  { service = \"claude-code\", model = \"sonnet\" },\n\
+     \  { service = \"local\", model = \"chat\" },\n\
+     ]\n\
+     \n\
+     [runtime.services.local.models.chat]\n\
+     max-context = 1024\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.claude-code.models.sonnet]\n\
+     max-context = 200000\n"
     (fun path ->
       match load_list_text ~config_path:path with
       | Ok _ -> ()
-      | Error msg -> failf "a mixed-owner failover lane must load: %s" msg)
+      | Error msg -> failf "a mixed-owner failover order must load: %s" msg)
 
 let test_structured_judge_runtime_key_is_rejected () =
   match
@@ -5886,10 +6124,11 @@ let test_structured_judge_runtime_key_is_rejected () =
             && String_util.contains_substring error.message "unknown [runtime] key")
          errors)
 
-let test_save_config_text_commits_exact_registry_with_runtime_state () =
+(* A commit rebuilds the registry from the bindings of the text it writes. The
+   registry only has to be published before it, so that the commit replaces
+   it. *)
+let with_a_published_registry f =
   Masc_test_deps.with_process_env "OPENAI_API_KEY" (Some "synthetic-no-network") @@ fun () ->
-  (* A commit rebuilds the registry from the bindings of the text it writes.
-     This one only has to be published first, so that a commit replaces it. *)
   let targets : Exact_output_fixture.target_fixture list =
     [ { id = "slot-a"; base_url = "http://127.0.0.1:9" } ]
   in
@@ -5901,132 +6140,117 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
           ~source:"runtime raw-save exact replacement"
           targets)
       : Runtime_exact_output_registry.t);
-  (* [unlisted.model] is a binding of a provider the model catalog has no row
-     for, so the registry leaves its slot out. *)
-  let content ~default slot =
-    Printf.sprintf
-      "[providers.openai-responses]\n\
-       protocol = \"openai-compatible-http\"\n\
-       endpoint = \"https://api.openai.com\"\n\
-       exact-body-timeout-s = 120.0\n\
-       \n\
-       [providers.openai-responses.credentials]\n\
-       type = \"env\"\n\
-       key = \"OPENAI_API_KEY\"\n\
-       \n\
-       [providers.unlisted]\n\
-       protocol = \"openai-compatible-http\"\n\
-       endpoint = \"http://127.0.0.1:9/v1\"\n\
-       exact-body-timeout-s = 120.0\n\
-       \n\
-       [models.chat]\n\
-       api-name = \"gpt-5.6-luna\"\n\
-       \n\
-       [models.libr]\n\
-       api-name = \"gpt-5.6-luna\"\n\
-       \n\
-       [models.model]\n\
-       api-name = \"unlisted-model\"\n\
-       max-context = 8192\n\
-       \n\
-       [models.model.capabilities]\n\
-       supports-response-format-json = true\n\
-       \n\
-       [openai-responses.chat]\n\
-       \n\
-       [openai-responses.libr]\n\
-       \n\
-       [unlisted.model]\n\
-       \n\
-       [runtime]\n\
-       default = \"%s\"\n\
-       \n\
-       [runtime.exact_output_lanes.librarian_exact]\n\
-       slots = [\"%s\"]\n\
-       max_output_tokens = 4096\n"
-      default
-      slot
+  f ()
+;;
+
+let chat_step = {|{ service = "openai-responses", model = "gpt-5.6-luna" }|}
+let libr_step = {|{ service = "openai-responses", model = "gpt-5.6-sol" }|}
+
+(* [librarian] names what answers the Librarian. The HITL judge has no table, so
+   it follows the default order. *)
+let two_order_runtime_toml ?(extra = "") ~default librarian =
+  Printf.sprintf
+    {|[providers.openai-responses]
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com"
+exact-body-timeout-s = 120.0
+
+[providers.openai-responses.credentials]
+type = "env"
+key = "OPENAI_API_KEY"
+
+[runtime]
+default = "%s"
+
+[runtime.orders.chat]
+steps = [%s]
+
+[runtime.orders.libr]
+steps = [%s]
+%s
+[runtime.exact_output_lanes.librarian_exact]
+%s
+max_output_tokens = 4096
+|}
+    default
+    chat_step
+    libr_step
+    extra
+    librarian
+;;
+
+let current_registry () =
+  match Runtime_exact_output_registry.current () with
+  | Ok registry -> registry
+  | Error error ->
+    failf
+      "exact-output registry must be published: %s"
+      (Runtime_exact_output_registry.publication_error_to_string error)
+;;
+
+let test_save_config_text_commits_exact_registry_with_runtime_state () =
+  with_a_published_registry @@ fun () ->
+  let chat = "openai-responses.gpt-5.6-luna" and libr = "openai-responses.gpt-5.6-sol" in
+  let content ~default steps =
+    two_order_runtime_toml ~default
+      (Printf.sprintf "steps = [%s]" (String.concat ", " steps))
   in
-  let registry_exn () =
-    match Runtime_exact_output_registry.current () with
-    | Ok registry -> registry
-    | Error error ->
-      failf
-        "exact-output registry must be published: %s"
-        (Runtime_exact_output_registry.publication_error_to_string error)
+  let check_slots label registry ~librarian ~judge =
+    let slots lane_id =
+      match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
+      | Ok resolved -> List.map Runtime_exact_output_registry.lane_slot_id resolved.slots
+      | Error error ->
+        failf
+          "%s: exact-output lane %S must exist: %s"
+          label
+          lane_id
+          (Runtime_exact_output_registry.lane_resolution_error_to_string error)
+    in
+    check (list string) (label ^ " commits the steps of the Librarian") librarian
+      (slots "librarian_exact");
+    check (list string) (label ^ " commits its default order for the judge") judge
+      (slots "hitl_auto_judge")
   in
-  let slots_exn ~lane_id registry =
-    match
-      Runtime_exact_output_registry.resolve_lane registry ~lane_id
-    with
-    | Ok resolved -> List.map Runtime_exact_output_registry.lane_slot_id resolved.slots
-    | Error error ->
-      failf
-        "exact-output lane %S must exist: %s"
-        lane_id
-         (Runtime_exact_output_registry.lane_resolution_error_to_string error)
-  in
-  let lane_is_unconfigured ~lane_id registry =
-    match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-    | Error
-        (Runtime_exact_output_registry.Exact_lane_unconfigured
-           { lane_id = actual_lane_id }) ->
-      String.equal lane_id actual_lane_id
-    | Error _ | Ok _ -> false
-  in
-  let lane_has_no_admitted_slots ~lane_id registry =
-    match Runtime_exact_output_registry.resolve_lane registry ~lane_id with
-    | Error
-        (Runtime_exact_output_registry.No_admitted_lane_slots
-           { lane_id = actual_lane_id }) ->
-      String.equal lane_id actual_lane_id
-    | Error _ | Ok _ -> false
-  in
-  let baseline = content ~default:"openai-responses.chat" "openai-responses.chat" in
+  let baseline = content ~default:"chat" [ chat_step ] in
   with_temp_runtime_toml baseline (fun path ->
     (match Runtime.save_config_text ~runtime_config_path:path baseline with
      | Error detail -> failf "baseline exact save failed: %s" detail
      | Ok _receipt -> ());
-    let stable_registry = registry_exn () in
-    let degraded = content ~default:"openai-responses.libr" "unlisted.model" in
-    (match Runtime.save_config_text ~runtime_config_path:path degraded with
-     | Error detail ->
-       failf "optional unbound exact target must not reject raw save: %s" detail
+    let stable_registry = current_registry () in
+    check_slots "the baseline" stable_registry ~librarian:[ chat ] ~judge:[ chat ];
+    let intervening = content ~default:"libr" [ libr_step ] in
+    (match Runtime.save_config_text ~runtime_config_path:path intervening with
+     | Error detail -> failf "intervening exact save failed: %s" detail
      | Ok _receipt -> ());
-    check string "degraded save commits file" degraded (Fs_compat.load_file path);
-    check string "degraded save commits runtime cache" "openai-responses.libr"
+    check string "intervening save commits file" intervening (Fs_compat.load_file path);
+    check string "intervening save commits runtime cache" libr
       (Runtime.get_default_runtime_id ());
-    let after_degraded = registry_exn () in
-    check bool "degraded save republishes the registry" true
-      (not (after_degraded == stable_registry));
-    check bool "degraded save leaves optional lane without admitted slots" true
-      (lane_has_no_admitted_slots
-         ~lane_id:"librarian_exact"
-         after_degraded);
-    check bool "degraded save does not synthesize HITL lane" true
-      (lane_is_unconfigured ~lane_id:"hitl_auto_judge" after_degraded);
-    let replacement = content ~default:"openai-responses.chat" "openai-responses.libr" in
+    let after_intervening = current_registry () in
+    check bool "intervening save republishes the registry" true
+      (not (after_intervening == stable_registry));
+    check_slots "the intervening save" after_intervening ~librarian:[ libr ] ~judge:[ libr ];
+    let replacement = content ~default:"chat" [ libr_step; chat_step ] in
     let original_revision =
       Runtime.config_source_revision_to_string
         (Runtime.config_observation ~path baseline).source_revision
     in
-    let current_observation = Runtime.config_observation ~path degraded in
+    let current_observation = Runtime.config_observation ~path intervening in
     let stale_state = Runtime.exact_output_registry_stale () in
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:original_revision replacement with
      | Error (Runtime.Config_source_conflict current) ->
        check string "conflict carries current path" path current.path;
-       check string "conflict carries intervening source" degraded current.source_text;
+       check string "conflict carries intervening source" intervening current.source_text;
        check string "conflict revision identifies intervening source"
          (Runtime.config_source_revision_to_string current_observation.source_revision)
          (Runtime.config_source_revision_to_string current.source_revision)
      | Error (Runtime.Config_edit_failed detail) -> failf "expected source conflict: %s" detail
      | Ok _ -> fail "a stale editor must not overwrite the intervening commit");
-    check string "source conflict preserves file" degraded (Fs_compat.load_file path);
-    check string "source conflict preserves runtime cache" "openai-responses.libr"
+    check string "source conflict preserves file" intervening (Fs_compat.load_file path);
+    check string "source conflict preserves runtime cache" libr
       (Runtime.get_default_runtime_id ());
     check bool "source conflict preserves registry identity" true
-      (registry_exn () == after_degraded);
+      (current_registry () == after_intervening);
     check bool "source conflict preserves registry staleness" true
       (Runtime.exact_output_registry_stale () = stale_state);
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
@@ -6034,9 +6258,9 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Error (Runtime.Config_edit_failed _) -> ()
      | Error (Runtime.Config_source_conflict _) | Ok _ ->
        fail "a malformed revision must fail admission");
-    check string "malformed revision preserves file" degraded (Fs_compat.load_file path);
+    check string "malformed revision preserves file" intervening (Fs_compat.load_file path);
     check bool "malformed revision preserves registry" true
-      (registry_exn () == after_degraded);
+      (current_registry () == after_intervening);
     let failed_path = path ^ ".directory" in
     Unix.mkdir failed_path 0o755;
     Fun.protect
@@ -6047,19 +6271,10 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
           | Error detail ->
             check bool "write failure is surfaced" true
               (String_util.contains_substring detail "save_file_atomic"));
-         check string "write failure preserves runtime cache" "openai-responses.libr"
+         check string "write failure preserves runtime cache" libr
            (Runtime.get_default_runtime_id ());
-         let after_write_failure = registry_exn () in
          check bool "write failure preserves the published registry" true
-           (after_write_failure == after_degraded);
-         check bool "write failure preserves no-admitted lane" true
-           (lane_has_no_admitted_slots
-              ~lane_id:"librarian_exact"
-              after_write_failure);
-         check bool "write failure does not synthesize HITL lane" true
-           (lane_is_unconfigured
-              ~lane_id:"hitl_auto_judge"
-              after_write_failure));
+           (current_registry () == after_intervening));
     (match Runtime.save_config_text_if_current ~runtime_config_path:path ~expected_source_path:path
              ~expected_source_revision:
                (Runtime.config_source_revision_to_string current_observation.source_revision)
@@ -6068,15 +6283,52 @@ let test_save_config_text_commits_exact_registry_with_runtime_state () =
      | Error (Runtime.Config_source_conflict _) -> fail "fresh revision must commit"
      | Ok _receipt -> ());
     check string "valid save commits file" replacement (Fs_compat.load_file path);
-    check string "valid save commits runtime cache" "openai-responses.chat"
+    check string "valid save commits runtime cache" chat
       (Runtime.get_default_runtime_id ());
-    let replaced = registry_exn () in
+    let replaced = current_registry () in
     check bool "valid save republishes the registry" true
-      (not (replaced == after_degraded));
-    check (list string) "valid save commits registry slots" [ "openai-responses.libr" ]
-      (slots_exn ~lane_id:"librarian_exact" replaced);
-    check bool "valid save does not synthesize HITL lane" true
-      (lane_is_unconfigured ~lane_id:"hitl_auto_judge" replaced))
+      (not (replaced == after_intervening));
+    check_slots "the valid save" replaced ~librarian:[ libr; chat ] ~judge:[ chat ])
+
+(* A slot may name a runtime on a provider the model catalog has no row for. The
+   save goes through, and the registry leaves that slot out. *)
+let test_a_save_keeps_a_slot_the_catalog_cannot_bind () =
+  with_a_published_registry @@ fun () ->
+  let unlisted =
+    {|
+[providers.unlisted]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 120.0
+
+[runtime.orders.unlisted]
+steps = [{ service = "unlisted", model = "model" }]
+
+[runtime.services.unlisted.models.model]
+max-context = 8192
+tools-support = false
+
+[runtime.services.unlisted.models.model.capabilities]
+supports-response-format-json = true
+|}
+  in
+  let content = two_order_runtime_toml ~extra:unlisted ~default:"chat" in
+  with_temp_runtime_toml (content (Printf.sprintf "steps = [%s]" chat_step)) (fun path ->
+    let named = content {|slots = ["unlisted.model"]|} in
+    (match Runtime.save_config_text ~runtime_config_path:path named with
+     | Error detail -> failf "an optional slot nobody can bind must not refuse the save: %s" detail
+     | Ok _receipt -> ());
+    check string "the save commits the file" named (Fs_compat.load_file path);
+    match
+      Runtime_exact_output_registry.resolve_lane (current_registry ()) ~lane_id:"librarian_exact"
+    with
+    | Error (Runtime_exact_output_registry.No_admitted_lane_slots { lane_id }) ->
+      check string "and leaves the lane without a slot" "librarian_exact" lane_id
+    | Error error ->
+      failf "the lane is refused for another reason: %s"
+        (Runtime_exact_output_registry.lane_resolution_error_to_string error)
+    | Ok _ -> fail "the registry admitted a slot the catalog cannot bind")
+;;
 
 let test_unknown_capability_key_rejected_at_load () =
   let content =
@@ -6087,14 +6339,15 @@ let test_unknown_capability_key_rejected_at_load () =
      [providers.capcheck.capabilities]\n\
      supports-teleport = true\n\
      \n\
-     [models.sample]\n\
-     api-name = \"sample\"\n\
-     max-context = 1024\n\
-     \n\
-     [capcheck.sample]\n\
-     \n\
      [runtime]\n\
-     default = \"capcheck.sample\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"capcheck\", model = \"sample\" }]\n\
+     \n\
+     [runtime.services.capcheck.models.sample]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   match Runtime_toml.parse_string content with
   | Ok _ -> fail "an unknown capabilities key must be rejected at load"
@@ -6117,17 +6370,18 @@ let test_model_capability_keys_checked_at_load () =
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 
-[models.sample]
-api-name = "sample"
-max-context = 1024
-
-[models.sample.capabilities]
-%s
-
-[capcheck.sample]
-
 [runtime]
-default = "capcheck.sample"
+default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "capcheck", model = "sample" }]
+
+[runtime.services.capcheck.models.sample]
+max-context = 1024
+tools-support = false
+
+[runtime.services.capcheck.models.sample.capabilities]
+%s
 |}
       capabilities
   in
@@ -6139,7 +6393,9 @@ default = "capcheck.sample"
          check bool "the rejection names the model capability key" true
            (List.exists
               (fun (e : Runtime_toml.parse_error) ->
-                 String.equal e.path ("models.sample.capabilities." ^ key))
+                 String.equal
+                   e.path
+                   ("runtime.services.capcheck.models.sample.capabilities." ^ key))
               errors))
     [ "supports-native-streaming"; "supports-tool-choise" ];
   let known =
@@ -6160,7 +6416,7 @@ reasoning-streaming-format = "none"|}
        | Ok _ -> ())
     [ ""; known ]
 
-(* PR-6 (bugs #14/#15/#36): [model.max-context] is now optional — a runtime
+(* PR-6 (bugs #14/#15/#36): a model's [max-context] is optional — a runtime
    can resolve its effective context window from the runtime.toml override,
    the AGENT_CORE capability catalog, or the override clamped by the catalog cap.
    The four cases below cover [Runtime_instance.resolve_max_context_of_runtime]'s
@@ -6170,7 +6426,8 @@ reasoning-streaming-format = "none"|}
 
 let test_runtime_max_context_capability_only_uses_catalog_cap () =
   let catalog =
-    "[[models]]\n\
+    ollama_cloud_provider_row
+    ^ "[[models]]\n\
      model_id = \"cap-only-model\"\n\
      provider_name = \"ollama_cloud\"\n\
      base = \"ollama_cloud\"\n\
@@ -6181,13 +6438,11 @@ let test_runtime_max_context_capability_only_uses_catalog_cap () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.capenly]\n\
-     api-name = \"cap-only-model\"\n\
-     \n\
-     [ollama_cloud.capenly]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.capenly\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"cap-only-model\" }]\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6198,8 +6453,8 @@ let test_runtime_max_context_capability_only_uses_catalog_cap () =
          match Runtime.init_default ~config_path:path with
          | Error msg -> failf "capability-only max-context should load: %s" msg
          | Ok () ->
-           (match Runtime.get_runtime_by_id "ollama_cloud.capenly" with
-            | None -> fail "expected ollama_cloud.capenly runtime"
+           (match Runtime.get_runtime_by_id "ollama_cloud.cap-only-model" with
+            | None -> fail "expected ollama_cloud.cap-only-model runtime"
             | Some rt ->
               check (option (pair int string)) "capability-derived max-context"
                 (Some (4096, "capability"))
@@ -6220,14 +6475,15 @@ let test_runtime_max_context_override_below_cap_wins_as_override () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.underprovision]\n\
-     api-name = \"override-under-cap\"\n\
-     max-context = 2048\n\
-     \n\
-     [ollama_cloud.underprovision]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.underprovision\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"override-under-cap\" }]\n\
+     \n\
+     [runtime.services.ollama_cloud.models.override-under-cap]\n\
+     max-context = 2048\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6238,11 +6494,11 @@ let test_runtime_max_context_override_below_cap_wins_as_override () =
          match Runtime.init_default ~config_path:path with
          | Error msg -> failf "override-below-cap should load: %s" msg
          | Ok () ->
-           (match Runtime.get_runtime_by_id "ollama_cloud.underprovision" with
-            | None -> fail "expected ollama_cloud.underprovision runtime"
+           (match Runtime.get_runtime_by_id "ollama_cloud.override-under-cap" with
+            | None -> fail "expected ollama_cloud.override-under-cap runtime"
             | Some rt ->
               check (option (pair int string)) "override wins under the catalog cap"
-                (Some (2048, "override"))
+                (Some (2048, "binding_override"))
                 (Runtime_instance.resolve_max_context_of_runtime rt
                  |> Option.map (fun (n, source) ->
                    n, Runtime_instance.max_context_source_to_string source)))))
@@ -6260,14 +6516,15 @@ let test_runtime_max_context_override_above_cap_is_clamped () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.overprovision]\n\
-     api-name = \"override-over-cap\"\n\
-     max-context = 16384\n\
-     \n\
-     [ollama_cloud.overprovision]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.overprovision\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"override-over-cap\" }]\n\
+     \n\
+     [runtime.services.ollama_cloud.models.override-over-cap]\n\
+     max-context = 16384\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6278,12 +6535,12 @@ let test_runtime_max_context_override_above_cap_is_clamped () =
          match Runtime.init_default ~config_path:path with
          | Error msg -> failf "override-above-cap should load (clamped): %s" msg
          | Ok () ->
-           (match Runtime.get_runtime_by_id "ollama_cloud.overprovision" with
-            | None -> fail "expected ollama_cloud.overprovision runtime"
+           (match Runtime.get_runtime_by_id "ollama_cloud.override-over-cap" with
+            | None -> fail "expected ollama_cloud.override-over-cap runtime"
             | Some rt ->
               check (option (pair int string))
                 "override above the catalog cap is clamped to the cap"
-                (Some (8192, "override_clamped_by_capability"))
+                (Some (8192, "binding_override_clamped_by_capability"))
                 (Runtime_instance.resolve_max_context_of_runtime rt
                  |> Option.map (fun (n, source) ->
                    n, Runtime_instance.max_context_source_to_string source)));
@@ -6345,22 +6602,22 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.bigwin]\n\
-     api-name = \"lane-big\"\n\
-     max-context = 1048576\n\
-     \n\
-     [models.smallwin]\n\
-     api-name = \"lane-small\"\n\
-     max-context = 203000\n\
-     \n\
-     [ollama_cloud.bigwin]\n\
-     [ollama_cloud.smallwin]\n\
-     \n\
-     [runtime.lanes.\"ollama_cloud.bigwin\"]\n\
-     candidates = [\"ollama_cloud.bigwin\", \"ollama_cloud.smallwin\"]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.bigwin\"\n"
+     default = \"ollama_cloud.lane-big\"\n\
+     \n\
+     [runtime.orders.\"ollama_cloud.lane-big\"]\n\
+     steps = [\n\
+     \  { service = \"ollama_cloud\", model = \"lane-big\" },\n\
+     \  { service = \"ollama_cloud\", model = \"lane-small\" },\n\
+     ]\n\
+     \n\
+     [runtime.services.ollama_cloud.models.lane-big]\n\
+     max-context = 1048576\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.ollama_cloud.models.lane-small]\n\
+     max-context = 203000\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6385,7 +6642,7 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
            match
              Keeper_unified_turn_pre_dispatch.build_runtime_execution
                ~meta
-               ~runtime_id:"ollama_cloud.bigwin"
+               ~runtime_id:"ollama_cloud.lane-big"
                ~deferred_runtime_lane:None
            with
            | Error error ->
@@ -6402,7 +6659,7 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
                203000
                execution.max_context_resolution.effective_budget;
              check string "budget identifies the limiting binding"
-               "ollama_cloud.smallwin" execution.max_context_resolution.budget_runtime_id;
+               "ollama_cloud.lane-small" execution.max_context_resolution.budget_runtime_id;
              let visited = ref [] in
              let lookup id =
                visited := id :: !visited;
@@ -6410,26 +6667,26 @@ let test_lane_budget_is_bound_by_smallest_candidate_window () =
              in
              let narrowed =
                Keeper_context_runtime.resolve_lane_budget
-                 ~lookup ~entry_runtime_id:"ollama_cloud.bigwin"
+                 ~lookup ~entry_runtime_id:"ollama_cloud.lane-big"
                  ~remaining_ids:
-                   [ "gone.a"; "ollama_cloud.smallwin"; "gone.a"
-                   ; "ollama_cloud.bigwin"; "gone.b"; "ollama_cloud.smallwin" ]
+                   [ "gone.a"; "ollama_cloud.lane-small"; "gone.a"
+                   ; "ollama_cloud.lane-big"; "gone.b"; "ollama_cloud.lane-small" ]
                  ~requested_override:(Some 120000)
              in
              (match narrowed with
               | Error err -> fail (Keeper_context_runtime.max_context_resolution_error_to_string err)
               | Ok budget ->
                 check (list string) "overlapping deferred and entry walks read each binding once"
-                  [ "ollama_cloud.bigwin"; "gone.a"; "ollama_cloud.smallwin"; "gone.b" ]
+                  [ "ollama_cloud.lane-big"; "gone.a"; "ollama_cloud.lane-small"; "gone.b" ]
                   (List.rev !visited);
                 check (list string) "missing siblings retain first-seen order"
                   [ "gone.a"; "gone.b" ] budget.unresolved_candidates;
                 check int "operator request bounds both windows" 120000 budget.limiting.effective_budget;
                 check string "on equal effective budgets the entry remains the witness"
-                  "ollama_cloud.bigwin" budget.limiting.budget_runtime_id);
+                  "ollama_cloud.lane-big" budget.limiting.budget_runtime_id);
              check string
                "execution keeps the entry-point runtime id"
-               "ollama_cloud.bigwin"
+               "ollama_cloud.lane-big"
                execution.runtime_id))
 
 (* #38503: a deferred walk resumes at [next_runtime_id] and then rotates
@@ -6460,29 +6717,29 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"https://ollama.com/v1\"\n\
      \n\
-     [models.bigwin]\n\
-     api-name = \"deferred-big\"\n\
-     max-context = 1048576\n\
-     \n\
-     [models.midwin]\n\
-     temperature = 0.35\n\
-     api-name = \"deferred-mid\"\n\
-     max-context = 300000\n\
-     \n\
-     [models.smallwin]\n\
-     temperature = 0.15\n\
-     api-name = \"deferred-small\"\n\
-     max-context = 203000\n\
-     \n\
-     [ollama_cloud.bigwin]\n\
-     [ollama_cloud.midwin]\n\
-     [ollama_cloud.smallwin]\n\
-     \n\
-     [runtime.lanes.\"ollama_cloud.midwin\"]\n\
-     candidates = [\"ollama_cloud.smallwin\"]\n\
-     \n\
      [runtime]\n\
-     default = \"ollama_cloud.bigwin\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"deferred-big\" }]\n\
+     \n\
+     [runtime.orders.mid]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"deferred-mid\", temperature = 0.35 }]\n\
+     \n\
+     [runtime.orders.\"ollama_cloud.deferred-mid-temperature-0.35\"]\n\
+     steps = [{ service = \"ollama_cloud\", model = \"deferred-small\", temperature = 0.15 }]\n\
+     \n\
+     [runtime.services.ollama_cloud.models.deferred-big]\n\
+     max-context = 1048576\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.ollama_cloud.models.deferred-mid]\n\
+     max-context = 300000\n\
+     tools-support = false\n\
+     \n\
+     [runtime.services.ollama_cloud.models.deferred-small]\n\
+     max-context = 203000\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6506,17 +6763,17 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
            in
            let hint =
              Keeper_turn_driver.restore_deferred_runtime_lane
-               ~assignment_id:"ollama_cloud.bigwin"
-               ~failed_runtime_id:"ollama_cloud.bigwin"
-               ~next_runtime_id:"ollama_cloud.midwin"
-               ~later_runtime_ids:[ "ollama_cloud.smallwin" ]
+               ~assignment_id:"ollama_cloud.deferred-big"
+               ~failed_runtime_id:"ollama_cloud.deferred-big"
+               ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
+               ~later_runtime_ids:[ "ollama_cloud.deferred-small-temperature-0.15" ]
                ~failure:(Agent_core.Error.Internal "first candidate failed")
            in
            let hint_with_unknown_later =
              Keeper_turn_driver.restore_deferred_runtime_lane
-               ~assignment_id:"ollama_cloud.bigwin"
-               ~failed_runtime_id:"ollama_cloud.bigwin"
-               ~next_runtime_id:"ollama_cloud.midwin"
+               ~assignment_id:"ollama_cloud.deferred-big"
+               ~failed_runtime_id:"ollama_cloud.deferred-big"
+               ~next_runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
                ~later_runtime_ids:[ "ollama_cloud.absent" ]
                ~failure:(Agent_core.Error.Internal "first candidate failed")
            in
@@ -6537,33 +6794,33 @@ let test_deferred_budget_is_bound_by_a_later_candidate_window () =
            check int
              "a fresh request uses the same-named lane"
              203000
-             (max_context ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:None);
+             (max_context ~runtime_id:"ollama_cloud.deferred-mid-temperature-0.35" ~deferred_runtime_lane:None);
            check int
              "the budget is the smallest window of the resumed suffix"
              203000
              (max_context
-                ~runtime_id:"ollama_cloud.midwin"
+                ~runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
                 ~deferred_runtime_lane:(Some hint));
-           (match execution ~runtime_id:"ollama_cloud.midwin"
+           (match execution ~runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
                     ~deferred_runtime_lane:(Some hint_with_unknown_later) with
             | Error error -> fail (Agent_core.Error.to_string error)
             | Ok execution ->
               check string "a resumed binding is never reinterpreted as a lane"
-                "ollama_cloud.midwin" execution.max_context_resolution.budget_runtime_id;
+                "ollama_cloud.deferred-mid-temperature-0.35" execution.max_context_resolution.budget_runtime_id;
               check (float 0.) "the resumed head sets temperature"
                 0.35 execution.temperature);
-           (match execution ~runtime_id:"ollama_cloud.midwin" ~deferred_runtime_lane:(Some hint) with
+           (match execution ~runtime_id:"ollama_cloud.deferred-mid-temperature-0.35" ~deferred_runtime_lane:(Some hint) with
             | Error error -> fail (Agent_core.Error.to_string error)
             | Ok execution ->
               check string "resumed suffix shares its limit and witness"
-                "ollama_cloud.smallwin" execution.max_context_resolution.budget_runtime_id);
+                "ollama_cloud.deferred-small-temperature-0.15" execution.max_context_resolution.budget_runtime_id);
            check int
              "a later candidate with no resolvable window does not bound the turn"
              300000
              (max_context
-                ~runtime_id:"ollama_cloud.midwin"
+                ~runtime_id:"ollama_cloud.deferred-mid-temperature-0.35"
                 ~deferred_runtime_lane:(Some hint_with_unknown_later));
-           match execution ~runtime_id:"ollama_cloud.bigwin" ~deferred_runtime_lane:(Some hint) with
+           match execution ~runtime_id:"ollama_cloud.deferred-big" ~deferred_runtime_lane:(Some hint) with
            | Error _ -> ()
            | Ok _ -> fail "a hint that resumes at another runtime was accepted"))
 
@@ -6573,13 +6830,11 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.nocap]\n\
-     api-name = \"nocap\"\n\
-     \n\
-     [local.nocap]\n\
-     \n\
      [runtime]\n\
-     default = \"local.nocap\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"nocap\" }]\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6596,28 +6851,55 @@ let test_runtime_max_context_missing_both_sources_rejected_at_load () =
            check bool "load error names the max-context field" true
              (String_util.contains_substring msg "max-context")))
 
+(* A binding table may take its window from the account, the model's row or the
+   catalog, and one that finds none has a refusal of its own. *)
+let test_a_binding_without_a_window_is_rejected_at_load () =
+  with_temp_runtime_toml
+    "[providers.local]\n\
+     protocol = \"openai-compatible-http\"\n\
+     endpoint = \"http://127.0.0.1:1/v1\"\n\
+     \n\
+     [models.nocap]\n\
+     api-name = \"nocap\"\n\
+     \n\
+     [local.nocap]\n\
+     \n\
+     [runtime]\n\
+     default = \"local.nocap\"\n"
+    (fun path ->
+       match Runtime.load_list ~config_path:path with
+       | Error (Runtime_config_error.Max_context_absent { runtime_id; _ } as failure) ->
+         check string "the runtime without a window" "local.nocap" runtime_id;
+         check bool "load error names the max-context field" true
+           (String_util.contains_substring
+              (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+              "max-context")
+       | Error failure ->
+         failf "refused for another reason: %s"
+           (Runtime_config_error.to_diagnostic_text ~config_path:path failure)
+       | Ok _ -> fail "a binding with no window and no catalog row loaded")
+
 let test_resolved_routing_snapshot_survives_lane_reload () =
   let original = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) (fun () ->
-    let config candidates = Printf.sprintf {|[providers.local]
+    let config models = Printf.sprintf {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.a]
-api-name = "chat-a"
-max-context = 1024
-[models.b]
-api-name = "chat-b"
-max-context = 1024
-[local.a]
-[local.b]
 [runtime]
 default = "primary"
-[runtime.lanes.primary]
-candidates = [%s]
+[runtime.orders.primary]
+steps = [%s]
 [runtime.assignments]
 reviewer = "primary"
-|} candidates in
-    with_temp_runtime_toml (config "\"local.a\", \"local.b\"") (fun before_path ->
+[runtime.services.local.models.a]
+max-context = 1024
+tools-support = false
+[runtime.services.local.models.b]
+max-context = 1024
+tools-support = false
+|} (String.concat ", "
+      (List.map (Printf.sprintf {|{ service = "local", model = %S }|}) models)) in
+    with_temp_runtime_toml (config ["a"; "b"]) (fun before_path ->
       (match Runtime.init_default ~config_path:before_path with
        | Ok () -> () | Error message -> fail message);
       let saved = Runtime.For_testing.snapshot () in
@@ -6646,7 +6928,7 @@ reviewer = "primary"
           (Option.is_none (Runtime.get_runtime_by_id "local.absent"))
       in
       check_published before;
-      with_temp_runtime_toml (config "\"local.b\", \"local.a\"") (fun after_path ->
+      with_temp_runtime_toml (config ["b"; "a"]) (fun after_path ->
         (match Runtime.init_default ~config_path:after_path with
          | Ok () -> () | Error message -> fail message);
         let after = Runtime.dashboard_runtime_resolved_snapshot () in
@@ -6681,14 +6963,15 @@ let test_runtime_assignment_default_rider_resolves_to_default_runtime () =
      protocol = \"openai-compatible-http\"\n\
      endpoint = \"http://127.0.0.1:1/v1\"\n\
      \n\
-     [models.good]\n\
-     api-name = \"chat\"\n\
-     max-context = 1024\n\
-     \n\
-     [local.good]\n\
-     \n\
      [runtime]\n\
-     default = \"local.good\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"local\", model = \"good\" }]\n\
+     \n\
+     [runtime.services.local.models.good]\n\
+     max-context = 1024\n\
+     tools-support = false\n"
   in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
@@ -6718,14 +7001,14 @@ let codex_app_server_runtime_toml ?credential ?(options = "") () =
      command = \"codex\"\n\
      %s\n\
      %s\n\
-     [models.codex]\n\
-     api-name = \"gpt-5.6-sol\"\n\
-     max-context = 400000\n\
-     \n\
-     [codex.codex]\n\
-     \n\
      [runtime]\n\
-     default = \"codex.codex\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"codex\", model = \"gpt-5.6-sol\" }]\n\
+     \n\
+     [runtime.services.codex.models.\"gpt-5.6-sol\"]\n\
+     max-context = 400000\n"
     options
     credential
 ;;
@@ -6737,7 +7020,7 @@ let test_codex_app_server_materializes_as_turn_runtime () =
     | Error error -> failf "codex-app-server runtime should load: %s" error
     | Ok (runtimes, default, _, _, _) ->
       check int "one runtime" 1 (List.length runtimes);
-      check string "default id" "codex.codex" default.id;
+      check string "default id" "codex.gpt-5.6-sol" default.id;
       let kind api_format =
         Runtime_schema.exact_slot_kind_key
           (Runtime_schema.exact_slot_kind_of_api_format api_format)
@@ -6766,14 +7049,14 @@ let antigravity_acp_runtime_toml ~credential =
      command = \"agy\"\n\
      args = [\"acp\"]\n\
      %s\n\
-     [models.gemini]\n\
-     api-name = \"gemini-3.6-flash-high\"\n\
-     max-context = 128000\n\
-     \n\
-     [antigravity.gemini]\n\
-     \n\
      [runtime]\n\
-     default = \"antigravity.gemini\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"antigravity\", model = \"gemini\" }]\n\
+     \n\
+     [runtime.services.antigravity.models.gemini]\n\
+     max-context = 128000\n"
     credential
 ;;
 
@@ -6852,14 +7135,14 @@ let acp_runtime_toml ?(options = "") () =
      driver = \"mistral_vibe\"\n\
      command = \"vibe-acp\"\n\
      %s\n\
-     [models.vibe]\n\
-     api-name = \"mistral-vibe-test\"\n\
-     max-context = 262144\n\
-     \n\
-     [vibe_acp.vibe]\n\
-     \n\
      [runtime]\n\
-     default = \"vibe_acp.vibe\"\n"
+     default = \"main\"\n\
+     \n\
+     [runtime.orders.main]\n\
+     steps = [{ service = \"mistral_vibe\", model = \"vibe\" }]\n\
+     \n\
+     [runtime.services.mistral_vibe.models.vibe]\n\
+     max-context = 262144\n"
     options
 ;;
 
@@ -6897,7 +7180,10 @@ let test_acp_refuses_timeout_keys () =
    language is a closed sum in the client, so a key that names none is a
    typo the operator should hear about at load; a value that is not the
    executable and its arguments cannot start anything. *)
-let lsp_probe_config tail = "[models.probe]\napi-name = \"probe\"\n" ^ tail
+let lsp_probe_config tail =
+  "[providers.probe]\nprotocol = \"openai-compatible-http\"\n\
+   endpoint = \"http://127.0.0.1:1/v1\"\n"
+  ^ tail
 
 let error_messages (errors : Runtime_toml.parse_error list) =
   String.concat "; " (List.map (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message) errors)
@@ -7252,7 +7538,33 @@ let test_every_shipped_binding_is_admissible () =
          (String.concat "\n" refused))
 ;;
 
-let scoped_context_config ?(provider_context = "") ?(binding_context = "")
+let scoped_account ~http =
+  if http then "protocol = \"openai-compatible-http\"\nkind = \"openai_compat\"\nendpoint = \"http://127.0.0.1:1/v1\"\ncredentials = { type = \"inline\", value = \"fixture\" }"
+  else "protocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/context-fixture-account\""
+;;
+
+let scoped_context_config ?(provider_context = "") ?(order_context = "")
+    ?(model_context = "max-context = 272000") ?(http = false) () =
+  let service, tools = if http then "scoped", "tools-support = false" else "codex", "" in
+  Printf.sprintf
+    {|[providers.scoped]
+%s
+%s
+[runtime]
+default = "main"
+[runtime.orders.main]
+%s
+steps = [{ service = "%s", model = "scoped-context-fixture" }]
+[runtime.services.%s.models.scoped-context-fixture]
+%s
+%s
+[runtime.services.%s.models.scoped-context-fixture.capabilities]
+supports-tool-choice = true
+|}
+    (scoped_account ~http) provider_context order_context service service model_context tools service
+;;
+
+let binding_table_scoped_config ?(provider_context = "") ?(binding_context = "")
     ?(model_context = "max-context = 272000") ?(http = false) () =
   Printf.sprintf
     {|[providers.scoped]
@@ -7268,9 +7580,7 @@ supports-tool-choice = true
 [runtime]
 default = "scoped.shared"
 |}
-    (if http then "protocol = \"openai-compatible-http\"\nkind = \"openai_compat\"\nendpoint = \"http://127.0.0.1:1/v1\"\ncredentials = { type = \"inline\", value = \"fixture\" }"
-     else "protocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/context-fixture-account\"")
-    provider_context model_context binding_context
+    (scoped_account ~http) provider_context model_context binding_context
 ;;
 
 let parse_scoped_context text =
@@ -7288,11 +7598,39 @@ let materialize_scoped_context (config : Runtime_schema.config) =
 
 let scoped_context_runtime text = materialize_scoped_context (parse_scoped_context text)
 
+(* The narrowest of the windows that the model's table, its account and the
+   order state is the one that holds. *)
+let test_the_narrowest_declared_context_reaches_admission () =
+  List.iter (fun http ->
+    List.iter (fun (provider_context, order_context, expected) ->
+      let runtime = scoped_context_runtime
+        (scoped_context_config ~http ~provider_context ~order_context ()) in
+      check (option (pair int string)) "resolved scoped declaration"
+        (Some (expected, "binding_override"))
+        (Runtime_instance.resolve_max_context_of_runtime runtime
+         |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
+      match runtime.execution with
+      | Runtime_execution.Agent_core sealed ->
+        let config = Masc_test_deps.api_config sealed in
+        check (option int) "HTTP admission uses the same window" (Some expected) config.max_context;
+        check (option int) "custom capability uses selected window, not the model's own" (Some expected)
+          (Option.bind (Llm_provider.Provider_config.capabilities_for_config_model config)
+             (fun caps -> caps.Llm_provider.Capabilities.max_context_tokens))
+      | Runtime_execution.Codex_app_server _ -> ()
+      | _ -> fail "unexpected fixture execution owner")
+      ["", "", 272000;
+       "max-context = 400000", "", 272000;
+       "max-context = 128000", "", 128000;
+       "max-context = 400000", "max-context = 100000", 100000;
+       "max-context = 128000", "max-context = 200000", 128000])
+    [false; true]
+;;
+
 let test_context_declaration_precedence_and_http_agreement () =
   List.iter (fun http ->
     List.iter (fun (provider_context, binding_context, expected, provenance) ->
       let runtime = scoped_context_runtime
-        (scoped_context_config ~http ~provider_context ~binding_context ()) in
+        (binding_table_scoped_config ~http ~provider_context ~binding_context ()) in
       check (option (pair int string)) "resolved scoped declaration"
         (Some (expected, provenance))
         (Runtime_instance.resolve_max_context_of_runtime runtime
@@ -7313,18 +7651,12 @@ let test_context_declaration_precedence_and_http_agreement () =
     [false; true]
 ;;
 
-let test_same_model_context_windows_coexist () =
-  let provider id extra = Printf.sprintf
-    "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra in
-  let text = String.concat "\n"
-    [provider "standard" ""; provider "medium" "max-context = 400000";
-     provider "large" "max-context = 400000";
-     "[models.shared]\napi-name = \"gpt-6.1-sol\"\nmax-context = 272000";
-     "[standard.shared]\n[medium.shared]\n[large.shared]\nmax-context = 1000000";
-     "[runtime]\ndefault = \"standard.shared\""] in
-  let cfg = match Runtime_toml.parse_string text with
-    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
-  check int "one model definition" 1 (List.length cfg.models);
+let context_account id extra = Printf.sprintf
+  "[providers.%s]\nprotocol = \"codex-app-server\"\ncommand = \"codex\"\naccount-home = \"/tmp/shared-context-account\"\n%s\n" id extra
+;;
+
+(* One model, served by three accounts that each hold it to another window. *)
+let check_three_windows (cfg : Runtime_schema.config) =
   let inventory = Runtime_wizard_inventory.to_json cfg |> Yojson.Safe.Util.member "runtimes" |> Yojson.Safe.Util.to_list in
   List.iter (fun (provider_id, expected) ->
     let binding = List.find (fun (binding : Runtime_schema.binding) -> binding.provider_id = provider_id) cfg.bindings in
@@ -7343,21 +7675,67 @@ let test_same_model_context_windows_coexist () =
     ["standard", 272000; "medium", 400000; "large", 1000000]
 ;;
 
+let test_same_model_context_windows_coexist () =
+  let text = String.concat "\n"
+    [context_account "standard" "max-context = 272000"; context_account "medium" "max-context = 400000";
+     context_account "large" "";
+     "[runtime]\ndefault = \"main\"";
+     "[runtime.orders.main]\nsteps = [{ service = \"codex\", model = \"gpt-6.1-sol\" }]";
+     "[runtime.services.codex]\naccounts = [\"standard\", \"medium\", \"large\"]";
+     "[runtime.services.codex.models.\"gpt-6.1-sol\"]\nmax-context = 1000000"] in
+  let cfg = match Runtime_toml.parse_string text with
+    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
+  check string "one model definition" "gpt-6.1-sol" (described_model_spec cfg).api_name;
+  check_three_windows cfg
+;;
+
+(* The old tables: the window of the model's row, the account's over it, and the
+   binding's over both. *)
+let test_one_model_table_serves_three_context_windows () =
+  let text = String.concat "\n"
+    [context_account "standard" ""; context_account "medium" "max-context = 400000";
+     context_account "large" "max-context = 400000";
+     "[models.shared]\napi-name = \"gpt-6.1-sol\"\nmax-context = 272000";
+     "[standard.shared]\n[medium.shared]\n[large.shared]\nmax-context = 1000000";
+     "[runtime]\ndefault = \"standard.shared\""] in
+  let cfg = match Runtime_toml.parse_string text with
+    | Ok cfg -> cfg | Error errs -> failf "coexisting config: %s" (render_parse_errors errs) in
+  check int "one model definition" 1 (List.length cfg.models);
+  check_three_windows cfg
+;;
+
 let test_context_declarations_reject_nonpositive_and_wrong_type () =
   List.iter (fun value ->
     List.iter (fun provider ->
       let field = "max-context = " ^ value in
       let text = if provider then scoped_context_config ~provider_context:field ()
-        else scoped_context_config ~binding_context:field () in
+        else scoped_context_config ~order_context:field () in
       match Runtime_toml.parse_string text with
       | Error _ -> ()
       | Ok _ -> fail "invalid scoped max-context was accepted") [false; true])
     ["0"; "-1"; "\"400000\""; "400000.0"; "true"]
 ;;
 
+let scoped_context_catalog =
+  "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
+;;
+
+let check_effective_window config ~declared ~effective ~provenance =
+  let runtime = materialize_scoped_context config in
+  let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
+    |> member "runtimes" |> index 0) in
+  check int "the editing form keeps the declared value" declared
+    Yojson.Safe.Util.(row |> member "max_context" |> to_int);
+  check (option (pair int string)) "the runtime reports the effective value and its source"
+    (Some (effective, provenance))
+    (Runtime_instance.resolve_max_context_of_runtime runtime
+     |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
+  check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
+    (agent_core_provider_config runtime).max_context
+;;
+
 let test_context_scopes_preserve_genuine_catalog_cap () =
-  with_model_catalog_content
-    "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
+  with_model_catalog_content scoped_context_catalog
     (fun () ->
       (* A direct caller can supply an OCaml record without the TOML parser.
          A malformed binding must not silently acquire the catalog window. *)
@@ -7372,31 +7750,38 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
              | Some n -> string_of_int n
              | None -> "unknown"))
         [0; -1];
-      List.iter (fun (provider_context, binding_context, scope, declared, effective, provenance) ->
+      List.iter (fun (model_context, provider_context, order_context, declared, effective, provenance) ->
         let config = parse_scoped_context
-          (scoped_context_config ~http:true ~provider_context ~binding_context ()) in
-        let runtime = materialize_scoped_context config in
+          (scoped_context_config ~http:true ~model_context ~provider_context ~order_context ()) in
+        check_effective_window config ~declared ~effective ~provenance)
+        [ "max-context = 272000", "", "", 272000, 272000, "binding_override"
+        ; "max-context = 1000000", "", "", 1000000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 1000000", "max-context = 800000", "", 800000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 1000000", "", "max-context = 500000", 500000, 500000, "binding_override"
+        ; "max-context = 1000000", "max-context = 800000", "max-context = 128000", 128000, 128000, "binding_override" ])
+;;
+
+(* The old tables tell which of the three places won, and the screen that edits
+   them asks. *)
+let test_binding_table_context_scopes_preserve_genuine_catalog_cap () =
+  with_model_catalog_content scoped_context_catalog
+    (fun () ->
+      List.iter (fun (model_context, provider_context, binding_context, scope, declared, effective, provenance) ->
+        let config = parse_scoped_context
+          (binding_table_scoped_config ~http:true ~model_context ~provider_context ~binding_context ()) in
         let projection = match Runtime_config_models.of_config config with
           | Ok {bindings = [row]; _} -> row
           | Ok _ -> fail "expected one binding"
           | Error message -> fail message in
         check bool "config projection retains the winning declaration" true
           (projection.context = Some (scope, declared));
-        let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
-          |> member "runtimes" |> index 0) in
-        check int "the editing form keeps the declared value" declared
-          Yojson.Safe.Util.(row |> member "max_context" |> to_int);
-        check (option (pair int string)) "the runtime reports the effective value and its source"
-          (Some (effective, provenance))
-          (Runtime_instance.resolve_max_context_of_runtime runtime
-           |> Option.map (fun (tokens, source) -> tokens, Runtime_instance.max_context_source_to_string source));
-        check (option int) "HTTP admission agrees with runtime resolution" (Some effective)
-          (agent_core_provider_config runtime).max_context)
-        [ "", "", Model, 272000, 272000, "override"
-        ; "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
-        ; "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
-        ; "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
-        ; "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
+        check_effective_window config ~declared ~effective ~provenance)
+        [ "max-context = 272000", "", "", Model, 272000, 272000, "override"
+        ; "max-context = 1000000", "", "", Model, 1000000, 500000, "override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 272000", "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
+        ; "max-context = 272000", "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
 ;;
 
 let test_reselect_inherited_context () =
@@ -7441,8 +7826,8 @@ max-context = 400000
 ;;
 
 let test_context_scope_survives_config_edit () =
-  let text = scoped_context_config ~provider_context:"max-context = 400000"
-      ~binding_context:"max-context = 1000000" () in
+  let text = scoped_context_config ~provider_context:"max-context = 200000"
+      ~order_context:"max-context = 128000" () in
   let snapshot = Runtime.For_testing.snapshot () in
   Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) (fun () ->
     with_temp_runtime_toml text (fun path ->
@@ -7450,9 +7835,9 @@ let test_context_scope_survives_config_edit () =
          current ^ "\n[tui]\ntheme = \"gruvbox-dark\"\n") with
        | Ok _ -> () | Error detail -> failf "scoped config edit: %s" detail);
       let runtime = scoped_context_runtime (Fs_compat.load_file path) in
-      check (option int) "provider declaration survives saving" (Some 400000) runtime.provider.max_context;
-      check (option int) "binding declaration survives saving" (Some 1000000) runtime.binding.max_context;
-      check int "saved resolution remains scoped" 1000000 (Runtime_instance.max_context_of_runtime runtime)))
+      check (option int) "provider declaration survives saving" (Some 200000) runtime.provider.max_context;
+      check (option int) "order declaration survives saving" (Some 128000) runtime.binding.max_context;
+      check int "saved resolution remains scoped" 128000 (Runtime_instance.max_context_of_runtime runtime)))
 ;;
 
 let test_api_concurrency_save_updates_shared_allowance () =
@@ -7535,12 +7920,13 @@ let test_browser_config_publication_follows_visible_file () =
   let content enabled = Printf.sprintf {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[local.sample]
 [runtime]
-default = "local.sample"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "local", model = "sample" }]
+[runtime.services.local.models.sample]
+max-context = 1024
+tools-support = false
 [browser.live.ego]
 command = "/fixture/ego-browser"
 space = { name = "fixture", profile = "fixture-profile" }
@@ -7626,120 +8012,145 @@ let test_wizard_provider_models_share_catalog_authority () =
       (List.exists (fun row -> model_id row = "deepseek-v4-pro") proxy))
 ;;
 
+let loaded_runtime runtimes runtime_id =
+  match
+    List.find_opt
+      (fun (runtime : Runtime_instance.t) -> String.equal runtime.id runtime_id)
+      runtimes
+  with
+  | Some runtime -> runtime
+  | None -> failf "%s must load as a binding" runtime_id
+;;
+
+let exact_reads = list (testable (Fmt.of_to_string Runtime_exact_reads.key) ( = ))
+
+let unstated_exact_reads runtime =
+  match Runtime_exact_reads.parse runtime with
+  | Ok (_ : Runtime_exact_reads.stated) -> []
+  | Error (first, rest) -> first :: rest
+;;
+
+let require_left_out snapshot target_id =
+  (match Exact_output.admit_target_ref snapshot target_id with
+   | Error (Exact_output.Target_not_in_catalog target) ->
+     check string "the left-out binding is the one named" target_id target
+   | Error _ -> failf "%s must be left out as not in the catalog" target_id
+   | Ok _ -> failf "%s leaves an exact read unstated and must not be an exact slot" target_id);
+  match
+    List.find_map
+      (fun (binding : Exact_output.rejected_target_binding) ->
+         if String.equal binding.target_ref target_id then Some binding.component else None)
+      (Exact_output.resolver_rejected_target_bindings snapshot)
+  with
+  | Some Exact_output.Target_model -> ()
+  | Some Exact_output.Target_provider ->
+    failf "%s must be rejected for its model, not its provider" target_id
+  | None -> failf "%s must be recorded as a rejected binding" target_id
+;;
+
+let require_provider_preset_only ~wire ~provider_id ~model_id =
+  match
+    Llm_provider.Capabilities.request_policy_catalog_answer
+      (Llm_provider.Capabilities.resolve_snapshot_request_policy
+         ~snapshot:(Llm_provider.Catalog_snapshot.current ())
+         ~wire ~provider_id ~model_id)
+  with
+  | Llm_provider.Capabilities.Provider_preset _ -> ()
+  | Llm_provider.Capabilities.Model_row _ | Llm_provider.Capabilities.No_catalog_answer ->
+    failf "only the %s provider preset answers for %s" provider_id model_id
+;;
+
 (* A Tinker sampler checkpoint has no catalog row; only its provider has one.
    A binding whose runtime.toml states the five reads an exact
    slot needs is an exact slot that answers with what it states. One that
    leaves a read unstated is left out, and the reads it leaves are named; the
    provider preset does not stand in for one. Each read is left out once on
-   its own: the window and the output ceiling on the Anthropic wire, whose
-   preset answers both (a window of 200,000 and a ceiling of its own), and
-   the three other table keys on Tinker. A binding with no capabilities table
-   states none of the four the table holds, on the Anthropic wire as well,
-   where the adapter fills the binding's capability override from the
-   preset. *)
+   its own: the output ceiling on the Anthropic wire, whose preset answers one
+   of its own, and the three other table keys on Tinker. The window is not one
+   of them, because a step whose model states none is refused at load. A
+   binding with no capabilities table states none of the four the table holds,
+   on the Anthropic wire as well, where the adapter fills the binding's
+   capability override from the preset. *)
 let test_a_rowless_model_is_an_exact_slot_only_when_runtime_toml_states_every_exact_read () =
-  let checkpoint = "tinker://example:train:0/sampler_weights/x" in
-  let messages_probe = "messages-rowless-probe" in
+  let checkpoints = [ "declared"; "no-ladder"; "no-json"; "no-schema"; "tableless" ] in
+  let messages_probes = [ "messages-no-ceiling"; "messages-tableless" ] in
+  let steps service models =
+    String.concat ""
+      (List.map (Printf.sprintf "  { service = %S, model = %S },\n" service) models)
+  in
   let runtime_toml =
     Printf.sprintf
       {|[providers.tinker]
 protocol = "openai-compatible-http"
 endpoint = "https://tinker.example/v1"
 
-[models.declared]
-api-name = %S
-max-context = 262144
-
-[models.declared.capabilities]
-accepted-reasoning-efforts = ["low", "high"]
-supports-response-format-json = false
-supports-structured-output = false
-max-output-tokens = 32768
-
-[models.no-ladder]
-api-name = %S
-max-context = 262144
-
-[models.no-ladder.capabilities]
-supports-response-format-json = false
-supports-structured-output = false
-max-output-tokens = 32768
-
-[models.no-json]
-api-name = %S
-max-context = 262144
-
-[models.no-json.capabilities]
-accepted-reasoning-efforts = ["low", "high"]
-supports-structured-output = false
-max-output-tokens = 32768
-
-[models.no-schema]
-api-name = %S
-max-context = 262144
-
-[models.no-schema.capabilities]
-accepted-reasoning-efforts = ["low", "high"]
-supports-response-format-json = false
-max-output-tokens = 32768
-
-[models.tableless]
-api-name = %S
-max-context = 262144
-
-[tinker.declared]
-
-[tinker.no-ladder]
-
-[tinker.no-json]
-
-[tinker.no-schema]
-
-[tinker.tableless]
-
 [providers.deepseek-anthropic]
 protocol = "messages-http"
 endpoint = "https://api.deepseek.com/anthropic"
 
-[models.messages-unwindowed]
-api-name = %S
+[runtime]
+default = "main"
 
-[models.messages-unwindowed.capabilities]
+[runtime.orders.main]
+steps = [
+%s%s]
+
+[runtime.services.tinker.models.declared]
+max-context = 262144
+tools-support = false
+
+[runtime.services.tinker.models.declared.capabilities]
 accepted-reasoning-efforts = ["low", "high"]
 supports-response-format-json = false
 supports-structured-output = false
 max-output-tokens = 32768
 
-[models.messages-no-ceiling]
-api-name = %S
-max-context = 131072
+[runtime.services.tinker.models.no-ladder]
+max-context = 262144
+tools-support = false
 
-[models.messages-no-ceiling.capabilities]
+[runtime.services.tinker.models.no-ladder.capabilities]
+supports-response-format-json = false
+supports-structured-output = false
+max-output-tokens = 32768
+
+[runtime.services.tinker.models.no-json]
+max-context = 262144
+tools-support = false
+
+[runtime.services.tinker.models.no-json.capabilities]
+accepted-reasoning-efforts = ["low", "high"]
+supports-structured-output = false
+max-output-tokens = 32768
+
+[runtime.services.tinker.models.no-schema]
+max-context = 262144
+tools-support = false
+
+[runtime.services.tinker.models.no-schema.capabilities]
+accepted-reasoning-efforts = ["low", "high"]
+supports-response-format-json = false
+max-output-tokens = 32768
+
+[runtime.services.tinker.models.tableless]
+max-context = 262144
+tools-support = false
+
+[runtime.services.deepseek-anthropic.models.messages-no-ceiling]
+max-context = 131072
+tools-support = false
+
+[runtime.services.deepseek-anthropic.models.messages-no-ceiling.capabilities]
 accepted-reasoning-efforts = ["low", "high"]
 supports-response-format-json = false
 supports-structured-output = false
 
-[models.messages-tableless]
-api-name = %S
+[runtime.services.deepseek-anthropic.models.messages-tableless]
 max-context = 131072
-
-[deepseek-anthropic.messages-unwindowed]
-
-[deepseek-anthropic.messages-no-ceiling]
-
-[deepseek-anthropic.messages-tableless]
-
-[runtime]
-default = "tinker.declared"
+tools-support = false
 |}
-      checkpoint
-      checkpoint
-      checkpoint
-      checkpoint
-      checkpoint
-      messages_probe
-      messages_probe
-      messages_probe
+      (steps "tinker" checkpoints)
+      (steps "deepseek-anthropic" messages_probes)
   in
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
@@ -7747,42 +8158,24 @@ default = "tinker.declared"
   (* The embedded catalog: a tinker provider row and no checkpoint row, so
      only the provider's openai_chat preset answers. That preset has no
      window and turns JSON mode, native schema, image and multimodal input
-     on. The deepseek-anthropic provider row answers the probe model the
+     on. The deepseek-anthropic provider row answers the probe models the
      same way, with its anthropic preset. *)
   Llm_provider.Catalog_snapshot.reset ();
-  let require_preset_only ~wire ~provider_id ~model_id =
-    match
-      Llm_provider.Capabilities.request_policy_catalog_answer
-        (Llm_provider.Capabilities.resolve_snapshot_request_policy
-           ~snapshot:(Llm_provider.Catalog_snapshot.current ())
-           ~wire ~provider_id ~model_id)
-    with
-    | Llm_provider.Capabilities.Provider_preset _ -> ()
-    | Llm_provider.Capabilities.Model_row _ | Llm_provider.Capabilities.No_catalog_answer ->
-      failf "only the %s provider preset answers for %s" provider_id model_id
-  in
-  require_preset_only ~wire:Llm_provider.Provider_kind.OpenAI_compat ~provider_id:"tinker"
-    ~model_id:checkpoint;
-  require_preset_only ~wire:Llm_provider.Provider_kind.Anthropic
-    ~provider_id:"deepseek-anthropic" ~model_id:messages_probe;
+  List.iter
+    (fun model_id ->
+      require_provider_preset_only ~wire:Llm_provider.Provider_kind.OpenAI_compat
+        ~provider_id:"tinker" ~model_id)
+    checkpoints;
+  List.iter
+    (fun model_id ->
+      require_provider_preset_only ~wire:Llm_provider.Provider_kind.Anthropic
+        ~provider_id:"deepseek-anthropic" ~model_id)
+    messages_probes;
   with_temp_runtime_toml runtime_toml @@ fun path ->
   let label = "rowless checkpoint" in
   let runtimes = with_config_runtimes ~label path Fun.id in
-  let loaded runtime_id =
-    match
-      List.find_opt
-        (fun (runtime : Runtime_instance.t) -> String.equal runtime.id runtime_id)
-        runtimes
-    with
-    | Some runtime -> runtime
-    | None -> failf "%s must load as a binding" runtime_id
-  in
-  let exact_reads = list (testable (Fmt.of_to_string Runtime_exact_reads.key) ( = )) in
-  let unstated runtime_id =
-    match Runtime_exact_reads.parse (loaded runtime_id) with
-    | Ok (_ : Runtime_exact_reads.stated) -> []
-    | Error (first, rest) -> first :: rest
-  in
+  let loaded = loaded_runtime runtimes in
+  let unstated runtime_id = unstated_exact_reads (loaded runtime_id) in
   check exact_reads "the declared binding states every exact read" []
     (unstated "tinker.declared");
   check exact_reads "a binding with no effort ladder leaves only the ladder unstated"
@@ -7801,17 +8194,6 @@ default = "tinker.declared"
     ; Runtime_exact_reads.Output_ceiling
     ]
     (unstated "tinker.tableless");
-  (* What makes the unwindowed case worth asking: the anthropic preset
-     answers a window for a model that states none. *)
-  (match
-     Runtime_instance.resolve_max_context_of_runtime
-       (loaded "deepseek-anthropic.messages-unwindowed")
-   with
-   | Some (200_000, Runtime_instance.Capability) -> ()
-   | Some _ | None -> fail "only the anthropic preset answers the unwindowed window, with 200,000");
-  check exact_reads "a window only the preset answers is not stated"
-    [ Runtime_exact_reads.Context_window ]
-    (unstated "deepseek-anthropic.messages-unwindowed");
   (* What makes the ceiling case worth asking: the anthropic preset answers
      an output ceiling for a model that states none. *)
   (match
@@ -7854,29 +8236,56 @@ default = "tinker.declared"
        capabilities.supports_image_input;
      check bool "unwritten multimodal input stays off over the preset" false
        capabilities.supports_multimodal_inputs);
-  let require_left_out target_id =
-    (match Exact_output.admit_target_ref snapshot target_id with
-     | Error (Exact_output.Target_not_in_catalog target) ->
-       check string "the left-out binding is the one named" target_id target
-     | Error _ -> failf "%s must be left out as not in the catalog" target_id
-     | Ok _ -> failf "%s leaves an exact read unstated and must not be an exact slot" target_id);
-    match
-      List.find_map
-        (fun (binding : Exact_output.rejected_target_binding) ->
-           if String.equal binding.target_ref target_id then Some binding.component else None)
-        (Exact_output.resolver_rejected_target_bindings snapshot)
-    with
-    | Some Exact_output.Target_model -> ()
-    | Some Exact_output.Target_provider -> failf "%s must be rejected for its model, not its provider" target_id
-    | None -> failf "%s must be recorded as a rejected binding" target_id
-  in
+  let require_left_out = require_left_out snapshot in
   require_left_out "tinker.no-ladder";
   require_left_out "tinker.no-json";
   require_left_out "tinker.no-schema";
   require_left_out "tinker.tableless";
-  require_left_out "deepseek-anthropic.messages-unwindowed";
   require_left_out "deepseek-anthropic.messages-no-ceiling";
   require_left_out "deepseek-anthropic.messages-tableless"
+;;
+
+(* The fifth read. Only a binding table can leave the window out, and there the
+   anthropic preset answers one of its own (200,000), which does not count as
+   stated. *)
+let test_a_window_only_a_preset_answers_is_not_an_exact_read () =
+  let runtime_toml =
+    {|[providers.deepseek-anthropic]
+protocol = "messages-http"
+endpoint = "https://api.deepseek.com/anthropic"
+
+[models.messages-unwindowed]
+api-name = "messages-rowless-probe"
+
+[models.messages-unwindowed.capabilities]
+accepted-reasoning-efforts = ["low", "high"]
+supports-response-format-json = false
+supports-structured-output = false
+max-output-tokens = 32768
+
+[deepseek-anthropic.messages-unwindowed]
+
+[runtime]
+default = "deepseek-anthropic.messages-unwindowed"
+|}
+  in
+  let unwindowed = "deepseek-anthropic.messages-unwindowed" in
+  let previous = Llm_provider.Catalog_snapshot.current () in
+  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
+  @@ fun () ->
+  Llm_provider.Catalog_snapshot.reset ();
+  require_provider_preset_only ~wire:Llm_provider.Provider_kind.Anthropic
+    ~provider_id:"deepseek-anthropic" ~model_id:"messages-rowless-probe";
+  with_temp_runtime_toml runtime_toml @@ fun path ->
+  let label = "unwindowed rowless model" in
+  let runtime = loaded_runtime (with_config_runtimes ~label path Fun.id) unwindowed in
+  (match Runtime_instance.resolve_max_context_of_runtime runtime with
+   | Some (200_000, Runtime_instance.Capability) -> ()
+   | Some _ | None -> fail "only the anthropic preset answers the unwindowed window, with 200,000");
+  check exact_reads "a window only the preset answers is not stated"
+    [ Runtime_exact_reads.Context_window ]
+    (unstated_exact_reads runtime);
+  require_left_out (snapshot_of_config ~label path) unwindowed
 ;;
 
 type materialized_catalog_fact = Context_window | Price_row
@@ -7908,11 +8317,10 @@ capabilities_base = "openai_chat"
 [providers.selection-provider]
 protocol = "openai-compatible-http"
 endpoint = "https://selection.invalid/v1"
-[models.selected]
-api-name = "selection-model"
-[selection-provider.selected]
 [runtime]
-default = "selection-provider.selected"
+default = "main"
+[runtime.orders.main]
+steps = [{ service = "selection-provider", model = "selection-model" }]
 |} with
     | Ok runtime -> runtime
     | Error _ -> fail "runtime selection fixture must parse" in
@@ -8000,12 +8408,18 @@ let () =
             test_api_concurrency_save_updates_shared_allowance;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
+          test_case "one model table serves three context windows concurrently" `Quick
+            test_one_model_table_serves_three_context_windows;
+          test_case "the narrowest declared context reaches admission" `Quick
+            test_the_narrowest_declared_context_reaches_admission;
           test_case "context declarations resolve by deployment scope" `Quick
             test_context_declaration_precedence_and_http_agreement;
           test_case "scoped context declarations reject invalid values" `Quick
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
             test_context_scopes_preserve_genuine_catalog_cap;
+          test_case "binding table declarations retain real catalog context caps" `Quick
+            test_binding_table_context_scopes_preserve_genuine_catalog_cap;
           test_case "named selections inherit the same model context as execution" `Quick
             test_reselect_inherited_context;
           test_case "scoped context declarations survive config edits" `Quick
@@ -8110,6 +8524,8 @@ let () =
           test_case
             "raw saves commit exact state and refuse stale editor revisions"
             `Quick test_save_config_text_commits_exact_registry_with_runtime_state;
+          test_case "a save keeps a slot the catalog cannot bind" `Quick
+            test_a_save_keeps_a_slot_the_catalog_cannot_bind;
           test_case
             "web_search TOML keys resolve through the declarative catalog"
             `Quick test_toml_catalog_resolves_web_search_keys;
@@ -8213,6 +8629,8 @@ let () =
             test_of_binding_reports_an_undeclared_provider;
           test_case "runtime enabled fields require booleans" `Quick
             test_runtime_toml_rejects_non_boolean_enabled;
+          test_case "a binding table's enabled requires a boolean" `Quick
+            test_a_binding_table_rejects_non_boolean_enabled;
           test_case
             "every routing field names itself in its diagnostic"
             `Quick test_every_routing_field_names_itself_in_its_diagnostic;
@@ -8234,12 +8652,16 @@ let () =
             test_runtime_toml_rejects_a_table_inside_a_binding;
           test_case "every binding key the parser reads is accepted" `Quick
             test_runtime_toml_accepts_every_binding_key_it_reads;
+          test_case "every key of a binding table is accepted" `Quick
+            test_a_binding_table_accepts_every_key_it_reads;
           test_case "non-positive max-concurrent is rejected" `Quick
             test_runtime_toml_rejects_non_positive_max_concurrent;
           test_case "max-concurrent flows from binding to provider config" `Quick
             test_runtime_toml_max_concurrent_flows_to_provider_config;
-          test_case "reasoning-effort flows from model row to provider config" `Quick
+          test_case "effort flows from step to provider config" `Quick
             test_runtime_toml_reasoning_effort_flows_to_provider_config;
+          test_case "reasoning-effort flows from model row to provider config" `Quick
+            test_a_model_row_effort_flows_to_provider_config;
           test_case "return-progress is optional opt-in" `Quick
             test_runtime_toml_parses_optional_return_progress;
           test_case "repetition samplers are optional opt-in" `Quick
@@ -8311,6 +8733,9 @@ let () =
             "max-context: missing both sources is rejected at load"
             `Quick test_runtime_max_context_missing_both_sources_rejected_at_load;
           test_case
+            "max-context: a binding without a window is rejected at load"
+            `Quick test_a_binding_without_a_window_is_rejected_at_load;
+          test_case
             "assignments: unassigned keeper rides [runtime].default"
             `Quick test_runtime_assignment_default_rider_resolves_to_default_runtime;
           test_case "resolved routing snapshot survives lane reload" `Quick
@@ -8376,6 +8801,9 @@ let () =
         ; test_case
             "a rowless model is an exact slot only when runtime.toml states every exact read"
             `Quick test_a_rowless_model_is_an_exact_slot_only_when_runtime_toml_states_every_exact_read
+        ; test_case
+            "a window only a preset answers is not an exact read"
+            `Quick test_a_window_only_a_preset_answers_is_not_an_exact_read
         ] )
     ; ( "lsp servers"
       , [ test_case "reads a command per language" `Quick test_lsp_servers_reads_a_command_per_language

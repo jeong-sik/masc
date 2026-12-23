@@ -12,7 +12,8 @@ import { readRefusals, type Refusal } from './refusals'
 export type UndoChanges = readonly unknown[]
 
 export type SaveAnswer =
-  | { readonly kind: 'saved'; readonly revision: string; readonly undo: UndoChanges; readonly warnings: readonly BilingualCopy[] }
+  /** `undo` is empty when the settings are as they were, and `null` when something went that no change can write again. */
+  | { readonly kind: 'saved'; readonly revision: string; readonly undo: UndoChanges | null; readonly warnings: readonly BilingualCopy[] }
   | { readonly kind: 'refused'; readonly refusals: readonly Refusal[] }
   /** Nothing was saved, for a reason that is in no part of the settings: a lock, or a file the server cannot use. */
   | { readonly kind: 'turned_down'; readonly message: string }
@@ -47,13 +48,12 @@ export function readWarnings(raw: unknown): readonly BilingualCopy[] | null {
   ]
 }
 
-/** `undo` is `null` when something went that no change can write again. Like an empty list, it is no way back. */
 function decodeSaved(raw: unknown): Extract<SaveAnswer, { readonly kind: 'saved' }> {
   const warnings = readWarnings(raw)
   if (!isRecord(raw) || typeof raw.revision !== 'string' || !(raw.undo === null || Array.isArray(raw.undo)) || warnings === null) {
     throw new Error('the answer to a model settings save has no revision, undo, keys left or warnings')
   }
-  return { kind: 'saved', revision: raw.revision, undo: raw.undo ?? [], warnings }
+  return { kind: 'saved', revision: raw.revision, undo: raw.undo, warnings }
 }
 
 function unsaved(error: ApiError): SaveAnswer {

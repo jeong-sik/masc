@@ -18,8 +18,8 @@ export function fakeLineServer(first: ModelSettings) {
     isAway: false,
     sent: [] as { readonly revision: string; readonly changes: readonly unknown[] }[],
     next(answer: Answer) { answers.push(answer) },
-    /** Saves what comes next, and has these settings from then on. */
-    saves(settings: ModelSettings, undo: readonly unknown[] = []) {
+    /** Saves what comes next, and has these settings from then on. Without `undo` it cannot be taken back. */
+    saves(settings: ModelSettings, undo: readonly unknown[] | null = null) {
       answers.push(() => {
         server.now = settings
         return { kind: 'saved', revision: settings.revision, undo, warnings: [] }

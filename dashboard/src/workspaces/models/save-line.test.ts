@@ -37,7 +37,7 @@ it('draws a change while it is out, but not over settings that have it already',
   expect(mainOf(first, line)).toEqual(['sol', 'opus', 'glm', 'luna'])
   // A notice can bring them before the answer comes.
   expect(mainOf(saved, line)).toEqual(['sol', 'opus', 'glm', 'luna'])
-  land({ kind: 'saved', revision: 'r2', undo: [], warnings: [] }, saved)
+  land({ kind: 'saved', revision: 'r2', undo: ['back'], warnings: [] }, saved)
   await saving
   expect(line.now.value).toBeNull()
 })
@@ -201,7 +201,7 @@ it.each([
   meanwhile(line)
   await isSent()
   expect(send).not.toHaveBeenCalled()
-  land({ kind: 'saved', revision: 'r2', undo: [], warnings: [] }, at('r2', [sol, opus, glm, luna]))
+  land({ kind: 'saved', revision: 'r2', undo: ['back'], warnings: [] }, at('r2', [sol, opus, glm, luna]))
   await saving
   expect((await sending).kind).toBe(kind)
   expect(send).toHaveBeenCalledTimes(times)

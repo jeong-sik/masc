@@ -15,20 +15,11 @@ let detect raw =
 
 let to_string mac = String.concat ":" (List.init 6 (fun index -> Printf.sprintf "%02x" (Char.code mac.[index])))
 
-let hex_value = function
-  | '0' .. '9' as digit -> Some (Char.code digit - Char.code '0')
-  | 'a' .. 'f' as digit -> Some (Char.code digit - Char.code 'a' + 10)
-  | 'A' .. 'F' as digit -> Some (Char.code digit - Char.code 'A' + 10)
-  | _ -> None
-
 let without separator text = String.concat "" (String.split_on_char separator text)
 
 let of_string text =
   let cleaned = without '-' (without ':' (Signal_text.strip text)) in
-  let rec bytes index acc =
-    if index = String.length cleaned then Some (String.concat "" (List.rev acc))
-    else
-      match (hex_value cleaned.[index], hex_value cleaned.[index + 1]) with
-      | Some high, Some low -> bytes (index + 2) (String.make 1 (Char.chr ((high * 16) + low)) :: acc)
-      | None, (None | Some _) | Some _, None -> None in
-  if String.length cleaned <> 12 then None else bytes 0 []
+  if String.length cleaned <> 12 || not (String.for_all Char.Ascii.is_hex_digit cleaned) then None
+  else
+    let digit index = Char.Ascii.hex_digit_to_int cleaned.[index] in
+    Some (String.init 6 (fun index -> Char.chr ((digit (2 * index) * 16) + digit ((2 * index) + 1))))

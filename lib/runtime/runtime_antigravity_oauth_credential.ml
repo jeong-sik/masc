@@ -187,31 +187,16 @@ let keychain_value stored =
     else Unencoded value)
 ;;
 
-let hex_digit = function
-  | '0' .. '9' as digit -> Some (Char.code digit - Char.code '0')
-  | 'a' .. 'f' as digit -> Some (Char.code digit - Char.code 'a' + 10)
-  | 'A' .. 'F' as digit -> Some (Char.code digit - Char.code 'A' + 10)
-  | _ -> None
-;;
-
 (* Go's [hex.DecodeString]: an even count of hex digits in either case. *)
 let decode_hex digits =
   let length = String.length digits in
-  if length mod 2 <> 0
+  if length mod 2 <> 0 || not (String.for_all Char.Ascii.is_hex_digit digits)
   then None
   else (
-    let decoded = Bytes.create (length / 2) in
-    let rec fill index =
-      if index = Bytes.length decoded
-      then Some (Bytes.to_string decoded)
-      else (
-        match hex_digit digits.[2 * index], hex_digit digits.[(2 * index) + 1] with
-        | Some high, Some low ->
-          Bytes.set decoded index (Char.chr ((high * 16) + low));
-          fill (index + 1)
-        | None, (Some _ | None) | Some _, None -> None)
-    in
-    fill 0)
+    let digit index = Char.Ascii.hex_digit_to_int digits.[index] in
+    Some
+      (String.init (length / 2) (fun index ->
+         Char.chr ((digit (2 * index) * 16) + digit ((2 * index) + 1)))))
 ;;
 
 (* Go's [base64.StdEncoding] takes whole four-character groups with at most

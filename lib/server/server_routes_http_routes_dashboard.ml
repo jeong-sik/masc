@@ -426,26 +426,12 @@ let add_routes ~sw ~clock router =
            | Ok (Candle_hold_release.Superseded { goal_id }) ->
              respond_json_value_with_cors ~status:`Conflict req reqd
                (`Assoc ["ok", `Bool false; "outcome", `String "superseded"; "goal_id", `String goal_id])))
-  (* Schedule projection, served by its owner. The no-query aggregate keeps its
-     shared live cache; an exact schedule_id lookup reads the same ledger and
-     row encoder without adding a client-controlled cache key. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/scheduled-automation" (fun state req reqd ->
-         match
-           Server_dashboard_http.dashboard_scheduled_automation_query_http_response
-             ~config:(Mcp_server.workspace_config state)
-             req
-         with
-         | Server_dashboard_http.Scheduled_automation_payload payload ->
-           Server_cached_read_http.respond ~request:req reqd payload
-         | Server_dashboard_http.Scheduled_automation_json json ->
-           Http.Response.json_value ~compress:true ~request:req json reqd
-       )
   |> Server_route.get Server_route.Ready_read_signed_in
        "/api/v1/dashboard/scheduled-automation/failures" (fun state req reqd ->
          let config = Mcp_server.workspace_config state in
          let json =
            Domain_pool_ref.submit_io_or_inline ~name:"dashboard_schedule_failures" (fun () ->
-             Server_dashboard_schedule_projection.scheduled_automation_failures_json config)
+             Server_dashboard_schedule_failures.to_json config)
          in
          Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
        )

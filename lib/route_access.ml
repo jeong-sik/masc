@@ -20,7 +20,6 @@ type t =
   | Token_permission of Masc_domain.permission
   | Private_token_permission of Masc_domain.permission
   | Tool of { tool_name : string }
-  | Tool_observation of { tool_name : string }
   | Tool_actor of { tool_name : string }
   | Manage_own_provider
   | Manage_own_keeper

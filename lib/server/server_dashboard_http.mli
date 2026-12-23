@@ -41,30 +41,6 @@ val scoped_gate_http_json :
 (** The Gate queue and history of the Keepers one reader may read, computed
     for that request. *)
 
-val dashboard_scheduled_automation_http_json :
-  config:Workspace.config -> Yojson.Safe.t
-(** The fleet list of the schedule projection, cached and offloaded: the
-    answer to [GET /api/v1/dashboard/scheduled-automation] with no selector.
-    The route calls {!dashboard_scheduled_automation_query_http_json}, which
-    delegates here. *)
-
-val dashboard_scheduled_automation_query_http_json :
-  config:Workspace.config -> Httpun.Request.t -> Yojson.Safe.t
-(** Query-aware owner for the scheduled-automation route. With no selector it
-    delegates to {!dashboard_scheduled_automation_http_json}.
-    [active_only=true] answers the active-only list, cached the same way. A
-    [payload_target], a [cursor] and an exact [schedule_id] lookup read the
-    schedule store without populating a client-controlled cache key. *)
-
-type scheduled_automation_http_response =
-  | Scheduled_automation_payload of Dashboard_cache.cached_payload
-  | Scheduled_automation_json of Yojson.Safe.t
-
-val dashboard_scheduled_automation_query_http_response :
-  config:Workspace.config -> Httpun.Request.t -> scheduled_automation_http_response
-(** Pre-encoded payload variant of {!dashboard_scheduled_automation_query_http_json}
-    for cached list reads so HTTP responses reuse prepared encodings and ETags. *)
-
 val dashboard_gate_resolve_http_json :
   ?workspace_config:Workspace.config ->
   base_path:string ->

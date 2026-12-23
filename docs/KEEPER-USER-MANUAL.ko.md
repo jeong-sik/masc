@@ -1356,18 +1356,18 @@ TUI의 **작업 → 일정**에서 **w**를 누르면 선택한 행의 Keeper로
 **PgUp** 또는 **PgDn**을 누르면 다른 쪽을 읽습니다. **n**으로 추가하고 **Enter**로
 선택한 예약의 회차 원장을 엽니다. 두 화면 모두 시각에 날짜와 UTC 오프셋을 표시합니다.
 
-예약 지연을 조사할 때는 정확한 schedule ID의 조회를 확인하세요.
-`/api/v1/dashboard/scheduled-automation?schedule_id=<id>`에서 다음을 구분합니다.
+예약 지연을 조사할 때는 GraphQL에 그 예약 하나를 물어봅니다.
+`scheduledAutomation(scheduleId: "<id>")`의 답에서 다음을 구분합니다.
 
-- `last_wake.detail`은 전달 당시의 접수 기록입니다. enqueue나 그 안의
+- `lastWake.dispatchReceipt`는 전달 당시의 접수 기록입니다. enqueue나 그 안의
   `awaiting_ack`만으로 현재 소비 여부를 판단할 수 없습니다.
   `masc_schedule_get`은 같은 기록을 `last_wake.dispatch_receipt`로 돌려줍니다.
   그 옆의 `last_wake.current_consumption`은 반응 원장을 지금 읽은 값입니다.
-  대시보드의 `keeper_reaction_evidence.projection_status`와 같은 값입니다.
-- `keeper_queue_evidence`는 현재 대기·소비 관측을 schedule instance,
+  `lastWake.keeperReactionEvidence.status`와 같은 값이고, GraphQL은 대문자로 적습니다.
+- `keeperQueueEvidence`는 현재 대기·소비 관측을 schedule instance,
   해당 실행의 예정 시각과 payload digest에 결속합니다.
-- `keeper_reaction_evidence`는 턴 시작·종료와 큐 ACK를 구분합니다.
-- `runner_hold.reason.kind=previous_occurrence_unconsumed`는 이전 wake가 아직
+- `lastWake.keeperReactionEvidence`는 턴 시작·종료와 큐 ACK를 구분합니다.
+- `runnerHold.reason.previousOccurrenceUnconsumed`는 이전 wake가 아직
   소비되지 않았다는 뜻입니다. 반복 예약의 다음 실행을 중복 생성하지 않고
   보류합니다.
 

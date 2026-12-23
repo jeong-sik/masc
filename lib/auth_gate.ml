@@ -153,7 +153,6 @@ let need_of : Route_access.t -> (need, reason) result = function
   | Route_access.Token_permission permission
   | Route_access.Private_token_permission permission -> Ok (Holds permission)
   | Route_access.Tool { tool_name }
-  | Route_access.Tool_observation { tool_name }
   | Route_access.Tool_actor { tool_name } -> tool_need tool_name
   | Route_access.Manage_own_provider -> Ok Own_provider
   | Route_access.Manage_own_keeper -> Ok Own_keeper

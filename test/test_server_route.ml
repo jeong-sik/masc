@@ -73,9 +73,6 @@ let kinds : (string * (Router.t -> Router.t) * Route_access.t) list =
   ; ( "tool"
     , Server_route.get (Server_route.Tool { tool_name = "masc_status" }) "/x" state_handler
     , Route_access.Tool { tool_name = "masc_status" } )
-  ; ( "tool_observation"
-    , Server_route.get (Server_route.Tool_observation { tool_name = "masc_status" }) "/x" state_handler
-    , Route_access.Tool_observation { tool_name = "masc_status" } )
   ; ( "tool_actor"
     , Server_route.get
         (Server_route.Tool_actor { tool_name = "masc_lane_evidence" })
@@ -449,15 +446,6 @@ let dispatch_kinds =
           "/tool"
           (Server_auth_gate_wrappers.with_tool_auth ~tool_name:"masc_status" (on_state "tool"))
           r )
-  ; ( "tool_observation"
-    , (fun r ->
-        Server_route.get
-          (Server_route.Tool_observation { tool_name = "masc_status" })
-          "/tool_observation" (on_state "tool_observation") r)
-    , fun r ->
-        Server_route.get Server_route.Always_public "/tool_observation"
-          (Server_auth_gate_wrappers.with_tool_observation_auth ~tool_name:"masc_status"
-             (on_state "tool_observation")) r )
   ; ( "tool_actor"
     , (fun r ->
         Server_route.get
@@ -1188,7 +1176,6 @@ let expected_status =
   ; "token_permission", (401, 403, 403, 200)
   ; "private_token_permission", (401, 403, 403, 200)
   ; "tool", (401, 403, 200, 200)
-  ; "tool_observation", (401, 403, 200, 200)
   ; "tool_actor", (401, 403, 200, 200)
   ]
 ;;
@@ -1225,40 +1212,43 @@ let test_typed_routes_answer_like_the_wrapper_by_hand () =
     dispatch_kinds
 ;;
 
-let test_tool_observation_does_not_consume_operation_quota () =
+let test_a_read_leaves_the_operation_quota_alone () =
   with_authentication @@ fun ~base_path:_ ~fx ~clock:_ ->
+  let read = Server_route.Permission Masc_domain.CanReadState in
+  let routes =
+    Router.create ()
+    |> Server_route.get read "/read" (on_state "read")
+    |> Server_route.post read "/read" (on_state "read")
+    |> Server_route.get (Server_route.Tool { tool_name = "masc_status" })
+         "/operation" (on_state "operation")
+  in
   let worker_token = Authz_credential_token.Pat.to_string fx.worker_pat in
-  let admin_token = Authz_credential_token.Pat.to_string fx.admin_pat in
-  let worker_hdrs = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
-  let admin_pat_hdrs = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
-  let routes = Router.create ()
-    |> Server_route.get (Server_route.Tool_observation {tool_name = "masc_status"})
-         "/observation" (on_state "observation")
-    |> Server_route.post (Server_route.Tool_observation {tool_name = "masc_status"})
-         "/observation" (on_state "observation")
-    |> Server_route.get (Server_route.Tool {tool_name = "masc_status"})
-         "/operation" (on_state "operation") in
-  let key = match Rate_limit.agent_key_of_token_or_name ~token:worker_token () with
-    | Some key -> key | None -> fail "worker has no quota key" in
+  let ask ?method_ path =
+    (dispatch ?method_ ~headers:(Masc_test_rbac_fixture.pat_headers fx.worker_pat) routes path)
+      .status
+  in
+  let key =
+    match Rate_limit.agent_key_of_token_or_name ~token:worker_token () with
+    | Some key -> key
+    | None -> fail "worker has no quota key"
+  in
   (* [remaining] adds the refill since the last write (20 tokens/s), so two
      readings can differ with no charge. The stored bucket changes only when
      [check] runs, so it is compared instead. *)
   let limiter = Rate_limit.For_testing.agent_global () in
-  let stored key = Rate_limit.For_testing.stored_bucket limiter ~key in
-  let before = stored key in
-  check int "first observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
-  check int "second observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
-  check bool "observations leave the operation bucket alone" true (stored key = before);
-  check int "operation authorized" 200 (dispatch ~headers:worker_hdrs routes "/operation").status;
-  check bool "ordinary tool still consumes an operation" true
-    (Rate_limit.For_testing.checked_exactly_once limiter ~key ~before);
-  let admin_key = match Rate_limit.agent_key_of_token_or_name ~token:admin_token () with
-    | Some key -> key | None -> fail "admin PAT has no quota key" in
-  let admin_before = stored admin_key in
-  check int "non-read method authorized" 200
-    (dispatch ~method_:"POST" ~headers:admin_pat_hdrs routes "/observation").status;
-  check bool "non-read method remains metered" true
-    (Rate_limit.For_testing.checked_exactly_once limiter ~key:admin_key ~before:admin_before)
+  let stored () = Rate_limit.For_testing.stored_bucket limiter ~key in
+  let charged_once what ask =
+    let before = stored () in
+    check int (what ^ " is answered") 200 (ask ());
+    check bool (what ^ " takes one operation") true
+      (Rate_limit.For_testing.checked_exactly_once limiter ~key ~before)
+  in
+  let before = stored () in
+  check int "the first read is answered" 200 (ask "/read");
+  check int "the second read is answered" 200 (ask "/read");
+  check bool "reads leave the operation bucket alone" true (stored () = before);
+  charged_once "a tool" (fun () -> ask "/operation");
+  charged_once "a POST to the same path" (fun () -> ask ~method_:"POST" "/read")
 ;;
 
 (* Exercise the production subpath dispatcher. Invalid cursors/identities stop
@@ -1519,8 +1509,8 @@ let () =
             "without server state a wrapper stops the handler, the others run it"
             `Quick
             test_wrappers_gate_the_handler
-        ; test_case "tool observations preserve operation quota" `Quick
-            test_tool_observation_does_not_consume_operation_quota
+        ; test_case "a read leaves the operation quota alone" `Quick
+            test_a_read_leaves_the_operation_quota_alone
         ; test_case "Keeper queue controls preserve RBAC and reasoning authority" `Quick
             test_keeper_queue_controls_preserve_token_and_reasoning_authority
         ; test_case

@@ -10,7 +10,6 @@
   browser_sse_source
   music_companion_expected
   keeper_stream_media_state
-  server_dashboard_schedule_evidence
   server_dashboard_runtime_declaration_projection
   server_dashboard_http_schedule_actions
   server_dashboard_http_keeper_event_queue_operator_execute

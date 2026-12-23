@@ -823,7 +823,7 @@ let test_a_credential_free_request_opens_a_path_by_its_kind () =
       (match route.access with
        | Always_public | Ready_read Anyone -> true
        | Ready_read Signed_in | Read_auth | Permission _ | Token_permission _
-       | Private_token_permission _ | Tool _ | Tool_observation _ | Tool_actor _
+       | Private_token_permission _ | Tool _ | Tool_actor _
        | Self_authenticated _ | Manage_own_provider | Manage_own_keeper -> false)
     | `Method_not_allowed | `Not_found -> false
   in

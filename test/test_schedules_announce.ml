@@ -1,9 +1,8 @@
 (** A workspace's schedules announce each change, and a reader that answers
     the announcement sees it: a schedule written to the store is on the fleet
-    schedule list read when its write is heard, though the list was cached
-    before the write, and a runner tick is on it once its outcome is heard. A
-    tick that leaves the list as it was is not announced, unless the list was
-    read while the tick ran.
+    schedule list read when its write is heard, and a runner tick is on it once
+    its outcome is heard. A tick that leaves the list as it was is not
+    announced, unless the list was read while the tick ran.
     The moment the runner's status turns with nothing recorded, its staleness
     deadline, is announced once. *)
 
@@ -18,7 +17,6 @@ let with_workspace f =
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () ->
     Schedule_store.install_change_observer (fun ~base_path:_ -> ());
-    Dashboard_cache.invalidate_all ();
     Server_auth.For_testing.restore_server_state previous_state;
     (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());
     Masc_test_deps.cleanup_test_workspace base_path)
@@ -78,20 +76,24 @@ let await_heard clock stream ~read heard ~what =
   | Ok () -> hear stream ~read heard
   | Error `Timeout -> fail what
 
+(* The fleet schedule page, asked as an operator. *)
+let schedule_page config =
+  let response =
+    Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~query:
+        {|{ scheduledAutomation {
+              ... on ScheduledAutomationPage { runnerStatus requests { scheduleId } }
+            } }|}
+      ()
+  in
+  Yojson.Safe.Util.(
+    Yojson.Safe.from_string response.body |> member "data" |> member "scheduledAutomation")
+
 let listed_ids config =
-  match Server_dashboard_http.dashboard_scheduled_automation_http_json ~config with
-  | `Assoc fields ->
-    (match List.assoc_opt "requests" fields with
-     | Some (`List rows) ->
-       List.filter_map (function
-         | `Assoc row ->
-           (match List.assoc_opt "schedule_id" row with
-            | Some (`String id) -> Some id
-            | _ -> None)
-         | _ -> None) rows
-       |> List.sort String.compare
-     | _ -> fail "the schedule list has no requests")
-  | _ -> fail "the schedule list is not an object"
+  Yojson.Safe.Util.(
+    schedule_page config |> member "requests" |> to_list
+    |> List.map (fun row -> row |> member "scheduleId" |> to_string))
+  |> List.sort String.compare
 
 let insert config schedule_id =
   let request =
@@ -108,7 +110,7 @@ let insert config schedule_id =
 
 let test_each_write_is_announced_and_read () =
   with_workspace (fun clock config ->
-    check (list string) "the cached list starts empty" [] (listed_ids config);
+    check (list string) "the list starts empty" [] (listed_ids config);
     observing ~config (fun stream ->
       let read () = listed_ids config in
       let heard = ref [] in
@@ -126,23 +128,17 @@ let test_each_write_is_announced_and_read () =
         [ [ "announced-first"; "announced-second" ] ] (List.rev !heard)))
 
 let runner_word config =
-  match Server_dashboard_http.dashboard_scheduled_automation_http_json ~config with
-  | `Assoc fields ->
-    (match List.assoc_opt "schedule_runner" fields with
-     | Some (`Assoc runner) ->
-       (match List.assoc_opt "status" runner with
-        | Some (`String word) -> word
-        | _ -> fail "the runner has no status word")
-     | _ -> fail "the schedule list has no runner")
-  | _ -> fail "the schedule list is not an object"
+  Yojson.Safe.Util.(schedule_page config |> member "runnerStatus" |> to_string)
 
-let word status = Schedule_contract_values.runner_status_to_string status
+(* A GraphQL enum word is the contract word in capitals. *)
+let word status =
+  String.uppercase_ascii (Schedule_contract_values.runner_status_to_string status)
 
 let test_a_tick_is_announced_after_its_record () =
   with_workspace (fun clock config ->
     Schedule_runner_status.reset_for_test ();
     Fun.protect ~finally:Schedule_runner_status.reset_for_test (fun () ->
-      check string "the cached list is from before any tick"
+      check string "no tick has run yet"
         (word Schedule_contract_values.Runner_not_started) (runner_word config);
       observing ~config (fun stream ->
         let heard = ref [] in

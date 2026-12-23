@@ -1681,18 +1681,18 @@ schedules and the retained ledger. **PgUp** and **PgDn** move to another
 page at the list boundary. **n** creates a schedule. **Enter** opens the
 selected schedule's run ledger. Times in both clients include the date and UTC offset.
 
-To investigate a delayed Job, inspect the exact schedule lookup at
-`/api/v1/dashboard/scheduled-automation?schedule_id=<id>`:
+To investigate a delayed Job, ask GraphQL for the exact schedule,
+`scheduledAutomation(scheduleId: "<id>")`:
 
-- `last_wake.detail` records dispatch-time acceptance. An enqueued wake or an
+- `lastWake.dispatchReceipt` records dispatch-time acceptance. An enqueued wake or an
   `awaiting_ack` value there does not establish current consumption.
   `masc_schedule_get` returns the same receipt as `last_wake.dispatch_receipt`
   and, next to it, `last_wake.current_consumption`: the reaction ledger reading
-  the dashboard shows as `keeper_reaction_evidence.projection_status`.
-- `keeper_queue_evidence` binds the current pending/consumed observation to the
+  that `lastWake.keeperReactionEvidence.status` gives in capitals.
+- `keeperQueueEvidence` binds the current pending/consumed observation to the
   schedule instance, occurrence due time and payload digest.
-- `keeper_reaction_evidence` separates turn start, turn finish and queue ACK.
-- `runner_hold.reason.kind=previous_occurrence_unconsumed` means the previous wake is
+- `lastWake.keeperReactionEvidence` separates turn start, turn finish and queue ACK.
+- `runnerHold.reason.previousOccurrenceUnconsumed` means the previous wake is
   still unconsumed; later interval firings are held back rather than duplicated.
 
 A healthy heartbeat or runner does not prove that a particular input made

@@ -4,8 +4,6 @@
 
 open Result.Syntax
 
-module String_map = Map.Make (String)
-
 let terminal_dispatch_result result =
   Result.map_error
     (fun detail -> Schedule_runner.Terminal_dispatch_rejection detail)
@@ -310,153 +308,6 @@ let accept_with_recorded_stimulus
     retryable_dispatch_failure detail
 ;;
 
-type resolved_occurrence_disposition =
-  | Pending_at of
-      { owner : string
-      ; source : Keeper_event_queue.stimulus
-      ; source_incarnation : int64
-      }
-  | Transfer_projecting_at of string * string * Keeper_event_queue_state.schedule_occurrence_source
-  | Terminal_completed_at of
-      string
-      * Keeper_event_queue_state.schedule_occurrence_source
-      * Keeper_event_queue_state.occurrence_terminal_evidence
-  | Terminal_cancelled_at of
-      string
-      * Keeper_event_queue_state.schedule_occurrence_source
-      * string
-      * Keeper_event_queue_state.occurrence_terminal_evidence
-  | Absent_at of string
-
-let durable_occurrence_index state =
-  let add acc (row : Keeper_event_queue_state.schedule_occurrence) =
-    String_map.update row.occurrence_id
-      (fun rows -> Some (row :: Option.value ~default:[] rows)) acc
-  in
-  state, List.fold_left add String_map.empty (Keeper_event_queue_state.schedule_occurrences state)
-;;
-
-module Observation = Keeper_event_queue_transition_laws.Observation
-
-(* These numbers order reads inside one request. Queue revisions from
-   different Keepers are unrelated. *)
-type 'a observations =
-  { mutable last : int
-  ; mutable by_owner : (int * 'a) String_map.t
-  }
-
-let observations () = { last = 0; by_owner = String_map.empty }
-
-let owner_index_result cache ~fresh ~after ~read_state ~base_path keeper_name =
-  match String_map.find_opt keeper_name cache.by_owner with
-  | Some ((stamp, _) as cached) when Observation.reusable ( < ) fresh after stamp -> cached
-  | None | Some _ ->
-    let result =
-      let* state =
-        read_state ~base_path keeper_name
-        |> Result.map_error (fun detail ->
-          Observation.Unavailable (Printf.sprintf
-            "scheduled keeper wake durable state read failed keeper=%s: %s"
-            keeper_name detail))
-      in
-      Ok (durable_occurrence_index state)
-    in
-    cache.last <- cache.last + 1;
-    let observed = cache.last, result in
-    cache.by_owner <- String_map.add keeper_name observed cache.by_owner;
-    observed
-;;
-
-let rec observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
-          ~occurrence_id ~visited keeper_name =
-  check ();
-  if List.exists (String.equal keeper_name) visited
-  then Error (Observation.Inconsistent ("durable queue transfer cycle at keeper " ^ keeper_name))
-  else
-    let stamp, observation =
-      owner_index_result cache ~fresh ~after ~read_state ~base_path keeper_name in
-    let* state, index = observation in
-    let* receipt = Keeper_reaction_ledger.schedule_occurrence_receipt_result
-        ~base_path ~keeper_name ~occurrence_id
-      |> Result.map_error (fun detail -> Observation.Unavailable detail) in
-    let disposition_of_occurrence
-          (occurrence : Keeper_event_queue_state.schedule_occurrence)
-      =
-      let source = occurrence.occurrence_source in
-      match occurrence.occurrence_state with
-      | Keeper_event_queue_state.Occurrence_pending ->
-        (match source with
-         | Full_source source ->
-           Ok (Pending_at { owner = keeper_name; source;
-                            source_incarnation = occurrence.occurrence_incarnation })
-         | Compact_source _ ->
-           Error (Observation.Unavailable
-             ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id)))
-      | Keeper_event_queue_state.Occurrence_completed evidence ->
-        Ok (Terminal_completed_at (keeper_name, source, evidence))
-      | Keeper_event_queue_state.Occurrence_cancelled (reason, evidence) ->
-        Ok (Terminal_cancelled_at (keeper_name, source, reason, evidence))
-      | Keeper_event_queue_state.Occurrence_transfer_projecting_to target ->
-        (* The source outbox is the sole durable authority until projection
-           retires it. Reading or activating the target here would turn a valid
-           pre-commit absence into either false loss or a speculative wake. *)
-        Ok (Transfer_projecting_at (keeper_name, target, source))
-      | Keeper_event_queue_state.Occurrence_transferred_to target ->
-        let after = match receipt with
-          | Some witness when Int64.equal witness.source_incarnation occurrence.occurrence_incarnation ->
-            (* The separate receipt was just read, potentially later than
-               every cached owner. *)
-            cache.last
-          | None | Some _ -> stamp in
-        observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
-          ~occurrence_id ~visited:(keeper_name :: visited) target
-    in
-    (* Projection can finish out of order. A compact receipt may describe a
-       newer completed return even while an older transfer is still visible. *)
-    let rows = Option.value ~default:[] (String_map.find_opt occurrence_id index) in
-    let* occurrence = Keeper_schedule_generation.resolve ~base_path ~keeper_name ~state rows receipt
-      |> Result.map_error (fun detail -> Observation.Inconsistent detail) in
-    match occurrence with
-    | None -> Ok (Absent_at keeper_name)
-    | Some row -> disposition_of_occurrence row
-;;
-
-let resolve_durable_occurrence ~check cache ~read_state ~base_path ~occurrence_id keeper_name =
-  Observation.resolve (fun fresh ->
-    observe_occurrence ~check cache ~fresh ~after:0 ~read_state ~base_path
-      ~occurrence_id ~visited:[] keeper_name)
-  |> Result.map_error (function
-    | Observation.Inconsistent detail | Observation.Unavailable detail -> detail)
-;;
-
-let resolved_occurrence_owner = function
-  | Pending_at { owner; _ }
-  | Terminal_completed_at (owner, _, _)
-  | Terminal_cancelled_at (owner, _, _, _)
-  | Absent_at owner -> owner
-  | Transfer_projecting_at (source, _, _) -> source
-;;
-
-let resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id =
-  resolve_durable_occurrence
-    ~check:ignore
-    (observations ())
-    ~read_state:Keeper_registry_event_queue.durable_state_result
-    ~base_path
-    ~occurrence_id:stimulus_id
-    keeper_name
-;;
-
-let resolve_keeper_wake_occurrences_with ?(check = ignore) ~read_state ~base_path occurrences =
-  let cache = observations () in
-  List.map
-    (fun (keeper_name, stimulus_id) ->
-       keeper_name, stimulus_id,
-       resolve_durable_occurrence ~check cache ~read_state ~base_path
-         ~occurrence_id:stimulus_id keeper_name)
-    occurrences
-;;
-
 let accept_keeper_wake_with_source
       ?intake_token
       ~base_path
@@ -505,26 +356,26 @@ let accept_keeper_wake_with_source
       acceptance
   in
   match
-    resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id
+    Schedule_wake_evidence.resolve ~base_path ~keeper_name ~stimulus_id
   with
   | Error detail -> retryable_dispatch_failure detail
   | Ok disposition
     when not
            (String.equal
               expected_owner
-              (resolved_occurrence_owner disposition)) ->
+              (Schedule_wake_evidence.owner disposition)) ->
     retryable_dispatch_failure
       (Printf.sprintf
          "scheduled keeper wake owner changed while acquiring intake fence expected=%s actual=%s"
          expected_owner
-         (resolved_occurrence_owner disposition))
-  | Ok (Transfer_projecting_at (source, target, _)) ->
+         (Schedule_wake_evidence.owner disposition))
+  | Ok (Schedule_wake_evidence.Transfer_projecting_at (source, target, _)) ->
     retryable_dispatch_failure
       (Printf.sprintf
          "scheduled keeper wake transfer projection pending source=%s target=%s"
          source
          target)
-  | Ok (Pending_at { owner; source; source_incarnation }) ->
+  | Ok (Schedule_wake_evidence.Pending_at { owner; source; source_incarnation }) ->
     (* A visible rename can predate the directory sync and cell publication.
        Revalidate under the same owner before repairing the ledger. Retrying
        admission here could resurrect an occurrence consumed in the gap. *)
@@ -542,21 +393,21 @@ let accept_keeper_wake_with_source
       ~stimulus_id
       source
       (Already_pending owner)
-  | Ok (Terminal_completed_at (owner, durable_stimulus, evidence)) ->
+  | Ok (Schedule_wake_evidence.Terminal_completed_at (owner, durable_stimulus, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_acked
-  | Ok (Terminal_cancelled_at (owner, durable_stimulus, _, evidence)) ->
+  | Ok (Schedule_wake_evidence.Terminal_cancelled_at (owner, durable_stimulus, _, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_cancelled
-  | Ok (Absent_at owner) when not (String.equal owner keeper_name) ->
+  | Ok (Schedule_wake_evidence.Absent_at owner) when not (String.equal owner keeper_name) ->
     retryable_dispatch_failure
       (Printf.sprintf
          "scheduled keeper wake transferred owner is missing occurrence owner=%s occurrence=%s"
          owner
          stimulus_id)
-  | Ok (Absent_at _) when not (Keeper_event_queue_time.finite stimulus && Float.is_finite now) ->
+  | Ok (Schedule_wake_evidence.Absent_at _) when not (Keeper_event_queue_time.finite stimulus && Float.is_finite now) ->
     (* A retry can restore its original arrival from the queue. For a new
        occurrence validate both clocks before withdrawing anything. *)
     retryable_dispatch_failure "scheduled keeper wake timestamps must be finite"
-  | Ok (Absent_at _) ->
+  | Ok (Schedule_wake_evidence.Absent_at _) ->
     (* Cancel first, then enqueue: if the enqueue fails, the dispatch is
        retried and the current occurrence lands then; the earlier ones were
        superseded by its firing either way. *)
@@ -595,8 +446,6 @@ let accept_keeper_wake_occurrence ?intake_token ~base_path ~keeper_name ~expecte
     ~stimulus_id ~now ~wake stimulus |> Result.map fst
 ;;
 
-let keeper_wake_stimulus_for_occurrence = Keeper_schedule_input.for_occurrence
-
 (* Where a keeper-wake dispatch stopped. The Keeper's queue answers once.
    Its answer stands when a later step fails: the row is in the queue, and
    the occurrence handed over again finds it there. *)
@@ -629,19 +478,19 @@ let keeper_wake_intake
   in
   let stimulus_id = Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus in
   let* initial_disposition =
-    match resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id with
+    match Schedule_wake_evidence.resolve ~base_path ~keeper_name ~stimulus_id with
     | Ok disposition -> Ok disposition
     | Error detail -> not_asked (retryable_dispatch_failure detail)
   in
-  let intake_owner = resolved_occurrence_owner initial_disposition in
+  let intake_owner = Schedule_wake_evidence.owner initial_disposition in
   (* The store is consulted only where enqueue or owner activation can
      follow. A terminal occurrence reconciles its evidence and commits an
      acceptance without it. *)
   let* owner_meta =
     match initial_disposition with
-    | Terminal_completed_at _ | Terminal_cancelled_at _ ->
+    | Schedule_wake_evidence.Terminal_completed_at _ | Schedule_wake_evidence.Terminal_cancelled_at _ ->
       Ok Owner_meta_not_consulted
-    | Pending_at _ | Absent_at _ | Transfer_projecting_at _ ->
+    | Schedule_wake_evidence.Pending_at _ | Schedule_wake_evidence.Absent_at _ | Schedule_wake_evidence.Transfer_projecting_at _ ->
       read_owner_meta config intake_owner
       |> Result.map (fun read -> Owner_meta_consulted read)
       |> not_asked

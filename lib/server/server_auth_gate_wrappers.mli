@@ -167,13 +167,6 @@ val with_tool_auth
   -> Http_reqd.t
   -> unit
 
-val with_tool_observation_auth
-  :  tool_name:string
-  -> (Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit)
-  -> Httpun.Request.t
-  -> Http_reqd.t
-  -> unit
-
 val with_tool_actor_auth
   :  tool_name:string
   -> (Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)

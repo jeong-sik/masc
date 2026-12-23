@@ -1,15 +1,5 @@
 (** Shared utility functions. *)
 
-let first_some a b =
-  match a with
-  | Some _ -> a
-  | None -> b
-;;
-
-let string_contains ~needle haystack =
-  Agent_core_strings.contains_substring ~haystack ~needle
-;;
-
 let json_parse_error detail = Error.Serialization (JsonParseError { detail })
 
 (** Append a single element to the tail of a list.
@@ -28,22 +18,7 @@ let clip s max_len =
   else s
 ;;
 
-(** Case-insensitive substring search. Delegates to the dependency-free leaf:
-    [Str] keeps its match state in globals, which is unsound under fibers, and
-    recompiles the pattern on every call. *)
-let contains_substring_ci = Agent_core_strings.contains_substring_ci
-
 let filter_non_empty = List.filter (fun s -> s <> "")
-
-let trim_non_empty s =
-  let trimmed = String.trim s in
-  if trimmed = "" then None else Some trimmed
-;;
-
-let trim_non_empty_opt = function
-  | None -> None
-  | Some s -> trim_non_empty s
-;;
 
 let json_of_int_opt = function
   | None -> `Null
@@ -65,4 +40,3 @@ let json_of_string_opt = function
   | Some v -> `String v
 ;;
 
-let json_of_string_list lst = `List (List.map (fun s -> `String s) lst)

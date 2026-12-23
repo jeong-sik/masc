@@ -67,7 +67,6 @@ type prompt_cache_retention =
   | Prompt_cache_24h
 
 val prompt_cache_retention_to_string : prompt_cache_retention -> string
-val prompt_cache_retention_of_string : string -> prompt_cache_retention option
 
 (** OpenAI Responses API [truncation] policy controlling server-side context
     overflow handling.
@@ -442,7 +441,6 @@ type reasoning_effort = Reasoning_effort.t =
   | Ultra
 
 val reasoning_effort_to_string : reasoning_effort -> string
-val reasoning_effort_of_string : string -> reasoning_effort option
 
 (** Capability catalog provider identity for [config]. Uses the explicitly
     carried [provider_id], otherwise the typed wire kind. Endpoint URLs and

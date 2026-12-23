@@ -139,13 +139,6 @@ let prompt_cache_retention_to_string = function
   | Prompt_cache_24h -> "24h"
 ;;
 
-let prompt_cache_retention_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "in_memory" -> Some Prompt_cache_in_memory
-  | "24h" -> Some Prompt_cache_24h
-  | _ -> None
-;;
-
 type responses_truncation =
   | Truncation_auto
   | Truncation_disabled
@@ -725,7 +718,6 @@ type reasoning_effort = Reasoning_effort.t =
   | Max
   | Ultra
 let reasoning_effort_to_string = Reasoning_effort.to_string
-let reasoning_effort_of_string = Reasoning_effort.of_string
 
 type tool_choice_request_rejection =
   | Unsupported_named_tool_choice of

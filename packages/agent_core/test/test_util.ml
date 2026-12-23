@@ -4,50 +4,6 @@
 open Agent_core
 open Alcotest
 
-(* ── first_some ────────────────────────────────────────── *)
-
-let test_first_some_left_some () =
-  check (option int) "Some/Some → left" (Some 1) (Util.first_some (Some 1) (Some 2))
-;;
-
-let test_first_some_left_none () =
-  check (option int) "None/Some → right" (Some 2) (Util.first_some None (Some 2))
-;;
-
-let test_first_some_both_none () =
-  check (option int) "None/None → None" None (Util.first_some None None)
-;;
-
-(* ── string_contains ──────────────────────────────────── *)
-
-let test_string_contains_present () =
-  check bool "needle in haystack" true (Util.string_contains ~needle:"bar" "foobarbaz")
-;;
-
-let test_string_contains_absent () =
-  check bool "needle missing" false (Util.string_contains ~needle:"qux" "foobarbaz")
-;;
-
-let test_string_contains_empty_needle () =
-  check bool "empty needle → true" true (Util.string_contains ~needle:"" "abc")
-;;
-
-let test_string_contains_at_start () =
-  check bool "at start" true (Util.string_contains ~needle:"foo" "foobar")
-;;
-
-let test_string_contains_at_end () =
-  check bool "at end" true (Util.string_contains ~needle:"baz" "foobaz")
-;;
-
-let test_string_contains_needle_longer () =
-  check
-    bool
-    "needle longer than haystack"
-    false
-    (Util.string_contains ~needle:"abcdef" "abc")
-;;
-
 (* ── snoc / snoc_list ─────────────────────────────────── *)
 
 let test_snoc_empty () = check (list int) "snoc to empty" [ 1 ] (Util.snoc [] 1)
@@ -85,14 +41,12 @@ let test_clip_keeps_multibyte_character_whole () =
   check string "four-byte character" "..." (Util.clip "😀😀" 3)
 ;;
 
-(* ── contains_substring_ci ────────────────────────────── *)
-
 let test_ci_match_lower () =
   check
     bool
     "needle in haystack lower"
     true
-    (Util.contains_substring_ci ~haystack:"hello world" ~needle:"world")
+    (Agent_core_strings.contains_substring_ci ~haystack:"hello world" ~needle:"world")
 ;;
 
 let test_ci_match_upper () =
@@ -100,7 +54,7 @@ let test_ci_match_upper () =
     bool
     "case insensitive"
     true
-    (Util.contains_substring_ci ~haystack:"Hello World" ~needle:"WORLD")
+    (Agent_core_strings.contains_substring_ci ~haystack:"Hello World" ~needle:"WORLD")
 ;;
 
 let test_ci_match_mixed () =
@@ -108,11 +62,11 @@ let test_ci_match_mixed () =
     bool
     "mixed case haystack/needle"
     true
-    (Util.contains_substring_ci ~haystack:"FoOBaR" ~needle:"oobar")
+    (Agent_core_strings.contains_substring_ci ~haystack:"FoOBaR" ~needle:"oobar")
 ;;
 
 let test_ci_no_match () =
-  check bool "no match" false (Util.contains_substring_ci ~haystack:"abc" ~needle:"xyz")
+  check bool "no match" false (Agent_core_strings.contains_substring_ci ~haystack:"abc" ~needle:"xyz")
 ;;
 
 let test_ci_empty_needle () =
@@ -120,7 +74,7 @@ let test_ci_empty_needle () =
     bool
     "empty needle → true"
     true
-    (Util.contains_substring_ci ~haystack:"abc" ~needle:"")
+    (Agent_core_strings.contains_substring_ci ~haystack:"abc" ~needle:"")
 ;;
 
 let test_ci_needle_longer () =
@@ -128,7 +82,7 @@ let test_ci_needle_longer () =
     bool
     "needle longer → false"
     false
-    (Util.contains_substring_ci ~haystack:"abc" ~needle:"abcdef")
+    (Agent_core_strings.contains_substring_ci ~haystack:"abc" ~needle:"abcdef")
 ;;
 
 let test_ci_literal_metacharacters () =
@@ -136,7 +90,7 @@ let test_ci_literal_metacharacters () =
     bool
     "regex metacharacters are literal"
     false
-    (Util.contains_substring_ci ~haystack:"abc" ~needle:".*")
+    (Agent_core_strings.contains_substring_ci ~haystack:"abc" ~needle:".*")
 ;;
 
 (* ── error constructors (smoke tests) ─────────────────── *)
@@ -151,20 +105,7 @@ let test_json_parse_error_shape () =
 let () =
   run
     "Util"
-    [ ( "first_some"
-      , [ test_case "left Some" `Quick test_first_some_left_some
-        ; test_case "left None" `Quick test_first_some_left_none
-        ; test_case "both None" `Quick test_first_some_both_none
-        ] )
-    ; ( "string_contains"
-      , [ test_case "present" `Quick test_string_contains_present
-        ; test_case "absent" `Quick test_string_contains_absent
-        ; test_case "empty needle" `Quick test_string_contains_empty_needle
-        ; test_case "at start" `Quick test_string_contains_at_start
-        ; test_case "at end" `Quick test_string_contains_at_end
-        ; test_case "needle longer" `Quick test_string_contains_needle_longer
-        ] )
-    ; ( "snoc"
+    [ ( "snoc"
       , [ test_case "snoc empty" `Quick test_snoc_empty
         ; test_case "snoc nonempty" `Quick test_snoc_nonempty
         ; test_case "snoc_list empty left" `Quick test_snoc_list_empty_left

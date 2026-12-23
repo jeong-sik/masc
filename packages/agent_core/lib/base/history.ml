@@ -185,28 +185,9 @@ let to_wire_messages store messages = map_list (to_wire_message store) messages
 (* Byte accounting                                                  *)
 (* ================================================================ *)
 
-let media_source_bytes = function
-  | Stored { bytes; _ } -> bytes
-  | Url payload | File_id payload -> String.length payload
-;;
-
 let media_source_wire_length = function
   | Stored { bytes; _ } -> 4 * ((bytes + 2) / 3)
   | Url payload | File_id payload -> String.length payload
-;;
-
-let rec media_bytes = function
-  | P.Image { source; _ } | P.Document { source; _ } | P.Audio { source; _ } ->
-    media_source_bytes source
-  | P.ToolResult { content_blocks = Some blocks; _ } ->
-    List.fold_left (fun total block -> total + media_bytes block) 0 blocks
-  | P.ToolResult { content_blocks = None; _ }
-  | P.Text _
-  | P.Thinking _
-  | P.ReasoningDetails _
-  | P.RedactedThinking _
-  | P.ToolUse _
-  | P.ToolReference _ -> 0
 ;;
 
 let rec stored_media = function

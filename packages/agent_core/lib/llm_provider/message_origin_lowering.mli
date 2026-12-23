@@ -112,10 +112,6 @@ val historical_outside_context_metadata_key : string
 val mark_historical_outside_context : Types.metadata -> Types.metadata
 val is_historical_outside_context : _ Types.message_with -> bool
 
-(** Validate the exact post-projection/post-prefix transcript again, since a
-    removed empty assistant can otherwise invalidate System placement. *)
-val validate_turn_scoped_contexts : policy -> Types.message list -> (unit, error) result
-
 (** [drop_expired_turn_scoped_contexts policy messages] removes the
     turn-scoped context groups the composition cannot place inside their own
     turn — a native user span before, an assistant response or the request

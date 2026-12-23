@@ -480,7 +480,7 @@ let test_tool_param_manual_json_helpers () =
      Alcotest.(check bool)
        "mentions param_type"
        true
-       (Agent_core.Util.contains_substring_ci ~haystack:msg ~needle:"param_type")
+       (Agent_core_strings.contains_substring_ci ~haystack:msg ~needle:"param_type")
    | Ok _ -> Alcotest.fail "expected bad param type");
   let tool_schema =
     Types.tool_schema_of_params ~name:"search" ~description:"Search" ~parameters:params ()
@@ -537,7 +537,7 @@ let test_tool_schema_manual_json_rejects_bad_param () =
     Alcotest.(check bool)
       "propagates bad param"
       true
-      (Agent_core.Util.contains_substring_ci ~haystack:msg ~needle:"not-a-type")
+      (Agent_core_strings.contains_substring_ci ~haystack:msg ~needle:"not-a-type")
   | Ok _ -> Alcotest.fail "expected tool_schema_of_json error"
 ;;
 

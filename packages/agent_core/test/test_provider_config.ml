@@ -1069,18 +1069,18 @@ let test_reasoning_effort_typed_roundtrip () =
          "from wire"
          (Some wire)
          (reasoning_effort_option_to_string
-            (Provider_config.reasoning_effort_of_string wire)))
+            (Reasoning_effort.of_string wire)))
     cases;
   Alcotest.(check (option string))
     "unknown wire"
     None
     (reasoning_effort_option_to_string
-       (Provider_config.reasoning_effort_of_string "urgent"));
+       (Reasoning_effort.of_string "urgent"));
   Alcotest.(check (option string))
     "trimmed case-insensitive wire"
     (Some "low")
     (reasoning_effort_option_to_string
-       (Provider_config.reasoning_effort_of_string " LOW "))
+       (Reasoning_effort.of_string " LOW "))
 ;;
 
 let test_reasoning_effort_typed_config_value () =

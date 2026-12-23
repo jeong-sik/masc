@@ -5,7 +5,6 @@
     - record_to_json / record_of_json roundtrip (hand-rolled, not ppx)
     - record_type_to_string / record_type_of_string
     - option_* helper functions via record serialization
-    - safe_name sanitization
     - read_all via temp files
     - summarize_run / validate_run via JSONL files
     - create (which exercises ensure_dir internally)
@@ -86,18 +85,6 @@ let test_record_type_of_string_unknown () =
     Alcotest.(check string) "value" "bogus" value
   | Ok _ -> Alcotest.fail "should reject unknown record_type"
   | Error _ -> Alcotest.fail "wrong error variant"
-;;
-
-(* ── safe_name ──────────────────────────────────────────────────── *)
-
-let test_safe_name () =
-  Alcotest.(check string) "normal" "coder" (Raw_trace.safe_name "coder");
-  Alcotest.(check string) "spaces" "my_agent" (Raw_trace.safe_name "my agent");
-  Alcotest.(check string) "slashes" "path_to_agent" (Raw_trace.safe_name "path/to\\agent");
-  Alcotest.(check string) "tabs_newlines" "a_b_c_d" (Raw_trace.safe_name "a\tb\nc\rd");
-  Alcotest.(check string) "empty" "agent" (Raw_trace.safe_name "");
-  Alcotest.(check string) "whitespace_only" "agent" (Raw_trace.safe_name "   ");
-  Alcotest.(check string) "trimmed" "hello" (Raw_trace.safe_name "  hello  ")
 ;;
 
 (* ── read_all with invalid JSON exercises parse_json_string ──────── *)
@@ -491,16 +478,16 @@ let test_record_json_none_fields_omitted () =
   Alcotest.(check bool)
     "no tool_name key when None"
     true
-    (not (Util.string_contains ~needle:"tool_name" json_str));
+    (not (Agent_core_strings.contains_substring ~haystack:json_str ~needle:"tool_name"));
   Alcotest.(check bool)
     "no hook_name key when None"
     true
-    (not (Util.string_contains ~needle:"hook_name" json_str));
+    (not (Agent_core_strings.contains_substring ~haystack:json_str ~needle:"hook_name"));
   (* But prompt should appear *)
   Alcotest.(check bool)
     "prompt present"
     true
-    (Util.string_contains ~needle:"prompt" json_str)
+    (Agent_core_strings.contains_substring ~haystack:json_str ~needle:"prompt")
 ;;
 
 (* ── summarize_run via JSONL ────────────────────────────────────── *)
@@ -870,46 +857,6 @@ let test_validate_run_rejects_duplicate_exact_occurrence () =
     records
 ;;
 
-(* ── read_runs ──────────────────────────────────────────────────── *)
-
-let test_read_runs () =
-  let dir = tmpdir () in
-  let path = Filename.concat dir "multi_run.jsonl" in
-  let records =
-    [ { (mk_record ~seq:1 ()) with worker_run_id = "wr-A" }
-    ; { (mk_record
-           ~seq:2
-           ~record_type:Raw_trace.Run_finished
-           ~prompt:None
-           ~final_text:(Some "a")
-           ())
-        with
-        worker_run_id = "wr-A"
-      }
-    ; { (mk_record ~seq:3 ()) with worker_run_id = "wr-B" }
-    ; { (mk_record
-           ~seq:4
-           ~record_type:Raw_trace.Run_finished
-           ~prompt:None
-           ~final_text:(Some "b")
-           ())
-        with
-        worker_run_id = "wr-B"
-      }
-    ]
-  in
-  write_jsonl path records;
-  match Raw_trace_query.read_runs ~path () with
-  | Ok runs ->
-    Alcotest.(check int) "2 runs" 2 (List.length runs);
-    let first = List.hd runs in
-    Alcotest.(check string) "first run is wr-A" "wr-A" first.worker_run_id;
-    Alcotest.(check int) "first start_seq" 1 first.start_seq;
-    Alcotest.(check int) "first end_seq" 2 first.end_seq
-  | Error err ->
-    Alcotest.fail (Printf.sprintf "read_runs error: %s" (Error.to_string err))
-;;
-
 (* ── Test runner ───────────────────────────────────────────────── *)
 
 let () =
@@ -920,7 +867,6 @@ let () =
         ; Alcotest.test_case "of_string valid" `Quick test_record_type_of_string
         ; Alcotest.test_case "of_string unknown" `Quick test_record_type_of_string_unknown
         ] )
-    ; "safe_name", [ Alcotest.test_case "sanitization" `Quick test_safe_name ]
     ; ( "parse_json_via_read_all"
       , [ Alcotest.test_case "invalid json" `Quick test_read_all_invalid_json ] )
     ; ( "record_json"
@@ -988,6 +934,5 @@ let () =
             `Quick
             test_validate_run_rejects_duplicate_exact_occurrence
         ] )
-    ; "read_runs", [ Alcotest.test_case "multi-run file" `Quick test_read_runs ]
     ]
 ;;

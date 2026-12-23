@@ -169,12 +169,12 @@ let test_identity_observation_is_redacted () =
        check_bool
          ("redacts " ^ secret)
          false
-         (Util.string_contains ~needle:secret rendered))
+         (Agent_core_strings.contains_substring ~haystack:rendered ~needle:secret))
     [ raw_key; "password"; "secret-query-key"; "base-secret"; "path-secret" ];
   check_bool
     "query values visibly redacted"
     true
-    (Util.string_contains ~needle:"redacted" rendered)
+    (Agent_core_strings.contains_substring ~haystack:rendered ~needle:"redacted")
 ;;
 
 let test_redacted_snapshot_closed_codec () =

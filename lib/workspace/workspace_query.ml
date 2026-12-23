@@ -766,6 +766,14 @@ let select_recent_message_entries_from_array ~since_seq ~limit (raw_names : stri
     done;
     !acc
 
+(* Test-only observability: a caller reads this before and after a scan and
+   takes the difference as the yields that scan actually performed, instead
+   of inferring them from a rival fiber's turns. *)
+let build_sorted_yield_total = Atomic.make 0
+
+let build_sorted_yield_count_for_testing () =
+  Atomic.get build_sorted_yield_total
+
 let build_sorted_message_entries (raw_names : string array) : (int * string) array =
   let n = Array.length raw_names in
   if n = 0 then [||]
@@ -783,6 +791,7 @@ let build_sorted_message_entries (raw_names : string array) : (int * string) arr
           acc := (seq, name) :: !acc
         | None -> ()
     done;
+    Atomic.add_int build_sorted_yield_total (Eio_guard.yield_count yield_meter);
     let len = !count in
     if len = 0 then [||]
     else begin

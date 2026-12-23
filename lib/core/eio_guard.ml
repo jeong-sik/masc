@@ -187,10 +187,11 @@ let default_fair_yield_interval = 1000
 type yield_meter =
   { interval : int
   ; steps : int Atomic.t
+  ; yields : int Atomic.t
   }
 
 let create_yield_meter ?(interval = default_fair_yield_interval) () =
-  { interval = max 1 interval; steps = Atomic.make 0 }
+  { interval = max 1 interval; steps = Atomic.make 0; yields = Atomic.make 0 }
 ;;
 
 let yield_step meter =
@@ -199,5 +200,9 @@ let yield_step meter =
     let next = if current + 1 >= meter.interval then 0 else current + 1 in
     if Atomic.compare_and_set meter.steps current next then next = 0 else bump ()
   in
-  if bump () then yield_if_ready ()
+  if bump () then (
+    Atomic.incr meter.yields;
+    yield_if_ready ())
+
+let yield_count meter = Atomic.get meter.yields
 ;;

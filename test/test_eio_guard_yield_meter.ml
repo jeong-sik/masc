@@ -40,7 +40,8 @@ let test_custom_interval_outside_eio () =
   let m = EG.create_yield_meter ~interval:7 () in
   for _ = 1 to 21 do     (* 3 full batches of 7 *)
     EG.yield_step m
-  done
+  done;
+  check int "yield_count tracks interval crossings" 3 (EG.yield_count m)
 
 (* ── 2. no exception inside Eio runtime ── *)
 
@@ -110,7 +111,9 @@ let test_independent_meters () =
     EG.yield_step m1;
     EG.yield_step m2
   done;
-  EG.disable ()
+  EG.disable ();
+  check int "first meter yielded every 3 steps" 7 (EG.yield_count m1);
+  check int "second meter yielded every 7 steps" 3 (EG.yield_count m2)
 
 let () =
   run "eio_guard_yield_meter"

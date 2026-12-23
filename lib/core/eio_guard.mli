@@ -99,3 +99,8 @@ val create_yield_meter : ?interval:int -> unit -> yield_meter
 (** Count one CPU work unit and call {!yield_if_ready} whenever the
     configured interval is reached. *)
 val yield_step : yield_meter -> unit
+
+(** How many times this meter has actually yielded. Lets a caller (or a
+    test) observe the yields a metered loop performed instead of inferring
+    them from elapsed time or a rival fiber's turns. *)
+val yield_count : yield_meter -> int

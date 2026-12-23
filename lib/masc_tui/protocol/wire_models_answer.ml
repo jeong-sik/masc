@@ -12,6 +12,14 @@ type refusal =
   | Window_too_small of { place : place; window : int; floor : int }
   | Request_refused of { place : place; detail : string }
   | Nobody_answers of { place : place }
+  | Count_missing of { account : string }
+  | Deadline_missing of { account : string }
+  | Limit_missing of { job : string }
+  | Answer_form_unstated of { place : place; service : string; model : string }
+  | Service_does_no_jobs of { place : place; service : string; model : string }
+  | Cannot_judge of { place : place; service : string; model : string }
+  | Reads_no_images of { place : place; model : string }
+  | Makes_no_images of { place : place; model : string }
   | Accounts_undecided of { service : string; accounts : string list }
   | Order_in_use of {
       order : string;
@@ -26,6 +34,8 @@ type refusal =
       service : string;
       model : string;
       orders : string list;
+      jobs : string list;
+      seats : media_seat list;
     }
   | Differs_only_in_case of { named : named; name : string; known : string }
   | Invalid of { path : string; message : string }
@@ -44,8 +54,28 @@ let token_of ~field of_token token =
 
 let place json =
   let* order = optional_string_field json "order" in
+  let* job = optional_string_field json "job" in
+  let* seat = optional_string_field json "seat" in
   let* step = optional_int_field json "step" in
-  Ok { owner = Option.map (fun order -> In_order order) order; step }
+  let* owner =
+    match order, job, seat with
+    | Some order, None, None -> Ok (Some (In_order order))
+    | None, Some job, None -> Ok (Some (In_job job))
+    | None, None, Some seat ->
+        let* seat = token_of ~field:"seat" seat_of_token seat in
+        Ok (Some (In_seat seat))
+    | None, None, None -> Ok None
+    | Some _, Some _, _ | Some _, None, Some _ | None, Some _, Some _ ->
+        Error "a refusal names more than one of order, job and seat"
+  in
+  Ok { owner; step }
+
+(* The step that is refused, and what it calls. *)
+let called json =
+  let* place = place json in
+  let* service = required_string_field json "service" in
+  let* model = required_string_field json "model" in
+  Ok (place, service, model)
 
 let named json =
   let* kind = required_string_field json "kind" in
@@ -65,9 +95,7 @@ let refusal json =
       let* service = required_string_field json "service" in
       Ok (Unknown_service { place; service })
   | "unknown_window" ->
-      let* place = place json in
-      let* service = required_string_field json "service" in
-      let* model = required_string_field json "model" in
+      let* place, service, model = called json in
       Ok (Unknown_window { place; service; model })
   | "effort_not_taken" ->
       let* place = place json in
@@ -88,6 +116,30 @@ let refusal json =
   | "nobody_answers" ->
       let* place = place json in
       Ok (Nobody_answers { place })
+  | "count_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Count_missing { account })
+  | "deadline_missing" ->
+      let* account = required_string_field json "account" in
+      Ok (Deadline_missing { account })
+  | "limit_missing" ->
+      let* job = required_string_field json "job" in
+      Ok (Limit_missing { job })
+  | "answer_form_unstated" ->
+      let* place, service, model = called json in
+      Ok (Answer_form_unstated { place; service; model })
+  | "service_does_no_jobs" ->
+      let* place, service, model = called json in
+      Ok (Service_does_no_jobs { place; service; model })
+  | "cannot_judge" ->
+      let* place, service, model = called json in
+      Ok (Cannot_judge { place; service; model })
+  | "reads_no_images" ->
+      let* place, _, model = called json in
+      Ok (Reads_no_images { place; model })
+  | "makes_no_images" ->
+      let* place, _, model = called json in
+      Ok (Makes_no_images { place; model })
   | "accounts_undecided" ->
       let* service = required_string_field json "service" in
       let* accounts = require_string_list json "accounts" in
@@ -109,7 +161,10 @@ let refusal json =
       let* service = required_string_field json "service" in
       let* model = required_string_field json "model" in
       let* orders = require_string_list json "orders" in
-      Ok (Model_in_use { service; model; orders })
+      let* jobs = require_string_list json "jobs" in
+      let* tokens = require_string_list json "seats" in
+      let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
+      Ok (Model_in_use { service; model; orders; jobs; seats })
   | "differs_only_in_case" ->
       let* named = named json in
       let* name = required_string_field json "name" in
@@ -135,8 +190,13 @@ let renumber number refusal =
   | Window_too_small it -> Window_too_small { it with place = now it.place }
   | Request_refused it -> Request_refused { it with place = now it.place }
   | Nobody_answers { place } -> Nobody_answers { place = now place }
-  | ( Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
-    | Model_in_use _ | Differs_only_in_case _ | Invalid _ ) as refusal ->
+  | Answer_form_unstated it -> Answer_form_unstated { it with place = now it.place }
+  | Service_does_no_jobs it -> Service_does_no_jobs { it with place = now it.place }
+  | Cannot_judge it -> Cannot_judge { it with place = now it.place }
+  (* A seat has one step, and no number. *)
+  | ( Reads_no_images _ | Makes_no_images _ | Count_missing _ | Deadline_missing _
+    | Limit_missing _ | Accounts_undecided _ | Order_in_use _ | Order_exists _
+    | Order_absent _ | Model_in_use _ | Differs_only_in_case _ | Invalid _ ) as refusal ->
       refusal
 
 let decode_saved json =

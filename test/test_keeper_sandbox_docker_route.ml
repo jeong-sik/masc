@@ -2010,7 +2010,7 @@ let test_a_stopped_guest_that_comes_up_is_adopted () =
 (* A sandboxed spawn is the Execute argv handed to a spawner instead of run,
    so what has to hold is that the argv is the container's: an [exec] against
    the running container, as the keeper's uid, with the container cwd. If this
-   drifts from what [run_exec_with_status_split] uses, a spawn and an Execute
+   drifts from what [run_exec_observed] uses, a spawn and an Execute
    for the same command stop landing in the same place.
 
    This pins the construction. It does not run it -- see the PR note on what

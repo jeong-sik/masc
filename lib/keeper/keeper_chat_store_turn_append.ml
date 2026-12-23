@@ -91,42 +91,6 @@ let append_turn ~base_dir ~keeper_name ~(user_content : string)
        ~assistant_content ()
       : (unit, string) result)
 
-(* A turn that executed tools but reached no assistant terminal still has a
-   durable user/tool timeline.  Do not fabricate an assistant utterance (or a
-   transport failure) merely to reuse [append_turn_result]. *)
-let append_user_and_tool_calls_result ~base_dir ~keeper_name ~(user_content : string)
-    ~(user_attachments : attachment list) ~(tool_calls : tool_call list) ?surface
-    ?conversation_id ?external_message_id ?speaker ?(extra_mentions = [])
-    ?turn_ref () : (unit, string) result =
-  if tool_calls = [] then Error "tool-only continuation requires at least one tool call"
-  else try
-    ensure_dir_once ~base_dir;
-    let redaction = redaction_for ~base_dir ~keeper_name in
-    let user_content = Keeper_secret_redaction.redact_text redaction user_content in
-    let user_attachments = List.map (redact_attachment redaction) user_attachments in
-    let persisted_user_attachments = List.map (persisted_attachment ~redaction ~base_dir) user_attachments in
-    let tool_calls = List.map (redact_tool_call redaction) tool_calls in
-    let path = chat_path ~base_dir ~keeper_name in
-    let ts = Time_compat.now () in
-    let user_line =
-      encode_line ~role:Role.User ~content:user_content ~ts
-        ~attachments:persisted_user_attachments ?surface ?conversation_id
-        ?external_message_id ?speaker ?turn_ref
-        ~mentions:(user_line_mentions ~extra_mentions user_content) ()
-    in
-    let tool_lines =
-      encode_tool_lines ~ts ?surface ?conversation_id ?turn_ref tool_calls
-    in
-    append_chat_payload_durable path (String.concat "\n" (user_line :: tool_lines) ^ "\n");
-    announce_appended ~base_dir ~keeper_name ?surface ();
-    Ok ()
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Error
-      (report_store_failure ~operation:Keeper_chat_store_operation.Append
-         ~keeper_name ~what:"user/tool append" exn)
-
 let append_tool_calls_result ~base_dir ~keeper_name ~(tool_calls : tool_call list)
     ?surface ?conversation_id ?turn_ref () : (unit, string) result =
   if tool_calls = [] then Error "tool-only continuation requires at least one tool call"

@@ -81,40 +81,6 @@ val cache_miss_input_tokens :
 (** Input excluding cache reads and cache creation. Invalid negative counts
     remain observable; this is not total non-cached input. *)
 
-val cost_event_payload :
-  agent_name:string ->
-  task_id:string option ->
-  trace_id:string ->
-  keeper_turn_id:int ->
-  agent_core_turn_ordinal:int ->
-  model:string ->
-  input_tokens:int ->
-  output_tokens:int ->
-  cost_usd:float option ->
-  usage_projection:Cost_ledger.usage_projection ->
-  ?operation_id:Keeper_operation_id.t ->
-  ?response_id:string ->
-  ?runtime_attempt:(string * string * int) ->
-  ?conversation:(string * Keeper_usage_resolution.cumulative_position) ->
-  ?spend_observation:Keeper_spend_observation.t ->
-  ?vendor_total_tokens:int ->
-  ?resolution_status:Keeper_usage_resolution.status ->
-  ?cache_creation_input_tokens:int ->
-  ?cache_read_input_tokens:int ->
-  ?usage_missing:bool ->
-  ?usage_trust:Keeper_usage_trust.t ->
-  ?telemetry:Agent_core.Types.inference_telemetry -> unit -> Yojson.Safe.t
-(** [operation_id] binds a raw observation to the direct request that owns
-    the execution, when its producer supplied that identity. Assemble the structured cost-ledger event without writing it.
-    [response_id] is the opaque AGENT_CORE/CLI response identity, not necessarily
-    a vendor request ID. [runtime_attempt] is (routing_run_id, runtime_id,
-    lane_attempt_index), captured from the materialized candidate. Both identities
-    are emitted for raw observations and for an attempt's resolved reading
-    ([Resolved_attempt_delta]); a turn's settlement may aggregate multiple
-    responses and carries null. [resolution_status] says how a resolved
-    row's delta came out. [non_cached_input_tokens]
-    includes cache creation and is null for missing/invalid input partitions. *)
-
 type append_failure = Keeper_hooks_agent_core_cost_events.append_failure =
   | Append_declined
   | Append_raised of string

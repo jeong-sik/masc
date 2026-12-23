@@ -3566,6 +3566,20 @@ let test_guest_runner_deadline () =
     [false, false; false, true; true, false]
 
 type submission = Buffered | Streamed | Captured | Pipeline
+
+let pipeline_status result =
+  Result.map
+    (fun (completion, stdout, stderr) ->
+       Process_eio.status_of_completion completion, stdout, stderr)
+    result
+
+let split_status result =
+  Result.map
+    (fun (completion, stdout, stderr, (_ : Process_output_capture.files option)) ->
+       completion, stdout, stderr)
+    result
+  |> pipeline_status
+
 type after_effect = Container_absent | Container_stopped | Probe_unavailable
 
 let test_container_recovery ~after ~status submission () =
@@ -3592,8 +3606,8 @@ let test_container_recovery ~after ~status submission () =
     cleanup_dir base) @@ fun () ->
   let stdout = Buffer.create 16 and stderr = Buffer.create 16 in
   let invoke ?on_stdout_chunk ?on_stderr_chunk command =
-    Runtime.run_exec_with_status_split ?on_stdout_chunk ?on_stderr_chunk
-      ~timeout_sec:5.0 runtime ~cwd:host_root ~command_argv:[command] in
+    Runtime.run_exec_observed ?on_stdout_chunk ?on_stderr_chunk
+      ~timeout_sec:5.0 runtime ~cwd:host_root ~command_argv:[command] |> split_status in
   let dispatched, effects =
     match submission with
     | Buffered -> invoke "commit", "commit\n"
@@ -3602,22 +3616,23 @@ let test_container_recovery ~after ~status submission () =
         ~on_stderr_chunk:(Buffer.add_string stderr) "commit", "commit\n"
     | Captured ->
       let capture_dir = Filename.concat base "capture" in
-      let result = Runtime.run_exec_with_output_files ~timeout_sec:5.0 ~capture_dir
+      let result = Runtime.run_exec_observed ~timeout_sec:5.0 ~capture_dir
           runtime ~cwd:host_root ~command_argv:["commit"] in
       let read = function
         | Process_output_capture.Complete_file {path;_} -> read_file path
         | Redirected_file _ | Incomplete_file _ | Capture_failed _ -> Alcotest.fail "capture incomplete" in
-      let observed = Result.map (fun (exit, out, err, files) ->
+      let observed = Result.map (fun (completion, out, err, files) ->
         let files : Process_output_capture.files = Option.get files in
         Alcotest.(check string) "original file stdout" "delivered\n" (read files.stdout);
         Alcotest.(check string) "original file stderr" "diagnostic\n" (read files.stderr);
-        exit, out, err) result in
+        Process_eio.status_of_completion completion, out, err) result in
       observed, "commit\n"
     | Pipeline ->
       let stage command : Runtime.exec_pipeline_stage = {command_argv=[command];cwd=None} in
-      Runtime.run_exec_pipeline_with_status ~stdin_content:"a\000b"
+      (Runtime.run_exec_pipeline_observed ~stdin_content:"a\000b"
         ~on_stdout_chunk:(Buffer.add_string stdout) ~on_stderr_chunk:(Buffer.add_string stderr)
-        ~timeout_sec:5.0 runtime ~cwd:host_root ~stages:[stage "stage";stage "pipeline"],
+        ~timeout_sec:5.0 runtime ~cwd:host_root ~stages:[stage "stage";stage "pipeline"]
+       |> pipeline_status),
       "stage\npipeline\n" in
   let events () = read_file (file "events") in
   Alcotest.(check string) "each submitted stage runs once" effects (events ());
@@ -3668,13 +3683,14 @@ let test_streaming_exec_preserves_split_stderr () =
   let stdout_chunks = ref [] in
   let stderr_chunks = ref [] in
   match
-    Keeper_turn_sandbox_runtime.run_exec_with_status_split
+    Keeper_turn_sandbox_runtime.run_exec_observed
       ~on_stdout_chunk:(fun chunk -> stdout_chunks := chunk :: !stdout_chunks)
       ~on_stderr_chunk:(fun chunk -> stderr_chunks := chunk :: !stderr_chunks)
       ~timeout_sec:5.0
       runtime
       ~cwd:host_root
       ~command_argv:[ "stderr-only" ]
+  |> split_status
   with
   | Error msg -> Alcotest.failf "expected split exec result, got %s" msg
   | Ok (Unix.WEXITED 7, stdout, stderr) ->
@@ -3707,11 +3723,12 @@ let test_streaming_exec_forwards_timeout_to_split_exec () =
     Keeper_turn_sandbox_runtime.cleanup runtime;
     cleanup_dir base) @@ fun () ->
   (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
+     Keeper_turn_sandbox_runtime.run_exec_observed
        ~timeout_sec:0.2
        runtime
        ~cwd:host_root
        ~command_argv:[ "slow-timeout" ]
+   |> split_status
    with
    | Error msg -> Alcotest.failf "expected split timeout result, got %s" msg
    | Ok (Unix.WEXITED 124, stdout, stderr) ->
@@ -3743,7 +3760,7 @@ let test_streaming_pipeline_forwards_timeout_to_split_exec () =
     cleanup_dir base) @@ fun () ->
   let stdout_chunks = ref [] in
   (match
-     Keeper_turn_sandbox_runtime.run_exec_pipeline_with_status
+     Keeper_turn_sandbox_runtime.run_exec_pipeline_observed
        ~on_stdout_chunk:(fun chunk -> stdout_chunks := chunk :: !stdout_chunks)
        ~timeout_sec:0.2
        runtime
@@ -3754,6 +3771,7 @@ let test_streaming_pipeline_forwards_timeout_to_split_exec () =
            }
          ; { command_argv = [ "slow-timeout" ]; cwd = None }
          ]
+   |> pipeline_status
    with
    | Error msg -> Alcotest.failf "expected pipeline timeout result, got %s" msg
    | Ok (Unix.WEXITED 124, stdout, stderr) ->
@@ -3793,13 +3811,14 @@ let test_streaming_exec_surfaces_process_failure_once () =
   let stdout_chunks = ref [] in
   let stderr_chunks = ref [] in
   (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
+     Keeper_turn_sandbox_runtime.run_exec_observed
        ~on_stdout_chunk:(fun chunk -> stdout_chunks := chunk :: !stdout_chunks)
        ~on_stderr_chunk:(fun chunk -> stderr_chunks := chunk :: !stderr_chunks)
        ~timeout_sec:5.0
        runtime
        ~cwd:host_root
        ~command_argv:[ "literal-failure" ]
+   |> split_status
    with
    | Error msg -> Alcotest.failf "expected exact process result, got %s" msg
    | Ok (Unix.WEXITED 127, stdout, stderr) ->
@@ -3839,7 +3858,7 @@ let test_streaming_exec_keeps_successful_progress_live () =
   let first_stdout_at = ref None in
   let stdout_chunks = ref [] in
   (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
+     Keeper_turn_sandbox_runtime.run_exec_observed
        ~on_stdout_chunk:(fun chunk ->
          if Option.is_none !first_stdout_at
          then first_stdout_at := Some (Unix.gettimeofday () -. start);
@@ -3848,6 +3867,7 @@ let test_streaming_exec_keeps_successful_progress_live () =
        runtime
        ~cwd:host_root
        ~command_argv:[ "progress" ]
+   |> split_status
    with
    | Error msg -> Alcotest.failf "expected progress exec success, got %s" msg
    | Ok (Unix.WEXITED 0, stdout, stderr) ->
@@ -3896,7 +3916,7 @@ let test_streaming_exec_keeps_sparse_progress_live () =
   Eio.Switch.run (fun turn_sw ->
     Eio_context.with_turn_switch turn_sw (fun () ->
       match
-        Keeper_turn_sandbox_runtime.run_exec_with_status_split
+        Keeper_turn_sandbox_runtime.run_exec_observed
           ~on_stdout_chunk:(fun chunk ->
             if Option.is_none (Atomic.get first_stdout_at)
             then Atomic.set first_stdout_at (Some (Unix.gettimeofday () -. start));
@@ -3912,6 +3932,7 @@ let test_streaming_exec_keeps_sparse_progress_live () =
           runtime
           ~cwd:host_root
           ~command_argv:[ "sparse-progress" ]
+      |> split_status
       with
       | Error msg ->
         Alcotest.failf "expected sparse progress exec success, got %s" msg

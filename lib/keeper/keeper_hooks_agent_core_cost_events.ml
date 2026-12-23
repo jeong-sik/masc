@@ -394,55 +394,6 @@ let assemble_cost_event_payload
     cost_usd_source;
   }
 
-let cost_event_payload
-    ~(agent_name : string)
-    ~(task_id : string option)
-    ~(trace_id : string)
-    ~(keeper_turn_id : int)
-    ~(agent_core_turn_ordinal : int)
-    ~(model : string)
-    ~(input_tokens : int)
-    ~(output_tokens : int)
-    ~(cost_usd : float option)
-    ~(usage_projection : Cost_ledger.usage_projection)
-    ?operation_id
-    ?response_id
-    ?runtime_attempt
-    ?conversation
-    ?spend_observation
-    ?vendor_total_tokens
-    ?resolution_status
-    ?(cache_creation_input_tokens : int option)
-    ?(cache_read_input_tokens : int option)
-    ?(usage_missing : bool = false)
-    ?usage_trust
-    ?(telemetry : Agent_core.Types.inference_telemetry option)
-    () : Yojson.Safe.t =
-  (assemble_cost_event_payload
-     ~agent_name
-     ~task_id
-     ~trace_id
-     ~keeper_turn_id
-     ~agent_core_turn_ordinal
-     ~model
-     ~input_tokens
-     ~output_tokens
-     ~cost_usd
-     ~usage_projection
-     ?operation_id
-     ?response_id
-     ?runtime_attempt
-     ?conversation
-     ?spend_observation
-     ?vendor_total_tokens
-     ?resolution_status
-     ?cache_creation_input_tokens
-     ?cache_read_input_tokens
-     ~usage_missing
-     ?usage_trust
-     ?telemetry
-     ()).payload
-
 type append_failure =
   | Append_declined
   | Append_raised of string
@@ -564,7 +515,7 @@ let request_cache_fields_of_json (json : Yojson.Safe.t) =
     let invalid name expected =
       Error (Printf.sprintf "cost row field %s must be %s" name expected)
     in
-    (* Fields every row of [cost_event_payload] carries, null or not. *)
+    (* Fields every row of [assemble_cost_event_payload] carries, null or not. *)
     let written name =
       match List.assoc_opt name fields with
       | Some value -> Ok value

@@ -251,8 +251,10 @@ data: [DONE]
   (* The control Keeper receives no cycle, so it never starts a sandbox. *)
   ignore (install_keeper config other_name);
   Eio.Switch.on_release sw (fun () ->
-    let cleanup = Keeper_turn_sandbox_runtime.teardown_keeper_sandbox
-      ~timeout_sec:Exact_output_fixture.fixture_wait_seconds ~config ~meta () in
+    let cleanup = Keeper_turn_sandbox_runtime.teardown_keeper_sandbox_by_name
+      ~timeout_sec:Exact_output_fixture.fixture_wait_seconds ~config
+      ~keeper_name:meta.name ~backend:meta.sandbox_profile
+      ?microvm_backend:meta.microvm_backend () in
     json (Filename.concat base_path "sandbox-cleanup.json")
       (match cleanup with Ok () -> `Assoc ["ok", `Bool true]
        | Error detail -> `Assoc ["ok", `Bool false; "error", `String detail]);

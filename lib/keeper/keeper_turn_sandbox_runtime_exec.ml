@@ -79,28 +79,6 @@ let run_exec_observed
     Ok (completion, stdout, stderr, files)
 ;;
 
-let run_exec_with_status_split
-      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
-      t ~cwd ~command_argv
-  =
-  run_exec_observed
-    ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
-    t ~cwd ~command_argv
-  |> Result.map (fun (completion, stdout, stderr, _) ->
-    Process_eio.status_of_completion completion, stdout, stderr)
-;;
-
-let run_exec_with_output_files
-      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
-      ~capture_dir t ~cwd ~command_argv
-  =
-  run_exec_observed
-    ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
-    ~capture_dir t ~cwd ~command_argv
-  |> Result.map (fun (completion, stdout, stderr, files) ->
-    Process_eio.status_of_completion completion, stdout, stderr, files)
-;;
-
 type exec_pipeline_stage = {
   command_argv : string list;
   cwd : string option;
@@ -150,18 +128,3 @@ let run_exec_pipeline_observed
     ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk ~first (List.map process_stage rest)
 ;;
 
-let run_exec_pipeline_with_status
-      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec t ~cwd ~stages
-  =
-  match stages with
-  | [] ->
-    let open Result.Syntax in
-    let* () = docker_exec_only t in
-    Process_eio.run_argv_pipeline_with_status_split
-      ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk []
-  | _ :: _ ->
-    run_exec_pipeline_observed
-      ?stdin_content ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec t ~cwd ~stages
-    |> Result.map (fun (completion, stdout, stderr) ->
-      Process_eio.status_of_completion completion, stdout, stderr)
-;;

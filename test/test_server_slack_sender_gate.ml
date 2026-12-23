@@ -118,6 +118,42 @@ let a_mention_a_bot_wrote_starts_no_turn () =
   check int "one turn" 1 !(rig.turns)
 ;;
 
+(* An app that posts for a person sends the person's words and a line naming
+   the app as two blocks, and both again as one [text]. The Keeper reads the
+   post once, by the names Slack shows. *)
+let a_post_an_app_made_for_a_person_is_read_once () =
+  Rig.with_rig @@ fun rig ->
+  let payload =
+    `Assoc
+      [ "type", `String "message"; "channel", `String Rig.channel
+      ; "channel_type", `String "channel"; "user", `String "U0ADMIN1"
+      ; "user_team", `String Rig.team; "app_id", `String "A0POSTER"
+      ; "ts", `String "1710000000.000031"
+      ; "text", `String "<@UOWNBOT> 배포 상태 알려줘\n*Sent using* <@U0ROBOT|앱>"
+      ; ( "blocks"
+        , Yojson.Safe.from_string
+            {|[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+                 {"type":"user","user_id":"UOWNBOT"},
+                 {"type":"text","text":" 배포 상태 알려줘"}]}]},
+               {"type":"context","elements":[
+                 {"type":"mrkdwn","text":"*Sent using* <@U0ROBOT|앱>"}]}]|} )
+      ]
+  in
+  (match
+     Gw.decode_event ~bot_user_id:(Some Rig.own_bot) ~team_id:(Some Rig.team)
+       ~event_type:"message" ~payload
+   with
+   | Ok event -> check string "a turn" "durable" (Rig.receipt_label (rig.with_bot event))
+   | Error error -> fail error);
+  rig.drain ();
+  match !(rig.asked) with
+  | [ { Rig.content; _ } ] ->
+    check string "what the Keeper reads"
+      ("@" ^ Rig.keeper ^ " 배포 상태 알려줘\n\n*Sent using* @앱")
+      content
+  | [] | _ :: _ :: _ -> fail "expected one turn"
+;;
+
 (* The same Slack user id in the visitor's workspace is not the owner.
    Judging by the wrapper's team would wrongly open an owner turn. *)
 let a_mention_is_judged_by_the_writers_own_workspace () =
@@ -198,7 +234,7 @@ let codes_are_private_in_ambient_messages_and_guest_replies () =
         (rig.submit
            (Gw.App_mention
               { channel_id = Rig.channel; thread_ts = None; user_id = "U0ADMIN1"; user_name = None
-              ; text = "<@UBOT> " ^ text; figures = []; ts = mention_ts; bot_id = None; files = []
+              ; text = "<@UBOT> " ^ text; blocks = Slack_block_text.none; ts = mention_ts; bot_id = None; files = []
               ; team_id = Some Rig.team; sender_team_id = Some Rig.team })));
     sent "ambient owner message" (fun text ->
       Rig.receipt_label
@@ -373,6 +409,8 @@ let () =
         ; test_case "the writer's own workspace" `Quick
             a_mention_is_judged_by_the_writers_own_workspace
         ; test_case "a mention a bot wrote" `Quick a_mention_a_bot_wrote_starts_no_turn
+        ; test_case "a post an app made for a person" `Quick
+            a_post_an_app_made_for_a_person_is_read_once
         ] )
     ; "reaction", Slack_reaction_turn_cases.cases
     ; "guest", Slack_guest_gateway_cases.cases

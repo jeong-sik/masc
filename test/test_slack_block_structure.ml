@@ -21,15 +21,18 @@ let chart = json {|{"type":"data_visualization","title":"Sales","chart":{"type":
 let table = json {|{"type":"data_table","caption":"확인","rows":[[{"type":"raw_text","text":"결과"}],
     [{"type":"raw_number","text":"1,000","value":1000}]]}|}
 
-let wire ?(text = "") ?bot_id blocks =
-  `Assoc (["channel", `String "C1"; "ts", `String "12.01"; "user", `String "U1";
-           "text", `String text; "blocks", `List blocks]
-          @ Option.to_list (Option.map (fun id -> "bot_id", `String id) bot_id))
-
-(* An app's own notification and body. *)
-let posted ~text blocks = wire ~text ~bot_id:"B1" blocks
+let wire ?(text = "") blocks =
+  `Assoc ["channel", `String "C1"; "ts", `String "12.01"; "user", `String "U1";
+          "text", `String text; "blocks", `List blocks]
 
 let notification item = Yojson.Safe.Util.(item |> member "text" |> to_string)
+
+(* The bot is the one user known by name. *)
+let render =
+  Slack_wire_text.render
+    ~user:(fun ~user_id ~label -> if String.equal user_id "UBOT" then Some "봇" else label)
+    ~channel:(fun ~channel_id:_ -> None)
+    ~usergroup:(fun ~usergroup_id:_ -> None)
 
 let incoming event_type payload =
   match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
@@ -37,10 +40,10 @@ let incoming event_type payload =
     check string "wire input preserved" (notification payload) m.text;
     check (list string) "no earned mentions" [] m.mentioned_user_ids;
     check bool "no mention in a supplement" false m.mentions_bot;
-    m.figures
+    Text.shown ~render ~text:m.text m.blocks
   | Ok (Gateway.App_mention m) ->
     check string "mention text preserved" (notification payload) m.text;
-    m.figures
+    Text.shown ~render ~text:m.text m.blocks
   | Ok _ -> fail "lost message"
   | Error reason -> fail reason
 
@@ -51,9 +54,16 @@ let history item =
   match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
   | Ok { messages = [row]; _ } ->
     check string "history text preserved" (notification item) row.message.text;
-    row.message.figures
+    Text.shown ~render ~text:row.message.text row.message.blocks
   | Ok _ -> fail "missing history item"
   | Error error -> failf "history: %a" Slack_rest_client.pp_error error
+
+(* Every reader gives the same message. *)
+let reads name expected payload =
+  List.iter
+    (fun (reader, read) ->
+       check (list string) (name ^ ", " ^ reader) expected (read payload))
+    [ "message", incoming "message"; "app mention", incoming "app_mention"; "history", history ]
 
 let test_nested_blocks () =
   let grid =
@@ -66,9 +76,7 @@ let test_nested_blocks () =
   let expected =
     ["매출"; "분기"; "2026"; Text.document [chart]; "확인\n\n| 결과 |\n| --- |\n| 1,000 |"] in
   check string "one copy in reading order" (String.concat "\n\n" expected) (Text.document blocks);
-  let payload = wire blocks in
-  List.iter (fun (name, read) -> check (list string) name expected (read payload))
-    [ "message", incoming "message"; "app mention", incoming "app_mention"; "history", history ];
+  reads "nested" expected (wire blocks);
   let reverse = layout [row [slot "standard" (container [section "합계"])]] in
   check string "the other nesting order" "분기\n\n매출\n\n합계" (Text.document [reverse])
 
@@ -92,8 +100,12 @@ let test_invalid_tree () =
   invalid "alert cannot be sent to a message" (json {|{"type":"alert"}|});
   invalid "a third group" (container [single (container [section "depth"])]);
   invalid "repeating the same group" (single (single (section "depth")));
-  check string "an unreadable group does not discard siblings" "앞\n\n뒤"
-    (Text.document [section "앞"; layout []; section "뒤"])
+  let blocks = [section "앞"; layout []; section "뒤"] in
+  check string "an unreadable group does not discard siblings"
+    "앞\n\n[unread Slack content: layout]\n\n뒤" (Text.document blocks);
+  reads "and keeps its place in what is read"
+    ["대신 읽는 글"; "앞"; "[unread Slack content: layout]"; "뒤"]
+    (wire ~text:"대신 읽는 글" blocks)
 
 let test_group_fields () =
   let grid fallback =
@@ -192,47 +204,40 @@ let test_styled_text () =
     {"type":"rich_text_quote","elements":[{"type":"text","text":"one\ntwo"}]},
     {"type":"rich_text_preformatted","elements":[{"type":"text","text":"a\nb"}]}
   ]}|} in
-  let expected = "**강조** ``a`b``\n5. 하나\n  - @UBOT\n> one\n> two\n    a\n    b" in
-  check (list string) "block-only rich message" [expected] (incoming "message" (wire [rich]));
-  let payload = posted ~text:"notification" [rich] in
-  List.iter (fun read -> check (list string) "rich body distinct from notification" [expected]
-    (read payload)) [incoming "message"; incoming "app_mention"; history];
-  let fields = Yojson.Safe.Util.to_assoc (wire ~text:"notification" [rich]) in
-  List.iter (fun origin ->
-    let attributed = `Assoc (origin :: fields) in
-    check (list string) "app attribution preserves a distinct rich body" [expected]
-      (history attributed))
-    ["app_id", `String "A1"; "bot_profile", `Assoc ["id", `String "B1"]];
-  let mirror = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
-    {"type":"user","user_id":"UBOT"},{"type":"text","text":" A & B "},
-    {"type":"text","text":"중요","style":{"bold":true}},
-    {"type":"link","url":"https://example.org","text":"자료"}]}]}|} in
-  let text = "<@UBOT|bot> A &amp; B *중요*<https://example.org|자료>" in
-  let payload = posted ~text [mirror; rich] in
-  check (list string) "only the actual mirror is hidden in history" [expected] (history payload);
-  match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type:"message" ~payload with
-  | Ok (Gateway.Message_create m) ->
-    check string "raw wire formatting survives" text m.text;
-    check (list string) "wire mention survives" ["UBOT"] m.mentioned_user_ids;
-    check (list string) "only the actual mirror is hidden on receipt" [expected] m.figures
-  | Ok _ | Error _ -> fail "lost a message with an authored mention"
+  let expected = "**강조** ``a`b``\n5. 하나\n  - @봇\n> one\n> two\n```\na\nb\n```" in
+  reads "a message of blocks alone" [expected] (wire [rich]);
+  reads "blocks beside a notification" [expected] (wire ~text:"notification" [rich]);
+  let sentence elements =
+    `Assoc ["type", `String "rich_text"; "elements", `List [
+      `Assoc ["type", `String "rich_text_section"; "elements", json elements]]] in
+  reads "a marker stays off the spaces" ["**제목**\n본문"]
+    (wire [sentence {|[{"type":"text","text":"제목\n","style":{"bold":true}},
+                       {"type":"text","text":"본문"}]|}]);
+  reads "a link with its label, and one without"
+    ["[자료](https://example.org/a|b) https://example.org mailto:a@example.org"]
+    (wire [sentence {|[{"type":"link","url":"https://example.org/a|b","text":"자료"},
+                       {"type":"text","text":" "},
+                       {"type":"link","url":"https://example.org"},
+                       {"type":"text","text":" "},
+                       {"type":"link","url":"mailto:a@example.org"}]|}]);
+  (* Slack's own link and characters as wee-slack/wee-slack and rusq/slackdump
+     keep them (tests/test_render_blocks.py, internal/fixtures). *)
+  reads "an address Slack escaped, beside characters it did not"
+    ["[test](https://example.com/?a=1&b=2) <MARQUEE> &amp;"]
+    (wire [sentence {|[{"type":"link","url":"https://example.com/?a=1&amp;b=2","text":"test"},
+                       {"type":"text","text":" <MARQUEE> &amp;"}]|}])
 
 (* The list is Slack's own event as zulip/zulip keeps it
    (zerver/webhooks/slack/fixtures/message_with_bullet_points.json). *)
 let test_typed_message_is_read_once () =
   let typed text elements =
     wire ~text [`Assoc ["type", `String "rich_text"; "elements", json elements]] in
-  let readers =
-    [ "message", incoming "message"; "app mention", incoming "app_mention"; "history", history ] in
-  let once name payload =
-    List.iter (fun (reader, read) -> check (list string) (name ^ ", " ^ reader) [] (read payload))
-      readers in
-  once "a list"
+  reads "a list" ["- list three\n- list two"]
     (typed "• list three\n• list two"
        {|[{"type":"rich_text_list","style":"bullet","indent":0,"elements":[
            {"type":"rich_text_section","elements":[{"type":"text","text":"list three"}]},
            {"type":"rich_text_section","elements":[{"type":"text","text":"list two"}]}]}]|});
-  once "a sentence, a code block and a quote"
+  reads "a sentence, a code block and a quote" ["run this\n\n```\nmake\n```\n> it said no"]
     (typed "run this\n```make```\n&gt; it said no"
        {|[{"type":"rich_text_section","elements":[{"type":"text","text":"run this\n"}]},
           {"type":"rich_text_preformatted","elements":[{"type":"text","text":"make"}]},
@@ -240,9 +245,86 @@ let test_typed_message_is_read_once () =
   let sentence =
     json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
              {"type":"text","text":"numbers"}]}]}|} in
-  check (list string) "a table is in no text field"
-    ["확인\n\n| 결과 |\n| --- |\n| 1,000 |"]
-    (incoming "message" (wire ~text:"numbers" [sentence; table]))
+  reads "a table is in no text field"
+    ["numbers"; "확인\n\n| 결과 |\n| --- |\n| 1,000 |"]
+    (wire ~text:"numbers" [sentence; table])
+
+(* Slack's own event as zulip/zulip keeps it
+   (zerver/webhooks/slack/fixtures/message_with_channel_mentions.json). A name
+   Slack wrote beside an id is in the [text] alone. *)
+let test_a_mention_keeps_the_name_slack_wrote () =
+  let elements = json {|[{"type":"rich_text_section","elements":[
+    {"type":"channel","channel_id":"C06NRA6JLER"},{"type":"text","text":" "},
+    {"type":"channel","channel_id":"C06P6T3QGD7"},
+    {"type":"text","text":" message with channel mentions"}]}]|} in
+  reads "a channel" ["#zulip-mirror #general message with channel mentions"]
+    (wire
+       ~text:"<#C06NRA6JLER|zulip-mirror> <#C06P6T3QGD7|general> message with channel mentions"
+       [`Assoc ["type", `String "rich_text"; "elements", elements]])
+
+(* An app that posts for a person sends the person's words as one block, a
+   line naming the app as another, and both in one [text]. *)
+let test_a_post_an_app_made_is_read_once () =
+  let words = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+    {"type":"user","user_id":"UBOT"},{"type":"text","text":" A & B "},
+    {"type":"text","text":"중요","style":{"bold":true}},{"type":"text","text":" "},
+    {"type":"link","url":"https://example.org","text":"자료"}]}]}|} in
+  let signature = json {|{"type":"context","elements":[
+    {"type":"mrkdwn","text":"*Sent using* <@U2|앱>"}]}|} in
+  let text = "<@UBOT> A &amp; B *중요* <https://example.org|자료>\n*Sent using* <@U2|앱>" in
+  let expected = ["@봇 A & B **중요** [자료](https://example.org)"; "*Sent using* @앱"] in
+  List.iter (fun origin ->
+    let payload = `Assoc (origin @ Yojson.Safe.Util.to_assoc (wire ~text [words; signature])) in
+    check (list string) "in history" expected (history payload);
+    match Gateway.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type:"message" ~payload with
+    | Ok (Gateway.Message_create m) ->
+      check string "raw wire formatting survives" text m.text;
+      check (list string) "the text says who is mentioned" ["UBOT"; "U2"] m.mentioned_user_ids;
+      check (list string) "on receipt" expected (Text.shown ~render ~text:m.text m.blocks)
+    | Ok _ | Error _ -> fail "lost a message an app made")
+    [ []; ["app_id", `String "A1"]; ["bot_id", `String "B1"]
+    ; ["bot_profile", `Assoc ["id", `String "B1"]] ]
+
+(* Slack adds kinds. What one says may be in [text] alone, and what stands
+   around it is read. *)
+let test_an_unknown_kind_is_named () =
+  let unknown = json {|{"type":"future_block","value":"private"}|} in
+  reads "a block" ["주간 요약"; "앞"; "[unread Slack content: future_block]"; "뒤"]
+    (wire ~text:"주간 요약" [section "앞"; unknown; section "뒤"]);
+  let sentence = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+    {"type":"text","text":"본문 "},{"type":"future_element","value":"private"}]}]}|} in
+  reads "an element" ["본문 전체"; "본문 [unread Slack content: future_element]"]
+    (wire ~text:"본문 전체" [sentence]);
+  let unnamed = json {|{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+    {"type":"text","text":"참고 "},{"type":"canvas","canvas_id":"private"}]}]}|} in
+  reads "an element without its label"
+    ["참고 [계획](https://example.org/plan)"; "참고 [unread Slack content: canvas]"]
+    (wire ~text:"참고 <https://example.org/plan|계획>" [unnamed]);
+  let cells = json {|{"type":"table","rows":[
+    [{"type":"raw_text","text":"항목"},{"type":"raw_text","text":"값"}],
+    [{"type":"raw_text","text":"합계"},{"type":"future_cell","value":"private"}]]}|} in
+  reads "a cell"
+    ["알림"; "| 항목 | 값 |\n| --- | --- |\n| 합계 | \\[unread Slack content: future\\_cell\\] |"]
+    (wire ~text:"알림" [cells]);
+  let buttons = json {|{"type":"actions","elements":[{"type":"button","action_id":"a","value":"private",
+    "text":{"type":"plain_text","text":"실행"}}]}|} in
+  reads "blocks with nothing to read" ["승인 요청"]
+    (wire ~text:"승인 요청" [json {|{"type":"divider"}|}; buttons]);
+  let link = json {|{"type":"button","action_id":"private","url":"https://example.org/1",
+    "text":{"type":"plain_text","text":"로그"}}|} in
+  reads "a button that opens an address" ["배포 실패"; "로그 (https://example.org/1)"]
+    (wire ~text:"배포 실패" [`Assoc ["type", `String "section"; "accessory", link;
+      "text", json {|{"type":"mrkdwn","text":"배포 실패"}|}]]);
+  reads "nothing but such a button" ["배포 실패"; "로그 (https://example.org/1)"]
+    (wire ~text:"배포 실패" [`Assoc ["type", `String "actions"; "elements", `List [link]]]);
+  reads "such a button in a cell" ["| 결과 |\n| --- |\n| 로그 (https://example.org/1) |"]
+    (wire ~text:"알림" [`Assoc ["type", `String "table"; "rows", `List
+      [ `List [json {|{"type":"raw_text","text":"결과"}|}]
+      ; `List [`Assoc ["type", `String "action_cell"; "element", link]] ]]]);
+  reads "what a field asks for" ["마감일"; "평일만"]
+    (wire ~text:"알림" [json {|{"type":"input","label":{"type":"plain_text","text":"마감일"},
+      "hint":{"type":"plain_text","text":"평일만"},
+      "element":{"type":"datepicker","action_id":"private"}}|}])
 
 (* The table is decoded before the message has a Keeper, so its cells reach
    the later mask behind backslashes. *)
@@ -269,14 +351,14 @@ let test_media_and_controls () =
      {"type":"rich_text_section","elements":[{"type":"workflow_mention","text":"확인",
        "url":"https://example.org/trigger","workflow_id":"private"}]}]}}]}|} in
   let expected =
-    ["![폭포](<https://example.org/f.png>)"; "사진"; "<@UBOT>";
+    ["![폭포](<https://example.org/f.png>)"; "사진"; "@봇";
      "보기 (https://example.org/watch)"; "산책"; "진행"; "읽기 · complete"; "확인"] in
   let payload = wire [content; video; plan] in
   check (list string) "only viewer-facing content" expected (incoming "message" payload);
   check (list string) "matching history" expected (history payload);
   let nested = `Assoc ["blocks", `List [content]; "callback_id", `String "secret-id"] in
   check (list string) "attachments with native blocks" (List.take 3 expected)
-    (Text.figures (`Assoc ["attachments", `List [nested]]))
+    (Text.shown ~render ~text:"" (Text.of_message (`Assoc ["attachments", `List [nested]])))
 
 let () =
   run "Slack message blocks"
@@ -288,5 +370,9 @@ let () =
       ; test_case "shared message budgets" `Quick test_cumulative_limits
       ; test_case "styled text" `Quick test_styled_text
       ; test_case "a typed message is read once" `Quick test_typed_message_is_read_once
+      ; test_case "a mention keeps the name Slack wrote" `Quick
+          test_a_mention_keeps_the_name_slack_wrote
+      ; test_case "a post an app made is read once" `Quick test_a_post_an_app_made_is_read_once
+      ; test_case "an unknown kind is named" `Quick test_an_unknown_kind_is_named
       ; test_case "a token in a table" `Quick test_a_token_in_a_table_is_masked
       ; test_case "media and controls" `Quick test_media_and_controls ] ]

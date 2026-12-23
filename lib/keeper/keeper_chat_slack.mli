@@ -118,9 +118,11 @@ val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
     final notice for omissions. Apply before approval. Explicit and file
     posts must instead validate the entire list. *)
 
-val with_figures : figures:string list -> string -> string
-(** Append native tables and charts after Slack wire rendering. Figures
-    containing link or invitation codes stay out of conversation. *)
+val shown_text :
+  render:(string -> string) -> text:string -> Slack_block_text.t -> string
+(** What a message someone wrote shows in Slack ({!Slack_block_text.shown}),
+    as one text. A part with an account link, owner or invitation code stays
+    out of conversation. *)
 
 val posted_document : Yojson.Safe.t list -> string
 (** The visible document for the chat receipt. Markdown images already

@@ -58,8 +58,8 @@ val page_writers :
 
 val observed_user_ids : Slack_rest_client.conversations_replies_ok -> string list
 (** Valid Slack user ids ([U...]/[W...]) seen on a page as human message
-    authors, reaction users, or inline [<@U...>] mentions, deduplicated in
-    first-seen order. *)
+    authors, reaction users, or mentions in a message's text or blocks,
+    deduplicated in first-seen order. *)
 
 val result_fields :
   channel_id:string ->

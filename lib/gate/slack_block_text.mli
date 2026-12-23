@@ -1,14 +1,35 @@
-(** Readable projection of Slack message blocks for channel history,
-    the inbound event and the copy of an explicit post kept in chat.
-    Only visible content is projected. Control values and callbacks are
-    never serialized. *)
+(** What a Slack message says, read from its blocks: for channel history, the
+    inbound event and the copy of an explicit post kept in chat. Only visible
+    content is read. Control values and callbacks are never serialized.
+
+    Slack shows the blocks of a message in place of its [text]. The [text] is
+    what a notification shows, and what a reader that cannot draw the blocks
+    falls back to:
+    https://docs.slack.dev/messaging/formatting-message-text *)
 
 val document : Yojson.Safe.t list -> string
-(** Markdown with pipe tables and MASC chart fences. *)
+(** The blocks of a post of ours, as Markdown with pipe tables and MASC chart
+    fences. Mentions stay as Slack writes them. *)
 
-val figures : Yojson.Safe.t -> string list
-(** Visible attachments and native blocks, including an app's rich text
-    that differs from its notification. If a user message has no app
-    attribution, the composer already supplied its rich text in [text].
-    Keep interactive controls out and never use this display projection
-    for mentions or control messages. *)
+type t
+(** The blocks of one message and of its attachments, as Slack sent them. *)
+
+val none : t
+
+val of_message : Yojson.Safe.t -> t
+
+val shown : render:(string -> string) -> text:string -> t -> string list
+(** What the message shows, block by block. [render] reads Slack's wire text
+    ({!Slack_wire_text.render}): [text], a [mrkdwn] text and the mentions of a
+    rich text, in reading order. A mention in a block is an id, so it is read
+    with the name [text] gives that id, if any.
+
+    The blocks are the message, so [text] is read only when they say nothing
+    of it. A button that opens an address is read as a link and says nothing
+    of the message; other controls are left out. What is malformed or of a
+    kind this reader does not know leaves a note of its type where it stands,
+    and then [text] comes first, since it may be all that says what that is.
+    Attachments follow, and [text] does not speak for them.
+
+    For display. Whom a message calls and what it redeems are judged from
+    [text]. *)

@@ -110,7 +110,8 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string  (** Original wire text for sender controls and mentions. *)
-      ; figures : string list  (** Display Markdown, appended after rendering [text]. *)
+      ; blocks : Slack_block_text.t
+          (** What Slack shows in place of [text] ({!Slack_block_text.shown}). *)
       ; ts : string
       ; parent_user_id : string option
           (** Who wrote the thread's first message, for a reply in a thread.
@@ -149,7 +150,7 @@ type slack_event =
               names, then the user directory and the names written down
               before. *)
       ; text : string  (** Original wire text for sender controls. *)
-      ; figures : string list  (** Display Markdown as on [Message_create]. *)
+      ; blocks : Slack_block_text.t  (** As on [Message_create]. *)
       ; ts : string
       ; bot_id : string option
           (** The bot that wrote the mention; [None] for a person. *)

@@ -656,7 +656,7 @@ type history_message = {
   subtype : string option;   (* Present for message_changed, joins, … *)
   thread_ts : string option; (* Present when this is a thread reply. *)
   text : string;
-  figures : string list;
+  blocks : Slack_block_text.t;
 }
 
 type 'message messages_page = {
@@ -774,7 +774,7 @@ let parse_messages_page ~decode ~status ~body =
                ; subtype = yojson_string_field "subtype" item
                ; thread_ts = yojson_string_field "thread_ts" item
                ; text = Option.value ~default:"" (yojson_string_field "text" item)
-               ; figures = Slack_block_text.figures item
+               ; blocks = Slack_block_text.of_message item
                }
              in
              loop (decode item msg :: acc) rest

@@ -144,6 +144,18 @@ let subteam_ids text =
     (Slack_wire_text.pieces text)
 ;;
 
+(* The message's text with every mention that only its blocks hold, as Slack
+   writes them. *)
+let mentions_wire (message : Rest.history_message) =
+  let held = ref [] in
+  let render wire =
+    held := wire :: !held;
+    wire
+  in
+  let (_ : string list) = Slack_block_text.shown ~render ~text:"" message.Rest.blocks in
+  String.concat " " (message.Rest.text :: List.rev !held)
+;;
+
 let observed_user_ids (page : Rest.conversations_replies_ok) =
   let seen = Hashtbl.create 16 in
   let add acc id =
@@ -170,7 +182,7 @@ let observed_user_ids (page : Rest.conversations_replies_ok) =
               List.fold_left add acc r.Rest.users)
            acc reactions
        in
-       List.fold_left add acc (Slack_wire_text.user_ids message.Rest.text))
+       List.fold_left add acc (Slack_wire_text.user_ids (mentions_wire message)))
     []
     (conversation_messages page)
   |> List.rev
@@ -192,8 +204,18 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
        | Some _ | None -> [])
     | Some _, (Some _ | None) | None, None -> []
   in
-  let mentioned_users = Slack_wire_text.user_ids message.Rest.text in
-  let mentioned_groups = subteam_ids message.Rest.text in
+  let mentions = mentions_wire message in
+  let mentioned_users = Slack_wire_text.user_ids mentions in
+  let mentioned_groups = subteam_ids mentions in
+  let render =
+    Slack_wire_text.render
+      ~user:(fun ~user_id ~label ->
+        match label with
+        | Some _ -> label
+        | None -> user_name ~user_id)
+      ~channel
+      ~usergroup
+  in
   `Assoc
     ([ "ts", `String message.Rest.ts ]
      @ optional "user_id" message.Rest.user_id
@@ -210,15 +232,7 @@ let message_json ~writer ~user_name ~channel ~usergroup { Rest.message; files; r
         reads by the name [channel] knows. *)
      @ [ ( "text"
          , `String
-             (Slack_wire_text.render
-                ~user:(fun ~user_id ~label ->
-                  match label with
-                  | Some _ -> label
-                  | None -> user_name ~user_id)
-                ~channel
-                ~usergroup
-                message.Rest.text
-              |> Keeper_chat_slack.with_figures ~figures:message.Rest.figures) ) ]
+             (Keeper_chat_slack.shown_text ~render ~text:message.Rest.text message.Rest.blocks) ) ]
      @ string_list_field "mentioned_user_ids" mentioned_users
      @ string_list_field "subteam_ids" mentioned_groups
      @ list_field "files" file_json files

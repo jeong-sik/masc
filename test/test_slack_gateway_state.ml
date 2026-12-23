@@ -59,7 +59,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; user_id = user
     ; user_name = None
     ; text
-    ; figures = []
+    ; blocks = Slack_block_text.none
     ; ts
     ; parent_user_id = None
     ; mentioned_user_ids = []
@@ -214,7 +214,7 @@ let test_app_mention_is_a_mention () =
       ; user_id = "U1"
       ; user_name = None
       ; text = "hey"
-      ; figures = []
+      ; blocks = Slack_block_text.none
       ; ts = "1"
       ; bot_id = None
       ; files = []
@@ -299,7 +299,7 @@ let test_bot_message_is_not_ambient () =
       ; user_id = "U2"
       ; user_name = None
       ; text = "bot echo"
-      ; figures = []
+      ; blocks = Slack_block_text.none
       ; ts = "1700000000.000300"
       ; parent_user_id = None
       ; mentioned_user_ids = []
@@ -2072,16 +2072,18 @@ let test_block_content_never_dispatches_an_action () =
      "action_id":"private-action","value":"internal-value"}]}]}|} in
   let payload = Yojson.Safe.from_string raw in
   let expected = "합계 <@UBOT>\n\n| 도시 | 수량 |\n| --- | --- |\n| A\\|B | 3,000 |" in
-  let project text figures =
+  let project text blocks =
     check string "authored text for the sender gate" "요약" text;
-    match figures with [table] -> table | _ -> fail "expected only a table" in
+    match Slack_block_text.shown ~render:Fun.id ~text blocks with
+    | [table] -> table
+    | _ -> fail "expected only a table" in
   let decode event_type =
     match S.decode_event ~bot_user_id:(Some "UBOT") ~team_id:None ~event_type ~payload with
     | Ok (S.Message_create m) ->
       check bool "a caption cannot trigger a mention" false m.mentions_bot;
       check (list string) "no user addresses in a figure" [] m.mentioned_user_ids;
-      project m.text m.figures
-    | Ok (S.App_mention m) -> project m.text m.figures
+      project m.text m.blocks
+    | Ok (S.App_mention m) -> project m.text m.blocks
     | _ -> fail "the message lost its route"
   in
   check string "message body" expected (decode "message");
@@ -2089,12 +2091,13 @@ let test_block_content_never_dispatches_an_action () =
   let body = {|{"ok":true,"has_more":false,"messages":[|} ^ raw ^ "]}" in
   (match Slack_rest_client.parse_channel_messages_response ~status:200 ~body with
    | Ok { messages = [row]; _ } ->
-     check string "history agrees" expected (project row.message.text row.message.figures)
+     check string "history agrees" expected (project row.message.text row.message.blocks)
    | Error error -> failf "history: %a" Slack_rest_client.pp_error error
    | Ok _ -> fail "missing history row");
   let button = Yojson.Safe.from_string
     {|{"blocks":[{"type":"actions","elements":[{"type":"button","value":"v","text":{"type":"plain_text","text":"activate"}}]}]}|} in
-  check (list string) "a button label is not a message" [] (Slack_block_text.figures button)
+  check (list string) "a button label is not a message" []
+    Slack_block_text.(shown ~render:Fun.id ~text:"" (of_message button))
 ;;
 
 (* ---------------------------------------------------------------- *)
@@ -2348,7 +2351,7 @@ let () =
             test_decode_file_without_an_id_is_dropped
         ; test_case "decode unknown file_access is carried" `Quick
             test_decode_unknown_file_access_is_carried
-        ; test_case "Slack figures reach history without action payloads" `Quick
+        ; test_case "Slack blocks reach history without action payloads" `Quick
             test_block_content_never_dispatches_an_action
         ; test_case "message with no files decodes empty" `Quick
             test_message_with_no_files_decodes_empty

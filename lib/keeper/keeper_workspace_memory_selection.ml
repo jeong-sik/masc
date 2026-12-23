@@ -72,44 +72,6 @@ let load_batch_instructions ~question_id () =
     |> Result.map_error instruction_error in
   instructions, choices, scope_prompt
 
-let assess ~choices ~instructions ~evaluate ~purpose ~candidate ~source_detail =
-  let state = `Assoc
-    ["current_purpose", purpose;
-     "candidate", `Assoc ["id", `String candidate.id; "summary", `String candidate.summary];
-     "source_detail", (match source_detail with None -> `Null | Some detail -> detail)] in
-  let questions = ["selection", Types.choice_of_set choices ~instructions] in
-  match evaluate ~state ~questions with
-  | Error (Unavailable detail) -> Error (Evaluation_failed detail)
-  | Error (Capacity_refused detail) -> Error (Capacity_unresolved detail)
-  | Ok response ->
-    match response.Types.answers with
-    | ["selection", answer] ->
-      Types.decode_choice choices answer
-      |> Result.map (fun (judgment : decision Types.decoded_choice) -> judgment.choice)
-      |> Result.map_error (fun detail -> Invalid_answer detail)
-    | _ -> Error (Invalid_answer "memory selection requires exactly one selection answer")
-
-let select ~evaluate ~resolve ~purpose candidate =
-  let deferred reason = Deferred {candidate; reason} in
-  match load_instructions () with
-  | Error reason -> deferred reason
-  | Ok instructions ->
-  match load_choices () with
-  | Error reason -> deferred reason
-  | Ok choices ->
-  match assess ~choices ~instructions ~evaluate ~purpose ~candidate ~source_detail:None with
-  | Error reason -> deferred reason
-  | Ok Omit -> Not_needed candidate
-  | Ok (Include _ | Inspect_source) ->
-    match resolve ~id:candidate.id with
-    | Error detail -> deferred (Source_unavailable detail)
-    | Ok source_detail ->
-      match assess ~choices ~instructions ~evaluate ~purpose ~candidate ~source_detail:(Some source_detail) with
-      | Error reason -> deferred reason
-      | Ok Omit -> Not_needed candidate
-      | Ok Inspect_source -> deferred Applicability_unresolved
-      | Ok (Include use) -> Selected {candidate; use; source_detail}
-
 let rec assess_batch ~choices ~instructions ~scope_prompt ~evaluate ~purpose rows =
   match rows with
   | [] -> []

@@ -29,25 +29,21 @@ type evaluate =
   state:Yojson.Safe.t -> questions:(string * Typesafeai_types.question) list ->
   (Typesafeai_types.eval_response, evaluation_error) result
 
-val select :
-  evaluate:evaluate ->
-  resolve:(id:string -> (Yojson.Safe.t, string) result) ->
-  purpose:Yojson.Safe.t -> candidate -> outcome
-(** First assess the candidate summary. Unless it is not needed, resolve its
-    authoritative member sources and reassess with that detail. Deliver only
-    after the second assessment establishes a use. A second request for source
-    detail remains unresolved; it neither spins nor silently drops the candidate.
-    [resolve] must reject a changed ledger identity and preserve source gaps.
-
-    Different incidents/environments can be useful comparison material.
-    [For_comparison] never authorizes applying their state to the current event.
-    The caller preserves [Deferred] entries separately from [Not_needed]. *)
-
 val select_many :
   evaluate:evaluate ->
   resolve:(id:string -> (Yojson.Safe.t, string) result) ->
   purpose:Yojson.Safe.t -> candidate list -> outcome list
-(** Batch summaries, then batch the successfully resolved source details.
+(** First assess the candidate summaries in one batch. Unless a candidate is not
+    needed, resolve its authoritative member sources and reassess with that
+    detail, again in one batch. Deliver only after the second assessment
+    establishes a use. A second request for source detail remains unresolved; it
+    neither spins nor silently drops the candidate. [resolve] must reject a
+    changed ledger identity and preserve source gaps.
+
+    Different incidents/environments can be useful comparison material.
+    [For_comparison] never authorizes applying their state to the current event.
+    The caller preserves [Deferred] entries separately from [Not_needed].
+
     Results preserve input order. Missing answers remain deferred per candidate;
     duplicate or unknown answer IDs invalidate that assessment batch. Empty
     batches never dispatch. Candidate IDs are stable question IDs across stages;

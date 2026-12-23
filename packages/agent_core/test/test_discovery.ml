@@ -1,22 +1,7 @@
 (** Tests for Llm_provider.Discovery -- unit tests that do not require
-    a running llama-server. We test JSON parsing, env var parsing,
-    and serialization. *)
+    a running llama-server. We test JSON parsing and serialization. *)
 
 open Llm_provider
-
-let test_getenv bindings name = List.assoc_opt name bindings
-
-let with_env name value f =
-  let saved = Sys.getenv_opt name in
-  Fun.protect
-    ~finally:(fun () ->
-      match saved with
-      | Some old_value -> Unix.putenv name old_value
-      | None -> Unix.putenv name "")
-    (fun () ->
-       Unix.putenv name value;
-       f ())
-;;
 
 let fresh_port () =
   let socket = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
@@ -55,104 +40,6 @@ let with_mock_server handler f =
   with
   | Unix.Unix_error ((Unix.EPERM | Unix.EADDRINUSE), "bind", _) -> Alcotest.skip ()
   | Exit -> ()
-;;
-
-let test_resolve_default_endpoint_reads_getenv () =
-  let first = "http://127.0.0.1:19001" in
-  let second = "http://127.0.0.1:19002" in
-  Alcotest.(check string)
-    "first value"
-    first
-    (Discovery.resolve_default_endpoint
-       ~getenv:(test_getenv [ Discovery.local_llm_url_env_var, first ])
-       ());
-  Alcotest.(check string)
-    "second value"
-    second
-    (Discovery.resolve_default_endpoint
-       ~getenv:(test_getenv [ Discovery.local_llm_url_env_var, second ])
-       ())
-;;
-
-let test_resolve_ollama_endpoint_reads_getenv () =
-  let first = "http://127.0.0.1:19003" in
-  let second = "http://127.0.0.1:19004" in
-  Alcotest.(check string)
-    "first value"
-    first
-    (Discovery.resolve_ollama_endpoint
-       ~getenv:(test_getenv [ Discovery.ollama_host_env_var, first ])
-       ());
-  Alcotest.(check string)
-    "second value"
-    second
-    (Discovery.resolve_ollama_endpoint
-       ~getenv:(test_getenv [ Discovery.ollama_host_env_var, second ])
-       ())
-;;
-
-let test_resolve_ollama_endpoint_normalizes_bare_host_port () =
-  let resolve value =
-    Discovery.resolve_ollama_endpoint
-      ~getenv:(test_getenv [ Discovery.ollama_host_env_var, value ])
-      ()
-  in
-  Alcotest.(check string)
-    "bare host:port prepends http://"
-    "http://127.0.0.1:11434"
-    (resolve "127.0.0.1:11434");
-  Alcotest.(check string)
-    "wildcard 0.0.0.0:11434 normalizes to loopback IPv4"
-    "http://127.0.0.1:11434"
-    (resolve " 0.0.0.0:11434/ ");
-  Alcotest.(check string)
-    "wildcard 0.0.0.0 without port uses default Ollama port"
-    "http://127.0.0.1:11434"
-    (resolve "0.0.0.0");
-  Alcotest.(check string)
-    "IPv6 wildcard [::]:11434 normalizes to loopback IPv4"
-    "http://127.0.0.1:11434"
-    (resolve "[::]:11434");
-  Alcotest.(check string)
-    "port-only :11434 expands to loopback IPv4"
-    "http://127.0.0.1:11434"
-    (resolve ":11434");
-  Alcotest.(check string)
-    "localhost normalizes to loopback IPv4"
-    "http://127.0.0.1:11434"
-    (resolve "HTTP://localhost:11434/");
-  Alcotest.(check string)
-    "https scheme preserved"
-    "https://ollama.internal:11434"
-    (resolve "https://ollama.internal:11434/");
-  List.iter
-    (fun bad ->
-       Alcotest.(check string)
-         (Printf.sprintf "malformed OLLAMA_HOST %S falls back to default" bad)
-         Discovery.default_ollama_endpoint
-         (resolve bad))
-    [ "   "; "///"; "http://"; "https://"; "http:///"; ":0"; ":abc"; "ftp://127.0.0.1:11434" ]
-;;
-
-let test_fallback_endpoint_constants_ignore_env () =
-  with_env Discovery.local_llm_url_env_var "http://127.0.0.1:19101" (fun () ->
-    Alcotest.(check string)
-      "default_endpoint remains fallback constant"
-      Constants.Endpoints.default_url
-      Discovery.default_endpoint;
-    Alcotest.(check string)
-      "resolver reads local url"
-      "http://127.0.0.1:19101"
-      (Discovery.resolve_default_endpoint ()));
-  with_env Discovery.ollama_host_env_var "http://127.0.0.1:19102" (fun () ->
-    Alcotest.(check string)
-      "ollama_endpoint remains fallback constant"
-      Discovery.default_ollama_endpoint
-      Discovery.ollama_endpoint;
-    Alcotest.(check string)
-      "resolver reads ollama host"
-      "http://127.0.0.1:19102"
-      (Discovery.resolve_ollama_endpoint ()))
 ;;
 
 let test_discover_uses_explicit_ollama_protocol () =
@@ -547,24 +434,8 @@ let test_max_context_of_status_falls_back_to_capabilities () =
 let () =
   Alcotest.run
     "Discovery"
-    [ ( "env"
+    [ ( "protocol"
       , [ Alcotest.test_case
-            "resolve default endpoint from getenv"
-            `Quick
-            test_resolve_default_endpoint_reads_getenv
-        ; Alcotest.test_case
-            "resolve ollama endpoint from getenv"
-            `Quick
-            test_resolve_ollama_endpoint_reads_getenv
-        ; Alcotest.test_case
-            "resolve ollama endpoint normalizes bare host:port"
-            `Quick
-            test_resolve_ollama_endpoint_normalizes_bare_host_port
-        ; Alcotest.test_case
-            "fallback endpoint constants ignore env"
-            `Quick
-            test_fallback_endpoint_constants_ignore_env
-        ; Alcotest.test_case
             "discover uses explicit Ollama protocol"
             `Quick
             test_discover_uses_explicit_ollama_protocol

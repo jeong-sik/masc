@@ -178,6 +178,7 @@ it.each<[string, boolean, readonly string[]]>([
 ])('%s', async (_, outsideOrders, sent) => {
   server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders })] }))
   open()
+  expect(screen.queryByTestId('models-old-ways') !== null).toBe(outsideOrders)
   await pickModel('sol')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))

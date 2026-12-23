@@ -233,7 +233,7 @@ TUI 밖에서 `is_multi_account ()`·`current_multi_account_zone ()` 를 부르�
 | 무리 | 곳 | 지금 | 할 일 |
 |---|---|---|---|
 | 계정 주인을 설치 모드로 물음 | `runtime_provider_usage_window.ml` 1, `runtime_provider_usage_read.ml` 1, `server_dashboard_runtime_resolved_json.ml` 4 | 운영자 계정도 사람 계정처럼 다룬다 | 이 RFC 2층 |
-| operator fleet 유지보수를 끔 | `server_bootstrap_maintenance.ml` 2, `server_keeper_build_maintenance.ml` 1 | 09:48 부터 운영자 Keeper 에서도 돌지 않는다 | 따로 잰 뒤 이슈 |
+| operator fleet 유지보수를 끔 | `server_bootstrap_maintenance.ml` 2, `server_keeper_build_maintenance.ml` 1 | Keeper build 정리는 09:48 부터 운영자 Keeper 에서도 돌지 않는다. Memory pulse 는 운영자 Keeper 에게 돈다 | build 정리는 따로 잰 뒤 이슈 |
 | RBAC·신원 | 나머지 11개 파일, 19곳 | 다계정 쪽 분기가 맞게 돈다. 반대쪽 분기는 운영 서버에서 돌지 않는다 | 반대쪽 분기는 `Test_operator` 시험만 지난다. 지울지 따로 본다 |
 
 operator fleet 유지보수 두 가지:
@@ -241,11 +241,10 @@ operator fleet 유지보수 두 가지:
 - Keeper build 정리: `server_bootstrap_maintenance.ml:466-470`, `server_keeper_build_maintenance.ml:167`.
   - `docs/design/multi-account-host-maintenance.md` 는 다른 사람 home 을 돌지 않으려고 껐다고 적는다.
   - 운영자 Keeper 의 build 결과도 같이 정리되지 않는다. 운영자 Keeper 만 도는 정리로 나눌 수 있다.
-- Librarian Memory writer pulse: `server_bootstrap_maintenance.ml:872`.
-  - writer 는 turn 이 끝날 때도 만들어진다(`librarian_writers.ml:216` `turn_closed`). 그래서 Memory 쓰기가 다 멈추지는 않는다.
-  - 멈추는 것은 주기 pulse 와, registry 를 떠난 Keeper 의 writer 정리다.
-
-두 가지 모두 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
+  - 실제로 무엇이 깨졌는지는 아직 재지 않았다(확인 필요). 재 보고 깨졌으면 따로 이슈로 연다.
+- Librarian Memory writer pulse: 모든 서버가 운영자 Keeper 에게 보낸다(`Keeper_memory_writers.pulse`). 사람 Keeper 에게는 보내지 않는다(RFC librarian-call-only-proposes §8.6). 사람 Keeper 의 turn 이 끝날 때는 아직 writer 가 생긴다.
+  - 답을 받지 못한 writer 는 쉬고, 다시 묻게 하는 정기 사건은 pulse 뿐이다. pulse 가 없는 동안 그런 Keeper 의 turn 은 대개 서버를 다시 켤 때까지 읽히지 않았다.
+  - 12-14 부터 12-23 까지, 다른 Keeper 는 읽히는데 한 Keeper 만 한 시간 넘게 멈춘 일이 23번이었다(중앙값 3.4시간). 셋은 다른 원인이다. 나머지 20번이 모두 이 원인인지는 기록으로 가를 수 없다.
 
 ## 9. 정한 것 (12-03)
 

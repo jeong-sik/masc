@@ -10,9 +10,10 @@
 - The readiness check of a Codex account no longer names the MCP servers of a
   `.codex/config.toml` in a folder above its private home. Codex does not load
   that file, and it exits on a server it has only the name of (#PENDING).
-- The temporary folders MASC makes for ACP clients are removed at the next
-  start when a server is killed before it could remove them. The sweep did not
-  read the process id in their names (#PENDING).
+- The temporary folders MASC makes for ACP clients and for the check of an
+  account or a model are removed at the next start when a server is killed
+  before it could remove them. The sweep did not know their names. A folder
+  that an earlier version left stays (#PENDING).
 
 ### Removed
 

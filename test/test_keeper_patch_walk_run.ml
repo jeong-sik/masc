@@ -468,6 +468,10 @@ let test_only_a_whole_lane_of_refusals_is_a_refusal () =
 let test_refusals_end_as_runtime_refused () =
   let ends error = ending_label (lane_failure [ error ]) in
   check string "native tools that cannot be turned off" "refused" (ends native_none_refused);
+  check string "an installed client that keeps its own tools" "refused"
+    (ends
+       (required_tools_error
+          (Keeper_required_tools.Installed_client_keeps_native_tools "the client is too old")));
   check string "a model that carries no tools" "refused"
     (ends (required_tools_error Keeper_required_tools.Model_tools_disabled));
   check string "a binding that carries no tools" "refused"

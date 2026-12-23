@@ -52,8 +52,8 @@ let admit_native_posture ~posture ~approval_mode ~none_supported ~client_label =
   | Native_none, false ->
     Error
       (Printf.sprintf
-         "%s cannot disable its built-in tools; declare native = \"read\" or \
-          \"full\""
+         "%s keeps its built-in tools in a conversation it resumes; declare \
+          native = \"read\" or \"full\""
          client_label)
   | Native_full, _ ->
     (match (approval_mode : Keeper_tool_approval_mode.mode) with
@@ -87,8 +87,8 @@ let report_degradation ~keeper_name ~client_label ~declared ~effective ~reason =
   if publish then (
     if declared = Native_none then
       Log.Keeper.warn
-        "%s: profile declares native = \"none\" but %s cannot disable its built-in tools. \
-         Account admission still applies to its \"read\" floor"
+        "%s: profile declares native = \"none\" but %s keeps its built-in tools in a \
+         conversation it resumes. Account admission still applies to its \"read\" floor"
         keeper_name client_label;
     Keeper_event_publisher.publish_native_posture_degraded
       ~keeper_name ~client_label

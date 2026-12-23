@@ -3077,22 +3077,31 @@ let test_native_none_starts_an_isolated_thread () =
 (* A Codex that does not know the field ignores it and answers without it. Its
    own tools are on, so no turn is sent. *)
 let test_a_thread_that_is_not_isolated_gets_no_turn () =
-  let capture_path = Filename.temp_file "masc-codex-not-isolated-" ".jsonl" in
-  Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
-    with_fixture ~capture_path
-      [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
-      (fun path ->
-         match
-           run_fixture ~native:Runtime_native_tools.Native_none
-             ~thread:Runtime_codex_app_server.Ephemeral path
-         with
-         | Error Runtime_codex_app_server.Thread_not_isolated -> ()
-         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-         | Ok _ -> fail "a turn ran beside Codex's own tools");
-    check bool "no turn was sent" false
-      (List.exists
-         (fun request -> Yojson.Safe.Util.member "method" request = `String "turn/start")
-         (captured_requests capture_path)))
+  let refused what thread_answer =
+    let capture_path = Filename.temp_file "masc-codex-not-isolated-" ".jsonl" in
+    Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
+      with_fixture ~capture_path
+        [ init_result; account_chatgpt; thread_answer; turn_result; item_completed; turn_completed ]
+        (fun path ->
+           match
+             run_fixture ~native:Runtime_native_tools.Native_none
+               ~thread:Runtime_codex_app_server.Ephemeral path
+           with
+           | Error Runtime_codex_app_server.Thread_not_isolated -> ()
+           | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+           | Ok _ -> failf "%s: a turn ran beside Codex's own tools" what);
+      check bool (what ^ ": no turn was sent") false
+        (List.exists
+           (fun request -> Yojson.Safe.Util.member "method" request = `String "turn/start")
+           (captured_requests capture_path)))
+  in
+  let answers value =
+    Printf.sprintf
+      {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":%s}}|}
+      value
+  in
+  refused "no answer" thread_result;
+  List.iter (fun value -> refused value (answers value)) [ "false"; "null" ]
 ;;
 
 (* Codex isolates a new ephemeral thread only. *)

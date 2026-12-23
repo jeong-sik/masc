@@ -3424,7 +3424,14 @@ let rec check_unique_object_keys path = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> ()
 ;;
 
-let check_health_request_timing value =
+(* A probe's fields are read while the request waits, so each has its phase.
+   Full health times its sections in the body ([section_timings]). *)
+let probe_phases =
+  [ "health_build_identity"; "health_paths"; "health_dashboard_surface"; "health_response"
+  ; "json_serialize" ]
+let full_phases = [ "health_response"; "json_serialize" ]
+
+let check_health_request_timing ~expected value =
   let phases = String.split_on_char ',' value |> List.map (fun entry ->
     match String.split_on_char ';' (String.trim entry) with
     | [name; duration] when String.starts_with ~prefix:"dur=" duration ->
@@ -3434,16 +3441,15 @@ let check_health_request_timing value =
       name
     | _ -> Alcotest.failf "malformed health timing entry: %s" entry) in
   Alcotest.(check (list string)) "each request phase appears exactly once"
-    (List.sort String.compare ["health_build_identity"; "health_paths";
-      "health_dashboard_surface"; "health_response"; "json_serialize"])
+    (List.sort String.compare expected)
     (List.sort String.compare phases)
 
-let timed_health_body ~listener request =
+let timed_health_body ~expected ~listener request =
   let body, headers = Runtime_under_test.make_health_response_body ~listener
     ~request_authority:(test_request_authority ()) request in
   let timings = List.filter (fun (name, _) -> name = "server-timing") headers in
   Alcotest.(check int) "one lowercase timing header" 1 (List.length timings);
-  check_health_request_timing (snd (List.hd timings));
+  check_health_request_timing ~expected (snd (List.hd timings));
   let json = Yojson.Safe.from_string body in
   check_unique_object_keys "$" json;
   Alcotest.(check string) "listener identity survives timed serialization" listener
@@ -3460,7 +3466,7 @@ let test_health_request_timing_keeps_probe_shape () =
   List.iter (fun listener ->
     let request = Httpun.Request.create `GET "/health" in
     List.iter (fun () ->
-      let json = timed_health_body ~listener request in
+      let json = timed_health_body ~expected:probe_phases ~listener request in
       let open Yojson.Safe.Util in
       Alcotest.(check string) "timed default response remains a probe" "probe"
         (json |> member "health_detail" |> to_string);
@@ -3529,7 +3535,7 @@ let test_full_health_is_measured_when_it_is_asked () =
           Log.emit Log.Warn ~module_name:"HealthTest" "written between two answers";
           List.iter
             (fun listener ->
-               let next = timed_health_body ~listener request in
+               let next = timed_health_body ~expected:full_phases ~listener request in
                Alcotest.(check string) "a timed answer keeps the full detail" "full"
                  (next |> member "health_detail" |> to_string);
                Alcotest.(check bool) "the next answer counts the new line" true

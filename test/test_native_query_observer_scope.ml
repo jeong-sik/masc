@@ -156,6 +156,12 @@ let test_the_fleet_stream_follows_a_removed_manifest () = with_workspace (fun ~s
   Out_channel.with_open_bin (Filename.concat keepers "declared-only.toml") (fun channel ->
     output_string channel
       "[keeper]\nactivation_mode = \"autonomous\"\ninstructions = \"answer\"\n");
+  Eio.Switch.run @@ fun owners_sw ->
+  (match
+     Keeper_owner_registry.install_from_store ~sw:owners_sw ~operation_runner:None config
+   with
+   | Ok count -> check int "the declared Keeper has no Owner" 0 count
+   | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
   let output = Buffer.create 2048 in
   let status, _, drain =
     request ~output router Fleet_stream.stream_path (Masc_test_rbac_fixture.worker_headers fx) in

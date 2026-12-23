@@ -209,10 +209,11 @@ val make_health_response_body :
 (** Shared H1/H2 health JSON body of a reader and request-local Server-Timing
     headers.
     Builds through {!make_health_response_json}, then serializes before emitting
-    the header. [health_response] is the total JSON-builder duration and overlaps
-    [health_build_identity], [health_paths], [health_internal_auth], and
-    [health_dashboard_surface]; [json_serialize] follows it. These monotonic wall
-    durations include suspension/rescheduling, and exclude work before the helper,
+    the header. [health_response] is the total JSON-builder duration;
+    [json_serialize] follows it. A probe also names the parts of its
+    [health_response]: [health_build_identity], [health_paths] and
+    [health_dashboard_surface]. Full health names its parts in the body, in
+    [section_timings]. These monotonic wall durations include suspension/rescheduling, and exclude work before the helper,
     compression, validators, and response writing. *)
 
 val keeper_fleet_runtime_resolution_fields : unit -> (string * Yojson.Safe.t) list

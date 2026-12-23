@@ -254,10 +254,6 @@ let newest_first (a, a_at) (b, b_at) =
   | None, Some _ -> 1
   | None, None -> by_id ()
 
-let rec take n = function
-  | x :: rest when n > 0 -> x :: take (n - 1) rest
-  | _ -> []
-
 (** List runs: how many there are, and the [limit] most recently updated.
     One job off the main domain: every run a workspace ever had is read and
     decoded. *)
@@ -280,4 +276,4 @@ let list config ~limit : run_listing =
       |> List.sort newest_first
       |> List.map fst
     in
-    { total = List.length runs; shown = take limit newest }
+    { total = List.length runs; shown = List.take limit newest }

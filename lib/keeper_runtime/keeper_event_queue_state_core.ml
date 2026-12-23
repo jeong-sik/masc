@@ -666,13 +666,6 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     | Ambiguous -> Error "target transfer source identity is duplicated in durable state"
 ;;
 
-let take_at_most limit xs =
-  let rec loop acc remaining = function
-    | [] -> List.rev acc
-    | _ when remaining <= 0 -> List.rev acc
-    | x :: rest -> loop (x :: acc) (remaining - 1) rest
-  in
-  loop [] limit xs
 ;;
 
 let mark_transition_projected ~transition_id ~retain_previous state =
@@ -705,7 +698,7 @@ let mark_transition_projected ~transition_id ~retain_previous state =
     let evicted_transition_ids =
       match state.last_transition with
       | Some receipt when not retain ->
-        take_at_most max_transition_outbox_entries
+        List.take max_transition_outbox_entries
           (receipt.transition_id :: state.evicted_transition_ids)
       | Some _ | None -> state.evicted_transition_ids
     in

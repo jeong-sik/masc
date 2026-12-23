@@ -94,8 +94,6 @@ let short_preview ?(max_len = 220) (s : string) : string =
   if String.length s <= max_len then s
   else String_util.utf8_prefix ~max_bytes:max_len s ^ "..."
 
-let take = List.take
-
 (* Delegated to Keeper_fs — single fiber-safe ensure_dir implementation. *)
 let ensure_dir = Keeper_fs.ensure_dir
 

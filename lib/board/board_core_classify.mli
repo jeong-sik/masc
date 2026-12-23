@@ -4,8 +4,6 @@ include module type of struct
   include Board_types
 end
 
-val take : int -> 'a list -> 'a list
-
 val visibility_to_string : visibility -> string
 val visibility_of_string : string -> visibility option
 

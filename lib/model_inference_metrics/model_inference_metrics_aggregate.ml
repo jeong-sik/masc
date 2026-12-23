@@ -247,11 +247,11 @@ let aggregate_counted (counted : counted list) : model_stats list =
               |> List.sort (fun (tool_a, a) (tool_b, b) ->
                    let cmp = Int.compare b a in
                    if cmp <> 0 then cmp else String.compare tool_a tool_b)
-              |> take 10)
+              |> List.take 10)
          ; recent_entries =
              success_entries
              |> List.sort (fun a b -> Float.compare b.ts_unix a.ts_unix)
-             |> take 5
+             |> List.take 5
              |> List.map (fun e ->
                { re_ts_unix = e.ts_unix
                ; re_outcome = Keeper_decision_outcome.to_string e.outcome

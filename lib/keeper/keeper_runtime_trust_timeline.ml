@@ -14,8 +14,6 @@ let json_bool_opt_member key json = Json_util.get_bool json key
 
 let json_string_list_member = Json_util.json_string_list_member
 
-let take = List.take
-
 let goal_ids_of_json json =
   match json_string_list_member "goal_ids" json with
   | [] -> (

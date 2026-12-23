@@ -356,7 +356,7 @@ let lines_to_json
   let total = List.length all_nonempty in
   let truncated_by_limit, limit_overflow =
     if total > limit
-    then take limit all_nonempty, total - limit
+    then List.take limit all_nonempty, total - limit
     else all_nonempty, 0
   in
   (* A line longer than the whole budget would still pass as the first one,

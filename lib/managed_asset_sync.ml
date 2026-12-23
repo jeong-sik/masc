@@ -691,12 +691,7 @@ let sync ~domain ~edit_layer ~read ~files ~dest_dir () =
 let sample_budget = 10
 
 let sample paths =
-  let rec take n = function
-    | [] -> []
-    | _ when n = 0 -> []
-    | x :: rest -> x :: take (n - 1) rest
-  in
-  let shown = take sample_budget paths in
+  let shown = List.take sample_budget paths in
   let omitted = List.length paths - List.length shown in
   ( String.concat ", " shown
   , if omitted > 0 then Printf.sprintf ", and %d more" omitted else "" )

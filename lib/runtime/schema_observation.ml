@@ -502,13 +502,7 @@ let number = function
   | `Int value when value >= 0 -> Ok (float_of_int value)
   | _ -> Error "expected finite nonnegative number"
 let optional decode = function `Null -> Ok None | json -> Result.map Option.some (decode json)
-let decode_list decode values =
-  let rec loop reversed = function
-    | [] -> Ok (List.rev reversed)
-    | value :: rest -> let* value = decode value in loop (value :: reversed) rest
-  in
-  loop [] values
-let list decode = function `List values -> decode_list decode values | _ -> Error "expected list"
+let list decode = function `List values -> Masc_result_list.map decode values | _ -> Error "expected list"
 let mode_of_json = function
   | `String "disabled" -> Ok Disabled | `String "identity_only" -> Ok Identity_only
   | `String "timed" -> Ok Timed | _ -> Error "unknown observer mode"

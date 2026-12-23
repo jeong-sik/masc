@@ -39,13 +39,8 @@ let text = function
 let ordinal = function
   | `Int value when value >= 0 -> Ok value
   | _ -> Error "request_observation: expected nonnegative integer"
-let decode_list decode values =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | value::rest -> let* value=decode value in loop (value::acc) rest in
-  loop [] values
 let list decode = function
-  | `List values -> decode_list decode values
+  | `List values -> Masc_result_list.map decode values
   | _ -> Error "request_observation: expected list"
 let request_of_json json =
   let* fs=fields ["node_id";"turn";"ordinal";"provenance"] json in

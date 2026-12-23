@@ -75,4 +75,3 @@ val next_seq : Workspace_utils_backend_setup.config -> int
 (** Return a committed positive sequence. Exhaustion raises [Sys_error]
     without changing the counter. *)
 
-val take : int -> 'a list -> 'a list

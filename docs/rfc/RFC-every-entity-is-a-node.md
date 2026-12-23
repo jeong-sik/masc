@@ -222,7 +222,7 @@ val decode : string -> node_ref option
 | PublishedArtifactRevision | artifact 의 판 하나. 주인 없이는 뜻이 없다 |
 | ArtifactCheck | 판 하나에 대한 사람 확인. `id` 필드는 실은 artifact id 라서 `artifact` 필드로 바꾼다 |
 | RepositoryPullsEntry | 저장소에 대한 PR 관측. `repository` 필드를 단다 |
-| MergedActivityEntry | 다섯 저장소 위의 피드 투영 |
+| MergedActivityEntry | 네 저장소 위의 피드 투영 |
 | EvidenceBoardPost, EvidenceTask | 판정 안의 포인터. nullable `post`, `task` 필드를 단다 |
 | PatchbayCable, PatchbayUtility, PatchbayWalk | 패치 문서의 한 줄. walk 는 실행 기록을 읽게 되면 다시 본다. `id: String!` 은 §3.6 대로 이름을 바꾼다 |
 | KeeperAddonSubscription, SharedStorageGrant, SharedStorageAddonGrant | 관계 행. `keeper`, `declaration` 필드를 단다 |

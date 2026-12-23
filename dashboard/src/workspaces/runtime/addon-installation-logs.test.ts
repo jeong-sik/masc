@@ -20,6 +20,7 @@ function row(seq: number, level: TimelineEntry['level'], message: string): Timel
     source: 'structured',
     module: 'LaneAddon',
     keeper: null,
+    turnId: null,
     message,
     details: {},
   }

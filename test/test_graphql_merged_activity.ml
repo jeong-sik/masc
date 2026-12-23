@@ -87,25 +87,15 @@ let test_cursor_roundtrip_and_invalid () =
       | Error _ -> ()
       | Ok _ -> Alcotest.failf "expected invalid cursor error for %S" bad)
     [ "not-a-cursor"
-    ; "v1:0_0:0:conn:1"
-    ; "v1:+1:0:conn:1"
-    ; "v1:0x1:0:conn:1"
-    ; "v1:ABCDEF:0:conn:1"
-    ; "v1:00:0:conn:1"
-    ; "v1:0:+1:conn:1"
-    ; "v1:0:00:conn:1"
-    ; "v1:0:0:"
-    ; "v1:0:5:conn:1"
-    ; "v1:0:0:log:1"
-    ; "v1:0:4:log:+1"
-    ; "v1:0:4:log:01"
-    ; "v1:0:4:log:-1"
-    ; "v1:7ff0000000000000:0:conn:1"
     ; Base64.encode_string "mergedActivity:8000000000000000:1:fork:1"
     ; Base64.encode_string "mergedActivity:0000000000000000:01:fork:1"
     ; Base64.encode_string "other:0000000000000000:1:fork:1"
-    ; Base64.encode_string "mergedActivity:v3:0000000000000000:4:log:99"
-    ; Base64.encode_string "mergedActivity:v2:0000000000000000:4:log:01"
+    ; Base64.encode_string "mergedActivity:v2:0000000000000000:0:conn:1"
+    ; Base64.encode_string "mergedActivity:0000000000000000:4:log:99"
+    ; Base64.encode_string "mergedActivity:0000000000000000:0:conn:"
+    ; Base64.encode_string "mergedActivity:0000000000000000:4:conn:1"
+    ; Base64.encode_string "mergedActivity:0000000000000000:0:fork:1"
+    ; Base64.encode_string "mergedActivity:7ff0000000000000:0:conn:1"
     ]
 
 let test_page_anchor_and_zero () =
@@ -130,50 +120,46 @@ let test_page_anchor_and_zero () =
     start.page_info.start_cursor;
   Alcotest.(check (option string)) "last tied id" (Some (encode_cursor anchor))
     start.page_info.end_cursor;
+  let after = encode_cursor anchor in
   List.iter
-    (fun after ->
-      List.iter
-        (fun rows ->
-          let next = select ~after 1 rows in
-          Alcotest.(check int) "total before slicing" (List.length rows) next.total_count;
-          Alcotest.(check (list string)) "tied timestamp survives anchor eviction"
-            [ entry_id fork.mae_identity ]
-            (List.map (fun e -> entry_id e.Graphql_relay_connection.node.mae_identity) next.edges);
-          Alcotest.(check bool) "page before" true next.page_info.has_previous_page;
-          Alcotest.(check bool) "page after" true next.page_info.has_next_page)
-        [ items; [ head; fork; older ] ])
-    [ encode_cursor anchor; "v1:0:0:conn:abc:123" ]
+    (fun rows ->
+      let next = select ~after 1 rows in
+      Alcotest.(check int) "total before slicing" (List.length rows) next.total_count;
+      Alcotest.(check (list string)) "tied timestamp survives anchor eviction"
+        [ entry_id fork.mae_identity ]
+        (List.map (fun e -> entry_id e.Graphql_relay_connection.node.mae_identity) next.edges);
+      Alcotest.(check bool) "page before" true next.page_info.has_previous_page;
+      Alcotest.(check bool) "page after" true next.page_info.has_next_page)
+    [ items; [ head; fork; older ] ]
 
-let test_log_sequence_order () =
-  let open Graphql_merged_activity in
-  let log seq = { sample with mae_observed_at = 0.; mae_identity = Log_sequence seq } in
-  let snapshot = List.map log [ 100; 9; 12; 99; 2; 101 ] in
-  let read ?after n rows =
-    match prepare_page ~first:n ?after () with
-    | Ok select -> select rows
-    | Error msg -> Alcotest.fail msg
+let test_webhook_row_says_each_fact_once () =
+  with_workspace @@ fun ~base_path ~config ->
+  External_activity.observe ~base_path ~owner:External_activity.Installation
+    ~key:"delivery-1" ~at:1_760_000_000.
+    ~detail:External_activity.Signature_invalid
+    (External_activity.Webhook
+       { installation = "github-pr"
+       ; binding = "pushes"
+       ; delivery = External_activity.Rejected 401
+       });
+  let res =
+    exec_ok ~config ~reads_keeper:(fun _ -> true) ~authz_state:Authz_state.empty
+      {|
+      {
+        mergedActivityConnection(first: 5, sources: [PATCHBAY_ADDON]) {
+          edges { node { source severity title detailCode routeHref } }
+        }
+      }
+      |}
   in
-  let ids (page : entry Graphql_relay_connection.connection) =
-    List.map (fun edge -> entry_id edge.Graphql_relay_connection.node.mae_identity) page.edges
+  let open Yojson.Safe.Util in
+  let nodes =
+    res |> member "data" |> member "mergedActivityConnection" |> member "edges"
+    |> to_list |> List.map (member "node")
   in
-  let first = read 2 snapshot in
-  Alcotest.(check (list string)) "log sequence, newest first"
-    [ "log:101"; "log:100" ] (ids first);
-  let evicted = List.map log [ 101; 9; 12; 99; 2 ] in
-  let after = Option.get first.page_info.end_cursor in
-  Alcotest.(check (list string)) "numeric anchor evicted"
-    [ "log:99"; "log:12"; "log:9"; "log:2" ] (ids (read ~after 6 evicted));
-  let tagged_anchor = "v1:0:4:log:99" in
-  let initial_relay = Base64.encode_string "mergedActivity:0000000000000000:4:log:99" in
-  let legacy = read ~after:tagged_anchor 2 snapshot in
-  Alcotest.(check (list string)) "untagged Relay anchors keep lexical order"
-    (ids legacy) (ids (read ~after:initial_relay 2 snapshot));
-  Alcotest.(check (list string)) "in-flight lexical page"
-    [ "log:9"; "log:2" ] (ids legacy);
-  let after = Option.get legacy.page_info.end_cursor in
-  let changed = List.map log [ 9; 101; 99; 100; 12 ] in
-  Alcotest.(check (list string)) "opaque continuation keeps the legacy order"
-    [ "log:12"; "log:101"; "log:100" ] (ids (read ~after 6 changed))
+  Alcotest.(check (list string)) "the kind and the detail stay out of the title"
+    [ {|{"source":"PATCHBAY_ADDON","severity":"WARN","title":"github-pr (webhook_rejected/rejected)","detailCode":"signature_invalid","routeHref":"#/lanes/addons/github-pr"}|} ]
+    (List.map Yojson.Safe.to_string nodes)
 
 let test_empty_workspace_creates_no_store_and_reports_authz () =
   with_workspace @@ fun ~base_path ~config ->
@@ -213,31 +199,6 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
   Alcotest.(check int) "empty forks occupied" 0
     (data |> member "keeperForksFleet" |> member "totalOccupied" |> to_int);
 
-  (* Worker cannot read SYSTEM_LOG -> degradedSources reports system_log:admin_required *)
-  let worker_caller =
-    { (Masc_test_deps.operator_caller ()) with
-      Auth_gate.role = Masc_domain.Worker
-    ; narrowing = Auth.Unnarrowed
-    }
-  in
-  let worker_res =
-    exec_ok ~config ~caller:worker_caller ~reads_keeper:(fun _ -> false)
-      {|
-      {
-        mergedActivityConnection(first: 10, sources: [SYSTEM_LOG]) {
-          totalLoaded
-          degradedSources
-        }
-      }
-      |}
-  in
-  let degraded =
-    worker_res |> member "data" |> member "mergedActivityConnection"
-    |> member "degradedSources" |> to_list |> List.map to_string
-  in
-  Alcotest.(check bool) "admin required marker present" true
-    (List.mem "system_log:admin_required" degraded);
-
   (* Missing authz_state fails closed for both FORK_WALK and keeperForksFleet *)
   let no_authz_forks =
     exec_ok ~config ~reads_keeper:(fun _ -> true)
@@ -272,6 +233,12 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
   Alcotest.(check bool) "missing authz_state degrades FORK_WALK" true
     (List.mem "fork_walk:authz_state_unavailable" no_authz_degraded);
 
+  let worker_caller =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
   (* Explicit keeper without Operator_admin fails closed even if reads_keeper returns true *)
   let denied =
     exec_ok ~config ~caller:worker_caller ~reads_keeper:(fun _ -> true)
@@ -369,10 +336,10 @@ let () =
     [ ( "merged_activity"
       , [ Alcotest.test_case "cursor roundtrip and invalid" `Quick
             test_cursor_roundtrip_and_invalid
-        ; Alcotest.test_case "tied and evicted anchors, old cursors, zero pages" `Quick
+        ; Alcotest.test_case "tied and evicted anchors, zero pages" `Quick
             test_page_anchor_and_zero
-        ; Alcotest.test_case "log order through fresh and v1 continuations" `Quick
-            test_log_sequence_order
+        ; Alcotest.test_case "a webhook row says each fact once" `Quick
+            test_webhook_row_says_each_fact_once
         ; Alcotest.test_case "empty workspace and authz boundaries" `Quick
             test_empty_workspace_creates_no_store_and_reports_authz
         ; Alcotest.test_case "authoritative tool boundary classification"

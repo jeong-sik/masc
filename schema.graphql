@@ -5354,10 +5354,8 @@ type MergedActivityEntry {
 }
 
 enum MergedActivitySeverity {
-  DEBUG
   INFO
   WARN
-  ERROR
 }
 
 enum MergedActivitySource {
@@ -5365,7 +5363,6 @@ enum MergedActivitySource {
   FORK_WALK
   PATCHBAY_ADDON
   HITL
-  SYSTEM_LOG
 }
 
 type MergedActivitySourceCount {

@@ -127,7 +127,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   config: { ko: '설정 원문', en: 'Runtime Config' },
   sandboxes: { ko: '샌드박스', en: 'Sandboxes' },
   repos: { ko: '저장소', en: 'Repos' },
-  logs: { ko: '활동 로그', en: 'Activity Logs' },
+  logs: { ko: '로그', en: 'Logs' },
   profile: { ko: '프로필 · 화면', en: 'Profile & UI' },
   pats: { ko: '액세스 토큰', en: 'Access Tokens' },
   providers: { ko: '모델 계정', en: 'Model Accounts' },
@@ -136,7 +136,7 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
   'permission-sets': { ko: '권한 묶음', en: 'Permission Sets' },
   invites: { ko: '초대', en: 'Invites' },
   allowlist: { ko: '허용 목록', en: 'Allowlist' },
-  changes: { ko: '활동 기록', en: 'Activity Log' },
+  changes: { ko: '접근 변경', en: 'Access Changes' },
 } as const satisfies Record<string, BilingualCopy>)
 
 /** Grouped Keeper Detail L1 tabs (7→5). */

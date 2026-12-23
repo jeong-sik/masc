@@ -328,14 +328,6 @@ let tool_row_error state ?occurrence ~index ?tool_call_id ~reason kind =
     ; raw_bytes = None
     }
 
-let message_start_equal
-    (left_id, left_model, left_usage)
-    (right_id, right_model, right_usage) =
-  String.equal left_id right_id
-  && String.equal left_model right_model
-  && Option.equal ( = ) left_usage right_usage
-;;
-
 let tools_in_current_scope state =
   let current_scope = state.current_stream_scope in
   let active =
@@ -1071,7 +1063,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
         ; chat_events = [ message_start ]
         }
       else if
-        Option.equal message_start_equal
+        Option.equal ( = )
           (Some incoming_start) bridge_state.current_message_start
       then
         (* This is a replay in the same still-open producer scope, not a new

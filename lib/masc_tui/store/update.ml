@@ -873,6 +873,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
+        (* The next server may hold another preset of that name. *)
+        preset_restore = None;
       }
     in
     let knowledge =
@@ -1329,6 +1331,19 @@ let step_unguarded ~now (m : Model.t) msg =
                    (Some armed_name)) ->
         Model.disarm_keeper_stop next0
     | Some _ | None -> next0
+  in
+  let next0 =
+    match next0.runtime.preset_restore with
+    | Some (_, Runtime_store.Restore_asked)
+      when not (Model.asks_to_restore_preset next0) ->
+        { next0 with runtime = { next0.runtime with preset_restore = None } }
+    | Some
+        ( _
+        , ( Runtime_store.Restore_asked
+          | Runtime_store.Restore_failed _
+          | Runtime_store.Restore_done _ ) )
+    | None ->
+        next0
   in
   let next0 =
     if next0.account.clear_token_armed then

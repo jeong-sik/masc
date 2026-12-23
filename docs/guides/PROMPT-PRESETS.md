@@ -37,10 +37,13 @@ A workspace or credential change invalidates the old selection and confirmation.
 ## TUI
 
 `/preset` opens the presets section of the Runtime tools. `Enter` shows what the
-selected preset holds, `n` saves the current settings, `a` restores at once
-without asking, and `r` rereads. The result counts what was applied.
+selected preset holds, `n` saves the current settings, and `r` rereads. `a` opens
+the detail of the preset, and a second `a` there restores it. `Esc` cancels. The
+detail then says what was applied, each prompt or Keeper that was skipped and
+why, or why the restore failed.
 The chat commands also support `/preset`, `/preset show <name>`,
-`/preset save <name> [description]` and `/preset restore <name>`.
+`/preset save <name> [description]` and `/preset restore <name>`, which restores
+without asking.
 Press `?` in the TUI for the keys that navigate and delete presets.
 
 The existing TUI/API save can replace a preset of the same name. Use a new name

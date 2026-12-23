@@ -106,6 +106,12 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
+(** What the detail of a preset says of restoring it, beside what it holds. *)
+type preset_restore =
+  | Restore_asked  (** One more [a] in the detail restores it. *)
+  | Restore_failed of string  (** Why there is no report. *)
+  | Restore_done of Wire_runtime.preset_restore_report
+
 type tool_family_group = {
   family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -232,6 +238,9 @@ type t = {
   presets_auth_denied : bool;
   pending_preset_select : string option;
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
+  preset_restore : (string * preset_restore) option;
+    (** The preset the last restore was of. After a step nothing is asked unless
+        {!Model.asks_to_restore_preset} holds. *)
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
   pp_customized_only : bool;

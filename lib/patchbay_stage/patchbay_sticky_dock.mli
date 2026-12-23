@@ -248,4 +248,3 @@ val submit_intake :
     {!Session_awaiting_intake}, its sticky latch, and merged [draft_answers]. *)
 
 val cancel_session : session_state -> session_state
-val session_to_yojson : session_state -> Yojson.Safe.t

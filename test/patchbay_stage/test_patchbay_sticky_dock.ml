@@ -740,13 +740,6 @@ let test_feedback_prompt_and_inline_splice () =
           "feedback loop asks exclude_actor and wake_mode"
           [ "exclude_actor"; "wake_mode" ]
           (question_ids questions);
-        let json = SD.session_to_yojson st in
-        (match json with
-        | `Assoc fields ->
-            Alcotest.(check bool)
-              "session json has questions" true
-              (List.mem_assoc "questions" fields)
-        | _ -> Alcotest.fail "expected JSON object");
         st
     | Ok _ | Error _ -> Alcotest.fail "expected feedback questions"
   in

@@ -102,8 +102,6 @@ type receipt_phase =
       ; evidence_revision_digest : string
       }
 
-val equal_receipt_phase : receipt_phase -> receipt_phase -> bool
-
 (** Persisted receipt binding a deterministic [request_id] to its identity tuple
     and 3-phase FSM state. *)
 type receipt =
@@ -116,7 +114,6 @@ type receipt =
   ; phase : receipt_phase
   }
 
-val equal_receipt : receipt -> receipt -> bool
 val receipt_to_yojson : receipt -> Yojson.Safe.t
 val receipt_of_yojson : Yojson.Safe.t -> (receipt, string) result
 
@@ -203,8 +200,6 @@ type pending_emission =
   ; evidence_revision_digest : string
   ; ended_at : float  (** The receipt's [ended_at]. *)
   }
-
-val equal_pending_emission : pending_emission -> pending_emission -> bool
 
 type recovered =
   { owed : pending_emission list

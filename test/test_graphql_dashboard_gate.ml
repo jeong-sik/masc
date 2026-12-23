@@ -195,8 +195,11 @@ let test_authz_allows_worker_denies_player_and_narrowed () =
    read. *)
 let test_a_reader_sees_its_own_keepers_rows () =
   with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
   let mine = "mine-keeper" and other = "other-keeper" in
-  let fixture keeper_name =
+  let fixture index keeper_name =
     let meta =
       `Assoc [ "name", `String keeper_name; "trace_id", `String ("trace-" ^ keeper_name) ]
     in
@@ -215,7 +218,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
      | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error));
     (match
        Rules.upsert_rule ~base_path ~keeper_name ~tool_name:"masc_deploy" ~input
-         ~source_approval_id:("rule-" ^ keeper_name) ~resolution_sequence:1 ~expires_at:None ()
+         ~source_approval_id:("rule-" ^ keeper_name) ~resolution_sequence:(index + 1) ~expires_at:None ()
      with
      | Ok _ -> ()
      | Error error -> Alcotest.fail (Rules_types.rule_store_error_to_string error));
@@ -228,7 +231,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
          ~exact_attempt:Rules_types.Exact_unbound ~extra_fields:[] ()
        : Audit.resolved_receipt)
   in
-  List.iter fixture [ mine; other ];
+  List.iteri fixture [ mine; other ];
   let query =
     {|{ dashboardGate {
           approvalQueue { ... on DashboardGateApprovalQueueReady {

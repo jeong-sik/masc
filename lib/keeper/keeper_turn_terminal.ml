@@ -123,6 +123,17 @@ let string_member key = function
   | _ -> None
 ;;
 
+(* Diagnostic text may be opaque, including tool IDs on terminal failures.
+   Validate known contradictions without interpreting free-form detail. *)
+let compatible_diagnostic reason wire =
+  match Keeper_turn_disposition.of_wire wire with
+  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted -> false
+  | Effect_review_required _ | Provider_error _ | Unknown _ ->
+    String.trim wire <> ""
+    && Option.fold ~none:true ~some:(( = ) reason)
+         (Keeper_terminal_reason.effect_review_reason_of_wire wire)
+;;
+
 let of_json json =
   let source = string_member "source" json |> Option.value ~default:"decision_log" in
   let summary = string_member "summary" json in
@@ -139,7 +150,7 @@ let of_json json =
            values "code", values "disposition" with
      | Some reason, [ `String wire ], [ `String disposition ]
        when String.equal wire disposition
-            && Keeper_terminal_reason.matches_effect_review_code reason ~code:wire ->
+            && compatible_diagnostic reason wire ->
        let code = Keeper_turn_terminal_code.of_core_error ~wire ~timeout:None in
        Some (of_disposition ~source ?summary
                (Keeper_turn_disposition.Effect_review_required { reason; code }))

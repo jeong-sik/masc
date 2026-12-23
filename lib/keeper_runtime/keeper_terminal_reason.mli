@@ -91,10 +91,6 @@ type effect_review_reason =
 val effect_review_reason_to_wire : effect_review_reason -> string
 val effect_review_reason_of_wire : string -> effect_review_reason option
 
-val matches_effect_review_code : effect_review_reason -> code:string -> bool
-(** Validate a recorded cause against its diagnostic. Never infer a cause
-    from a diagnostic alone. *)
-
 (** The receipt disposition's view of a failed turn. Every error lands in
     exactly one class through exhaustive matches on its constructors. *)
 type failure_class =

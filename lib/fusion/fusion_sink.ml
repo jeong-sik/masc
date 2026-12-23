@@ -451,20 +451,12 @@ let terminal_of_delivery_failure failure ~content =
    Eio 구조적 취소(Cancelled)는 재전파한다(record_recovery_stimulus_turn_started 패턴).
    Paused 키퍼는 강제 재개하지 않는다(board wake와 동일 보수적 기본값, wakeup_keeper가
    Running 항목만 깨움) — 결과는 board/chat 영속으로 남는다. *)
-(* The event and the run detail endpoint share the registry serializer.
-   Add-ons also receive a hint for changes to the global registry. *)
+(* The event and the run detail endpoint share the registry serializer. *)
 let broadcast_run_status ~registry ~run_id =
   try
     match Fusion_run_registry.get registry ~run_id with
     | None -> ()
     | Some run ->
-      (try
-         if registry == Fusion_run_registry.global () then
-           Lane_addon_runtime.notify_fusion_run ~run_id
-       with
-       | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | exn -> Log.Keeper.warn "fusion addon hint run_id=%s failed: %s"
-           run_id (Printexc.to_string exn));
       (* A fusion run is the deliberation of the Keeper that started it. *)
       Option.iter
         (fun about ->

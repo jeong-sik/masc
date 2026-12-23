@@ -8345,9 +8345,11 @@ let test_patchbay_available_addons_visibility () =
   in
   let addons_dir = Filename.concat config_root "lane-addons" in
   Fs_compat.mkdir_p addons_dir;
-  let manifest_path = Filename.concat base_path "package.toml" in
-  write_raw manifest_path
-    {|id = "gql-scope-pkg"
+  let package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
+      (Printf.sprintf
+         {|id = "gql-scope-pkg"
 revision = "1"
 title = "GraphQL Scope Fixture"
 contributions = ["observe"]
@@ -8358,20 +8360,21 @@ cpus = 0.5
 memory_bytes = 67108864
 pids = 16
 max_reply_bytes = 4096
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.outputs."report.v1"]
 all_lanes = true
 [world.outputs.all]
 all_lanes = true
-|};
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
+|}
+         world);
+    path
   in
-  register "gql-patchbay-scope-alice" "alice";
-  register "gql-patchbay-scope-bob" "bob";
+  let manifest_path = package ~name:"package" ~world:"" in
+  (* A package that keeps shared storage is the operator's alone to read. *)
+  let storage_manifest_path =
+    package ~name:"storage-package" ~world:"[world]\nshared_storage = true\n"
+  in
   write_raw (Filename.concat addons_dir "shared.toml")
     (Printf.sprintf
        {|id = "shared-addon"
@@ -8389,10 +8392,14 @@ enabled = false
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
+sources = []
+[[webhooks]]
+id = "receive"
+direction = "inbound"
+protocol = "masc_v1"
+identity = { kind = "keeper", keeper = "alice" }
+output_id = "report"
+secret_name = "signing"
 |}
        manifest_path);
   write_raw (Filename.concat addons_dir "operator.toml")
@@ -8403,16 +8410,9 @@ operator_authority = true
 run_id = "r1"
 manifest_path = %S
 [binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-patchbay-scope-bob"
+sources = []
 |}
-       manifest_path);
+       storage_manifest_path);
   let make_named_worker name =
     let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
     {
@@ -8563,14 +8563,15 @@ max_reply_bytes = 4096
   write_raw
     (Filename.concat base_path "grade.json")
     {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}|};
-  let acting = Filename.concat base_path "acting.toml" in
-  write_raw acting
+  let acting_package ~name ~world =
+    let path = Filename.concat base_path (name ^ ".toml") in
+    write_raw path
     (package ~id:"acting-pkg" ~contributions:{|"observe", "act"|}
        ~world:
          (Printf.sprintf
             {|[world]
 exact_protocol = %d
-[world.outputs.report]
+%s[world.outputs.report]
 all_lanes = true
 [world.exact_outputs.grade]
 schema = "grade.json"
@@ -8579,7 +8580,18 @@ tool = "lane_act"
 [world.tools]
 export = ["lookup"]
 |}
-            Masc.Lane_addon_types.exact_protocol));
+            Masc.Lane_addon_types.exact_protocol world));
+    path
+  in
+  let acting = acting_package ~name:"acting" ~world:"" in
+  (* Who may read a declaration follows its package and binding: one whose
+     package keeps shared storage reads as the operator's alone
+     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
+     admits it only with operator_authority. [operator_authority] by itself
+     hides nothing. *)
+  let operator_only =
+    acting_package ~name:"operator-only" ~world:"shared_storage = true\n"
+  in
   let exporting = Filename.concat base_path "exporting.toml" in
   write_raw exporting
     (package ~id:"exporting-pkg" ~contributions:{|"observe"|}
@@ -8595,35 +8607,10 @@ export = ["lookup"]
        ~world:{|[world.tools]
 export = ["publish", "lookup"]
 |});
-  (* Who may read a declaration follows its binding: one that reads two
-     Keepers' Fusion runs reads as the operator's alone
-     ([Lane_addon_runtime.declaration_desired_visibility]), and the runtime
-     admits it only with operator_authority. [operator_authority] by itself
-     hides nothing. *)
-  let register run_id keeper =
-    Fusion_run_registry.register_running (Fusion_run_registry.global ())
-      ~run_id ~keeper ~preset:"default" ~roster:Fusion_types.preset_roster
-      ~topology:Fusion_types.Simple ~started_at:1.0
-  in
-  register "gql-produced-guard-alice" "alice";
-  register "gql-produced-guard-bob" "bob";
   (* Each declaration runs under its own run id. *)
-  let declare ?(operator_only = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
+  let declare ?(operator_authority = false) ?(webhook = false) ?(manifest_path = acting) ~id ~enabled ()
       =
-    let binding =
-      if operator_only then
-        {|[binding]
-[[binding.sources]]
-source_id = "fa"
-kind = "fusion_run"
-run_id = "gql-produced-guard-alice"
-[[binding.sources]]
-source_id = "fb"
-kind = "fusion_run"
-run_id = "gql-produced-guard-bob"
-|}
-      else "[binding]\nsources = []\n"
-    in
+    let binding = "[binding]\nsources = []\n" in
     let extension = if webhook then {|[[webhooks]]
 id="external"
 direction="outbound"
@@ -8642,11 +8629,11 @@ operator_authority = %b
 run_id = %S
 manifest_path = %S
 %s|}
-         id enabled (operator_only || webhook) (run_of id) manifest_path (binding ^ extension))
+         id enabled (operator_authority || webhook) (run_of id) manifest_path (binding ^ extension))
   in
   declare ~id:"reports" ~enabled:true ();
   declare ~id:"paused" ~enabled:false ();
-  declare ~id:"guarded" ~enabled:true ~operator_only:true ();
+  declare ~id:"guarded" ~enabled:true ~operator_authority:true ~manifest_path:operator_only ();
   declare ~id:"exporter" ~enabled:true ~manifest_path:exporting ();
   declare ~id:"webhook-plugin" ~enabled:true ~manifest_path:webhook_plugin ~webhook:true ();
   let cable ~id ~from ~to_ =

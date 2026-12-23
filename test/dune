@@ -5191,12 +5191,12 @@
 (test
  (name test_lane_addon)
  (modules test_lane_addon)
- (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.fusion_core masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
+ (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_sources)
  (modules test_lane_addon_sources)
- (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_row_actions)
@@ -5323,7 +5323,7 @@
 (test
  (name test_lane_addon_declaration)
  (modules test_lane_addon_declaration lane_webhook_ingress_cases)
- (libraries masc_test_deps masc.auth masc.fusion_core masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
+ (libraries masc_test_deps masc.auth masc.server masc.patchbay masc.patchbay_stage masc_schedule masc.sqlite_file digestif base64 bigstringaf httpun str eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_composition)
@@ -5331,7 +5331,7 @@
  (deps ../addons/protocol.py ../addons/vst-phrase/server.py
        ../addons/tests/protocol_case.py
        ../addons/tests/stdio_fixture.py)
- (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (test
@@ -5411,7 +5411,7 @@
  (name test_lane_addon_host_cycle)
  (modules test_lane_addon_host_cycle)
  (deps ../config/prompts/workspace_memory_curator.md ../config/prompts/workspace_memory_briefing.md)
- (libraries masc_test_deps masc.server masc.fusion_core exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
+ (libraries masc_test_deps masc.server exact_output_fixture mcp_protocol eio eio_main yojson unix base64))
 
 (test
  (name test_lane_addon_host_request)

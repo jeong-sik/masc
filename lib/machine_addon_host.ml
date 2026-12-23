@@ -47,8 +47,7 @@ let event_batch ~principal ~name =
   | Some (Lane_addon_sources.Machine_changed Machine_lane.Dos) -> Some (dos_event_batch ~author)
   | Some (Lane_addon_sources.Machine_changed Machine_lane.Msx) ->
       Some (Machine_addon_events.create ~author ~relay:Machine_msx_host_events.relay)
-  | Some (Lane_addon_sources.Tool_completed) | None | Some (Lane_addon_sources.Browser_changed)
-  | Some (Lane_addon_sources.Fusion_changed _) -> None
+  | Some (Lane_addon_sources.Tool_completed) | None | Some (Lane_addon_sources.Browser_changed) -> None
 
 let execution_machine operation arguments =
   match operation with

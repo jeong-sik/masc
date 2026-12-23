@@ -54,7 +54,6 @@ const STANDING_NOTE: Readonly<Record<InputStanding, string | null>> = {
 
 interface SourceDraft {
   readonly path: string
-  readonly runId: string
   readonly installationId: string
   readonly clientId: string
   readonly tabId: string
@@ -65,7 +64,6 @@ interface SourceDraft {
 
 const EMPTY_DRAFT: SourceDraft = {
   path: '',
-  runId: '',
   installationId: '',
   clientId: '',
   tabId: '',
@@ -86,8 +84,6 @@ function reads(row: InputRow): string {
         : `← ${input.installationId} 의 문서`
     case 'snapshot_file':
       return spec?.kind === 'snapshot_file' ? `snapshot_file · ${spec.path}` : input.kind
-    case 'fusion_run':
-      return spec?.kind === 'fusion_run' ? `fusion_run · ${spec.runId}` : input.kind
     case 'msx_capture':
     case 'dos_capture':
       return input.kind
@@ -105,11 +101,6 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
       if (path === '') return { reason: '스냅샷 파일 경로를 적어 주세요.' }
       if (!path.startsWith('/')) return { reason: 'snapshot_file 경로는 / 로 시작하는 절대 경로여야 합니다.' }
       return { spec: { kind: 'snapshot_file', path } }
-    }
-    case 'fusion_run': {
-      const runId = draft.runId.trim()
-      if (runId === '') return { reason: 'Fusion run_id 를 적어 주세요.' }
-      return { spec: { kind: 'fusion_run', runId } }
     }
     case 'browser_document': {
       const installationId = draft.installationId.trim()
@@ -222,9 +213,6 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
       case 'snapshot_file':
         setDraft({ ...EMPTY_DRAFT, path: spec.path })
         break
-      case 'fusion_run':
-        setDraft({ ...EMPTY_DRAFT, runId: spec.runId })
-        break
       case 'browser_document':
         setDraft({
           ...EMPTY_DRAFT,
@@ -329,11 +317,6 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
             <input type="text" value=${draft.path} placeholder="/abs/path/snapshot.json" aria-label="스냅샷 경로"
               disabled=${locked !== null}
               onInput=${(event: SyntheticEvent) => updateDraft({ path: (event.currentTarget as HTMLInputElement).value })} />
-          `}
-          ${sourceKind === 'fusion_run' && html`
-            <input type="text" value=${draft.runId} placeholder="run_id" aria-label="Fusion run_id"
-              disabled=${locked !== null}
-              onInput=${(event: SyntheticEvent) => updateDraft({ runId: (event.currentTarget as HTMLInputElement).value })} />
           `}
           ${sourceKind === 'browser_document' && html`
             <input type="text" value=${draft.installationId} placeholder="installation_id" aria-label="브라우저 설치 id"

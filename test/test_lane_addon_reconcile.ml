@@ -1766,8 +1766,8 @@ let test_detached_unreadable_record_keeps_the_document_owner () =
     ignore (seed_records config
       (fixture_records ~transform:(fun record -> owned_by_declaration (broken_visibility record)) ()));
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
-    unwrap (Lane_addon_document_owner.prepare ~root ~source_path:path ~keeper:"owner"
-      ~prior_revision:None ~proposed_revision:(Store.digest source));
+    unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
+      ~source_revision:(Store.digest source));
     let result = reconcile config directory in
     check bool "the declaration is refused for its unreadable visibility" true
       (List.exists (fun issue ->
@@ -1792,8 +1792,8 @@ let test_disabled_declaration_with_unreadable_record_keeps_the_document_owner ()
     let source = declaration ~enabled:false ~id:"dos-counter" ~manifest () in
     write path source;
     let root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
-    unwrap (Lane_addon_document_owner.prepare ~root ~source_path:path ~keeper:"owner"
-      ~prior_revision:None ~proposed_revision:(Store.digest source));
+    unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
+      ~source_revision:(Store.digest source));
     let result = reconcile config directory in
     check (list string) "a disabled declaration starts no worker" [] (starts state);
     check bool "the document owner is not revoked" true
@@ -1839,8 +1839,8 @@ selection = "latest_completed"
     check_application config "consumer" "inactive";
     check bool "no owner record is written for a visibility that was never resolved" true (owner () = None);
     (* A Keeper's record of these very bytes is left as it is and says nothing. *)
-    unwrap (Lane_addon_document_owner.prepare ~root ~source_path:path ~keeper:"owner"
-      ~prior_revision:None ~proposed_revision:(Store.digest off));
+    unwrap (Lane_addon_document_owner.assign ~root ~source_path:path ~keeper:"owner"
+      ~source_revision:(Store.digest off));
     let owned = reconcile config directory in
     check (list string) "an owner record of these bytes is no issue" [] (messages owned);
     check_application config "consumer" "inactive";

@@ -46,7 +46,7 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
   - `host_process` 패키지를 거절한다(`authorize_execution`, `lane_addon_runtime.ml:3571-3576`).
   - snapshot 파일의 realpath 가 workspace 밖이면 거절한다(`Lane_addon_sources.authorize`).
   - 기록 grant 를 거절한다(`:3729-3735`).
-  - visibility 가 자기 Keeper_only 이거나 Shared 일 때만 받는다(`:3738-3744`).
+  - visibility 가 Shared 일 때만 받는다(`:3738-3744`).
 - 운영자 저장은 이 검사를 하지 않는다.
 - 파일은 운영자 파일과 같은 폴더(`<config root>/lane-addons/`)에 쓴다(`lib/lane_addon/lane_addon_declaration.ml:42-45`).
 - 다른 파일과 id 가 겹치거나 읽히지 않는 선언은 누가 저장하든 쓰지 않는다(`lane_addon_declaration.ml:90-93`, `163`).
@@ -65,13 +65,12 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
 
 - worker 는 소스를 entry 의 `source_access` 로 읽는다(`:1623-1626`).
 - snapshot 파일은 `Operator_configuration` 이면 경로를 그대로 연다. 다른 권한이면 읽을 때마다 realpath 를 workspace 안으로 제한한다(`lane_addon_sources.ml:304-313`, `403-407`).
-- Fusion run 과 위층 Lane 출력도 그 권한으로 읽는다(`lane_addon_sources.ml:327-328`, `lane_addon_runtime.ml:1625`).
+- 위층 Lane 출력도 그 권한으로 읽는다(`lane_addon_runtime.ml:1625`).
 - 기록 grant 는 `operator_owned ~configuration ~source_access` 로 판단한다(`:1165-1166`, `3586-3587`).
 
 ### 1.4 서버는 저장자를 모른다
 
-- 소유 기록 `Lane_addon_document_owner` 는 「누가 이 선언을 읽고 고칠 수 있나」만 남긴다.
-- Keeper 의 Keeper_only 저장과 운영자의 재배정은 같은 `Owned` 로 끝난다(`lib/lane_addon/lane_addon_document_owner.ml:118-150`).
+- 소유 기록 `Lane_addon_document_owner` 는 「이 바이트를 어느 Keeper 가 읽을 수 있나」만 남긴다.
 - Shared·Operator_only 선언은 reconcile 이 바퀴마다 `revoke` 한다(`lane_addon_runtime.ml:4440-4442`). 그래서 Shared 저장은 흔적이 없다.
 - 저장, reconcile, Attach, Detach, 읽기는 모두 `configuration_mutex` 를 잡는다(`:3701`, `4473`, `4360`, `4385`, `3680`). `Eio.Mutex.use_ro` 도 한 번에 한 fiber 만 들인다(eio `eio_mutex.mli` 의 `use_ro` 설명). 저장끼리는 겹치지 않는다.
 - Detach 는 설정이 붙인 instance 의 선언 파일을 지운다. 그 instance 를 읽을 수 있는 호출자면 누구나 부를 수 있다(`:4262-4267`, `4424-4482`).
@@ -80,7 +79,7 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
 
 2026-11-28 03:20Z 에 선언 파일의 키 이름, 경로가 base path 안인지, manifest 의 `runtime` 만 읽었다.
 
-- `<base-path>/.masc/config/lane-addons/` 에 선언이 10개 있다. Fusion 소스가 없어서 visibility 는 모두 Shared 다.
+- `<base-path>/.masc/config/lane-addons/` 에 선언이 10개 있다. visibility 는 모두 Shared 다.
 - manifest 는 모두 base path 안에 있다.
 - 운영자 권한이 필요한 선언은 다섯이다.
 
@@ -118,24 +117,16 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
 |---|---|---|---|
 | 있음 | Keeper_only k | 운영자 | Keeper k |
 | 있음 | Shared, Operator_only | 운영자 | 운영자 |
-| 없음 | Keeper_only k, 선언이 직접 읽는 Fusion run 에 k 의 것이 있음 | Keeper k | Keeper k |
-| 없음 | Keeper_only k, 위층 Lane 출력에서만 물려받음 | 거절 | 거절 |
-| 없음 | Keeper_only k, 직접 읽는 Fusion run 이 모두 다른 Keeper 의 것 | 거절 | 거절 |
+| 없음 | Keeper_only k | 거절 | 거절 |
 | 없음 | Shared | 인증 없음 | 인증 없음 |
 | 없음 | Operator_only | 거절 | 거절 |
 
 - 표시 없는 파일은 그 바이트를 저장할 수 있는 누구나 썼을 수 있다.
-- Shared 는 인증 없는 호출자도 저장할 수 있다. 그래서 그 권한을 준다. Shared 바인딩에는 인증 없는 호출자가 못 읽는 소스가 없다. Fusion 소스가 있으면 Keeper_only 가 되기 때문이다(`lane_addon_runtime.ml:3407-3408`).
-- Keeper_only k 에 k 권한을 주는 근거는 선언이 직접 읽는 k 의 Fusion run 이다.
-  - run 의 주인은 등록부가 정한다(`lib/fusion_core/fusion_run_registry.ml:232`). 같은 run id 를 다시 등록하면 주인이 바뀐다(§8).
-  - 저장 경로는 호출자가 그 run 의 주인일 때만 받는다(`lane_addon_sources.ml:274-282`). 그래서 k 나 운영자만 그 바이트를 쓸 수 있다.
-- 위층 Lane 출력에서만 물려받은 Keeper_only k 는 거절한다.
+- Shared 는 인증 없는 호출자도 저장할 수 있다. 그래서 그 권한을 준다. Shared 바인딩에는 인증 없는 호출자가 못 읽는 소스가 없다.
+- Keeper_only k 는 k 의 신원을 쓰는 웹훅이나 위층 Lane 출력에서 온다. 어느 쪽도 누가 이 바이트를 저장했는지 말해 주지 않는다. 그래서 거절한다.
   - 위층의 visibility 는 저장 뒤에 바뀐다. Keeper j 가 Shared 위층을 읽는 선언을 저장한 뒤, k 나 운영자가 위층을 k 전용으로 바꿀 수 있다.
   - 그러면 그 선언은 k 의 visibility 가 된다. 여기에 k 권한을 주면 j 가 고른 package 가 k 의 출력을 k 권한으로 읽는다.
-  - 저장 경로도 같은 선언을 쓰기 전에 거절한다. k 자신의 저장도 거절된다. k 의 Fusion run 을 직접 읽지 않는 바인딩이 k 권한을 받으려면 운영자가 표시한다.
-- 직접 읽는 Fusion run 이 모두 k 가 아닌 Keeper 의 것이면 거절한다.
-  - visibility 를 전에 돌던 worker 의 기록에서 가져왔는데, 등록부는 그 run 의 주인을 다른 Keeper 로 알려 주는 경우다.
-  - 표시한 파일도 k 로 읽으니 그 run 을 읽을 수 없다. 그래서 이 거절 문구는 표시를 말하지 않는다.
+  - k 전용 위층을 읽는 선언은 저장 경로도 쓰기 전에 거절한다. k 자신의 저장도 거절된다. 웹훅 신원만으로 k 전용이 된 선언은 저장되고 reconcile 이 거절한다. 이런 선언을 붙이려면 운영자가 표시한다.
 - Operator_only 는 운영자만 저장할 수 있다. 표시가 없으면 운영자가 썼다는 근거가 없으니 붙이지 않는다.
 - 표시 있는 Keeper_only 는 실행만 운영자 권한이다. 읽기를 운영자 권한으로 하면 k 만 보는 출력에 운영자 데이터가 섞인다. 그래서 표시해도 기록 grant 와 workspace 밖 snapshot 은 거절된다.
 
@@ -190,7 +181,7 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
 2. **reconcile 에서 실행 방식만 검사**한다. snapshot 과 operator-only 위층(§0 의 2, 3)이 남는다.
 3. **저장 경로 전용 폴더**에 쓴다. 업그레이드 전 Keeper 파일이 운영자 폴더에 남는다. 운영자가 파일을 옮기면 권한이 말없이 바뀐다.
 4. **표시 없는 Shared 는 운영자 읽기 권한으로 두고, host_process 와 snapshot 만 막는다.** 이 설치에서 표시할 선언은 넷으로 준다(`operator-quiz` 제외). 대신 operator-only 위층(§0 의 3)이 남고, 한 권한 값이 두 뜻을 갖는다.
-5. **표시 없는 선언의 읽기 권한을 자기 Fusion run 으로만 정하고, 위층 visibility 는 읽을 때 막는다.** 위층에서만 물려받은 Keeper_only 선언은 인증 없는 권한으로 붙고, 위층 출력을 읽을 때 실패한다. 결과는 표의 거절과 같다. 하지만 worker 가 붙은 뒤에야 실패하고, 이유가 「위층을 읽을 수 없다」로 나와 표시가 필요하다는 말이 없다.
+5. **표시 없는 Keeper_only 선언도 인증 없는 권한으로 붙이고, 위층 visibility 는 읽을 때 막는다.** 그 선언은 위층 출력을 읽을 때 실패한다. 결과는 표의 거절과 같다. 하지만 worker 가 붙은 뒤에야 실패하고, 이유가 「위층을 읽을 수 없다」로 나와 표시가 필요하다는 말이 없다.
 
 ## 6. 스택
 
@@ -206,25 +197,20 @@ reconcile 은 그 선언을 다르게 다룬다. Shared 선언은 운영자 권�
 - 운영자가 Keeper 선언을 표시 없이 고친다. 그 뒤 snapshot 이 workspace 밖 링크가 되면, 붙기 전에 거절된다.
 - 표시 있는 `host_process` 선언은 운영자 권한으로 돈다. 표시를 지우면 issue 를 남기고 멈춘다. 문자열 값은 issue 다.
 - Keeper 와 인증 없는 호출자의 표시 저장은 거절된다. 표시 있는 파일 위의 저장도, 표시를 지우는 저장도 거절된다. 운영자 저장은 받는다.
-- 두 Keeper 의 Fusion run 을 읽는 표시 없는 선언은 거절된다. 표시하면 운영자 권한으로 붙는다.
-- k 의 Fusion run 을 직접 읽는 선언은 k 권한으로 붙는다. 그 출력만 읽는 표시 없는 선언은 reconcile 에서 거절되고, k 의 저장도 쓰기 전에 거절된다.
+- 두 Keeper 의 위층 출력을 함께 읽는 표시 없는 선언은 거절된다. 표시하면 운영자 권한으로 붙는다.
+- k 만 읽는 위층 출력을 읽는 표시 없는 선언은 reconcile 에서 거절되고, k 의 저장도 쓰기 전에 거절된다.
 - 표시 있는 `host_process` 가 도는 중에, 읽지 못하는 기록 하나가 그 선언을 적용하지 못하게 한다. 그 바퀴에 표시를 지워도 프로세스는 멈춘다.
 - 기록 grant 가 있는 표시 없는 선언에서, Shared 는 줄을 쓰라는 말과 함께 거절되고 Keeper_only 는 그 말 없이 거절된다.
 - 표시 있는 선언의 instance 를 Keeper 와 인증 없는 호출자가 Detach 하면 거절되고 파일과 worker 가 남는다. 운영자의 Detach 는 파일을 지운다.
 
 `host_process` 나 기록 grant 를 reconcile 로 붙이는 기존 시험의 선언에는 표시를 더한다(composition, exact_native, native_runtime, reconcile, host_cycle).
 
-위층 출력에서만 Keeper 의 visibility 를 물려받는 composition 시험의 선언에도 표시를 더한다(Fusion 보고서 체인, visibility 그래프). composition 의 재시작 시험은 같은 run 을 다른 Keeper 가 다시 등록하면 선언이 거절되고, 그 거절이 표시를 말하지 않는지 본다.
+위층 출력에서 Keeper 의 visibility 를 물려받는 composition 시험의 선언에도 표시를 더한다(visibility 그래프).
 
 ## 8. 남는 한계
 
 - 이 설계는 설정 폴더(`<config root>/lane-addons/`)에 운영자와 저장 경로만 쓴다고 본다. Keeper 가 그 폴더에 직접 쓸 수 있으면 어떤 표시도 믿을 수 없다.
 - Keeper 가 base path 안의 파일을 실제로 바꿀 수 있는지는 확인하지 않았다. 이 RFC 는 바꿀 수 있다고 보고 막는다.
 - 표시는 선언이 가리키는 파일까지 믿는다는 뜻이다. Keeper 가 표시 있는 선언의 manifest 나 snapshot 을 고칠 수 있으면, 그 worker 를 Keeper 가 정한다. 운영자는 Keeper 가 못 쓰는 파일을 가리키는 선언에만 표시한다. §1.5 의 다섯 선언이 가리키는 파일을 Keeper 가 쓸 수 있는지는 확인하지 않았다.
-- 표시 없는 Keeper_only 선언의 권한은 Fusion run 의 주인을 등록부에서 찾아 정한다. 등록부는 끝난 run 을 로그에서 다시 읽는다(`fusion_run_registry.ml:306-310`). 로그에도 없으면 권한을 정할 수 없다. 그 선언은 issue 가 되고 돌던 worker 도 내린다. 그때는 Fusion 소스도 읽을 수 없다.
-- 같은 run id 를 다시 등록하면 등록부의 주인이 바뀐다(`lib/run_registry_core/run_registry_core.ml:480-509`).
-  - 전에 돌던 worker 의 기록이 있는 선언은 거절된다(§3.2).
-  - 기록이 없는 선언은 바이트를 누가 저장했든 새 주인의 권한으로 붙는다.
-  - 누가 같은 run id 를 다시 등록할 수 있는지는 확인하지 않았다. 다시 등록을 막는 일은 이 RFC 밖이다.
 - snapshot 과 manifest 는 realpath 로 확인한 뒤 경로로 다시 연다(`lane_addon_sources.ml:291`, `372`; `lane_addon_config.ml:186`; `lib/lane_addon/lane_addon_manifest.ml:127-128`). 그 사이에 링크를 바꾸면 workspace 밖을 읽을 수 있다. 버린 방법도 같고, 이 RFC 밖이다.
 - manifest 를 열 때 일반 파일인지 보지 않는다. FIFO 면 reconcile 이 잠금을 잡은 채 멈춘다. 이 RFC 밖이다.

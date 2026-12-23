@@ -1,8 +1,6 @@
-(** Runtime & Telemetry domain sub-store: Quotas & Subscription Windows vs API
-    [Credit_balance], Efficiency & Prompt Cache % + Dual Token Velocity, fast
-    [/runtime/resolved] Failover Lanes isolated from async [Query.runtimeProbe],
-    Exact lanes, and Tools/Connectors/Browser/
-    Clients.
+(** Runtime & Telemetry domain sub-store: the Models screen, account usage for
+    Pulse and the accounts window, Efficiency & Prompt Cache % + Dual Token
+    Velocity, the runs of internal jobs, and Tools/Connectors/Browser/Clients.
 
     Strictly observation-only and Provider/Model-Free. *)
 
@@ -13,12 +11,6 @@ open Masc_tui_protocol
 module String_map : Map.S with type key = string
 module String_set : Set.S with type elt = string
 module Connector_names_map : Map.S with type key = string * Wire_runtime.connector_name_scope
-
-type partitioned_accounts = {
-  exhausted_and_credits : Wire_runtime.account_usage list;
-  active_subscriptions : Wire_runtime.account_usage list;
-  unreported : Wire_runtime.account_usage list;
-}
 
 type api_unreported_kind =
   | Api_local_runtime
@@ -179,7 +171,6 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_standings : Wire_runtime_standing.t String_map.t;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
   setup_login : setup_login option;
@@ -191,12 +182,8 @@ type t = {
       (** The number of the latest login start this TUI sent. A login stream's
          receipts, output and input acks count only while they carry it, so a
          stream the user left behind cannot rewrite the login now shown. *)
-  runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
   exact_run_detail : (string * Wire_runtime.exact_lane_run_detail) Observed.t;
-  verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  goal_verification_runs : Wire_runtime.verifier_runs_snapshot Observed.t;
-  runtime_raw_preview : Wire_runtime.runtime_raw_preview_result Observed.t;
   addon_declaration_doc :
     (string * Wire_runtime.addon_declaration_document) Observed.t;
   pending_addon_decl_path : string option;
@@ -206,6 +193,7 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
+  models : Models_store.t;  (** The Models screen. *)
   tool_usage : Tool_usage.t;
   tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
@@ -273,12 +261,8 @@ type t = {
     (string * Wire_runtime.addon_package_preview) Observed.t;
   mcp_clients : Wire_runtime.mcp_clients_snapshot Observed.t;
   keeper_companies : string String_map.t;
-  show_outside_lane_probes : bool;
-  show_unreported_accounts : bool;
-  pending_lane_id : string option;
   selected_index : int;
   scroll_offset : int;
-  quota_scroll_offset : int;
   connector_selected_index : int;
   connector_scroll_offset : int;
   connector_binding_selected_index : int;
@@ -361,13 +345,12 @@ val active_setup_login :
 
 val active_setup_login_id : t -> string option
 (** The [login_id] of {!active_setup_login}. *)
-val apply_runtime_probe :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_probe_snapshot -> t -> t
 val apply_exact_lane_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.exact_lane_run list -> t -> t
 val daily_tool_usage : t -> Tool_usage.slot
 val selected_tool_usage : t -> Tool_usage.slot
 val map_tool_usage : (Tool_usage.t -> Tool_usage.t) -> t -> t
+val map_models : (Models_store.t -> Models_store.t) -> t -> t
 val apply_tools_dashboard :
   observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
 
@@ -407,52 +390,23 @@ val apply_mcp_clients :
   t
 val toggle_browser_right_focus : t -> t
 
-val active_and_outside_probes :
-  t -> Wire_runtime.provider_probe_row list * Wire_runtime.provider_probe_row list
-(** Partition async [Query.runtimeProbe] rows strictly by active failover lanes so
-    outside-lane failures never pollute active-lane health headers. *)
-
-val toggle_outside_lane_probes : t -> t
-val toggle_unreported_accounts : ?now_unix:float -> t -> t
-val set_show_unreported_accounts : ?now_unix:float -> bool -> t -> t
-
-val filtered_accounts : t -> Wire_runtime.account_usage list
-val subscription_window_count : t -> int
-val partition_accounts : t -> partitioned_accounts
-(** Legacy 3-tier account partition kept for health-bucket summaries. *)
-
 val account_usability : t -> Wire_runtime.account_usage -> account_usability
 (** Whether the server's standing holds the account back; for one it does
     not, the account's kind from its reported windows and how it signs in.
     A spent window does not make an account held back here: only the
     standing does (D4). *)
 
-val is_account_usable : t -> Wire_runtime.account_usage -> bool
-
-val window_spent : now_unix:float -> Wire_runtime.usage_window -> bool
-(** A spent window stops counting when its reset passes after the reading. *)
-
 val meter_awaits_observation : now_unix:float -> Wire_runtime.usage_window -> bool
 (** A display-only share meter reset after the last provider report. *)
 
-val window_reset_for_display :
-  now_unix:float -> Wire_runtime.usage_window -> float option
-(** A window observed spent at or after its reset has no known end. *)
-
-val subscription_gates_spent : now_unix:float -> Wire_runtime.account_usage -> bool
-(** Whether a reported window that gates model calls is spent now. The
-    Quotas row draws such a limit as spent; only the account's standing says
-    whether its calls are held back (D4). *)
-
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
-(** Usability-first partition for Quotas & Pulse:
+(** Usability-first partition for Pulse:
     1. [usable_credits] (positive credit balances and active overage),
     2. [usable_subscriptions] (active plan windows sorted by headroom asc),
     3. [usable_api_ready] (configured API keys & local runtimes without a
        reported balance),
     4. [unusable] (held back by the server's standing, or used by no
-       runtime; held-back ones whose rest ends sooner first — hidden by
-       default behind [show_unreported_accounts]). *)
+       runtime; held-back ones whose rest ends sooner first). *)
 
 val account_credit_balances_summary :
   ?now_unix:float -> Wire_runtime.account_usage -> string list
@@ -464,22 +418,6 @@ val summarize_credit_balances_of_partition :
 (** Same-currency sums of positive credit balances across [p.usable_credits]
     (USD first, respecting tighter explicit USD key caps, never summing across
     different currencies). *)
-
-val summarize_credit_balances_by_currency : ?now_unix:float -> t -> string list
-(** Same-currency sums of positive credit balances across usable accounts
-    (USD first, never adding across different currencies). *)
-
-val visible_credit_accounts : ?now_unix:float -> t -> Wire_runtime.account_usage list
-(** Ordered accounts currently expanded in [Quotas & Credits] right pane. *)
-
-val selected_credit_account :
-  ?now_unix:float -> t -> Wire_runtime.account_usage option
-(** Account selected by [selected_index] in [Quotas & Credits] right pane;
-    returns [None] when the collapsible unusable toggle row is selected. *)
-
-val is_unreported_toggle_row_selected : ?now_unix:float -> t -> bool
-(** [true] when [selected_index] points to the collapsible hidden/unusable
-    summary footer row in [Quotas & Credits]. *)
 
 val account_display_name :
   ?lang:Say.lang -> t -> Wire_runtime.account_usage -> string
@@ -579,7 +517,6 @@ val selected_keeper_spend_row : t -> keeper_spend_row option
 val company_spend_rollups : t -> company_spend_row list
 (** Company/group spend & call rollup derived from {!keeper_spend_rows}. *)
 
-val filtered_lanes : t -> Wire_runtime.failover_lane list
 val tool_entry : name:string -> t -> Wire_runtime.tool_catalog_entry option
 (** Look up the published name independently of the current text filter. *)
 
@@ -614,7 +551,10 @@ val declaration_for_addon :
   Wire_runtime.addon_instance -> t -> Wire_runtime.addon_declaration option
 val filtered_browser_clients : t -> Wire_runtime.browser_client_row list
 val filtered_browser_tabs : t -> Wire_runtime.browser_tab_row list
-val selected_lane : t -> Wire_runtime.failover_lane option
+val job_runs : t -> Wire_runtime.exact_lane_run list
+(** The runs of internal jobs that match the filter, as the server lists them. *)
+
+val selected_job_run : t -> Wire_runtime.exact_lane_run option
 val selected_connector : t -> Wire_runtime.connector_row option
 
 val selected_connector_binding : t -> Wire_runtime.connector_binding option
@@ -652,7 +592,6 @@ val runtime_account_email : t -> string -> string option
     provider whose login was not read. *)
 
 val move_selection :
-  ?now_unix:float ->
   ?pane_index:int ->
   ?viewport_rows:int ->
   ?max_detail_scroll:int ->
@@ -726,27 +665,6 @@ val update_keeper_board_attention_status :
 (** Updates the Board-attention status slot for [keeper], passing
     [Observed.unreported] when [keeper] has no entry yet. *)
 
-val apply_runtime_standings :
-  (string * Wire_runtime_standing.t) list -> t -> t
-
-
-val standing_for :
-  runtime_id:string -> t -> Wire_runtime_standing.t option
-
-(** What the server's standing says about calling a runtime now (RFC D4). *)
-type runtime_readiness =
-  | Runtime_clear of Wire_runtime_standing.t
-      (** The standing holds nothing back. *)
-  | Runtime_held of Wire_runtime_standing.t
-      (** The standing holds the runtime's calls back. *)
-  | Runtime_standing_unread
-      (** No standing for this id: the standings read failed, or the runtime
-          was not in the last one read. Neither usable nor held back. *)
-
-val runtime_readiness : runtime_id:string -> t -> runtime_readiness
-
-val held_back_runtimes : t -> (string * Wire_runtime_standing.t) list
-(** The runtimes whose standing holds their calls back, by id. *)
 val apply_mcp_tools_list :
   observed_at:Clock.Mono.t -> Wire_runtime.mcp_tool_schema_entry list -> t -> t
 val mcp_tool_schema_for :
@@ -821,7 +739,6 @@ val selected_prompt_item : t -> Wire_runtime.prompt_item option
 val filtered_presets : t -> Wire_runtime.preset_manifest list
 val selected_preset_manifest : t -> Wire_runtime.preset_manifest option
 val select_preset_by_name : string -> t -> t
-val select_lane_by_id : string -> t -> t
 val filtered_runtime_params : t -> Wire_runtime.runtime_param_item list
 val selected_runtime_param : t -> Wire_runtime.runtime_param_item option
 val filtered_async_requests : t -> Wire_runtime.async_request_row list
@@ -835,15 +752,6 @@ val apply_exact_run_detail :
   t
 val exact_run_detail_for :
   run_id:string -> t -> Wire_runtime.exact_lane_run_detail option
-val apply_verification_runs :
-  observed_at:Clock.Mono.t -> Wire_runtime.verifier_runs_snapshot -> t -> t
-val apply_goal_verification_runs :
-  observed_at:Clock.Mono.t -> Wire_runtime.verifier_runs_snapshot -> t -> t
-val raw_preview_warnings : t -> string list
-val dismiss_runtime_raw_preview : t -> t
-
-val apply_runtime_raw_preview :
-  observed_at:Clock.Mono.t -> Wire_runtime.runtime_raw_preview_result -> t -> t
 val apply_addon_declaration_doc :
   observed_at:Clock.Mono.t ->
   source_path:string ->

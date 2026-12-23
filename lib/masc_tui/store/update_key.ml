@@ -391,7 +391,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Runtime_assign_form
                         | Nav.Setup_account_key_form
                         | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
@@ -417,14 +416,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Prompt_override_form _
                         | Nav.Preset_create_form
                         | Nav.Runtime_param_set_form _
-                        | Nav.Default_route_edit
-                        | Nav.Lane_rename_form _
                         | Nav.Addon_decl_form _
                         | Nav.Addon_act_form _
                         | Nav.Browser_interact_form _
-                        | Nav.Runtime_lane_create
-                        | Nav.Runtime_lane_edit _
-                        | Nav.Runtime_lane_delete _
                         | Nav.Task_create_form
                         | Nav.Task_transition_form _
                         | Nav.Task_link_goal _
@@ -526,19 +520,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         let choices = target_ids (Model.modal_field_value ~key:"connector" modal) in
                         if is_picker_id choices value then set_from_choices choices value
                         else None
-                    | Nav.Runtime_lane_create, Some { key = "lane_kind"; value; _ } -> (
-                        match
-                          cycle_in [ "failover"; "exact_output" ]
-                            (String.lowercase_ascii (String.trim value))
-                        with
-                        | Some next_kind ->
-                            let next_modal =
-                              Model.modal_update_active_field
-                                (fun _ -> next_kind)
-                                modal
-                            in
-                            Some ({ m with inline_modal = Some next_modal }, [])
-                        | None -> None)
                     | Nav.Task_transition_form _, Some { key = "task_action"; value; _ } -> (
                         match
                           cycle_in
@@ -659,7 +640,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                             Some ({ m with inline_modal = Some next_modal }, [])
                         | None -> None)
                     | ( ( Nav.Connector_form
-                        | Nav.Runtime_lane_create
                         | Nav.Task_transition_form _
                         | Nav.Goal_upsert_form _
                         | Nav.Keeper_lifecycle_form _
@@ -679,7 +659,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Goal_confirmation_proof
                         | Nav.Memory_act_form
                         | Nav.Wiki_edit_form
-                        | Nav.Runtime_assign_form
                         | Nav.Setup_account_key_form
                         | Nav.Setup_login_start_form
                         | Nav.Ma_provider_login_form
@@ -702,13 +681,9 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Prompt_override_form _
                         | Nav.Preset_create_form
                         | Nav.Runtime_param_set_form _
-                        | Nav.Default_route_edit
-                        | Nav.Lane_rename_form _
                         | Nav.Addon_decl_form _
                         | Nav.Addon_act_form _
                         | Nav.Browser_interact_form _
-                        | Nav.Runtime_lane_edit _
-                        | Nav.Runtime_lane_delete _
                         | Nav.Task_create_form
                         | Nav.Task_link_goal _
                         | Nav.Board_delete_post _
@@ -1240,6 +1215,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                     if Model.sidebar_has_focus m then None
                     else if Model.personal_memory_confirming m then
                       Some (Update_key_personal_memory.dispatch_personal_memory_reason_key ~now m norm)
+                    else if Model.models_takes_keys m then
+                      Update_models.press norm m
                     else if
                       Model.is_keeper_config_active m
                       && not (Drafts.is_focused m.drafts)
@@ -1737,7 +1714,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       | Keymap.Close_doc_tab
                       | Keymap.Step_context_item _
                       | Keymap.Find_or_show_facts
-                      | Keymap.Toggle_unreported
+                      | Keymap.Upvote_board_target
                       | Keymap.Unbind_connector
                       | Keymap.Entity_approve_or_assign
                       | Keymap.Entity_reject_or_cancel

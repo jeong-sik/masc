@@ -169,28 +169,25 @@ let execute_post t ~epoch req =
                   Error (Executor_http.msg_error_of_http err)
             in
             Some (Msg.Reply_memory_act { keeper; result })
-        | Cmd.Post_runtime_assignment { keeper_name; runtime_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_assignment { keeper_name; runtime_id; result })
-        | Cmd.Post_runtime_default_route { runtime_id } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_runtime_routing { runtime_id; result })
-        | Cmd.Post_runtime_lane_create { lane_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_lane_mutation
-                 { lane_id; operation = `Create; result })
-        | Cmd.Post_runtime_lane_update { lane_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_lane_mutation
-                 { lane_id; operation = `Update; result })
-        | Cmd.Post_runtime_lane_delete { lane_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some
-              (Msg.Reply_runtime_lane_mutation
-                 { lane_id; operation = `Delete; result })
+        | Cmd.Post_models _ ->
+            let ep = Atomic.get t.Executor_state.endpoint in
+            let body_str = Yojson.Safe.to_string body in
+            let result =
+              match Executor_http.post_raw_for ~wait t ~body:body_str ep ~path with
+              | Ok raw -> Executor_http.decode_raw_json t ~decode:Wire_models_answer.decode_saved raw
+              | Error (Http_client.Http_error { body = declined; _ } as err) -> (
+                  match
+                    Executor_http.decode_raw_json t ~decode:Wire_models_answer.decode_declined declined
+                  with
+                  | Ok answer -> Ok answer
+                  | Error _ -> Error (Executor_http.msg_error_of_http err))
+              | Error
+                  (( Http_client.Transport _
+                   | Http_client.Workspace_mismatch _
+                   | Http_client.Decode_error _ ) as err) ->
+                  Error (Executor_http.msg_error_of_http err)
+            in
+            Some (Msg.Reply_models result)
         | Cmd.Post_setup_account_key { integration_id; _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_setup_account_key { integration_id; result })
@@ -902,36 +899,6 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_runtime_param_mutation
                  { modal_submission_id = None; param_key; cleared = true; result })
-        | Cmd.Post_runtime_routing_action { label; action } ->
-            (match action with
-              | Wire_runtime.Route_api_concurrency _ ->
-                  let decode = function
-                    | `Assoc fields
-                      when List.assoc_opt "state" fields = Some (`String "committed")
-                           && List.assoc_opt "ok" fields = Some (`Bool true) ->
-                        (match List.assoc_opt "commit" fields with
-                        | Some (`Assoc receipt) ->
-                            (match List.assoc_opt "durability" receipt with
-                            | Some (`String "durable") -> Ok ()
-                            | Some (`String "unconfirmed") ->
-                                Error "Concurrency was saved, but disk durability is unconfirmed"
-                            | _ -> Error "Invalid runtime configuration commit receipt")
-                        | _ -> Error "Missing runtime configuration commit receipt")
-                    | _ -> Error "Concurrency save outcome is unconfirmed"
-                  in
-                  let result = post_and_decode t ~path ~body ~decode in
-                  Some (Msg.Reply_runtime_api_concurrency { label; result })
-              | Wire_runtime.(Route_create _ | Route_rename _ | Route_set_default _
-                | Route_set_named _ | Route_exact_append _ | Route_exact_drop _
-                | Route_exact_move _ | Route_exact_replace _) ->
-                  let result = post_ack t ~path ~body in
-                  Some (Msg.Reply_runtime_routing_action { label; result }))
-        | Cmd.Post_runtime_config_raw_preview _ ->
-            let result =
-              post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_runtime_raw_preview
-            in
-            Some (Msg.Reply_runtime_config_raw_preview result)
         | Cmd.Post_lane_addon_declaration_save { file_name; _ } ->
             let result =
               post_and_decode t ~path ~body

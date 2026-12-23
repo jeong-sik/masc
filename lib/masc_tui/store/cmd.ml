@@ -113,6 +113,7 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_model_settings
   | Get_runtime_accounts
   | Get_runtime_config_raw
   | Get_setup_inventory
@@ -120,7 +121,6 @@ type get_request =
       owner : Wire_runtime.setup_login_owner;
       login_id : string;
     }
-  | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
   | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
@@ -211,8 +211,6 @@ type get_request =
   | Get_preset_show of { name : string }
   | Get_runtime_params
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_verification_runs
-  | Get_goal_verification_runs
   | Get_goal_confirmation of { goal_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
@@ -264,27 +262,9 @@ type post_request =
       keeper : string;
       act : Wire_world_memory.memory_recovery_act;
     }
-  | Post_runtime_assignment of {
-      keeper_name : string;
-      runtime_id : string option;
-      source_revision : string option;
-      previous_runtime_id : string option;
-    }
-  | Post_runtime_default_route of { runtime_id : string }
-  | Post_runtime_lane_create of {
-      lane_id : string;
-      kind : Wire_runtime.lane_kind;
-      runtime_ids : string list;
-    }
-  | Post_runtime_lane_update of {
-      lane_id : string;
-      kind : Wire_runtime.lane_kind;
-      runtime_ids : string list;
-      expected_source_revision : string option;
-    }
-  | Post_runtime_lane_delete of {
-      lane_id : string;
-      expected_source_revision : string option;
+  | Post_models of {
+      expected_revision : string;
+      changes : Wire_models_write.changes;
     }
   | Post_setup_account_key of {
       integration_id : string;
@@ -588,11 +568,6 @@ type post_request =
       modal_submission_id : int option;
     }
   | Post_runtime_param_clear of { param_key : string }
-  | Post_runtime_routing_action of {
-      action : Wire_runtime.runtime_routing_action;
-      label : Say.t;
-    }
-  | Post_runtime_config_raw_preview of { source_text : string }
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;
@@ -882,12 +857,12 @@ let get_request_path = function
       Wire_runtime.models_metrics_path ~window_minutes ~bucket_minutes
   | Get_runtime_metrics -> Wire_runtime.runtime_metrics_path
   | Get_runtime_resolved -> Wire_runtime.runtime_resolved_path
+  | Get_model_settings -> Wire_models_read.path
   | Get_runtime_accounts -> Wire_runtime.runtime_accounts_path
   | Get_runtime_config_raw -> Wire_runtime.runtime_config_raw_read_path
   | Get_setup_inventory -> Wire_runtime.setup_inventory_read_path
   | Get_setup_login_status { owner; login_id } ->
       Wire_runtime.setup_login_status_path owner ~login_id
-  | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
   | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
   | Get_tool_series query -> Tool_usage.path query
   | Get_tools_catalog { keeper } -> Wire_runtime.dashboard_tools_path ?keeper ()
@@ -979,8 +954,6 @@ let get_request_path = function
   | Get_runtime_params -> Wire_runtime.runtime_params_path
   | Get_exact_lane_run_detail { run_id } ->
       Wire_runtime.exact_lane_run_detail_path ~run_id
-  | Get_verification_runs -> Wire_runtime.verification_runs_path
-  | Get_goal_verification_runs -> Wire_runtime.goal_verification_runs_path
   | Get_goal_confirmation { goal_id } ->
       Wire_goals.goal_confirmation_get_path ~goal_id
   | Get_lane_addon_declaration { source_path } ->
@@ -1001,12 +974,7 @@ let post_request_path = function
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
-  | Post_runtime_assignment _ -> Wire_runtime.runtime_assignment_path
-  | Post_runtime_default_route _
-  | Post_runtime_lane_create _
-  | Post_runtime_lane_update _
-  | Post_runtime_lane_delete _ ->
-      Wire_runtime.runtime_routing_path
+  | Post_models _ -> Wire_models_write.path
   | Post_setup_account_key _ -> Wire_runtime.setup_credential_path
   | Post_ma_setup_account_key _ -> Wire_account.setup_accounts_key_path
   | Post_setup_account_verify _ -> Wire_account.setup_accounts_verify_path
@@ -1107,9 +1075,6 @@ let post_request_path = function
   | Post_preset_delete _ -> Wire_runtime.preset_delete_path
   | Post_runtime_param_set _ -> Wire_runtime.runtime_param_set_path
   | Post_runtime_param_clear _ -> Wire_runtime.runtime_param_clear_path
-  | Post_runtime_routing_action _ -> Wire_runtime.runtime_routing_path
-  | Post_runtime_config_raw_preview _ ->
-      Wire_runtime.runtime_config_raw_preview_path
   | Post_lane_addon_declaration_save _ ->
       Wire_runtime.lane_addon_declaration_save_path
   | Post_lane_addon_observe _ -> Wire_runtime.lane_addon_observe_path
@@ -1154,12 +1119,8 @@ let mcp_tool_name_of_post_request = function
   | Post_goal_transition _
   | Post_goal_confirmation _
   | Post_verification_verdict _
+  | Post_models _
   | Post_memory_act _
-  | Post_runtime_assignment _
-  | Post_runtime_default_route _
-  | Post_runtime_lane_create _
-  | Post_runtime_lane_update _
-  | Post_runtime_lane_delete _
   | Post_setup_account_key _
   | Post_setup_account_removal_preview _
   | Post_setup_account_remove _
@@ -1211,8 +1172,6 @@ let mcp_tool_name_of_post_request = function
   | Post_discord_reply _
   | Post_keeper_operator_note _
   | Post_keeper_run_next _
-  | Post_runtime_routing_action _
-  | Post_runtime_config_raw_preview _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _
@@ -1243,21 +1202,8 @@ let post_request_body = function
       Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes
   | Post_memory_act { act; _ } -> Wire_world_memory.encode_memory_act_request act
-  | Post_runtime_assignment
-      { keeper_name; runtime_id; source_revision; previous_runtime_id } ->
-      Wire_runtime.encode_runtime_assignment ~keeper_name ~runtime_id
-        ~source_revision ~previous_runtime_id ()
-  | Post_runtime_default_route { runtime_id } ->
-      Wire_runtime.encode_runtime_default_route ~runtime_id
-  | Post_runtime_lane_create { lane_id; kind; runtime_ids } ->
-      Wire_runtime.encode_runtime_lane_create ~lane_id ~kind ~runtime_ids
-  | Post_runtime_lane_update
-      { lane_id; kind; runtime_ids; expected_source_revision } ->
-      Wire_runtime.encode_runtime_lane_update ~lane_id ~kind ~runtime_ids
-        ?expected_source_revision ()
-  | Post_runtime_lane_delete { lane_id; expected_source_revision } ->
-      Wire_runtime.encode_runtime_lane_delete ~lane_id
-        ?expected_source_revision ()
+  | Post_models { expected_revision; changes } ->
+      Wire_models_write.body ~expected_revision changes
   | Post_setup_account_key { integration_id; key; source_revision; expected_scope_id } ->
       Wire_runtime.encode_setup_credential ~provider_id:integration_id
         ~secret:key ~source_revision ?expected_scope_id ()
@@ -1486,10 +1432,6 @@ let post_request_body = function
       Wire_runtime.encode_runtime_param_set ~param_key ~value
   | Post_runtime_param_clear { param_key } ->
       Wire_runtime.encode_runtime_param_clear ~param_key
-  | Post_runtime_routing_action { action; _ } ->
-      Wire_runtime.encode_runtime_routing_action action
-  | Post_runtime_config_raw_preview { source_text } ->
-      Wire_runtime.encode_runtime_raw_preview ~source_text
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision } ->
       Wire_runtime.encode_addon_declaration_save ~mode ~file_name ~source_text
@@ -1624,8 +1566,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_preset_show _
   | Get_runtime_params
   | Get_exact_lane_run_detail _
-  | Get_verification_runs
-  | Get_goal_verification_runs
   | Get_goal_confirmation _
   | Get_lane_addon_declaration _
   | Get_lane_addon_action_status _
@@ -1677,10 +1617,10 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_models_metrics _
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_model_settings
   | Get_runtime_accounts
   | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_runtime_probe _
   | Get_exact_lane_runs _
   | Get_tool_series _
   | Get_tools_catalog _
@@ -1747,11 +1687,7 @@ let wait_for_post : post_request -> post_wait = function
   | Post_board_pin _
   | Post_board_delete _
   | Post_verification_verdict _
-  | Post_runtime_assignment _
-  | Post_runtime_default_route _
-  | Post_runtime_lane_create _
-  | Post_runtime_lane_update _
-  | Post_runtime_lane_delete _
+  | Post_models _
   | Post_setup_account_key _
   | Post_setup_account_removal_preview _
   | Post_setup_account_remove _
@@ -1807,8 +1743,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_preset_delete _
   | Post_runtime_param_set _
   | Post_runtime_param_clear _
-  | Post_runtime_routing_action _
-  | Post_runtime_config_raw_preview _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _

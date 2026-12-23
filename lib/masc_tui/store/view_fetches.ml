@@ -170,16 +170,10 @@ let exact_run_detail_due ~force ~run_id (rt : Runtime_store.t) =
   | Observed.Failed _ ->
       needs_fetch ~force rt.exact_run_detail
 
-(* The run-registry slots the Failover tab draws. The tab planner
-   and the run-registry push both ask through these, so the two cannot name
-   different slots for a tab. *)
-let add_failover_run_reads ~force (rt : Runtime_store.t) acc =
-  acc
-  |> add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read
-  |> add_if (needs_fetch ~force rt.verification_runs) Cmd.Get_verification_runs
-  |> add_if
-       (needs_fetch ~force rt.goal_verification_runs)
-       Cmd.Get_goal_verification_runs
+(* The runs of the internal jobs tab. The tab planner and the run-registry
+   push both ask through this, so the two cannot name different slots. *)
+let add_job_run_reads ~force (rt : Runtime_store.t) acc =
+  add_if (needs_fetch ~force rt.exact_lane_runs) exact_lane_runs_read acc
 
 let internal_agent_run_fetches (m : Model.t) =
   let force = false in
@@ -188,8 +182,8 @@ let internal_agent_run_fetches (m : Model.t) =
     match m.nav.workspace with
     | Nav.Runtime -> (
         match rt.active_tab with
-        | Nav.Runtime_failover_lanes -> add_failover_run_reads ~force rt []
-        | Nav.Runtime_quotas_credits
+        | Nav.Runtime_job_runs -> add_job_run_reads ~force rt []
+        | Nav.Runtime_models
         | Nav.Runtime_efficiency_spend
         | Nav.Runtime_tools_usage
         | Nav.Runtime_connectors
@@ -1033,8 +1027,10 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
       | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       | Nav.Runtime ->
           match rt.active_tab with
-          | Nav.Runtime_efficiency_spend | Nav.Runtime_quotas_credits -> series Tool_usage.daily
-          | Nav.Runtime_addons_browser | Nav.Runtime_connectors | Nav.Runtime_failover_lanes -> []
+          | Nav.Runtime_efficiency_spend -> series Tool_usage.daily
+          | Nav.Runtime_models | Nav.Runtime_addons_browser | Nav.Runtime_connectors
+          | Nav.Runtime_job_runs ->
+              []
           | Nav.Runtime_tools_usage ->
               match rt.tools_subview with
               | Tools_usage_calls -> series (Tool_usage.selected usage)
@@ -1462,22 +1458,16 @@ let fetches_for_workspace ~force (m : Model.t) =
         @ embedded_dive_reqs
   | Nav.Runtime -> (
       match m.runtime.active_tab with
-      | Nav.Runtime_quotas_credits ->
+      | Nav.Runtime_models ->
           []
           |> add_if
-               (needs_fetch ~force m.runtime.runtime_resolved)
-               Cmd.Get_runtime_resolved
-          |> add_if
-               (needs_fetch ~force m.runtime.runtime_config_raw)
-               Cmd.Get_runtime_config_raw
+               (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_model_settings
+               && needs_read ~force m m.runtime.models.settings)
+               Cmd.Get_model_settings
+          (* [K] offers the integrations this holds. *)
           |> add_if
                (needs_fetch ~force m.runtime.setup_inventory)
                Cmd.Get_setup_inventory
-          |> add_runtime_accounts ~force m
-          |> add_if
-               (needs_fetch ~force m.runtime.runtime_probe)
-               (Cmd.Get_runtime_probe { force = false })
-          |> add_keeper_costs ~force m
       | Nav.Runtime_efficiency_spend ->
           []
           |> add_if
@@ -1494,22 +1484,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.efficiency)
                (Cmd.Get_efficiency)
           |> add_keeper_costs ~force m
-      | Nav.Runtime_failover_lanes ->
-          []
-          |> add_if
-               (needs_fetch ~force m.runtime.runtime_resolved)
-               Cmd.Get_runtime_resolved
-          |> add_runtime_accounts ~force m
-          |> add_if
-               (needs_fetch ~force m.runtime.runtime_config_raw)
-               Cmd.Get_runtime_config_raw
-          |> add_if
-               (needs_fetch ~force m.runtime.setup_inventory)
-               Cmd.Get_setup_inventory
-          |> add_if
-               (needs_fetch ~force m.runtime.runtime_probe)
-               (Cmd.Get_runtime_probe { force = false })
-          |> add_failover_run_reads ~force m.runtime
+      | Nav.Runtime_job_runs -> add_job_run_reads ~force m.runtime []
       | Nav.Runtime_tools_usage ->
           let quality_reqs =
             match m.runtime.tools_subview with
@@ -2162,9 +2137,6 @@ let bootstrap_fetches (m : Model.t) =
       Cmd.Get_planning;
       Cmd.Get_schedules { cursor = None };
       Cmd.Get_lane_addon_asks { include_resolved = false };
-      (* The composer completes /model from the runtime options on every
-         workspace. *)
-      Cmd.Get_runtime_resolved;
     ]
   in
   let view_reqs =

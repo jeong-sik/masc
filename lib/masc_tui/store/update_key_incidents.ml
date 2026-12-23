@@ -95,14 +95,10 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
               Some
                 (Update_nav.jump_to_workspace ~pane_index:1 ~zoomed
                    ~return_from:m m' Nav.Infra)
-          | Health.Source_runtime lane_id ->
-              let runtime =
-                m.runtime
-                |> Runtime_store.set_tab Nav.Runtime_failover_lanes
-                |> Runtime_store.select_lane_by_id lane_id
-              in
+          | Health.Source_runtime _ ->
+              let runtime = Runtime_store.set_tab Nav.Runtime_models m.runtime in
               Some
-                (Update_nav.jump_to_workspace ~pane_index:1 ~zoomed:false
+                (Update_nav.jump_to_workspace ~pane_index:0 ~zoomed:false
                    ~return_from:m { m with runtime } Nav.Runtime)
           | Health.Source_client_http | Health.Source_stream ->
               if m.incidents.zoomed then Some (m, [])

@@ -3908,7 +3908,7 @@ let test_setup_login_interruption_closes_owned_input () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let model = ref { initial with
       nav = { initial.nav with workspace = Nav.Runtime; sidebar_focused = false };
-      runtime = Runtime_store.set_tab Nav.Runtime_quotas_credits initial.runtime } in
+      runtime = Runtime_store.set_tab Nav.Runtime_models initial.runtime } in
   let send msg = let next, _ = Update.step ~now !model msg in model := next in
   let reply msg = send (Msg.Http_reply { epoch = !model.epoch; reply = msg }) in
   let frames = ref [] in
@@ -5395,7 +5395,6 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
             limit = Some 30;
             offset = None;
           } );
-      ("Get_runtime_probe", Cmd.Get_runtime_probe { force = true });
       ("Get_efficiency", Cmd.Get_efficiency);
       ("Get_harness_health", Cmd.Get_harness_health);
       ( "Get_verification_evidence"

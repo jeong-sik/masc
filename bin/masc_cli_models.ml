@@ -133,7 +133,7 @@ let found_json ({ service; source; account; login; same_login_as } : Connect.fou
   =
   let kept_login, variable, server =
     match source with
-    | Own_login -> `Null, `Null, []
+    | Own_login variable -> `Null, nullable text variable, []
     | Kept_login login -> text login, `Null, []
     | Environment variable -> `Null, text variable, []
     | Local_server { address; models } ->

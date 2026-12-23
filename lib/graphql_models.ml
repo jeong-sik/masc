@@ -91,7 +91,7 @@ type found_source =
 [@@deriving enumerate]
 
 let found_source : Connect.source -> found_source = function
-  | Own_login -> Own_login
+  | Own_login _ -> Own_login
   | Kept_login _ -> Kept_login
   | Environment _ -> Environment
   | Local_server _ -> Local_server
@@ -384,11 +384,12 @@ let types ~standing ~failed_attempt =
         ; field "keptLogin" string (fun (found : Connect.found) ->
             match found.source with
             | Kept_login account -> Some account
-            | Own_login | Environment _ | Local_server _ -> None)
+            | Own_login _ | Environment _ | Local_server _ -> None)
         ; field "variable" string (fun (found : Connect.found) ->
             match found.source with
             | Environment variable -> Some variable
-            | Own_login | Kept_login _ | Local_server _ -> None)
+            | Own_login variable -> variable
+            | Kept_login _ | Local_server _ -> None)
         ; field "login" string (fun (found : Connect.found) ->
             Option.map Runtime_account_email.to_string found.login)
         ; field "sameLoginAs" (all string) (fun (found : Connect.found) -> found.same_login_as)

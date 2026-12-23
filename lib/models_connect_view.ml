@@ -8,7 +8,7 @@ module New_account = Runtime_new_account
 module Services = Runtime_model_services
 
 type source =
-  | Own_login
+  | Own_login of string option
   | Kept_login of string
   | Environment of string
   | Local_server of
@@ -83,9 +83,30 @@ let own_login config logins (service : Services.t) =
   match Client.official_client service.service with
   | Some client when is_installed client ->
     Option.bind (account_of config service Unstated) (fun (new_account, known) ->
+      let nameless variable =
+        Some
+          { service
+          ; source = Own_login variable
+          ; account = known
+          ; login = None
+          ; same_login_as = []
+          }
+      in
       match Accounts.logins [ new_account ] with
-      | [ (_, Ok login) ] -> Some (signed_in logins service Own_login known login)
-      | [] | (_, (Ok _ | Error _)) :: _ -> None)
+      | [ (_, Ok login) ] -> Some (signed_in logins service (Own_login None) known login)
+      | [ (_, Error Environment_credential) ] ->
+        nameless
+          (Runtime_claude_code.environment_credential
+             (Runtime_official_account.Current new_account.account_home))
+      | [ (_, Error Invalid_email) ] -> nameless None
+      | [ (_, Error Not_reported) ] ->
+        (match service.service with
+         (* Signed in with a key: a sign-out removes the file. *)
+         | Codex -> nameless None
+         (* The file of the settings, which a sign-out leaves without an
+            account. *)
+         | Claude_code | Acp _ | Http _ -> None)
+      | [ (_, Error (Source_unavailable | Source_unrecognized)) ] | [] | _ :: _ :: _ -> None)
   | Some _ | None -> None
 ;;
 

@@ -161,8 +161,14 @@ let append ws keeper line =
   | Error _ -> Alcotest.fail "the turn log refused a line"
 ;;
 
-(* A Keeper with the service attached and its turn log begun. *)
-let attach ws keeper =
+let write_catalog ws keeper tools =
+  let tool name =
+    `Assoc
+      [ "name", `String name
+      ; "description", `String "works on a ticket"
+      ; "input_schema", `Assoc [ "type", `String "object" ]
+      ]
+  in
   write_file
     (Keeper_identity_tools.catalog_path ~base_path:ws.config.Workspace.base_path
        ~keeper_name:keeper ~provider_id:service ~account:Keeper_oauth_account.default)
@@ -171,15 +177,13 @@ let attach ws keeper =
            [ "provider_id", `String service
            ; "provider_label", `String "Tracker"
            ; "discovered_at", `Float 1786000000.0
-           ; ( "tools"
-             , `List
-                 [ `Assoc
-                     [ "name", `String "get_ticket"
-                     ; "description", `String "reads a ticket"
-                     ; "input_schema", `Assoc [ "type", `String "object" ]
-                     ]
-                 ] )
-           ]));
+           ; "tools", `List (List.map tool tools)
+           ]))
+;;
+
+(* A Keeper with the service attached and its turn log begun. *)
+let attach ws keeper =
+  write_catalog ws keeper [ "get_ticket" ];
   ignore
     (append ws keeper (Turn_log.Log_started { id = log_id; at = ws.now -. 120.; mark }) : int)
 ;;
@@ -631,6 +635,36 @@ let test_a_secret_is_neither_shown_nor_a_name () =
   Alcotest.(check (list string)) "its call still counts" [ "Tracker: 2 calls, 0 failed, 0 held" ]
     (List.map show_service turn.services);
   hides_it "the closing text" ~starts:"text: The key is " (show_closing turn.closing)
+;;
+
+(* A page keeps what it read of a file while the file stays the same. *)
+let test_the_next_read_sees_what_changed () =
+  with_workspace
+  @@ fun ws ->
+  let base_path = ws.config.Workspace.base_path in
+  let secret = "the-later-fixture-secret" in
+  attach ws "alpha";
+  finished ws "alpha" ~calls:[ own_call ] ~wrote:(text_block ("It says " ^ secret ^ "."))
+    ~closes:1 1;
+  check_names "a turn that called no service" [] (read ws [ "alpha" ]);
+  (* The ledger writes in batches, so a call can reach it after its turn closed. *)
+  log_calls "alpha" 1 [ ticket "T-1" ];
+  let closing what = show_closing (the_turn what (read ws [ "alpha" ]).turns).closing in
+  Alcotest.(check string) "a call that came late" ("text: It says " ^ secret ^ ".")
+    (closing "a call that came late");
+  Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:"alpha"
+    ~scope:Keeper_secret_projection.Keeper_secret ~name:"TRACKER_LATER" ~value:secret
+  |> ok "secret";
+  Alcotest.(check bool) "a value that became a secret is hidden" false
+    (Astring.String.is_infix ~affix:secret (closing "a later secret"));
+  Sys.remove
+    (Journal.turn_journal_path ~base_dir:base_path ~keeper_name:"alpha"
+       ~turn_ref:(turn_ref "alpha" 1));
+  Alcotest.(check string) "a journal that is gone" "no journal" (closing "a journal that is gone");
+  write_catalog ws "alpha" [ "close_ticket" ];
+  check_names "a tool the service no longer has" [] (read ws [ "alpha" ]);
+  write_catalog ws "alpha" [ "close_ticket"; "get_ticket" ];
+  check_names "a tool the service has again" [ "alpha 1" ] (read ws [ "alpha" ])
 ;;
 
 let test_a_journal_that_does_not_read_names_no_path () =
@@ -1128,6 +1162,7 @@ let () =
         ; case "the clock stops or goes back" test_records_when_the_clock_does_not_advance
         ; case "the turn is selected before the limit" test_calls_are_selected_before_the_limit
         ; case "a secret is neither shown nor a name" test_a_secret_is_neither_shown_nor_a_name
+        ; case "the next read sees what changed" test_the_next_read_sees_what_changed
         ; case "a journal that does not read names no path"
             test_a_journal_that_does_not_read_names_no_path
         ] )

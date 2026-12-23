@@ -445,9 +445,9 @@ Lemma careful_after : forall w c, careful w -> careful (after w c).
 Proof.
   intros [a p m [[at0 own0 agreed0 [k mk]]|] last] c H.
   - destruct c as [c fresh fates fits | s named c fates fits | now exited fates | now fates
-                  | fates | | fits]; destruct a, p, k, mk; split_cases; settle.
+                  | fates | | fits]; split_cases; settle.
   - destruct c as [c fresh fates fits | s named c fates fits | now exited fates | now fates
-                  | fates | | fits]; destruct a, p; split_cases; settle.
+                  | fates | | fits]; split_cases; settle.
 Qed.
 
 Lemma careful_always : forall calls w, careful w -> careful (fold_left after calls w).
@@ -479,10 +479,10 @@ Proof.
     exists {| now_at := at0; own := own0; agreed := agreed0; has := {| kept := k; marked := mk |} |}.
     split; [reflexivity|]. revert H Hin Hout.
     destruct c as [c fresh fates fits | s named c fates fits | now exited fates | now fates
-                  | fates | | fits]; destruct a', p', k, mk; split_cases; settle.
+                  | fates | | fits]; split_cases; settle.
   - revert H.
     destruct c as [c fresh fates fits | s named c fates fits | now exited fates | now fates
-                  | fates | | fits]; destruct a', p'; split_cases; settle.
+                  | fates | | fits]; split_cases; settle.
 Qed.
 
 Definition starts_a_game (c : call) : Prop :=
@@ -504,7 +504,7 @@ Proof.
   destruct w as [a p m pl last]. cbn in Hg. subst pl.
   destruct g as [at0 own0 agreed0 [k mk]]. cbn in Hown, Hagreed. subst agreed0.
   revert H Hin Hown Hnow. unfold is_saved.
-  destruct a, p, k, mk; split_cases; intros H Hin Hown Hnow;
+  split_cases; intros H Hin Hown Hnow;
     (split; [settle | eexists; split; [reflexivity | settle]]).
 Qed.
 
@@ -632,7 +632,7 @@ Proof.
   pose proof (careful_history calls a p) as H. fold w in H. clearbody w.
   destruct w as [a' p' m pl last]. cbn in Hg. subst pl.
   destruct g as [at0 own0 agreed0 [k mk]]. revert H.
-  destruct a', p', m, k, mk; split_cases; intros H Hs;
+  split_cases; intros H Hs;
     first [ eexists; split; reflexivity
           | exfalso; settle ].
 Qed.

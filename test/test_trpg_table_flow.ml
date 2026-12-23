@@ -179,6 +179,7 @@ let compare_listing what flow step =
 let play folder at case =
   let folder = Filename.concat folder (string_of_int at) in
   let flow = T.Flow.create folder (host (maybe number (field case "sent"))) (too_long (maybe number (field case "held"))) in
+  let folder = Filename.concat folder "trpg-table" in
   let known = Hashtbl.create 8 in
   let before name = Option.value (Hashtbl.find_opt known name) ~default:"" in
   List.iteri (fun place step ->

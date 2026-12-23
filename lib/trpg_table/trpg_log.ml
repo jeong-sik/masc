@@ -20,7 +20,8 @@ end)
 
 type t = Lines.t
 
-let create = Lines.create
+let table_folder = "trpg-table"
+let create = Lines.create_in
 let path = Lines.path
 let read = Lines.read
 let confirm = Lines.confirm

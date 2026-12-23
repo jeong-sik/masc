@@ -7,7 +7,7 @@ module Manifest = Trpg_table_worker_manifest
 type t
 
 val create :
-  ?fsync:(Unix.file_descr -> unit) -> folder:string -> Manifest.t -> now:(unit -> float) ->
+  ?fsync:(Unix.file_descr -> unit) -> state:string -> Manifest.t -> now:(unit -> float) ->
   screen:(unit -> Yojson.Safe.t) -> t
 (** [screen]: the row that says where the table's screen is. *)
 

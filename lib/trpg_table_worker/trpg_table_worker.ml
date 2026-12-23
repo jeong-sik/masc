@@ -10,14 +10,14 @@ module Web = Trpg_table_worker_web
 
 let ( let* ) = Result.bind
 
-type options = { folder : string; port : int; manifest : Manifest.t; site : Site.t }
+type options = { state : string; port : int; manifest : Manifest.t; site : Site.t }
 
 let usage = "usage: masc-addon-worker trpg-table --state-dir DIR --screen-port PORT"
 
 let options_of_args arguments =
-  let* folder, port = match arguments with
-    | [ "--state-dir"; folder; "--screen-port"; port ] | [ "--screen-port"; port; "--state-dir"; folder ]
-      when folder <> "" -> Ok (folder, port)
+  let* state, port = match arguments with
+    | [ "--state-dir"; state; "--screen-port"; port ] | [ "--screen-port"; port; "--state-dir"; state ]
+      when state <> "" -> Ok (state, port)
     | _ -> Error usage in
   let* port = match int_of_string_opt port with
     | Some port when 0 <= port && port <= Status.most_port -> Ok port
@@ -25,7 +25,7 @@ let options_of_args arguments =
   let started result = Result.map_error (fun why -> "the TRPG table worker cannot start: " ^ why) result in
   let* manifest = started (Manifest.load ()) in
   let* site = started (Site.load ()) in
-  Ok { folder; port; manifest; site }
+  Ok { state; port; manifest; site }
 
 module Server = Lane_worker_server.Make (Mcp_protocol_eio.Stdio_transport)
 
@@ -40,7 +40,7 @@ let run options (env : Eio_unix.Stdenv.base) =
   let now () = Eio.Time.now clock in
   let status = ref (Status.Waiting options.port) and since = ref (now ()) in
   let set next = if next <> !status then begin status := next; since := now () end in
-  let worker = State.create ~folder:options.folder options.manifest ~now
+  let worker = State.create ~state:options.state options.manifest ~now
       ~screen:(fun () -> Status.row !status ~since:!since) in
   (* A new name each start: a page that followed the worker before this one
      starts over. *)

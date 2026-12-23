@@ -2,8 +2,6 @@
     fields that {!Trpg_table_worker_tools} describes. Whether the table takes
     what they say now is not judged here. *)
 
-module Flow = Trpg_table.Flow
-
 type error = [ `Log_error of string ]
 (** What the arguments are not. The name is that of the shared JSON readers. *)
 
@@ -19,7 +17,7 @@ val delivery : Yojson.Safe.t -> (string * Yojson.Safe.t, [> error ]) result
 (** {1 An action} *)
 
 type action =
-  | Open of Flow.opening
+  | Open of Trpg_table.Flow.opening
   | Declare of { seat : string; choice : int; intent : string }
   | Close of int option
   | Sit of Trpg_table.Play.sitter
@@ -39,7 +37,7 @@ type call =
   | Table
   | Turn of { round : int; choice : int; intent : string }
   | Resolve of int
-  | Open_campaign of Flow.opening
+  | Open_campaign of Trpg_table.Flow.opening
   | Propose of { premise : string; goal : string; ruleset : string; difficulty : Trpg_table.Ruleset.difficulty;
                  reason : string }
   | Note of { on : Trpg_table.Design.name; note : string }

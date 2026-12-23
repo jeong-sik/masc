@@ -21,6 +21,8 @@ module Make (Event : EVENT) = struct
 
   type t = {
     directory : string;
+    (* The folders that hold it, up to the worker's state folder. *)
+    above : string list;
     path : string;
     (* Lines already decoded, the byte length of the complete lines, and
        the last of them. *)
@@ -33,9 +35,13 @@ module Make (Event : EVENT) = struct
     mutable synced : (identity * identity) option;
   }
 
-  let create directory =
-    { directory; path = Filename.concat directory "log.jsonl"; events = []; complete = 0; last_line = "";
+  let create_in ~state folders =
+    let directory, above =
+      List.fold_left (fun (folder, above) name -> Filename.concat folder name, folder :: above) (state, []) folders in
+    { directory; above; path = Filename.concat directory "log.jsonl"; events = []; complete = 0; last_line = "";
       source = None; synced = None }
+
+  let create directory = create_in ~state:(Filename.dirname directory) [ Filename.basename directory ]
 
   let directory log = log.directory
   let path log = log.path
@@ -117,7 +123,7 @@ module Make (Event : EVENT) = struct
     let entry = file, identity (Unix.stat log.directory) in
     if log.synced = Some entry then Ok ()
     else
-      let* () = Disk.sync_entry ~fsync log.directory in
+      let* () = Disk.sync_folders ~fsync (log.directory :: log.above) in
       log.source <- Some file;
       log.synced <- Some entry;
       Ok ()

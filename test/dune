@@ -6000,8 +6000,8 @@
 (include stanzas/test_masc_result_list.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)
-(include stanzas/test_trpg_table_flow.inc)
 (include stanzas/test_trpg_table_log.inc)
+(include stanzas/test_trpg_table_worker.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
 (include stanzas/test_operator_quiz_flow.inc)
@@ -6039,4 +6039,5 @@
 
 (include stanzas/test_mega_corp_fullstack.inc)
 
+(include stanzas/test_trpg_table_flow.inc)
 (include stanzas/test_trpg_table_calls.inc)

@@ -106,8 +106,9 @@ let shown what worker frames known lines (step : Yojson.Safe.t) =
 let play folder at case =
   let folder = Filename.concat folder (string_of_int at) in
   let now = ref 0.0 in
-  let worker = W.State.create ~folder { manifest with max_reply_bytes = int (field case "limit") } ~now:(fun () -> !now) ~screen in
+  let worker = W.State.create ~state:folder { manifest with max_reply_bytes = int (field case "limit") } ~now:(fun () -> !now) ~screen in
   let frames = W.Frames.create (W.State.flow worker) ~reader:"reader" in
+  let folder = Filename.concat folder "trpg-table" in
   let before : (string, string) Hashtbl.t = Hashtbl.create 8 and known = Hashtbl.create 64 and lines = ref [] in
   List.iteri (fun place step ->
       let tool = text (field step "tool") in

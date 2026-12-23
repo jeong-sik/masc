@@ -136,26 +136,19 @@ let split_request_line line =
 (* A CONNECT authority always names a port, unlike a rule, so the absent-port
    case is a malformed request here rather than a default. Whether the port
    is permitted is then the allowlist's answer, not this function's. *)
-let split_authority authority =
-  match String.rindex_opt authority ':' with
-  | None -> Error (Malformed_request "authority carries no port")
-  | Some index ->
-    let host = String.sub authority 0 index in
-    let port_text =
-      String.sub authority (index + 1) (String.length authority - index - 1)
-    in
-    (match int_of_string_opt port_text with
-     | None -> Error (Malformed_request "port is not a number")
-     | Some port when port <= 0 || port > 65535 ->
-       Error (Malformed_request "port is out of range")
-     | Some port -> Ok (host, port))
+let host_and_port_of_authority authority =
+  match Egress_host.split_authority authority with
+  | host, Port port -> Ok (host, port)
+  | _, No_port -> Error (Malformed_request "authority carries no port")
+  | _, Port_not_a_number -> Error (Malformed_request "port is not a number")
+  | _, Port_out_of_range -> Error (Malformed_request "port is out of range")
 ;;
 
 let decide ~rules ~request_line =
   match split_request_line request_line with
   | Error refusal -> Refused refusal
   | Ok authority ->
-    (match split_authority authority with
+    (match host_and_port_of_authority authority with
      | Error refusal -> Refused refusal
      | Ok (host_text, port) ->
        (match Egress_host.parse host_text with

@@ -152,6 +152,31 @@ let listed over story picture decision declaration =
   else app (maybe story)
          (app (maybe picture) (app (maybe decision) (maybe declaration)))
 
+type 'request listing =
+| Sends of 'request list
+| Blocked
+
+(** val as_far_as_fits :
+    ('a1 list -> bool) -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+let as_far_as_fits together =
+  let rec as_far_as_fits0 before = function
+  | [] -> before
+  | one :: more ->
+    if together (app before (one :: []))
+    then as_far_as_fits0 (app before (one :: [])) more
+    else before
+  in as_far_as_fits0
+
+(** val sent : ('a1 list -> bool) -> 'a1 list -> 'a1 listing **)
+
+let sent together = function
+| [] -> Sends []
+| first :: rest ->
+  if together (first :: [])
+  then Sends (as_far_as_fits together (first :: []) rest)
+  else Blocked
+
 (** val most_rounds : (int -> bool) -> int -> int **)
 
 let rec most_rounds fits rounds =

@@ -15,4 +15,5 @@ Extraction "trpg_answer_laws.ml"
   keep
   ending_of
   listed
+  sent
   most_rounds.

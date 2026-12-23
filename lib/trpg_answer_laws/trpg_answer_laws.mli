@@ -66,4 +66,12 @@ val maybe : 'a1 option -> 'a1 list
 val listed :
   bool -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 option -> 'a1 list
 
+type 'request listing =
+| Sends of 'request list
+| Blocked
+
+val as_far_as_fits : ('a1 list -> bool) -> 'a1 list -> 'a1 list -> 'a1 list
+
+val sent : ('a1 list -> bool) -> 'a1 list -> 'a1 listing
+
 val most_rounds : (int -> bool) -> int -> int

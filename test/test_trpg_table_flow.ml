@@ -67,11 +67,11 @@ let logs folder =
 
 let rec without_dice ~newcomer (value : Yojson.Safe.t) : Yojson.Safe.t = match value with
   | `Assoc fields ->
-    `Assoc (List.filter_map (fun (key, value) -> match key with
-        | "dice" -> Some (key, `Int (List.length (items value)))
-        | "modifier" when newcomer -> None
-        | "reason" -> Some (key, `String "said")
-        | _ -> Some (key, without_dice ~newcomer value)) fields)
+    `Assoc (List.filter_map (fun (key, value) -> match key, value with
+        | "dice", `List dice -> Some (key, `Int (List.length dice))
+        | "modifier", `Int _ when newcomer -> None
+        | "reason", `String _ -> Some (key, `String "said")
+        | _, _ -> Some (key, without_dice ~newcomer value)) fields)
   | `List values -> `List (List.map (without_dice ~newcomer) values)
   | other -> other
 

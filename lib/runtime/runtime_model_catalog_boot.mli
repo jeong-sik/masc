@@ -8,18 +8,9 @@
 val select_standalone : unit -> (Llm_provider.Catalog_snapshot.t, string) result
 (** The published catalog. An [Error] says the built-in catalog did not load. *)
 
-(** Which check the runtime table passes before it becomes the active one. *)
-type standalone_gate =
-  | Routing_only
-      (** {!Runtime.init_default}: routing validation, no catalog-membership
-          gate. *)
-  | Catalog_required
-      (** {!Runtime.init_default_strict}: a binding whose model the catalog
-          does not carry, and which declares no capabilities, is refused. *)
-
-val init_standalone :
-  gate:standalone_gate -> config_path:string -> (unit, string) result
-(** Check the catalog, then load [config_path] as the active runtime table. *)
+val init_standalone : config_path:string -> (unit, string) result
+(** Check the catalog, then load [config_path] as the active runtime table with
+    {!Runtime.init_default}. *)
 
 val load_standalone_config_observation :
   runtime_config_path:string -> (Runtime.config_observation, string) result

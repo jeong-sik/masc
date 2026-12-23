@@ -1176,8 +1176,8 @@ path = "/nowhere/no-such-key"
     let run_on settings =
       write_file path settings;
       (match Runtime.init_default_degraded_report ~config_path:path with
-       | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
-       | Error error -> Alcotest.fail (Runtime.strict_init_error_to_string error));
+       | Ok () -> ()
+       | Error error -> Alcotest.fail error);
       run complete in
     (match run_on (vision_failover_runtime_toml ^ without_its_key) with
      | Vt.Vo_ok _ -> ()

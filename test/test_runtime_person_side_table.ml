@@ -230,9 +230,9 @@ let test_person_side_table () =
         Fun.protect
           ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
           (fun () ->
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
-             | Error msg -> Alcotest.failf "init_default_strict failed: %s" msg);
+             | Error msg -> Alcotest.failf "init_default failed: %s" msg);
             (* Note: person_runtime_root does NOT exist beforehand; lookup must create it. *)
             let person_root = Layout.person_runtime_root ~base_path ~namespace in
             Alcotest.(check bool)
@@ -272,7 +272,7 @@ let test_person_side_table () =
             (* A personal account home is created on first use and can
                yield across publication. Neither version has a cached row. *)
             let first_route = Runtime.Routing.capture () in
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "initial concurrent reload failed: %s" msg);
             let delayed =
@@ -339,7 +339,7 @@ let test_person_side_table () =
                  snap_unassigned
                  (Runtime.keeper_dispatch_snapshot ~keeper_name:"kp-ghost"));
             write_runtime_toml toml_path ~operator_home ~max_context:1000000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "unchanged reload failed: %s" msg);
             let rt2 =
@@ -366,7 +366,7 @@ let test_person_side_table () =
             let old_lookup = Runtime.Routing.get_runtime_by_id (Runtime.Routing.capture ()) in
             (* Rebinding model max-context issues a fresh candidate_backpressure cell. *)
             write_runtime_toml toml_path ~operator_home ~max_context:500000;
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "modified reload failed: %s" msg);
             let rt3 =
@@ -393,7 +393,7 @@ let test_person_side_table () =
             let old_runtime = Option.get (old_lookup runtime_id_str) in
             Alcotest.(check bool) "previous turn keeps its materialized binding" true
               (old_runtime == rt2);
-            (match Runtime.init_default_strict ~config_path:toml_path with
+            (match Runtime.init_default ~config_path:toml_path with
              | Ok () -> ()
              | Error msg -> Alcotest.failf "same binding reload failed: %s" msg);
             let rt4 = Option.get (Runtime.get_runtime_by_id runtime_id_str) in

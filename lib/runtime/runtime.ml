@@ -16,10 +16,7 @@ open Runtime_config_text
 open Result.Syntax
 
 (* runtime.toml tables this module reads or edits, spelled once (#39539). *)
-let runtime_table = Runtime_toml_namespace.(key Runtime)
 let fusion_table = Runtime_toml_namespace.(key Fusion)
-let assignments_table = Runtime_toml_namespace.(path Runtime) "assignments"
-let lanes_table = Runtime_toml_namespace.(path Runtime) Runtime_toml_orders.orders_key
 
 include Runtime_config_projection
 
@@ -213,116 +210,6 @@ let exact_slot_degradation_of ~turned_off_ids runtimes decls =
   { gaps; emptied_lane_ids = exact_lanes_left_empty ~turned_off_ids decls gaps }
 ;;
 
-(* Every runtime binding's provider/model pair must be known to the AGENT_CORE
-   capability catalog. Use the materialized [Provider_config.t] so
-   provider-qualified catalog rows are considered before bare model rows; this
-   keeps overlapping ids such as native Kimi vs Ollama Cloud Kimi from requiring
-   bare-id manifest workarounds. *)
-let missing_runtime_model_capabilities ~(config_path : string) (runtimes : t list)
-  : missing_catalog_report option
-  =
-  let missing_models =
-    List.filter_map
-      (fun (r : t) ->
-         match r.execution, capabilities_for_runtime r with
-         | ( Runtime_execution.Codex_app_server _
-           | Runtime_execution.Claude_code _
-           | Runtime_execution.Acp _ ), _ -> None
-         | Runtime_execution.Agent_core _, Some _ -> None
-         | Runtime_execution.Agent_core sealed, None ->
-           let provider_config = Runtime_account_access.api_declaration sealed in
-           let provider_label =
-             Llm_provider.Provider_config.capability_provider_label provider_config
-           in
-           let model_id = provider_config.model_id in
-           Some
-             { runtime_id = r.id
-             ; provider_id = r.provider.id
-             ; provider_label
-             ; model_id
-             })
-      runtimes
-  in
-  match missing_models with
-  | [] -> None
-  | first :: rest -> Some { config_path; missing_models = first :: rest }
-;;
-
-let runtime_missing_from_report (report : missing_catalog_report) runtime_id =
-  List.exists
-    (fun (missing : missing_catalog_model) -> String.equal missing.runtime_id runtime_id)
-    report.missing_models
-;;
-
-let runtime_default_route_name = "[" ^ runtime_table ^ "].default"
-
-let unavailable_assignment_label (entry : unavailable_runtime_assignment) =
-  Printf.sprintf "[%s].%s=%S" assignments_table entry.keeper_name entry.runtime_id
-;;
-
-let dropped_route_label (entry : dropped_runtime_route) =
-  Printf.sprintf "%s=%S" entry.route_name entry.runtime_id
-;;
-
-let dropped_lane_label (prefix : string) (entry : dropped_runtime_lane) =
-  Printf.sprintf
-    "%s.%s=[%s]"
-    prefix
-    entry.lane_id
-    (String.concat ", " (List.map (Printf.sprintf "%S") entry.runtime_ids))
-;;
-
-let missing_reference_error
-    ~(config_path : string)
-    ~(configured_default_runtime_id : string)
-    ~(default_drop : dropped_runtime_route option)
-    ~(unavailable_assignments : unavailable_runtime_assignment list)
-    ~(dropped_routes : dropped_runtime_route list)
-    ~(dropped_media_overrides : (string * string) list)
-    ~(dropped_lane_candidates : dropped_runtime_lane list)
-    ~(dropped_lanes : dropped_runtime_lane list)
-  =
-  let references =
-    List.concat
-      [ List.map unavailable_assignment_label unavailable_assignments
-      ; List.map dropped_route_label dropped_routes
-      ; List.map
-          (fun (key, runtime_id) ->
-             Printf.sprintf "[runtime.media].%s=%S" key runtime_id)
-          dropped_media_overrides
-      ; List.map
-          (dropped_lane_label ("[" ^ lanes_table ^ "].candidates"))
-          dropped_lane_candidates
-      ; List.map (dropped_lane_label ("[" ^ lanes_table ^ "].dropped")) dropped_lanes
-      ]
-  in
-  let default_fallback_explanation =
-    match default_drop with
-    | Some _ ->
-      Printf.sprintf
-        "Configured %s=%S is absent from the AGENT_CORE capability catalog; degraded \
-         boot will not select a different default runtime."
-        runtime_default_route_name
-        configured_default_runtime_id
-    | None ->
-      Printf.sprintf
-        "Configured %s=%S remains catalog-known, but degraded boot would erase \
-         the missing references above into that default fallback."
-        runtime_default_route_name
-        configured_default_runtime_id
-  in
-  Printf.sprintf
-    "%s: cannot use degraded runtime boot because catalog-missing runtime ids \
-     are referenced by routing config: %s. %s A model AGENT_CORE ships no row \
-     for is described by the deployment that runs it, in \
-     [runtime.services.<service>.models.<model>.capabilities]. \
-     Otherwise remove those routing references; MASC will not erase explicit \
-     runtime intent into [runtime].default fallback."
-    config_path
-    (String.concat "; " references)
-    default_fallback_explanation
-;;
-
 (** Resolved runtime.toml values carried from validation to publication. *)
 type materialized_config =
   { runtimes : t list
@@ -362,134 +249,12 @@ type materialized_config =
           account ([Account_unread]). The file declares them all the same. *)
   }
 
-let degrade_loaded_for_missing_catalog
-    ~called
-    (loaded : materialized_config)
-    (report : missing_catalog_report)
-  : (materialized_config * startup_degradation, string) result
-  =
-  let { runtimes
-      ; default_runtime = configured_default
-      ; keeper_assignments = assignments
-      ; media
-      ; lanes
-      ; _
-      } = loaded in
-  let is_missing = runtime_missing_from_report report in
-  let active_runtimes = List.filter (fun (rt : t) -> not (is_missing rt.id)) runtimes in
-  let disabled_runtime_ids =
-    report.missing_models
-    |> List.map (fun (missing : missing_catalog_model) -> missing.runtime_id)
-    |> List.sort_uniq String.compare
-  in
-  let unavailable_assignments =
-    List.filter_map
-      (fun (keeper_name, runtime_id) ->
-         if is_missing runtime_id && Option.is_none (find_declared_lane lanes runtime_id)
-         then Some { keeper_name; runtime_id }
-         else None)
-      assignments
-  in
-  let default_drop =
-    if is_missing configured_default.id
-    then Some { route_name = runtime_default_route_name; runtime_id = configured_default.id }
-    else None
-  in
-  let kept_lanes_rev, dropped_lane_candidates_rev, dropped_lanes_rev =
-    List.fold_left
-      (fun (kept, dropped_candidates, dropped_lanes) (lane : Runtime_lane.t) ->
-         let kept_lane = Runtime_lane.filter ~keep:(fun id -> not (is_missing id)) lane in
-         let dropped_candidates_for_lane =
-           List.filter is_missing (Runtime_lane.ordered_candidates lane)
-         in
-         let dropped_candidates =
-           match dropped_candidates_for_lane with
-           | [] -> dropped_candidates
-           | runtime_ids ->
-             { lane_id = Runtime_lane.id lane; runtime_ids } :: dropped_candidates
-         in
-         match Runtime_lane.steps kept_lane with
-         | [] ->
-           ( kept
-           , dropped_candidates
-           , { lane_id = Runtime_lane.id lane
-             ; runtime_ids = Runtime_lane.ordered_candidates lane
-             }
-             :: dropped_lanes )
-         | _ :: _ ->
-           ( kept_lane :: kept
-           , dropped_candidates
-           , dropped_lanes ))
-      ([], [], [])
-      lanes
-  in
-  let kept_lanes = List.rev kept_lanes_rev
-  and dropped_lane_candidates = List.rev dropped_lane_candidates_rev
-  and dropped_lanes = List.rev dropped_lanes_rev in
-  let dropped_routes =
-    [ default_drop ]
-    |> List.filter_map Fun.id
-  in
-  let check_media_slot key = function
-    | Some runtime_id when is_missing runtime_id -> None, [ key, runtime_id ]
-    | other -> other, []
-  in
-  let kept_vision_reader, dropped_vr = check_media_slot "vision_reader" media.vision_reader in
-  let kept_image_generator, dropped_ig =
-    check_media_slot "image_generator" media.image_generator
-  in
-  let kept_media : Runtime_schema.media_overrides =
-    { media with vision_reader = kept_vision_reader; image_generator = kept_image_generator }
-  in
-  let dropped_media_overrides = dropped_vr @ dropped_ig in
-  let has_routing_references =
-    (not (List.is_empty dropped_routes))
-    || (not (List.is_empty dropped_media_overrides))
-    || (not (List.is_empty dropped_lane_candidates))
-    || not (List.is_empty dropped_lanes)
-  in
-  match active_runtimes with
-  | [] ->
-    Error
-      (Printf.sprintf
-         "%s: all configured runtime models are absent from the AGENT_CORE capability \
-          catalog; cannot degrade without dispatching through provider_default"
-         called)
-  | _ when has_routing_references ->
-    Error
-      (missing_reference_error
-         ~config_path:called
-         ~configured_default_runtime_id:configured_default.id
-         ~default_drop
-         ~unavailable_assignments
-         ~dropped_routes
-         ~dropped_media_overrides
-         ~dropped_lane_candidates
-         ~dropped_lanes)
-  | _ ->
-    let degradation =
-      { report
-      ; configured_default_runtime_id = configured_default.id
-      ; disabled_runtime_ids
-      ; unavailable_assignments
-      }
-    in
-    Ok
-      ( { loaded with
-          runtimes = active_runtimes
-        ; media = kept_media
-        ; lanes = kept_lanes
-        }
-      , degradation )
-;;
-
-(* Who asks for the file. [Strict] judges every declaration here. [Save] and
-   [Boot] leave a runtime's own declarations to [prepare_degraded_loaded], which
-   first takes out what the catalog has no row for. A server that comes up goes
-   past a step that cannot run and a job nobody answers. A save goes past the
-   ones the file on disk has already, and refuses the ones it adds. An account
-   that is called and that nothing can call stays in the table for both, and
-   [validate_account_change] refuses the save that adds one. *)
+(* Who asks for the file. [Strict] refuses a step that cannot run, a job nobody
+   answers and an account that is called and that nothing can call. A server
+   that comes up goes past the three. A save goes past the steps and the jobs
+   the file on disk has already, and refuses the ones it adds; the account stays
+   in the table for both, and [validate_account_change] refuses the save that
+   adds one. *)
 type purpose =
   | Strict
   | Save of { on_disk : unit -> Runtime_order_admission.judgement }
@@ -669,13 +434,8 @@ let materialize_config
   let* () =
     validate_exact_lane_cli_slot_seats ~runtimes:read_accounts active_exact_output_lanes
   in
-  let* () =
-    match purpose with
-    | Strict ->
-      let* () = validate_runtime_max_context runtimes in
-      validate_runtime_thinking_requests runtimes
-    | Save _ | Boot -> Ok ()
-  in
+  let* () = validate_runtime_max_context read_accounts in
+  let* () = validate_runtime_thinking_requests read_accounts in
   (* Every runtime on one provider account must declare the account's
      allowance alike: admission keeps one allowance per account. *)
   let* admission_allowances =
@@ -708,10 +468,6 @@ let materialize_config
          | Runtime_execution.Masc_agent_core -> None)
       read_accounts
   in
-  (* The AGENT_CORE catalog membership gate is intentionally not called here:
-     [load_list] stays a routing-validity parser for tests and config probes.
-     Startup callers choose fail-closed [init_default_strict] or server-visible
-     degraded boot [init_default_degraded_report]. *)
   let loaded : materialized_config =
     { runtimes
     ; default_runtime = rt
@@ -855,7 +611,6 @@ type loaded_state =
   ; materialized : person_runtime_entry Person_bindings.t Atomic.t
     (* Only this generation writes this map. Late first lookups keep their
        materialized result even after a newer binding owns [person_bindings]. *)
-  ; startup_degradation : startup_degradation option
   ; exact_slots : exact_slot_degradation
         (* Exact slots this file declares on a provider without
            [exact-body-timeout-s], and the lanes they empty. Boot keeps them
@@ -890,7 +645,6 @@ let empty_loaded_state : loaded_state =
   ; source_config_version = 0
   ; person_bindings = Atomic.make Person_bindings.empty
   ; materialized = Atomic.make Person_bindings.empty
-  ; startup_degradation = None
   ; exact_slots = { gaps = []; emptied_lane_ids = [] }
   ; turned_off_ids = []
   ; order_refusals = []
@@ -1165,7 +919,6 @@ let warn_account_faults ~before account_faults =
 ;;
 
 let set_loaded
-    ?startup_degradation
     ~(observation : config_observation)
     ~(exact_output_lane_decls : Runtime_schema.exact_output_lane_decl list)
     (loaded : materialized_config) =
@@ -1204,7 +957,6 @@ let set_loaded
          | Some _ -> previous.person_bindings
          | None -> Atomic.make Person_bindings.empty)
     ; materialized = Atomic.make Person_bindings.empty
-    ; startup_degradation
     ; exact_slots =
         exact_slot_degradation_of
           ~turned_off_ids:loaded.turned_off_ids
@@ -1219,13 +971,24 @@ let set_loaded
   Runtime_typesafeai_policy.publish loaded.typesafeai;
   Runtime_startup_state.note_runtime_loaded ()
 
-let init_default ~config_path =
-  let* observation, (loaded, exact_output_lane_decls) =
-    load_file ~config_path ~purpose:Strict
-    |> Result.map_error (to_diagnostic_text ~config_path)
+let publish_read ~config_path read =
+  let+ observation, (loaded, exact_output_lane_decls) =
+    Result.map_error (to_diagnostic_text ~config_path) read
   in
-  set_loaded ~observation ~exact_output_lane_decls loaded;
-  Ok ()
+  set_loaded ~observation ~exact_output_lane_decls loaded
+;;
+
+let init_default ~config_path =
+  load_file ~config_path ~purpose:Strict |> publish_read ~config_path
+;;
+
+let init_default_degraded_report ~config_path =
+  load_file ~config_path ~purpose:Boot |> publish_read ~config_path
+;;
+
+let init_default_degraded_observation (observation : config_observation) =
+  load_observation observation ~purpose:Boot |> publish_read ~config_path:observation.path
+;;
 
 (* An exact-output slot is a runtime binding a step made. Restating that binding
    elsewhere is how a slot came to point at a declaration nobody had written,
@@ -1438,80 +1201,6 @@ let unpublish_exact_output_registry () =
   |> Result.map (fun () -> Atomic.set exact_output_registry_stale_ref None)
 ;;
 
-(* Fail-closed startup entry point: [load_list] (routing validation)
-   PLUS the AGENT_CORE capability-catalog gate. Strict callers use this so an operator
-   runtime.toml whose model is absent from the catalog is rejected before boot —
-   the gate that load_list intentionally no longer applies, kept out of load_list
-   so unit tests stay catalog-independent. *)
-let init_default_strict_report ~config_path =
-  match load_file ~config_path ~purpose:Strict with
-  | Error failure -> Error (Runtime_config_error (to_diagnostic_text ~config_path failure))
-  | Ok (observation, ((loaded : materialized_config), exact_output_lane_decls)) ->
-    (match missing_runtime_model_capabilities ~config_path loaded.runtimes with
-     | Some report -> Error (Missing_catalog_models report)
-     | None ->
-       set_loaded ~observation ~exact_output_lane_decls loaded;
-       Ok ())
-
-let init_default_strict ~config_path =
-  init_default_strict_report ~config_path
-  |> Result.map_error strict_init_error_to_string
-
-(* Prepare one immutable runtime publication. Boot and config edits share the
-   same catalog exclusion so a save cannot reactivate an unavailable route.
-   [called] is what a refusal calls the file, here and in the checks of a save:
-   an answer over HTTP holds no path of this computer. *)
-let prepare_degraded_loaded ~config_path ?(called = config_path)
-    ((loaded : materialized_config), exact_output_lane_decls) =
-  let* loaded, startup_degradation =
-    match missing_runtime_model_capabilities ~config_path loaded.runtimes with
-    | None -> Ok (loaded, None)
-    | Some report ->
-        let* loaded, degradation = degrade_loaded_for_missing_catalog ~called loaded report in
-        Ok (loaded, Some degradation)
-  in
-  let* () =
-    (let read_accounts = of_read_accounts loaded.runtimes in
-     let* () = validate_runtime_max_context read_accounts in
-     validate_runtime_thinking_requests read_accounts)
-    |> Result.map_error (to_diagnostic_text ~config_path:called)
-  in
-  Ok
-    ( loaded
-    , exact_output_lane_decls
-    , startup_degradation )
-;;
-
-let initialize_degraded_loaded ~config_path read =
-  let* observation, parsed =
-    Result.map_error
-      (fun failure -> Runtime_config_error (to_diagnostic_text ~config_path failure))
-      read
-  in
-  let* (loaded : materialized_config), exact_output_lane_decls, startup_degradation =
-    prepare_degraded_loaded ~config_path parsed
-    |> Result.map_error (fun msg -> Runtime_config_error msg)
-  in
-  set_loaded
-    ?startup_degradation
-    ~observation
-    ~exact_output_lane_decls
-    loaded;
-  Ok (match startup_degradation with
-    | None -> Initialized
-    | Some degradation -> Initialized_degraded degradation)
-;;
-
-let init_default_degraded_report ~config_path =
-  load_file ~config_path ~purpose:Boot
-  |> initialize_degraded_loaded ~config_path
-;;
-
-let init_default_degraded_observation (observation : config_observation) =
-  load_observation observation ~purpose:Boot
-  |> initialize_degraded_loaded ~config_path:observation.path
-;;
-
 let is_multi_account () = Runtime_account_access.is_multi_account ()
 let runtime_state () = Atomic.get loaded_state_ref
 let browser_configuration () = (runtime_state ()).browser
@@ -1569,8 +1258,6 @@ let get_default_route_and_runtimes () =
 ;;
 
 let get_runtime_ids () = runtime_ids (get_runtimes ())
-let startup_degradation () = (runtime_state ()).startup_degradation
-let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
 
@@ -1588,7 +1275,6 @@ let startup_report_to_yojson () =
     ~exact_registry_stale:(exact_output_registry_stale ())
     ~passed_over:(gone_past ~jobs:state.jobs state.order_refusals)
     ~accounts:state.account_faults
-    state.startup_degradation
 ;;
 
 let jobs () = (runtime_state ()).jobs
@@ -1895,16 +1581,7 @@ let resolve_host_assignment (state : loaded_state) (assigned_id : string) =
   | None ->
     (match Index.find state.runtimes assigned_id with
      | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
-     | None ->
-       (match
-          Option.bind state.startup_degradation (fun degradation ->
-            List.find_opt
-              (fun (missing : missing_catalog_model) ->
-                 String.equal missing.runtime_id assigned_id)
-              degradation.report.missing_models)
-        with
-        | Some missing -> `Unavailable missing
-        | None -> `Missing))
+     | None -> `Missing)
 ;;
 
 (* Resolve the route of a turn to a lane. The file names orders alone; the turn
@@ -2566,9 +2243,9 @@ let runtime_config_write_outcome
        Runtime_exact_output_registry.Committed (`Durability_unconfirmed failure))
 ;;
 
-(* The runtime half of the save precondition: TOML parse, config
-   materialization, and dispatch-cap validation, with no write and no
-   [set_loaded]. [validate_save_text] adds the [fusion] half. *)
+(* The runtime half of the save precondition: TOML parse and config
+   materialization, with no write and no [set_loaded]. [validate_save_text]
+   adds the [fusion] half. *)
 let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_names content =
   let* () =
     match Skill_source_config.validate_text content with
@@ -2576,8 +2253,7 @@ let parse_and_validate_config_text ~config_path ?(called = config_path) ?order_n
     | Error diagnostics ->
       Error (Skill_source_config.rejection_message ~config_path:called diagnostics)
   in
-  let* parsed = materialize_runtime_config_text ~config_path ~called ?order_names content in
-  prepare_degraded_loaded ~config_path ~called parsed
+  materialize_runtime_config_text ~config_path ~called ?order_names content
 ;;
 
 (* The [fusion] table as the grammar reads it, printed. Two files whose
@@ -2617,7 +2293,7 @@ let validate_fusion_change ~config_path content =
          ^ String.concat "; " (List.map Fusion_config.config_error_message errors)))
 ;;
 
-let order_names_of ((loaded : materialized_config), _, _) =
+let order_names_of ((loaded : materialized_config), _) =
   Runtime_schema.order_names loaded.source_config.orders
 ;;
 
@@ -2705,7 +2381,7 @@ let validate_fusion_seats ~config_path ~validated content =
    [load_file], and a broken [fusion] must not stop every Keeper turn
    with it; Fusion reports its own section per call. *)
 let exact_slot_body_deadline_gaps_of_validated
-    ((loaded : materialized_config), exact_output_lane_decls, _)
+    ((loaded : materialized_config), exact_output_lane_decls)
   =
   exact_slot_body_deadline_gaps_of loaded.runtimes exact_output_lane_decls
 ;;
@@ -2753,7 +2429,7 @@ let account_faults_on_disk ~config_path () =
 (* An account at fault that the file on disk calls already is not this save's
    fault: the server goes past it before the save as after it. One the save
    turns on, or puts into an order for the first time, is. *)
-let validate_account_change ~config_path ~validated:((loaded : materialized_config), _, _) =
+let validate_account_change ~config_path ~validated:((loaded : materialized_config), _) =
   match
     Runtime_account_admission.added
       ~on_disk:(account_faults_on_disk ~config_path)
@@ -3187,7 +2863,7 @@ let on_disk_text_rebuilds_exact_output_registry ~config_path =
   | Ok text ->
     (match parse_and_validate_config_text ~config_path text with
      | Error (_ : string) -> false
-     | Ok ((loaded : materialized_config), lanes, _) ->
+     | Ok ((loaded : materialized_config), lanes) ->
        Result.is_ok
          (prepare_exact_output_replacement
             ~runtimes:loaded.runtimes ~turned_off_ids:loaded.turned_off_ids ~lanes))
@@ -3446,7 +3122,7 @@ let commit_config_text_locked_attempt
   in
   let* () = check_catalog () in
   let observation = config_observation ~path content in
-  let* (loaded : materialized_config), exact_output_lanes, startup_degradation =
+  let* (loaded : materialized_config), exact_output_lanes =
     validate_save_text ~config_path:path ?called ?order_names content
     |> Result.map_error (fun detail -> Config_commit_refused detail)
   in
@@ -3469,7 +3145,6 @@ let commit_config_text_locked_attempt
   let publish_runtimes () =
     note_config_text_visible ();
     set_loaded
-      ?startup_degradation
       ~observation
       ~exact_output_lane_decls:exact_output_lanes
       loaded
@@ -3695,7 +3370,7 @@ let edit_config_text_if_changed ?runtime_config_path edit =
 
 let prepare_config_text ?runtime_config_path ?order_names content =
   let* path = runtime_config_path_result ?runtime_config_path () in
-  let* (loaded : materialized_config), exact_output_lanes, _ =
+  let* (loaded : materialized_config), exact_output_lanes =
     validate_save_text ~config_path:path ?order_names content
   in
   let* plan =

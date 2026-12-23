@@ -387,41 +387,6 @@ type missing_catalog_model =
   ; model_id : string
   }
 
-type missing_catalog_report =
-  { config_path : string
-  ; missing_models : missing_catalog_model list
-  }
-
-type unavailable_runtime_assignment =
-  { keeper_name : string
-  ; runtime_id : string
-  }
-
-type dropped_runtime_route =
-  { route_name : string
-  ; runtime_id : string
-  }
-
-type dropped_runtime_lane =
-  { lane_id : string
-  ; runtime_ids : string list
-  }
-
-type startup_degradation =
-  { report : missing_catalog_report
-  ; configured_default_runtime_id : string
-  ; disabled_runtime_ids : string list
-  ; unavailable_assignments : unavailable_runtime_assignment list
-  }
-
-type init_default_outcome =
-  | Initialized
-  | Initialized_degraded of startup_degradation
-
-type strict_init_error =
-  | Runtime_config_error of string
-  | Missing_catalog_models of missing_catalog_report
-
 let missing_catalog_model_to_string (missing : missing_catalog_model) =
   Printf.sprintf
     "%s (provider_label=%s, model=%s)"
@@ -430,56 +395,13 @@ let missing_catalog_model_to_string (missing : missing_catalog_model) =
     missing.model_id
 ;;
 
-let missing_catalog_report_to_string (report : missing_catalog_report) =
-  Printf.sprintf
-    "%s: %d runtime model(s) absent from the AGENT_CORE capability catalog; they \
-     would use provider_default and silently drop thinking/sampling control. \
-     Add a row for each to the AGENT_CORE embedded catalog: %s"
-    report.config_path
-    (List.length report.missing_models)
-    (String.concat ", " (List.map missing_catalog_model_to_string report.missing_models))
-;;
-
-let strict_init_error_to_string = function
-  | Runtime_config_error msg -> msg
-  | Missing_catalog_models report -> missing_catalog_report_to_string report
-;;
-
-let startup_degradation_to_string (degradation : startup_degradation) =
-  Printf.sprintf
-    "runtime catalog degraded boot: disabled %d uncatalogued runtime(s); \
-     default %S; unavailable configured routes: %s"
-    (List.length degradation.disabled_runtime_ids)
-    degradation.configured_default_runtime_id
-    (String.concat ", "
-       (List.map missing_catalog_model_to_string degradation.report.missing_models))
-;;
-
-let unavailable_assignment_to_yojson (entry : unavailable_runtime_assignment) =
-  `Assoc
-    [ "keeper_name", `String entry.keeper_name
-    ; "runtime_id", `String entry.runtime_id
-    ]
-;;
-
-let missing_catalog_model_to_yojson (entry : missing_catalog_model) =
-  `Assoc
-    [ "runtime_id", `String entry.runtime_id
-    ; "provider_id", `String entry.provider_id
-    ; "provider_label", `String entry.provider_label
-    ; "model_id", `String entry.model_id
-    ]
-;;
-
-(* Rule 2 (catalog-missing bindings), rule 3 (exact slots without a body
-   deadline) and the accounts and the steps the server goes past leave it
-   running with less than the file declared, so all of them are said here, the
-   one report health, the runtime inventory and the dashboard already read. The
-   key set is the same in every case so a reader never has to guess which shape
-   it got. [status_reasons] and [operator_action_reasons] name every cause
-   present, so the health rollup says each one; [terminal_reason] keeps
-   naming the catalog when it is one of them. *)
-let catalog_degradation_reason = "missing_agent_core_catalog_models"
+(* Rule 3 (exact slots without a body deadline) and the accounts and the steps
+   the server goes past leave it running with less than the file declared, so
+   all of them are said here, the one report health and the runtime inventory
+   read. The keys that list the causes are the same in every case so a reader
+   never has to guess which shape it got. [status_reasons] and
+   [operator_action_reasons] name every cause present, so the health rollup
+   says each one; [terminal_reason] names the first of them. *)
 let exact_slot_degradation_reason = "exact_slot_body_deadline_absent"
 let exact_registry_stale_reason = "exact_output_registry_stale"
 let accounts_passed_over_reason = "accounts_passed_over"
@@ -529,7 +451,6 @@ let startup_degradation_to_yojson
     ~(exact_registry_stale : exact_output_registry_stale option)
     ~(passed_over : order_refusal list)
     ~(accounts : Runtime_account_admission.at_fault list)
-    (degradation : startup_degradation option)
   =
   (* One nobody calls leaves the server running with all the file declared. *)
   let accounts_passed_over =
@@ -587,9 +508,9 @@ let startup_degradation_to_yojson
     | _ :: _ as past ->
       [ reason, String.concat "; " (List.map passed_over_to_string past), next_action ]
   in
-  (* Each cause present beside the catalog, in the order its reason is listed:
-     (reason, message, next action). *)
-  let other_parts =
+  (* Each cause present, in the order its reason is listed: (reason, message,
+     next action). *)
+  let parts =
     (match exact_slots.gaps with
      | [] -> []
      | _ :: _ -> [ exact_slot_degradation_reason, gaps_message, gaps_next_action ])
@@ -619,20 +540,18 @@ let startup_degradation_to_yojson
   let reasons parts = List.map (fun (reason, _, _) -> reason) parts in
   let messages parts = List.map (fun (_, message, _) -> message) parts in
   let next_actions parts = List.map (fun (_, _, next_action) -> next_action) parts in
-  match degradation, other_parts with
-  | None, [] ->
+  match parts with
+  | [] ->
     `Assoc
       ([ "schema", `String "masc.runtime_startup_degradation.v1"
        ; "status", `String "ok"
        ; "degraded", `Bool false
        ; "operator_action_required", `Bool false
        ; "terminal_reason", `String "none"
-       ; "missing_catalog_model_count", `Int 0
-       ; "disabled_runtime_ids", `List []
        ]
        @ reasons_json []
        @ causes_json)
-  | None, ((terminal_reason, _, _) :: _ as parts) ->
+  | (terminal_reason, _, _) :: _ ->
     `Assoc
       ([ "schema", `String "masc.runtime_startup_degradation.v1"
        ; "status", `String "degraded"
@@ -640,40 +559,8 @@ let startup_degradation_to_yojson
        ; "operator_action_required", `Bool true
        ; "terminal_reason", `String terminal_reason
        ; "message", `String (String.concat "; " (messages parts))
-       ; "missing_catalog_model_count", `Int 0
-       ; "disabled_runtime_ids", `List []
        ]
        @ reasons_json (reasons parts)
        @ causes_json
        @ [ "next_action", `String (String.concat " " (next_actions parts)) ])
-  | Some degradation, parts ->
-    let catalog_message = startup_degradation_to_string degradation in
-    let catalog_next_action =
-      "Inspect the unavailable configured runtime IDs and their capability catalog entries. \
-       Explicit Keeper assignments remain unchanged and unavailable assignments cannot dispatch."
-    in
-    `Assoc
-      ([ "schema", `String "masc.runtime_startup_degradation.v1"
-       ; "status", `String "degraded"
-       ; "degraded", `Bool true
-       ; "operator_action_required", `Bool true
-       ; "terminal_reason", `String catalog_degradation_reason
-       ; "message", `String (String.concat "; " (catalog_message :: messages parts))
-       ; "config_path", `String degradation.report.config_path
-       ; "configured_default_runtime_id"
-         , `String degradation.configured_default_runtime_id
-       ; "missing_catalog_model_count", `Int (List.length degradation.report.missing_models)
-       ; ( "missing_catalog_models"
-         , `List (List.map missing_catalog_model_to_yojson degradation.report.missing_models)
-         )
-       ; ( "disabled_runtime_ids"
-         , `List (List.map (fun id -> `String id) degradation.disabled_runtime_ids)
-         )
-       ; ( "unavailable_assignments"
-         , `List (List.map unavailable_assignment_to_yojson degradation.unavailable_assignments)
-         )
-       ]
-       @ reasons_json (catalog_degradation_reason :: reasons parts)
-       @ causes_json
-       @ [ "next_action", `String (String.concat " " (catalog_next_action :: next_actions parts)) ])
 ;;

@@ -753,9 +753,8 @@ let with_world ~keeper_name f =
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path runtime_toml;
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> Alcotest.fail "the fixture runtimes must materialize"
-   | Error error -> Alcotest.fail (Runtime.strict_init_error_to_string error));
+   | Ok () -> ()
+   | Error error -> Alcotest.fail error);
   let config = Workspace.default_config base_path in
   let meta =
     Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ]) |> unwrap

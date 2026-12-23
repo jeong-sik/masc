@@ -276,50 +276,15 @@ type missing_catalog_model = Runtime_config_projection.missing_catalog_model =
 val missing_catalog_model_to_string : missing_catalog_model -> string
 (** Exact configured runtime/provider/model identity for unavailable-route diagnostics. *)
 
-type missing_catalog_report =
-  { config_path : string
-  ; missing_models : missing_catalog_model list
-  }
-
-type unavailable_runtime_assignment = Runtime_config_projection.unavailable_runtime_assignment =
-  { keeper_name : string
-  ; runtime_id : string
-  }
-
-type startup_degradation =
-  { report : missing_catalog_report
-  ; configured_default_runtime_id : string
-  ; disabled_runtime_ids : string list
-  ; unavailable_assignments : unavailable_runtime_assignment list
-  }
-(** Operator-visible startup degradation. Missing-catalog runtime bindings are
-    removed from the active runtime set so requests never dispatch through AGENT_CORE
-    [provider_default]. The server may continue only when at least one
-    catalog-known default remains and no default/lane/media route references a
-    disabled runtime. Explicit Keeper assignments retain their configured IDs;
-    only affected Keepers resolve to [Unavailable] and cannot dispatch. *)
-
-type init_default_outcome =
-  | Initialized
-  | Initialized_degraded of startup_degradation
-
-type strict_init_error =
-  | Runtime_config_error of string
-  | Missing_catalog_models of missing_catalog_report
-
-val strict_init_error_to_string : strict_init_error -> string
-val startup_degradation_to_string : startup_degradation -> string
 val startup_degradation_to_yojson :
   exact_slots:exact_slot_degradation ->
   exact_registry_stale:exact_output_registry_stale option ->
   passed_over:Runtime_config_error.order_refusal list ->
   accounts:Runtime_account_admission.at_fault list ->
-  startup_degradation option ->
   Yojson.Safe.t
-(** The one startup report health, the runtime inventory and the dashboard
-    read. Catalog-missing bindings, exact slots without a body deadline, the
-    accounts and the steps the server goes past and the service tables nobody
-    reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
+(** The one startup report health and the runtime inventory read. Exact slots
+    without a body deadline, the accounts and the steps the server goes past and
+    the service tables nobody reads each make it [degraded]; the gaps, the lanes they empty, the accounts,
     the steps and the tables are listed in every shape, and
     [status_reasons]/[operator_action_reasons] name every cause present. An
     account at fault that nobody calls is listed with [called = false] and is no
@@ -354,10 +319,9 @@ val runtimes_of_config : config -> (t list, load_failure) result
     {!get_default_runtime_id} instead. *)
 
 val init_default : config_path:string -> (unit, string) result
-(** Parse + routing validation + populate the singletons. Does NOT apply
-    the AGENT_CORE capability-catalog gate (use {!init_default_strict} for fail-closed
-    callers or {!init_default_degraded_report} for server boot). Safe for tests
-    with arbitrary-model runtime fixtures. *)
+(** Parse, judge and populate the singletons, for a process that wants every
+    step, job and account of the file: it refuses ([Error]) the ones
+    {!init_default_degraded_report} goes past. *)
 
 val exact_output_targets
   :  t list
@@ -487,28 +451,13 @@ val unpublish_exact_output_registry :
     {!exact_output_registry_stale}, since no kept registry serves any more.
     Refuses, changing nothing, while a replacement reservation is active. *)
 
-val init_default_strict : config_path:string -> (unit, string) result
-(** Fail-closed startup entry point: {!init_default} plus the capability check
-    on the materialized runtime list. Rejects ([Error]) a binding whose model
-    the AGENT_CORE catalog does not carry and whose runtime block declares no
-    capabilities of its own. *)
+val init_default_degraded_report : config_path:string -> (unit, string) result
+(** What a server starts with. It comes up past a step that cannot run, a job
+    nobody answers and an account nothing can call, and {!startup_report_to_yojson}
+    names them. It refuses ([Error]) a file that does not parse and an order
+    left with nobody to call. *)
 
-val init_default_strict_report :
-  config_path:string -> (unit, strict_init_error) result
-(** Typed form of {!init_default_strict}. Useful when callers need missing
-    catalog models without string-matching the fatal error message. *)
-
-val init_default_degraded_report :
-  config_path:string -> (init_default_outcome, strict_init_error) result
-(** Server bootstrap entry point. Applies the strict AGENT_CORE catalog gate, but when
-    catalog-membership rows fail it can remove uncatalogued runtimes from the
-    active set and continue in an operator-visible degraded mode. Explicit
-    Keeper assignments retain their IDs and resolve to [Unavailable]. Parse
-    errors, all-missing runtime sets, and missing default/lane/media routes
-    remain fatal; no configured route is replaced by an implicit fallback. *)
-
-val init_default_degraded_observation :
-  config_observation -> (init_default_outcome, strict_init_error) result
+val init_default_degraded_observation : config_observation -> (unit, string) result
 (** Initialize from one immutable source observation so Runtime and sibling
     consumers can use the same exact bytes without a second filesystem read. *)
 
@@ -571,8 +520,6 @@ val get_default_route_and_runtimes : unit -> string option * t option * t list
     one read of the loaded state. [None] means no default is initialized, or
     the process is in multi-account mode where default fallback is disabled. *)
 val get_runtime_ids : unit -> string list
-val startup_degradation : unit -> startup_degradation option
-val startup_degraded : unit -> bool
 
 val exact_output_registry_stale : unit -> exact_output_registry_stale option
 (** [Some] from a config commit that kept the exact-output registry until a

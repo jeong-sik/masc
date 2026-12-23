@@ -177,7 +177,7 @@ let test_an_order_starts_the_server () =
            (own_server
             ^ "[runtime]\ndefault = \"main\"\n[runtime.assignments]\nkeeper-a = \"main\"\n"
             ^ order [ own ]));
-       match Runtime.init_default_strict ~config_path:path with
+       match Runtime.init_default ~config_path:path with
        | Error detail -> failf "the order was refused at startup: %s" detail
        | Ok () ->
          (match Runtime.resolve_assignment "main" with

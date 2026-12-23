@@ -111,9 +111,8 @@ let with_settings ?(text = settings_text) f =
        Fs_compat.mkdir_p (Filename.dirname config_path);
        write config_path text;
        (match Runtime.init_default_degraded_report ~config_path with
-        | Ok Runtime.Initialized -> ()
-        | Ok (Initialized_degraded _) -> fail "the server left out a model of the settings"
-        | Error error -> failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error));
+        | Ok () -> ()
+        | Error error -> failf "the server did not come up: %s" error);
        f ~config ~config_path)
 ;;
 

@@ -1218,16 +1218,11 @@ let initialize_owner_state_blocking
     | Error reason -> Error reason
     | Ok observation ->
       Runtime.init_default_degraded_observation observation
-      |> Result.map_error (fun error ->
-        Runtime_startup_state.Config_invalid
-          { detail = Runtime.strict_init_error_to_string error })
+      |> Result.map_error (fun detail -> Runtime_startup_state.Config_invalid { detail })
   in
   (match runtime_initialization with
-   | Ok Runtime.Initialized ->
+   | Ok () ->
      Log.Server.info "Runtime default initialized: %s" (Runtime.get_default_runtime_id ())
-   | Ok (Runtime.Initialized_degraded degradation) ->
-     Log.Server.warn "Runtime initialized in degraded catalog mode: %s"
-       (Runtime.startup_degradation_to_string degradation)
    | Error reason ->
      Runtime.enter_setup_required ~reason ();
      Log.Server.warn "%s Owner-authenticated settings remain available."
@@ -1255,9 +1250,9 @@ let initialize_owner_state_blocking
           ~runtime_config_path:runtime_config_observation.Runtime.path
           ~source_text:runtime_config_observation.Runtime.source_text)));
   (match runtime_initialization, runtime_config_path with
-   | Ok _, Some _ ->
+   | Ok (), Some _ ->
      ignore (publish_exact_output_registry_or_warn () : (unit, string) result)
-   | Error _, _ | Ok _, None -> ());
+   | Error _, _ | Ok (), None -> ());
   Runtime.install_first_registry first_registry;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);

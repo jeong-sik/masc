@@ -1141,11 +1141,10 @@ let validate_stores_cmd =
      that compare the text with the file a save replaces find nothing here,
      because that file is this text;
    - the [\[fusion\]] table as every Fusion run loads it;
-   - boot's runtime initialisation, refused when it would disable a runtime
-     the catalog does not carry, leave a Keeper without its runtime, leave an
-     exact-output slot out for a missing body deadline, the states /health
-     reports as degraded, or go past an account, a step of an order, a job that
-     is on or a media seat, or a service table nobody reads;
+   - boot's runtime initialisation, refused when it would leave an exact-output
+     slot out for a missing body deadline, or go past an account, a step of an
+     order, a job that is on or a media seat, or a service table nobody reads,
+     the states /health reports as degraded;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1157,30 +1156,6 @@ let keeper_setting_errors (report : Keeper_runtime_config.validation_report) =
          Some (Printf.sprintf "%s: %s" issue.key issue.detail)
        | Keeper_runtime_config.Warning -> None)
     report.issues
-;;
-
-let catalog_degradation_to_string (degradation : Runtime.startup_degradation) =
-  let keepers =
-    List.map
-      (fun (assignment : Runtime.unavailable_runtime_assignment) ->
-         Printf.sprintf
-           "Keeper %s assigned to %s"
-           assignment.Runtime.keeper_name
-           assignment.runtime_id)
-      degradation.Runtime.unavailable_assignments
-  in
-  Printf.sprintf
-    "boot would disable %d runtime(s) the model catalog does not carry: %s; \
-     Keepers left without their runtime: %s"
-    (List.length degradation.disabled_runtime_ids)
-    (String.concat
-       ", "
-       (List.map
-          Runtime.missing_catalog_model_to_string
-          degradation.report.Runtime.missing_models))
-    (match keepers with
-     | [] -> "none"
-     | _ :: _ -> String.concat ", " keepers)
 ;;
 
 let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_slot_degradation) =
@@ -1238,13 +1213,7 @@ let judge_runtime_config ~base_path path =
       in
       let* () = Runtime.validate_config_text ~runtime_config_path:path source_text in
       let* (_ : Fusion_policy.t) = Masc.Fusion_config_loader.load ~base_path in
-      let* () =
-        match Runtime.init_default_degraded_observation observation with
-        | Error error -> Error (Runtime.strict_init_error_to_string error)
-        | Ok (Runtime.Initialized_degraded degradation) ->
-          Error (catalog_degradation_to_string degradation)
-        | Ok Runtime.Initialized -> Ok ()
-      in
+      let* () = Runtime.init_default_degraded_observation observation in
       let* () =
         let degradation = Runtime.exact_slot_degradation () in
         match degradation.Runtime_config_error.gaps with

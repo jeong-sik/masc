@@ -825,7 +825,7 @@ let test_a2_2_person_turn_seams () =
           Fun.protect
             ~finally:(fun () -> Runtime.For_testing.restore rt_snapshot)
             (fun () ->
-              get_text (Runtime.init_default_strict ~config_path:toml_path);
+              get_text (Runtime.init_default ~config_path:toml_path);
               ignore (Runtime.get_runtime_by_id (Runtime_id.to_string alice.runtime_id));
               let alice_home =
                 get_text

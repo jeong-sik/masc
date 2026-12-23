@@ -261,9 +261,8 @@ let with_world ?own_grid ?(log_trace = Some trace_id) f () =
   let config_path = Filename.concat base_path "runtime.toml" in
   write_file config_path (runtime_toml ~own_grid);
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "the fixture runtime materializes"
-   | Error error -> fail (Runtime.strict_init_error_to_string error));
+   | Ok () -> ()
+   | Error error -> fail error);
   let config = Workspace.default_config base_path in
   let meta =
     Masc_test_deps.meta_of_json_fixture

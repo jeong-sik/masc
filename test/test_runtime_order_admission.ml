@@ -622,8 +622,8 @@ let test_the_health_of_a_table_nobody_reads () =
     write ("[runtime.services.claude_code]\nstart = \"by_keeper\"\n" ^ config [ roomy ]);
     match Runtime.init_default_degraded_report ~config_path:path with
     | Error error ->
-      failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+      failf "the server did not come up: %s" error
+    | Ok () ->
       check_health "service_tables_unread" [ "runtime.services.claude_code" ])
 ;;
 
@@ -636,8 +636,8 @@ let test_a_server_comes_up_past_a_refused_step () =
     in
     (match come_up [ gone; short ] with
      | Error error ->
-       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       failf "the server did not come up: %s" error
+     | Ok () ->
        (match Runtime.resolve_assignment "main" with
         | `Lane lane ->
           check
@@ -653,16 +653,14 @@ let test_a_server_comes_up_past_a_refused_step () =
          (passed_over ());
        check_health "steps_passed_over" (passed_over ()));
     match come_up [ gone ] with
-    | Ok (Runtime.Initialized | Initialized_degraded _) ->
+    | Ok () ->
       fail "an order with nobody to answer came up"
     | Error error ->
       check
         bool
         "the refusal names the step"
         true
-        (String_util.contains_substring
-           (Runtime.strict_init_error_to_string error)
-           (step_path 1 ".model")))
+        (String_util.contains_substring error (step_path 1 ".model")))
 ;;
 
 (* The same for a job and a seat. One left with nobody to call is unavailable by
@@ -697,8 +695,8 @@ steps = [{ %s }]
     in
     (match come_up jobs with
      | Error error ->
-       failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error)
-     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       failf "the server did not come up: %s" error
+     | Ok () ->
        check
          (list string)
          "the job with no other step, and the one no account answers"
@@ -739,8 +737,8 @@ image_generator = { %s }
     write (config [ short; wired ] ^ alone);
     (match Runtime.init_default_degraded_report ~config_path:path with
      | Error error ->
-       failf "a place kept the server down: %s" (Runtime.strict_init_error_to_string error)
-     | Ok (Runtime.Initialized | Initialized_degraded _) ->
+       failf "a place kept the server down: %s" error
+     | Ok () ->
        check
          (list string)
          "a job MASC needs and one whose model cannot judge are left empty"

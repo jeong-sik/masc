@@ -421,9 +421,9 @@ let publishes_without ~emptied ~keyed =
 
 let comes_up ~path =
   match Runtime.init_default_degraded_report ~config_path:path with
-  | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
+  | Ok () -> ()
   | Error error ->
-    failf "boot must not refuse the file: %s" (Runtime.strict_init_error_to_string error)
+    failf "boot must not refuse the file: %s" error
 
 let boots_with_a_lane_left_empty ?mixed_steps ~path ~emptied_steps () =
   let emptied, keyed = two_mandatory_lanes () in

@@ -762,8 +762,8 @@ path = "/nowhere/no-such-key"
       let offered source =
         Out_channel.with_open_text path (fun out -> output_string out source);
         (match Runtime.init_default_degraded_report ~config_path:path with
-         | Ok (Runtime.Initialized | Initialized_degraded _) -> ()
-         | Error error -> fail (Runtime.strict_init_error_to_string error));
+         | Ok () -> ()
+         | Error error -> fail error);
         let runtime = match Runtime.get_runtime_by_id "writer.words" with
           | Some runtime -> runtime | None -> fail "the account of the Keeper is not loaded" in
         let view = bundle.Keeper_tools_agent_core.project_for_runtime ~runtime ~carried:[] in

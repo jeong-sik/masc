@@ -108,7 +108,7 @@ let test_every_service_connects () =
        Out_channel.with_open_bin path (fun out -> output_string out text);
        (* Strict: a step the catalog refuses, or a model it does not know,
           stops it. *)
-       match Runtime.init_default_strict ~config_path:path with
+       match Runtime.init_default ~config_path:path with
        | Ok () -> ()
        | Error detail -> failf "the server refuses it: %s" detail)
 ;;

@@ -230,9 +230,8 @@ let with_lanes f =
                        ; "spare", spare.base_url
                        ]);
                 (match Runtime.init_default_degraded_report ~config_path with
-                 | Ok Runtime.Initialized -> ()
-                 | Ok (Runtime.Initialized_degraded _) -> fail "a lane candidate did not load"
-                 | Error error -> fail (Runtime.strict_init_error_to_string error));
+                 | Ok () -> ()
+                 | Error error -> fail error);
                 let base_path = Filename.concat root "workspace" in
                 Unix.mkdir base_path 0o700;
                 let pool = Run.For_testing.pool ~max_concurrent:1 in

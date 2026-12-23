@@ -35,9 +35,8 @@ let initialize_runtime ~base_path (server : Exact_output_fixture.test_server) =
     "[runtime]\ndefault = \"main\"\n[providers.fixture]\nprotocol = \"openai-compatible-http\"\nendpoint = %S\n[runtime.orders.main]\nsteps = [{ service = \"fixture\", model = %S }]\n[runtime.services.fixture.models.%S]\nmax-context = 1048576\ntools-support = false\n"
     server.Exact_output_fixture.base_url model_id model_id);
   match Runtime.init_default_degraded_report ~config_path:path with
-  | Ok Runtime.Initialized -> ()
-  | Ok (Runtime.Initialized_degraded _) -> failwith "fixture runtime is degraded"
-  | Error error -> failwith (Runtime.strict_init_error_to_string error)
+  | Ok () -> ()
+  | Error error -> failwith error
 
 let install_keeper config name =
   save (Filename.concat (Config_dir_resolver.keepers_dir_for_base_path

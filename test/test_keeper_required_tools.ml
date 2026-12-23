@@ -82,9 +82,8 @@ tools-support = true
 streaming = false
 %s|} unsupported.base_url supported.base_url (more ~native_command));
   (match Runtime.init_default_degraded_report ~config_path with
-   | Ok Runtime.Initialized -> ()
-   | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
-   | Error e -> fail (Runtime.strict_init_error_to_string e));
+   | Ok () -> ()
+   | Error e -> fail e);
   let tool = Agent_core.Tool.create
     ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
     ~name:"fixture_tool" ~description:"Offered callable tool." ~parameters:[]
@@ -447,9 +446,8 @@ explicit-read-keeper = "native_fallback_fixture"
 explicit-full-keeper = "native_fallback_fixture"
 |} codex_command account supported.base_url claude spare);
     match Runtime.init_default_degraded_report ~config_path with
-    | Ok Runtime.Initialized -> ()
-    | Ok (Runtime.Initialized_degraded _) -> fail "fixture must resolve every candidate"
-    | Error e -> fail (Runtime.strict_init_error_to_string e)
+    | Ok () -> ()
+    | Error e -> fail e
   in
   install "";
   let tool = Agent_core.Tool.create

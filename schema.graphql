@@ -7146,7 +7146,7 @@ type Query {
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
-  connectorTurns(after: String, first: Int!, keepers: [String!]): ConnectorTurnsConnection!
+  connectorTurns(after: String, before: String, first: Int, keepers: [String!], last: Int): ConnectorTurnsConnection!
   webPushKey: String!
   webPushSubscriptions: [WebPushSubscription!]!
 }

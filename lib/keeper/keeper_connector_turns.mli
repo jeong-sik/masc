@@ -166,6 +166,27 @@ val read_page :
     every Keeper, could not be read; what cannot be read of one Keeper is in
     [unread]. Reads files, so the caller runs it off the serving fiber. *)
 
+(** The posts above a place in the feed. *)
+type newer =
+  { newer : turn list  (** Newest first. *)
+  ; all : bool
+        (** Every finished turn above the place was looked at and [newer] holds
+            all the posts among them. When there are more posts than were asked
+            for, [newer] holds the ones next to the place. When there are more
+            turns than a page looks at, it holds none. *)
+  ; newer_unread : unread list
+  }
+
+val read_newer :
+  config:Workspace.config ->
+  keepers:string list ->
+  last:int ->
+  before:position ->
+  (newer, string) result
+(** At most [last] turns of [keepers] that come before [before] in the feed:
+    they closed later. [last] is at least 1. Reads and fails as {!read_page}
+    does. *)
+
 val find :
   config:Workspace.config ->
   keeper_name:string ->

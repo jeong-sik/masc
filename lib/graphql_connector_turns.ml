@@ -82,53 +82,97 @@ let named_keepers (auth : authorized) = function
           Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
       | None -> Ok names)
 
-let read (auth : authorized) ~first ~after ~keepers =
+(* Which way a page goes from its cursor. *)
+type direction =
+  | Older of
+      { first : int
+      ; after : Turns.position option
+      }
+  | Newer of
+      { last : int
+      ; before : Turns.position
+      }
+
+let direction_of ~first ~after ~last ~before =
+  let refused detail = Error (Gql_field_error.Failed ("connectorTurns " ^ detail)) in
+  let count name count =
+    if count >= 1 && count <= Turns.max_first then Ok count
+    else refused (Printf.sprintf "%s must be from 1 to %d" name Turns.max_first)
+  in
+  let place name cursor =
+    match Relay.decode_key_cursor position_codec cursor with
+    | Ok position -> Ok position
+    | Error _ -> refused (name ^ " is not one of its cursors")
+  in
+  match first, after, last, before with
+  | Some first, None, None, None ->
+      let* first = count "first" first in
+      Ok (Older { first; after = None })
+  | Some first, Some after, None, None ->
+      let* first = count "first" first in
+      let* after = place "after" after in
+      Ok (Older { first; after = Some after })
+  | None, None, Some last, Some before ->
+      let* last = count "last" last in
+      let* before = place "before" before in
+      Ok (Newer { last; before })
+  | (Some _ | None), (Some _ | None), (Some _ | None), (Some _ | None) ->
+      refused "takes first, with or without after, or last with before"
+
+let edges_of turns =
+  List.map
+    (fun (turn : Turns.turn) -> { Relay.node = turn; cursor = cursor_of turn.position })
+    turns
+
+let read (auth : authorized) ~direction ~keepers =
   let* reads_keeper = Option.to_result ~none:read_judge_missing auth.reads_keeper in
-  let* () =
-    if first >= 1 && first <= Turns.max_first then Ok ()
-    else
-      Error
-        (Gql_field_error.Failed
-           (Printf.sprintf "connectorTurns first must be from 1 to %d" Turns.max_first))
-  in
-  let* after =
-    match after with
-    | None -> Ok None
-    | Some cursor -> (
-        match Relay.decode_key_cursor position_codec cursor with
-        | Ok position -> Ok (Some position)
-        | Error _ ->
-            Error (Gql_field_error.Failed "connectorTurns after is not one of its cursors"))
-  in
   let* names = named_keepers auth keepers in
   let readable, hidden =
     List.partition reads_keeper (List.sort_uniq String.compare names)
   in
-  let* (page : Turns.page) =
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Turns.read_page ~config:auth.config ~keepers:readable ~first ~after)
+  let hidden_keepers = List.length hidden in
+  let submit read =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read
     |> Result.map_error (fun detail -> Gql_field_error.Failed detail)
   in
-  let edges =
-    List.map
-      (fun (turn : Turns.turn) -> { Relay.node = turn; cursor = cursor_of turn.position })
-      page.turns
-  in
-  (* The next page starts after the last turn that was looked at, which can be
-     older than the last one that is shown. *)
-  let page_info =
-    { (Relay.page_info ~has_next_page:page.has_more ~has_previous_page:false edges) with
-      end_cursor = Option.map cursor_of page.through
-    }
-  in
-  Ok
-    { edges
-    ; page_info
-    ; looked_back_to =
-        Option.map (fun (position : Turns.position) -> position.closed_at) page.through
-    ; unread = page.unread
-    ; hidden_keepers = List.length hidden
-    }
+  match direction with
+  | Older { first; after } ->
+      let* (page : Turns.page) =
+        submit (fun () -> Turns.read_page ~config:auth.config ~keepers:readable ~first ~after)
+      in
+      let edges = edges_of page.turns in
+      let info = Relay.page_info ~has_next_page:page.has_more ~has_previous_page:false edges in
+      let through = Option.map cursor_of page.through in
+      Ok
+        { edges
+          (* The next page starts after the last turn that was looked at, which
+             can be older than the last one that is shown. A page that shows
+             none has no newest post either: what comes above it comes above
+             that turn. *)
+        ; page_info =
+            { info with
+              end_cursor = through
+            ; start_cursor = Option.fold ~none:through ~some:Option.some info.start_cursor
+            }
+        ; looked_back_to =
+            Option.map (fun (position : Turns.position) -> position.closed_at) page.through
+        ; unread = page.unread
+        ; hidden_keepers
+        }
+  | Newer { last; before } ->
+      let* (page : Turns.newer) =
+        submit (fun () -> Turns.read_newer ~config:auth.config ~keepers:readable ~last ~before)
+      in
+      let edges = edges_of page.newer in
+      Ok
+        { edges
+          (* What [before] names comes next. *)
+        ; page_info =
+            Relay.page_info ~has_next_page:true ~has_previous_page:(not page.all) edges
+        ; looked_back_to = Some before.closed_at
+        ; unread = page.newer_unread
+        ; hidden_keepers
+        }
 
 (* {1 The types} *)
 
@@ -456,18 +500,24 @@ let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
       [ Schema.io_field "connectorTurns"
           ~doc:
             "Finished turns in which a Keeper used a connected service, the latest to \
-             finish first. A page looks at a bounded number of turns, so it can hold \
-             fewer than first and still have a next page. The last page ends where the \
-             tool-call ledger does."
+             finish first. Ask for first, and after for the turns that follow a cursor, \
+             or for last with before for the turns that finished since one. A page looks \
+             at a bounded number of turns, so it can hold fewer than first and still have \
+             a next page. The last page ends where the tool-call ledger does. A page of \
+             newer turns that says it has a previous page may hold none of them: read \
+             the first page again."
           ~typ:(Schema.non_null connection_typ)
           ~args:
             Arg.
-              [ Arg.arg "first" ~typ:(Arg.non_null Arg.int)
+              [ Arg.arg "first" ~typ:Arg.int
               ; Arg.arg "after" ~typ:Arg.string
+              ; Arg.arg "last" ~typ:Arg.int
+              ; Arg.arg "before" ~typ:Arg.string
               ; Arg.arg "keepers" ~typ:(Arg.list (Arg.non_null Arg.string))
               ]
-          ~resolve:(fun info () first after keepers ->
+          ~resolve:(fun info () first after last before keepers ->
             let* auth = authorize info.ctx ~parent:"Query" ~field:"connectorTurns" in
-            read auth ~first ~after ~keepers)
+            let* direction = direction_of ~first ~after ~last ~before in
+            read auth ~direction ~keepers)
       ]
   }

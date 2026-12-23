@@ -76,6 +76,12 @@ type unread =
   ; detail : string
   }
 
+type newer =
+  { newer : turn list
+  ; all : bool
+  ; newer_unread : unread list
+  }
+
 type page =
   { turns : turn list
   ; through : position option
@@ -246,8 +252,7 @@ let before_cursor ~after (turn : finished) =
    adjustment can precede the ledger's oldest call while the preceding turn has
    retained calls. For the same reason another Keeper's oldest candidate is not
    a stopping point in this log. Bound the scan before merging by time. *)
-let window_of ~config ~after log_keeper =
-  let path = turn_log_path ~config ~keeper_name:log_keeper in
+let candidates_of ~path ~log_keeper ~after =
   let visit ((count, own, _) as state) turn =
     if count = candidates_per_log
     then Scan.Stop (count, own, Some turn)
@@ -255,23 +260,62 @@ let window_of ~config ~after log_keeper =
     then Scan.Continue state
     else Scan.Continue (count + 1, turn :: own, None)
   in
-  let decode () =
-    let (_, own, next), problem =
-      fold_finished ~path ~keeper_name:log_keeper ~init:(0, [], None) ~f:visit
-    in
-    let own = List.sort compare_finished own in
-    match problem with
-    | Some detail -> Error (own, detail)
-    | None -> Ok (own, next)
+  let (_, own, next), problem =
+    fold_finished ~path ~keeper_name:log_keeper ~init:(0, [], None) ~f:visit
   in
-  let read =
-    match after with
-    | None -> File_version_cache.Strict.load_lstat_regular recent_turns path ~decode
-    | Some _ -> decode ()
-  in
-  match read with
+  let own = List.sort compare_finished own in
+  match problem with
+  | Some detail -> Error (own, detail)
+  | None -> Ok (own, next)
+;;
+
+let window_of_read log_keeper = function
   | Error (candidates, detail) -> { log_keeper; candidates; beyond = Error detail }
   | Ok (candidates, next) -> { log_keeper; candidates; beyond = Ok next }
+;;
+
+(* The last turns of a log, from memory while the log stays the same. *)
+let newest_window ~config log_keeper =
+  let path = turn_log_path ~config ~keeper_name:log_keeper in
+  File_version_cache.Strict.load_lstat_regular recent_turns path ~decode:(fun () ->
+    candidates_of ~path ~log_keeper ~after:None)
+  |> window_of_read log_keeper
+;;
+
+let merged windows =
+  List.fold_left
+    (fun held window ->
+      List.take candidates_per_log (List.merge compare_finished held window.candidates))
+    [] windows
+;;
+
+(* The candidates a page starts from. A later page finds most of its turns
+   among the last ones of each log too. Only a log whose turn after those may
+   still belong on the page is read again from the file, past the cursor. *)
+let windows_of ~config ~after keepers =
+  let windows = List.map (newest_window ~config) keepers in
+  match after with
+  | None -> windows
+  | Some _ ->
+    let past window =
+      { window with
+        candidates = List.filter (fun turn -> not (before_cursor ~after turn)) window.candidates
+      }
+    in
+    let windows = List.map past windows in
+    let lookahead = List.nth_opt (merged windows) turns_looked_at in
+    let short window =
+      match window.beyond with
+      | Error _ | Ok None -> false
+      | Ok (Some next) ->
+        Option.for_all (fun lookahead -> compare_finished next lookahead < 0) lookahead
+    in
+    let read_on window =
+      let path = turn_log_path ~config ~keeper_name:window.log_keeper in
+      window_of_read window.log_keeper
+        (candidates_of ~path ~log_keeper:window.log_keeper ~after)
+    in
+    List.map (fun window -> if short window then read_on window else window) windows
 ;;
 
 (* Rank the bounded candidates across Keepers by closing time. The ledger drops
@@ -657,10 +701,45 @@ let rec last = function
   | _ :: rest -> last rest
 ;;
 
+(* The posts as the feed shows them, and the Keepers a subject of whose post
+   is not known. *)
+let shown_posts ~(config : Workspace.config) posts =
+  let base_path = config.base_path in
+  let unnamed =
+    List.concat_map
+      (fun ((turn : finished), used) ->
+        List.map
+          (fun tool ->
+            { keeper_name = turn.at.keeper_name
+            ; detail =
+                Printf.sprintf
+                  "the ledger kept only the start of the arguments of %s, so what that call \
+                   worked on is not known"
+                  tool
+            })
+          used.cut)
+      posts
+  in
+  let schedule_title =
+    schedule_titles ~config (List.map (fun (turn, _) -> turn.woken_by) posts)
+  in
+  let show redactions ((turn : finished), used) =
+    let keeper_name = turn.at.keeper_name in
+    let redact =
+      match String_map.find_opt keeper_name redactions with
+      | Some redact -> redact
+      | None -> redaction ~base_path ~keeper_name
+    in
+    ( String_map.add keeper_name redact redactions
+    , shown ~base_path ~redact ~schedule_title turn used )
+  in
+  snd (List.fold_left_map show String_map.empty posts), unnamed
+;;
+
 let read_page ~(config : Workspace.config) ~keepers ~first ~after =
   let base_path = config.base_path in
   let attached, unlisted = attached_services ~base_path keepers in
-  let windows = List.map (window_of ~config ~after) (List.map fst (String_map.bindings attached)) in
+  let windows = windows_of ~config ~after (List.map fst (String_map.bindings attached)) in
   (* The other readers of the ledger wait while a page reads it, and every read
      first checks each file the ledger holds. So a page reads it once, for all
      the turns it may look at. *)
@@ -677,21 +756,6 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
   let found, unread = with_service_calls ~attached ~calls looked_at in
   let unread = unread @ unread_logs @ unlisted in
   let posts = List.take first found in
-  let unnamed =
-    List.concat_map
-      (fun ((turn : finished), used) ->
-        List.map
-          (fun tool ->
-            { keeper_name = turn.at.keeper_name
-            ; detail =
-                Printf.sprintf
-                  "the ledger kept only the start of the arguments of %s, so what that call \
-                   worked on is not known"
-                  tool
-            })
-          used.cut)
-      posts
-  in
   let through =
     (if List.compare_length_with found first >= 0
      then Option.map fst (last posts)
@@ -716,25 +780,50 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
           } :: unread)
       unread boundaries
   in
-  let schedule_title =
-    schedule_titles ~config (List.map (fun (turn, _) -> turn.woken_by) posts)
+  let turns, unnamed = shown_posts ~config posts in
+  Ok { turns; through; has_more; unread = List.sort_uniq compare (unnamed @ unread) }
+;;
+
+let read_newer ~(config : Workspace.config) ~keepers ~last ~before =
+  let base_path = config.base_path in
+  let attached, unlisted = attached_services ~base_path keepers in
+  let windows = List.map (newest_window ~config) (List.map fst (String_map.bindings attached)) in
+  let is_newer turn = compare_position turn.at before < 0 in
+  let newer =
+    List.map
+      (fun window -> { window with candidates = List.filter is_newer window.candidates })
+      windows
   in
-  let show redactions ((turn : finished), used) =
-    let keeper_name = turn.at.keeper_name in
-    let redact =
-      match String_map.find_opt keeper_name redactions with
-      | Some redact -> redact
-      | None -> redaction ~base_path ~keeper_name
+  let turns = merged newer in
+  let reached window =
+    match window.beyond with
+    | Error _ | Ok None -> true
+    | Ok (Some next) -> not (is_newer next)
+  in
+  if List.compare_length_with turns turns_looked_at > 0 || not (List.for_all reached windows)
+  then Ok { newer = []; all = false; newer_unread = [] }
+  else
+    let* (), calls =
+      calls_of ~connected:attached ~choose:(fun ~ledger_from ->
+        let retained turn = Option.exists (fun since -> calls_until turn > since) ledger_from in
+        List.filter retained turns, ())
     in
-    ( String_map.add keeper_name redact redactions
-    , shown ~base_path ~redact ~schedule_title turn used )
-  in
-  Ok
-    { turns = snd (List.fold_left_map show String_map.empty posts)
-    ; through
-    ; has_more
-    ; unread = List.sort_uniq compare (unnamed @ unread)
-    }
+    let found, unread = with_service_calls ~attached ~calls turns in
+    let unread_logs =
+      List.filter_map
+        (fun window ->
+          match window.beyond with
+          | Ok _ -> None
+          | Error detail -> Some { keeper_name = window.log_keeper; detail })
+        windows
+    in
+    let above = List.length found - last in
+    let turns, unnamed = shown_posts ~config (List.drop (max 0 above) found) in
+    Ok
+      { newer = turns
+      ; all = above <= 0
+      ; newer_unread = List.sort_uniq compare (unnamed @ unread @ unread_logs @ unlisted)
+      }
 ;;
 
 let find_finished ~config ~keeper_name ~turn_ref =

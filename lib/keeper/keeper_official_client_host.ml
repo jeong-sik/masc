@@ -1917,7 +1917,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
   ; input_schema = Yojson.Safe.Util.member "input_schema" (Agent_core.Tool.schema_to_json tool)
   ; loading = loading_of_plan loading_plan tool.schema.name
   ; result_bound = result_bound_of_plan loading_plan tool.schema.name
-  ; execution_mode = (fun input -> Agent_core.Tool.execution_mode tool ~input)
+  ; execution_mode = (fun _ -> Agent_core.Tool.execution_mode tool)
   ; call_effect = Agent_core.Tool.effect_contract tool
   ; call =
       (fun ~call_id input ->
@@ -1925,7 +1925,7 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
           { planned_index = Atomic.fetch_and_add next_dynamic_invocation_index 1
           ; batch_index = 0
           ; batch_size = 1
-          ; execution_mode = Agent_core.Tool.execution_mode tool ~input
+          ; execution_mode = Agent_core.Tool.execution_mode tool
           }
         in
         let invocation =

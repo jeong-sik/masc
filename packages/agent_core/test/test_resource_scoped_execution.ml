@@ -61,7 +61,9 @@ let test_resource_identities () =
     ]
 ;;
 
-let call name = Llm_provider.Types.ToolUse { id = "occurrence-" ^ name; name; input = `Assoc [] }
+let call ?(input = `Assoc []) name =
+  Llm_provider.Types.ToolUse { id = "occurrence-" ^ name; name; input }
+;;
 
 let execute env ?(hooks = Hooks.empty) ?(turn_count = 4) ?before_tool_execution
     ?on_tool_execution_finished tools calls =
@@ -99,7 +101,7 @@ let test_disjoint_effects_consume_frozen_calls () =
   let make name self other =
     let parameters =
       [ { name = "value"; description = "value"; param_type = String; required = false } ] in
-    let tool = prepared_tool ~parameters ~name
+    prepared_tool ~parameters ~name
         (fun ~sw input ->
           prepared := (name, input) :: !prepared;
           let released = ref false in
@@ -120,20 +122,24 @@ let test_disjoint_effects_consume_frozen_calls () =
             output (Yojson.Safe.to_string actual)
           in
           Ok (Some (Tool.scoped_call ~scope:(scope ~ancestors:[ "root" ] name) handler)))
-        (fun _ -> incr fallback; output "wrong handler") in
-    Tool.with_defaults [ "value", `String name ] tool
+        (fun _ -> incr fallback; output "wrong handler")
   in
   let left = make "left" start_left right_started in
   let right = make "right" start_right left_started in
   check bool "pure descriptor stays Serial" true
-    (Tool.execution_mode left ~input:(`Assoc []) = Tool_contract.Serial);
+    (Tool.execution_mode left = Tool_contract.Serial);
   check bool "scope is not readonly or retry authority" true
     (Tool.call_effect left (`Assoc []) = Tool.Effect_possible);
   let hooks = { Hooks.empty with pre_tool_use = Some (function
     | Hooks.PreToolUse { input; _ } -> hooks_seen := input :: !hooks_seen; Hooks.Continue
     | _ -> fail "unexpected pre-tool event") } in
-  let rows = execute env ~hooks [ left; right ] [ call "left"; call "right" ] |> results in
-  check (list string) "prepared defaulted inputs reach their own effects"
+  let input_of name = `Assoc [ "value", `String name ] in
+  let rows =
+    execute env ~hooks [ left; right ]
+      (List.map (fun name -> call ~input:(input_of name) name) [ "left"; "right" ])
+    |> results
+  in
+  check (list string) "prepared inputs reach their own effects"
     [ "{\"value\":\"left\"}"; "{\"value\":\"right\"}" ] (contents rows);
   check int "each call prepared once" 2 (List.length !prepared);
   check int "ordinary fallback is not dispatched" 0 !fallback;
@@ -141,11 +147,15 @@ let test_disjoint_effects_consume_frozen_calls () =
     (List.sort String.compare !effects);
   check (list string) "all prepared resources released after observers" [ "left"; "right" ]
     (List.sort String.compare !releases);
-  check bool "public hook still receives exact wire input" true
-    (List.for_all (Yojson.Safe.equal (`Assoc [])) !hooks_seen);
-  List.iter (fun (row : Agent_tools.tool_execution_result) ->
-    check bool "transcript keeps original wire input" true
-      (Yojson.Safe.equal (`Assoc []) row.input)) rows
+  check bool "public hook receives exact wire input" true
+    (List.for_all
+       (fun input -> List.exists (Yojson.Safe.equal input) !hooks_seen)
+       [ input_of "left"; input_of "right" ]);
+  check bool "transcript keeps original wire input" true
+    (List.for_all2
+       (fun name (row : Agent_tools.tool_execution_result) ->
+          Yojson.Safe.equal (input_of name) row.input)
+       [ "left"; "right" ] rows)
 ;;
 
 let test_conflicting_predecessors_keep_transitive_order () =
@@ -177,7 +187,7 @@ let test_conflicting_predecessors_keep_transitive_order () =
   let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
     finished := tool_name :: !finished in
   let rows = execute env ~on_tool_execution_finished [ first; second; third; sibling ]
-      (List.map call [ "first"; "second"; "third"; "sibling" ]) |> results in
+      (List.map (fun name -> call name) [ "first"; "second"; "third"; "sibling" ]) |> results in
   check int "all ordered effects finished" 3 !state;
   check (list string) "results retain planned order across independent waves"
     [ "first"; "second"; "third"; "sibling" ] (contents rows);
@@ -251,7 +261,7 @@ let test_barriers_and_failure_semantics () =
   let rows = execute env ~on_tool_execution_finished
       [ scoped "first" 0 true; readonly; scoped "middle" 2 false
       ; serial; scoped "last" 5 false ]
-      (List.map call [ "first"; "read"; "middle"; "serial"; "missing"; "last" ]) |> results in
+      (List.map (fun name -> call name) [ "first"; "read"; "middle"; "serial"; "missing"; "last" ]) |> results in
   check int "ordinary Tool_failed does not abort subsequent batches" 6 !phase;
   check int "all outcomes retained" 6 (List.length rows);
   check (list int) "readonly serial and unknown calls separate scoped regions" [ 0; 1; 2; 3; 4; 5 ]
@@ -267,7 +277,7 @@ let test_barriers_and_failure_semantics () =
   let hooks = { Hooks.empty with pre_tool_use = Some (function
     | Hooks.PreToolUse { tool_name = "stop"; _ } -> Hooks.AdjustParams Hooks.default_turn_params
     | _ -> Hooks.Continue) } in
-  (match execute env ~hooks [ first; stop; later ] (List.map call [ "before"; "stop"; "later" ]) with
+  (match execute env ~hooks [ first; stop; later ] (List.map (fun name -> call name) [ "before"; "stop"; "later" ]) with
    | Error { Agent_tools.completed_results = [ completed ]
            ; cause = Agent_tools.Hook_failure (Agent_tools.Hook_execution_failed { stage = Hooks.Pre_tool_use; _ }); _ } ->
      check string "earlier result survives hook failure" "before" completed.content
@@ -318,7 +328,7 @@ let test_scoped_observer_failure_retains_siblings () =
   let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
     if String.equal tool_name "left" then raise Exit in
   (match execute env ~on_tool_execution_finished [ left; right; later ]
-      (List.map call [ "left"; "right"; "later" ]) with
+      (List.map (fun name -> call name) [ "left"; "right"; "later" ]) with
    | Error { Agent_tools.completed_results = completed
            ; cause = Agent_tools.Observer_failure { exception_ = Exit; _ }; _ } ->
      check (list string) "both already-completed scoped siblings survive observer failure"
@@ -642,7 +652,7 @@ let test_shared_reads_and_private_writes_keep_writer_order () =
   check bool "read claims do not make a mixed call readonly" true
     (Tool.call_effect left (`Assoc []) = Tool.Effect_possible);
   let rows = execute env [left; right; writer; later; sibling]
-      (List.map call ["left"; "right"; "writer"; "later"; "sibling"]) |> results in
+      (List.map (fun name -> call name) ["left"; "right"; "writer"; "later"; "sibling"]) |> results in
   check (list string) "actual results retain original call order"
     ["left"; "right"; "writer"; "later"; "sibling"] (contents rows);
   check (list int) "shared reads overlap and writes retain both directions of ordering"
@@ -651,7 +661,7 @@ let test_shared_reads_and_private_writes_keep_writer_order () =
       (Tool_contract.Invocation.schedule row.invocation).batch_index) rows)
 ;;
 
-let test_scoped_effect_contracts_follow_defaulted_execution_input () =
+let test_scoped_effect_contracts_follow_each_call_input () =
   Eio_main.run @@ fun env ->
   let reads_only = function
     | `Assoc fields ->
@@ -665,7 +675,7 @@ let test_scoped_effect_contracts_follow_defaulted_execution_input () =
   let source = ref "before" and observed = ref [] in
   let left_started, start_left = Eio.Promise.create () in
   let right_started, start_right = Eio.Promise.create () in
-  let make name ~write_default ~on_read =
+  let make name ~on_read =
     let run input =
       let readonly = reads_only input in
       observed := (name, readonly) :: !observed;
@@ -674,25 +684,25 @@ let test_scoped_effect_contracts_follow_defaulted_execution_input () =
     prepared_tool ~parameters ~call_effect ~name (fun ~sw:_ input ->
       let access = if reads_only input then Tool_contract.Resource_scope.Read
         else Tool_contract.Resource_scope.Write in
-      Ok (Some (Tool.scoped_call ~scope:(scope ~access "defaulted-source")
-        (fun _ input -> run input)))) run
-    |> Tool.with_defaults ["write", `Bool write_default] in
-  let left = make "left" ~write_default:false ~on_read:(fun () ->
+      Ok (Some (Tool.scoped_call ~scope:(scope ~access "source")
+        (fun _ input -> run input)))) run in
+  let left = make "left" ~on_read:(fun () ->
     Eio.Promise.resolve start_left (); Eio.Promise.await right_started;
     check string "left observes the original bytes before writer" "before" !source) in
-  let right = make "right" ~write_default:false ~on_read:(fun () ->
+  let right = make "right" ~on_read:(fun () ->
     Eio.Promise.resolve start_right (); Eio.Promise.await left_started;
     check string "right observes the original bytes before writer" "before" !source) in
-  let writer = make "writer" ~write_default:true ~on_read:(fun () -> ()) in
-  let later = make "later" ~write_default:false ~on_read:(fun () ->
-    check string "later read observes the defaulted writer" "after" !source) in
-  List.iter (fun (tool, expected) ->
-    check bool (tool.Tool.schema.name ^ " effect uses effective defaulted input") true
-      (Tool.call_effect tool (`Assoc []) = expected))
-    [left, Tool.Read_only; right, Tool.Read_only; writer, Tool.Effect_possible; later, Tool.Read_only];
+  let writer = make "writer" ~on_read:(fun () -> ()) in
+  let later = make "later" ~on_read:(fun () ->
+    check string "later read observes the writer" "after" !source) in
+  let write_input = `Assoc ["write", `Bool true] in
+  List.iter (fun (tool, input, expected) ->
+    check bool (tool.Tool.schema.name ^ " effect follows the call input") true
+      (Tool.call_effect tool input = expected))
+    [left, `Assoc [], Tool.Read_only; writer, write_input, Tool.Effect_possible];
   let rows = execute env [left; right; writer; later]
-      (List.map call ["left"; "right"; "writer"; "later"]) |> results in
-  check (list int) "defaulted reads overlap without overtaking the writer" [0; 0; 1; 2]
+      [call "left"; call "right"; call ~input:write_input "writer"; call "later"] |> results in
+  check (list int) "reads overlap without overtaking the writer" [0; 0; 1; 2]
     (List.map (fun (row : Agent_tools.tool_execution_result) ->
       (Tool_contract.Invocation.schedule row.invocation).batch_index) rows);
   check (list (pair string bool)) "executed modes match the producer effect declarations"
@@ -701,21 +711,16 @@ let test_scoped_effect_contracts_follow_defaulted_execution_input () =
   let replacement = {left with Tool.handler = (fun _ _ -> source := "replacement"; output "replacement")} in
   check bool "replaced handler cannot retain stale read-only authority" true
     (Tool.call_effect replacement (`Assoc []) = Tool.Effect_possible);
-  List.iter (fun (name, descriptor) ->
-    let tool = Tool.create ~descriptor ~name ~description:"Defaulted mutation fixture" ~parameters
-        (fun input ->
-          check bool "actual fallback handler receives the mutating default" false (reads_only input);
-          source := name;
-          output name)
-      |> Tool.with_defaults ["write", `Bool true] in
-    check bool "defaulted mutation is not classified as readonly" true
-      (Tool.call_effect tool (`Assoc []) = Tool.Effect_possible);
-    check bool "defaulted mutation never gains conditional concurrency" true
-      (Tool.execution_mode tool ~input:(`Assoc []) = Tool_contract.Serial);
-    ignore (execute env [tool] [call name] |> results);
-    check string "the declared mutating path actually executes" name !source)
-    ["static", Tool.ordinary_descriptor ~call_effect Tool_contract.Serial;
-     "conditional", Tool.ordinary_descriptor_concurrent_when reads_only]
+  let static =
+    Tool.create ~descriptor:(Tool.ordinary_descriptor ~call_effect Tool_contract.Serial)
+      ~name:"static" ~description:"Mutation fixture" ~parameters (fun input ->
+        check bool "the handler receives the mutating input" false (reads_only input);
+        source := "static";
+        output "static") in
+  check bool "a mutating input is not classified as readonly" true
+    (Tool.call_effect static write_input = Tool.Effect_possible);
+  ignore (execute env [static] [call ~input:write_input "static"] |> results);
+  check string "the declared mutating path actually executes" "static" !source
 ;;
 
 let test_ready_successor_chain_does_not_wait_for_unrelated_root () =
@@ -754,7 +759,7 @@ let test_ready_successor_chain_does_not_wait_for_unrelated_root () =
   let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
     finished := tool_name :: !finished in
   let rows = execute env ~on_tool_execution_finished [slow;quick;middle;tail;barrier]
-      (List.map call ["slow";"quick";"middle";"tail";"barrier"]) |> results in
+      (List.map (fun name -> call name) ["slow";"quick";"middle";"tail";"barrier"]) |> results in
   check (list string) "results keep original order despite early successors"
     ["slow";"quick";"middle";"tail";"barrier"] (contents rows);
   check (list int) "static wave coordinates and following barrier are preserved" [0;0;1;2;3]
@@ -784,7 +789,7 @@ let test_known_peer_failure_prevents_new_resource_successor () =
   let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
     if String.equal tool_name "fatal" then (Eio.Promise.resolve see_failure (); raise Exit) in
   (match execute env ~on_tool_execution_finished [fatal;survivor;later]
-      (List.map call ["fatal";"survivor";"later"]) with
+      (List.map (fun name -> call name) ["fatal";"survivor";"later"]) with
    | Error {Agent_tools.completed_results;cause=Agent_tools.Observer_failure {exception_=Exit;_};_} ->
      check (list string) "the admitted root cohort still settles" ["fatal";"survivor"] (contents completed_results)
    | Ok _ | Error _ -> fail "the known observer failure was lost");
@@ -813,7 +818,7 @@ let test_started_successor_settles_after_later_peer_failure () =
   let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
     if String.equal tool_name "fatal" then (Eio.Promise.resolve see_failure (); raise Exit) in
   (match execute env ~on_tool_execution_finished [fatal;quick;child;later;barrier]
-      (List.map call ["fatal";"quick";"child";"later";"barrier"]) with
+      (List.map (fun name -> call name) ["fatal";"quick";"child";"later";"barrier"]) with
    | Error {Agent_tools.completed_results;cause=Agent_tools.Observer_failure {exception_=Exit;_};_} ->
      check (list string) "all actual completed effects survive in original order"
        ["fatal";"quick";"child"] (contents completed_results)
@@ -837,7 +842,7 @@ let test_cancellation_closes_resource_predecessor_waiters () =
   let child = make "child" (fun () -> incr child_effects) in
   Eio.Fiber.first
     (fun () ->
-      ignore (execute env [parent;child] (List.map call ["parent";"child"]));
+      ignore (execute env [parent;child] (List.map (fun name -> call name) ["parent";"child"]));
       fail "cancelled scoped execution returned normally")
     (fun () -> Eio.Promise.await entered);
   check int "a waiting successor has no fabricated effect" 0 !child_effects;
@@ -886,7 +891,7 @@ let test_waiting_call_does_not_hold_back_an_independent_root () =
     if String.equal tool_name "first" then first_finished := true
   in
   let rows = execute env ~on_tool_execution_finished [first; waiting; peer]
-      (List.map call ["first"; "waiting"; "peer"]) |> results in
+      (List.map (fun name -> call name) ["first"; "waiting"; "peer"]) |> results in
   check (list string) "a waiting conflict does not hold back its peer"
     ["first"; "waiting"; "peer"] (contents rows);
   check (list int) "hook coordinates stay in the original plan" [0; 1; 0]
@@ -909,7 +914,7 @@ let test_ready_successor_stops_on_settled_peer_failure () =
   in
   let tools = [make "first" "x"; make "fatal" "y"; make "child" "x"; make "root" "z"] in
   (match execute env ~on_tool_execution_finished tools
-           (List.map call ["first"; "fatal"; "child"; "root"]) with
+           (List.map (fun name -> call name) ["first"; "fatal"; "child"; "root"]) with
    | Error {Agent_tools.completed_results;cause=Agent_tools.Observer_failure {exception_=Exit;_};_} ->
      check (list string) "all roots retain their real settlements"
        ["first"; "fatal"; "root"] (contents completed_results)
@@ -958,7 +963,7 @@ let test_worker_cancellation_preserves_reason () =
       (fun _ -> fail "scope preparation lost") in
   let parent = make "parent" (fun () -> raise (Eio.Cancel.Cancelled Exit)) in
   let child = make "child" (fun () -> incr later) in
-  (match execute env [parent;child] (List.map call ["parent";"child"]) with
+  (match execute env [parent;child] (List.map (fun name -> call name) ["parent";"child"]) with
    | exception Eio.Cancel.Cancelled Exit -> ()
    | Ok _ | Error _ -> fail "worker cancellation was lost");
   check int "the dependent effect never starts" 0 !later;
@@ -979,7 +984,7 @@ let () =
           test_cancellation_closes_resource_predecessor_waiters
       ; test_case "disjoint effects consume exact prepared calls" `Quick test_disjoint_effects_consume_frozen_calls
       ; test_case "shared reads and private writes preserve writer order" `Quick test_shared_reads_and_private_writes_keep_writer_order
-      ; test_case "scoped effects and scheduling use executed defaults" `Quick test_scoped_effect_contracts_follow_defaulted_execution_input
+      ; test_case "scoped effects and scheduling follow each call input" `Quick test_scoped_effect_contracts_follow_each_call_input
       ; test_case "conflicts preserve transitive planned order" `Quick test_conflicting_predecessors_keep_transitive_order
       ; test_case "fallback unavailable validation and permission" `Quick test_fallback_unavailable_validation_and_permission
       ; test_case "barriers and ordinary versus hook failure" `Quick test_barriers_and_failure_semantics

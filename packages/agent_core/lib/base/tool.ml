@@ -32,7 +32,6 @@ let scoped_call ~scope ?(additional_scopes = []) handler =
 
 type ordinary_admission =
   | Static of Tool_contract.execution_mode
-  | Concurrent_when of (Yojson.Safe.t -> bool)
   | Resource_scoped of
       (sw:Eio.Switch.t -> Yojson.Safe.t -> (scoped_call option, Types.tool_error) result)
 
@@ -59,28 +58,14 @@ type descriptor =
 let ordinary_descriptor ?(call_effect = Always Effect_possible) execution_mode =
   Ordinary_descriptor { admission = Static execution_mode; call_effect; prepared_for = None }
 
-(* One predicate, one fact: an input it proves read-only is both admitted
-   concurrently and certified read-only for retry. *)
-let ordinary_descriptor_concurrent_when proves_read_only =
-  Ordinary_descriptor
-    { admission = Concurrent_when proves_read_only
-    ; prepared_for = None
-    ; call_effect =
-        By_input (fun input -> if proves_read_only input then Read_only else Effect_possible)
-    }
-;;
-
 let ordinary_descriptor_scoped ~call_effect ~prepare =
   Ordinary_descriptor { admission = Resource_scoped prepare; call_effect; prepared_for = None }
 ;;
 
 let terminal_descriptor failure_effect = Terminal_descriptor failure_effect
 
-let descriptor_execution_mode descriptor ~input =
-  match descriptor with
+let descriptor_execution_mode = function
   | Ordinary_descriptor { admission = Static execution_mode; _ } -> execution_mode
-  | Ordinary_descriptor { admission = Concurrent_when proves_read_only; _ } ->
-    if proves_read_only input then Tool_contract.Concurrent else Tool_contract.Serial
   | Ordinary_descriptor { admission = Resource_scoped _; _ } -> Tool_contract.Serial
   | Terminal_descriptor _ -> Tool_contract.Serial
 ;;
@@ -113,7 +98,7 @@ let prepare_call ~sw (tool : t) ~input =
         | Ok None -> { input; handler = tool.handler; scopes = None }
         | Error error -> { input; handler = (fun _ _ -> Error error); scopes = None })
      | Some _ | None -> { input; handler = tool.handler; scopes = None })
-  | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _); _ })
+  | Some (Ordinary_descriptor { admission = Static _; _ })
   | Some (Terminal_descriptor _) | None ->
     { input; handler = tool.handler; scopes = None }
 ;;
@@ -124,7 +109,7 @@ let has_scoped_admission (tool : t) =
   match tool.descriptor with
   | Some (Ordinary_descriptor { admission = Resource_scoped _; prepared_for; _ }) ->
     (match prepared_for with Some expected -> expected == tool.handler | None -> false)
-  | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _); _ })
+  | Some (Ordinary_descriptor { admission = Static _; _ })
   | Some (Terminal_descriptor _) | None -> false
 ;;
 
@@ -140,7 +125,7 @@ let map_handler wrap (tool : t) =
       in
       Some (Ordinary_descriptor
         { ordinary with admission = Resource_scoped prepare; prepared_for = Some handler })
-    | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _ | Resource_scoped _); _ })
+    | Some (Ordinary_descriptor { admission = (Static _ | Resource_scoped _); _ })
     | Some (Terminal_descriptor _) | None -> tool.descriptor
   in
   { tool with handler; descriptor }
@@ -185,7 +170,7 @@ let of_schema ?descriptor (schema : tool_schema) (handler : execution_env_tool_h
   let descriptor = match descriptor with
     | Some (Ordinary_descriptor ({ admission = Resource_scoped _; _ } as ordinary)) ->
       Some (Ordinary_descriptor { ordinary with prepared_for = Some handler })
-    | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _); _ })
+    | Some (Ordinary_descriptor { admission = Static _; _ })
     | Some (Terminal_descriptor _) | None -> descriptor in
   { schema; descriptor; handler }
 ;;
@@ -211,17 +196,17 @@ let effect_contract tool =
   match tool.descriptor with
   | Some (Ordinary_descriptor { admission = Resource_scoped _; call_effect; _ }) ->
     if has_scoped_admission tool then call_effect else Always Effect_possible
-  | Some (Ordinary_descriptor { admission = (Static _ | Concurrent_when _); call_effect; _ }) ->
+  | Some (Ordinary_descriptor { admission = Static _; call_effect; _ }) ->
     call_effect
   | Some (Terminal_descriptor _) | None -> Always Effect_possible
 ;;
 
 let call_effect tool input = effect_of (effect_contract tool) input
 
-let execution_mode tool ~input =
+let execution_mode tool =
   Option.fold
     ~none:Tool_contract.Serial
-    ~some:(descriptor_execution_mode ~input)
+    ~some:descriptor_execution_mode
     tool.descriptor
 ;;
 
@@ -238,7 +223,6 @@ let descriptor_to_yojson = function
     `Assoc
       [ ( "execution_mode"
         , match descriptor with
-          | Ordinary_descriptor { admission = Concurrent_when _; _ } -> `String "concurrent_when_read_only"
           | Ordinary_descriptor { admission = Static execution_mode; _ } ->
             Tool_contract.execution_mode_to_yojson execution_mode
           | Ordinary_descriptor { admission = Resource_scoped _; _ } ->
@@ -359,48 +343,3 @@ let wire_bytes_of_schema schema =
 
 let schema_to_json tool = wire_json_of_schema tool.schema
 
-(** Wrap a tool to inject default arguments when not provided by the LLM.
-    Defaults are merged into JSON object args before the handler runs. *)
-let with_defaults (defaults : (string * Yojson.Safe.t) list) (tool : t) : t =
-  let inject_defaults input =
-    match input with
-    | `Assoc fields ->
-      let merged =
-        List.fold_left
-          (fun acc (k, v) -> if List.mem_assoc k acc then acc else (k, v) :: acc)
-          fields
-          defaults
-      in
-      `Assoc merged
-    | other -> other
-  in
-  let handler execution_env input = tool.handler execution_env (inject_defaults input) in
-  let descriptor =
-    match tool.descriptor with
-    | Some (Ordinary_descriptor ordinary) ->
-      let call_effect =
-        match ordinary.call_effect with
-        | Always _ as contract -> contract
-        | By_input classify -> By_input (fun input -> classify (inject_defaults input))
-      in
-      let admission, prepared_for = match ordinary.admission with
-        | Static mode -> Static mode, ordinary.prepared_for
-        | Concurrent_when proves_read_only ->
-          Concurrent_when (fun input -> proves_read_only (inject_defaults input)), ordinary.prepared_for
-        | Resource_scoped prepare when has_scoped_admission tool ->
-          let prepare ~sw input =
-            match prepare ~sw (inject_defaults input) with
-            | Ok (Some scoped) ->
-              Ok (Some { scoped with handler =
-                (fun env input -> scoped.handler env (inject_defaults input)) })
-            | Ok None -> Ok None
-            | Error error -> Error error
-          in
-          Resource_scoped prepare, Some handler
-        | Resource_scoped _ -> ordinary.admission, ordinary.prepared_for
-      in
-      Some (Ordinary_descriptor { admission; prepared_for; call_effect })
-    | Some (Terminal_descriptor _) | None -> tool.descriptor
-  in
-  { tool with handler; descriptor }
-;;

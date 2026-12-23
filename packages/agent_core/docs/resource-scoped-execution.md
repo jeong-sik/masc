@@ -37,8 +37,7 @@ handler. Producers must release partial preparation before either response.
 Reserved exceptions, including cancellation, propagate. Other preparation
 exceptions become an invocation-bound execution failure and stop later batches.
 
-Prepared calls retain their exact input and handler together. Default injection
-is applied consistently to both preparation and its handler; hooks and transcript
+Prepared calls retain their exact input and handler together; hooks and transcript
 results retain the original public input. PreToolUse still authorizes each call;
 an illegal AdjustParams decision aborts before its handler. A transferred scope
 does not replace producer authorization or resource-binding validation.
@@ -49,8 +48,6 @@ Serial execution of the replacement, preserving its observers and permission
 checks. `Tool.map_handler` applies the same instrumentation to ordinary and
 prepared execution while retaining their exact binding. Its wrapper forwards
 the original environment and input; it cannot revive an invalidated binding.
-`Tool.with_defaults` transforms preparation and execution together and retains
-their binding; a stale descriptor cannot bypass a new wrapper.
 
 Canonical invocation identities are restored before preparation using the exact
 current provider's persisted authority and original schedule. They form

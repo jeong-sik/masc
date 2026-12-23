@@ -211,8 +211,7 @@ let test_the_providers_read_only_word_only_orders_calls () =
         ~inline_ceiling_bytes:(fun () -> Common.max_tool_result_wire_bytes)
         { (offered "getJiraIssue") with read_only }
     in
-    let input = `Assoc [] in
-    Agent_core.Tool.execution_mode tool ~input, Agent_core.Tool.call_effect tool input
+    Agent_core.Tool.execution_mode tool, Agent_core.Tool.call_effect tool (`Assoc [])
   in
   let open Agent_core in
   check Alcotest.bool "marked reads overlap, and may still have an effect" true

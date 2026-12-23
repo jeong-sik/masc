@@ -60,7 +60,7 @@ let looked not_readable rows =
     if any_not_readable rows
     then Listing_unavailable not_readable
     else No_user_owned_match
-  | _ :: ids -> User_owned_matches ids
+  | first :: rest -> User_owned_matches (first :: rest)
 
 type 'why beginning =
 | Go_on

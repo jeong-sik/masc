@@ -23,7 +23,7 @@ function choiceOf({ order, followsDefault }: ModelKeeper): OrderChoice | null {
 }
 
 function KeeperOrder({ name }: { readonly name: string }) {
-  const { shown, canChange, change } = useModels()
+  const { shown, mayChange, canChange, change } = useModels()
   const keeper = shown.keepers.find((entry) => entry.name === name)
   if (!keeper) return html`<p>${say('모델 설정에서 이 Keeper를 찾지 못했습니다.', 'The model settings do not list this Keeper.')}</p>`
   if (shown.orders.length === 0) {
@@ -33,10 +33,12 @@ function KeeperOrder({ name }: { readonly name: string }) {
     <${Blocked} />
     <${OrderChoices}
       settings=${shown} chosen=${choiceOf(keeper)} isDisabled=${!canChange}
-      onChoose=${(choice: OrderChoice) => {
-        const order = choice.kind === 'default' ? shown.defaultOrder : choice.name
-        if (typeof order === 'string') change(assignKeepers([name], order))
-      }}
+      onChoose=${mayChange
+        ? (choice: OrderChoice) => {
+          const order = choice.kind === 'default' ? shown.defaultOrder : choice.name
+          if (typeof order === 'string') change(assignKeepers([name], order))
+        }
+        : null}
     />
     <${CardNote} spot="foot" />
     <${KeeperReason} name=${name} />

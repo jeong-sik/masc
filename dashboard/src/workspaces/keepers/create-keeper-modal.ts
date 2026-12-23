@@ -18,8 +18,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
-import type { ModelSettings } from '../models/model-types'
-import { chainWords, say } from '../models/words'
+import { say } from '../models/words'
 import { loadModelSettings, modelSettings } from '../runtime/model-names'
 import { keeperFieldCopy } from './keeper-config-copy'
 import { KEEPER_ORDER_FIELD, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
@@ -134,20 +133,6 @@ function renderSandboxEditor(
   }
 }
 
-/** Which order the new Keeper will go by, as far as the settings have been read. */
-function orderSentence(settings: ModelSettings | null, chosen: OrderChoice): string {
-  if (chosen.kind === 'order') {
-    const { ko, en } = chainWords(chosen)
-    return say(`${ko}를 따릅니다.`, `It follows ${en}.`)
-  }
-  if (!settings) return say('기본 모델 순서를 따릅니다.', 'It follows the default model order.')
-  if (typeof settings.defaultOrder !== 'string') {
-    return say('아직 기본 순서가 없습니다. 모델 화면에서 먼저 정하세요.', 'There is no default order yet. Set one on the Models screen first.')
-  }
-  const { ko, en } = chainWords({ kind: 'order', name: settings.defaultOrder })
-  return say(`기본인 ${ko}를 따릅니다.`, `It follows the default order, ${en}.`)
-}
-
 /** Which models answer the new Keeper. It goes by the default order, and another one is there for whoever looks for it. */
 function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
   /** Whether the server takes an order along with a new Keeper. */
@@ -159,18 +144,12 @@ function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
   const settings = modelSettings.value
   useEffect(() => { void loadModelSettings('mount') }, [])
   return html`
-    <div className="kp-field-row">
-      <span className="kp-roster-name">${say('모델', 'Model')}</span>
+    <div className="kp-field-row kp-order-wide">
+      <span className="kp-roster-name">${say('모델 순서', 'Model order')}</span>
       <div className="kp-models">
-        <p>${orderSentence(settings, chosen)}</p>
-        ${canChoose && settings?.orders.some(({ name }) => name !== settings.defaultOrder) && html`
-          <details className="ap-disclosure">
-            <summary className="ap-disclosure-trigger">${say('모델 순서', 'Model order')}</summary>
-            <div className="ap-disclosure-body">
-              <${OrderChoices} settings=${settings} chosen=${chosen} isDisabled=${isDisabled} onChoose=${onChoose} />
-            </div>
-          </details>
-        `}
+        ${settings
+          ? html`<${OrderChoices} settings=${settings} chosen=${chosen} isDisabled=${isDisabled} onChoose=${canChoose ? onChoose : null} />`
+          : html`<p>${say('기본 모델 순서를 따릅니다.', 'It follows the default model order.')}</p>`}
       </div>
     </div>
   `

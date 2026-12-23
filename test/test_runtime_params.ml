@@ -390,95 +390,12 @@ let () =
      with Sys_error _ -> ())
   in
 
-  let test_runtime_settings () =
-    (* ensure_init forces both this module's registrations and
-       Keeper_config's; the surfaces below pin keys from each. *)
-    Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let has key =
-      List.exists (fun (k, _, _, _, _) -> k = key) entries
-    in
-    (* Every surface must name keys that are actually registered. A surface
-       pinning a key nothing registers puts a control in the settings UI with
-       nothing behind it. *)
-    let surfaces = Runtime_settings.surfaces in
-    Alcotest.(check bool) "has surfaces" true (List.length surfaces > 0);
-    List.iter
-      (fun (surface : Runtime_settings.surface) ->
-        List.iter
-          (fun key ->
-            Alcotest.(check bool)
-              (Printf.sprintf "%s pins registered key %s" surface.id key)
-              true (has key))
-          surface.param_keys)
-      surfaces
-  in
-
-  (* The other direction, and the one the screen depends on: every registered
-     param is named by some surface. The Config -> params screen groups by
-     surface, so a param nothing claims renders under an "(unfiled)" heading --
-     visible, but filed nowhere the reader can reason about. This turns that
-     into a red test at registration time instead. *)
-  let test_every_registered_param_has_a_surface () =
-    Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let surfaced =
-      List.concat_map
-        (fun (surface : Runtime_settings.surface) -> surface.param_keys)
-        Runtime_settings.surfaces
-    in
-    let unfiled =
-      List.filter_map
-        (fun (key, _, _, _, _) ->
-          (* This suite registers its own "test." params to exercise the store;
-             they are not product surface and never reach the screen. *)
-          if String.starts_with ~prefix:"test." key then None
-          else if List.exists (String.equal key) surfaced then None
-          else Some key)
-        entries
-    in
-    Alcotest.(check (list string))
-      "every registered param is named by a surface"
-      [] (List.sort compare unfiled)
-  in
-
-  (* A key claimed twice would draw the same param under two headings. *)
-  let test_no_param_is_claimed_twice () =
-    let surfaced =
-      List.concat_map
-        (fun (surface : Runtime_settings.surface) -> surface.param_keys)
-        Runtime_settings.surfaces
-    in
-    let duplicated =
-      List.filter
-        (fun key -> List.length (List.filter (String.equal key) surfaced) > 1)
-        (List.sort_uniq compare surfaced)
-    in
-    Alcotest.(check (list string)) "no key is claimed by two surfaces" []
-      duplicated
-  in
-
   let test_dashboard_params_registered () =
     Runtime_settings.ensure_init ();
     let entries = Runtime_params.registry () in
     let has key = List.exists (fun (k, _, _, _, _) -> k = key) entries in
     Alcotest.(check bool) "dashboard.agent_stuck_threshold_sec"
       true (has "dashboard.agent_stuck_threshold_sec")
-  in
-
-  let test_dashboard_surface () =
-    let surfaces = Runtime_settings.surfaces in
-    let dashboard_surface =
-      List.find_opt
-        (fun (s : Runtime_settings.surface) -> s.id = "dashboard")
-        surfaces
-    in
-    match dashboard_surface with
-    | None -> Alcotest.fail "dashboard surface not found"
-    | Some s ->
-        Alcotest.(check int) "param count" 6 (List.length s.param_keys);
-        Alcotest.(check bool) "has stuck threshold"
-          true (List.mem "dashboard.agent_stuck_threshold_sec" s.param_keys)
   in
 
   (* ── clear_by_key ────────────────────────────────────────── *)
@@ -528,43 +445,6 @@ let () =
     let has key = List.exists (fun (k, _, _, _, _) -> k = key) entries in
     Alcotest.(check bool) "keeper.keepalive_interval_sec"
       true (has "keeper.keepalive_interval_sec")
-  in
-
-  let test_keeper_lifecycle_surface () =
-    let surfaces = Runtime_settings.surfaces in
-    let keeper_surface =
-      List.find_opt
-        (fun (s : Runtime_settings.surface) -> s.id = "keeper_lifecycle")
-        surfaces
-    in
-    match keeper_surface with
-    | None -> Alcotest.fail "keeper_lifecycle surface not found"
-    | Some s ->
-        Alcotest.(check int) "param count" 3 (List.length s.param_keys);
-        Alcotest.(check bool) "has supervisor_sweep_sec"
-          true (List.mem "keeper.supervisor_sweep_sec" s.param_keys);
-        Alcotest.(check bool) "has turn_tick_sec"
-          true (List.mem "keeper.turn_tick_sec" s.param_keys)
-  in
-
-  let test_keeper_diagnostics_surface () =
-    Runtime_settings.ensure_init ();
-    let surfaces = Runtime_settings.surfaces in
-    let diag_surface =
-      List.find_opt
-        (fun (s : Runtime_settings.surface) -> s.id = "keeper_diagnostics")
-        surfaces
-    in
-    match diag_surface with
-    | None -> Alcotest.fail "keeper_diagnostics surface not found"
-    | Some s ->
-        Alcotest.(check int) "param count" 3 (List.length s.param_keys);
-        Alcotest.(check bool) "has snapshot_sec"
-          true (List.mem "keeper.snapshot_sec" s.param_keys);
-        Alcotest.(check bool) "has work_as_hb_enabled"
-          true (List.mem "keeper.work_as_hb_enabled" s.param_keys);
-        Alcotest.(check bool) "has stage_timing_ring_size"
-          true (List.mem "keeper.stage_timing_ring_size" s.param_keys)
   in
 
   (* A picker can only offer what the registry declares. If the connector params
@@ -617,33 +497,22 @@ let () =
     | None -> Alcotest.fail "keeper keepalive param not found"
   in
 
-  (* The Params screen draws a param's description and type from its meta, and
-     the web panel refuses to edit a param whose type it cannot read. The three
-     keeper build cleanup params were listed on a surface with no meta, so the
-     first detail of System > Params had an empty description and a placeholder
-     type. *)
-  let test_surface_params_declare_their_contract () =
+  (* The Params screens draw a param's description and type from its meta, and
+     the web panel refuses to edit a param whose type it cannot read. *)
+  let test_every_param_declares_its_contract () =
     Runtime_settings.ensure_init ();
-    let entries = Runtime_params.registry () in
-    let meta_of key =
-      List.find_map
-        (fun (k, _, _, _, meta) -> if String.equal k key then Some meta else None)
-        entries
-    in
     List.iter
-      (fun (surface : Runtime_settings.surface) ->
-        List.iter
-          (fun key ->
-            match meta_of key with
-            | None -> Alcotest.fail (key ^ " is listed by " ^ surface.id ^ " but not registered")
-            | Some None -> Alcotest.fail (key ^ " declares no meta")
-            | Some (Some meta) ->
-                Alcotest.(check bool) (key ^ " has a description") true
-                  (String.trim meta.Runtime_params.description <> "");
-                Alcotest.(check bool) (key ^ " has a value type") true
-                  (String.trim meta.Runtime_params.value_type <> ""))
-          surface.param_keys)
-      Runtime_settings.surfaces
+      (fun (key, _, _, _, meta) ->
+        (* This suite registers its own "test." params to exercise the store. *)
+        if not (String.starts_with ~prefix:"test." key) then
+          match meta with
+          | None -> Alcotest.fail (key ^ " declares no meta")
+          | Some (meta : Runtime_params.param_meta) ->
+              Alcotest.(check bool) (key ^ " has a description") true
+                (String.trim meta.description <> "");
+              Alcotest.(check bool) (key ^ " has a value type") true
+                (String.trim meta.value_type <> ""))
+      (Runtime_params.registry ())
   in
 
   let test_keeper_param_override_persist_restore () =
@@ -991,33 +860,23 @@ let () =
         ] );
       ( "runtime_settings",
         [
-          Alcotest.test_case "registration" `Quick test_runtime_settings;
           Alcotest.test_case "dashboard params registered" `Quick
             test_dashboard_params_registered;
-          Alcotest.test_case "dashboard surface" `Quick test_dashboard_surface;
-          Alcotest.test_case "every registered param has a surface" `Quick
-            test_every_registered_param_has_a_surface;
-          Alcotest.test_case "no param is claimed by two surfaces" `Quick
-            test_no_param_is_claimed_twice;
         ] );
       ( "keeper_lifecycle",
         [
           Alcotest.test_case "keeper params registered" `Quick
             test_keeper_params_registered;
-          Alcotest.test_case "keeper_lifecycle surface" `Quick
-            test_keeper_lifecycle_surface;
           Alcotest.test_case "keeper params meta shape" `Quick
             test_keeper_params_meta_shape;
           Alcotest.test_case "connector trigger params declare choices" `Quick
             test_connector_trigger_params_declare_their_choices;
-          Alcotest.test_case "surface params declare their contract" `Quick
-            test_surface_params_declare_their_contract;
+          Alcotest.test_case "every param declares its contract" `Quick
+            test_every_param_declares_its_contract;
           Alcotest.test_case "keeper param override persist/restore" `Quick
             test_keeper_param_override_persist_restore;
           Alcotest.test_case "turn tick holds off or a positive length" `Quick
             test_turn_tick_holds_off_or_a_positive_length;
-          Alcotest.test_case "keeper_diagnostics surface" `Quick
-            test_keeper_diagnostics_surface;
           Alcotest.test_case "schedule retention default and bounds" `Quick
             test_schedule_retention_default_and_bounds;
           Alcotest.test_case "checkpoint history default and bounds" `Quick

@@ -1,8 +1,8 @@
 // What the server last saw of a verification request's review.
 //
-// A row of `/api/v1/verification/requests` carries `review_observation`:
+// A row of `Query.verificationRequests` carries `review_observation`:
 // `{ state, detail, actor }`. `state` is the server's own closed list
-// (`review_observation` in lib/dashboard/dashboard_verification.ml, one name
+// (`review_observation` in lib/verification_requests_page.ml, one name
 // per `Verification_run_registry.outcome`). Every screen that shows a review
 // reads it here, so one request is named the same way wherever it appears.
 //

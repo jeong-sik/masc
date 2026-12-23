@@ -1,8 +1,8 @@
 /**
  * The prompt catalog as the server sends it, and the answer to an override.
  *
- * - `GET /api/v1/prompts` lists every registered prompt
- *   (`Prompt_registry.prompts_json`). The server resolves which text is in
+ * - `Query.prompts` lists every registered prompt
+ *   (`Prompt_registry.list_prompt_items`). The server resolves which text is in
  *   force (`source`) and whether the prompt is one an operator writes
  *   (`operator_surface`); this module reads those words and decides neither.
  * - `POST /api/v1/prompts` with `set` or `clear` answers with the text now in

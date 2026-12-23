@@ -1649,8 +1649,6 @@ type workspace_tree_node = {
   depth : int;
   parent : string;
   has_children : bool;
-  diff : string option;
-  keeper_id : string option;
 }
 
 type workspace_files_catalog = {
@@ -1777,9 +1775,7 @@ let decode_workspace_tree_node json =
     | Ok (Some b) -> b
     | Ok None | Error _ -> false
   in
-  let* diff = optional_nonblank_string json "diff" in
-  let* keeper_id = optional_nonblank_string json "keeperId" in
-  Ok { path; label; depth; parent; has_children; diff; keeper_id }
+  Ok { path; label; depth; parent; has_children }
 
 let decode_workspace_children json =
   match json with

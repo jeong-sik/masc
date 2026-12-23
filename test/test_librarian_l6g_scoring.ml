@@ -837,9 +837,9 @@ let test_librarian_prompt_registration () =
     ~finally:Prompt_registry.clear
     (fun () ->
        let listed name =
-         Prompt_registry.list_prompts ()
-         |> List.exists (fun entry ->
-           Yojson.Safe.Util.member "key" entry = `String name)
+         Prompt_registry.list_prompt_items ()
+         |> List.exists (fun (item : Prompt_registry.listed_prompt) ->
+           String.equal item.key name)
        in
        check bool "retired admission prompt is absent from the catalog" false
          (listed "librarian");

@@ -209,7 +209,7 @@ type snapshot =
   ; keepers : keeper_names
   ; rejected_token : rejected_token option
       (** The token GitHub last refused, and the endpoint that refused it.
-          Not part of the JSON. *)
+          No read answers with it. *)
   }
 
 val initial : snapshot
@@ -258,8 +258,8 @@ val actor_to_yojson : actor -> Yojson.Safe.t
     [null]) and [{"kind": "absent"}]. *)
 
 val failure_to_yojson : failure -> Yojson.Safe.t
-(** [{"kind": ...}] plus the fields of that failure. The HTTP route and the
-    Lane Add-on GitHub read report a failure this way. *)
+(** [{"kind": ...}] plus the fields of that failure. The Lane
+    Add-on GitHub read and the pull request tool report a failure this way. *)
 
 val token_file_error_to_string : Runtime_api_key_file.file_error -> string
 (** [relative_path] | [not_an_owned_regular_file] | [missing] | [not_private]
@@ -270,11 +270,6 @@ val reader_to_yojson : reader -> Yojson.Safe.t
 (** [{"state": ...}] plus the fields of that state.
     [{"state": "token_unreadable", "error": e}] names the file check that
     failed with {!token_file_error_to_string}. *)
-
-val snapshot_to_yojson : snapshot -> Yojson.Safe.t
-(** Each pull carries ["author"] and ["keeper"] (string or [null]) and
-    ["mergeable"] ([mergeable] | [conflicting] | [unknown]). ["keeper"] is
-    [null] unless the snapshot's ["keepers"] state is [listed]. *)
 
 (** {1 Projection} *)
 

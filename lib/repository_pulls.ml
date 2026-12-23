@@ -192,55 +192,6 @@ let head_review_to_string = function
   | Review_history_incomplete -> "review_history_incomplete"
   | Head_review_unknown -> "unknown"
 
-let latest_review_to_yojson ~head_oid (review : latest_review) =
-  `Assoc
-    [ "reviewer", actor_to_yojson review.reviewer
-    ; "verdict", `String (verdict_to_string review.verdict)
-    ; ( "verdict_raw"
-      , match review.verdict with
-        | Verdict_unrecognized raw -> `String raw
-        | Verdict_approved | Verdict_changes_requested | Verdict_commented | Verdict_dismissed
-        | Verdict_pending -> `Null )
-    ; "commit_oid", string_or_null review.commit_oid
-    ; ( "on_head"
-      , match head_oid with
-        | Some head -> `Bool (review_on_head ~head review)
-        | None -> `Null )
-    ]
-
-let latest_reviews_to_yojson ~head_oid = function
-  | Reviews_not_read -> `Assoc [ "state", `String "not_read" ]
-  | Reviews_read { reviews; truncated } ->
-    `Assoc
-      [ "state", `String "read"
-      ; "truncated", `Bool truncated
-      ; "latest", `List (List.map (latest_review_to_yojson ~head_oid) reviews)
-      ]
-
-(* ["keeper"] is [null] both for a pull request no Keeper authored and while
-   the Keeper list is unread; the snapshot's ["keepers"] state tells the two
-   apart. *)
-let pull_request_to_yojson ~keepers pull =
-  let keeper =
-    match keepers with
-    | Keepers_listed names -> keeper_of_author ~keepers:names pull
-    | Keepers_not_listed | Keepers_list_failed _ -> None
-  in
-  `Assoc
-    [ "repo_slug", `String pull.repo_slug
-    ; "number", `Int pull.number
-    ; "draft", `Bool pull.draft
-    ; "checks", `String (check_state_to_string pull.checks)
-    ; "review", `String (review_state_to_string pull.review)
-    ; "mergeable", `String (mergeable_to_string pull.mergeable)
-    ; "author", string_or_null pull.author
-    ; "keeper", string_or_null keeper
-    ; "title", string_or_null pull.title
-    ; "head_oid", string_or_null pull.head_oid
-    ; "head_review", `String (head_review_to_string (head_review_of pull))
-    ; "reviews", latest_reviews_to_yojson ~head_oid:pull.head_oid pull.reviews
-    ]
-
 let failure_to_yojson = function
   | Repository_not_visible -> `Assoc [ "kind", `String "repository_not_visible" ]
   | Token_rejected -> `Assoc [ "kind", `String "token_rejected" ]
@@ -261,23 +212,6 @@ let failure_to_yojson = function
   | Response_unreadable message ->
     `Assoc [ "kind", `String "response_unreadable"; "message", `String message ]
 
-let repository_pulls_to_yojson ~keepers = function
-  | Pulls_not_read -> `Assoc [ "state", `String "not_read" ]
-  | Pulls_not_github -> `Assoc [ "state", `String "not_github" ]
-  | Pulls_read { observed_at; pulls; undecodable } ->
-    `Assoc
-      [ "state", `String "read"
-      ; "observed_at", `Float observed_at
-      ; "pulls", `List (List.map (pull_request_to_yojson ~keepers) pulls)
-      ; "undecodable", `Int undecodable
-      ]
-  | Pulls_failed { observed_at; failure } ->
-    `Assoc
-      [ "state", `String "failed"
-      ; "observed_at", `Float observed_at
-      ; "failure", failure_to_yojson failure
-      ]
-
 let token_file_error_to_string = function
   | Runtime_api_key_file.Relative_path -> "relative_path"
   | Runtime_api_key_file.Not_an_owned_regular_file -> "not_an_owned_regular_file"
@@ -294,32 +228,6 @@ let reader_to_yojson = function
   | Reader_token_unreadable error ->
     `Assoc [ "state", `String "token_unreadable"; "error", `String (token_file_error_to_string error) ]
   | Reader_ready -> `Assoc [ "state", `String "ready" ]
-
-let entry_to_yojson ~keepers entry =
-  `Assoc
-    [ "repository_id", `String entry.repository_id
-    ; "url", `String entry.url
-    ; ("slug", match entry.slug with Some slug -> `String slug | None -> `Null)
-    ; "pulls", repository_pulls_to_yojson ~keepers entry.pulls
-    ]
-
-let keeper_names_to_yojson = function
-  | Keepers_not_listed -> `Assoc [ "state", `String "not_listed" ]
-  | Keepers_listed _ -> `Assoc [ "state", `String "listed" ]
-  | Keepers_list_failed reason ->
-    `Assoc [ "state", `String "list_failed"; "reason", `String reason ]
-
-let snapshot_to_yojson snapshot =
-  let keepers = snapshot.keepers in
-  `Assoc
-    [ "reader", reader_to_yojson snapshot.reader
-    ; ( "repositories_error"
-      , match snapshot.repositories_error with
-        | Some reason -> `String reason
-        | None -> `Null )
-    ; "keepers", keeper_names_to_yojson keepers
-    ; "repositories", `List (List.map (entry_to_yojson ~keepers) snapshot.repositories)
-    ]
 
 (* --- Projection --- *)
 

@@ -6,8 +6,7 @@
     joined by exact submission/Task identity at read time. That observation is
     neither Task state nor evidence that a recorded verdict was committed.
 
-    The Dashboard's JSON ({!Dashboard_verification.requests_json}) and the
-    GraphQL [Query.verificationRequests] are both written from {!read_page}. *)
+    [Query.verificationRequests] answers from {!read_page}. *)
 
 (** Which question the caller asks of the request store. The store has no
     removal path, so reading it as one list answers "what was ever submitted"
@@ -16,11 +15,6 @@ type requested_view =
   | Ask_awaiting
   | Ask_all
 [@@deriving enumerate]
-
-val requested_view_to_string : requested_view -> string
-
-val requested_view_of_string : string -> (requested_view, string) result
-(** An unrecognised name is refused rather than defaulted to either view. *)
 
 (** What the backlog is waiting on, read by the caller. [Backlog_unreadable]
     is distinct from an empty list: only one of them means there is no work. *)
@@ -109,10 +103,7 @@ type awaiting_report =
 (** One page, newest first. [awaiting] is [None] for the whole store.
     [unreadable] lists the files the read opened and could not parse. *)
 type page =
-  { view : requested_view
-  ; limit : int
-  ; total : int
-  ; offset : int
+  { total : int
   ; truncated : bool
   ; requests : observed list
   ; awaiting : awaiting_report option
@@ -127,7 +118,7 @@ val read_page :
   ?view:queue_view ->
   unit ->
   (page, string) result
-(** The page the Dashboard's JSON is written from. [Error] is the
+(** The page [Query.verificationRequests] answers from. [Error] is the
     request directory itself failing to scan, where a projection would be
     inventing knowledge; one unreadable file is in [unreadable] instead. *)
 

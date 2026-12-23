@@ -1,5 +1,5 @@
 (** Runtime state must not appear in the workspace file tree returned by
-    [/api/v1/workspace/tree].
+    [/api/v1/workspace/children].
 
     Connector channel bindings, their audit and the poll cursors live under
     [.masc/connectors/<kind>/], so the [.masc] rule hides them with the other
@@ -68,8 +68,6 @@ let int_field node key =
 let string_field node key =
   match field_of_node key node with Some (`String s) -> s | _ -> ""
 
-let find_node nodes p = List.find_opt (fun n -> path_of_node n = p) nodes
-
 (* The files are planted where the connectors write them by default, so a
    default that leaves [.masc] would show up in the listing. *)
 let test_connector_state_excluded () =
@@ -78,9 +76,8 @@ let test_connector_state_excluded () =
     touch (Filename.concat dir Common.connector_bindings_filename);
     touch (Filename.concat dir Common.connector_binding_audit_filename);
     touch (Filename.concat base "lib/bar.ml");
-    let nodes = W.scan_dir ~base ~depth:0 ~max_depth:5 ~max_nodes:200 [] base in
-    check (list string) "only workspace content is listed" [ "lib"; "lib/bar.ml" ]
-      (List.sort String.compare (paths nodes)))
+    let nodes = W.host_level ~base ~depth:0 ~max_nodes:200 base in
+    check (list string) "only workspace content is listed" [ "lib" ] (paths nodes))
 ;;
 
 let test_other_internal_dirs_still_excluded () =
@@ -89,7 +86,7 @@ let test_other_internal_dirs_still_excluded () =
       (fun d -> mkdir_p (Filename.concat base d))
       [ ".git"; ".masc"; "node_modules"; "_build"; ".worktrees" ];
     touch (Filename.concat base "lib/bar.ml");
-    let nodes = W.scan_dir ~base ~depth:0 ~max_depth:2 ~max_nodes:200 [] base in
+    let nodes = W.host_level ~base ~depth:0 ~max_nodes:200 base in
     let ps = paths nodes in
     List.iter
       (fun forbidden ->
@@ -98,41 +95,23 @@ let test_other_internal_dirs_still_excluded () =
     check bool "lib must appear in tree" true (List.exists (fun p -> p = "lib") ps))
 ;;
 
-(* --- Lazy children --- *)
+(* --- One level --- *)
 
-let test_boundary_directory_is_expandable () =
+let test_one_level () =
   with_temp_dir (fun base ->
     touch (Filename.concat base "a/b/c.ml");
-    (* Scan two levels: root [a] recurses to [a/b], which sits at the boundary
-       (depth 1 = max_depth) so its own children are not scanned. With lazy
-       children [a/b] must still report hasChildren=true so the client renders a
-       chevron and fetches its entries from /api/v1/workspace/children on
-       expand. Before the change it was is_dir && depth < max_depth = false. *)
-    let nodes = W.scan_dir ~base ~depth:0 ~max_depth:1 ~max_nodes:200 [] base in
-    match find_node nodes "a/b" with
-    | None -> Alcotest.fail "boundary directory a/b missing from scan"
-    | Some node ->
-      check bool "boundary directory a/b is expandable" true (bool_field node "hasChildren"))
-;;
-
-let test_one_level_children_scan () =
-  with_temp_dir (fun base ->
-    touch (Filename.concat base "a/b/c.ml");
-    touch (Filename.concat base "a/x.ml");
-    (* Emulate /api/v1/workspace/children: scan exactly one level of [a] with
-       ~depth = ~max_depth = 1 rooted at base/a while ~base stays the whole
-       tree. Returns a's immediate entries only (a/b, a/x.ml) — never the
-       grandchild a/b/c.ml — and anchors each node's path/parent/depth to the
-       whole tree so the client merges them into its flat node array. *)
-    let sub = Filename.concat base "a" in
-    let nodes = W.scan_dir ~base ~depth:1 ~max_depth:1 ~max_nodes:200 [] sub in
-    let ps = List.sort String.compare (paths nodes) in
-    check (list string) "returns exactly a's immediate children" [ "a/b"; "a/x.ml" ] ps;
-    match find_node nodes "a/b" with
-    | None -> Alcotest.fail "a/b missing from children scan"
-    | Some node ->
-      check string "child parent anchored to whole tree" "a" (string_field node "parent");
-      check int "child depth anchored to whole tree" 1 (int_field node "depth"))
+    touch (Filename.concat base "a/a.ml");
+    (* [a]'s own entries only, never the grandchild a/b/c.ml, each with the
+       path, parent and depth it has in the whole tree, so the client merges
+       them into its flat node array. *)
+    let nodes = W.host_level ~base ~depth:1 ~max_nodes:200 (Filename.concat base "a") in
+    check (list string) "a's entries, directories first" [ "a/b"; "a/a.ml" ] (paths nodes);
+    check (list bool) "a directory can be expanded, a file cannot" [ true; false ]
+      (List.map (fun node -> bool_field node "hasChildren") nodes);
+    check (list string) "their parent" [ "a"; "a" ]
+      (List.map (fun node -> string_field node "parent") nodes);
+    check (list int) "their depth" [ 1; 1 ]
+      (List.map (fun node -> int_field node "depth") nodes))
 ;;
 
 let () =
@@ -145,15 +124,7 @@ let () =
             `Quick
             test_other_internal_dirs_still_excluded
         ] )
-    ; ( "RFC-0014 lazy children"
-      , [ test_case
-            "boundary directory reports hasChildren"
-            `Quick
-            test_boundary_directory_is_expandable
-        ; test_case
-            "children scan returns exactly one level"
-            `Quick
-            test_one_level_children_scan
-        ] )
+    ; ( "one level"
+      , [ test_case "exactly the directory's own entries" `Quick test_one_level ] )
     ]
 ;;

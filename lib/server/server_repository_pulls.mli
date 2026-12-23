@@ -6,7 +6,7 @@
     named by runtime.toml [\[repositories\] github_token_file]. Nothing here is
     persisted: GitHub is the source of these facts, so a restart starts at
     [Repository_pulls.Pulls_not_read] and the next read replaces it. The data
-    types, the JSON projection and the published snapshot are in
+    types and the published snapshot are in
     {!Repository_pulls}.
 
     The host and the GraphQL endpoint are operator configuration, not code:

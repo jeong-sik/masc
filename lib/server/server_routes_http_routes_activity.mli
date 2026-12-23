@@ -10,12 +10,6 @@ val http_keeper_caller : unit -> Keeper_access.caller
     the caller its gate admitted, and {!Keeper_access.Unresolved_turn} when
     there is none in a server with accounts. *)
 
-val runtime_prompt_assets_json :
-  prompts_dir:string -> embedded_files:string list -> Yojson.Safe.t list
-(** Read-only managed [*.txt] prompt assets. [embedded_files] is the binary
-    inventory; content is read from the synchronized runtime prompt directory
-    so an absent projection remains observable to operator clients. *)
-
 val wake_keepers_after_runtime_param_change :
   base_path:string ->
   param_key:string ->

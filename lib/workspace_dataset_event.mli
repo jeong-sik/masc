@@ -40,7 +40,7 @@ val browser_scope_of_fields :
 
 type dataset =
   | Repositories
-      (** The repository catalog, read by [GET /api/v1/repositories]. *)
+      (** The repository catalog, read by [Query.repositories]. *)
   | Candle_ledger
       (** A Candle ledger append attempt invalidated economy reads. *)
   | Candle_shop_receipts

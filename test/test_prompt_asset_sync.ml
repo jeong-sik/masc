@@ -641,14 +641,9 @@ let check_next_release_installs ~name ~base ~prompts ~file ~preserved =
   Fun.protect ~finally:Prompt_registry.clear (fun () ->
       Prompt_registry.set_markdown_dir prompts;
       let keys =
-        List.filter_map
-          (function
-            | `Assoc fields ->
-              (match List.assoc_opt "key" fields with
-               | Some (`String key) -> Some key
-               | Some _ | None -> None)
-            | _ -> None)
-          (Prompt_registry.list_prompts ())
+        List.map
+          (fun (item : Prompt_registry.listed_prompt) -> item.key)
+          (Prompt_registry.list_prompt_items ())
       in
       check bool (name ^ ": the registry reads the managed prompt") true
         (List.mem "curator" keys);

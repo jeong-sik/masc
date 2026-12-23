@@ -1,4 +1,3 @@
-module R = Login_routes
 module Client = Runtime_setup_login_client
 
 type calls =
@@ -116,47 +115,6 @@ let of_config (config : Runtime_schema.config) =
     config.providers
 ;;
 
-let refusal_code : Runtime_account_access.native_refusal -> string = function
-  | Runtime_account_access.Native_unpublished -> "native_unpublished"
-  | Runtime_account_access.Native_tools_reach_other_homes (_ : Runtime_native_tools.posture) ->
-    "native_tools_reach_other_homes"
-  | Runtime_account_access.Native_tools_reach_person_homes (_ : Runtime_native_tools.posture) ->
-    "native_tools_reach_person_homes"
-  | Runtime_account_access.Person_homes_unread _ -> "person_homes_unread"
-;;
-
-let calls_fields = function
-  | Allowed -> [ "calls", `String "allowed" ]
-  | Refused refusal -> [ "calls", `String "refused"; "refusal", `String (refusal_code refusal) ]
-;;
-
-let connect_json ~takes_login ~takes_key =
-  let entries =
-    (if takes_login then [ `String "login" ] else [])
-    @ (if takes_key then [ `String "key" ] else [])
-  in
-  `List entries
-;;
-
-let model_json { model; efforts; thinking_switch } =
-  let effort level = `String (Llm_provider.Reasoning_effort.to_string level) in
-  `Assoc
-    [ "model", `String model
-    ; "efforts", Option.fold efforts ~none:`Null ~some:(fun levels -> `List (List.map effort levels))
-    ; "thinking_switch", `Bool thinking_switch
-    ]
-;;
-
-let integration_json { integration_id; display_name; models; calls; takes_login; takes_key } =
-  `Assoc
-    ([ "integration_id", `String integration_id
-     ; "display_name", `String display_name
-     ; "connect", connect_json ~takes_login ~takes_key
-     ; "models", `List (List.map model_json models)
-     ]
-     @ calls_fields calls)
-;;
-
 type start_note =
   | Access_unpublished
   | No_person_provider
@@ -230,14 +188,4 @@ let start_lines ~base_path =
 let read ~base_path =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Result.map of_config (Server_runtime_setup_actions.config ~base_path))
-;;
-
-let path = "/api/v1/auth/integrations"
-
-let answer ~base_path =
-  match read ~base_path with
-  | Error error ->
-    R.json R.Service_unavailable_503 [ "error", `String (Server_runtime_setup_actions.error_message error) ]
-  | Ok integrations ->
-    R.json R.Ok_200 [ "integrations", `List (List.map integration_json integrations) ]
 ;;

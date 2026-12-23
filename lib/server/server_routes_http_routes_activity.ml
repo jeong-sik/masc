@@ -9,14 +9,6 @@ module Server_activity_http = Server_activity_http
 module Common = Server_routes_http_common
 module Runtime = Server_routes_http_runtime
 
-(* Runtime prompt assets intentionally stay outside [Prompt_registry]: they
-   have no frontmatter contract, so the prompt editor cannot override them.
-   The autonomous wake prompt takes its override from
-   runtime.toml instead.  The prompt sync
-   owns the runtime directory, so enumerate the binary's [*.txt] inventory
-   and then read the runtime projection.  A missing file stays visible rather
-   than being silently omitted; that is the useful signal after a failed sync.
-*)
 let validate_write_workspace ~config args =
   match Workspace.validate_expected_workspace ~config args with
   | Ok args -> Ok args
@@ -30,54 +22,6 @@ let validate_goal_workspace ~config = function
   | `Assoc fields as args when List.mem_assoc "expected_workspace" fields ->
       validate_write_workspace ~config args
   | _ -> Error "expected_workspace precondition is required"
-
-let runtime_prompt_assets_json ~prompts_dir ~embedded_files =
-  let prefix = "prompts/" in
-  let prefix_length = String.length prefix in
-  embedded_files
-  |> List.filter_map (fun embedded_path ->
-    if String.starts_with ~prefix embedded_path
-       && Filename.check_suffix embedded_path ".txt"
-    then
-      let relative =
-        String.sub embedded_path prefix_length
-          (String.length embedded_path - prefix_length)
-      in
-      let file_path = Filename.concat prompts_dir relative in
-      let value = Fs_compat.load_file_opt file_path in
-      let char_count =
-        match value with
-        | Some text -> String.length text
-        | None -> 0
-      in
-      Some
-        (`Assoc
-           [ ("path", `String relative)
-           ; ("file_path", `String file_path)
-           ; ("value", `String (Option.value ~default:"" value))
-           ; ("file_exists", `Bool (Option.is_some value))
-           ; ("char_count", `Int char_count)
-           ])
-    else None)
-  |> List.sort (fun left right ->
-    let path = function
-      | `Assoc fields ->
-        (match List.assoc_opt "path" fields with Some (`String value) -> value | _ -> "")
-      | _ -> ""
-    in
-    String.compare (path left) (path right))
-;;
-
-let prompt_catalog_json () =
-  let runtime_assets =
-    runtime_prompt_assets_json
-      ~prompts_dir:(Config_dir_resolver.prompts_dir ())
-      ~embedded_files:Embedded_config.file_list
-  in
-  match Prompt_registry.prompts_json () with
-  | `Assoc fields -> `Assoc (("runtime_assets", `List runtime_assets) :: fields)
-  | json -> json
-;;
 
 let activity_result_json ~ok ~message =
   `Assoc [ ("ok", `Bool ok); ("message", `String message) ]
@@ -687,47 +631,6 @@ let add_routes router =
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/activity/events" (fun state req reqd ->
          respond_activity_events ~state req reqd
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/params" (fun _state _req reqd ->
-         let params = Runtime_params.registry () in
-         let meta_to_json = function
-           | None -> `Null
-           | Some (m : Runtime_params.param_meta) ->
-               `Assoc ([
-                 ("description", `String m.description);
-                 ("value_type", `String m.value_type);
-               ]
-               @ (match m.min_value with Some v -> [("min_value", v)] | None -> [])
-               @ (match m.max_value with Some v -> [("max_value", v)] | None -> [])
-               (* Absent rather than empty when the value is not drawn from a
-                  closed set, matching how the bounds above go missing. *)
-               @ (match m.choices with
-                  | [] -> []
-                  | choices ->
-                      [("choices", `List (List.map (fun c -> `String c) choices))]))
-         in
-         let items =
-           List.map
-             (fun (key, current, default, has_override, meta) ->
-               `Assoc
-                 [
-                   ("key", `String key);
-                   ("current", current);
-                   ("default", default);
-                   ("has_override", `Bool has_override);
-                   ("meta", meta_to_json meta);
-                 ])
-             params
-         in
-         let surfaces = Runtime_settings.surfaces_json () in
-         let json =
-           `Assoc
-             [
-               ("parameters", `List items);
-               ("surfaces", surfaces);
-             ]
-         in
-         Http.Response.json_value json reqd
-       )
 
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun _state req reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
@@ -938,24 +841,6 @@ let add_routes router =
              respond_json_value_with_cors ~status:`Internal_server_error request reqd
                (activity_result_json ~ok:false ~message:Http_error_body.internal_server_error)
          )
-       )
-
-  (* Prompt Registry API *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/prompts" (fun _state _req reqd ->
-         let json = prompt_catalog_json () in
-         Http.Response.json_value json reqd
-       )
-
-  (* Skill catalog API: projection only. Bootstrap and runtime-config apply
-     publish the workspace snapshot; this read never scans the filesystem or
-     recomputes a competing catalog. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/skills" (fun state _req reqd ->
-         let config = Mcp_server.workspace_config state in
-         let json =
-           Skill_catalog_view.to_yojson
-             (Skill_catalog_view.read ~base_path:config.Workspace.base_path)
-         in
-         Http.Response.json_value json reqd
        )
 
   |> Server_route.post (Server_route.Tool { tool_name = "masc_prompt_override" }) "/api/v1/prompts" (fun state request reqd ->

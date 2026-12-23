@@ -3,11 +3,6 @@ type tier =
   | Every_term
 [@@deriving enumerate]
 
-let tier_label = function
-  | Whole_query -> "whole_query"
-  | Every_term -> "every_term"
-;;
-
 type snippet =
   { line : int
   ; text : string
@@ -26,9 +21,7 @@ type t =
   ; hits : hit list
   }
 
-type error =
-  | Blank_query
-  | Pages_unavailable of string
+type error = Blank_query
 
 let default_limit = 30
 let max_limit = 100
@@ -130,46 +123,4 @@ let search_loaded ?(limit = default_limit) ~query pages =
       |> List.take limit
     in
     Ok { query; limit; hits })
-;;
-
-let search ?(limit = default_limit) ~base_path ~query () =
-  match Wiki_pages.load ~base_path with
-  | Error msg -> Error (Pages_unavailable msg)
-  | Ok pages -> search_loaded ~limit ~query pages
-;;
-
-let to_json (t : t) =
-  let results =
-    List.map
-      (fun (h : hit) ->
-         let p = h.page in
-         `Assoc
-           [ "slug", `String p.slug
-           ; "title", `String (p.fm.title :> string)
-           ; "summary", `String (p.fm.summary :> string)
-           ; "source", `String (Wiki_page.source_to_string p.fm.source)
-           ; "updated", `String p.updated
-           ; "revision", `Int p.fm.revision
-           ; ( "tags"
-             , `List
-                 (List.map
-                    (fun (t : Wiki_page.Tag.t) -> `String (t :> string))
-                    p.fm.tags) )
-           ; "score", `Float h.score
-           ; "match_tier", `String (tier_label h.tier)
-           ; ( "snippets"
-             , `List
-                 (List.map
-                    (fun (s : snippet) ->
-                       `Assoc [ "line", `Int s.line; "text", `String s.text ])
-                    h.snippets) )
-           ])
-      t.hits
-  in
-  `Assoc
-    [ "query", `String t.query
-    ; "count", `Int (List.length results)
-    ; "limit", `Int t.limit
-    ; "results", `List results
-    ]
 ;;

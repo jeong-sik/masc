@@ -21,8 +21,6 @@ type unreadable_request = {
   unreadable_detail: string;
 }
 
-val unreadable_to_yojson : unreadable_request -> Yojson.Safe.t
-
 type verification_request = {
   id: string;
   task_id: string;

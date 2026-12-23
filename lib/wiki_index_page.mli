@@ -1,16 +1,12 @@
 (** The wiki index, as the dashboard and the TUI read it.
 
-    The route [GET /api/v1/wiki] and the GraphQL field [Query.wikiIndex] answer
-    from {!read}, so the two cannot count, filter or order one wiki differently.
-    The page rows, the tag and source tallies and the lint summary are
+    The GraphQL field [Query.wikiIndex] answers from {!read}. The page rows, the tag and source tallies and the lint summary are
     computed here; {!Wiki_lint_page.analyse} supplies the pages and findings. *)
 
 type sort_order =
   | Sort_title
   | Sort_updated
   | Sort_rank
-
-val sort_order_of_string : string -> sort_order option
 
 type page_row =
   { slug : string
@@ -71,6 +67,3 @@ val read
   -> (t, error) result
 (** [tag] matches case-insensitively and [source] exactly; both narrow [pages]
     only. [sort] defaults to {!Sort_title}. *)
-
-val to_json : t -> Yojson.Safe.t
-(** The body of [GET /api/v1/wiki]. *)

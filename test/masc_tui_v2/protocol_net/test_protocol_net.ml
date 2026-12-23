@@ -7564,7 +7564,7 @@ let test_wave3_live_wire_codecs () =
   let ws_nodes =
     expect_ok "decode_workspace_children (live bare array)"
       (Wire_infra.decode_workspace_children
-         (parse_json {|[{ "path": "lib", "label": "lib", "depth": 0, "parent": "", "hasChildren": true, "diff": "M" }, { "path": "lib/main.ml", "label": "main.ml", "depth": 1, "parent": "lib", "hasChildren": false }]|}))
+         (parse_json {|[{ "path": "lib", "label": "lib", "depth": 0, "parent": "", "hasChildren": true }, { "path": "lib/main.ml", "label": "main.ml", "depth": 1, "parent": "lib", "hasChildren": false }]|}))
   in
   Alcotest.(check int) "2 workspace tree nodes" 2 (List.length ws_nodes);
   let ws_files =
@@ -10763,7 +10763,7 @@ let test_layer2_keeper_diagnostics_and_observer () =
         "expected Keeper_waiting_inventory_changed for non-chat queue_kind"
 
 let test_layer3_repos_pulls_observation_and_board_meta () =
-  (* 1. Repository open PRs decoder against live Repository_pulls.snapshot_to_yojson *)
+  (* 1. Repository open PRs decoder *)
   let pulls_json =
     parse_json
       {|{

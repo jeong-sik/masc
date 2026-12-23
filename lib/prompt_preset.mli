@@ -66,7 +66,6 @@ type default_comparison =
       (** Prompt key, saved revision, current revision; absent means no default body. *)
 
 val compare_defaults : snapshot -> default_comparison
-val default_comparison_to_json : default_comparison -> Yojson.Safe.t
 
 type restore_report =
   { restored : string
@@ -234,12 +233,6 @@ val runtime_of_text :
 val manifest_of_snapshot : snapshot -> manifest
 val manifest_to_json : manifest -> Yojson.Safe.t
 
-val snapshot_to_json : snapshot -> Yojson.Safe.t
-(** Everything a preset would change, named rather than counted.
-
-    A manifest says "one override, ten keepers". That is not enough to decide
-    whether to apply it: which override, and which ten. Restoring is the only
-    way to find out, and restoring is the thing being decided. *)
 val report_to_json : restore_report -> Yojson.Safe.t
 
 val same_settings : snapshot -> snapshot -> bool

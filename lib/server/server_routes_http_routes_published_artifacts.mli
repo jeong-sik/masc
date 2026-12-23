@@ -24,7 +24,6 @@ type read_result = Private | Response of response
     replaces the message and each diagnostic with a fixed one. *)
 type host_detail = Shown | Withheld
 
-val list : host_detail:host_detail -> base_path:string -> response
 val read :
   host_detail:host_detail ->
   base_path:string ->
@@ -32,7 +31,6 @@ val read :
   request:Httpun.Request.t ->
   read_result
 val publish : config:Workspace.config -> actor:string -> body:string -> response
-val list_checks : base_path:string -> response
 val set_check : config:Workspace.config -> actor:string -> body:string -> response
 val set_share : config:Workspace.config -> body:string -> response
 (** Shared transport-independent operations. Callers apply the same

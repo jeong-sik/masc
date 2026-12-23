@@ -167,11 +167,6 @@ let embed_kind_to_string = function
   | Embed_artifact -> "artifact"
 ;;
 
-let embed_syntax_to_string = function
-  | Obsidian_embed -> "obsidian"
-  | Markdown_media -> "markdown_media"
-;;
-
 let is_valid_media_token = Media_ref_scan.is_valid_media_token
 
 let classify_wiki_embed raw =

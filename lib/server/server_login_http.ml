@@ -738,20 +738,6 @@ let replace_key_of_account t ~base_path request reqd =
           (Server_key_account.replace ~person:(person_of t person) ~base_path ~provider_account_id ~body))))
 ;;
 
-let provider_accounts t ~base_path request reqd =
-  as_person t request reqd (fun state person ->
-    match R.require_expected_user (expected_user request) person.user_id with
-    | Error answer -> respond reqd answer
-    | Ok () ->
-      let config = Result.to_option (Server_runtime_setup_actions.config ~base_path) in
-      respond reqd (Auth_preview.provider_accounts ~base_path ~config state person))
-;;
-
-let integrations t ~base_path request reqd =
-  as_person t request reqd (fun (_ : Authz_state.t) (_ : Auth_preview.person) ->
-    respond reqd (Server_person_integrations.answer ~base_path))
-;;
-
 let as_keeper_owner t request reqd f = as_gated t ~gate:Auth_preview.keeper_owner request reqd f
 
 let keepers t request reqd =
@@ -948,8 +934,6 @@ let add_person_routes t ~sw ~env ~base_path ~observer_cursor router =
   |> Server_route.post access local_login_path (local_login t ~links ~base_path)
   |> Server_route.post access local_login_links_path (local_login_link t ~links ~base_path)
   |> Server_route.get access whoami_path (whoami t ~observer_cursor)
-  |> Server_route.get access Auth_preview.provider_accounts_path (provider_accounts t ~base_path)
-  |> Server_route.get access Server_person_integrations.path (integrations t ~base_path)
   |> Server_route.post access Auth_preview.connect_path (connect t ~base_path)
   |> Server_route.post access Auth_preview.verify_path (verify t ~base_path)
   |> Server_route.get access Auth_preview_keeper.keepers_path (keepers t)

@@ -5,9 +5,8 @@
 
     Reads [<base_path>/.masc/verifications/*.json] via
     {!Verification.list_projected} and, for the awaiting view, the backlog.
-    No mutation, no network. The Dashboard's JSON and the GraphQL
-    [Query.verificationRequests] are both written from {!read_page}. *)
-
+    No mutation, no network. [Query.verificationRequests] answers from
+    {!read_page}. *)
 
 module V = Verification
 
@@ -56,25 +55,6 @@ type requested_view =
   | Ask_all
 [@@deriving enumerate]
 
-let requested_view_to_string = function
-  | Ask_awaiting -> "awaiting"
-  | Ask_all -> "all"
-
-(** An unrecognised name is refused rather than defaulted. A caller that
-    misspells the parameter and silently receives the whole history has been
-    told nothing, and the history is the larger and more misleading of the two
-    answers. *)
-let requested_view_of_string = function
-  | "awaiting" -> Ok Ask_awaiting
-  | "all" -> Ok Ask_all
-  | other ->
-    Error
-      (Printf.sprintf
-         "unknown view %S: expected %S or %S"
-         other
-         (requested_view_to_string Ask_awaiting)
-         (requested_view_to_string Ask_all))
-
 (** What the backlog is waiting on, read by the caller and handed in.
 
     This module reads the request store and nothing else, so the join key
@@ -104,10 +84,6 @@ type awaiting_join =
 type queue_view =
   | Awaiting_operator of awaiting_join
   | All_requests
-
-let queue_view_requested = function
-  | Awaiting_operator _ -> Ask_awaiting
-  | All_requests -> Ask_all
 
 (** The request id each awaiting task is waiting on.
 
@@ -494,10 +470,7 @@ let review_observation (listed : listed) : observed =
 (** One page of the projection: the requests newest first, the counts beside
     them, and what the view and the scan could not account for. *)
 type page =
-  { view : requested_view
-  ; limit : int
-  ; total : int
-  ; offset : int
+  { total : int
   ; truncated : bool
   ; requests : observed list
   ; awaiting : awaiting_report option
@@ -564,10 +537,7 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
     (fun { rows; read; awaiting } ->
   let sorted, total = sorted_for_page ~view rows task_id in
   let shown = sorted |> List.drop offset |> take limit in
-  { view = queue_view_requested view
-  ; limit
-  ; total
-  ; offset
+  { total
   ; (* Whether a further page exists, computed here so a reader does not have
        to derive it from three numbers and get the boundary wrong. *)
     truncated = total > offset + List.length shown

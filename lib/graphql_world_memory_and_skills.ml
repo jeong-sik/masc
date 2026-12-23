@@ -29,8 +29,7 @@ let make_fields (type ctx)
     (* ------------------------------------------------------------------------- *)
 
     (* The two questions the request store answers: what waits on an operator, and
-       what was ever submitted. The names are the ones the route's [view] takes,
-       upper-cased. *)
+       what was ever submitted. *)
     let verification_requests_view_name = function
       | Verification_requests_page.Ask_awaiting -> "AWAITING"
       | Verification_requests_page.Ask_all -> "ALL"
@@ -191,8 +190,7 @@ let make_fields (type ctx)
           ]
 
     (* ------------------------------------------------------------------------- *)
-    (* World Memory: what [GET /api/v1/memory/world] answers, read from the same *)
-    (* World_memory_view. Only what a screen draws: the shared active claims,    *)
+    (* World Memory, read from World_memory_view. Only what a screen draws: the shared active claims,    *)
     (* their edges and contradictions, the digest, and each Librarian writer.    *)
     (* ------------------------------------------------------------------------- *)
 
@@ -804,7 +802,7 @@ let make_fields (type ctx)
           ]
 
     (* ------------------------------------------------------------------------- *)
-    (* Skill catalog: what [GET /api/v1/skills] shows, as typed fields.          *)
+    (* Skill catalog, as typed fields.                                           *)
     (* ------------------------------------------------------------------------- *)
 
     let skill_identity_typ =

@@ -1,9 +1,8 @@
 (** The wiki lint, as the dashboard and the TUI read it.
 
-    The route [GET /api/v1/wiki/lint] and the GraphQL field [Query.wikiLint]
-    answer from {!read}, so the two cannot count or order the same wiki
-    differently. {!Wiki_lint} holds the rules; this module reads the pages and
-    the log, runs them, and adds the duplicate-title check. *)
+    The GraphQL field [Query.wikiLint] answers from {!read}. {!Wiki_lint} holds
+    the rules; this module reads the pages and the log, runs them, and adds the
+    duplicate-title check. *)
 
 type duplicate_title_candidate =
   { page_a : string
@@ -19,18 +18,12 @@ val detect_duplicate_titles :
     Detects exact case/whitespace-normalized title duplicates and high token
     Jaccard overlap via {!Wiki_rank.terms}. *)
 
-val duplicate_candidate_to_json : duplicate_title_candidate -> Yojson.Safe.t
-
 val graph_of_loaded : Wiki_pages.loaded_page list -> Wiki_graph.t
 (** The link graph over every loaded page; a page that does not read is a node
     of its own kind. *)
 
 val artifact_exists_in : base_path:string -> string -> (bool, string) result
 (** Whether a published artifact exists. The error is the store's own message. *)
-
-val finding_to_json : Wiki_lint.finding -> Yojson.Safe.t
-(** One finding as the route writes it: [kind], [subject], then the fields of
-    that kind. *)
 
 type finding_view =
   { kind : Wiki_lint.kind
@@ -104,6 +97,3 @@ type error =
 val read : ?page:string -> base_path:string -> unit -> (t, error) result
 (** Lints the whole wiki, or only the findings and duplicate candidates that
     name [page]. The log is read before the pages, as {!Tool_wiki} does. *)
-
-val to_json : t -> Yojson.Safe.t
-(** The body of [GET /api/v1/wiki/lint]. *)

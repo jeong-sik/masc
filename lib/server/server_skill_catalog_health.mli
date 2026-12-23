@@ -3,8 +3,7 @@
     A Skill configuration the catalog cannot use drops every source, so every
     Keeper sees no Skills. Boot does not stop for it, and saving a corrected
     runtime.toml republishes the catalog, so the operator is told here instead
-    of by a boot gate. Before this the state showed only in [/api/v1/skills]
-    and [/health] stayed ok (#39269). *)
+    of by a boot gate (#39269). *)
 
 val to_yojson :
   (Server_skill_snapshot_runtime.lookup, Server_skill_snapshot_runtime.error) result ->

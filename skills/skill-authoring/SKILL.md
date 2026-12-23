@@ -31,7 +31,7 @@ To pin the source and revision, pass `reference.identity` as `identity` and
 capability search result.
 
 If a published Skill is missing, check the candidate diagnostics in
-`/api/v1/skills` and the Keeper's configured Skill names.
+GraphQL `Query.skills` and the Keeper's configured Skill names.
 
 Write a description as what it does, then when to use it, with the words a Keeper
 would have in mind first. Third person. At most 1024 characters. If a neighbouring

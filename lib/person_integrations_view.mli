@@ -1,7 +1,5 @@
-(** What a person may connect, as typed values: the answer of
-    [GET /api/v1/auth/integrations] without its JSON. [Query.personIntegrations]
-    reads it. The codes of the REST answer are these constructors in lower
-    case ([connect] and [refusal]), so the two answers say the same words. *)
+(** What a person may connect, as typed values. [Query.personIntegrations]
+    reads it. *)
 
 (** How a person connects an integration. *)
 type connect =
@@ -33,7 +31,7 @@ type model = Server_person_integrations.model =
 type integration =
   { integration_id : string
   ; display_name : string
-  ; connect : connect list  (** Login first, then key, as the REST answer lists them. *)
+  ; connect : connect list  (** Login first, then key. *)
   ; models : model list  (** The one to ask first comes first. *)
   ; calls : calls
   }

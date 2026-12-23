@@ -193,7 +193,12 @@ let test_extract_embeds_and_media_refs () =
     ; "markdown_media"
     ; "obsidian"
     ]
-    (List.map (fun (e : L.embed) -> L.embed_syntax_to_string e.syntax) embeds);
+    (List.map
+       (fun (e : L.embed) ->
+          match e.syntax with
+          | L.Obsidian_embed -> "obsidian"
+          | L.Markdown_media -> "markdown_media")
+       embeds);
   check
     (list int)
     "lines"

@@ -39,10 +39,10 @@ val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** Builds [Query.sandboxes] and [Query.keeperSandbox] once with the schema.
-    - [Query.sandboxes] exposes the fleet sandbox inventory
-      ([/api/v1/infra/sandboxes]) to [CanAdmin] callers.
+    - [Query.sandboxes] exposes the fleet sandbox inventory to [CanAdmin]
+      callers.
     - [Query.keeperSandbox(keeper: String!)] exposes per-Keeper sandbox
-      telemetry ([/api/v1/infra/sandboxes/:keeper]) to [CanReadState] callers
+      telemetry to [CanReadState] callers
       that pass {!Keeper_access.check} at scope
       {!Keeper_access_scope.Sandbox_or_stop} and
       {!Keeper_access.pat_allows_keeper_mutation}; fails closed when

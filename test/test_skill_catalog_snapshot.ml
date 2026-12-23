@@ -208,63 +208,6 @@ let test_precedence_and_exact_identity () =
   | _ -> fail "expected two configured sources"
 ;;
 
-(* Verify the snapshot's public JSON serialization preserves every shadow,
-   winner first. *)
-let test_the_tui_reads_the_shadows_this_snapshot_writes () =
-  let config = parse_config (config_text two_sources) in
-  let first = candidate ~directory:"review" (document ~name:"review" ~description:"First" ~body:"first body") in
-  let second = candidate ~directory:"review" (document ~name:"review" ~description:"Second" ~body:"second body") in
-  let snapshot =
-    configured_snapshot
-      ~config
-      (scans ~base_path:"/workspace" config [ [ first ]; [ second ] ])
-  in
-  let pub = Snapshot.to_public_yojson snapshot in
-  let sides winner shadowed =
-    ( Reference.identity_source_id_to_string winner
-      ^ "/" ^ Reference.identity_package_id_to_string winner
-    , Reference.identity_source_id_to_string shadowed
-      ^ "/" ^ Reference.identity_package_id_to_string shadowed )
-  in
-  let open Yojson.Safe.Util in
-  let wire_shadows =
-    pub |> member "shadows" |> to_list
-    |> List.map (fun row ->
-      let id_str obj =
-        (obj |> member "source_id" |> to_string)
-        ^ "/"
-        ^ (obj |> member "package_id" |> to_string)
-      in
-      (id_str (member "winner" row), id_str (member "shadowed" row)))
-  in
-  check (list (pair string string))
-    "the public snapshot keeps every shadow, winner first"
-    (List.map
-       (fun (shadow : Snapshot.shadow) -> sides shadow.winner shadow.shadowed)
-       (Snapshot.shadows snapshot))
-    wire_shadows;
-  check int "the fixture carries one shadow" 1 (List.length wire_shadows)
-
-(* GET /api/v1/skills reports the list shape the workspace runs with. *)
-let test_public_projection_reports_the_available_list () =
-  let reported skills_lines =
-    let config =
-      parse_config
-        (config_text ~skills_lines (source_row ~id:"only" ~path:"skills"))
-    in
-    configured_snapshot ~config (scans ~base_path:"/workspace" config [ [] ])
-    |> Snapshot.to_public_yojson
-    |> fun public ->
-    let open Yojson.Safe.Util in
-    public |> member "config" |> member "available_list" |> to_string
-  in
-  check string "an absent key reports names" "names" (reported "");
-  check string
-    "names-and-descriptions is reported as written"
-    "names-and-descriptions"
-    (reported "available-list = \"names-and-descriptions\"\n")
-;;
-
 let test_reversing_sources_reverses_winner () =
   let reversed_sources =
     source_row ~id:"second" ~path:"second-skills"
@@ -444,100 +387,6 @@ let test_exact_duplicate_is_rejected () =
   | _ -> fail "duplicate rejection count changed"
 ;;
 
-let test_public_projection_redacts_private_content () =
-  let config =
-    parse_config (config_text (source_row ~id:"only" ~path:"skills"))
-  in
-  let private_body = "PRIVATE_SKILL_BODY" in
-  let entry = candidate ~directory:"private" (document ~name:"private" ~description:"Private" ~body:private_body) in
-  let snapshot =
-    configured_snapshot
-      ~config
-      (scans ~base_path:"/private/host/workspace" config [ [ entry ] ])
-  in
-  let public = Snapshot.to_public_yojson snapshot |> Yojson.Safe.to_string in
-  check bool "body redacted" false (String_util.contains_substring public private_body);
-  check bool
-    "resolved host path redacted"
-    false
-    (String_util.contains_substring public "/private/host/workspace")
-;;
-
-let test_public_projection_exposes_document_rejection () =
-  let config =
-    parse_config (config_text (source_row ~id:"only" ~path:"skills"))
-  in
-  let mismatched =
-    candidate
-      ~directory:"directory-name"
-      (document
-         ~name:"declared-name"
-         ~description:"Keep a mismatched skill usable."
-         ~body:"body")
-  in
-  let public_json =
-    configured_snapshot
-      ~config
-      (scans ~base_path:"/workspace" config [ [ mismatched ] ])
-    |> Snapshot.to_public_yojson
-  in
-  let diagnostics =
-    match public_json with
-    | `Assoc fields ->
-      (match List.assoc_opt "rejections" fields with
-       | Some (`List [ `Assoc rejection_fields ]) ->
-         (match List.assoc_opt "reason" rejection_fields with
-          | Some (`Assoc reason_fields) ->
-            (match List.assoc_opt "diagnostics" reason_fields with
-             | Some (`List values) -> values
-             | _ -> fail "public rejection has no diagnostics array")
-          | _ -> fail "public rejection has no typed reason")
-       | _ -> fail "public snapshot does not contain exactly one rejection")
-    | _ -> fail "public snapshot is not an object"
-  in
-  check
-    (list (testable Yojson.Safe.pp Yojson.Safe.equal))
-    "the reason is public"
-    [ `Assoc
-        [ "code", `String "name_mismatch"
-        ; ( "message"
-          , `String
-              "SKILL.md name \"declared-name\" does not match directory \"directory-name\"" )
-        ; "declared", `String "declared-name"
-        ; "directory", `String "directory-name"
-        ]
-    ]
-    diagnostics
-;;
-
-let test_public_projection_redacts_absolute_config_path () =
-  let text =
-    config_text
-      "[[skills.sources]]\nid = \"absolute\"\nanchor = \"absolute\"\npath = \"/private/host/skills\"\naccess = \"read-write\"\n"
-  in
-  let config = parse_config text in
-  let source = List.hd config.Skill_source_config.sources in
-  let resolved =
-    Skill_source_config.resolve ~base_path:"/workspace" ~user_home:None source
-  in
-  let scan =
-    { Snapshot.source = resolved
-    ; observation =
-        Source_ready { resolved_path = "/private/host/skills"; candidates = 0 }
-    ; candidates = []
-    }
-  in
-  let public =
-    configured_snapshot ~config [ scan ]
-    |> Snapshot.to_public_yojson
-    |> Yojson.Safe.to_string
-  in
-  check bool
-    "absolute configured path redacted"
-    false
-    (String_util.contains_substring public "/private/host/skills")
-;;
-
 let test_package_id_is_one_path_segment () =
   check bool "plain package" true (Result.is_ok (Snapshot.package_id_of_directory "package"));
   check bool "parent rejected" true (Result.is_error (Snapshot.package_id_of_directory ".."));
@@ -698,10 +547,6 @@ let () =
     [ ( "snapshot"
       , [ test_case "precedence and exact identity" `Quick
             test_precedence_and_exact_identity
-        ; test_case "the TUI reads the shadows this snapshot writes" `Quick
-            test_the_tui_reads_the_shadows_this_snapshot_writes
-        ; test_case "public projection reports the available list" `Quick
-            test_public_projection_reports_the_available_list
         ; test_case "reversed source order" `Quick
             test_reversing_sources_reverses_winner
         ; test_case "scan order cannot override config" `Quick
@@ -712,12 +557,6 @@ let () =
             test_malformed_sibling_does_not_drop_valid
         ; test_case "revision semantics" `Quick test_revisions_track_only_skill_truth
         ; test_case "exact duplicate" `Quick test_exact_duplicate_is_rejected
-        ; test_case "public projection redaction" `Quick
-            test_public_projection_redacts_private_content
-        ; test_case "public document rejection" `Quick
-            test_public_projection_exposes_document_rejection
-        ; test_case "absolute path redaction" `Quick
-            test_public_projection_redacts_absolute_config_path
         ; test_case "package id" `Quick test_package_id_is_one_path_segment
         ; test_case "effective entries drop the shadowed one" `Quick
             test_effective_entries_drop_the_shadowed_one

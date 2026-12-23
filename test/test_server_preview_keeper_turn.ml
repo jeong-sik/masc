@@ -262,17 +262,25 @@ tools-support = true
 |}
 ;;
 
-(* What an answer of the list says of each provider: its id, whether its
-   models are called here, and the refusal when they are not. *)
-let calls_listed body =
-  let open Yojson.Safe.Util in
-  Yojson.Safe.from_string body
-  |> member "integrations"
-  |> to_list
-  |> List.map (fun row ->
-    ( to_string (member "integration_id" row)
-    , to_string (member "calls" row)
-    , to_string_option (member "refusal" row) ))
+(* What the list says of each provider: its id, and the refusal when its models
+   are not called here. *)
+let calls_listed ~base_path =
+  Person_integrations_view.load ~base_path
+  |> Result.map
+       (List.map (fun (row : Person_integrations_view.integration) ->
+          ( row.integration_id
+          , match row.calls with
+            | Person_integrations_view.Allowed -> None
+            | Person_integrations_view.Refused refusal -> Some refusal )))
+;;
+
+let calls_listing =
+  let refusal =
+    Alcotest.testable
+      (fun out (_ : Person_integrations_view.refusal) -> Format.pp_print_string out "refused")
+      ( = )
+  in
+  Alcotest.(result (list (pair string (option refusal))) string)
 ;;
 
 type someone =
@@ -668,15 +676,13 @@ let test_turn () =
         (* What the page of a person is told before any call (plan L2a): the
            Claude Code model runs here, and the Codex one is refused for the
            native tools that refuse Carol's turn below. *)
-        let calls = Alcotest.(list (triple string string (option string))) in
-        Alcotest.(check (pair int calls))
+        Alcotest.check calls_listing
           "the integrations a person is offered"
-          ( 200
-          , [ "claude_code", "allowed", None
-            ; "codex", "refused", Some "native_tools_reach_other_homes"
-            ] )
-          (let { R.status; headers = _; body } = Server_person_integrations.answer ~base_path in
-           R.status_code status, calls_listed body);
+          (Ok
+             [ "claude_code", None
+             ; "codex", Some Person_integrations_view.Native_tools_reach_other_homes
+             ])
+          (calls_listed ~base_path);
         (* A person logs in to the official clients that keep their credential
            in the home of the account, and gives a key to a server that takes
            one. *)
@@ -749,7 +755,7 @@ let test_turn () =
                    offer.integration_id
                    (Access.native_refusal_to_string refusal))
              offered);
-        (* The route reads the runtime.toml of the base path it is given. *)
+        (* The list reads the runtime.toml of the base path it is given. *)
         (let every_kind_base = Filename.concat root "every-kind" in
          let config =
            Filename.concat (Common.masc_dir_from_base_path ~base_path:every_kind_base) "config"
@@ -774,18 +780,17 @@ let test_turn () =
              in
              Alcotest.(check bool) "login reports a missing working directory" true
                (target = Error missing_directory);
-             Server_person_integrations.answer ~base_path:every_kind_base)
+             calls_listed ~base_path:every_kind_base)
          in
-         Alcotest.(check (pair int calls))
+         Alcotest.check calls_listing
            "integration listing remains available when the login working directory is gone"
-           ( 200
-           , [ "claude_code", "allowed", None
-             ; "codex", "refused", Some "native_tools_reach_other_homes"
-             ; "house", "allowed", None
-             ; "bare", "allowed", None
-             ] )
-           (let { R.status; headers = _; body } = listing in
-            R.status_code status, calls_listed body));
+           (Ok
+              [ "claude_code", None
+              ; "codex", Some Person_integrations_view.Native_tools_reach_other_homes
+              ; "house", None
+              ; "bare", None
+              ])
+           listing);
         (* What a start says of those providers. The catalog does not know the
            bare server and no table describes a model of it, so it is called
            here and offers none. *)

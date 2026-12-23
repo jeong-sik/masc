@@ -315,7 +315,7 @@ workflow. `config/prompts/keeper.md` independently teaches Keepers to inspect th
 native API before judging merge scope. A repository edit does not update a running
 Keeper server. For an operator-requested live change, verify `/health?full=1`'s
 `paths.effective_base_path` and `paths.effective_masc_root`, read the current
-`keeper` entry from `/api/v1/prompts`, preserve its effective text, and set the
+`keeper` entry from GraphQL `Query.prompts`, preserve its effective text, and set the
 operator override through the authenticated prompt API. Read it back and verify
 the durable override. Do not edit managed prompt copies or unrelated Keeper role
 instructions to substitute for a live override.

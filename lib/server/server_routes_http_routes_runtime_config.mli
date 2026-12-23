@@ -22,8 +22,4 @@ module For_testing : sig
     unit
   (** The [tui] table POST after authentication: one parsed change, written
       through Runtime's config commit (RFC-0482 §3.1). *)
-
-  val handle_tui_preferences_get :
-    Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-  (** The [tui] table GET after authentication: the settings only. *)
 end

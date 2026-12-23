@@ -10,10 +10,9 @@ type keeper_tree =
   | Sandbox_tree of string
 
 (** How a request's workspace was resolved. [`Sandbox name] is a Keeper
-    whose tree is in its sandbox: the tree, children, file, files, search,
+    whose tree is in its sandbox: the children, file, files, search,
     branches, worktrees, log, blame and diff routes read it there, git status
-    answers as for a playground (404), the tree carries no diff badges, and a
-    save is refused. *)
+    answers as for a playground (404), and a save is refused. *)
 type source =
   [ `Project
   | `Repository of string
@@ -68,26 +67,6 @@ val classify_workspace_query :
     fallback") without parsing the JSON body. Exposed for unit
     testing. *)
 
-(** Whether git runs on the host over this source's tree. [false] for a
-    Keeper playground, whose repository the Keeper's sandbox writes: files,
-    search, branches, worktrees, log, blame and diff refuse it with 501
-    [workspace_keeper_git_not_run] before any git runs, and its tree carries
-    no diff badges. Its tree and files are still read as files. [false] for a
-    sandbox Keeper's tree too: its files live in the sandbox, not on the host.
-    There a blame or diff first lists the file's earlier contents it reads,
-    and answers 409 [workspace_history_not_in_checkout] without running when
-    the checkout was cloned without some of them. *)
-val host_runs_git :
-  [< `Project
-  | `Repository of string
-  | `RepositoryMissing of string
-  | `RepositoryUnknown of string
-  | `Playground of string
-  | `PlaygroundMissing of string
-  | `KeeperUnknown of string
-  | `Sandbox of string ] ->
-  bool
-
 val source_header : source -> (string * string) list
 
 (** [rel_under base safe] returns the path of [safe] relative to [base],
@@ -101,7 +80,7 @@ val rel_under : string -> string -> string
     be served by the file read routes nor listed in the file tree
     ([.git], [.masc]*, [.env]*, [.ssh], any name containing
     "credentials"). Single SSOT shared by the workspace-file resolver and
-    {!scan_dir}. Exposed for unit testing. *)
+    {!host_level}. Exposed for unit testing. *)
 val component_is_confidential : string -> bool
 
 type path_rejection =
@@ -205,31 +184,23 @@ type workspace_search_error =
   | Search_repository_unavailable
   | Search_failed of string
 
-(** [tree_node_limit_of_query value] applies the workspace tree route's
+(** [tree_node_limit_of_query value] applies the children route's
     [limit] query parameter defaulting and [1, max_tree_node_limit] clamp.
     Invalid or missing values fall back to the route default. Exposed for
     unit testing. *)
 val tree_node_limit_of_query : string option -> int
 
-(** The largest [limit] the tree and children routes honour; a larger request
-    is clamped to it. The TUI asks for exactly this many and treats a full
+(** The largest [limit] the children route honours; a larger request is
+    clamped to it. The TUI asks for exactly this many and treats a full
     page as "more not listed". *)
 val max_tree_node_limit : int
 
-(** [scan_dir ~base ~depth ~max_depth ~max_nodes acc dir] returns at most
-    [max_nodes] tree nodes. The cap prevents a dashboard file-tree request
-    against a large workspace root from monopolizing the server event loop.
-    [diff_by_path], when present, maps relative file paths to compact
-    display badges from git numstat. Exposed for regression testing. *)
-val scan_dir :
-  ?diff_by_path:(string, string) Hashtbl.t ->
-  base:string ->
-  depth:int ->
-  max_depth:int ->
-  max_nodes:int ->
-  Yojson.Safe.t list ->
-  string ->
-  Yojson.Safe.t list
+(** One level of the host directory [dir], under the workspace tree [base], as
+    the children route answers it: at most [max_nodes] nodes at [depth],
+    directories first, without the names the tree never shows. A symlink is
+    listed and cannot be expanded. Exposed for regression testing. *)
+val host_level :
+  base:string -> depth:int -> max_nodes:int -> string -> Yojson.Safe.t list
 
 (** [valid_git_ref s] is [true] iff [s] is a non-empty, ≤256-char string
     drawn from the conservative ref/SHA charset and not starting with
@@ -245,8 +216,6 @@ module For_testing : sig
 
   val observe_workspace_route_failure :
     ?warn_on_failure:bool -> site:string -> path:string -> exn -> unit
-
-  val parse_git_numstat_line : string -> (string * string) option
 
   val repository_owning : base:string -> path:string -> string option
   (** The repository that owns [path], searched upward from the file and
@@ -368,7 +337,7 @@ module For_testing_diff : sig
 end
 
 module For_testing_sandbox : sig
-  (** White-box helper for the tree and children of a Keeper whose tree is
+  (** White-box helper for the children of a Keeper whose tree is
       in its sandbox (#57136). Not part of the stable/public workspace API. *)
 
   (** [nodes_of_listing ~base ~depth ~max_nodes ~dir listing] is [listing]

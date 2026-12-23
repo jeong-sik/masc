@@ -73,15 +73,9 @@ let write ~path changes =
      | Error error -> Alcotest.fail (Voice_setup.error_message error)
      | Ok _revision -> ())
 
-(* The settings the server reads from runtime.toml and sends to the TUI, after
-   the trip over the wire. *)
+(* The settings the server reads from runtime.toml and answers to the TUI. *)
 let read_as_the_tui_starts ~path : Masc.Tui_preference.settings =
-  match
-    Masc.Tui_preference.settings_of_yojson
-      (Masc.Tui_preference.settings_to_yojson (Masc.Tui_preference.read_settings ~path))
-  with
-  | Ok settings -> settings
-  | Error detail -> Alcotest.fail detail
+  Masc.Tui_preference.read_settings ~path
 
 let test_what_the_writer_sets_is_what_the_tui_reads () =
   with_workspace (fun ~base:_ ~path ->

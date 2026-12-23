@@ -1,6 +1,6 @@
 // The subscriptions a signed-in person may connect on the account server, as
-// `GET /api/v1/auth/integrations` lists them
-// (lib/server/server_person_integrations.mli, `answer`): each provider of
+// `Query.personIntegrations` lists them
+// (lib/person_integrations_view.mli): each provider of
 // runtime.toml the person may use, how it is connected (`login` through its
 // official client, `key` with an API key), and whether the server refuses its
 // calls. 계정 → 내 모델 계정 lists them below the accounts the person has

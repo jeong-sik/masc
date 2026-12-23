@@ -1,9 +1,5 @@
 (** One wiki page with what the lint and the graph say about it, as the
-    dashboard and the TUI read it.
-
-    The route [GET /api/v1/wiki/:slug] and the GraphQL field [Query.wikiPage]
-    answer from {!read}, so the two cannot resolve a link, an embed or a
-    backlink differently. *)
+    dashboard and the TUI read it through the GraphQL field [Query.wikiPage]. *)
 
 type link_kind =
   | Link_page
@@ -70,6 +66,3 @@ val error_message : error -> string
 val read : base_path:string -> slug:string -> (t, error) result
 
 val frontmatter_to_json : updated:string -> Wiki_page.frontmatter -> Yojson.Safe.t
-
-val to_json : t -> Yojson.Safe.t
-(** The body of [GET /api/v1/wiki/:slug]. *)

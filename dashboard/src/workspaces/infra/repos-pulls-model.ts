@@ -1,6 +1,6 @@
 /**
  * Infra > Repos: the GitHub pull request snapshot
- * (GET /api/v1/repositories/pulls) and the words its states are shown with.
+ * (Query.repositoryPulls) and the words its states are shown with.
  */
 
 import { count, isRecord, type Fact } from './repos-model'

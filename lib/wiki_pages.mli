@@ -1,8 +1,7 @@
 (** Every page of the wiki, read from disk and parsed.
 
-    The dashboard routes under [/api/v1/wiki] and the GraphQL wiki fields read
-    the pages through {!load}, so a page that does not parse is reported the
-    same way by all of them: as an {!unreadable_page} with its reason, never
+    The GraphQL wiki fields read the pages through {!load}, so a page that does
+    not parse is reported the same way by all of them: as an {!unreadable_page} with its reason, never
     dropped. *)
 
 val read_file_safe : string -> (string, string) result

@@ -7,7 +7,7 @@
  * - Wiki pages come from the editor's loaded Connection (`wikiPages`). Empty
  *   searches filter those nodes locally; submitted searches use `WikiSearchQuery`.
  *   A failed Connection read retries through the editor's shared recovery path.
- * - Published artifacts lazily read `GET /api/v1/published-artifacts` via the shared
+ * - Published artifacts lazily read `Query.publishedArtifacts` via the shared
  *   `PUBLISHED_ARTIFACTS_LIST_KEY` `resourceCache` entry, gated by
  *   `canAccessMemberWorkspace(session)` (zero speculative 401/403 calls). The
  *   list renders from that entry's state, so every outcome of a read is shown.

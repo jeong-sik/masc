@@ -408,36 +408,11 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   let digest = member "body" artifact |> member "_blob" |> field_string "sha256" in
   check string "publication records authenticated actor" admin_actor (field_string "author" artifact);
   let doc = list ^ "/" ^ id in
-  (* A Human member (Admin or Worker) reads the catalog and a private document;
-     a Player or service credential does not. The check inventory stays Admin's. *)
-  List.iter (fun (label, auth, catalog_status, checks_status) ->
-    pair_status label catalog_status (both gateway ~auth list);
-    pair_status (label ^ " checks") checks_status (both gateway ~auth checks))
-    ["Admin", admin, 200, 200; "Worker", worker, 200, 403; "Player", player, 403, 403;
-     "anonymous", [], 401, 401; "invalid token", invalid_auth, 401, 401];
+  (* A Human member (Admin or Worker) reads a private document; a Player or
+     service credential does not. *)
   List.iter (fun (label, auth, expected) -> pair_status label expected (both gateway ~auth doc))
     ["private Admin", admin, 200; "private Worker", worker, 200; "private Player", player, 403;
      "private anonymous", [], 401; "private invalid token", invalid_auth, 401];
-  (* Only an Admin session is told which store file failed and why. *)
-  let corrupt_id = "artifact-" ^ String.make 32 'c' in
-  let corrupt_file = Filename.concat
-    (Filename.concat (Filename.concat base_path ".masc") "published_artifacts") (corrupt_id ^ ".json") in
-  Fs_compat.save_file corrupt_file "{corrupt";
-  let catalog label auth =
-    let h1, h2 = both gateway ~auth list in
-    pair_status label 200 (h1, h2);
-    check_json (label ^ " same over H1 and H2") (json h1) (json h2);
-    json h2 in
-  let ids name value = member name value |> Yojson.Safe.Util.to_list |> List.map (field_string "id") in
-  let worker_catalog = catalog "Worker catalog with an unreadable file" worker in
-  check (Alcotest.list string) "Worker lists the artifact" [id] (ids "artifacts" worker_catalog);
-  check_json "Worker is not told which file failed or why"
-    (`List [`Assoc ["id", `String "withheld"; "error", `String "artifact store unavailable"]])
-    (member "diagnostics" worker_catalog);
-  let admin_catalog = catalog "Admin catalog with an unreadable file" admin in
-  check (Alcotest.list string) "Admin session is told which file failed" [corrupt_id ^ ".json"]
-    (ids "diagnostics" admin_catalog);
-  Sys.remove corrupt_file;
   let h1, h2 = both gateway ~auth:admin doc in
   check_json "same exact source and metadata over both transports" (json h1) (json h2);
   List.iter (fun reply -> check (option string) "private no-store" (Some "private, no-store") (header "cache-control" reply)) [h1; h2];
@@ -567,28 +542,22 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
       Masc.Server_startup_state.For_testing.restore { startup with state_ready = false };
       check_ingress_refusal "workspace admission while booting" ~status:503
         ~code:"server_booting" ~retry_after:(Some "1") h2_headers);
-    List.iter (fun path ->
-      let h1, h2 = both gateway ~auth:admin ~headers:["origin", same_origin]
-        (path ^ query "/foreign-workspace" expected.masc_root) in
-      pair_status "same-origin session receives workspace refusal" 409 (h1, h2);
-      pair_code "same workspace refusal code" "workspace_precondition_failed" (h1, h2);
-      List.iter (fun reply ->
-        check (option string) "409 preserves same Origin" (Some same_origin)
-          (header "access-control-allow-origin" reply);
-        check (option string) "409 preserves allowed credentials" (Some "true")
-          (header "access-control-allow-credentials" reply);
-        check bool "409 varies by Origin" true (header_has_token "vary" "origin" reply)) [h1; h2])
-      [doc; list; checks];
+    let h1, h2 = both gateway ~auth:admin ~headers:["origin", same_origin]
+      (doc ^ query "/foreign-workspace" expected.masc_root) in
+    pair_status "same-origin session receives workspace refusal" 409 (h1, h2);
+    pair_code "same workspace refusal code" "workspace_precondition_failed" (h1, h2);
+    List.iter (fun reply ->
+      check (option string) "409 preserves same Origin" (Some same_origin)
+        (header "access-control-allow-origin" reply);
+      check (option string) "409 preserves allowed credentials" (Some "true")
+        (header "access-control-allow-credentials" reply);
+      check bool "409 varies by Origin" true (header_has_token "vary" "origin" reply)) [h1; h2];
     let h1, h2 = both gateway ~auth:admin ~headers:["origin", "https://untrusted.example"]
       (doc ^ query "/foreign-workspace" expected.masc_root) in
     pair_status "untrusted cross-origin session is refused 403 before workspace check" 403 (h1, h2);
     List.iter (fun reply ->
       check (option string) "403 does not reflect an untrusted Origin" None
         (header "access-control-allow-origin" reply)) [h1; h2]);
-  List.iter (fun path ->
-    pair_status "workspace query also guards catalog and check reads" 409
-      (both gateway ~auth:admin (path ^ query "/foreign-workspace" expected.masc_root)))
-    [list; checks];
   let incomplete_query = both gateway ~auth:admin (doc ^ "?expected_base_path=" ^ encode expected.base_path) in
   pair_status "incomplete GET workspace query" 400 incomplete_query;
   let foreign_workspace = `Assoc ["base_path", `String "/foreign-workspace"; "masc_root", `String expected.masc_root] in
@@ -606,13 +575,15 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   check_status "Worker cannot change shared check" 403 denied_check;
   pair_status "foreign workspace cannot change shared check" 409
     (both gateway ~auth:admin ~meth:`POST ~headers:foreign_headers ~body:check_body checks);
-  let checks_before = request H2 gateway ~auth:admin checks |> json |> member "checks" |> Yojson.Safe.Util.to_list in
-  check int "rejected check did not mutate inventory" 0 (List.length checks_before);
+  let recorded_checks () =
+    match Masc.Published_artifact_check_store.list ~base_path with
+    | Ok listing -> List.length listing.checks
+    | Error error -> fail (Masc.Published_artifact_check_store.error_message error) in
+  check int "rejected check did not mutate inventory" 0 (recorded_checks ());
   let set_check = request H2 gateway ~auth:admin ~meth:`POST ~headers:h2_headers ~body:check_body checks in
   check_status "Admin may confirm exact revision" 200 set_check;
   check string "authenticated check actor" admin_actor (member "check" (json set_check) |> field_string "changed_by");
-  let h1, h2 = both gateway ~auth:admin checks in
-  check_json "same checked version over H1 and H2" (json h1) (json h2);
+  check int "the confirmed check is recorded" 1 (recorded_checks ());
   let workspace = `Assoc ["base_path", `String expected.base_path; "masc_root", `String expected.masc_root] in
   let share_body = body ["id", `String id; "shared", `Bool true;
     "operation_id", `String "019f0000-0000-7000-8000-000000000001"; "expected_version", `Int 0;
@@ -671,7 +642,6 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
     [refused_h1; refused_h2];
   pair_status "Player credential is not anonymous" 403 (both gateway ~auth:player doc);
   pair_status "invalid credential is not anonymous" 401 (both gateway ~auth:invalid_auth doc);
-  pair_status "external sharing never exposes catalog" 401 (both gateway list);
   let revised = request H2 gateway ~auth:admin ~meth:`POST ~headers:h2_headers
     ~body:(publication_body ~id ~revision:1 "version two") list in
   check_status "Admin publishes next revision" 201 revised;

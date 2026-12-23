@@ -61,9 +61,10 @@ const png = (body: string) => new Response(body, { headers: { 'Content-Type': 'i
 
 // DOS reads its controller holder after each drawn frame.
 const seatPath = '/api/v1/play/seat'
-const seatOf = (controller: string | null) => ({
-  name: 'operator', machine: true, controller, controller_recoverable: false, saves_name: null, connected: true,
-})
+const seatOf = (controller: string | null) => {
+  const turn = controller === null ? 'nobody' : controller === 'operator' ? 'you' : 'another'
+  return { name: 'operator', machine: true, controller, turn, can_move: turn !== 'another', saves_name: null, connected: true }
+}
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
 
 // Stream and input requests go to [requests]; screen reads go to [screen] and

@@ -1936,7 +1936,8 @@ status: reference
   운영자(`Admin`), 유효한 공유 DOS 플레이 초대(`Player`)의 이름으로 구분된다.
   쥔 참가자만 기계의 시간을 움직인다. 다른 참가자의 시간 이동 요청은 거절되지만
   화면은 볼 수 있다. 누가 움직일 수 있는지와 누가 떠났는지는 Rocq 로 증명한
-  [`machine_pad`](../../proofs/machine_pad/) 규칙이 정한다.
+  [`machine_pad`](../../proofs/machine_pad/) 규칙이 정한다. 놀이 페이지의 버튼도
+  같은 규칙의 답(`can_move`)대로 켜진다.
   `masc_dos_pass`로 Keeper에게 넘기면 보드 글이 그 Keeper를 @멘션해 깨운다.
   모든 요청이 자격증명을 실어야 하는 환경(인증 켜짐·토큰 필수)에서는 기계 앞에
   앉은 이름(`Play_seat.hand_to`가 돌려주는 Keeper·운영자·만료되지 않은 초대)에게만
@@ -1944,7 +1945,7 @@ status: reference
   `Not_known`으로 거절한다. 이름을 스스로 적을 수 있는 환경에는 목록이 없어
   넘김이 그대로 통과한다.
   - **단일 자격증명 트랜잭션 직렬화 (Credential Admission Serialization)**: 인계 대상
-    적격성 확인(`Play_seat.hand_to`), 이탈한 조종자 해제(`Keeper_machine_controller_authority.holder_left`),
+    적격성 확인(`Play_seat.hand_to`), 이탈한 조종자 해제(`Machine_pad_laws.gone`),
     실제 제어권 변경(`Dos_lane.pass`)은 단일 Auth 자격증명 트랜잭션(`with_credential_transaction`)
     안에서 원자적으로 직렬화된다(#40577). 대상 회수가 먼저 완료되면 목록에서 제외되어 거절되고,
     인계가 먼저 권한을 얻으면 회수는 인계가 끝날 때까지 대기한 뒤 새 조종자의 권한을 해제한다.
@@ -1965,7 +1966,7 @@ status: reference
   [Play_seat.hand_to](../../lib/play/play_seat.mli) ·
   [Machine_addon_host.call](../../lib/machine_addon_host.mli) ·
   [Machine_pad_laws](../../lib/machine_pad_laws/machine_pad_laws.mli) ·
-  [Keeper_machine_controller_authority.holder_left](../../lib/keeper/keeper_machine_controller_authority.mli)
+  [Keeper_machine_controller_authority.eyes](../../lib/keeper/keeper_machine_controller_authority.mli)
 
 **Shared DOS Play Invite (공유 DOS 플레이 초대)**
 : 운영자가 이름과 만료 시각을 붙여 발급하는 `Player` 자격증명. 링크를 받은 사람은

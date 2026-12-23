@@ -277,7 +277,8 @@ let test_effect_review_survives_a_missing_decision () =
   Alcotest.(check bool) "a mismatched disposition cannot confer an effect review" true
     (Receipt.effect_review_of_disposition
        (Receipt.Disp_pass, Receipt.Reason_terminal_effect_failed) = None);
-  with_turn_sources "review-from-receipt" @@ fun _ trace append observe ->
+  let keeper_name = "review-from-receipt" in
+  with_turn_sources keeper_name @@ fun config trace append observe ->
   List.iteri
     (fun n (reason, code) ->
        let turn = n + 1 in
@@ -288,7 +289,25 @@ let test_effect_review_survives_a_missing_decision () =
     ; "tool_correction_lost", "tool_correction_lost"
     ; "terminal_effect_failed",
       "agent_error_terminal_tool_durability_failed:tool_use_id=publish-1,effect_disposition=effect_outcome_unknown"
-    ]
+    ];
+  let decision =
+    `Assoc
+      [ "trace_id", `String trace
+      ; "turn_id", `Int 3
+      ; "ts_unix", `Float 1780272003.
+      ; "turn_verdict", `String "run"
+      ; "terminal_reason",
+        Masc.Keeper_turn_terminal.(of_code ~source:"decision" "success" |> to_json)
+      ]
+  in
+  let path = Masc.Keeper_types_support.keeper_decision_log_path config keeper_name in
+  write_file path (Yojson.Safe.to_string decision ^ "\n");
+  let reason = "provider_attempt_effect_fenced" in
+  append (effect_receipt ~trace ~turn:4 ~ended_at:"2026-06-01T00:00:04Z" ~reason ~code:reason);
+  let summary, full = observe () in
+  Alcotest.(check int) "the older decision is still present" 3
+    Yojson.Safe.Util.(full |> member "latest_decision" |> member "turn_id" |> to_int);
+  check_effect_turn ~turn:4 ~code:reason (summary, full)
 ;;
 
 let test_active_blocker_overrides_success_until_cleared () =

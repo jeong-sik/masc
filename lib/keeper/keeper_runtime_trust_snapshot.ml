@@ -141,7 +141,22 @@ let current_receipt_for_runtime_state ~runtime_blocker latest_receipt =
   | Some _ -> None
   | None -> latest_receipt
 
+(* These stores can advance independently. Compare turn numbers only within
+   one trace, where a later turn supersedes the earlier terminal record. *)
+let terminal_rows latest_decision latest_receipt =
+  match latest_decision, latest_receipt with
+  | Some decision, Some receipt ->
+    (match json_string_opt_member "trace_id" decision, json_string_opt_member "trace_id" receipt,
+           keeper_turn_id_of_json decision, json_int_opt_member "turn_count" receipt with
+     | Some a, Some b, Some decision_turn, Some receipt_turn when String.equal a b ->
+       if decision_turn < receipt_turn then None, latest_receipt
+       else if receipt_turn < decision_turn then latest_decision, None
+       else latest_decision, latest_receipt
+     | _ -> latest_decision, latest_receipt)
+  | _ -> latest_decision, latest_receipt
+
 let latest_terminal_reason_opt ~runtime_blocker ~latest_decision ~latest_receipt =
+  let latest_decision, latest_receipt = terminal_rows latest_decision latest_receipt in
   (* Registry failure is current state, including failures after the last turn.
      A historical success cannot clear it; only the registry owner can. *)
   match runtime_blocker with
@@ -152,6 +167,7 @@ let latest_terminal_reason_opt ~runtime_blocker ~latest_decision ~latest_receipt
      | None -> Option.bind latest_receipt terminal_reason_from_receipt)
 
 let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
+  let latest_decision, latest_receipt = terminal_rows latest_decision latest_receipt in
   let source_json, ts_unix_opt, reason_opt =
     match latest_decision with
     | Some decision -> (

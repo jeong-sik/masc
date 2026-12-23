@@ -28,6 +28,7 @@
   masc.result_list
   masc.tool_types
   masc.trpg_answer_laws
+  masc.trpg_campaigns_laws
   masc.trpg_screen_laws
   masc.trpg_table
   mcp_protocol

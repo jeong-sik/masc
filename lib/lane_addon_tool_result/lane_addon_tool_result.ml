@@ -1,11 +1,11 @@
 let key = "io.github.jeong-sik/masc.lane.failure"
 
-let field class_ effect =
+let field class_ disposition =
   key, `Assoc [
     "class", `String (Tool_result.tool_failure_class_to_string class_);
-    "effect", `String (Tool_result.failure_effect_disposition_to_string effect)]
+    "effect", `String (Tool_result.failure_effect_disposition_to_string disposition)]
 
-let of_failure class_ effect = `Assoc [field class_ effect]
+let of_failure class_ disposition = `Assoc [field class_ disposition]
 
 let metadata result =
   let fields = match Tool_result.metadata result with

@@ -782,6 +782,10 @@ let accounts_of_step ~services (step : order_step) : service_accounts =
     |> Option.fold ~none:Nobody ~some:(fun (service : service) -> service.accounts)
 ;;
 
+let order_names (orders : orders) =
+  List.map (fun (order : order) -> order.id) orders.declared
+;;
+
 (* An order walks as a lane does: one lane step for each of its steps. *)
 let lane_of_order (order : order) : lane_decl =
   { id = order.id

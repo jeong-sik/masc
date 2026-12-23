@@ -384,12 +384,12 @@ capabilities_base = "kimi"
 |}
 ;;
 
-let with_runtime_text ?(catalog = runtime_route_model_catalog) content f =
+let with_runtime_text content f =
   let runtime_snapshot = Runtime.For_testing.snapshot () in
   Fun.protect
     ~finally:(fun () -> Runtime.For_testing.restore runtime_snapshot)
     (fun () ->
-       with_model_catalog_content catalog @@ fun () ->
+       with_model_catalog_content runtime_route_model_catalog @@ fun () ->
        with_temp_dir "runtime-per-keeper-routing-runtime" @@ fun dir ->
        let path = Filename.concat dir "runtime.toml" in
        write_file path content;
@@ -400,7 +400,7 @@ let with_runtime_text ?(catalog = runtime_route_model_catalog) content f =
 ;;
 
 let with_runtime_file f = with_runtime_text runtime_config f
-let with_binding_table_file ?catalog f = with_runtime_text ?catalog binding_table_config f
+let with_binding_table_file f = with_runtime_text binding_table_config f
 
 (* The runtime a route calls first. *)
 let entry_runtime route =
@@ -1121,19 +1121,22 @@ let test_runtime_inventory_surfaces_declared_model_capabilities () =
       (caps |> J.member "supports_system_prompt" |> J.to_bool))
 ;;
 
-let test_runtime_assignment_writer_rejects_unknown_runtime_without_write () =
+(* [openai.gpt] is a runtime of this file: the step of [gpt] makes it. *)
+let test_a_keeper_is_put_on_an_order_only () =
   with_runtime_file (fun path ->
     let before = Fs_compat.load_file path in
-    (match assign path ~keeper_name:"routingtest" ~runtime_id:(Some "missing.runtime") with
-     | Ok (_ : Runtime.keeper_assignment_write) ->
-       Alcotest.fail "expected unknown runtime assignment to fail"
-     | Error msg ->
-       Alcotest.(check bool)
-         "error mentions unresolved assignment"
-         true
-         (string_contains msg "missing.runtime"));
+    List.iter
+      (fun name ->
+         match assign path ~keeper_name:"routingtest" ~runtime_id:(Some name) with
+         | Ok (_ : Runtime.keeper_assignment_write) -> Alcotest.failf "%s was taken for an order" name
+         | Error msg ->
+           Alcotest.(check string)
+             (name ^ " is refused with the orders there are")
+             (Printf.sprintf "no order is called %S; the orders are main, gpt, small" name)
+             msg)
+      [ "missing.runtime"; "openai.gpt" ];
     Alcotest.(check string)
-      "runtime.toml unchanged after validation failure"
+      "runtime.toml unchanged after the refusals"
       before
       (Fs_compat.load_file path);
     Alcotest.(check (option string))
@@ -1172,7 +1175,6 @@ let outcome_name = function
   | Assign.Committed _ -> "committed"
   | Assign.Unchanged _ -> "unchanged"
   | Assign.Unknown_runtime _ -> "unknown_runtime"
-  | Assign.Runtime_unavailable _ -> "runtime_unavailable"
   | Assign.Not_read _ -> "not_read"
   | Assign.Write_failed _ -> "write_failed"
 ;;
@@ -1222,56 +1224,18 @@ let test_assign_tool_leaves_the_same_runtime_unwritten () =
     Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
 ;;
 
-let test_assign_tool_refuses_an_unknown_runtime_with_the_choices () =
+let test_assign_tool_refuses_what_is_no_order_with_the_choices () =
   with_runtime_file (fun path ->
     let before = Fs_compat.load_file path in
-    (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"missing.runtime" with
-     | Assign.Unknown_runtime { previous; runtime_id; choices } ->
-       Alcotest.(check (option string)) "the entry it keeps" (Some "gpt") previous;
-       Alcotest.(check string) "the id asked for" "missing.runtime" runtime_id;
-       Alcotest.(check bool) "the default is a choice" true (List.mem "main" choices);
-       Alcotest.(check bool) "the other order is a choice" true (List.mem "gpt" choices);
-       Alcotest.(check bool) "the unknown id is not" false (List.mem "missing.runtime" choices)
-     | other -> unexpected "expected unknown_runtime" other);
-    Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
-;;
-
-(* [openai.small] is declared in runtime.toml, but this catalog has no row for
-   its model. Loaded the way the server boots, the runtime leaves the active
-   set and resolves as Unavailable, and the tool refuses it. *)
-let catalog_without_small =
-  {|
-[[models]]
-model_id = "qwen"
-provider_name = "runpod_mtp"
-base = "openai_chat"
-max_context_tokens = 128000
-supports_tools = true
-
-[[models]]
-model_id = "gpt"
-provider_name = "openai"
-base = "openai_chat"
-max_context_tokens = 64000
-supports_tools = true
-supports_response_format_json = true
-supports_structured_output = true
-|}
-;;
-
-let test_assign_tool_refuses_a_runtime_whose_model_is_not_in_the_catalog () =
-  with_binding_table_file ~catalog:catalog_without_small (fun path ->
-    (match Runtime.init_default_degraded_report ~config_path:path with
-     | Ok (Runtime.Initialized_degraded _) -> ()
-     | Ok Runtime.Initialized -> Alcotest.fail "openai.small should leave the active set"
-     | Error error ->
-       Alcotest.failf "degraded boot failed: %s" (Runtime.strict_init_error_to_string error));
-    let before = Fs_compat.load_file path in
-    (match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:"openai.small" with
-     | Assign.Runtime_unavailable { previous; runtime_id } ->
-       Alcotest.(check (option string)) "the entry it keeps" (Some "openai.gpt") previous;
-       Alcotest.(check string) "the id asked for" "openai.small" runtime_id
-     | other -> unexpected "expected runtime_unavailable" other);
+    List.iter
+      (fun name ->
+         match Assign.assign ~runtime_config_path:path ~keeper_name:"routingtest" ~runtime_id:name with
+         | Assign.Unknown_runtime { previous; runtime_id; choices } ->
+           Alcotest.(check (option string)) "the entry it keeps" (Some "gpt") previous;
+           Alcotest.(check string) "the name asked for" name runtime_id;
+           Alcotest.(check (list string)) "the orders are the choices" [ "gpt"; "main"; "small" ] choices
+         | other -> unexpected "expected unknown_runtime" other)
+      [ "missing.runtime"; "openai.gpt" ];
     Alcotest.(check string) "runtime.toml untouched" before (Fs_compat.load_file path))
 ;;
 
@@ -4111,9 +4075,9 @@ let () =
             `Quick
             test_runtime_inventory_hides_where_credentials_live
         ; Alcotest.test_case
-            "unknown assignment is rejected before runtime.toml write"
+            "a Keeper is put on an order only"
             `Quick
-            test_runtime_assignment_writer_rejects_unknown_runtime_without_write
+            test_a_keeper_is_put_on_an_order_only
         ; Alcotest.test_case
             "dashboard runtime assignment clear validates and refreshes cache"
             `Quick
@@ -4124,10 +4088,8 @@ let () =
             test_assign_tool_gives_a_keeper_its_first_entry
         ; test_case "the assign tool leaves the same runtime unwritten" `Quick
             test_assign_tool_leaves_the_same_runtime_unwritten
-        ; test_case "the assign tool refuses an unknown runtime with the choices" `Quick
-            test_assign_tool_refuses_an_unknown_runtime_with_the_choices
-        ; test_case "the assign tool refuses a runtime whose model is not in the catalog" `Quick
-            test_assign_tool_refuses_a_runtime_whose_model_is_not_in_the_catalog
+        ; test_case "the assign tool refuses what is no order with the choices" `Quick
+            test_assign_tool_refuses_what_is_no_order_with_the_choices
         ; test_case "the assign tool answers and leaves one audit row per answer" `Quick
             test_assign_tool_answers_and_leaves_one_audit_row_per_answer
         ; test_case "runtime and egress publish one final revision" `Quick

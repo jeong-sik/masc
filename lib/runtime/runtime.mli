@@ -200,6 +200,9 @@ val with_keeper_assignment_transaction :
 val keeper_assignment_revision :
   keeper_assignment_transaction -> keeper_assignment_revision
 
+val keeper_assignment_orders : keeper_assignment_transaction -> string list
+(** The orders the file declares, which is what an assignment can name. *)
+
 val keeper_assignment_transaction_path : keeper_assignment_transaction -> string option
 
 val commit_keeper_assignment :
@@ -208,8 +211,10 @@ val commit_keeper_assignment :
   runtime_id:string option ->
   (keeper_assignment_write, string) result
 (** Compose the assignment and optional egress allowlist into one source
-    commit. [runtime_id=None] clears the assignment; omitted [egress_allow]
-    preserves the allowlist. The receipt describes the final source revision.
+    commit. [runtime_id=Some name] puts the Keeper on the order the file calls
+    [name]; a change to a name no order has is refused. [runtime_id=None]
+    clears the assignment; omitted [egress_allow] preserves the allowlist. The
+    receipt describes the final source revision.
     [Assignment_unchanged] means neither setting changed the source bytes. *)
 
 val restore_keeper_assignment_transaction :

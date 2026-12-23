@@ -9,6 +9,12 @@ val edit_runtime_assignment_text :
     assignments table is written. The keeper name is one TOML key segment.
     Verifies the edited document before returning it to the caller to commit. *)
 
+val put_on_order_text :
+  string -> keeper_name:string -> order:string option -> (string, string) result
+(** {!edit_runtime_assignment_text} for a choice somebody makes: [order] has
+    to be the name of an order the same text declares, and the refusal says
+    which ones it has. [None] clears the entry. *)
+
 val update_egress_allow_text :
   string -> keeper_name:string -> allow:string list ->
   (string, Toml_line_editor.refusal) result

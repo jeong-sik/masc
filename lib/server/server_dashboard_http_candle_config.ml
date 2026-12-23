@@ -1889,7 +1889,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                ; _
                                } ->
                              Error
-                               "keeper runtime assignment must be a string runtime/lane ID"))
+                               "a Keeper's assignment must be the name of an order"))
                      (Ok None)
                      assignment_ops
                in
@@ -1922,14 +1922,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                        | rt_before ->
                          let rt_before_sha = Env.sha256_hex rt_before in
                          let* rt_after =
-                           Toml_line_editor.edit_table_scalar
+                           Runtime_config_text.put_on_order_text
                              rt_before
-                             ~path:"runtime.assignments"
-                             ~key:keeper_name
-                             ~value:assign_val
-                           |> Result.map_error (fun refusal ->
-                             "runtime assignment edit refused: "
-                             ^ Toml_line_editor.refusal_message refusal)
+                             ~keeper_name
+                             ~order:assign_val
                          in
                          let* () =
                            Runtime.validate_config_text
@@ -2147,16 +2143,13 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                    "runtime.toml changed concurrently during keeper assignment patch; reload and retry"
                                                else (
                                                  match
-                                                   Toml_line_editor.edit_table_scalar
+                                                   Runtime_config_text.put_on_order_text
                                                      cur_rt
-                                                     ~path:"runtime.assignments"
-                                                     ~key:keeper_name
-                                                     ~value:assign_val
+                                                     ~keeper_name
+                                                     ~order:assign_val
                                                  with
-                                                 | Error refusal ->
-                                                   error_result
-                                                     Env.Validation_failed
-                                                     (Toml_line_editor.refusal_message refusal)
+                                                 | Error detail ->
+                                                   error_result Env.Validation_failed detail
                                                  | Ok rt_after ->
                                                  match write_keeper () with
                                                  | Error _ as err -> err

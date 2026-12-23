@@ -685,6 +685,9 @@ val accounts_of_step : services:service list -> order_step -> service_accounts
 (** Which accounts are to answer a step: the ones it names itself, or else
     those of its service. *)
 
+val order_names : orders -> string list
+(** What the file calls its orders, as it lists them. *)
+
 val lane_of_order : order -> lane_decl
 (** The lane a walk of the order takes: one lane step for each of its steps. *)
 

@@ -1,5 +1,6 @@
 /** One step while a person is choosing it, and how it is drawn before the server has answered for it. */
 
+import serverContract from '../account/account-check-contract.json'
 import type { Change } from './changes'
 import type { ListedModel } from './connect/listed-models'
 import {
@@ -18,7 +19,7 @@ import { callersOf, callerSpot, type Part } from './parts'
 import { NO_EFFORT } from './words'
 
 /** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
-export const ALL_EFFORTS: readonly string[] = [NO_EFFORT, 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+export const ALL_EFFORTS: readonly string[] = serverContract.efforts
 
 /** What a person says of a model its service does not describe. `null` is what nobody has said yet. */
 export interface Described {

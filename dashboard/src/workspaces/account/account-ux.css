@@ -126,20 +126,29 @@
 .ap-provider-verify-form {
   flex-basis: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--sp-2);
   flex-wrap: wrap;
 }
 
-.ap-provider-verify-label {
-  font-size: var(--fs-12);
+.ap-provider-verify-field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 140px;
+  gap: var(--sp-1);
+  min-width: 0;
   color: var(--fg-2);
+  font-size: var(--fs-12);
 }
 
-.ap-provider-verify-model {
-  flex: 1 1 200px;
-  min-width: 0;
-  min-height: var(--ctrl-h-md);
+.ap-provider-verify-field--model {
+  flex: 2 1 200px;
+}
+
+.ap-provider-verify-note {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--fg-2);
   font-size: var(--fs-12);
 }
 
@@ -175,7 +184,7 @@
     touch-action: manipulation;
   }
 
-  .ap-provider-verify-model {
+  .ap-provider-verify-field .ap-select {
     min-height: var(--mobile-touch-target-min);
     font-size: var(--fs-16);
   }

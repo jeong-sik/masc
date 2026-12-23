@@ -1156,7 +1156,7 @@ candidates = ["safe.model"]
               integrationId: 'codex_subscription',
               displayName: 'Codex Subscription',
               connect: ['LOGIN'],
-              models: ['gpt-5-codex'],
+              models: [{ model: 'gpt-5-codex', efforts: [], thinkingSwitch: false }],
               calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
             }],
           },

@@ -11,7 +11,7 @@
 import './account-ux.css'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useState, type ReactElement } from 'react'
 import {
   accountNumberWord,
   accountNumbers,
@@ -21,6 +21,8 @@ import {
   type KeyState,
 } from '../provider-credentials/account-facts'
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
+import type { CheckChoice } from './account-check'
+import { AccountCheckForm } from './account-check-form'
 
 const ACCOUNT_KINDS = ['login', 'key'] as const
 /** The codes lib/auth_preview.ml writes (`removal_code`, `start_given_up`). */
@@ -104,10 +106,14 @@ function kindWord(kind: AccountKind): string {
   }
 }
 
+function integrationOf(integrationId: string, integrations: readonly MultiAccountIntegration[]): MultiAccountIntegration | undefined {
+  return integrations.find((i) => i.integration_id === integrationId)
+}
+
 /** What the page calls an account: its provider's name, or the provider's
     id when the integrations were not read. */
 export function accountName(integrationId: string, integrations: readonly MultiAccountIntegration[]): string {
-  return integrations.find((i) => i.integration_id === integrationId)?.display_name ?? integrationId
+  return integrationOf(integrationId, integrations)?.display_name ?? integrationId
 }
 
 function refOf(acc: MultiAccountProviderAccount): string | undefined {
@@ -136,9 +142,10 @@ export function accountPhrase(name: string, number: AccountNumber | undefined): 
   return shown === null ? resolveCopy({ ko: `${name} 계정`, en: `${name} account` }) : `${name} ${accountNumberWord(shown)}`
 }
 
-/** The model the server lists first for checking an account of the provider. */
-export function listedModel(integrationId: string, integrations: readonly MultiAccountIntegration[]): string | null {
-  return integrations.find((i) => i.integration_id === integrationId)?.models[0] ?? null
+/** The check of a new account: the model the server lists first, with the rest left to the service. */
+export function firstCheck(integrationId: string, integrations: readonly MultiAccountIntegration[]): CheckChoice | null {
+  const first = integrationOf(integrationId, integrations)?.models[0]
+  return first === undefined ? null : { model: first.model, effort: null, thinking: null }
 }
 
 export function providerAccountRefOf(acc: MultiAccountProviderAccount, fallback: string): string {
@@ -169,14 +176,14 @@ export interface ProviderAccountListProps {
   readonly accounts: readonly MultiAccountProviderAccount[]
   readonly integrations: readonly MultiAccountIntegration[]
   readonly cursorRef?: string | null
-  readonly onVerify: (integrationId: string, providerAccountId: string | undefined, model: string) => void
+  readonly onVerify: (integrationId: string, providerAccountId: string | undefined, choice: CheckChoice) => void
   readonly onLogin: (integrationId: string) => void
   readonly onRemove: (accountRef: string, integrationId: string) => void
 }
 
 export function ProviderAccountList({ accounts, integrations, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
-  // The row whose check is being set up, and the model it will be checked against.
-  const [checking, setChecking] = useState<{ readonly ref: string; readonly model: string } | null>(null)
+  // The row whose check is being set up.
+  const [checking, setChecking] = useState<string | null>(null)
   const numbers = accountNumbersOf(accounts)
   return html`
     <div className="ap-provider-list">
@@ -186,7 +193,7 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
         const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
         const number = shownNumber(numbers.get(ref))
         const trouble = accountTrouble(acc)
-        const draft = checking !== null && checking.ref === ref ? checking.model : null
+        const isChecking = checking === ref
         return html`
           <div
             key=${ref}
@@ -207,12 +214,8 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
               `}
             </div>
             <div className="ap-provider-row-actions">
-              ${draft === null && html`
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick=${() => setChecking({ ref, model: listedModel(pid, integrations) ?? '' })}
-                >${resolveCopy({ ko: '검증', en: 'Check' })}</button>
+              ${!isChecking && html`
+                <button type="button" className="btn-ghost" onClick=${() => setChecking(ref)}>${resolveCopy({ ko: '검증', en: 'Check' })}</button>
               `}
               ${acc.kind === 'login' && html`
                 <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>${resolveCopy({ ko: '다시 로그인', en: 'Sign in again' })}</button>
@@ -221,29 +224,15 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
                 <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>${resolveCopy({ ko: '제거', en: 'Remove' })}</button>
               `}
             </div>
-            ${draft !== null && html`
-              <form
-                className="ap-provider-verify-form"
-                onSubmit=${(ev: SyntheticEvent) => {
-                  ev.preventDefault()
-                  const model = draft.trim()
-                  if (!model) return
+            ${isChecking && html`
+              <${AccountCheckForm}
+                models=${integrationOf(pid, integrations)?.models ?? null}
+                onCheck=${(choice: CheckChoice) => {
                   setChecking(null)
-                  onVerify(pid, acc.provider_account_id ?? acc.account_ref, model)
+                  onVerify(pid, acc.provider_account_id ?? acc.account_ref, choice)
                 }}
-              >
-                <span className="ap-provider-verify-label">검증할 모델</span>
-                <input
-                  type="text"
-                  aria-label="검증할 모델"
-                  placeholder="모델 이름"
-                  value=${draft}
-                  onInput=${(e: SyntheticEvent<HTMLInputElement>) => setChecking({ ref, model: e.currentTarget.value })}
-                  className="ap-input mono ap-provider-verify-model"
-                />
-                <button type="submit" className="btn-primary" disabled=${!draft.trim()}>검증하기</button>
-                <button type="button" className="btn-ghost" onClick=${() => setChecking(null)}>닫기</button>
-              </form>
+                onClose=${() => setChecking(null)}
+              />
             `}
           </div>
         `

@@ -9,13 +9,10 @@ import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import type { AskQuestionItem } from '../work/types'
 import {
-  describeWireType,
-  expectOptionalArrayField,
   expectOptionalRecordArrayField,
   expectOptionalStringArrayField,
   expectRequiredStringField,
   expectWireRecord,
-  isJsonRecord,
 } from '../../lib/wire-decode'
 import {
   authSession,
@@ -445,11 +442,19 @@ export interface MultiAccountProviderAccountsResponse {
   }[]
 }
 
+/** A model a person's account can be checked with, and what a check can ask of its thinking. */
+export interface PersonModel {
+  readonly model: string
+  /** The efforts it takes; empty when there is none to pick, `null` when nobody says which. */
+  readonly efforts: readonly string[] | null
+  readonly thinkingSwitch: boolean
+}
+
 export interface MultiAccountIntegration {
   readonly integration_id: string
   readonly display_name: string
   readonly connect: readonly string[]
-  readonly models: readonly string[]
+  readonly models: readonly PersonModel[]
   readonly calls?: string
   /** With `calls: "refused"`: the code of the refusal. */
   readonly refusal?: string
@@ -1380,20 +1385,6 @@ export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountPr
   return { ...(rec as unknown as MultiAccountProviderAccountsResponse), provider_accounts, accounts, runtimes }
 }
 
-export function decodeMultiAccountIntegrations(raw: unknown): MultiAccountIntegrationsResponse {
-  const ctx = 'GET /api/v1/auth/integrations'
-  const rec = expectWireRecord(raw, ctx)
-  const rawIntegrations = expectOptionalArrayField<unknown>(rec, 'integrations', ctx)
-  const integrations = rawIntegrations.map((item, idx) => {
-    if (!isJsonRecord(item)) {
-      throw new Error(`${ctx}: "integrations[${idx}]" 항목은 객체여야 합니다 (${describeWireType(item)} 수신).`)
-    }
-    const connect = expectOptionalStringArrayField(item, 'connect', `${ctx} integrations[${idx}]`)
-    const models = expectOptionalStringArrayField(item, 'models', `${ctx} integrations[${idx}]`)
-    return { ...(item as unknown as MultiAccountIntegration), connect, models }
-  })
-  return { ...(rec as unknown as MultiAccountIntegrationsResponse), integrations }
-}
 // ── View SSE ──
 
 function waitForSseRetry(attempt: number, serverFloorMs: number | null, signal: AbortSignal): Promise<boolean> {

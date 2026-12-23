@@ -46,6 +46,20 @@ export function accountNumbers(accounts: readonly AccountPlace[]): ReadonlyMap<s
   }))
 }
 
+/** What a check asked of a model, by name. Two of one model can stand on an
+    account, so an effort or a switch the person chose is part of the name. */
+export function askedName({ model, effort, thinking }: {
+  readonly model: string
+  readonly effort: string | null
+  readonly thinking: boolean | null
+}): string {
+  if (effort !== null) return `${model} ${effort}`
+  if (thinking === null) return model
+  return thinking
+    ? resolveCopy({ ko: `${model} 생각 켬`, en: `${model} thinking on` })
+    : resolveCopy({ ko: `${model} 생각 끔`, en: `${model} thinking off` })
+}
+
 export function accountNumberWord(number: number): string {
   return resolveCopy({ ko: `${number}번 계정`, en: `account ${number}` })
 }

@@ -13,7 +13,7 @@ import type {
 import { resourceCache, type ApiError, type Observed } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
-import type { MultiAccountIntegration, MultiAccountIntegrationsResponse } from '../runtime/types'
+import type { MultiAccountIntegration, MultiAccountIntegrationsResponse, PersonModel } from '../runtime/types'
 
 export const INTEGRATIONS_KEY = 'runtime:auth-integrations'
 
@@ -23,7 +23,11 @@ const integrationsReadQuery = graphql`
       integrationId
       displayName
       connect
-      models
+      models {
+        model
+        efforts
+        thinkingSwitch
+      }
       calls {
         __typename
         ... on PersonIntegrationCallsAllowed {
@@ -125,12 +129,16 @@ export function decodeRelayPersonIntegrations(
       if (!mapped.ok) return mapped
       connect.push(mapped.value)
     }
-    const models: string[] = []
-    for (const model of item.models) {
-      if (typeof model !== 'string') {
-        return err(`personIntegrations[${i}]: models 항목이 문자열이 아닙니다.`)
+    const models: PersonModel[] = []
+    for (const offered of item.models) {
+      if (typeof offered !== 'object' || offered === null || typeof offered.model !== 'string') {
+        return err(`personIntegrations[${i}]: models 항목에 모델 이름이 없습니다.`)
       }
-      models.push(model)
+      const { model, efforts, thinkingSwitch } = offered
+      if ((efforts !== null && !Array.isArray(efforts)) || typeof thinkingSwitch !== 'boolean') {
+        return err(`personIntegrations[${i}]: ${model}의 efforts 또는 thinkingSwitch가 올바르지 않습니다.`)
+      }
+      models.push({ model, efforts, thinkingSwitch })
     }
     const calls = mapCalls(item.calls)
     if (!calls.ok) return calls

@@ -26,6 +26,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { askedName } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
 import {
   deletePersonalConversationApi,
@@ -414,8 +415,8 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                 : '진행 중인 대화 없음'}
             </span>
             <span className="kp-pill">전체 대화 ${conversations.length}건</span>
-            ${assignedRuntime?.model && html`
-              <span className="kp-pill" data-tone="brass">${assignedRuntime.model}</span>
+            ${assignedRuntime !== null && html`
+              <span className="kp-pill" data-tone="brass">${askedName(assignedRuntime)}</span>
             `}
           </div>
           <div className="kp-pill-row">

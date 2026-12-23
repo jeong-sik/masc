@@ -75,7 +75,7 @@ export function heldWords(held: HeldRuntime): HeldWords {
       return { tone: 'ok', pill: say(`모델: ${held.label}`, `Model: ${held.label}`), badge: say('연결됨', 'Connected'), line: held.label, option: null, reason: null }
     case 'not_offered': {
       const words = notOfferedWords(held.why)
-      const name = held.provider ?? say('지금 모델', 'Current model')
+      const name = held.label ?? say('지금 모델', 'Current model')
       return {
         tone: words.tone,
         pill: say(`모델: ${words.short}`, `Model: ${words.short}`),

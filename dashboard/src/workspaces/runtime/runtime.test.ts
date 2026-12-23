@@ -5048,7 +5048,7 @@ describe('workspaces/runtime', () => {
             integration_id: 'openai_codex',
             display_name: 'OpenAI Codex',
             connect: ['login', 'key'],
-            models: ['gpt-5-codex'],
+            models: [{ model: 'gpt-5-codex', efforts: [], thinking_switch: false }],
           }],
         })
       }

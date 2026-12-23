@@ -29,9 +29,10 @@ import {
 import { settingsSectionPath } from '../../routes/paths'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
-import { checkDeadlineMs, checkPath, readChecked, type Checked, type CheckRequest } from './account-check'
+import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
 import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
+import { askedName } from '../provider-credentials/account-facts'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
@@ -47,7 +48,7 @@ import {
   accountName,
   accountNumbersOf,
   accountPhrase,
-  listedModel,
+  firstCheck,
   providerAccountRefOf,
   providerAccountSearchFields,
   ProviderAccountList,
@@ -97,7 +98,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const phraseOf = (integrationId: string, ref: string) =>
     accountPhrase(accountName(integrationId, integrations), numbers.get(ref))
 
-  const verify = async (providerId: string, providerAccountId: string | undefined, model: string | null) => {
+  const verify = async (providerId: string, providerAccountId: string | undefined, choice: CheckChoice | null) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
@@ -105,14 +106,15 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
       setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
       return
     }
-    if (model === null) {
+    if (choice === null) {
       setBanner(resolveCopy({ ko: `${account}에서 부를 수 있는 모델이 없어 검증하지 않았습니다.`, en: `${account} has no model to call, so it was not checked.` }))
       return
     }
     const startEpoch = currentSessionEpoch()
     setBusy(`verify:${acctId}`)
     setBanner(null)
-    const request: CheckRequest = { provider_account_id: acctId, model, effort: null, thinking: null }
+    const model = askedName(choice)
+    const request: CheckRequest = { provider_account_id: acctId, ...choice }
     const res = await apiMutate<Checked>(
       'POST',
       checkPath,
@@ -167,8 +169,8 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     onClearFailure: () => setBanner(null),
     onComplete: (integrationId, accountRef) => {
       void loadProviderAccounts('manual')
-      const model = listedModel(integrationId, integrations)
-      if (accountRef && model !== null) void verify(integrationId, accountRef, model)
+      const check = firstCheck(integrationId, integrations)
+      if (accountRef && check !== null) void verify(integrationId, accountRef, check)
     },
   })
 
@@ -291,7 +293,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
           login=${login}
           receipt=${login.receipt}
           onFailure=${setBanner}
-          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef, listedModel(integrationId, integrations))}
+          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef, firstCheck(integrationId, integrations))}
         />
       `}
 
@@ -366,7 +368,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
                 accounts=${filteredAccounts}
                 integrations=${integrations}
                 cursorRef=${cursorKey}
-                onVerify=${(integrationId: string, ref: string | undefined, model: string) => void verify(integrationId, ref, model)}
+                onVerify=${(integrationId: string, ref: string | undefined, choice: CheckChoice) => void verify(integrationId, ref, choice)}
                 onLogin=${(integrationId: string) => void login.start(integrationId)}
                 onRemove=${(ref: string, integrationId: string) => void removeKey(ref, integrationId)}
               />

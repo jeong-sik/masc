@@ -93,29 +93,23 @@ export interface PersonalProviderAccount {
   readonly replacement: string | null
 }
 
-/** Why the server names no model for a runtime (lib/provider_accounts_view.mli
-    `unread`): it could not read the runtime settings, or what is recorded of
-    the runtime makes none with them any more. */
-const MODEL_UNREAD_CODES = [
-  'configuration_unavailable',
-  'template_not_declared',
-  'not_materialized',
-] as const
+/** Why the account of a runtime cannot be asked now for what the runtime says
+    (lib/provider_accounts_view.mli `unread`): the server could not read its
+    settings, or it cannot call that with them any more. A code this page does
+    not know stays `unrecognised`. */
+export type RuntimeUnread = 'configuration_unavailable' | 'template_not_declared' | 'not_materialized' | 'unrecognised'
 
-/** Why the server names no model for a runtime; a code this page does not
-    know, or none, stays `unrecognised`. */
-type ModelUnread = typeof MODEL_UNREAD_CODES[number] | 'unrecognised'
-
-interface PersonalRuntimeFacts {
+export interface PersonalRuntimeOption {
   readonly runtime_id: string
   readonly provider_account_id: string
   readonly integration_id: string | null
+  readonly model: string
+  /** Null where the person left it to the service, as `thinking` is. */
+  readonly effort: string | null
+  readonly thinking: boolean | null
+  /** Null when the account can be asked for it. */
+  readonly unread: RuntimeUnread | null
 }
-
-/** A runtime has the model the server names for it, or why it names none. */
-export type PersonalRuntimeOption =
-  | (PersonalRuntimeFacts & { readonly model: string })
-  | (PersonalRuntimeFacts & { readonly model: null; readonly unread: ModelUnread })
 
 export interface PersonalProviderAccountsData {
   readonly provider_accounts: readonly PersonalProviderAccount[]
@@ -404,15 +398,10 @@ const personalKeepersWireProviderAccountsQuery = graphql`
       runtimes {
         runtimeId
         providerAccountId
-        model {
-          __typename
-          ... on ProviderRuntimeModelKnown {
-            model
-          }
-          ... on ProviderRuntimeModelUnread {
-            reason
-          }
-        }
+        model
+        effort
+        thinking
+        unread
       }
     }
   }
@@ -422,11 +411,7 @@ type RelayPersonalKeeperRow = PersonalKeepersWireListQuery$data['personalKeepers
 type RelayProviderAccountsPayload = PersonalKeepersWireProviderAccountsQuery$data['providerAccounts']
 type RelayProviderAccountKind = RelayProviderAccountsPayload['accounts'][number]['kind']
 type RelayProviderAccountBlocked = NonNullable<RelayProviderAccountsPayload['accounts'][number]['blocked']>
-type RelayProviderRuntimeModel = RelayProviderAccountsPayload['runtimes'][number]['model']
-type RelayProviderRuntimeUnread = Extract<
-  RelayProviderRuntimeModel,
-  { readonly __typename: 'ProviderRuntimeModelUnread' }
->['reason']
+type RelayProviderRuntimeUnread = NonNullable<RelayProviderAccountsPayload['runtimes'][number]['unread']>
 
 function mapRelayPersonalKeeperReaders(
   readers: RelayPersonalKeeperRow['readers'],
@@ -521,7 +506,7 @@ function mapRelayAccountBlocked(
   }
 }
 
-function mapRelayRuntimeUnread(reason: RelayProviderRuntimeUnread): ModelUnread {
+function mapRelayRuntimeUnread(reason: RelayProviderRuntimeUnread): RuntimeUnread {
   switch (reason) {
     case 'CONFIGURATION_UNAVAILABLE':
       return 'configuration_unavailable'
@@ -595,32 +580,25 @@ export function decodePersonalProviderAccounts(
     }
     seenRuntimes.add(runtimeId)
     const linked = accountById.get(providerAccountId)
-    const facts: PersonalRuntimeFacts = {
+    const { effort, thinking, unread } = row
+    if (effort !== null && typeof effort !== 'string') {
+      throw new Error(`${rowCtx}: "effort" 필드는 문자열이거나 null이어야 합니다.`)
+    }
+    if (thinking !== null && typeof thinking !== 'boolean') {
+      throw new Error(`${rowCtx}: "thinking" 필드는 참·거짓이거나 null이어야 합니다.`)
+    }
+    if (unread === undefined) {
+      throw new Error(`${rowCtx}: "unread" 필드가 누락되었습니다.`)
+    }
+    runtimes.push({
       runtime_id: runtimeId,
       provider_account_id: providerAccountId,
       integration_id: linked?.integration_id ?? null,
-    }
-    const model = row.model
-    if (typeof model !== 'object' || model === null) {
-      throw new Error(`${rowCtx}: "model" 필드가 누락되었거나 올바르지 않습니다.`)
-    }
-    switch (model.__typename) {
-      case 'ProviderRuntimeModelKnown': {
-        if (typeof model.model !== 'string') {
-          throw new Error(`${rowCtx}: "model.model" 필드는 문자열이어야 합니다.`)
-        }
-        runtimes.push({ ...facts, model: model.model })
-        break
-      }
-      case 'ProviderRuntimeModelUnread': {
-        runtimes.push({ ...facts, model: null, unread: mapRelayRuntimeUnread(model.reason) })
-        break
-      }
-      default: {
-        const _: '%other' = model.__typename
-        throw new Error(`${rowCtx}: 알 수 없는 ProviderRuntimeModel 분기입니다 (${String(_)}).`)
-      }
-    }
+      model: expectNonEmptyStringField(rec, 'model', rowCtx),
+      effort,
+      thinking,
+      unread: unread === null ? null : mapRelayRuntimeUnread(unread),
+    })
   }
 
   return { provider_accounts: providerAccounts, runtimes }

@@ -59,6 +59,7 @@ import {
   type SignedInAccountSession,
 } from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
+import { askedName } from '../provider-credentials/account-facts'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useFollowReads } from '../provider-credentials/stream-refresh'
 import { PROVIDER_ACCOUNTS_READS } from '../account/provider-accounts-read'
@@ -290,7 +291,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       return (
         k.keeper_id.toLowerCase().includes(q)
         || (k.runtime_id?.toLowerCase().includes(q) ?? false)
-        || (rt?.model?.toLowerCase().includes(q) ?? false)
+        || (rt ? askedName(rt).toLowerCase().includes(q) : false)
         || (rt?.integration_id?.toLowerCase().includes(q) ?? false)
       )
     })

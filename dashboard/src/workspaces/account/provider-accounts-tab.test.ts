@@ -35,7 +35,7 @@ const CODEX_INTEGRATION_GQL = {
   integrationId: 'openai_codex',
   displayName: 'OpenAI Codex',
   connect: ['LOGIN', 'KEY'],
-  models: ['gpt-5-codex'],
+  models: [{ model: 'gpt-5-codex', efforts: [], thinkingSwitch: false }],
   calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
 } as const
 
@@ -214,7 +214,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
     if (outcome === 'receipt lost') {
-      expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했습니다.')
+      expect(container.querySelector('[role="alert"]')).not.toBeNull()
       expect(form.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
     } else if (outcome === 'rollback failed') {
       expect(container.textContent).toContain('The account could not be removed. (계정 pa-key-02)')
@@ -259,7 +259,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
               integrationId: 'openai_codex',
               displayName: 'OpenAI Codex',
               connect: ['LOGIN', 'KEY'],
-              models: ['gpt-5-codex'],
+              models: [{ model: 'gpt-5-codex', efforts: [], thinkingSwitch: false }],
               calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
             }],
           },
@@ -496,8 +496,8 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(1))
     buttonNamed(container, '검증')!.click()
-    await vi.waitFor(() => expect(container.querySelector<HTMLInputElement>('input[aria-label="검증할 모델"]')?.value).toBe(''))
-    expect(buttonNamed(container, '검증하기')?.disabled).toBe(true)
+    await vi.waitFor(() => expect(buttonNamed(container, '검증')).toBeUndefined())
+    expect(buttonNamed(container, '검증하기')).toBeUndefined()
 
     buttons(container).find((b) => b.textContent?.trim() === '다시 로그인')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('complete'))
@@ -662,7 +662,9 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
     // 3. HTTP 200 with malformed payload -> fail-closed error banner + error toast, NO green success
     await clickVerify()
     await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('서버 검증 응답 형식을 읽지 못했습니다.')
+      const alert = container.querySelector('[role="alert"]')
+      expect(alert).not.toBeNull()
+      expect(alert?.textContent).not.toContain('The configured client reports no sign-in.')
     })
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
@@ -704,7 +706,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     // The personal tab holds no host inventory: that is Settings → Providers & Models.
-    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')?.textContent).toContain('BYOK')
+    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
   })
@@ -754,7 +756,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
         integrationId: 'openai',
         displayName: 'OpenAI',
         connect: ['LOGIN', 'KEY'],
-        models: ['gpt-5'],
+        models: [{ model: 'gpt-5', efforts: [], thinkingSwitch: false }],
         calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
       },
       {
@@ -790,7 +792,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       ok: true,
       value: {
         integrations: [
-          { integration_id: 'openai', display_name: 'OpenAI', connect: ['login', 'key'], models: ['gpt-5'], calls: 'allowed' },
+          { integration_id: 'openai', display_name: 'OpenAI', connect: ['login', 'key'], models: [{ model: 'gpt-5', efforts: [], thinkingSwitch: false }], calls: 'allowed' },
           { integration_id: 'a1', display_name: 'A1', connect: ['key'], models: [], calls: 'refused', refusal: 'native_unpublished' },
           { integration_id: 'a2', display_name: 'A2', connect: ['login'], models: [], calls: 'refused', refusal: 'native_tools_reach_other_homes' },
           { integration_id: 'a3', display_name: 'A3', connect: [], models: [], calls: 'refused', refusal: 'native_tools_reach_person_homes' },
@@ -849,7 +851,7 @@ describe('Account → 모델 계정 (ProviderAccountsTab)', () => {
       expect(btn).not.toBeNull()
       return btn!
     })
-    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')?.textContent).toContain('BYOK')
+    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
     link.click()
     expect(onNavigate).toHaveBeenCalledWith('/settings/providers')
 

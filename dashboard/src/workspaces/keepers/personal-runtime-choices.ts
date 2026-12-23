@@ -3,14 +3,15 @@
  * Keeper holds stands.
  *
  * The select offers a runtime only when nothing the server sent says a turn
- * of it cannot start: the server names its model, a key account's key file
- * reads, and the provider's calls are not refused. A code this page does not
+ * of it cannot start: the server can ask the account for its model, a key
+ * account's key file reads, and the provider's calls are not refused. A code this page does not
  * know keeps the runtime out as unknown. The provider list not read yet
  * refuses nothing, and a runtime is then named by its model alone. A runtime
  * the Keeper holds and the select does not offer stays the select's value,
  * with why (personal-runtime-words.ts says it).
  *
- * An option is named by its model and provider. The account's kind, then its
+ * An option is named by its model, with the effort or the switch a person
+ * chose, and its provider. The account's kind, then its
  * number (provider-credentials/account-facts.ts), is added only when two
  * options would read the same; Account → 모델 계정 shows the same number.
  *
@@ -21,8 +22,8 @@
 
 import { resolveCopy } from '../../lib/copy'
 import type { MultiAccountIntegration } from '../runtime/types'
-import { accountNumberWord, accountNumbers, knownCode, type AccountNumber, type KeyState } from '../provider-credentials/account-facts'
-import type { PersonalProviderAccount, PersonalProviderAccountsData, PersonalRuntimeOption } from './personal-keepers-wire'
+import { accountNumberWord, accountNumbers, askedName, knownCode, type AccountNumber, type KeyState } from '../provider-credentials/account-facts'
+import type { PersonalProviderAccount, PersonalProviderAccountsData, PersonalRuntimeOption, RuntimeUnread } from './personal-keepers-wire'
 
 export interface RuntimeChoice {
   readonly runtimeId: string
@@ -53,7 +54,8 @@ export type HeldRuntime =
   | {
       readonly kind: 'not_offered'
       readonly runtimeId: string
-      readonly provider: string | null
+      /** The model and its service; null when the list does not have the runtime. */
+      readonly label: string | null
       readonly why: NotOffered
     }
 
@@ -85,23 +87,22 @@ interface Ready {
 interface Stopped {
   readonly kind: 'stopped'
   readonly runtimeId: string
-  readonly provider: string | null
+  readonly label: string
   readonly why: NotOffered
 }
 
-type ModelRead = { readonly kind: 'named'; readonly model: string } | { readonly kind: 'stop'; readonly why: NotOffered }
-
-function modelRead(rt: PersonalRuntimeOption): ModelRead {
-  if (rt.model !== null) return { kind: 'named', model: rt.model }
-  switch (rt.unread) {
+function unreadStop(unread: RuntimeUnread | null): NotOffered | null {
+  switch (unread) {
+    case null:
+      return null
     case 'configuration_unavailable':
-      return { kind: 'stop', why: 'settings_unread' }
+      return 'settings_unread'
     case 'template_not_declared':
-      return { kind: 'stop', why: 'service_gone' }
+      return 'service_gone'
     case 'not_materialized':
-      return { kind: 'stop', why: 'model_refused' }
+      return 'model_refused'
     case 'unrecognised':
-      return { kind: 'stop', why: 'state_unknown' }
+      return 'state_unknown'
   }
 }
 
@@ -157,24 +158,13 @@ function standingOf(
   const integration = account === undefined
     ? undefined
     : integrations?.find((i) => i.integration_id === account.integration_id)
-  const provider = integration?.display_name ?? null
-  const stopped = (why: NotOffered): Stopped => ({ kind: 'stopped', runtimeId: rt.runtime_id, provider, why })
+  const name = askedName(rt)
+  const base = integration === undefined ? name : `${name} · ${integration.display_name}`
+  const stopped = (why: NotOffered): Stopped => ({ kind: 'stopped', runtimeId: rt.runtime_id, label: base, why })
   if (account === undefined || number === undefined) return stopped('state_unknown')
-  const why = accountStop(account) ?? callsStop(integration)
+  const why = accountStop(account) ?? callsStop(integration) ?? unreadStop(rt.unread)
   if (why !== null) return stopped(why)
-  const model = modelRead(rt)
-  switch (model.kind) {
-    case 'stop':
-      return stopped(model.why)
-    case 'named':
-      return {
-        kind: 'ready',
-        runtimeId: rt.runtime_id,
-        base: provider === null ? model.model : `${model.model} · ${provider}`,
-        accountKind: account.kind,
-        number,
-      }
-  }
+  return { kind: 'ready', runtimeId: rt.runtime_id, base, accountKind: account.kind, number }
 }
 
 function accountKindWord(kind: AccountKind): string {
@@ -219,7 +209,7 @@ export function runtimeList(
   const standings = new Map<string, HeldRuntime>()
   for (const c of choices) standings.set(c.runtimeId, { kind: 'offered', label: c.label })
   for (const s of stopped) {
-    standings.set(s.runtimeId, { kind: 'not_offered', runtimeId: s.runtimeId, provider: s.provider, why: s.why })
+    standings.set(s.runtimeId, { kind: 'not_offered', runtimeId: s.runtimeId, label: s.label, why: s.why })
   }
   const menu: RuntimeMenu = choices.length > 0
     ? { kind: 'choices', choices }
@@ -238,6 +228,6 @@ export function menuChoices(menu: RuntimeMenu): readonly RuntimeChoice[] {
 
 export function heldRuntime(runtimeId: string | null, list: RuntimeList): HeldRuntime {
   if (runtimeId === null) return { kind: 'none' }
-  if (list.standings === null) return { kind: 'not_offered', runtimeId, provider: null, why: 'unchecked' }
-  return list.standings.get(runtimeId) ?? { kind: 'not_offered', runtimeId, provider: null, why: 'not_listed' }
+  if (list.standings === null) return { kind: 'not_offered', runtimeId, label: null, why: 'unchecked' }
+  return list.standings.get(runtimeId) ?? { kind: 'not_offered', runtimeId, label: null, why: 'not_listed' }
 }

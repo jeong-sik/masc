@@ -24,6 +24,4 @@ module Endpoints = struct
 
   let default_url = "http://127.0.0.1:" ^ string_of_int default_llama_port
   let default_url_localhost = "http://localhost:" ^ string_of_int default_llama_port
-  let local_prefix = "http://127.0.0.1"
-  let localhost_prefix = "http://localhost"
 end

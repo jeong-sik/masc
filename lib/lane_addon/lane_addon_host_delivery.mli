@@ -3,7 +3,15 @@ val arguments_bytes : Yojson.Safe.t -> int
 (** The size the worker frame bounds: an arguments object the
     host sends, as compact JSON bytes. The package's [max_reply_bytes] is the
     largest value a worker connection accepts. *)
-type owner = { instance_id : string; authority : Yojson.Safe.t }
+type holder =
+  | Installation of string
+      (** A package that keeps its state across workers. Its canonical
+          installation identity holds the result, so the worker that replaces
+          this one, after a server restart for example, reads the rest of it. *)
+  | Instance of string
+      (** A package that starts empty. A later worker may use the same request
+          id for another request, so only this instance holds the result. *)
+type owner = { holder : holder; authority : Yojson.Safe.t }
 type error = Refused of string | Storage_failed of string
 val restore :
   store:Lane_addon_store.t -> owner:owner -> request:Lane_addon_host_request.t ->

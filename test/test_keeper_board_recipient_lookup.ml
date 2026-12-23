@@ -493,17 +493,19 @@ let test_a_unix_read_that_raises_fails_the_lookup () =
         (ask config "someone"))
 ;;
 
-(* The broadcast path finds a Keeper by alias with
-   [persisted_keeper_for_mention_target].  It shares its scan with the lookup,
-   so what it answers is pinned here: one claim finds the Keeper, no claim finds
-   nobody, two claims or an unreadable setting are errors, and a target that is
-   not a Keeper id reads nothing. *)
+(* The broadcast path reads every setting once and finds a Keeper by alias in
+   what it read.  It shares its scan with the lookup, so what it answers is
+   pinned here: one claim finds the Keeper, no claim finds nobody, and two
+   claims or an unreadable setting are errors. *)
 let test_the_alias_scan_the_broadcast_path_uses_answers_as_before config =
   register_keeper config ~mention_targets:[ "alice"; "a-team" ] "alice";
   register_keeper config ~mention_targets:[ "bob"; "shared" ] "bob";
   register_keeper config ~mention_targets:[ "carol"; "shared" ] "carol";
   let scan target =
-    Keeper_meta_store.persisted_keeper_for_mention_target config ~mention_target:target
+    Result.bind
+      (Keeper_meta_store.persisted_effective_metas
+         ~on_undecodable:Skip_undecodable_meta config)
+      (Keeper_meta_store.keeper_for_mention_target_in ~mention_target:target)
   in
   (match scan "A-Team" with
    | Ok (Some (keeper_name, _)) -> check string "one claim finds its Keeper" "alice" keeper_name
@@ -520,13 +522,10 @@ let test_the_alias_scan_the_broadcast_path_uses_answers_as_before config =
    | Ok _ -> fail "two claims on one alias must be an error");
   Out_channel.with_open_text (Keeper_types_profile.keeper_meta_path config "broken") (fun oc ->
     output_string oc "{ this is not json");
-  (match scan "a-team" with
-   | Error detail ->
-     check bool (Printf.sprintf "the error names the unreadable Keeper (%s)" detail) true (contains ~sub:"broken" detail)
-   | Ok _ -> fail "an unreadable setting must be an error");
-  (match scan "" with
-   | Ok None -> ()
-   | Ok (Some _) | Error _ -> fail "a blank target reads no setting")
+  match scan "a-team" with
+  | Error detail ->
+    check bool (Printf.sprintf "the error names the unreadable Keeper (%s)" detail) true (contains ~sub:"broken" detail)
+  | Ok _ -> fail "an unreadable setting must be an error"
 ;;
 
 (* A Board identity is 1 to 64 bytes.  A Keeper name may be longer, but then it

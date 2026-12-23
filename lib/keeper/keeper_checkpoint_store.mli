@@ -1072,15 +1072,6 @@ val load_retained_head :
   session_dir:string -> reference:Keeper_checkpoint_ref.t ->
   (retained_head retained, checkpoint_cas_error) result
 
-val find_exact_snapshot_for_retention : session_dir:string -> reference:Keeper_checkpoint_ref.t ->
-  (exact_checkpoint_snapshot, checkpoint_cas_error) result
-(** Find the already identified content in retained storage, the canonical
-    head, or rolling history under the original session lock: only a head that
-    names this reference's content digest is loaded. No newest-file selection
-    or changed-checkpoint substitution is permitted. I/O failure
-    remains an error; the caller must confirm retention before resuming. *)
-
-
 module For_testing : sig
   val save_agent_core_for_keeper_measured :
     keeper_name:string -> session_dir:string -> history_retained:int ->

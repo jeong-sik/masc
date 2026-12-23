@@ -8369,8 +8369,14 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
             let reference = match Keeper_semantic_execution.preparation_checkpoint binding.preparation with
               | Keeper_semantic_execution.Agent_core reference -> reference
               | Keeper_semantic_execution.Official_client _ -> fail "rollover changed source owner" in
-            check bool "original source was actually pruned from rolling history" true
-              (match Checkpoint.find_exact_snapshot_for_retention ~session_dir ~reference with Error _ -> true | Ok _ -> false))));
+            let holds_original name =
+              let bytes = In_channel.with_open_bin (Filename.concat session_dir name) In_channel.input_all in
+              match Checkpoint.exact_snapshot_of_head_bytes ~session_dir
+                ~expected_session_id:reference.Keeper_checkpoint_ref.trace_id bytes with
+              | Ok snapshot -> Keeper_checkpoint_ref.equal reference (Checkpoint.exact_snapshot_reference snapshot)
+              | Error _ -> false in
+            check bool "original source was actually pruned from rolling history" false
+              (List.exists holds_original (Checkpoint.list_agent_core_history_files ~session_dir)))));
       if advance_native then (
         let module Native = Masc.Keeper_official_client_session_store in
         let expected = Native.load ~base_path ~keeper_name |> require "original native owner" |> Option.get in

@@ -825,6 +825,12 @@ let replace path =
   Out_channel.with_open_bin staged (fun oc -> output_string oc (text ^ text));
   Unix.rename staged path
 
+(* Older than every file the read lists, so no append can have made it. *)
+let start_older_day path =
+  let older = Filename.(concat (concat (dirname (dirname path)) "2019-12") "31.jsonl") in
+  Unix.mkdir (Filename.dirname older) 0o755;
+  Out_channel.with_open_bin older (fun oc -> output_char oc '\n')
+
 let owner_progress () =
   Sys.set_signal Sys.sigalrm Sys.Signal_default;
   ignore (Unix.alarm 20 : int);
@@ -910,6 +916,8 @@ let () =
           (edit_while_reading rewrite_same_length)
       ; Alcotest.test_case "a cut during the read" `Quick (edit_while_reading cut_short)
       ; Alcotest.test_case "a replacement during the read" `Quick (edit_while_reading replace)
+      ; Alcotest.test_case "an older day file during the read" `Quick
+          (edit_while_reading start_older_day)
       ; Alcotest.test_case "single shared worker waiting on queue owner" `Quick
           (fun () -> Fresh.check cases () ~within_s:30.
              ~contract:"a retained verdict lookup must progress under the queue lock")

@@ -54,15 +54,16 @@ let texts = function
   | Error H.Source_changed -> fail "an append was taken for a changed trace"
   | Error (H.Read_error detail) -> fail detail
 
+let after_the_newest_page path =
+  let first = page path in
+  check (list string) "the newest row" [ "3" ] (texts first);
+  match first with
+  | Ok { H.older = Some cursor; _ } -> cursor
+  | Ok { H.older = None; _ } | Error _ -> fail "an older page exists"
+
 let test_append_before_an_older_page () =
   with_trace (fun ~dir:_ ~path ->
-    let first = page path in
-    check (list string) "the newest row" [ "3" ] (texts first);
-    let cursor =
-      match first with
-      | Ok { H.older = Some cursor; _ } -> cursor
-      | Ok { H.older = None; _ } | Error _ -> fail "an older page exists"
-    in
+    let cursor = after_the_newest_page path in
     with_append path (fun start ->
       start ();
       check (list string) "the row before it" [ "2" ] (texts (page ~cursor path))))
@@ -81,6 +82,34 @@ let rewrite_same_length path =
 
 let cut_short path = Unix.truncate path 0
 
+let add_rows path =
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 path (fun oc ->
+    output_string oc "7\n8\n9\n")
+
+let refuses_an_older_page path =
+  let cursor = after_the_newest_page path in
+  fun () ->
+    match page ~cursor path with
+    | Error H.Source_changed -> ()
+    | Ok _ -> fail "a changed trace was read as if rows had been appended"
+    | Error H.Invalid_cursor -> fail "invalid cursor"
+    | Error (H.Read_error detail) -> fail detail
+
+let test_edit_before_an_older_page () =
+  with_trace (fun ~dir:_ ~path ->
+    let refused = refuses_an_older_page path in
+    rewrite_same_length path;
+    refused ())
+
+(* The cut trace outgrows its old length by the time it could be looked at
+   again. The row the cursor stands on is still there, so only the shorter
+   length shows the cut. *)
+let test_cut_before_an_older_page () =
+  with_trace (fun ~dir:_ ~path ->
+    let refused = refuses_an_older_page path in
+    Unix.truncate path 4;
+    Fs_compat.Lstat_between_appends_for_testing.with_before_lock (fun _ -> add_rows path) refused)
+
 let rotate path =
   Unix.rename path (path ^ ".1");
   Out_channel.with_open_bin path (fun oc -> output_string oc "4\n")
@@ -93,5 +122,9 @@ let () =
         ; test_case "a same-length edit" `Quick (test_change_during_read rewrite_same_length)
         ; test_case "a cut" `Quick (test_change_during_read cut_short)
         ; test_case "a rotation" `Quick (test_change_during_read rotate)
+        ] )
+    ; ( "changes before an older page"
+      , [ test_case "a same-length edit" `Quick test_edit_before_an_older_page
+        ; test_case "a cut" `Quick test_cut_before_an_older_page
         ] )
     ]

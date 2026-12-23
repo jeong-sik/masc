@@ -72,7 +72,8 @@ type recent_messages =
   }
 
 val read_recent_messages
-  : session_dir:string
+  : conversation:Keeper_session_record.conversation
+  -> session_dir:string
   -> roles:Agent_core.Types.role list
   -> limit:int
   -> file

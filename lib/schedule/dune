@@ -42,6 +42,7 @@
   masc_core
   masc_cancel_safe
   masc_random_id
+  masc.shared_types
   masc.time_codec
   unix
   yojson)

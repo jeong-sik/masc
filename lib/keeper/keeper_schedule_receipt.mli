@@ -12,10 +12,19 @@
     row's body, which both keep. *)
 
 type ending =
-  | Delivered of { schedule_id : string; message : string }
+  | Delivered of
+      { schedule_id : string
+      ; message : string
+      ; made_in : Ids.Turn_ref.t option list
+      ; trace_id : Keeper_id.Trace_id.t option
+      }
       (** The wake is due. [message] is the text the schedule holds: for a
           watched run, the run's outcome and URL followed by the Keeper's own
-          message. [schedule_id] is what the Keeper knows the schedule by. *)
+          message. [schedule_id] is what the Keeper knows the schedule by.
+          [made_in] is the turn that wrote the message
+          ({!Keeper_earlier_turns.of_schedule}) and [trace_id] the Keeper's
+          running trace, [None] when it cannot be read
+          ({!Keeper_session_record.Stored_row}). Neither is in the receipt. *)
   | Unfinished of { cause : string }
       (** The schedule ended without writing its receipt. *)
 

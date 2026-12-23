@@ -11,6 +11,8 @@ let current_binding () = match Fs_compat.execution_context () with
   | Fs_compat.Non_eio -> None
   | Eio_fiber -> Eio.Fiber.get key
 let current () = Option.map (fun binding -> binding.interrupt_token) (current_binding ())
+let current_turn_ref () =
+  Option.bind (current_binding ()) (fun binding -> observed_turn_ref binding.observation)
 let note_turn_ref turn_ref =
   Option.iter (fun binding ->
     let rec record () =

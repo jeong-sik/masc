@@ -26,6 +26,10 @@ type pending_kind =
 
 type pending_message = {
   message_id : string;
+  writer : Outside_text_writer.identity;
+      (** Who wrote the row ({!Keeper_surface_read.user_line_writer}). *)
+  sent_by : Keeper_identity.Keeper_id.t option;
+      (** The Keeper that sent it ({!Keeper_surface_read.sending_keeper}). *)
   speaker : string;
   content : string;
   kind : pending_kind;
@@ -105,6 +109,9 @@ val recent_direct_conversation_of_messages
   -> Keeper_chat_store.chat_message list
   -> recent_direct_line list
 
+(** The same lines of the stored chat, of the running conversation only
+    ({!Keeper_session_record.holds_row}): the chat keeps the rows of the ones
+    a clear ended. None when the chat or the session record cannot be read. *)
 val collect_recent_direct_conversation
   :  ?current_input:Keeper_invocation_contract.direct_message
   -> ?limit:int
@@ -121,22 +128,27 @@ val writers : recent_direct_line list -> Outside_text_writer.identity list
 (** Whose words the lines put in front of the model, through
     {!Outside_text_laws.entry_writers}: each user line's writer and each
     operator reply's writer ([Embedded]). The Keeper's own lines and tool names
-    add none. What this session wrote after its record started holds only
-    writers the record has. A line from before a history clear is the road RFC
-    a-turn-that-read-others-text-asks-before-acting-outward §7 item 8 holds
-    back. *)
+    add none: what this conversation wrote holds only writers the record
+    has, and {!collect_recent_direct_conversation} gives no line of an earlier
+    one. *)
 
 (** The lines of [messages], in file order, that this Keeper owes an answer: the
     ones in a lane after the row [ack_id] names, all of them when no row has
     that id. A line is answered by a later assistant utterance with the same
     typed [turn_ref] or the same typed delivery key. An unrelated assistant row
     and a transport-failure row never clear input. A passive row is never in a
-    lane. *)
+    lane. A history clear answers no line, so the ones from before it are still
+    owed. *)
 val pending_messages_of_messages
   :  ?ack_id:string
   -> targets:string list
   -> Keeper_chat_store.chat_message list
   -> pending_message list
+
+val pending_writers : pending_message list -> Outside_text_writer.identity list
+(** Whose words the lines put in front of the model, through
+    {!Outside_text_laws.entry_writers}: each line's writer ([Embedded]),
+    {!Outside_text_laws.Unknown_writer} for one whose row names nobody. *)
 
 (** Whether the Keeper of [meta] still owes the stored row [message_id] an
     answer, by the same reading. [Error] when its transcript was not read. *)

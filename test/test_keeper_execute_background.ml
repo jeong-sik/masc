@@ -391,16 +391,23 @@ let entry_with request_context : Keeper_msg_async.entry =
   }
 ;;
 
+let running_trace = "trace-background"
+let turn absolute_turn = Ids.Turn_ref.make ~trace_id:running_trace ~absolute_turn
+
 let test_the_request_record_keeps_the_origin () =
   let channel = discord_channel () in
   let keeper_id = Keeper_id.Uid.generate () in
   let with_origin =
-    entry_with (Background.request_context { keeper_id; arguments; origin = channel })
+    entry_with
+      (Background.request_context
+         { keeper_id; arguments; origin = channel; made_in = Some (turn 3) })
   in
   (match Keeper_execute_background.request with_origin with
    | None -> fail "a background run record was not recognized"
-   | Some { Keeper_execute_background.arguments = recorded; origin; keeper_id = saved } ->
+   | Some { Keeper_execute_background.arguments = recorded; origin; keeper_id = saved; made_in } ->
      check bool "the original Keeper" true (Keeper_id.Uid.equal keeper_id saved);
+     check bool "the turn that made the call" true
+       (Option.equal Ids.Turn_ref.equal (Some (turn 3)) made_in);
      check bool "the arguments are the recorded ones" true (recorded = arguments);
      check
        bool
@@ -448,7 +455,7 @@ let test_late_result_belongs_to_the_original_keeper () =
     ignore (get (Keeper_meta_store.replace_snapshot config { meta with keeper_id = Some keeper_id }))
   in
   let request : Keeper_execute_background.request =
-    { keeper_id = original; arguments; origin = discord_channel () }
+    { keeper_id = original; arguments; origin = discord_channel (); made_in = Some (turn 1) }
   in
   let finish request_id =
     Background.deliver ~base_path ~keeper_name ~request_id ~request
@@ -488,6 +495,46 @@ let test_late_result_belongs_to_the_original_keeper () =
   Fs_compat.save_file metadata "{";
   check bool "damaged metadata is a delivery error" true (Result.is_error (finish "broken"));
   check bool "damaged metadata cannot receive the result" false (held "broken")
+;;
+
+(* The command was written by a turn of the conversation that the operator
+   ended, and its result shows it to the next turn. *)
+let test_a_result_after_a_clear_brings_its_writers_back () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  let base_path = Filename.temp_dir "execute-background-clear-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let meta =
+    get
+      (Masc_test_deps.meta_of_json_fixture
+         (`Assoc [ "name", `String keeper_name; "trace_id", `String running_trace ]))
+  in
+  let keeper_id = Keeper_id.Uid.generate () in
+  ignore (get (Keeper_meta_store.replace_snapshot config { meta with keeper_id = Some keeper_id }));
+  let place = Keeper_session_record.place ~base_path ~keeper_name in
+  let trace_id = meta.runtime.trace_id in
+  let guest = Outside_text_laws.Slack_account (Some "T", "U") in
+  get (Keeper_session_record.enter_continuation place ~trace_id ~made_in:[] [ guest ]);
+  Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
+  let finish ~made_in request_id =
+    get
+      (Background.deliver ~base_path ~keeper_name ~request_id
+         ~request:{ keeper_id; arguments; origin = discord_channel (); made_in }
+         (Keeper_tool_execution.success_data payload))
+  in
+  let read_from_the_guest () =
+    match Keeper_session_record.record place with
+    | Outside_text_laws.Recorded writers -> List.mem guest writers
+    | Outside_text_laws.Unrecorded -> fail "the record did not read"
+  in
+  finish ~made_in:(Some (turn 2)) "started-after-the-clear";
+  check bool "a call of the running conversation names nobody new" false (read_from_the_guest ());
+  finish ~made_in:(Some (turn 1)) "started-before-the-clear";
+  check bool "a call from before the clear names its writers" true (read_from_the_guest ())
 ;;
 
 let test_summary_names_the_request_and_the_outcome () =
@@ -611,6 +658,10 @@ let () =
       , [ test_case "outbox keeps the receipt" `Quick test_outbox_keeps_the_receipt
         ; test_case "late results belong to the original Keeper" `Quick
             test_late_result_belongs_to_the_original_keeper
+        ; test_case
+            "a result after a clear brings its writers back"
+            `Quick
+            test_a_result_after_a_clear_brings_its_writers_back
         ; test_case
             "a receipt names known and unknown arguments"
             `Quick

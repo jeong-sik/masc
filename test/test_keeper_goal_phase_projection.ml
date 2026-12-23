@@ -422,6 +422,7 @@ streaming = true
      | Error _ -> () | Ok _ -> fail "the summaries lost the Goal read failure");
     let observation = { observation with pending_messages =
       [ { Keeper_world_observation_message_scope.message_id = "independent-message"
+        ; writer = Outside_text_laws.Unknown_writer; sent_by = None
         ; speaker = "operator"; content = "Please inspect the independent file."
         ; kind = Keeper_world_observation_message_scope.Mention; skipped_before = 0 } ] } in
     let decision = Keeper_world_observation.keeper_cycle_decision ~meta observation in

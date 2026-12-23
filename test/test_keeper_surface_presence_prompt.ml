@@ -446,11 +446,13 @@ let test_fleet_and_pending_messages_expose_head_and_rows () =
     { base_observation with
       pending_messages =
         [ { MS.message_id = "msg-1"
+          ; writer = Outside_text_laws.Unknown_writer; sent_by = None
           ; speaker = "keeper-alice"
           ; content = "please check PR"
           ; kind = MS.Mention; skipped_before = 0
           }
         ; { MS.message_id = "msg-2"
+          ; writer = Outside_text_laws.Unknown_writer; sent_by = None
           ; speaker = "keeper-dave"
           ; content = "scope update"
           ; kind = MS.Scope; skipped_before = 0
@@ -505,8 +507,12 @@ let test_pending_row_says_how_many_were_left_out () =
   let observation =
     { base_observation with
       pending_messages =
-        [ { MS.message_id = "msg-1"; speaker = "a"; content = "first"; kind = MS.Scope; skipped_before = 0 }
-        ; { MS.message_id = "msg-5"; speaker = "b"; content = "last"; kind = MS.Mention; skipped_before = 3 }
+        [ { MS.message_id = "msg-1"; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "a"
+          ; content = "first"; kind = MS.Scope; skipped_before = 0
+          }
+        ; { MS.message_id = "msg-5"; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "b"
+          ; content = "last"; kind = MS.Mention; skipped_before = 3
+          }
         ]
     }
   in
@@ -534,7 +540,9 @@ let test_pending_row_says_how_many_were_left_out () =
    different rows. *)
 let test_event_rows_with_the_same_text_differ_by_message_id () =
   let pending message_id kind : MS.pending_message =
-    { message_id; speaker = "operator"; content = "status?"; kind; skipped_before = 0 }
+    { message_id; writer = Outside_text_laws.Unknown_writer; sent_by = None; speaker = "operator"
+    ; content = "status?"; kind; skipped_before = 0
+    }
   in
   let observation =
     { base_observation with

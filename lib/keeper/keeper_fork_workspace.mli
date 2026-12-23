@@ -37,8 +37,13 @@ val may_wake :
     Patchbay group member. Unknown storage state remains potentially busy.
     This is an observation only, never an acknowledgement. *)
 
+type joined =
+  { pocket : Yojson.Safe.t
+  ; made_in : Ids.Turn_ref.t option list  (** {!Keeper_fork_join.made_in} *)
+  }
+
 val read_pocket :
   config:Workspace.config -> keeper:string -> trace:string -> post_id:string ->
-  Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result
+  Keeper_event_queue.fork_completion -> (joined, string) result
 (** Look up an immutable result in this workspace and project it against
     the current execution basis. Read failure leaves the stimulus pending. *)

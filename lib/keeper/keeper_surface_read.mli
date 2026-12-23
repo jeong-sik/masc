@@ -71,10 +71,29 @@ val row_writer :
       line, an agent session's line and a line without a speaker read as
       [unknown]. *)
 
+val sending_keeper : Keeper_chat_store.chat_message -> Keeper_identity.Keeper_id.t option
+(** The Keeper that sent a user line. [None] for a line somebody else wrote. *)
+
 val lane_writers : surface:string -> Keeper_chat_store.history_page -> Outside_text_writer.identity list
 (** The writers of the rows {!respond} shows for [surface], one per row. A
     user line is its writer ({!row_writer}'s identity); every other line keeps
     no record of the session that wrote it and is [Unknown_writer]. *)
+
+val own_rows :
+  keeper_name:string ->
+  surface:string ->
+  (int * Keeper_chat_store.chat_message) list ->
+  Keeper_session_record.written_at list
+(** When each row that [keeper_name] left on [surface]'s lane was written, of
+    the rows of a page with the byte each starts at
+    ({!Keeper_chat_store.load_placed_page_result}): its answers, its calls, what
+    the host noted beside them, and what it sent to itself. Its model wrote
+    them out of the text its conversation held then, so the reader gives them to
+    {!Keeper_session_record.enter_read_back}. A fork's answer to a channel says
+    neither the turn nor the byte: it can be stored after a clear although the
+    fork read what came before. A tool row without a turn says no byte either:
+    the turn that made the call names itself on the rows it stores, so this row
+    was stored by somebody else, maybe later. *)
 
 (** [respond] filters [page.history_messages] to
     rows whose typed [surface] ([Surface_ref.lane_label]) equals

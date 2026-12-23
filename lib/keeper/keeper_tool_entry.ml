@@ -103,14 +103,18 @@ let record_native_reads ~base_path ~keeper_name ~input_source ~declared_servers 
          (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
 
-let record_turn_writers ~config ~(meta : Keeper_meta_contract.keeper_meta) writers =
-  Keeper_session_record.enter_turn (place ~config ~meta) ~trace_id:meta.runtime.trace_id writers
+let record_turn_writers
+      ~keeper_turn_id ~config ~(meta : Keeper_meta_contract.keeper_meta) ~made_in writers =
+  Keeper_session_record.enter_turn (place ~config ~meta) ~trace_id:meta.runtime.trace_id
+    ~number:keeper_turn_id ~made_in writers
   |> Result.map_error
        (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
 
-let record_continuation_writers ~config ~meta writers =
-  Keeper_session_record.enter_continuation (place ~config ~meta) writers
+let record_continuation_writers
+      ~config ~(meta : Keeper_meta_contract.keeper_meta) ~made_in writers =
+  Keeper_session_record.enter_continuation (place ~config ~meta) ~trace_id:meta.runtime.trace_id
+    ~made_in writers
   |> Result.map_error
        (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;

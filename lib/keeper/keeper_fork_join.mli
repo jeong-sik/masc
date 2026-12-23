@@ -8,6 +8,12 @@ val validate :
   Keeper_event_queue.fork_completion -> (unit, string) result
 (** Check the receipt and original audience without projecting any content. *)
 
+val made_in : Keeper_fork_store.row -> Ids.Turn_ref.t option list
+(** The turn whose call started the fork: its model wrote the subject and the
+    context after it read its conversation ([None] when the stored turn does
+    not read). Empty for a fork the host started from a station event or a
+    channel message. *)
+
 val pocket :
   Keeper_fork_store.row -> keeper:string -> trace:string -> post_id:string ->
   basis:string option -> Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result

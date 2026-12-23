@@ -350,6 +350,7 @@ let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.c
            { keeper_id
            ; arguments = recorded_command
            ; origin = Keeper_continuation_channel.unrouted "wait resume fixture"
+           ; made_in = None
            })
       ~background_sw:sw
       ~base_path:config.base_path
@@ -391,7 +392,7 @@ let test_worker_after_replacement () =
     in
     let run ~turn_sandbox_factory:_ = Keeper_tool_execution.success_data (`Assoc []) in
     let defer meta run =
-      Keeper_execute_background.defer ~config ~meta ~args:recorded_command run
+      Keeper_execute_background.defer ~made_in:None ~config ~meta ~args:recorded_command run
     in
     let refused = defer { meta with keeper_id = None } (fun ~turn_sandbox_factory:_ ->
       fail "an unidentified Keeper started a worker") in

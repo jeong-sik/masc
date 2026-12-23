@@ -283,7 +283,7 @@ val prepare_prompt :
 val project_prompt :
   prepared_prompt ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->
-  ?own_recent_actions:(Keeper_own_recent_actions.turn list, Keeper_tool_call_log.index_error) result ->
+  ?own_recent_actions:(Keeper_own_recent_actions.turn list, string) result ->
   ?recent_work:Keeper_recent_work.transmission ->
   unit -> turn_prompt_parts
 (** Reassemble canonical ordered spans from the captured common layers and

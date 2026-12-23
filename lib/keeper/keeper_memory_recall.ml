@@ -165,7 +165,7 @@ let user_messages_newest_first (msgs : Agent_core.Types.message list) : string l
   collect [] msgs
 ;;
 
-let load_history_user_messages_result ~path ~limit ~accept =
+let load_history_user_messages_result ~path ~limit ~in_conversation ~accept =
   let unreadable_rows = ref 0 in
   let matches = ref [] in
   let remaining = ref limit in
@@ -181,6 +181,8 @@ let load_history_user_messages_result ~path ~limit ~accept =
     | Dated_jsonl.Malformed_json { detail; _ } ->
       record_unreadable Keeper_memory_recall_exn_class.Yojson_parse_error detail;
       None
+    | Dated_jsonl.Parsed json
+      when not (in_conversation (Keeper_context_core_history.row_turn_ref json)) -> None
     | Dated_jsonl.Parsed json ->
       (try
          let role = Json_util.get_string json "role" in

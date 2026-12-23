@@ -156,6 +156,19 @@ let consumed_resolution_origin ~base_path ~id ~keeper_name ~tool_name ~input =
     | Ok (Approved_delivery_consumed _ | Approved_delivery_unconsumed _) | Error _ -> None)
 ;;
 
+(* Whatever was decided, and also while nothing is: this asks who asked. *)
+let asked_in ~base_path ~id =
+  with_pending_store_lock (fun () ->
+    let entry =
+      match SMap.find_opt id (Atomic.get deliveries) with
+      | Some delivery -> Some delivery.entry
+      | None -> SMap.find_opt id (Atomic.get pending)
+    in
+    match entry with
+    | Some entry when String.equal entry.audit_base_path base_path -> entry.origin.turn_ref
+    | Some (_ : pending_approval) | None -> None)
+;;
+
 let approved_resolution_delivery ~base_path ~id =
   with_pending_store_lock (fun () ->
     match approved_delivery_unlocked ~base_path ~id with

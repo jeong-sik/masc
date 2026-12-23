@@ -13,9 +13,11 @@
     [load_captured_result] (the captured rows that [select] picks) are built on
     it: an unreadable row or an incomplete final row is a [strict_decode_error],
     never a shorter history.
-    [load_result] returns the window of [load] from the strict reader, and
+    [load_result] returns the window of [load] from the strict reader,
+    [load_selected_result] the window of the rows [select] picks, and
     [load_history_page_result] returns a [history_page] in file append order
-    with the cursor of the next page.
+    with the cursor of the next page, and [load_placed_page_result] the same
+    rows with the byte each starts at.
     [purge_transcript] is
     {!Keeper_chat_store_transcript_index.purge_indexed_transcript}.
     [Keeper_chat_store] includes this module. *)
@@ -76,6 +78,10 @@ val project_history_page_result :
   base_dir:string -> keeper_name:string -> Keeper_chat_history_page.page ->
   (history_page, Keeper_chat_history_page.error) result
 
+val load_selected_result :
+  select:(at:int -> chat_message -> bool) -> base_dir:string -> keeper_name:string ->
+  (chat_message list, Keeper_chat_history_page.error) result
+
 val load_result :
   base_dir:string -> keeper_name:string ->
   (chat_message list, Keeper_chat_history_page.error) result
@@ -86,3 +92,9 @@ val load_history_page_result :
   base_dir:string -> keeper_name:string ->
   ?cursor:Keeper_chat_history_page.cursor -> ?max_total:int -> unit ->
   (history_page, Keeper_chat_history_page.error) result
+
+val load_placed_page_result :
+  base_dir:string -> keeper_name:string ->
+  ?cursor:Keeper_chat_history_page.cursor -> ?max_total:int -> unit ->
+  ((int * chat_message) list * Keeper_chat_history_page.cursor option,
+   Keeper_chat_history_page.error) result

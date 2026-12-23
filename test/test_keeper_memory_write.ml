@@ -2453,6 +2453,60 @@ let test_history_search_goes_on_before_the_messages_the_turn_read () =
     (member "no_match" unread = `Null)
 ;;
 
+(* A clear leaves the history file, and what a guest wrote before it is not
+   the next conversation's to find. A record that does not read says nothing of
+   where that conversation starts, so no row of the file is given. *)
+let test_history_search_stays_in_the_running_conversation () =
+  with_temp_dir
+  @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "history-conversation" in
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let turn absolute_turn = Ids.Turn_ref.make ~trace_id ~absolute_turn in
+  let session =
+    Masc.Keeper_context_runtime.create_session ~session_id:trace_id
+      ~base_dir:(Masc.Keeper_types_support.session_base_dir_ config)
+  in
+  let said absolute_turn text =
+    Masc.Keeper_context_runtime.persist_message ~keeper_name:meta.name
+      ~turn_ref:(turn absolute_turn) ~source:Masc.Keeper_types_support.Direct_user session
+      (Agent_core.Types.make_message ~role:Agent_core.Types.User [ Agent_core.Types.Text text ])
+  in
+  let search source =
+    Runtime.keeper_memory_search_json ~config ~meta
+      ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
+      ~args:(`Assoc [ "source", `String source; "query", `String "harbour" ])
+    |> Yojson.Safe.from_string
+  in
+  let open Yojson.Safe.Util in
+  let place = Masc.Keeper_session_record.place ~base_path ~keeper_name:meta.name in
+  Masc_test_deps.start_session_record place;
+  said 1 "harbour plan of a guest";
+  Masc_test_deps.clear_session_record place ~next_turn:(turn 2) ~chat_end:0;
+  said 2 "harbour plan after the clear";
+  List.iter
+    (fun source ->
+       let found = search source in
+       Alcotest.(check (list string)) "only the running conversation is searched"
+         [ "harbour plan after the clear" ] (match_texts found);
+       Alcotest.(check bool) "and nothing is left unread" true
+         (member "history_read_errors" found = `Null))
+    [ "history"; "all" ];
+  Out_channel.with_open_gen [ Open_wronly; Open_append ] 0o600
+    (Masc.Keeper_session_record.path place)
+    (fun output -> output_string output "{}\n");
+  List.iter
+    (fun source ->
+       let refused = search source in
+       Alcotest.(check (list string)) "a record that does not read gives no row" []
+         (match_texts refused);
+       Alcotest.(check bool) "the answer says why" true
+         (member "conversation_start" (member "history_read_errors" refused) <> `Null);
+       Alcotest.(check bool) "and does not say that nothing matches" true
+         (member "no_match" refused = `Null))
+    [ "history"; "all" ]
+;;
+
 let test_history_search_reports_read_errors ~malformed () =
   with_temp_dir
   @@ fun base_path ->
@@ -5357,6 +5411,8 @@ let () =
             test_history_search_order
         ; tool_case "history search goes on before the messages the turn read" `Quick
             test_history_search_goes_on_before_the_messages_the_turn_read
+        ; tool_case "history search stays in the running conversation" `Quick
+            test_history_search_stays_in_the_running_conversation
         ; tool_case "history search reports malformed rows" `Quick
             (test_history_search_reports_read_errors ~malformed:true)
         ; tool_case "history search reports unreadable files" `Quick

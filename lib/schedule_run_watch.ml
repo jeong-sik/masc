@@ -385,9 +385,10 @@ let watched_row (request : Schedule_domain.schedule_request) =
    ({!Schedule_store.Stale_instance}), so a Keeper who edited the schedule while
    its run was being read keeps the edit. The store also refuses the write once
    the row is running or finished ({!Schedule_domain.modify_allowed}). The new
-   due time is the current second, or the stored one when that is earlier: a
-   row whose time has passed and that the runner has not taken yet is not
-   pushed later. *)
+   message still holds the one the row had, so the row goes on naming the turn
+   that wrote it. The new due time is the current second, or the stored one
+   when that is earlier: a row whose time has passed and that the runner has
+   not taken yet is not pushed later. *)
 let make_due config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_request) ~payload =
   match
     Schedule_service.update
@@ -400,6 +401,7 @@ let make_due config ~now ~runner_tick_sec (scanned : Schedule_domain.schedule_re
       ~schedule_id:scanned.schedule_id
       ~requested_at:scanned.requested_at
       ?expires_at:scanned.expires_at
+      ?written_in:scanned.written_in
       ~requested_by:scanned.requested_by
       ~scheduled_by:scanned.scheduled_by
       ~due_at:(Float.min scanned.due_at (Float.floor now))

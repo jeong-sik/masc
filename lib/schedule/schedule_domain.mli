@@ -78,6 +78,13 @@ type cancellation = private
   ; reason : string
   }
 
+(** One turn of a Keeper. A trace id does not say whose it is, so the Keeper is
+    named beside it. *)
+type keeper_turn =
+  { keeper_name : string
+  ; turn_ref : Shared_types.Turn_ref.t
+  }
+
 type schedule_request =
   { schedule_instance_id : string
   ; schedule_id : string
@@ -89,6 +96,11 @@ type schedule_request =
           recorded has no creation observation. *)
   ; edited_at : float option
       (** The ledger's latest definition replacement, independent of dispatch. *)
+  ; written_in : keeper_turn option
+      (** The Keeper turn whose model wrote the payload the row holds. An edit
+          replaces it with the payload. [None] when no turn is noted: an
+          operator or the host wrote the payload, the call did not know its
+          turn, or the row is older than the note. *)
   ; prior_instance_ids : string list
       (** Instances replaced by a committed edit with retained wake evidence. *)
   ; due_at : float
@@ -177,6 +189,7 @@ val create_request :
   requested_at:float ->
   due_at:float ->
   ?expires_at:float ->
+  ?written_in:keeper_turn ->
   payload:Yojson.Safe.t ->
   source:schedule_source ->
   ?recurrence:recurrence ->

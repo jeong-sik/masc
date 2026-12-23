@@ -179,7 +179,7 @@ type history_page =
   ; next_cursor : Keeper_chat_history_page.cursor option
   }
 
-let load_result ~base_dir ~keeper_name =
+let load_selected_result ~select ~base_dir ~keeper_name =
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
   (* All complete rows inside the existing byte window participate in the
@@ -195,14 +195,19 @@ let load_result ~base_dir ~keeper_name =
       let* () = state in
       match parse_transcript_row_strict ~path ~redaction ~position:(Byte_offset row.offset) row.line with
       | `Blank -> Ok ()
-      | `Message message -> push message; Ok ()
+      | `Message message -> if select ~at:row.offset message then push message; Ok ()
       | `Unreadable err ->
         Error (Keeper_chat_history_page.Invalid_row { offset = row.offset; detail = strict_decode_error_to_string err }))
       (Ok ()) page.rows
   in
   Ok (fst (finish ()))
 
-let project_history_page_result ~base_dir ~keeper_name
+let load_result ~base_dir ~keeper_name =
+  load_selected_result ~select:(fun ~at:(_ : int) (_ : chat_message) -> true) ~base_dir
+    ~keeper_name
+
+(* The messages of a page, each with the byte its row starts at. *)
+let placed_messages_result ~base_dir ~keeper_name
     (page : Keeper_chat_history_page.page) =
   let open Result.Syntax in
   let path = chat_path ~base_dir ~keeper_name in
@@ -212,11 +217,17 @@ let project_history_page_result ~base_dir ~keeper_name
       let* messages = state in
       match parse_transcript_row_strict ~path ~redaction ~position:(Byte_offset row.offset) row.line with
       | `Blank -> Ok messages
-      | `Message message -> Ok (message :: messages)
+      | `Message message -> Ok ((row.offset, message) :: messages)
       | `Unreadable err -> Error (Keeper_chat_history_page.Invalid_row { offset = row.offset; detail = strict_decode_error_to_string err }))
       (Ok []) page.rows
   in
-  Ok { history_messages = List.rev messages_rev; next_cursor = page.next_cursor }
+  Ok (List.rev messages_rev)
+
+let project_history_page_result ~base_dir ~keeper_name
+    (page : Keeper_chat_history_page.page) =
+  let open Result.Syntax in
+  let* placed = placed_messages_result ~base_dir ~keeper_name page in
+  Ok { history_messages = List.map snd placed; next_cursor = page.next_cursor }
 
 let is_unaddressed_broadcast (message : chat_message) =
   match message.surface, message.mentions with
@@ -226,10 +237,19 @@ let is_unaddressed_broadcast (message : chat_message) =
          | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Gate _), _
   | None, _ -> false
 
-let load_history_page_result ~base_dir ~keeper_name ?cursor
+let read_history_page ~base_dir ~keeper_name ?cursor
       ?(max_total = max_total_lines) () =
+  Keeper_chat_history_page.read ~path:(chat_path ~base_dir ~keeper_name)
+    ~owner:keeper_name ?cursor
+    ~max_rows:(max 1 (min max_total max_total_lines)) ()
+
+let load_history_page_result ~base_dir ~keeper_name ?cursor ?max_total () =
   let open Result.Syntax in
-  let path = chat_path ~base_dir ~keeper_name in
-  let* page = Keeper_chat_history_page.read ~path ~owner:keeper_name ?cursor
-    ~max_rows:(max 1 (min max_total max_total_lines)) () in
+  let* page = read_history_page ~base_dir ~keeper_name ?cursor ?max_total () in
   project_history_page_result ~base_dir ~keeper_name page
+
+let load_placed_page_result ~base_dir ~keeper_name ?cursor ?max_total () =
+  let open Result.Syntax in
+  let* page = read_history_page ~base_dir ~keeper_name ?cursor ?max_total () in
+  let* placed = placed_messages_result ~base_dir ~keeper_name page in
+  Ok (placed, page.next_cursor)

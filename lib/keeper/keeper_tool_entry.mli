@@ -86,17 +86,21 @@ val record_native_reads :
     not be made. *)
 
 val record_turn_writers :
+  keeper_turn_id:int ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
+  made_in:Ids.Turn_ref.t option list ->
   Outside_text_writer.identity list ->
   (unit, Agent_core.Error.t) result
-(** The first input of an admitted turn. A missing record starts here
-    ({!Keeper_session_record.enter_turn}), even when the input adds no
-    writer: a rule judges the turn's calls by the record. *)
+(** The first input of the admitted turn [keeper_turn_id]. A missing record
+    starts here ({!Keeper_session_record.enter_turn}), even when the input adds
+    no writer: a rule judges the turn's calls by the record. [made_in] names each
+    earlier turn whose model wrote text this turn takes up. *)
 
 val record_continuation_writers :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
+  made_in:Ids.Turn_ref.t option list ->
   Outside_text_writer.identity list ->
   (unit, Agent_core.Error.t) result
 (** The input of a turn that resumes, as {!record_turn_writers} is for a

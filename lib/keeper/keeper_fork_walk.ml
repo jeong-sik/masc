@@ -20,7 +20,9 @@ let goal ~base_path (input : Fork.input) =
   let request = ["subject", `String input.subject; "context", `String input.context] in
   let* conversation = match input.source with
     | Dialogue d ->
-      let* earlier = Keeper_fork_conversation.earlier ~base_path ~keeper:input.keeper d.address in
+      let* trace_id = Keeper_id.Trace_id.of_string input.trace in
+      let* earlier =
+        Keeper_fork_conversation.earlier ~base_path ~keeper:input.keeper ~trace_id d.address in
       Ok ["conversation", `List earlier]
     | Thought _ | Panel _ | Panel_delivery _ -> Ok [] in
   Ok (Yojson.Safe.to_string (`Assoc (request @ conversation)))

@@ -5866,6 +5866,7 @@ let test_runtime_observation_cannot_block_requested_turn () =
     { base_observation with
       pending_messages =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
+          ; writer = Outside_text_laws.Unknown_writer; sent_by = None
           ; speaker = "operator"
           ; content = "please run"
           ; kind = Mention; skipped_before = 0
@@ -5890,6 +5891,7 @@ let test_explicit_stop_blocks_requested_turn () =
     { base_observation with
       pending_messages =
         [ { Masc.Keeper_world_observation_message_scope.message_id = "mention-1"
+          ; writer = Outside_text_laws.Unknown_writer; sent_by = None
           ; speaker = "operator"
           ; content = "please run"
           ; kind = Mention; skipped_before = 0

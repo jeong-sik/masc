@@ -53,6 +53,11 @@ type cancellation =
   ; reason : string
   }
 
+type keeper_turn =
+  { keeper_name : string
+  ; turn_ref : Shared_types.Turn_ref.t
+  }
+
 type schedule_request =
   { schedule_instance_id : string
   ; schedule_id : string
@@ -61,6 +66,7 @@ type schedule_request =
   ; requested_at : float
   ; created_at : float option
   ; edited_at : float option
+  ; written_in : keeper_turn option
   ; prior_instance_ids : string list
   ; due_at : float
   ; expires_at : float option
@@ -716,6 +722,22 @@ let cancellation_of_yojson = function
   | _ -> Error "expected cancellation object"
 ;;
 
+let keeper_turn_to_yojson { keeper_name; turn_ref } =
+  `Assoc
+    [ "keeper_name", `String keeper_name
+    ; "turn_ref", Shared_types.Turn_ref.to_yojson turn_ref
+    ]
+;;
+
+let keeper_turn_of_yojson = function
+  | `Assoc fields ->
+    let* keeper_name = string_field "keeper_name" fields in
+    let* turn_ref_json = assoc_field "turn_ref" fields in
+    let* turn_ref = Shared_types.Turn_ref.of_yojson turn_ref_json in
+    Ok { keeper_name; turn_ref }
+  | _ -> Error "expected keeper_turn object"
+;;
+
 let payload_json ~kind ~body = `Assoc [ "kind", `String kind; "body", body ]
 let payload_to_yojson payload = payload_json ~kind:payload.kind ~body:payload.body
 
@@ -961,6 +983,9 @@ let schedule_request_to_yojson (request : schedule_request) =
     ; "recurrence", recurrence_to_yojson request.recurrence
     ; "cancellation", option_to_yojson cancellation_to_yojson request.cancellation
     ]
+    @ (match request.written_in with
+       | None -> []
+       | Some turn -> [ "written_in", keeper_turn_to_yojson turn ])
     @ (match request.cancelled_at with
        | None -> []
        | Some at -> [ "cancelled_at", float_to_yojson at ]))
@@ -984,6 +1009,11 @@ let schedule_request_of_yojson = function
     in
     let* created_at = observed_time "created_at" in
     let* edited_at = observed_time "edited_at" in
+    let* written_in =
+      match List.assoc_opt "written_in" fields with
+      | None | Some `Null -> Ok None
+      | Some value -> Result.map Option.some (keeper_turn_of_yojson value)
+    in
     let* prior_instance_ids =
       match List.assoc_opt "prior_instance_ids" fields with
       | None -> Ok []
@@ -1039,6 +1069,7 @@ let schedule_request_of_yojson = function
       ; requested_at
       ; created_at
       ; edited_at
+      ; written_in
       ; prior_instance_ids
       ; due_at
       ; expires_at
@@ -1059,6 +1090,7 @@ let create_request
   ~requested_at
   ~due_at
   ?expires_at
+  ?written_in
   ~payload
   ~source
   ?(recurrence = One_shot)
@@ -1084,6 +1116,7 @@ let create_request
     ; requested_at
     ; created_at = None
     ; edited_at = None
+    ; written_in
     ; prior_instance_ids = []
     ; due_at
     ; expires_at

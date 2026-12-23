@@ -755,6 +755,178 @@ let test_a_row_the_tool_created_is_woken_and_still_dispatchable () =
     (Result.is_ok (Schedule_payload_projection.dispatch_view_detailed woken))
 ;;
 
+(* --- The turn that wrote the message --- *)
+
+(* The Keeper the schedule wakes makes these calls itself, in turn [turn] when
+   the dispatch knows it. *)
+let own_call ?turn config ~name fields =
+  let written_in =
+    Option.map
+      (fun absolute_turn : Schedule_domain.keeper_turn ->
+        { keeper_name = wake_keeper
+        ; turn_ref = Ids.Turn_ref.make ~trace_id:("trace-" ^ wake_keeper) ~absolute_turn
+        })
+      turn
+  in
+  let ctx = { (schedule_ctx config) with caller = Tool_schedule.Named_caller wake_keeper } in
+  match Tool_schedule.dispatch ?written_in ctx ~name ~args:(`Assoc fields) with
+  | Some result -> check_success name result
+  | None -> fail ("schedule dispatch returned None: " ^ name)
+;;
+
+let rewrite ?(extra = []) message =
+  [ "schedule_id", `String "watched"
+  ; "keeper_name", `String wake_keeper
+  ; "message", `String message
+  ]
+  @ extra
+;;
+
+(* Each turn by its number, and a turn nobody noted by a dash. *)
+let turns =
+  List.map (function
+    | Some turn_ref -> string_of_int (Ids.Turn_ref.absolute_turn turn_ref)
+    | None -> "-")
+;;
+
+let wake_target_meta config =
+  match Keeper_meta_store.read_effective_meta config wake_keeper with
+  | Ok (Some meta) -> meta
+  | Ok None -> fail "the wake target has no meta"
+  | Error detail -> fail detail
+;;
+
+let test_a_keepers_call_notes_its_turn () =
+  with_config
+  @@ fun config ->
+  let turn_ref = Ids.Turn_ref.make ~trace_id:("trace-" ^ wake_keeper) ~absolute_turn:7 in
+  let (_ : Keeper_tool_execution.t) =
+    Keeper_tool_in_process_runtime.handle_masc_schedule_with_outcome ~config
+      ~meta:(wake_target_meta config)
+      ~result_projection:Tool_output.default_model_projection
+      ~turn_ref ~name:create_name
+      ~args:(`Assoc (create_fields ~message:"look again" ()))
+      ()
+  in
+  match (stored_exn config "watched").written_in with
+  | Some { keeper_name; turn_ref = noted } ->
+    check string "the Keeper" wake_keeper keeper_name;
+    check bool "its turn" true (Ids.Turn_ref.equal turn_ref noted)
+  | None -> fail "the schedule names no turn"
+;;
+
+let test_a_row_names_the_turn_that_wrote_its_message () =
+  with_config
+  @@ fun config ->
+  let wrote ?(keeper_name = wake_keeper) label expected =
+    check (list string) label expected
+      (turns (Keeper_earlier_turns.of_schedule ~keeper_name (stored_exn config "watched")))
+  in
+  let extra = [ "until_github_run", `String run_url ] in
+  own_call ~turn:3 config ~name:create_name (create_fields ~message:"first" ~extra ());
+  wrote "the turn that made it" [ "3" ];
+  wrote ~keeper_name:"another-keeper" "none of another Keeper's turns" [];
+  own_call ~turn:5 config ~name:update_name (rewrite ~extra "second");
+  wrote "the turn that rewrote it" [ "5" ];
+  (match
+     Watch.tick config ~now:(future_due_at -. 3600.) ~runner_tick_sec ~read:(fun _ ->
+       Ok (Watch.Completed (Some Watch.Success)))
+   with
+   | Ok [ _ ] -> ()
+   | Ok _ -> fail "expected one watched schedule"
+   | Error detail -> fail detail);
+  wrote "still that turn once the run's outcome is in front" [ "5" ];
+  own_call config ~name:update_name (rewrite "third");
+  wrote "a call that did not know its turn" [ "-" ];
+  wrote ~keeper_name:"another-keeper" "still nobody else's" []
+;;
+
+(* A wake waits with the message its schedule had. The ledger says who wrote
+   that message as long as it holds the same instance of the schedule. *)
+let test_a_waiting_row_names_the_turn_that_wrote_its_message () =
+  with_config
+  @@ fun config ->
+  let meta = wake_target_meta config in
+  let waiting (request : Schedule_domain.schedule_request) =
+    Keeper_world_observation.pending_board_event_of_scheduled_wake
+      ~meta ~post_id:"the-occurrence" ~arrived_at:1.
+      { occurrence_id = "the-occurrence"
+      ; schedule_instance_id = request.schedule_instance_id
+      ; schedule_id = request.schedule_id
+      ; due_at = request.due_at
+      ; payload_digest = Schedule_domain.payload_digest request.payload
+      ; title = Some "wake"
+      ; message = message_of request
+      ; result_delivery = None
+      }
+  in
+  let brought label expected row =
+    check (list string) label expected
+      (turns (Keeper_earlier_turns.of_events ~config ~keeper_name:wake_keeper [ row ]))
+  in
+  own_call ~turn:3 config ~name:create_name (create_fields ~message:"first" ());
+  let first = stored_exn config "watched" in
+  brought "the schedule's turn" [ "3" ] (waiting first);
+  own_call ~turn:5 config ~name:update_name (rewrite "second");
+  brought "an edited schedule holds another message" [ "-" ] (waiting first);
+  brought "a schedule that is gone" [ "-" ] (waiting { first with schedule_id = "gone" });
+  let store_ok = function
+    | Ok value -> value
+    | Error error -> fail (Schedule_store.store_error_to_string error)
+  in
+  let now = future_due_at +. 1. in
+  let (_ : Schedule_store.state * int) =
+    store_ok (Schedule_store.refresh_due config ~now ~retention_days:1)
+  in
+  let due = stored_exn config "watched" in
+  let (_ : Schedule_store.started_dispatch) =
+    store_ok (Schedule_store.start_due_candidate config ~now ~candidate:due)
+  in
+  let carried event_id =
+    { (waiting due) with
+      post_id = Keeper_event_queue.patchbay_post_id ~event_id
+    ; event_kind =
+        Keeper_world_observation.Work_event
+          { sentence = message_of due
+          ; outcome = None
+          ; received = None
+          ; wake = Keeper_stimulus_wake_policy.Carry
+          }
+    }
+  in
+  let occurrence =
+    Schedule_occurrence_id.make ~schedule_instance_id:due.schedule_instance_id
+      ~schedule_id:due.schedule_id ~due_at:due.due_at
+      ~payload_digest:(Schedule_domain.payload_digest due.payload)
+  in
+  brought "a schedule a patchbay cable carried here" [ "5" ]
+    (carried
+       (Patchbay_producer.schedule_tick_event_id
+          ~occurrence_id:(Schedule_occurrence_id.to_string occurrence)));
+  brought "any other event a cable carried" [] (carried "ev-1");
+  brought "the answer to a delegation, whose request notes no turn" [ "-" ]
+    { (waiting due) with
+      event_kind =
+        Keeper_world_observation.Delegate_completed (Keeper_event_queue.Delegate_replied "done")
+    }
+;;
+
+(* A request notes no turn, and counts only when the Keeper sent it to itself. *)
+let test_a_request_to_itself_notes_no_turn () =
+  let keeper name =
+    match Keeper_identity.Keeper_id.of_string name with
+    | Some id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper id)
+    | None -> fail ("not a Keeper id: " ^ name)
+  in
+  let asked label expected speaker =
+    check (list string) label expected
+      (turns (Keeper_earlier_turns.of_speaker ~keeper_name:wake_keeper speaker))
+  in
+  asked "itself" [ "-" ] (keeper wake_keeper);
+  asked "another Keeper" [] (keeper "another-keeper");
+  asked "a person" [] (Keeper_input_speaker.Person Keeper_input_speaker.Owner)
+;;
+
 (* --- The commit watch: [until_github_checks] --- *)
 
 let commit_sha = "8b666a19e3455100528bb90b861374c56e563f82"
@@ -1065,6 +1237,14 @@ let () =
             "a row the tool created is woken and still dispatchable"
             `Quick
             test_a_row_the_tool_created_is_woken_and_still_dispatchable
+        ] )
+    ; ( "the turn that wrote the message"
+      , [ test_case "a Keeper's call notes it" `Quick test_a_keepers_call_notes_its_turn
+        ; test_case "a row names it" `Quick test_a_row_names_the_turn_that_wrote_its_message
+        ; test_case "a waiting row is traced to it" `Quick
+            test_a_waiting_row_names_the_turn_that_wrote_its_message
+        ; test_case "a request to itself notes no turn" `Quick
+            test_a_request_to_itself_notes_no_turn
         ] )
     ; ( "commit watch"
       , [ test_case "create stores the commit as a typed field" `Quick test_commit_create_stores_the_commit_as_a_typed_field

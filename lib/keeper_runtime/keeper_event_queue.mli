@@ -451,10 +451,13 @@ val task_cancellation_post_id : task_cancellation -> post_id
 (** Dedup/correlation id for [Task_cancelled]: ["task-cancelled:<task_id>"].
     Cancellation is terminal, so the task id alone is a complete key. *)
 
-val patchbay_event_post_id : patchbay_event -> post_id
+val patchbay_post_id : event_id:string -> post_id
 (** Dedup/correlation id for [Patchbay_event]: ["patchbay-event:<event_id>"].
     Queues are per Keeper, so one event delivered to one Keeper again, by
     another cable or a later routing pass, names the row already queued. *)
+
+val patchbay_event_post_id : patchbay_event -> post_id
+(** {!patchbay_post_id} of the event the row holds. *)
 
 val hitl_resolution_decision_to_string : hitl_resolution_decision -> string
 (** Stable wire/log label for a HITL resolution wake decision. *)

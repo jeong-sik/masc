@@ -2,7 +2,12 @@ open Result.Syntax
 module Outbox = Keeper_client_tool_outbox
 
 type ending =
-  | Delivered of { schedule_id : string; message : string }
+  | Delivered of
+      { schedule_id : string
+      ; message : string
+      ; made_in : Ids.Turn_ref.t option list
+      ; trace_id : Keeper_id.Trace_id.t option
+      }
   | Unfinished of { cause : string }
 
 (* The outbox format keeps a vendor session id in [thread_id] and a vendor turn
@@ -17,7 +22,7 @@ let producer_label = "schedule_wake"
 let tool_name = "masc_schedule_create"
 
 let response_json ~receipt_key = function
-  | Delivered { schedule_id; message } ->
+  | Delivered { schedule_id; message; _ } ->
     `Assoc
       [ "request_id", `String receipt_key
       ; "schedule_id", `String schedule_id
@@ -73,7 +78,18 @@ let retain_once ~base_path ~keeper_name ~origin ~receipt_key ending =
        snapshot
        ~call_id:(Schedule_supported_kinds.receipt_key_to_string receipt_key)
   then Ok ()
-  else Outbox.retain ~base_path ~keeper_name ~origin (receipt ~receipt_key ending)
+  else (
+    let store () = Outbox.retain ~base_path ~keeper_name ~origin (receipt ~receipt_key ending) in
+    match ending with
+    (* A schedule names the turn that wrote its message, and not whose text
+       that turn had read. The same text waking the Keeper from its event
+       queue goes on the record alike ({!Keeper_earlier_turns}). *)
+    | Delivered { made_in; trace_id; _ } ->
+      Keeper_session_record.enter_late
+        (Keeper_session_record.place ~base_path ~keeper_name)
+        (Keeper_session_record.Stored_row { made_in; trace_id })
+        ~store
+    | Unfinished { cause = (_ : string) } -> store ())
 ;;
 
 let deliver ~base_path ~keeper_name ~origin ~receipt_key ending =

@@ -36,6 +36,8 @@ type pending_kind =
 
 type pending_message =
   { message_id : string
+  ; writer : Outside_text_writer.identity
+  ; sent_by : Keeper_identity.Keeper_id.t option
   ; speaker : string
   ; content : string
   ; kind : pending_kind
@@ -243,31 +245,41 @@ let collect_recent_direct_conversation
       ~(meta : keeper_meta)
       ()
   =
-  (* Only a row that is a direct line counts towards the limit. A burst of
-     addressed copies or passive rows must not displace the last exchange. *)
-  let take (wanted, lines) ~at:(_ : int) row =
-    if wanted <= 0
+  (* Only a row of this conversation that is a direct line counts towards the
+     limit. A burst of addressed copies or passive rows must not displace the
+     last exchange. *)
+  let take conversation (wanted, lines) ~at (row : Keeper_chat_store.chat_message) =
+    if wanted <= 0 || at < Keeper_session_record.chat_start conversation
     then Private_jsonl_scan.Stop lines
     else (
       match recent_direct_line ?current_input row with
-      | None -> Private_jsonl_scan.Continue (wanted, lines)
-      | Some line -> Private_jsonl_scan.Continue (wanted - 1, line :: lines))
+      | Some line
+        when Keeper_session_record.holds_row conversation ~turn:row.turn_ref ~chat_at:(Some at) ->
+        Private_jsonl_scan.Continue (wanted - 1, line :: lines)
+      | Some (_ : recent_direct_line) | None -> Private_jsonl_scan.Continue (wanted, lines))
   in
-  match Keeper_chat_store.open_transcript ~base_dir:config.base_path ~keeper_name:meta.name with
-  | Ok None -> []
-  | Ok (Some transcript) ->
-    (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:take with
-     | Ok (Reached_end (_, lines) | Stopped lines) -> lines
-     (* The dropped read is reported, and the turn goes on without the lines. *)
+  match
+    Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
+      (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name)
+  with
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:meta.name "the turn goes on without the recent chat: %s" detail;
+    []
+  | Ok conversation ->
+    (match Keeper_chat_store.open_transcript ~base_dir:config.base_path ~keeper_name:meta.name with
+     | Ok None -> []
+     | Ok (Some transcript) ->
+       (match Keeper_chat_store.fold_back transcript ~init:(limit, []) ~f:(take conversation) with
+        | Ok (Reached_end (_, lines) | Stopped lines) -> lines
+        (* The dropped read is reported, and the turn goes on without the lines. *)
+        | Error (_ : string) -> [])
      | Error (_ : string) -> [])
-  | Error (_ : string) -> []
 ;;
 
 (* A user line's writer is on its row. The Keeper's own lines and tool names
-   add none here: text this session wrote after its record started holds only
-   writers the record has, and a line from before a history clear is the road
-   RFC a-turn-that-read-others-text-asks-before-acting-outward §7 item 8
-   holds back. *)
+   add none here: what this conversation wrote holds only writers the record
+   has, and no line of an earlier one is among them
+   ({!collect_recent_direct_conversation}). *)
 let writers lines =
   List.concat_map
     (fun (line : recent_direct_line) ->
@@ -478,6 +490,8 @@ let owed_with_earlier ~target_ids owed (row : Keeper_chat_store.chat_message) =
      | Some kind when not (was_answered owed row) ->
        let message =
          { message_id = row.id
+         ; writer = Keeper_surface_read.user_line_writer row
+         ; sent_by = Keeper_surface_read.sending_keeper row
          ; speaker = speaker_display row
          ; content = row.content
          ; kind
@@ -569,6 +583,13 @@ let look_over ?ack_id ~targets ~fleet_limit messages =
        | Private_jsonl_scan.Stop look -> look)
   in
   back (looked_at_nothing ~fleet_limit) (List.rev messages)
+;;
+
+(* A waiting line can be older than the running conversation: a clear leaves it
+   owed, and the record it began has forgotten who wrote it. *)
+let pending_writers messages =
+  Outside_text_laws.entry_writers
+    (Outside_text_laws.Embedded (List.map (fun message -> message.writer) messages))
 ;;
 
 let pending_messages_of_messages ?ack_id ~targets messages =

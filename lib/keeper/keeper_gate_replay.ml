@@ -1440,6 +1440,9 @@ let replay_approved_effect_with_receipt_using
                 ~defer:
                   (Keeper_execute_background.defer
                      ?continuation_channel
+                     ~made_in:
+                       (Option.bind gate_context (fun current ->
+                          (current () : Keeper_gate.causal_context).origin.turn_ref))
                      ~config
                      ~meta
                      ~args)

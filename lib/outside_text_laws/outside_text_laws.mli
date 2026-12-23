@@ -84,11 +84,6 @@ type ('p, 's) entry =
 | Tool_result of ('p, 's) tool_ref
 | Native_runtime_start
 
-type ('p, 's) session_event =
-| Entered of ('p, 's) identity list
-| Compacted
-| New_session
-
 type 'p speaker =
 | Dashboard of 'p option * bool
 | Linked_channel_person of 'p
@@ -221,16 +216,6 @@ val answered_by :
   ('a1 -> 'a1 -> bool) -> ('a3 -> 'a3 -> bool) -> 'a1 managers -> bool -> 'a3
   -> 'a3 rules_state -> ('a1, 'a2) record_state -> ('a2 -> 'a2 -> 'a1
   account_fact) -> 'a1 principal -> effect_kind -> answerer
-
-val session_step :
-  ('a1, 'a2) identity list -> ('a1, 'a2) session_event -> ('a1, 'a2) identity
-  list
-
-val session_run :
-  ('a1, 'a2) identity list -> ('a1, 'a2) session_event list -> ('a1, 'a2)
-  identity list
-
-val carried : ('a1, 'a2) record_state -> ('a1, 'a2) identity list
 
 val tool_effect : ('a1, 'a2) tool_ref -> effect_kind
 

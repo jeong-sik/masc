@@ -997,6 +997,7 @@ let test_stopping_cancels_and_joins_active_child () =
   let never, _resolve_never = Eio.Promise.create () in
   let settled = ref None in
   let original_turn = Ids.Turn_ref.make ~trace_id:"stopping-active-original" ~absolute_turn:1 in
+  let named_when_stopped = ref None in
   let record_settled ~keeper_name ~claimed_operation_id ~operations:_ ~execution =
     settled := Some (keeper_name, claimed_operation_id, execution)
   in
@@ -1005,9 +1006,16 @@ let test_stopping_cancels_and_joins_active_child () =
     | Error error -> fail (Owner.error_to_string error)
     | Ok None -> fail "active-child test did not claim its operation"
     | Ok (Some _) ->
-      Keeper_turn_preview_owner.note_turn_ref original_turn;
       Eio.Switch.on_release child_sw (fun () ->
         Eio.Promise.resolve resolve_child_released ());
+      (* The server runs the turn in a fiber it forks here, and that fiber
+         stores the turn's tool rows when the stop reaches it. *)
+      Eio.Fiber.fork ~sw:child_sw (fun () ->
+        Keeper_turn_preview_owner.note_turn_ref original_turn;
+        try Eio.Promise.await never with
+        | Eio.Cancel.Cancelled _ as exn ->
+          named_when_stopped := Keeper_turn_preview_owner.current_turn_ref ();
+          raise exn);
       Eio.Promise.resolve resolve_child_started ();
       Eio.Promise.await never;
       fail "stopped child resumed after its cancellation point"
@@ -1034,6 +1042,9 @@ let test_stopping_cancels_and_joins_active_child () =
   Eio.Promise.await child_started;
   ignore (owner_ok (Owner.begin_stopping owner));
   Eio.Promise.await child_released;
+  check (option string) "the stopped turn can still name itself on its rows"
+    (Some (Ids.Turn_ref.to_string original_turn))
+    (Option.map Ids.Turn_ref.to_string !named_when_stopped);
   let operation = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
   (match operation.state with
    | Chat_operation.Failed { failure = { kind; outcome_ref; _ }; _ } ->

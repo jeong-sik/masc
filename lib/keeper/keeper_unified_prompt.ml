@@ -29,7 +29,7 @@ type prepared_prompt =
   ; frame : Keeper_context_layers.prepared_content
   ; user_message : string
   ; current_task_id : string option
-  ; own_recent_actions : (Keeper_own_recent_actions.turn list, Keeper_tool_call_log.index_error) result
+  ; own_recent_actions : (Keeper_own_recent_actions.turn list, string) result
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
   ; shared_storage : ((string * Keeper_storage.access) list, Keeper_storage.error) result
@@ -1888,7 +1888,7 @@ let format_recent_actions_section ~current_task_id own_recent_actions
   : Keeper_context_layers.prepared_content option =
   match own_recent_actions with
   | Ok [] -> None
-  | Error (Keeper_tool_call_log.Index_unavailable detail) ->
+  | Error detail ->
     (* The history could not be read. Saying so is the whole section: a
        silent absence reads as "no calls made", which is exactly the
        repeat-a-finished-task failure this layer exists to prevent. *)

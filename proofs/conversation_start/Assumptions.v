@@ -1,0 +1,33 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascConversationStart Require Import ConversationStartLaws.
+From MascConversationStart Require Composition.
+
+Print Assumptions a_file_that_reads_is_whole.
+Print Assumptions a_line_added_changes_nothing_before_it.
+Print Assumptions only_a_clear_starts_again.
+Print Assumptions no_line_forgets_a_writer.
+Print Assumptions without_a_clear_nothing_changes.
+Print Assumptions text_of_this_conversation_adds_nobody.
+Print Assumptions a_turn_nobody_noted_brings_everybody_earlier.
+Print Assumptions everybody_who_is_read_is_named.
+Print Assumptions a_clear_hides_every_row.
+Print Assumptions a_clear_of_everything_leaves_nobody.
+Print Assumptions a_turn_sees_what_it_leaves.
+Print Assumptions a_new_record_is_one_cleared_at_once.
+Print Assumptions a_new_keeper_is_shown_nothing_of_the_old_one.
+Print Assumptions a_trace_in_between_is_hidden.
+Print Assumptions a_start_alone_shows_the_old_one.
+Print Assumptions a_store_read_by_name_brings_back_a_nameless_guest.
+Print Assumptions a_summary_that_stays_brings_back_a_nameless_guest.
+Print Assumptions a_result_that_waits_brings_back_a_nameless_guest.
+Print Assumptions a_late_result_left_bare_brings_a_nameless_guest.
+Print Assumptions numbers_alone_hide_a_turn_from_itself.
+
+Print Assumptions Composition.both_readings_of_the_file_agree.
+Print Assumptions Composition.a_rule_asks_about_everybody_who_is_read.
+Print Assumptions Composition.a_cleared_conversation_asks_nothing.
+Print Assumptions Composition.a_store_read_by_name_gets_around_the_rule.
+Print Assumptions Composition.the_work_shown_has_only_writers_on_record.
+Print Assumptions Composition.the_other_order_loses_a_writer.

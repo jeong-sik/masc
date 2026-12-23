@@ -73,7 +73,10 @@ type pending_board_event_kind =
           original question context and exact per-question answers for the
           ordinary durable user turn, independently of the display preview. *)
   | Composition_completed
-  | Fork_completed of Keeper_event_queue.fork_completion
+  | Fork_completed of
+      { completion : Keeper_event_queue.fork_completion
+      ; made_in : Ids.Turn_ref.t option list  (** {!Keeper_fork_join.made_in} *)
+      }
       (** A fork this Keeper started has ended. The row carries the result itself. *)
   | Schedule_due of Keeper_event_queue.scheduled_wake
       (** The consumed wake, kept typed. The exact occurrence key is
@@ -330,12 +333,11 @@ type world_observation = {
       reach the dashboard and never the prompt. Disjoint from
       [pending_messages] by construction. *)
 
-  own_recent_actions :
-    (Keeper_own_recent_actions.turn list, Keeper_tool_call_log.index_error) result;
+  own_recent_actions : (Keeper_own_recent_actions.turn list, string) result;
   (** This keeper's own tool calls from its newest
       [Keeper_config.keeper_own_recent_turns_max] turns, oldest turn first,
-      each turn's calls in the order they ran; or the tool-call read index's
-      failure, kept so the prompt can say the history is missing rather than
+      each turn's calls in the order they ran; or why that history could not
+      be read, kept so the prompt can say it is missing rather than
       render it as no calls made. An autonomous turn otherwise
       carries no record of what this keeper already did, so a finished task
       gets claimed again and a rejected call gets repeated. *)
@@ -480,8 +482,8 @@ val pending_board_event_of_external_attention :
     failure remains [Error unavailable] for retention, distinct from a
     confirmed missing post or malformed identity. *)
 val pending_board_event_of_fork :
-  keeper_name:string -> arrived_at:float -> Keeper_event_queue.fork_completion ->
-  pocket:Yojson.Safe.t -> pending_board_event
+  keeper_name:string -> arrived_at:float -> made_in:Ids.Turn_ref.t option list ->
+  Keeper_event_queue.fork_completion -> pocket:Yojson.Safe.t -> pending_board_event
 
 val webhook_received_max_bytes : int
 (** The longest webhook a work row carries whole. A longer one is not cut: the

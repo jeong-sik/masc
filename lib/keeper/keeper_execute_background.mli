@@ -29,6 +29,7 @@
 
 val defer
   :  ?continuation_channel:Keeper_continuation_channel.t
+  -> made_in:Ids.Turn_ref.t option
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> args:Yojson.Safe.t
@@ -56,7 +57,12 @@ val defer
     is kept in the request record and written as the [origin] of every receipt
     of the run, including one written after a restart, so the turn the receipt
     wakes knows where the run was asked for. Without it the origin is an
-    [unrouted] value that says so. *)
+    [unrouted] value that says so.
+
+    [made_in] is the turn that made the call, kept in the request record too.
+    The receipt brings back the arguments that turn wrote, so when it comes
+    after a history clear the writers of the earlier conversation go on the
+    session record with it ({!Keeper_session_record.enter_late}). *)
 
 val deliver_unfinished_runs : base_path:string -> unit
 (** Startup, before {!Keeper_msg_async.recover_lost_disk_records}. Every
@@ -73,13 +79,15 @@ type request =
   { keeper_id : Keeper_id.Uid.t
   ; arguments : Yojson.Safe.t
   ; origin : Keeper_continuation_channel.t
+  ; made_in : Ids.Turn_ref.t option
   }
 
 val request : Keeper_msg_async.entry -> request option
-(** The recipient, masked arguments and origin of a background run.
+(** The recipient, masked arguments, origin and turn of a background run.
     [None] for other producers or a missing or invalid recipient. A record
     that names no origin, or one that does not decode, gives an [unrouted]
-    origin that says which. *)
+    origin that says which. One that names no turn, or one that does not
+    decode, gives [made_in = None]. *)
 
 val belongs_to : Keeper_meta_contract.keeper_meta -> request -> bool
 

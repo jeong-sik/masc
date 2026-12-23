@@ -1,10 +1,15 @@
 name = "masc_keeper_clear"
 domain = "keepers"
 description = """
-Last-resort context clear for a keeper. Wipes user/assistant/tool messages \
-from the checkpoint; keeps the system prompt by default \
-(preserve_system_prompt=true). Set preserve_system_prompt=false to drop the \
-system prompt too. Requires an idle Keeper: a running turn or maintenance \
+Last-resort context clear for a keeper. Ends the conversation: wipes \
+user/assistant/tool messages from the checkpoint, and the next turn is shown \
+no recent work, answered chat, failed call or summary from before. A chat \
+message nobody answered is still shown, because it still waits for an answer. \
+So is a result that arrives after the clear. Memory stays. Keeps \
+the system prompt by default (preserve_system_prompt=true). Set \
+preserve_system_prompt=false to drop the system prompt too. writers_kept in \
+the result names whoever wrote text the clear left in place. Requires an idle \
+Keeper: a running turn or maintenance \
 operation refuses the clear without changing history. Wait for or stop the \
 current turn before retrying. The clear does not change lifecycle conditions. \
 Use only when the conversation must be reset and \

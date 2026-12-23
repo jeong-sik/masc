@@ -1404,7 +1404,7 @@ let guest_rules_read_the_recorded_writers_standing () =
         check bool label expected (decision rules L.Hands_off = L.Ask)
       in
       asks "no record" true L.Rules_unread;
-      get (Keeper_session_record.append place Started);
+      Masc_test_deps.start_session_record place;
       asks "empty record" false L.Rules_unread;
       get (Keeper_session_record.enter place [who]);
       asks "writer on disk" true L.Rules_unread;

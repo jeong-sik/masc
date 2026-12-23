@@ -25,6 +25,11 @@ let may_wake ~base_path ~keeper ~trace ~enabled stimulus =
          Result.is_ok (Keeper_fork_join.validate row ~keeper ~trace ~post_id:stimulus.post_id c))
 ;;
 
+type joined =
+  { pocket : Yojson.Safe.t
+  ; made_in : Ids.Turn_ref.t option list
+  }
+
 let read_pocket ~config ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
   let ( let* ) = Result.bind in
   let base_path = config.Workspace.base_path in
@@ -39,8 +44,9 @@ let read_pocket ~config ~keeper ~trace ~post_id (completion : Keeper_event_queue
     | Dialogue _ -> None
     | Thought _ -> Keeper_fork_basis.capture ~config row.input
     | Panel _ | Panel_delivery _ -> Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
-  match original with
-  | Some (_,refresh) when Option.is_none (refresh ()) -> Error "fork owner changed during recall"
-  | Some _ -> project ~basis
-  | None -> project ~basis:None
+  let* pocket = match original with
+    | Some (_,refresh) when Option.is_none (refresh ()) -> Error "fork owner changed during recall"
+    | Some _ -> project ~basis
+    | None -> project ~basis:None in
+  Ok { pocket; made_in = Keeper_fork_join.made_in row }
 ;;

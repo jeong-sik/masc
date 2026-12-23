@@ -1889,6 +1889,13 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
       ?reply_capture ?stream_lifecycle () =
     let open Result.Syntax in
+    (* A turn that a stop or an exception ended returned nothing to name it.
+       The Owner's slot still knows which turn it was, so its rows say it. *)
+    let turn_ref =
+      match turn_ref with
+      | Some _ -> turn_ref
+      | None -> Keeper_turn_preview_owner.current_turn_ref ()
+    in
     let* run = operation_run in
     let* operation_id = match submission with
       | Owner_operation {operation_id; _} ->

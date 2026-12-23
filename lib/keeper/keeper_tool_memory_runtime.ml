@@ -403,17 +403,26 @@ let left_guidance =
 (* --- History search (checkpoint + current trace) --- *)
 type history_search =
   { matches : string list
+  ; conversation_unread : string option
+    (* Why nobody can say which rows of the history file belong to the running
+       conversation. None of them was searched. *)
   ; saved_history_unread : Keeper_checkpoint_store.checkpoint_ref_load_error option
   ; unreadable_rows : int
   ; unavailable_traces : (string * Keeper_memory_recall_exn_class.t) list
   }
 
 let empty_history_search =
-  { matches = []; saved_history_unread = None; unreadable_rows = 0; unavailable_traces = [] }
+  { matches = []
+  ; conversation_unread = None
+  ; saved_history_unread = None
+  ; unreadable_rows = 0
+  ; unavailable_traces = []
+  }
 ;;
 
 let history_has_read_errors history =
-  Option.is_some history.saved_history_unread
+  Option.is_some history.conversation_unread
+  || Option.is_some history.saved_history_unread
   || history.unreadable_rows > 0
   || history.unavailable_traces <> []
 ;;
@@ -423,7 +432,8 @@ let history_read_error_fields history =
   else
     [ ( "history_read_errors"
       , `Assoc
-          [ ( "saved_history"
+          [ "conversation_start", Json_util.string_opt_to_json history.conversation_unread
+          ; ( "saved_history"
             , Json_util.string_opt_to_json
                 (Option.map Keeper_checkpoint_store.checkpoint_ref_load_error_to_string
                    history.saved_history_unread) )
@@ -441,7 +451,13 @@ let history_read_error_fields history =
     ]
 ;;
 
-let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~query ~limit =
+let search_history
+      ~(config : Workspace.config)
+      ~(meta : keeper_meta)
+      ~(ctx_work : working_context)
+      ~query
+      ~limit
+  =
   if query = "" || limit <= 0 then empty_history_search
   else
     let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
@@ -484,16 +500,31 @@ let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~
              if enough () then Some () else None)
         |> Result.fold ~ok:(fun (_ : unit option) -> None) ~error:Option.some
     in
+    (* A clear takes the messages above away and leaves the history file,
+       whose rows of the ended conversation are not this one's. *)
+    let traces, conversation_unread, in_conversation =
+      match
+        Keeper_session_record.conversation ~trace_id:meta.runtime.trace_id
+          (Keeper_session_record.place ~base_path:config.base_path ~keeper_name:meta.name)
+      with
+      | Ok conversation ->
+        ( [ trace_id ]
+        , None
+        , fun turn -> Keeper_session_record.holds_row conversation ~turn ~chat_at:None )
+      | Error detail -> [], Some detail, Fun.const false
+    in
     let rec read_traces remaining exact_seen fragment_seen exact_matches
         fragment_matches unreadable_rows unavailable_traces = function
       | [] ->
         { matches = exact_matches @ take remaining fragment_matches
+        ; conversation_unread
         ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
         }
       | _ when remaining = 0 ->
         { matches = exact_matches @ take remaining fragment_matches
+        ; conversation_unread
         ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
@@ -524,7 +555,7 @@ let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~
         let result, unreadable =
           Keeper_memory_recall.load_history_user_messages_result
             ~path:(Keeper_types_support.keeper_history_path config trace_id)
-            ~limit:remaining ~accept:select
+            ~limit:remaining ~in_conversation ~accept:select
         in
         (match result with
          | Ok selected ->
@@ -538,8 +569,7 @@ let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~
     in
     let exact_matches = !checkpoint_exact in
     read_traces (limit - List.length exact_matches) !exact_seen !fragment_seen
-      exact_matches !checkpoint_fragments 0 []
-      [ trace_id ]
+      exact_matches !checkpoint_fragments 0 [] traces
 ;;
 
 type all_search_match =

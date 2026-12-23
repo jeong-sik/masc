@@ -70,10 +70,11 @@ let retain_initial (session : session) ~checkpoint ~outcome =
   let* () = if Keeper_checkpoint_ref.equal (Checkpoint.exact_snapshot_reference snapshot)
       (Checkpoint.exact_snapshot_reference expected) then Ok () else Error Initial_source_changed in
   let* () = retain ~session_dir snapshot in
+  (* The Owner counts the turns of a new trace up from 0. *)
   let* () =
     Keeper_session_record.enter_turn
       (Keeper_session_record.place ~base_path ~keeper_name:creation.keeper_name)
-      ~trace_id:creation.trace_id []
+      ~trace_id:creation.trace_id ~number:1 ~made_in:[] []
     |> Result.map_error (fun detail -> Directory_failed detail)
   in
   if not (live ~base_path ~intake_token creation) then Error Intake_expired else

@@ -199,12 +199,12 @@ let test_a_removed_session_keeps_its_writers =
     Keeper_session_record.place ~base_path:config.Workspace.base_path ~keeper_name
   in
   let guest = [ Outside_text_laws.Slack_account (Some "T1", "U1") ] in
-  ok (Keeper_session_record.append record Started);
+  Masc_test_deps.start_session_record record;
   ok (Keeper_session_record.enter record guest);
   ok (remove config ~remove_session:true);
   check bool "the session is gone" false (Sys.file_exists (session_dir config));
   let next = ok (Keeper_id.Trace_id.of_string "trace-after-removal") in
-  ok (Keeper_session_record.enter_turn record ~trace_id:next []);
+  ok (Keeper_session_record.enter_turn record ~trace_id:next ~number:1 ~made_in:[] []);
   check bool "the next session holds the same writers" true
     (Keeper_session_record.record record = Outside_text_laws.Recorded guest)
 ;;

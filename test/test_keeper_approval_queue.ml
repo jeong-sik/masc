@@ -421,6 +421,9 @@ let test_logical_origin_survives_approval_and_reopen () =
    | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error) in
   Alcotest.(check string) "original witness retained" "origin#1"
    (match (read_original ()).turn_ref with Some x -> Ids.Turn_ref.to_string x | None -> Alcotest.fail "no witness");
+  let asked_in id = Option.map Ids.Turn_ref.to_string (AQ.asked_in ~base_path ~id) in
+  Alcotest.(check (option string)) "the turn that asked, while nothing is decided" (Some "origin#1") (asked_in a);
+  Alcotest.(check (option string)) "nobody asked for an approval that is not there" None (asked_in "absent");
   (match AQ.resolve_with_policy ~base_path ~id:a ~decision:Rule_types.Decision.Approve ~source:Rule_types.Human_operator () with
    | Ok _ -> () | Error e -> Alcotest.fail (AQ.resolve_error_to_string e));
   Alcotest.(check string) "approved unconsumed effect folds" a (submit (origin "operation-a" 3));
@@ -428,7 +431,9 @@ let test_logical_origin_survives_approval_and_reopen () =
   ignore (install_exn ~base_path);
   Alcotest.(check string) "reopen preserves logical grant identity" a (submit (origin "operation-a" 4));
   Alcotest.(check string) "reopen retains original witness" "origin#1"
-   (match (read_original ()).turn_ref with Some x -> Ids.Turn_ref.to_string x | None -> Alcotest.fail "no witness"))
+   (match (read_original ()).turn_ref with Some x -> Ids.Turn_ref.to_string x | None -> Alcotest.fail "no witness");
+  Alcotest.(check (option string)) "the turn that asked, once it is approved and reopened" (Some "origin#1")
+   (asked_in a))
 ;;
 
 let test_pending_origin_projection_and_audit_keep_actual_witness () =

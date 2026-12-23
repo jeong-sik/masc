@@ -524,9 +524,45 @@ let keeper_clear_failure
         :: fields))
 ;;
 
+(* RFC a-turn-that-read-others-text-asks-before-acting-outward §3.3: the last
+   write of a clear. The saved messages, the chat and the tool-call log keep
+   their rows under the Keeper's name, and this one line keeps those rows out
+   of the next turn. No turn starts while a clear runs, so the next turn's
+   number is the one after the last. *)
+let end_conversation ~base_path ~(meta : Keeper_meta_contract.keeper_meta) ~history_went =
+  let open Result.Syntax in
+  let keeper_name = meta.name in
+  let* transcript =
+    Keeper_chat_store.open_transcript ~base_dir:base_path ~keeper_name
+    |> Result.map_error (fun detail -> Keeper_session_record.Line_not_written detail)
+  in
+  let chat_end =
+    match transcript with
+    | None -> 0
+    | Some (transcript : Keeper_chat_store.transcript) -> transcript.rows_end
+  in
+  Keeper_session_record.clear
+    (Keeper_session_record.place ~base_path ~keeper_name)
+    ~next_turn:
+      (Ids.Turn_ref.make
+         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+         ~absolute_turn:(meta.runtime.last_turn_id + 1))
+    ~chat_end
+    ~everything_went:(fun () ->
+      history_went
+      &&
+      match Keeper_client_tool_outbox.holds_nothing ~base_path ~keeper_name with
+      | Ok nothing -> nothing
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name
+          "history clear keeps the writers on record: undelivered results not listed: %s"
+          detail;
+        false)
+;;
+
 (** Explicit operator clear. The original maintenance child owns preparation,
     official-session reset, retained/canonical installation and input publication.
-    The two stores commit separately; no partial effect is reported as success. *)
+    The stores commit separately; no partial effect is reported as success. *)
 let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_result =
   match resolve_keeper_name_config ?judged_keeper ~config args with
   | Error err -> tool_result_error ~class_:Tool_result.Workflow_rejection err
@@ -548,6 +584,18 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
         ~message:("the official-client session was cleared, but history/input publication was not confirmed: "
           ^ detail ^ ". Preserve the evidence and run a fresh explicit masc_keeper_clear to reconcile.")
         ["official_client_session_cleared",`Bool true] in
+    let not_finished detail fields =
+      failure ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Proven_post_effect
+        ~code:Tool_args.Internal_error ~message:("the saved messages were cleared, but " ^ detail) fields in
+    let still_comes_back causes =
+      "text from before can still come into the next turn: " ^ String.concat "; " causes
+      ^ ". Remove the cause and run masc_keeper_clear again." in
+    (* The restored file does not know of this clear, so it takes one more. *)
+    let record_does_not_read path =
+      "the session record " ^ path ^ " does not read, so nobody can say where the conversation starts. \
+       No saved message, answered chat or call is shown until it reads, and running masc_keeper_clear \
+       again does not mend it. Restore the file from a backup and clear once more, or start a Keeper under \
+       a new name." in
     let clear_idle () =
       match Keeper_registry.get ~base_path:config.base_path name with
       | None -> before_effect "the Keeper disappeared from the registry" []
@@ -611,45 +659,15 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                       let keepers_dir =
                         Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path
                       in
-                      match Keeper_canonical_turn_store.record_history_reset ~keepers_dir ~keeper_id:name with
-                      | Ok () -> true
-                      | Error err ->
-                        Log.Keeper.warn
-                          ~keeper_name:name
-                          "canonical turn store history reset watermark skipped: %s"
-                          (Keeper_canonical_turn_store.store_error_to_string err);
-                        false in
+                      Keeper_canonical_turn_store.record_history_reset ~keepers_dir ~keeper_id:name
+                      |> Result.map_error Keeper_canonical_turn_store.store_error_to_string in
+                    let ended =
+                      end_conversation ~base_path:config.base_path ~meta
+                        ~history_went:(Result.is_ok turn_store_reset
+                          && Keeper_history_clear.nothing_left receipt) in
                     Keeper_context_runtime.dispatch_keeper_phase_event ~config ~keeper_name:name
                       (Keeper_state_machine.Operator_clear_requested {preserve_system;reason});
                     ignore (Keeper_turn_failure_streak.reset ~base_path:config.base_path ~keeper_name:name);
-                    (* RFC a-turn-that-read-others-text-asks-before-acting-outward
-                       §3.3: the record starts again when the stored
-                       conversation is empty. Kept System messages can hold
-                       retained tool results and summaries, and without the
-                       turn store watermark the next turn hydrates turns from
-                       before the clear, so either keeps the record. A line not
-                       written keeps it too: more asks, no writer lost. *)
-                    let writers = Keeper_session_record.place ~base_path:config.base_path ~keeper_name:name in
-                    let session_record_started =
-                      match Keeper_history_clear.history receipt, turn_store_reset with
-                      | Emptied {kept_message_count=0;cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, true
-                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, true ->
-                        (match Keeper_session_record.append writers Keeper_session_record.Started with
-                         | Ok () ->
-                           (* A start does not mend a record with a line that does not decode. *)
-                           (match Keeper_session_record.record writers with
-                            | Outside_text_laws.Recorded (_ : Outside_text_writer.identity list) -> true
-                            | Outside_text_laws.Unrecorded ->
-                              Log.Keeper.warn ~keeper_name:name
-                                "session record still does not read after the clear";
-                              false)
-                         | Error detail ->
-                           Log.Keeper.warn ~keeper_name:name
-                             "session record keeps its writers after the clear: %s" detail;
-                           false)
-                      | Emptied {kept_message_count=(_ : int);cleared_message_count=(_ : int);checkpoint_found=(_ : bool)}, (true | false)
-                      | Removed {checkpoint_path=(_ : string);undecodable=(_ : Keeper_checkpoint_store.checkpoint_load_error)}, false ->
-                        false in
                     let history_fields = match Keeper_history_clear.history receipt with
                       | Emptied {cleared_message_count;kept_message_count=(_ : int);checkpoint_found} ->
                         ["cleared_message_count",`Int cleared_message_count;
@@ -658,13 +676,27 @@ let keeper_clear_body ?judged_keeper ~(config : Workspace.config) args : tool_re
                         ["checkpoint_found",`Bool true;
                          "undecodable_checkpoint_removed",`Assoc ["checkpoint_path",`String checkpoint_path;
                            "decode_error",`String (Keeper_checkpoint_store.checkpoint_load_error_to_string undecodable)]] in
-                    Log.Keeper.warn "%s: operator confirmed history and input clear (reason=%s)" name reason;
-                    tool_result_ok_data (`Assoc (history_fields @
-                      ["name",`String name;"phase_before",`String phase_before;
+                    let fields = history_fields @
+                      ["phase_before",`String phase_before;
                        "phase_after",`String (match Keeper_registry.get ~base_path:config.base_path name with
                          | Some entry -> Keeper_state_machine.phase_to_string entry.phase | None -> "unknown");
-                       "official_client_session_cleared",`Bool true;
-                       "session_record_started",`Bool session_record_started;"reason",`String reason]))) with
+                       "official_client_session_cleared",`Bool true;"reason",`String reason] in
+                    let stored_turns = match turn_store_reset with
+                      | Ok () -> []
+                      | Error detail -> ["stored turns: " ^ detail] in
+                    match stored_turns, ended with
+                    | [], Ok writers_kept ->
+                      Log.Keeper.warn "%s: operator confirmed history and input clear (reason=%s)" name reason;
+                      tool_result_ok_data (`Assoc (("name",`String name) :: fields @
+                        ["writers_kept",`List (List.map Outside_text_writer.identity_to_json writers_kept)]))
+                    | (_ : string) :: _, Ok (_ : Outside_text_writer.identity list) ->
+                      not_finished (still_comes_back stored_turns) fields
+                    | (_ : string list), Error (Line_not_written rows) ->
+                      not_finished
+                        (still_comes_back (stored_turns @ ["saved messages, chat and calls: " ^ rows])) fields
+                    | [], Error (Does_not_read {path}) -> not_finished (record_does_not_read path) fields
+                    | (_ : string) :: _, Error (Does_not_read {path}) ->
+                      not_finished (record_does_not_read path ^ " Also, " ^ still_comes_back stored_turns) fields) with
               | Ok result -> result
               | Error detail ->
                 failure ~class_:Tool_result.Runtime_failure ~effect_disposition:Tool_result.Effect_outcome_unknown

@@ -102,6 +102,17 @@ let write ~base_path ~keeper ~trace f =
   | Intake_shutdown_reserved _ -> refuse "Keeper shutdown has reserved intake"
 ;;
 
+(* The draft answers what an earlier turn's model wrote. Its writers go on the
+   session record before the draft is shown. *)
+let enter_draft ~base_path ~(meta : Keeper_meta_contract.keeper_meta) row =
+  Keeper_session_record.enter_read_back
+    (Keeper_session_record.place ~base_path ~keeper_name:meta.name)
+    ~trace_id:meta.runtime.trace_id
+    (List.map
+       (fun turn -> { Keeper_session_record.turn; chat_at = None })
+       (Keeper_fork_join.made_in row))
+;;
+
 let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~turn_ref
     ~trace_id ~name ~args =
   let keeper = meta.Keeper_meta_contract.name and base_path = config.Workspace.base_path in
@@ -194,6 +205,7 @@ let handle ~config ~meta ~source_context ~continuation_channel ~tool_use_id ~tur
               let authorized = String.equal trace live && visible row && same_owner () in
               match F.Laws.read_proposal include_proposal authorized row.phase, row.settled with
               | Some draft, Some (sequence,_) ->
+                let* () = policy (enter_draft ~base_path ~meta row) in
                 Ok (`Assoc ["status", summary row;
                             "proposal", F.pocket row.input ~sequence ~basis:None (Proposed draft)])
               | None, _ | Some _, None -> refuse "no readable settled proposal")

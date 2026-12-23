@@ -1898,6 +1898,99 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
 
 ;;
 
+(* A workspace whose call log holds what [meta]'s Keeper calls. [turn] is one
+   of its turns, [refused] logs a failed call, and [calls] are the tools the
+   next turn is shown. *)
+let with_call_log f =
+  let open Masc in
+  let module Actions = Masc.Keeper_own_recent_actions in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs env#fs;
+  let base_path = Filename.temp_dir "cleared-conversation-" "" in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_tool_call_log.reset_for_testing ();
+      Fs_compat.remove_tree base_path)
+  @@ fun () ->
+  Keeper_tool_call_log.init ~base_path ();
+  let trace_id = meta.runtime.trace_id in
+  let trace = Keeper_id.Trace_id.to_string trace_id in
+  let turn absolute_turn = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn in
+  let record = Keeper_session_record.place ~base_path ~keeper_name:meta.name in
+  let refused number tool_name =
+    Keeper_tool_call_log.log_call ~keeper_name:meta.name ~tool_name
+      ~input:(`Assoc []) ~output_text:"refused" ~duration_ms:1.0 ~wire_outcome:Tool_result.Error
+      ~trace_id:trace ~keeper_turn_id:number ()
+  in
+  let calls ~max_turns =
+    Keeper_tool_call_log.flush_now ();
+    match
+      Result.bind (Keeper_session_record.conversation record ~trace_id) (fun conversation ->
+        Actions.collect ~conversation ~keeper_name:meta.name ~max_turns)
+    with
+    | Error detail -> fail detail
+    | Ok turns ->
+      List.concat_map
+        (fun (turn : Actions.turn) ->
+           List.map (fun (call : Actions.call) -> call.tool) turn.calls)
+        turns
+  in
+  f ~base_path ~record ~turn ~refused ~calls
+;;
+
+(* After the operator clears the history the chat and the call log still hold
+   the rows of the ended conversation, under the same Keeper name and trace. *)
+let test_a_cleared_conversation_stays_out_of_the_next_turn () =
+  let open Masc in
+  let module Scope = Masc.Keeper_world_observation_message_scope in
+  with_call_log
+  @@ fun ~base_path ~record ~turn ~refused ~calls ->
+  let config = Workspace.default_config base_path in
+  let take_turn number text =
+    Keeper_chat_store.append_turn ~base_dir:base_path ~keeper_name:meta.name
+      ~user_content:("asked for " ^ text) ~user_attachments:[]
+      ~surface:(Surface_ref.Dashboard { session_id = None }) ~turn_ref:(turn number)
+      ~assistant_content:("answered " ^ text) ();
+    refused number ("tool_" ^ text)
+  in
+  let shown () =
+    let chat =
+      Scope.collect_recent_direct_conversation ~config ~meta ()
+      |> List.map (fun (line : Scope.recent_direct_line) -> line.content)
+    in
+    chat, calls ~max_turns:10
+  in
+  let lines = pair (list string) (list string) in
+  take_turn 1 "before";
+  check lines "the running conversation"
+    ([ "asked for before"; "answered before" ], [ "tool_before" ]) (shown ());
+  let chat_end =
+    match Keeper_chat_store.open_transcript ~base_dir:base_path ~keeper_name:meta.name with
+    | Ok (Some transcript) -> transcript.rows_end
+    | Ok None -> fail "the chat was not written"
+    | Error detail -> fail detail
+  in
+  Masc_test_deps.clear_session_record record ~next_turn:(turn 2) ~chat_end;
+  check lines "nothing of the ended one" ([], []) (shown ());
+  take_turn 2 "after";
+  check lines "the next one" ([ "asked for after"; "answered after" ], [ "tool_after" ]) (shown ())
+;;
+
+(* The log is read a window of rows long, and a full window can begin in the
+   middle of a turn, so its first turn is dropped. Rows of the ended
+   conversation in the window show that it begins before the running one. *)
+let test_the_first_turn_after_a_clear_is_no_cut_one () =
+  with_call_log
+  @@ fun ~base_path:_ ~record ~turn ~refused ~calls ->
+  for _ = 1 to 100 do
+    refused 1 "tool_before"
+  done;
+  check (list string) "one turn fills the window" [] (calls ~max_turns:1);
+  Masc_test_deps.clear_session_record record ~next_turn:(turn 2) ~chat_end:0;
+  refused 2 "tool_after";
+  check (list string) "the turn after the clear is shown" [ "tool_after" ] (calls ~max_turns:1)
+;;
+
 let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
   Eio_main.run (fun _ ->
     let module Ask = Masc.Keeper_ask in
@@ -2008,7 +2101,7 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
         (layer original "current_task" = layer parts "current_task"))
       [unavailable,original;direct,direct_request;discoverable,deferred_request];
     let failed = Prompt.project_prompt prepared
-        ~own_recent_actions:(Error (Masc.Keeper_tool_call_log.Index_unavailable "CURRENT_HISTORY_UNAVAILABLE")) () in
+        ~own_recent_actions:(Error "CURRENT_HISTORY_UNAVAILABLE") () in
     check bool "per-request history failure remains visible" true
       (contains ~needle:"CURRENT_HISTORY_UNAVAILABLE" failed.world_state);
     let restored = project direct in
@@ -2148,7 +2241,11 @@ let () =
             test_open_goal_store_keeps_one_stable_safety_contract;
         ] );
       ( "work continuation", [test_case "task-free work reaches the next autonomous prompt" `Quick
-          test_autonomous_turn_recovers_task_free_work_from_history] );
+          test_autonomous_turn_recovers_task_free_work_from_history
+        ; test_case "a cleared conversation stays out of the next turn" `Quick
+          test_a_cleared_conversation_stays_out_of_the_next_turn
+        ; test_case "the first turn after a clear is no cut one" `Quick
+          test_the_first_turn_after_a_clear_is_no_cut_one ] );
       ( "threaded turn decision",
         [
           test_case "stimulus decision renders wake reason" `Quick

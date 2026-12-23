@@ -33,6 +33,12 @@ let validate (row : Store.row) ~keeper ~trace ~post_id (c : Queue.fork_completio
   else Ok ()
 ;;
 
+let made_in (row : Store.row) =
+  match row.input.source with
+  | Thought { turn; _ } -> [ Ids.Turn_ref.of_string turn ]
+  | Panel _ | Panel_delivery _ | Dialogue _ -> []
+;;
+
 let pocket row ~keeper ~trace ~post_id ~basis c =
   let* () = validate row ~keeper ~trace ~post_id c in
   match row.settled, Keeper_fork_laws.settled row.phase with

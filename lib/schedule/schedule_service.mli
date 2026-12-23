@@ -24,6 +24,7 @@ val create :
   ?schedule_id:string ->
   ?requested_at:float ->
   ?expires_at:float ->
+  ?written_in:Schedule_domain.keeper_turn ->
   requested_by:Schedule_domain.actor ->
   scheduled_by:Schedule_domain.actor ->
   due_at:float ->
@@ -36,7 +37,8 @@ val create :
     creating it, not [requested_at], which a caller may set. [due_at] is
     compared with [now] cut to the whole second, because an RFC 3339 due time
     arrives truncated to whole seconds: a due time in the current second is
-    accepted, and an earlier one is [Due_already_past]. *)
+    accepted, and an earlier one is [Due_already_past]. [written_in] is the
+    Keeper turn whose model wrote [payload]. *)
 
 val update :
   Workspace_utils.config ->
@@ -48,6 +50,7 @@ val update :
   schedule_id:string ->
   ?requested_at:float ->
   ?expires_at:float ->
+  ?written_in:Schedule_domain.keeper_turn ->
   requested_by:Schedule_domain.actor ->
   scheduled_by:Schedule_domain.actor ->
   due_at:float ->
@@ -69,7 +72,8 @@ val update :
     the current row and the replacement under that same lock.
     [expected_instance_id] is {!Schedule_store.update_request}'s: the update
     is refused with {!Schedule_store.Stale_instance} when the stored row is
-    not that instance. *)
+    not that instance. [written_in] is as in {!create}; without it the row
+    names no turn, whatever the replaced one named. *)
 
 val cancel :
   ?expected_instance_id:string ->

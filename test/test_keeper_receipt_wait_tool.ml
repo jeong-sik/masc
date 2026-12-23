@@ -37,6 +37,7 @@ let context_for keeper_id =
     { keeper_id
     ; arguments = `Assoc [ "command", `String "sleep 30" ]
     ; origin = Keeper_continuation_channel.unrouted "wait tool fixture"
+    ; made_in = None
     }
 ;;
 
@@ -360,7 +361,7 @@ let test_an_ended_schedule_is_waited_for_only_while_its_receipt_is_there () =
          (Keeper_schedule_receipt.receipt
             ~receipt_key:(typed_key "sched-ended")
             (Keeper_schedule_receipt.Delivered
-               { schedule_id = "sched-ended"; message = "done" })));
+               { schedule_id = "sched-ended"; message = "done"; made_in = []; trace_id = None })));
     expect_wait ~request_id:(receipt_key_of "sched-ended")
       "an ended wake whose receipt is waiting"
       (call config (schedule_args "sched-ended")))
@@ -398,7 +399,7 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
          (Keeper_schedule_receipt.receipt
             ~receipt_key:(typed_key "sched-again")
             (Keeper_schedule_receipt.Delivered
-               { schedule_id = "sched-again"; message = "done" })));
+               { schedule_id = "sched-again"; message = "done"; made_in = []; trace_id = None })));
     expect_wait ~request_id:(receipt_key_of "sched-again")
       "the same wake once its own receipt is there"
       (call config (schedule_args "sched-again")))

@@ -1573,7 +1573,7 @@
 (test
  (name test_keeper_connector_attention_batch)
  (modules test_keeper_connector_attention_batch)
- (libraries masc_test_deps masc.patchbay))
+ (libraries masc_test_deps masc.outside_text_laws masc.patchbay))
 
 ; #28809: an approved Gate resolution reaches a turn woken by a different
 ; stimulus (turn-start projection) and preempts an in-flight source while
@@ -2163,6 +2163,8 @@
   ; test_compression decodes its own gzip output with the library's reader
   decompress.de
   decompress.gz
+  ; test_keeper_goal_phase_projection names who wrote a waiting line
+  masc.outside_text_laws
   ; test_goal_store and test_goal_tools freeze the creation clock
   ptime
   eio.mock
@@ -2451,7 +2453,7 @@
 (test
  (name test_schedule_domain)
  (modules test_schedule_domain)
- (libraries alcotest yojson ptime masc_schedule))
+ (libraries alcotest yojson ptime masc.shared_types masc_schedule))
 
 (test
  (name test_schedule_store)
@@ -2503,6 +2505,7 @@
   masc_cancel_safe
   masc_schedule
   masc_server
+  masc.outside_text_laws
   masc.patchbay))
 
 (test

@@ -68,8 +68,9 @@ let room base_path =
   said (slack ~team:None ()) "no workspace";
   said (Surface_ref.Discord {guild_id=Some discord_guild; channel_id=discord_channel; channel_name=None;
                              parent_channel_id=None; thread_id=None}) "on Discord";
+  let trace_id = Keeper_id.Trace_id.of_string "trace-host" |> Result.get_ok in
   let earlier address =
-    match Keeper_fork_conversation.earlier ~base_path ~keeper address with
+    match Keeper_fork_conversation.earlier ~base_path ~keeper ~trace_id address with
     | Ok rows -> rows
     | Error why -> Alcotest.fail why in
   check "one Slack thread, oldest first, with who spoke"
@@ -78,7 +79,27 @@ let room base_path =
      ; `Assoc ["from",`String "you";"text",`String "At eight."] ]);
   check "one Discord channel"
     (earlier (discord_room ()) = [`Assoc ["from",`String "person";"text",`String "on Discord"]]);
-  check "a new thread starts empty" (earlier (slack_room ~root:"3.0" ()) = [])
+  check "a new thread starts empty" (earlier (slack_room ~root:"3.0" ()) = []);
+  let ok = function
+    | Ok value -> value
+    | Error why -> Alcotest.fail why in
+  let record = Keeper_session_record.place ~base_path ~keeper_name:keeper in
+  let chat_end =
+    match ok (Chat.open_transcript ~base_dir:base_path ~keeper_name:keeper) with
+    | Some transcript -> transcript.rows_end
+    | None -> Alcotest.fail "the chat was not written" in
+  Masc_test_deps.start_session_record record;
+  let next_turn =
+    Ids.Turn_ref.make ~trace_id:(Keeper_id.Trace_id.to_string trace_id) ~absolute_turn:2 in
+  Masc_test_deps.clear_session_record record ~next_turn ~chat_end;
+  check "nothing said before a clear" (earlier (slack_room ()) = []);
+  said ~speaker:ann (slack ()) "And tomorrow?";
+  check "what was said since"
+    (earlier (slack_room ())
+     = [`Assoc ["from",`String "person";"name",`String "Ann";"text",`String "And tomorrow?"]]);
+  Out_channel.with_open_gen [ Open_wronly; Open_append ] 0o600 (Keeper_session_record.path record)
+    (fun output -> output_string output "{}\n");
+  check "nothing while the record does not read" (earlier (slack_room ()) = [])
 ;;
 
 let compose base_path =

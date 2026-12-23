@@ -108,9 +108,79 @@ let test_undo_goes_back_as_it_came () =
   let store, _ = Models_store.answered (saved ~undo:None "r3") store in
   Alcotest.(check bool) "a save that cannot be taken back offers nothing" true
     (store.save.undo = None);
+  let deed =
+    Models_deed.of_edit Fixture.settings
+      (Move_step { at = at Fixture.settings "main" 0; by = Later })
+  in
+  Alcotest.(check bool) "what went back is named" true
+    (match store.save.said with
+     | Some { what; warnings = _ } -> String.ends_with ~suffix:(deed.en ^ ".") what.en
+     | None -> false);
   let store, _ = read ~from:store { settings with revision = "r3" } in
   let _, sent = Models_store.ask Take_back store in
   Alcotest.check requests "and sends nothing" [] sent
+
+(* The settings [revision] left, where "main" reads this much. *)
+let main_reads window ~revision (settings : Wire_models.t) =
+  let sized (o : order) =
+    if String.equal o.name "main" then { o with window = Some window } else o
+  in
+  { settings with revision; orders = List.map sized settings.orders }
+
+let said (store : Models_store.t) =
+  Option.map (fun ({ what; warnings = _ } : Models_save.said) -> what) store.save.said
+
+(* A size can be typed and saved in one go, before anybody reads what it does. *)
+let test_what_a_change_took_is_said_once_it_is_saved () =
+  let settings = Fixture.settings in
+  let edit = Models_edit.Move_step { at = at settings "main" 0; by = Later } in
+  let with_main window = main_reads window ~revision:"r2" settings in
+  let said_with after =
+    let store, _ = Models_store.ask (Change edit) (opened settings) in
+    let store, _ = Models_store.answered (saved "r2") store in
+    said (fst (read ~from:store after))
+  in
+  let changed = Models_says.saved settings edit in
+  Alcotest.(check bool) "an order that reads as much as before is no news" true
+    (said_with (with_main 400_000) = Some changed);
+  let shorter = with_main 100_000 in
+  match Models_beyond.has_narrowed edit ~before:settings shorter with
+  | [ took ] ->
+      Alcotest.(check bool) "one that reads less is said with the change" true
+        (said_with shorter = Some (Say.concat ~sep:" " [ changed; took ]))
+  | [] | _ :: _ :: _ -> Alcotest.fail "one order reads less"
+
+let test_what_an_account_took_is_said_too () =
+  let settings = Fixture.settings in
+  let target = Of_service { service = "claude-code"; way_in = Own_login } in
+  let joining : Models_save.joining =
+    { connection = { target; call = None }; label = "Team"; suggested = None }
+  in
+  let said_with window =
+    let store, _ = Models_store.ask (Connect joining) (opened settings) in
+    let store, _ = Models_store.answered (saved "r2") store in
+    said (fst (read ~from:store (main_reads window ~revision:"r2" settings)))
+  in
+  Alcotest.(check bool) "an order that reads less is said with the account" true
+    (said_with 100_000 <> said_with 400_000)
+
+let test_what_somebody_else_took_is_not_said () =
+  let settings = Fixture.settings in
+  let edit = Models_edit.Move_step { at = at settings "main" 0; by = Later } in
+  let sent, _ = Models_store.ask (Change edit) (opened settings) in
+  (* Somebody saved after it, and only what both left is ever read. *)
+  let theirs =
+    saved_as "r3" ~name:"main" ~specs:(swapped settings) settings
+    |> main_reads 100_000 ~revision:"r3"
+  in
+  let only_mine answer =
+    let store, _ = Models_store.answered answer sent in
+    said (fst (read ~from:store theirs)) = Some (Models_says.saved settings edit)
+  in
+  Alcotest.(check bool) "nor after the server said it was saved" true (only_mine (saved "r2"));
+  let reason = Say.literal "timed out" in
+  Alcotest.(check bool) "nor when nobody answered" true
+    (only_mine (Error { reason; may_be_saved = true }))
 
 let test_undo_asks_before_it_writes_over_a_later_change () =
   let settings = Fixture.settings in
@@ -133,7 +203,33 @@ let test_undo_asks_before_it_writes_over_a_later_change () =
   Alcotest.check requests "nothing is written over their change" [] sent;
   Alcotest.(check bool) "the person is asked" true (why store = Some Overtaken);
   let _, sent = Models_store.go_on store in
-  Alcotest.check requests "and may still take it back" (back "r9") sent
+  Alcotest.check requests "and may still take it back" (back "r9") sent;
+  let _, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "asking for it again is no answer" (back "r2") sent
+
+let offers letter store =
+  let { here; anywhere } : Models_keys.hints = Models_keys.hints store in
+  List.mem_assoc letter (here @ anywhere)
+
+(* A key that is held down asks for it again before the first answer is there. *)
+let test_a_held_undo_asks_once () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, _ = read ~from:store settings in
+  let press store = fst (Models_store.ask Take_back store) in
+  let store = press (press (press store)) in
+  let store, _ = Models_store.answered (Ok Revision_conflict) store in
+  let store, sent = read ~from:store { settings with revision = "r9" } in
+  Alcotest.check requests "nothing goes on without the person" [] sent;
+  Alcotest.(check bool) "the person is asked" true (why store = Some Overtaken);
+  Alcotest.(check (pair bool bool)) "and answers with another key" (false, true)
+    (offers "u" store, offers "s" store);
+  let store, _ = Models_store.go_on store in
+  let store, _ = Models_store.answered (saved "r10") store in
+  let _, sent = read ~from:store { settings with revision = "r10" } in
+  Alcotest.check requests "and what went back is not changed again" [] sent
 
 let test_a_conflict_sends_the_same_change_again () =
   let settings = Fixture.settings in
@@ -482,6 +578,46 @@ let test_a_file_leaves_the_undo_as_it_is () =
     ]
     sent
 
+(* Somebody takes the last save back while the file has changed outside, and says that
+   the file may be read first. *)
+let undo_on_a_changed_file () =
+  let settings = Fixture.settings in
+  let store, _ = Models_store.ask (first_later settings) (opened settings) in
+  let store, _ = Models_store.answered (saved "r2") store in
+  let settings = saved_as "r2" ~name:"main" ~specs:(swapped settings) settings in
+  let store, _ = read ~from:store { settings with file = changed "r5" } in
+  let store, sent = Models_store.ask Take_back store in
+  Alcotest.check requests "nothing goes back over a file nobody has read" [] sent;
+  let store, sent = Models_store.go_on store in
+  Alcotest.check requests "the file is read first" (writes ~on:"r5" []) sent;
+  (settings, store)
+
+let test_an_undo_ends_with_a_file_that_is_refused () =
+  let settings, store = undo_on_a_changed_file () in
+  let store, _ = Models_store.answered (Ok (Refused [])) store in
+  Alcotest.(check bool) "it can be asked for again" true (offers "u" store);
+  let store, _ = read ~from:store settings in
+  Alcotest.check requests "but does not go back when the question is closed" []
+    (snd (Models_store.let_go store));
+  let store, _ = Models_store.ask (first_later settings) store in
+  let store, _ = Models_store.answered (saved "r6") store in
+  Alcotest.check requests "nor after the next change" []
+    (snd (read ~from:store { settings with revision = "r6" }))
+
+let test_an_undo_is_left_when_a_file_was_read_without_an_answer () =
+  let settings, store = undo_on_a_changed_file () in
+  let reason = Say.literal "timed out" in
+  let store, _ = Models_store.answered (Error { reason; may_be_saved = true }) store in
+  let store, sent = read ~from:store { settings with revision = "r5" } in
+  Alcotest.check requests "it does not go back by itself" [] sent;
+  Alcotest.(check bool) "it can be asked for again" true (offers "u" store);
+  Alcotest.check requests "and is the save it was"
+    [
+      Settings
+        (Write { expected_revision = "r2"; changes = Undo (undo_of_answer undo_json) });
+    ]
+    (snd (Models_store.ask Take_back store))
+
 (* As when a key is pressed twice before the first answer is there. *)
 let test_a_save_that_changes_nothing_leaves_the_undo () =
   let settings = Fixture.settings in
@@ -586,8 +722,15 @@ let () =
       ( "one change",
         [
           Alcotest.test_case "undo" `Quick test_undo_goes_back_as_it_came;
+          Alcotest.test_case "what it took" `Quick
+            test_what_a_change_took_is_said_once_it_is_saved;
+          Alcotest.test_case "what an account took" `Quick
+            test_what_an_account_took_is_said_too;
+          Alcotest.test_case "what somebody else took" `Quick
+            test_what_somebody_else_took_is_not_said;
           Alcotest.test_case "undo after somebody else's change" `Quick
             test_undo_asks_before_it_writes_over_a_later_change;
+          Alcotest.test_case "an undo that is held down" `Quick test_a_held_undo_asks_once;
           Alcotest.test_case "a conflict elsewhere" `Quick
             test_a_conflict_sends_the_same_change_again;
           Alcotest.test_case "a conflict on the same order" `Quick
@@ -600,6 +743,10 @@ let () =
             test_a_file_that_cannot_be_used_is_read_again;
           Alcotest.test_case "a file read after a save" `Quick
             test_a_file_leaves_the_undo_as_it_is;
+          Alcotest.test_case "an undo and a file that is refused" `Quick
+            test_an_undo_ends_with_a_file_that_is_refused;
+          Alcotest.test_case "an undo and a file without an answer" `Quick
+            test_an_undo_is_left_when_a_file_was_read_without_an_answer;
           Alcotest.test_case "a save that changes nothing" `Quick
             test_a_save_that_changes_nothing_leaves_the_undo;
           Alcotest.test_case "no answer" `Quick test_no_answer_is_looked_up;

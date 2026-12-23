@@ -108,7 +108,10 @@ let placing view connections (placing : Models_connect.placing) =
     foot =
       models
       @ sentences view ~most:most_said
-          (List.map calm (Option.to_list (Words.place_about view.settings placing)));
+          (List.map
+             (fun says : Models_sentence.t -> { urgent = true; says })
+             (Words.place_narrows view.settings connections placing)
+          @ List.map calm (Option.to_list (Words.place_about view.settings placing)));
   }
 
 (* {1 A server of one's own} *)

@@ -42,9 +42,9 @@ val title :
   ko:string ->
   en:string ->
   about:(string * string) list ->
-  line
-(** Of a part of the screen, with what it is: sentences in Korean and in
-    English. Those there is no room for are left out whole. *)
+  line list
+(** Of a part of the screen, with what it is: sentences in Korean and in English.
+    They stand below when there is no room for them beside the name. *)
 
 val shorter : 'a list -> 'a list list
 (** The list, then without its last item, and so on down to one. *)

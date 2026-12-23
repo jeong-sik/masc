@@ -16,10 +16,14 @@ let order_of (row : Models_rows.t option) =
   | None ->
       None
 
+(* While a person is asked whether the last save still goes back, only the answer
+   does it. *)
 let undo (store : Models_store.t) =
-  match store.save.undo with
-  | None -> []
-  | Some { again; _ } ->
+  match store.save.undo, store.save.progress with
+  | None, _ | Some _, Stopped { action = Take_back; _ } -> []
+  | ( Some { again; _ }
+    , ( Quiet | Sending _ | Rereading _ | Settling _
+      | Stopped { action = Change _ | Connect _ | Read_file; _ } ) ) ->
       let back = Models_store.ask Take_back in
       [
         (if again then on "u" ~ko:"다시 바꾸기" ~en:"Change again" back
@@ -62,7 +66,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
   | Sending _ | Rereading _ | Settling _ -> []
 
 let connect =
-  on "a" ~ko:"계정 연결" ~en:"Connect an account" Models_connect_keys.look
+  on "a" ~ko:"계정 연결" ~en:"Connect account" Models_connect_keys.look
 
 let anywhere (store : Models_store.t) (settings : Wire_models.t) =
   let keepers =
@@ -84,7 +88,15 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
         (Tab, quiet (Models_store.jump 1)); (Back_tab, quiet (Models_store.jump (-1)));
       ]
   in
-  undo store @ (connect :: new_order :: keepers) @ [ part ]
+  (* While nothing is chosen, that is what the line of keys begins with. *)
+  let lines =
+    match store.place.row with
+    | None -> []
+    | Some _ -> [ Models_line_keys.another_line ]
+  in
+  (* A narrow screen has no room for the last ones, so first comes how to get
+     about. *)
+  lines @ (part :: undo store) @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

@@ -61,6 +61,10 @@ val account_of : Wire_models.t -> string -> Say.t
 val joined : string list -> string
 (** Quoted and next to each other. *)
 
+val spread_over_accounts : Say.t
+(** Of a service that begins with another account for each Keeper. Two Keepers can
+    begin with the same one. *)
+
 val choose_again : Say.t
 (** Said while what was chosen is gone, and nothing else is in its place. *)
 
@@ -73,6 +77,9 @@ val without_last : string -> string
 
 val tokens : int -> string
 (** [272k], [1M], [1.05M]. *)
+
+val to_tokens : int -> string
+(** [272k로], [1M으로], [100 토큰으로]: what a Korean sentence says it becomes. *)
 
 val read_tokens : string -> int option
 (** What a person types for a number of tokens: [200k], [1M], [262,144]. *)

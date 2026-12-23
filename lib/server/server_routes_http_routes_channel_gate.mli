@@ -20,6 +20,12 @@ val add_routes_with :
 
 val resolve_connector_status_name : ?name:string -> unit -> string option
 
+val http_status_of_outbound : Channel_gate.outbound_message -> Httpun.Status.t
+(** What [POST /api/v1/gate/message] answers an accepted message with: 202
+    while its turn is still to come, 200 once there is a reply or an end. *)
+
+val http_status_of_gate_error : Channel_gate.gate_error -> Httpun.Status.t
+
 module Gate_roster_for_testing : sig
   val add_route :
     read_candle:(base_path:string -> Candle_observe.t) ->

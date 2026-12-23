@@ -158,7 +158,8 @@ plan_model_step() {
 }
 
 # Connects the service of --provider. Without one, the only login or key of this
-# computer needs no choice; with none or several the choice is a person's.
+# computer needs no choice; with none or several the choice is a person's. A key
+# that a client here runs on is found for its API too, and is one choice.
 connect_model() {
   local service="$WIZARD_PROVIDER" status=0 found here
   if [ -z "$service" ]; then
@@ -169,7 +170,9 @@ import json, sys
 answer = json.load(sys.stdin)
 if "error" in answer:
     sys.exit("warn: " + answer["error"])
-here = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
+rows = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
+accounts = {row["account"] for row in rows}
+here = [row for row in rows if not accounts.intersection(row["sameLoginAs"])]
 print(here[0]["service"] if len(here) == 1 else "")
 print(", ".join(row["label"] for row in here) or "no login and no key")') || return 1
     log "found here: ${here#*$'\n'}"

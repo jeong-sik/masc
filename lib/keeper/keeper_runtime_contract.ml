@@ -15,10 +15,6 @@ let string_opt_json = function
   | Some value when String.trim value <> "" -> `String value
   | _ -> `Null
 
-let int_opt_json = function
-  | Some value -> `Int value
-  | None -> `Null
-
 let nonempty_list = function
   | Some values -> values
   | None -> []
@@ -58,12 +54,12 @@ let runtime_observability_contract_json_from_fields ~keeper_name ?trace_id
       ("keeper_name", `String keeper_name);
       ("trace_id", string_opt_json trace_id);
       ("session_id", string_opt_json session_id);
-      ("keeper_turn_id", int_opt_json keeper_turn_id);
+      ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
       ("task_id", string_opt_json task_id);
-      ("goal_ids", Json_util.json_string_list (nonempty_list goal_ids));
+      ("goal_ids", Json_encode.string_list (nonempty_list goal_ids));
       ("sandbox_profile", string_opt_json sandbox_profile);
       ("sandbox_root", string_opt_json sandbox_root);
-      ("sandbox_roots", Json_util.json_string_list (nonempty_list sandbox_roots));
+      ("sandbox_roots", Json_encode.string_list (nonempty_list sandbox_roots));
       ("path_resolution", path_resolution_contract_json);
       ("network_mode", string_opt_json (Option.map Keeper_types_profile_sandbox.network_mode_to_string network_mode));
       ("runtime_profile", string_opt_json runtime_profile);
@@ -153,7 +149,7 @@ let action_radius_json ~tool_name ~input ~duration_ms ?error
       ("target_path", string_opt_json (Option.map fst target));
       ("sandbox_target", string_opt_json sandbox_target);
       ("endpoint", string_opt_json endpoint);
-      ("observed_paths", Json_util.json_string_list (observed_paths ~path_params input));
+      ("observed_paths", Json_encode.string_list (observed_paths ~path_params input));
       ("duration_ms", `Float duration_ms);
       ("error", string_opt_json error);
     ]
@@ -166,5 +162,5 @@ let runtime_observability_contract_json (meta : keeper_meta) : Yojson.Safe.t =
       ("network_mode", `String (network_mode_to_string meta.network_mode));
       ("backend", `String sandbox_target);
       ("sandbox_target", `String sandbox_target);
-      ("task_id", Json_util.string_opt_to_json (current_task_id_opt meta));
+      ("task_id", Json_encode.string_opt (current_task_id_opt meta));
     ]

@@ -213,16 +213,12 @@ let field_to_yojson value_to_yojson (field : 'a field) =
 
 let float_to_yojson value = `Float value
 
-let option_float_to_yojson = function
-  | Some value -> `Float value
-  | None -> `Null
-
 let to_yojson (runtime : t) =
   `Assoc
     [
       ("stream_idle_timeout_sec", field_to_yojson float_to_yojson runtime.stream_idle_timeout_sec);
       ("first_event_timeout_sec", field_to_yojson float_to_yojson runtime.first_event_timeout_sec);
-      ("body_timeout_override_sec", field_to_yojson option_float_to_yojson runtime.body_timeout_override_sec);
+      ("body_timeout_override_sec", field_to_yojson Json_encode.float_opt runtime.body_timeout_override_sec);
       ("provider_call_deadline_sec", field_to_yojson float_to_yojson runtime.provider_call_deadline_sec);
     ]
 

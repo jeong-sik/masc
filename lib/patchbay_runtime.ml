@@ -2762,10 +2762,10 @@ let prepare_patchbay_task_source config
                  ("task_id", `String task.id);
                  ("title", `String task.title);
                  ("priority", `Int task.priority);
-                 ("created_by", Json_util.string_opt_to_json task.created_by);
-                 ("goal_id", Json_util.string_opt_to_json goal_id);
+                 ("created_by", Json_encode.string_opt task.created_by);
+                 ("goal_id", Json_encode.string_opt goal_id);
                  ( "predecessor_task_id",
-                   Json_util.string_opt_to_json task.predecessor_task_id );
+                   Json_encode.string_opt task.predecessor_task_id );
                ])
     | Workspace_hooks.Decision
         { task_id; producer; verification_id; authority; outcome; details } ->

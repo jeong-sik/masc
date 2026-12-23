@@ -410,14 +410,12 @@ let string_list_of_json key items =
   in
   go [] items
 
-let string_option_to_json = function None -> `Null | Some s -> `String s
-
 let choice_to_json c =
   `Assoc
     [
       ("choice_id", `String c.choice_id);
       ("label", `String c.label);
-      ("description", string_option_to_json c.description);
+      ("description", Json_encode.string_opt c.description);
     ]
 
 let choice_of_json json =
@@ -429,7 +427,7 @@ let choice_of_json json =
 let free_text_to_json = function
   | Choices_only -> `Assoc [ ("kind", `String "choices_only") ]
   | Free_text_allowed { hint } ->
-      `Assoc [ ("kind", `String "allowed"); ("hint", string_option_to_json hint) ]
+      `Assoc [ ("kind", `String "allowed"); ("hint", Json_encode.string_opt hint) ]
 
 let free_text_of_json json =
   let* kind = string_field "kind" json in
@@ -474,11 +472,11 @@ let ask_to_json a =
       ("ask_id", `String a.ask_id);
       ("keeper_name", `String a.keeper_name);
       ("questions", `List (List.map question_to_json a.questions));
-      ("context", string_option_to_json a.context);
+      ("context", Json_encode.string_opt a.context);
       ("source_turn_ref", (match a.source_turn_ref with
         | None -> `Null | Some reference -> Ids.Turn_ref.to_yojson reference));
-      ("task_id", string_option_to_json a.task_id);
-      ("goal_id", string_option_to_json a.goal_id);
+      ("task_id", Json_encode.string_opt a.task_id);
+      ("goal_id", Json_encode.string_opt a.goal_id);
       ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
       ("discord_origin", (match a.discord_origin with
         | None -> `Null | Some origin -> Discord_ask_origin.to_yojson origin));
@@ -551,8 +549,8 @@ let responder_to_json r =
   `Assoc
     [
       ("surface", Surface_ref.to_json r.surface);
-      ("actor_id", string_option_to_json r.actor_id);
-      ("display_name", string_option_to_json r.display_name);
+      ("actor_id", Json_encode.string_opt r.actor_id);
+      ("display_name", Json_encode.string_opt r.display_name);
     ]
 
 let responder_of_json json =

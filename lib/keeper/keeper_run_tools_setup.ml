@@ -733,8 +733,8 @@ let prepare_agent_setup
           (`Assoc
              [ "error_kind", `String "keeper_model_tool_projection_mismatch"
              ; "surface", `String surface
-             ; "expected_names", Json_util.json_string_list expected
-             ; "actual_names", Json_util.json_string_list actual
+             ; "expected_names", Json_encode.string_list expected
+             ; "actual_names", Json_encode.string_list actual
              ])
         "Keeper model tool bundle differs from the descriptor projection"
   in

@@ -952,14 +952,8 @@ let available_providers_json () =
   `List [ entry Cloudflared; entry Tailscale_funnel ]
 ;;
 
-let string_opt_json = function
-  | Some s -> `String s
-  | None -> `Null
 ;;
 
-let float_opt_json = function
-  | Some f -> `Float f
-  | None -> `Null
 ;;
 
 let status_json () =
@@ -985,14 +979,14 @@ let status_json () =
   in
   `Assoc
     [ "state", `String state_str
-    ; "provider", string_opt_json (Option.map provider_to_string provider_opt)
-    ; "public_origin", string_opt_json public_origin_opt
-    ; "configured_public_origin", string_opt_json configured_origin
-    ; "effective_public_origin", string_opt_json effective_origin
+    ; "provider", Json_encode.string_opt (Option.map provider_to_string provider_opt)
+    ; "public_origin", Json_encode.string_opt public_origin_opt
+    ; "configured_public_origin", Json_encode.string_opt configured_origin
+    ; "effective_public_origin", Json_encode.string_opt effective_origin
     ; "effective_source", `String effective_source
-    ; "local_target", string_opt_json local_target_opt
-    ; "started_at", float_opt_json started_at_opt
-    ; "last_error", string_opt_json last_error_opt
+    ; "local_target", Json_encode.string_opt local_target_opt
+    ; "started_at", Json_encode.float_opt started_at_opt
+    ; "last_error", Json_encode.string_opt last_error_opt
     ; "scope", `String "POST /api/v1/lane-webhooks/<installation>/<binding>"
     ; "available_providers", available_providers_json ()
     ]

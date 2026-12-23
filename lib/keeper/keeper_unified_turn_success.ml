@@ -176,7 +176,7 @@ let emit_activity_graph
           delta. *)
        let cache_field f =
          match delta with
-         | Some usage -> Json_util.int_opt_to_json (f usage)
+         | Some usage -> Json_encode.int_opt (f usage)
          | None -> `Null
        in
        (* The turn's cost row reads a cache miss the same way: it needs a
@@ -226,7 +226,7 @@ let emit_activity_graph
                         (fun reason -> `String reason)
                         (KUM.usage_trust_reasons usage_trust)) )
                ; "turn_mode", `String turn_mode_label
-               ; "checkpoint_bytes", Json_util.int_opt_to_json lifecycle.KEC.checkpoint_bytes
+               ; "checkpoint_bytes", Json_encode.int_opt lifecycle.KEC.checkpoint_bytes
                ]
                @ (match wall_tokens_per_second with
                   | Some v -> [ "tokens_per_second", `Float v ]

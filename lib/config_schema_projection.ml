@@ -2022,7 +2022,7 @@ let field_spec_to_json (f : field_spec) =
       [ "label", `String label
       ; "entity", entity_to_json entity
       ; "entity_title", `String entity_title
-      ; "sub_group", Json_util.string_opt_to_json sub_group
+      ; "sub_group", Json_encode.string_opt sub_group
       ]
   in
   `Assoc
@@ -2052,7 +2052,7 @@ let schema_data_to_json (data : schema_data) =
   let keeper_members =
     if not data.has_keeper_field
     then []
-    else [ "keeper", Json_util.string_opt_to_json data.keeper ]
+    else [ "keeper", Json_encode.string_opt data.keeper ]
   in
   let categories_json =
     List.map

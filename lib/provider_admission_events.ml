@@ -5,14 +5,8 @@ let outcome_to_string : Llm_provider.Provider_admission.wait_outcome -> string =
   | Wait_expired -> "expired"
 ;;
 
-let optional_string = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
-let optional_float = function
-  | Some value -> `Float value
-  | None -> `Null
 ;;
 
 let event (wait : Llm_provider.Provider_admission.wait) =
@@ -20,12 +14,12 @@ let event (wait : Llm_provider.Provider_admission.wait) =
     (Agent_core.Event_bus.Custom
        ( wire_name
        , `Assoc
-           [ "provider_id", optional_string wait.provider_id
+           [ "provider_id", Json_encode.string_opt wait.provider_id
            ; "kind", `String wait.kind
            ; "model", `String wait.model_id
            ; ( "admission_class"
              , `String (Llm_provider.Admission_class.to_string wait.admission_class) )
-           ; "waited_ms", optional_float wait.waited_ms
+           ; "waited_ms", Json_encode.float_opt wait.waited_ms
            ; "outcome", `String (outcome_to_string wait.outcome)
            ] ))
 ;;

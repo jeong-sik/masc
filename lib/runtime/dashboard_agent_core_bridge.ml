@@ -97,7 +97,7 @@ let valid_throughput ~(value : Yojson.Safe.t) ~(basis : Yojson.Safe.t option) =
 
 let sample_to_yojson (s : sample) =
   let rate, basis = throughput_fields s.throughput in
-  let metric n = Json_util.float_opt_to_json (measured n) in
+  let metric n = Json_encode.float_opt (measured n) in
   `Assoc
     [
       ("provider_id", `String s.provider_id);
@@ -107,14 +107,14 @@ let sample_to_yojson (s : sample) =
       ("run_duration_ms", metric s.run_duration_ms);
       ("serialization_ms", metric s.serialization_ms);
       ("usage_reported", `Bool s.usage_reported);
-      ("input_tokens", Json_util.int_opt_to_json (count s.input_tokens));
-      ("output_tokens", Json_util.int_opt_to_json (count s.output_tokens));
+      ("input_tokens", Json_encode.int_opt (count s.input_tokens));
+      ("output_tokens", Json_encode.int_opt (count s.output_tokens));
       ("throughput_tokens_per_s", rate);
       ("throughput_basis", basis);
       ("cost_usd", metric s.cost_usd);
-      ("cache_hit", Json_util.bool_opt_to_json s.cache_hit);
+      ("cache_hit", Json_encode.bool_opt s.cache_hit);
       ("status", status_to_yojson s.status);
-      ("retry_count", Json_util.int_opt_to_json (count s.retry_count));
+      ("retry_count", Json_encode.int_opt (count s.retry_count));
     ]
 
 let sample_entry_to_yojson (s, recorded_at) =

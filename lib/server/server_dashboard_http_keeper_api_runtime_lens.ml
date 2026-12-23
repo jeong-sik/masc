@@ -70,8 +70,8 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
         `Assoc
           [
             ("trace_id", `String trace_id);
-            ("keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id);
-            ("max_agent_core_turn_count", Json_util.int_opt_to_json scan.max_agent_core_turn_count);
+            ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
+            ("max_agent_core_turn_count", Json_encode.int_opt scan.max_agent_core_turn_count);
             ("terminal_event_present", `Bool terminal_event_present);
             ( "terminal_event",
               if terminal_event_present then `String "turn_finished" else `Null );
@@ -112,9 +112,9 @@ let runtime_lens_json ~config ~keeper_name ~trace_id ?turn_id scan =
               `Assoc
                 [
                   ("resolved", `Bool has_provider_lane);
-                  ("status", Json_util.string_opt_to_json provider_lane_status);
+                  ("status", Json_encode.string_opt provider_lane_status);
                   ( "resolved_lane",
-                    Json_util.string_opt_to_json
+                    Json_encode.string_opt
                       (Json_util.get_string lane_decision "resolved_lane")
                   );
                 ] );

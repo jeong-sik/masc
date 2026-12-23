@@ -378,9 +378,6 @@ let record_http_accept_latency ~mode latency_s =
   Otel_metric_store.observe_histogram accept_latency_metric ~labels:[ "mode", mode ] latency_s
 ;;
 
-let json_float_option = function
-  | Some value -> `Float value
-  | None -> `Null
 ;;
 
 let http_rate_limit_response_json protocol scope =
@@ -433,9 +430,9 @@ let http_listener_json ?now () =
              (Otel_metric_store.metric_total
                 Otel_metric_store.metric_http_rate_limit_responses)) )
     ; "rate_limit_responses", http_rate_limit_responses_json ()
-    ; "last_accept_unix", json_float_option last_accept_unix
-    ; "last_accept_age_seconds", json_float_option last_accept_age_seconds
-    ; "last_error", Json_util.string_opt_to_json (Atomic.get http_last_accept_error)
+    ; "last_accept_unix", Json_encode.float_opt last_accept_unix
+    ; "last_accept_age_seconds", Json_encode.float_opt last_accept_age_seconds
+    ; "last_error", Json_encode.string_opt (Atomic.get http_last_accept_error)
     ]
 ;;
 

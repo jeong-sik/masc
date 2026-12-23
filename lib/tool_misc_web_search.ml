@@ -403,7 +403,7 @@ let result_object ~query ~search_url ~engine hits =
                ("snippet", `String hit.snippet);
                ("source", `String hit.source);
                ("rank", `Int hit.rank);
-               ("published_at", Json_util.string_opt_to_json hit.published_at);
+               ("published_at", Json_encode.string_opt hit.published_at);
              ])
   in
   `Assoc

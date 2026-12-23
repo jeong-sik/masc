@@ -708,7 +708,7 @@ let mcp_tool_call_log_details ?outcome ~phase ~profile ~tool_name ~id ?mcp_sessi
      ; "tool_name", `String tool_name
      ; "phase", `String phase
      ; "request_id", `String (jsonrpc_id_label id)
-     ; ( "session_id", Json_util.string_opt_to_json mcp_session_id )
+     ; ( "session_id", Json_encode.string_opt mcp_session_id )
      ; "profile", `String (Mcp_server_eio_types.tool_profile_to_string profile)
      ]
      @

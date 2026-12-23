@@ -61,9 +61,6 @@ val optional_nonblank_string :
 
 (** Construction helpers *)
 
-val json_string_list : string list -> Yojson.Safe.t
-(** [json_string_list xs] creates JSON string array *)
-
 val string_assoc_to_json : (string * string) list -> Yojson.Safe.t
 (** [string_assoc_to_json fields] builds an object whose every member is a
     string. *)
@@ -86,22 +83,16 @@ val string_field_if_present :
 
     Canonical [None -> `Null] converters for building JSON. *)
 
-val string_opt_to_json : string option -> Yojson.Safe.t
 val string_opt_to_json_trimmed : string option -> Yojson.Safe.t
 (** [string_opt_to_json_trimmed] trims whitespace and returns [`Null]
     for empty or whitespace-only strings. *)
-val int_opt_to_json : int option -> Yojson.Safe.t
 val int_ratio_json : int -> int -> Yojson.Safe.t
 (** [int_ratio_json numerator denominator] returns
     [`Float (numerator /. denominator)] as floats, or [`Null] when
     [denominator] is 0. *)
-val float_opt_to_json : float option -> Yojson.Safe.t
-val bool_opt_to_json : bool option -> Yojson.Safe.t
 val string_opt_field : string -> string option -> string * Yojson.Safe.t
 (** [string_opt_field name opt] returns [(name, `String v)] for [Some v]
     or [(name, `Null)] for [None]. Common pattern for JSON assoc fields. *)
-val option_to_yojson : ('a -> Yojson.Safe.t) -> 'a option -> Yojson.Safe.t
-(** Higher-order: [option_to_yojson f] maps [f] over [Some] or returns [`Null]. *)
 
 (** {1 Diagnostic helpers} *)
 

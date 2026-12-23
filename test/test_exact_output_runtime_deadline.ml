@@ -229,7 +229,7 @@ let with_runtime f =
       | [ entry ] -> entry | _ -> fail "expected one dashboard runtime" in
     let declared = entry |> member "declared_spec" |> member "provider" in
     check bool "dashboard exposes the declared Exact deadline" true
-      ((declared |> member "exact_body_timeout_s") = Json_util.float_opt_to_json body);
+      ((declared |> member "exact_body_timeout_s") = Json_encode.float_opt body);
     published_target ()
   in
   f load

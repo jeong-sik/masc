@@ -136,7 +136,7 @@ let comment_to_yojson (c : comment) : Yojson.Safe.t =
     ([ "id", `String (Comment_id.to_string c.id)
      ; "post_id", `String (Post_id.to_string c.post_id)
      ; ( "parent_id"
-       , Json_util.string_opt_to_json (Option.map Comment_id.to_string c.parent_id) )
+       , Json_encode.string_opt (Option.map Comment_id.to_string c.parent_id) )
      ; "author", `String (Agent_id.to_string c.author)
      ; "content", `String c.content
      ; "created_at", `Float c.created_at

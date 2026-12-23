@@ -79,7 +79,7 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
     ([ Field.connector, `String connector
      ; Field.channel_id, `String channel_id
      ; Field.content, `String content
-     ; Field.mention_user_ids, Json_util.json_string_list mention_user_ids
+     ; Field.mention_user_ids, Json_encode.string_list mention_user_ids
      ]
      @ (match ask_id with Some id -> [ Field.ask_id, `String id ] | None -> [])
      @ thread_ts_fields
@@ -235,7 +235,7 @@ let connector_post_replay_of_gate_input input =
     let* validated_mention_user_ids =
       Keeper_surface_post.user_mentions_of_args
         ~surface:connector
-        (`Assoc [ Field.mention_user_ids, Json_util.json_string_list mention_user_ids ])
+        (`Assoc [ Field.mention_user_ids, Json_encode.string_list mention_user_ids ])
     in
     let* mention_user_ids =
       if validated_mention_user_ids = mention_user_ids then Ok mention_user_ids

@@ -48,7 +48,7 @@ let with_metadata ~config ~identity ~generation ~compute_sequence ~terminal_sequ
         "snapshot_generation", `Int generation;
         "snapshot_compute_sequence", `Int compute_sequence;
         "snapshot_terminal_sequence", `Int terminal_sequence;
-        "snapshot_fresh_until_unix", Json_util.float_opt_to_json next_deadline;
+        "snapshot_fresh_until_unix", Json_encode.float_opt next_deadline;
         "snapshot_observation_state", `String state;
         "observer_instance_id", `String identity]
         @ List.filter (fun (key, _) -> not (List.mem key keys)) fields)

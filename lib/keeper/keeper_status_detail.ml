@@ -489,7 +489,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                in
                `Assoc
                  ([ ("has_checkpoint", `Bool true);
-                    ("checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes);
+                    ("checkpoint_bytes", Json_encode.int_opt checkpoint_bytes);
                     ("message_count", `Int message_count);
                   ]
                   @ byte_count_error)
@@ -629,7 +629,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                          ("source", `String source);
                          ("kind", `String entry_kind);
                          ("ts_unix", `Float ts_unix);
-                         ("age_s", Json_util.float_opt_to_json age_s);
+                         ("age_s", Json_encode.float_opt age_s);
                          ("content", `String preview);
                        ]
                      in
@@ -666,15 +666,15 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
               in
               [
                 ("latest_tool_names",
-                  Json_util.json_string_list snapshot.latest_tool_names);
+                  Json_encode.string_list snapshot.latest_tool_names);
                 ("latest_tool_call_count",
-                  Json_util.int_opt_to_json snapshot.latest_tool_call_count);
+                  Json_encode.int_opt snapshot.latest_tool_call_count);
                 ("latest_action_source",
-                  Json_util.string_opt_to_json snapshot.latest_action_source);
+                  Json_encode.string_opt snapshot.latest_action_source);
                 ("tool_audit_source",
-                  Json_util.string_opt_to_json snapshot.tool_audit_source);
+                  Json_encode.string_opt snapshot.tool_audit_source);
                 ("tool_audit_at",
-                  Json_util.string_opt_to_json snapshot.tool_audit_at);
+                  Json_encode.string_opt snapshot.tool_audit_at);
                 read_state Tool_audit_read;
                 (tool_audit_read_error_field, `Null);
               ]
@@ -723,12 +723,12 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
              `Assoc
                [ ("turn_id", `Int live.turn_id);
                  ( "elapsed_s",
-                   Json_util.float_opt_to_json
+                   Json_encode.float_opt
                      (Keeper_status_metrics.age_seconds_opt ~now_ts live.started_at) );
                  ( "last_progress_ago_s",
-                   Json_util.float_opt_to_json
+                   Json_encode.float_opt
                      (Keeper_status_metrics.age_seconds_opt ~now_ts live.last_progress_at) );
-                 ("last_progress_kind", Json_util.string_opt_to_json live.last_progress_kind);
+                 ("last_progress_kind", Json_encode.string_opt live.last_progress_kind);
                  ("active_tool_count", `Int live.active_tool_count);
                ]
          in
@@ -758,9 +758,9 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
                `Assoc
                  (fields
                  @ [
-                     ("disposition", Json_util.string_opt_to_json disposition);
+                     ("disposition", Json_encode.string_opt disposition);
                      ( "disposition_reason",
-                       Json_util.string_opt_to_json disposition_reason );
+                       Json_encode.string_opt disposition_reason );
                    ])
            | other -> other
          in
@@ -771,14 +771,14 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
             if String.trim m.instructions = "" then `Null else `String m.instructions);
            ("paused", `Bool m.paused);
            ("keepalive_running", Keeper_status_bridge.keepalive_json reading);
-           ("keeper_age_s", Json_util.float_opt_to_json keeper_age_s);
-           ("last_turn_ago_s", Json_util.float_opt_to_json last_turn_ago_s);
+           ("keeper_age_s", Json_encode.float_opt keeper_age_s);
+           ("last_turn_ago_s", Json_encode.float_opt last_turn_ago_s);
            ("live_turn", live_turn);
-           ("last_proactive_ago_s", Json_util.float_opt_to_json last_proactive_ago_s);
-           ("last_visible_proactive_ago_s", Json_util.float_opt_to_json last_visible_proactive_ago_s);
+           ("last_proactive_ago_s", Json_encode.float_opt last_proactive_ago_s);
+           ("last_visible_proactive_ago_s", Json_encode.float_opt last_visible_proactive_ago_s);
            ("active_model", `Null);
-           ("disposition", Json_util.string_opt_to_json disposition);
-           ("disposition_reason", Json_util.string_opt_to_json disposition_reason);
+           ("disposition", Json_encode.string_opt disposition);
+           ("disposition_reason", Json_encode.string_opt disposition_reason);
            ("next_model_hint", `Null);
            ("runtime_runtime_metrics", runtime_runtime_metrics);
            ("sandbox_profile",
@@ -786,14 +786,14 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ("network_mode",
              `String (network_mode_to_string m.network_mode));
            ("keeper_last_error",
-             Json_util.string_opt_to_json keeper_last_error);
+             Json_encode.string_opt keeper_last_error);
            ("sandbox_live", sandbox_live);
          ] @ tool_audit_fields @ [
            ("lifecycle", `Assoc [
              ("created_at", `String m.created_at);
              ("updated_at", `String m.updated_at);
              ( "uptime_hours"
-             , Json_util.option_to_yojson
+             , Json_encode.option
                  (fun age_s -> `Float (age_s /. Masc_time_constants.hour))
                  keeper_age_s );
            ]);
@@ -804,10 +804,10 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
              ("visible_count_total", `Int m.runtime.proactive_rt.visible_count_total);
              ("last_ts", `Float m.runtime.proactive_rt.last_ts);
              ( "last_ago_s"
-             , Json_util.float_opt_to_json last_proactive_ago_s );
+             , Json_encode.float_opt last_proactive_ago_s );
              ("last_visible_ts", `Float m.runtime.proactive_rt.last_visible_ts);
              ( "last_visible_ago_s"
-             , Json_util.float_opt_to_json last_visible_proactive_ago_s );
+             , Json_encode.float_opt last_visible_proactive_ago_s );
              ( "last_outcome"
              , `String
                  (proactive_cycle_outcome_to_string
@@ -885,13 +885,13 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
              ("sandbox_id", `String sandbox.sandbox_id);
              ("sandbox_backend", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string sandbox.backend));
              ("sandbox_root", `String sandbox.root_arg);
-             ("sandbox_container_root", Json_util.string_opt_to_json sandbox.container_root);
+             ("sandbox_container_root", Json_encode.string_opt sandbox.container_root);
              ("default_cwd", match keeper_visible_abs with Ok root -> `String root | Error _ -> `Null);
              ("namespace_error", match keeper_visible_abs with Ok _ -> `Null | Error detail -> `String detail);
              ("sandbox_profile", `String (sandbox_profile_to_string m.sandbox_profile));
              ("network_mode", `String (network_mode_to_string m.network_mode));
              ("keeper_last_error",
-               Json_util.string_opt_to_json keeper_last_error);
+               Json_encode.string_opt keeper_last_error);
              ("sandbox_live", sandbox_live);
              ("repository_checkouts",
                Keeper_sandbox_control.repository_checkouts_json

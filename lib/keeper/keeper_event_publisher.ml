@@ -119,7 +119,7 @@ let publish_native_posture_degraded
     summary, severity, payload}]. *)
 let publish_audit_event ~id ~ts ~actor ~kind ?target ~summary ~severity
     ?payload () =
-  let target_json = Json_util.string_opt_to_json target in
+  let target_json = Json_encode.string_opt target in
   let payload_json = match payload with
     | Some p -> p
     | None -> `Null

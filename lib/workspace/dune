@@ -105,4 +105,5 @@
   eio.unix
   base64
    masc.agent_core.digest
-  masc_random_id))
+  masc_random_id
+  masc.json_encode))

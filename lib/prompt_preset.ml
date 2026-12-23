@@ -147,8 +147,6 @@ let guard f =
 
 (* ── JSON ──────────────────────────────────────────────────────────── *)
 
-let strings values = `List (List.map (fun v -> `String v) values)
-
 let string_field fields name =
   match List.assoc_opt name fields with
   | Some (`String value) -> Ok value
@@ -237,8 +235,8 @@ let manifest_to_json (m : manifest) : Yojson.Safe.t =
     ; "description", `String m.preset_description
     ; "created_at", `String m.preset_created_at
     ; "override_count", `Int m.override_count
-    ; "override_keys", strings m.override_keys
-    ; "keepers", strings m.keepers
+    ; "override_keys", Json_encode.string_list m.override_keys
+    ; "keepers", Json_encode.string_list m.keepers
     ; "assignment_count", `Int m.assignment_count
     ; "lane_count", `Int m.lane_count
     ]
@@ -250,7 +248,7 @@ let manifest_to_json (m : manifest) : Yojson.Safe.t =
    over a workspace that has fourteen. *)
 let setting_field key encode = function
   | Unrecorded -> []
-  | Recorded value -> [key, Json_util.option_to_yojson encode value]
+  | Recorded value -> [key, Json_encode.option encode value]
 ;;
 
 let preserved_lane_settings lanes =
@@ -294,7 +292,7 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
                  ; "value", `String e.value
                  ; "bytes", `Int (String.length e.value)
                  ; "authored_against", `String e.authored_against
-                 ; "template_variables", strings e.template_variables
+                 ; "template_variables", Json_encode.string_list e.template_variables
                  ])
              s.prompt_overrides) )
     ; ( "instructions"
@@ -321,7 +319,7 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
                  ([ "id", `String (lane_key l.owner)
                  ; "available", `Bool (match l.owner with Current_lane _ -> true | Unavailable_lane _ -> false)
                  ; "enabled", `Bool l.enabled
-                 ; "slots", strings l.slots
+                 ; "slots", Json_encode.string_list l.slots
                  ]
                  @ setting_field "max_output_tokens" (fun n -> `Int n) l.max_output_tokens
                  @ setting_field "thinking" (fun flag -> `Bool flag) l.thinking))
@@ -397,7 +395,7 @@ let runtime_to_json ~assignments ~lanes : Yojson.Safe.t =
                ( lane_key lane.owner
                , `Assoc
                    ([ "enabled", `Bool lane.enabled
-                   ; "slots", strings lane.slots
+                   ; "slots", Json_encode.string_list lane.slots
                    ]
                    @ setting_field "max_output_tokens" (fun n -> `Int n) lane.max_output_tokens
                    @ setting_field "thinking" (fun flag -> `Bool flag) lane.thinking) ))
@@ -494,7 +492,7 @@ let runtime_of_json (json : Yojson.Safe.t) =
 let part_to_json ~timing (r : part_result) : Yojson.Safe.t =
   `Assoc
     [ "effect", `String timing
-    ; "applied", strings r.applied
+    ; "applied", Json_encode.string_list r.applied
     ; ( "skipped"
       , `List
           (List.map

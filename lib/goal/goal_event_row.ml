@@ -291,8 +291,8 @@ let edited ~by ~(previous : Goal_document.goal) (goal : Goal_document.goal) =
     if previous.due_date = goal.due_date then []
     else
       [ change "due_date"
-          (Json_util.string_opt_to_json previous.due_date)
-          (Json_util.string_opt_to_json goal.due_date) ]
+          (Json_encode.string_opt previous.due_date)
+          (Json_encode.string_opt goal.due_date) ]
   in
   let priority =
     if previous.priority = goal.priority then []

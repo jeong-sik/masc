@@ -95,4 +95,5 @@
   masc_types
   masc_core
   masc_log
-  masc_eio_context))
+  masc_eio_context
+  masc.json_encode))

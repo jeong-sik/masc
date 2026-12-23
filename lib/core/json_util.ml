@@ -143,10 +143,6 @@ let require_float json key : (float, string) result =
    libraries that cannot take masc_core reach the same answer. *)
 let kind_name = Shared_types.Json_kind.name
 
-(** Construction helpers *)
-
-let json_string_list xs = `List (List.map (fun s -> `String s) xs)
-
 let string_assoc_to_json fields =
   `Assoc (List.map (fun (key, value) -> (key, `String value)) fields)
 
@@ -170,26 +166,9 @@ let string_field_if_present key = function
   | None -> []
   | Some value -> [ (key, `String value) ]
 
-(** {1 Option serialization helpers}
-
-    Canonical [None -> `Null] converters for building JSON.
-    Use these instead of per-module [let int_opt_to_json = ...] definitions. *)
-
-let option_to_yojson (f : 'a -> Yojson.Safe.t) : 'a option -> Yojson.Safe.t = function
-  | Some value -> f value
-  | None -> `Null
-
 let excerpt ?(max = 160) (json : Yojson.Safe.t) : string =
   let s = Yojson.Safe.to_string json in
   if String.length s > max then String_util.utf8_prefix ~max_bytes:max s ^ "..." else s
-
-let int_opt_to_json : int option -> Yojson.Safe.t = function
-  | Some n -> `Int n
-  | None -> `Null
-
-let string_opt_to_json : string option -> Yojson.Safe.t = function
-  | Some s -> `String s
-  | None -> `Null
 
 let string_opt_to_json_trimmed : string option -> Yojson.Safe.t = function
   | Some s ->
@@ -204,16 +183,8 @@ let int_ratio_json numerator denominator =
   then `Null
   else `Float (float_of_int numerator /. float_of_int denominator)
 
-let float_opt_to_json : float option -> Yojson.Safe.t = function
-  | Some f -> `Float f
-  | None -> `Null
-
-let bool_opt_to_json : bool option -> Yojson.Safe.t = function
-  | Some b -> `Bool b
-  | None -> `Null
-
 let string_opt_field name (opt : string option) : string * Yojson.Safe.t =
-  (name, string_opt_to_json opt)
+  (name, Json_encode.string_opt opt)
 
 (** {1 Optional field extraction (Result-returning)}
 

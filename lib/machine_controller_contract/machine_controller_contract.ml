@@ -11,15 +11,14 @@ type admission = Machine_pad_laws.admission = {
 }
 let snapshot_tool = "lane_controller_snapshot"
 let release_tool = "lane_controller_release"
-let nullable_name = function None -> `Null | Some name -> `String name
 let admission_to_json admission =
-  `Assoc ["observed_holder", nullable_name admission.observed_holder;
+  `Assoc ["observed_holder", Json_encode.string_opt admission.observed_holder;
     "release", (match admission.release with
       | None -> `Null | Some Keeper_stopped -> `String "keeper_stopped"
       | Some Credential_expired -> `String "credential_expired"
       | Some No_credential -> `String "no_credential"
       | Some Participant_departed -> `String "participant_departed");
-    "handoff_target", nullable_name admission.handoff_target]
+    "handoff_target", Json_encode.string_opt admission.handoff_target]
 open Result.Syntax
 let name = function
   | `Null -> Ok None

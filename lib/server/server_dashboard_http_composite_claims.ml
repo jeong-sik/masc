@@ -15,6 +15,7 @@ let compact_receipt_runtime_json = Server_dashboard_compact_receipt_json.compact
 
 module Receipt = Keeper_execution_receipt
 module Observer = Keeper_composite_observer
+module Advice = Keeper_state_machine_laws.Advice
 
 let composite_config_drift_json ~config ~keeper_name =
   match Keeper_meta_store.read_meta config keeper_name with
@@ -134,21 +135,6 @@ let composite_execution_blocked receipt =
   requires_attention (Receipt.receipt_operator_disposition receipt) receipt
 ;;
 
-let last_activity (snapshot : Observer.snapshot) receipt =
-  [ Option.map (fun (turn : Observer.live_turn) -> turn.last_progress_at) snapshot.live_turn
-  ; Option.map (fun (turn : Observer.last_outcome) -> turn.ended_at) snapshot.last_outcome
-  ; Option.bind receipt Receipt.recorded_at ]
-  |> List.filter_map Fun.id
-  |> function
-  | [] -> None
-  | first :: rest -> Some (List.fold_left Float.max first rest)
-;;
-
-let idle (snapshot : Observer.snapshot) =
-  snapshot.ktc_turn_phase = Keeper_registry.Packed Turn_idle
-  && snapshot.kdp_decision = Keeper_registry.Packed Decision_undecided
-;;
-
 (* The closed set of [runtime_attention.state] wire values.
    [composite_runtime_attention] judges a keeper in the registry and yields one
    of the first five. [Server_dashboard_http_keeper_api.offline_keeper_composite_json]
@@ -173,33 +159,39 @@ let runtime_attention_state_to_wire = function
   | Attention_offline -> "offline"
 ;;
 
-type response =
+type response = Keeper_state_machine_laws.Advice.response =
   | Inspect_effect
   | Inspect_setup
   | Inspect_operator_action
   | Inspect_stop
   | Inspect_idle
   | Inspect_stall
+  | Inspect_mismatch
   | No_response
 
-let response_to_blocker (disposition : Receipt.operator_disposition option) =
+let classify_blocker (disposition : Receipt.operator_disposition option) : Advice.blocker =
   match Option.bind disposition Keeper_status_bridge.operator_blocker with
-  | Some { blocker_class = Blocked_by_effect_review; _ } -> Inspect_effect
-  | Some { blocker_class = Blocked_by_turn_configuration_error; _ } -> Inspect_setup
+  | Some { blocker_class = Blocked_by_effect_review; _ } -> Effect
+  | Some { blocker_class = Blocked_by_turn_configuration_error; _ } -> Setup
   | Some { blocker_class =
       (Blocked_by_turn_failures | Blocked_by_heartbeat_failures | Blocked_by_runtime_exhaustion
       | Blocked_by_provider_runtime_error
       | Blocked_by_unresolved_fiber | Blocked_by_exception | Blocked_by_operator_interrupt
       | Blocked_by_sandbox_lane); _ }
-  | None -> Inspect_operator_action
+  | None -> Operator
 ;;
 
 type blocker_source = Registry_failure | Execution_receipt
 
+type pending_window = {
+  idle_since : float;
+  stale_after_s : float;
+}
+
 type composite_runtime_attention =
   { cra_is_live : bool
   ; cra_fiber_stop_requested : bool
-  ; cra_idle_attention : bool
+  ; cra_pending_window : pending_window option
   ; cra_blocker_source : blocker_source option
   ; cra_execution_current : bool
   ; cra_stale_execution_receipt : bool
@@ -210,6 +202,47 @@ type composite_runtime_attention =
   ; cra_state : runtime_attention_state
   ; cra_response : response
   }
+
+(* Bound the quiet interval by the life of this registration, this
+   source and the latest observed turn progress. A skip is not progress.
+   Invalid or future clocks cannot establish that work is overdue. *)
+let pending_window ~(snapshot : Observer.snapshot) ~registered_at ~head ~receipt =
+  let timestamp at =
+    if at > 0. && at <= snapshot.ts && Float.is_finite at then Some at else None
+  in
+  let ( let* ) = Option.bind in
+  let* first = Option.bind head timestamp in
+  let* registered = timestamp registered_at in
+  let start = Float.max first registered in
+  let* last = if snapshot.last_turn_ts = 0. then Some start else timestamp snapshot.last_turn_ts in
+  let* ended =
+    match snapshot.last_outcome with
+    | None -> Some start
+    | Some outcome -> timestamp outcome.ended_at
+  in
+  let* recorded =
+    match receipt with
+    | None -> Some start
+    | Some receipt -> Option.bind (Receipt.recorded_at receipt) timestamp
+  in
+  let stale_after_s = Env_config_runtime.Dashboard.keeper_action_stale_sec () in
+  if Float.is_finite snapshot.ts && Float.is_finite stale_after_s && stale_after_s >= 0.
+  then Some { idle_since = Float.max start (Float.max last (Float.max ended recorded)); stale_after_s }
+  else None
+;;
+
+let observed_work ~(snapshot : Observer.snapshot) ~registered_at ~receipt =
+  match snapshot.run_state with
+  | In_turn _ -> Advice.In_progress, None
+  | Suspended _ -> Advice.Not_running, None
+  | Waiting { rs_queue_depth = 0; _ } -> Advice.Waiting_empty, None
+  | Waiting { rs_head_arrived_at; _ } ->
+    let window = pending_window ~snapshot ~registered_at ~head:rs_head_arrived_at ~receipt in
+    let overdue = Option.exists
+        (fun w -> snapshot.ts -. w.idle_since >= w.stale_after_s) window
+    in
+    Advice.Waiting_queued overdue, window
+;;
 
 let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
       ~(snapshot : Observer.snapshot) ~execution =
@@ -235,30 +268,33 @@ let composite_runtime_attention ~(entry : Keeper_registry.registry_entry)
       then Some Execution_receipt
       else None
   in
-  let stale_long_enough =
-    match last_activity snapshot current_receipt with
-    | Some ts -> snapshot.ts -. ts >= 600.0
-    | None -> not is_live
+  let work, window = observed_work ~snapshot ~registered_at:entry.started_at ~receipt:current_receipt in
+  let phase = if snapshot.invariants.phase_derivation_agreement then Some snapshot.phase else None in
+  let stopping = fiber_stop_requested || snapshot.conditions.stop_requested in
+  let response =
+    Advice.recommend phase work stopping snapshot.conditions.operator_paused
+      (Option.map (fun _ -> classify_blocker disposition) blocker_source)
   in
-  let idle_attention = is_live && idle snapshot && stale_long_enough in
-  let state, reason, response =
-    if Option.is_some blocker_source then
+  let state, reason =
+    match response with
+    | Inspect_effect | Inspect_setup | Inspect_operator_action ->
       let reason = match disposition with
         | Some (_, reason) -> Receipt.operator_disposition_reason_to_string reason
         | None ->
           Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
           |> Option.value ~default:"runtime_blocked"
       in
-      Attention_blocked, Some reason, response_to_blocker disposition
-    else if fiber_stop_requested then
-      Attention_stop_requested, Some "fiber_stop_requested", Inspect_stop
-    else if idle_attention then Attention_idle_stale, Some "idle_composite", Inspect_idle
-    else if not is_live && stale_long_enough then Attention_stale, Some "not_live", Inspect_stall
-    else Attention_ok, None, No_response
+      Attention_blocked, Some reason
+    | Inspect_stop ->
+      Attention_stop_requested, Some (if fiber_stop_requested then "fiber_stop_requested" else "stop_requested")
+    | Inspect_idle -> Attention_idle_stale, Some "idle_composite"
+    | Inspect_stall -> Attention_stale, Some "crashed"
+    | Inspect_mismatch -> Attention_stale, Some "phase_mismatch"
+    | No_response -> Attention_ok, None
   in
   { cra_is_live = is_live
   ; cra_fiber_stop_requested = fiber_stop_requested
-  ; cra_idle_attention = idle_attention
+  ; cra_pending_window = window
   ; cra_blocker_source = blocker_source
   ; cra_execution_current = execution_current
   ; cra_stale_execution_receipt = stale_execution_receipt
@@ -282,11 +318,15 @@ let composite_runtime_attention_json attention ~snapshot =
       , match attention.cra_response with
         | Inspect_effect -> `String Keeper_turn_disposition.effect_review_action
         | Inspect_setup | Inspect_operator_action | Inspect_stop | Inspect_idle
-        | Inspect_stall | No_response -> `Null )
+        | Inspect_stall | Inspect_mismatch | No_response -> `Null )
     ; "raw_phase", Json_util.string_opt_to_json (json_string "phase" snapshot)
     ; "is_live", `Bool attention.cra_is_live
     ; "execution_current", `Bool attention.cra_execution_current
     ; "stale_execution_receipt", `Bool attention.cra_stale_execution_receipt
+    ; "pending_idle_since",
+      Json_util.float_opt_to_json (Option.map (fun window -> window.idle_since) attention.cra_pending_window)
+    ; "stale_after_s",
+      Json_util.float_opt_to_json (Option.map (fun window -> window.stale_after_s) attention.cra_pending_window)
     ; "live_turn_started_at",
       Json_util.float_opt_to_json attention.cra_live_turn_started_at
     ; "live_turn_last_progress_at",

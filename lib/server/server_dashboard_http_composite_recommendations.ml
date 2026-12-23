@@ -68,17 +68,12 @@ let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attent
       [ probe ("Inspect configuration/auth blocker: " ^ reason)
       ; message ("Resolve configuration/auth blocker: " ^ reason)
       ]
-    | Inspect_stop ->
-      [ probe ("Inspect stop-requested keeper shutdown: " ^ reason)
-      ; message ("Confirm keeper shutdown or supervisor reap: " ^ reason)
-      ]
-    | Inspect_idle ->
-      [ probe ("Inspect idle composite: " ^ reason)
-      ; message ("Diagnose idle composite trigger gap: " ^ reason)
-      ]
+    | Inspect_stop -> [ probe ("Inspect Keeper shutdown: " ^ reason) ]
+    | Inspect_idle -> [ probe ("Check pending work and skip reasons: " ^ reason) ]
+    | Inspect_mismatch -> [ probe ("Refresh the Keeper lifecycle: " ^ reason) ]
     | Inspect_stall ->
-      [ probe ("Refresh stale runtime evidence: " ^ reason)
-      ; recover ("Controlled keeper recovery for runtime stall: " ^ reason)
+      [ probe ("Inspect the Keeper crash: " ^ reason)
+      ; recover ("Request recovery after the Keeper crash: " ^ reason)
       ]
   in
   `List

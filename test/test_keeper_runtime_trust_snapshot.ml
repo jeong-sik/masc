@@ -291,6 +291,106 @@ let test_composite_refuses_malformed () =
     ; ("operator_disposition_reason", `String "config_invalid") :: config_action ]
 ;;
 
+(* Use the same observer and action builder as the composite endpoint.
+   Keep the sample clock deterministic, including the idle-age field. *)
+let with_advice name test =
+  with_turn_sources name @@ fun config _ _ _ ->
+  let module Claims = Server_dashboard_http_composite_claims in
+  let module Observer = Masc.Keeper_composite_observer in
+  let module Queue = Keeper_event_queue in
+  let entry = Option.get (Masc.Keeper_registry.get ~base_path:config.base_path name) in
+  let origin = 1_700_000_000. in
+  let window = Env_config_runtime.Dashboard.keeper_action_stale_sec () in
+  let execution = Claims.observe_execution ~config ~keeper_name:name in
+  let read ?(pending = []) ?(started = origin) ?(last = 0.)
+      ?(stop = false) ?reported conditions =
+    let phase = Option.value reported ~default:(Keeper_state_machine.derive_phase conditions) in
+    let meta = entry.meta in
+    let runtime = meta.runtime in
+    let usage = { runtime.usage with last_turn_ts = last } in
+    let meta = { meta with runtime = {runtime with usage}; paused = conditions.operator_paused } in
+    let queue =
+      List.fold_left (fun q arrived_at ->
+        Queue.enqueue q { post_id = string_of_float arrived_at; urgency = Normal;
+                          arrived_at; payload = Bootstrap })
+        Queue.empty pending
+    in
+    let entry =
+      { entry with meta; phase; conditions; started_at = started
+      ; fiber_stop = Atomic.make stop; event_queue = Atomic.make queue }
+    in
+    let snapshot = Observer.observe ~now:(origin +. window) entry in
+    let attention = Claims.composite_runtime_attention ~entry ~snapshot ~execution in
+    let snapshot = Observer.snapshot_to_json snapshot in
+    let actions =
+      Server_dashboard_http_composite_recommendations.composite_recommended_actions_json
+        ~keeper_name:name ~snapshot ~execution:(Claims.execution_json execution) ~attention
+      |> Yojson.Safe.Util.to_list
+      |> List.map (fun item -> Yojson.Safe.Util.(member "action_type" item |> to_string))
+    in
+    snapshot, Claims.composite_runtime_attention_json attention ~snapshot, actions
+  in
+  test origin window read
+;;
+
+let test_normal_wait () =
+  with_advice "normal-wait" @@ fun _ _ read ->
+  let open Keeper_state_machine in
+  let running = {default_conditions with fiber_alive = true} in
+  List.iter (fun conditions ->
+    let _, attention, actions = read conditions in
+    Alcotest.(check (list string)) "no recovery without a crash or pending work" [] actions;
+    Alcotest.(check bool) "no intervention" false
+      Yojson.Safe.Util.(attention |> member "needs_attention" |> to_bool))
+    [ running; {running with operator_paused = true}
+    ; {default_conditions with launch_pending = true}
+    ; {default_conditions with restart_requested = true}
+    ; {default_conditions with stop_requested = true; drain_complete = true}
+    ; {default_conditions with operator_paused = true} ]
+;;
+
+let test_recovery_evidence () =
+  with_advice "recovery-evidence" @@ fun _ _ read ->
+  let module Catalog = Masc.Operator_action_catalog in
+  let open Keeper_state_machine in
+  let probe = Catalog.to_string Keeper_probe in
+  let _, _, crashed = read default_conditions in
+  Alcotest.(check (list string)) "a confirmed crash permits controlled recovery"
+    [probe; Catalog.to_string Keeper_recover] crashed;
+  List.iter (fun (_, _, actions) ->
+    Alcotest.(check (list string)) "only request a fresh observation" [probe] actions)
+    [ read ~stop:true default_conditions
+    ; read {default_conditions with stop_requested = true}
+    ; read ~reported:Crashed {default_conditions with fiber_alive = true} ]
+;;
+
+let test_pending_age () =
+  with_advice "pending-age" @@ fun origin window read ->
+  let module Catalog = Masc.Operator_action_catalog in
+  let open Keeper_state_machine in
+  let running = {default_conditions with fiber_alive = true} in
+  let recent = origin +. window /. 2. in
+  let pending = [origin; recent] in
+  let snapshot, attention, actions = read ~pending ~last:origin running in
+  Alcotest.(check (list string)) "at the configured boundary inspect without waking"
+    [Catalog.to_string Keeper_probe] actions;
+  let open Yojson.Safe.Util in
+  Alcotest.(check int) "one observation clock" (int_of_float window)
+    (member "idle_seconds" snapshot |> to_int);
+  Alcotest.(check (float 0.)) "head of this queue" origin
+    (snapshot |> member "run_state" |> member "queue_head_arrived_at" |> to_float);
+  Alcotest.(check (float 0.)) "runtime policy" window
+    (member "stale_after_s" attention |> to_float);
+  List.iter (fun (_, _, actions) ->
+    Alcotest.(check (list string)) "no idle diagnosis without measured overdue work" [] actions)
+    [ read ~pending ~started:recent running
+    ; read ~pending ~last:recent running
+    ; read ~pending:[recent; origin] running
+    ; read ~pending:[origin +. window +. 1.] running
+    ; read ~pending:[Float.nan] running
+    ; read ~pending:[0.] running ]
+;;
+
 let test_composite_stop () =
   with_composite "stopping" @@ fun trace append live read ->
   append (composite_failure ~trace ~turn:6 ~at:"2026-01-01T00:00:00Z" ~code:"opaque" config_action);
@@ -3211,6 +3311,9 @@ let () =
         ; Alcotest.test_case "compact cache isolates traces" `Quick (test_trust_cache ~compact:true)
         ; Alcotest.test_case "current decision events" `Quick test_current_decision_events
         ; Alcotest.test_case "composite rejects malformed claims" `Quick test_composite_refuses_malformed
+        ; Alcotest.test_case "quiet lifecycle needs no recovery" `Quick test_normal_wait
+        ; Alcotest.test_case "recover only a confirmed crash" `Quick test_recovery_evidence
+        ; Alcotest.test_case "observe the age of pending work" `Quick test_pending_age
         ; Alcotest.test_case "composite follows the stop request" `Quick test_composite_stop
         ; Alcotest.test_case "composite accepts matching turn" `Quick (test_composite_identity ~current:true)
         ; Alcotest.test_case "composite ignores delayed receipt" `Quick (test_composite_identity ~current:false)

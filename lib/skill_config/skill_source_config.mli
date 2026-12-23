@@ -25,6 +25,7 @@ type source = private
 type available_list =
   | Names
   | Names_and_descriptions
+[@@deriving enumerate]
 (** What one row of the [keeper_skill] Available list carries. *)
 
 type t = private
@@ -145,6 +146,9 @@ val read_only_absolute_source :
 val append_sources : t -> source list -> (t, diagnostic list) result
 (** Preserve source order and the configured read policy. Package sources
     require a [skills] policy; absent policies and duplicate IDs are errors. *)
+val available_list_key : string
+(** ["skills.available-list"]. *)
+
 val available_list_to_string : available_list -> string
 (** The spelling [runtime.toml] uses: ["names"], ["names-and-descriptions"]. *)
 val to_yojson : t -> Yojson.Safe.t

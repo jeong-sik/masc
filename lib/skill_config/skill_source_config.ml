@@ -21,6 +21,7 @@ type source =
 type available_list =
   | Names
   | Names_and_descriptions
+[@@deriving enumerate]
 
 type t =
   { resource_read_max_bytes : resource_read_max_bytes option
@@ -428,11 +429,11 @@ let available_list_key = top_level_namespace ^ ".available-list"
 let available_list_of_doc doc =
   match List.assoc_opt available_list_key doc with
   | None -> Ok Names
-  | Some (Keeper_toml_loader.Toml_string "names") -> Ok Names
-  | Some (Keeper_toml_loader.Toml_string "names-and-descriptions") ->
-    Ok Names_and_descriptions
   | Some (Keeper_toml_loader.Toml_string value) ->
-    Error (Unsupported_available_list value)
+    List.find_opt
+      (fun choice -> String.equal (available_list_to_string choice) value)
+      all_of_available_list
+    |> Option.to_result ~none:(Unsupported_available_list value)
   | Some
       (( Keeper_toml_loader.Toml_int _ | Toml_float _ | Toml_bool _
        | Toml_string_array _ | Toml_array _ | Toml_table _ | Toml_inline_table _

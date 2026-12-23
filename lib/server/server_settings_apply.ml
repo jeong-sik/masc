@@ -391,7 +391,28 @@ let write_schedule { config; _ } { name = id; text; here = _ } =
       Error Conflict
     | Error (Schedule_service.Store_error (Schedule_store.Persistence_failed _) as error) ->
       Error (Unconfirmed (Schedule_service.service_error_to_string error))
-    | Error error -> Error (Refused (Schedule_service.service_error_to_string error))
+    | Error
+        (( Schedule_service.Invalid_request _
+         | Schedule_service.Creation_rejected _
+         | Schedule_service.Due_already_past _
+         | Schedule_service.Store_error
+             ( Schedule_store.Schedule_not_found
+             | Schedule_store.Not_schedule_owner _
+             | Schedule_store.Invalid_initial_status _
+             | Schedule_store.Transition_refused _
+             | Schedule_store.Changed_due_already_past _
+             | Schedule_store.Interval_below_runner_tick _
+             | Schedule_store.Expiry_before_reachable_due _
+             | Schedule_store.Running_wake_absent _
+             | Schedule_store.Running_wake_settled _
+             | Schedule_store.Schedule_not_due_candidate
+             | Schedule_store.Running_attempt_superseded _
+             | Schedule_store.Running_attempt_unavailable _
+             | Schedule_store.Stale_instance _
+             | Schedule_store.Queued_wake_withdrawal_failed _
+             | Schedule_store.Primary_ledger_unavailable _
+             | Schedule_store.Corrupt_ledger _ ) ) as error) ->
+      Error (Refused (Schedule_service.service_error_to_string error))
   in
   settled (store ())
 ;;

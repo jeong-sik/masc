@@ -11,7 +11,6 @@ Machine-readable catalog: `docs/schema-surfaces/runtime-output-surfaces.v1.json`
 | Surface | Output | Schema/type truth | Validation |
 | --- | --- | --- | --- |
 | `agent_core.event_bus.v1` | In-process agent lifecycle events | `lib/event_bus.mli`, `docs/EVENT-CATALOG.md` | Event bus and envelope tests |
-| `agent_core.runtime_protocol.v2` | `Runtime.protocol_message` NDJSON protocol types *(no shipped producer)* | `lib/runtime.mli` | Runtime protocol roundtrip tests |
 | `agent_core.raw_trace_record.v1` | Raw trace JSONL rows | `lib/raw_trace.mli` | Raw trace roundtrip tests |
 | `agent_core.structured_schema.v1` | Structured output schema helper | `lib/structured.mli`, `lib/base/types.mli` | Structured schema tests |
 

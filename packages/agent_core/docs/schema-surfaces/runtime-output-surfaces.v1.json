@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "updated_at": "2026-11-09",
-  "description": "Operator-facing index of AGENT_CORE runtime output and schema surfaces. Entries marked removed_in have no producer; their type truth stays in the .mli files listed in schema_source.",
+  "updated_at": "2026-12-24",
+  "description": "Operator-facing index of AGENT_CORE runtime output and schema surfaces.",
   "surfaces": [
     {
       "id": "agent_core.event_bus.v1",
@@ -18,51 +18,6 @@
       "notes": "Native payloads stay provider-agnostic and every occurrence carries one producer-owned event_id preserved by durable and live adapters; downstream domain events should use Custom or a downstream bus."
     },
     {
-      "id": "agent_core.runtime_protocol.v2",
-      "kind": "runtime_protocol",
-      "owner": "AGENT_CORE",
-      "producer": "Runtime (type truth only)",
-      "consumer": ["agent_core_runtime subprocess clients"],
-      "wire_or_artifact": "Runtime.protocol_message over NDJSON stdio",
-      "schema_source": ["lib/runtime.mli"],
-      "validator": "protocol_message JSON roundtrip tests",
-      "tests": ["test/test_runtime_types.ml"],
-      "stability": "evolving",
-      "version_field": "Runtime.protocol_version",
-      "notes": "Runtime protocol owns canonical request, response, event, report, proof, and system envelopes. Version 2 removes the implicit permission and hook control channel. Participant lifecycle events use one nested common participant record with disjoint live, completed, and failed payloads; legacy flat payloads are rejected. The Runtime_server subprocess that emitted these messages was removed in v0.217.x; the type truth in lib/runtime.mli is retained.",
-      "removed_in": null
-    },
-    {
-      "id": "agent_core.runtime_report.v1",
-      "kind": "json_schema",
-      "owner": "AGENT_CORE",
-      "producer": "removed in v0.217.x (was Runtime_projection)",
-      "consumer": ["runtime protocol clients", "session evidence readers"],
-      "wire_or_artifact": "Runtime.report JSON artifact and Report_response payload",
-      "schema_source": ["lib/runtime.mli"],
-      "validator": "Runtime.report_of_yojson (type truth retained)",
-      "tests": ["test/test_runtime_types.ml"],
-      "stability": "frozen",
-      "version_field": null,
-      "notes": "Runtime.report type retained in lib/runtime.mli. The projection builder (Runtime_projection.build_report) was removed in v0.217.x; no shipped code writes new report.json artifacts.",
-      "removed_in": "v0.217.x"
-    },
-    {
-      "id": "agent_core.runtime_proof.v1",
-      "kind": "json_schema",
-      "owner": "AGENT_CORE",
-      "producer": "removed in v0.217.x (was Runtime_projection)",
-      "consumer": ["runtime protocol clients", "session evidence readers"],
-      "wire_or_artifact": "Runtime.proof JSON artifact and Prove_response payload",
-      "schema_source": ["lib/runtime.mli"],
-      "validator": "Runtime.proof_of_yojson (type truth retained)",
-      "tests": ["test/test_runtime_types.ml"],
-      "stability": "frozen",
-      "version_field": null,
-      "notes": "Runtime.proof type retained in lib/runtime.mli. The projection builder (Runtime_projection.build_proof) was removed in v0.217.x; no shipped code writes new proof.json artifacts.",
-      "removed_in": "v0.217.x"
-    },
-    {
       "id": "agent_core.raw_trace_record.v1",
       "kind": "jsonl_artifact",
       "owner": "AGENT_CORE",
@@ -74,7 +29,7 @@
       "tests": ["test/test_raw_trace.ml", "test/test_raw_trace_deep.ml"],
       "stability": "stable",
       "version_field": "trace_version",
-      "notes": "Records run, assistant block, tool execution, hook, and terminal trace events. Raw_trace remains live via Runtime_store."
+      "notes": "Records run, assistant block, tool execution, hook, and terminal trace events."
     },
     {
       "id": "agent_core.structured_schema.v1",

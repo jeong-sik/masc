@@ -5,4 +5,4 @@
 (library
  (name lane_worker_server)
  (public_name masc.lane_worker_server)
- (libraries eio masc.lane_worker_reply mcp_protocol mcp_protocol.eio))
+ (libraries eio masc.lane_worker_reply mcp_protocol mcp_protocol.eio yojson))

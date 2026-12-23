@@ -79,14 +79,14 @@ let same what (expected : Yojson.Safe.t) table =
 let read_line folder text =
   Out_channel.with_open_bin (Filename.concat folder "log.jsonl") (fun channel ->
       Out_channel.output_string channel (text ^ "\n"));
-  match T.Log.read (T.Log.create folder) with
+  match T.Log.read (T.Log.create ~state:folder []) with
   | Ok [ line ] -> Ok line
   | Ok ([] | _ :: _ :: _) -> Alcotest.fail "one line reads as one"
   | Error error -> Error (message error)
 
 let written folder line =
   Sys.remove (Filename.concat folder "log.jsonl");
-  ok "write" (T.Log.append (T.Log.create folder) line);
+  ok "write" (T.Log.append (T.Log.create ~state:folder []) line);
   In_channel.with_open_bin (Filename.concat folder "log.jsonl") In_channel.input_all
 
 let advanced table line = Result.map_error message (State.advance table line)

@@ -6,8 +6,12 @@ type t
 
 type line = Trpg_event.t list
 
-val create : string -> t
-(** The log in this folder. Nothing is read or created until used. *)
+val table_folder : string
+(** The folder of the worker's state that holds the campaigns and the designs. *)
+
+val create : state:string -> string list -> t
+(** The log in the folder that these names lead to from the worker's state
+    folder. Nothing is read or created until used. *)
 
 val path : t -> string
 val read : t -> (line list, [> Addon_records.Log.error ]) result

@@ -25,8 +25,8 @@ type too_long = shown -> receipt:Event.t list -> seconds:float option -> string 
 
 type t = { campaigns : Campaigns.t; designs : Design.Log.t; host : Trpg_write.host; too_long : too_long }
 
-let create folder host too_long =
-  { campaigns = Campaigns.create folder; designs = Design.Log.create (Filename.concat folder "designs"); host; too_long }
+let create state host too_long =
+  { campaigns = Campaigns.create state; designs = Design.Log.create state; host; too_long }
 
 type error = [
   | `Refused of string

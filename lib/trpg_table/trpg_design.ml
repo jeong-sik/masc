@@ -151,7 +151,7 @@ module Log = struct
   (* The lines that were read last, and what they come to. *)
   type t = { lines : Lines.t; mutable known : line list * designs }
 
-  let create folder = { lines = Lines.create folder; known = [], none }
+  let create state = { lines = Lines.create_in ~state [ Trpg_log.table_folder; "designs" ]; known = [], none }
 
   let read log =
     let* lines = Lines.read log.lines in

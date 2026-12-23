@@ -53,7 +53,7 @@ module Log : sig
   type t
 
   val create : string -> t
-  (** The log in this folder. *)
+  (** [<state>/trpg-table/designs/log.jsonl] of this state folder of the worker. *)
 
   val read : t -> (designs, [> Addon_records.Log.error ]) result
   val confirm : ?writes:Addon_records.Writes.t -> t -> (unit, [> Addon_records.Log.error ]) result

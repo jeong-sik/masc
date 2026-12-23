@@ -72,11 +72,11 @@ let too_long package fits (shown : Flow.shown) ~receipt ~seconds =
     if List.for_all (fun caller -> fits (Reply.told (View.whole package shown ~tallies caller))) (unseated :: seats)
     then None else Some Tools.table
 
-let create ?(fsync = Unix.fsync) ~folder (manifest : Manifest.t) ~now ~screen =
+let create ?(fsync = Unix.fsync) ~state (manifest : Manifest.t) ~now ~screen =
   let fits result = Lane_worker_reply.bytes result <= manifest.max_reply_bytes in
   let host = { Write.narrate = manifest.narrate; draw = manifest.draw;
                fits = (fun request -> fits (Reply.listing [ request ])) } in
-  { package = manifest.package; flow = Flow.create folder host (too_long manifest.package fits);
+  { package = manifest.package; flow = Flow.create state host (too_long manifest.package fits);
     max_reply_bytes = manifest.max_reply_bytes; now; screen; fsync; context = None }
 
 let rows worker (shown : Flow.shown) = Rows.rows shown ~tallies:(Rows.tallies shown) @ [ worker.screen () ]

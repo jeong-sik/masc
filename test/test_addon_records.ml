@@ -202,6 +202,19 @@ let a_torn_last_line_is_skipped_and_cut dir =
   Alcotest.check events "read again" [ first; second; third ] (ok "read" (Log.read log));
   Alcotest.check events "a fresh reader" [ first; second; third ] (ok "read" (Log.read (Log.create (Log.directory log))))
 
+(* A worker that stopped after it made a folder may not have synced the entry
+   of that folder, and the next worker cannot tell. *)
+let a_restarted_worker_syncs_every_folder dir =
+  let log () = Log.create_in ~state:dir [ "table"; "campaigns"; "1" ] in
+  ok "append" (Log.append (log ()) [ first ]);
+  let file (stat : Unix.stats) = stat.st_dev, stat.st_ino in
+  let synced = ref [] in
+  let fsync descriptor = synced := file (Unix.fstat descriptor) :: !synced; Unix.fsync descriptor in
+  ok "confirm" (snd (Addon_records.Writes.observe ~fsync (fun writes -> Log.confirm ~writes (log ()))));
+  List.iter (fun path ->
+      Alcotest.(check bool) path true (List.mem (file (Unix.stat (Filename.concat dir path))) !synced))
+    [ "table/campaigns/1/log.jsonl"; "table/campaigns/1"; "table/campaigns"; "table"; "." ]
+
 let an_undecodable_line_refuses_reads_and_writes dir =
   let log = Log.create dir in
   let text = first_line ^ "not json\n" ^ second_line ^ {|{"torn|} in
@@ -847,6 +860,7 @@ let () =
             (with_dir kinds_filter_reads_whole_only_the_wanted_bodies) ] );
       ( "log",
         [ Alcotest.test_case "a torn last line is skipped and cut" `Quick (with_dir a_torn_last_line_is_skipped_and_cut);
+          Alcotest.test_case "a restarted worker syncs every folder" `Quick (with_dir a_restarted_worker_syncs_every_folder);
           Alcotest.test_case "an undecodable line refuses reads and writes" `Quick
             (with_dir an_undecodable_line_refuses_reads_and_writes);
           Alcotest.test_case "an event that would not read back is refused" `Quick

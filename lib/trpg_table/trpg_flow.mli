@@ -29,7 +29,7 @@ type too_long = shown -> receipt:Trpg_event.t list -> seconds:float option -> st
 type t
 
 val create : string -> Trpg_write.host -> too_long -> t
-(** The table in this state folder. Nothing is read or created until used. *)
+(** The table in this state folder of the worker. Nothing is read or created until used. *)
 
 type error = [
   | `Refused of string  (** The table does not take it now. The words are for who asked. *)

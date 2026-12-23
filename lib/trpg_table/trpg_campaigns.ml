@@ -16,22 +16,29 @@ type played = { log : Trpg_log.t; mutable lines : Trpg_log.line list; mutable ta
 type closed = { tally : Tally.t; mutable drawing : played option }
 
 type t = {
+  state : string;  (** The worker's state folder. *)
   folder : string;
   played : (int, played) Hashtbl.t;
   closed : (int, closed) Hashtbl.t;
   mutable replayed : (int * Trpg_log.t) option;
 }
 
-let create folder = { folder = Filename.concat folder "campaigns"; played = Hashtbl.create 4; closed = Hashtbl.create 16;
-                      replayed = None }
-let campaign_folder campaigns number = Filename.concat campaigns.folder (string_of_int number)
-let log_path campaigns number = Trpg_log.path (Trpg_log.create (campaign_folder campaigns number))
+let campaigns_folder = "campaigns"
+
+let create state =
+  { state; folder = Filename.concat (Filename.concat state Trpg_log.table_folder) campaigns_folder;
+    played = Hashtbl.create 4; closed = Hashtbl.create 16; replayed = None }
+
+let log_of campaigns number =
+  Trpg_log.create ~state:campaigns.state [ Trpg_log.table_folder; campaigns_folder; string_of_int number ]
+
+let log_path campaigns number = Trpg_log.path (log_of campaigns number)
 
 let played campaigns number =
   match Hashtbl.find_opt campaigns.played number with
   | Some played -> played
   | None ->
-    let played = { log = Trpg_log.create (campaign_folder campaigns number); lines = []; table = None } in
+    let played = { log = log_of campaigns number; lines = []; table = None } in
     Hashtbl.replace campaigns.played number played;
     played
 
@@ -156,7 +163,7 @@ let ended_lines campaigns number =
   let log = match campaigns.replayed with
     | Some (kept, log) when Int.equal kept number -> log
     | Some _ | None ->
-      let log = Trpg_log.create (campaign_folder campaigns number) in
+      let log = log_of campaigns number in
       campaigns.replayed <- Some (number, log);
       log in
   Trpg_log.read log

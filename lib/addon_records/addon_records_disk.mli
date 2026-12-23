@@ -21,6 +21,9 @@ val using :
 val fsync_directory : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Syncs a folder, so an entry created or renamed in it survives a crash. *)
 
+val sync_folders : fsync:(Unix.file_descr -> unit) -> string list -> (unit, [> Addon_records_errors.io_error ]) result
+(** Syncs each of these folders, in this order. *)
+
 val sync_entry : fsync:(Unix.file_descr -> unit) -> string -> (unit, [> Addon_records_errors.io_error ]) result
 (** Sync the directory holding an entry, then its own entry in the
     worker state folder. Visibility after a restart proves neither. *)

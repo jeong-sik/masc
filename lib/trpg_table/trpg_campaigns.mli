@@ -1,6 +1,6 @@
 (** The campaigns of one table, a numbered folder each.
 
-    [<folder>/campaigns/<n>/log.jsonl] holds campaign [n]. Numbers start at 1
+    [<state>/trpg-table/campaigns/<n>/log.jsonl] holds campaign [n]. Numbers start at 1
     and go up by one. The highest folder may hold no complete line: a write
     that opened it was cut short, and the next open writes there again. Every
     campaign below the last one ended. What each state takes is decided by
@@ -13,7 +13,8 @@ type t
 type error = Addon_records.Log.error
 
 val create : string -> t
-(** The table in this folder. Nothing is read or created until used. *)
+(** The table in this state folder of the worker. Nothing is read or created
+    until used. *)
 
 type current = {
   state : Laws.state;

@@ -171,15 +171,15 @@ module For_testing : sig
   (** The [skills-dirs] that exist, sorted once each. Error when one sits
       inside [<base-path>/.masc] or [config_dir], or holds one of them. *)
 
-  val recovery_failure_of_acp_error
+  val session_failure_of_acp_error
     :  Runtime_acp_client.error
-    -> Keeper_official_client_session_store.recovery_failure
+    -> Keeper_official_client_session_store.failure
 
   val classify_prompt_error
     :  is_gate_continuation:bool
     -> activity_observed:bool
     -> Runtime_acp_client.error
-    -> Keeper_official_client_session_store.recovery_failure * Agent_core.Error.t
+    -> Keeper_official_client_session_store.failure * Agent_core.Error.t
 
   val api_usage_of_acp_usage
     :  driver:Runtime_acp_client.driver

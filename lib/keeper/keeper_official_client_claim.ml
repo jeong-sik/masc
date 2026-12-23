@@ -29,7 +29,7 @@ type session =
 
 (* What the turn failed of, if it fails now. *)
 type cause =
-  | Reported of Store.recovery_failure
+  | Reported of Store.failure
   | Write_refused
 
 (* Where the record goes when the turn failed of something that can pass. *)
@@ -76,7 +76,7 @@ let take found ~session ~tool_surface_sha256 ~context_frontier ~raw_trace_run =
       ; raw_trace_run
       ; held
       ; earlier = Option.to_list found.stored
-      ; cause = Reported Store.Transport_interrupted
+      ; cause = Reported (Store.Recovery Store.Transport_interrupted)
       ; way_back =
           (match session with
            | Saved -> Release
@@ -97,7 +97,7 @@ let records t = List.rev (t.held :: t.earlier)
 let failure t =
   match t.cause with
   | Reported failure -> failure
-  | Write_refused -> Store.State_persistence_failed
+  | Write_refused -> Store.Recovery Store.State_persistence_failed
 ;;
 
 let fails_as t failure =
@@ -158,7 +158,7 @@ let put_back t =
 ;;
 
 let settle ?holding t ~session_id ~turn_id =
-  fails_as t Store.State_persistence_failed;
+  fails_as t (Store.Recovery Store.State_persistence_failed);
   let updated_at = Time_compat.now () in
   let settled change = write t change |> Result.map (fun () -> Some t.held) in
   (match t.session, holding with
@@ -171,32 +171,32 @@ let settle ?holding t ~session_id ~turn_id =
       (Printf.sprintf "%s session settlement failed: %s" (client_name t.found) detail))
 ;;
 
-let wait_for_recovery t ~detail =
-  write t
-    (Store.require_recovery ~failure:(failure t) ~detail ~required_at:(Time_compat.now ()))
+let wait_for_recovery t failure ~detail =
+  write t (Store.require_recovery ~failure ~detail ~required_at:(Time_compat.now ()))
 ;;
 
-let let_go t =
+let let_go t failure =
   match t.way_back with
   | As_found -> put_back t
   | Release ->
-    write t
-      (Store.release_transient ~failure:(failure t) ~released_at:(Time_compat.now ()))
+    write t (Store.release_transient ~failure ~released_at:(Time_compat.now ()))
 ;;
 
 let give_up t ~detail =
   match t.held.Store.phase with
   | Ready | Settled _ | Recovery_required _ -> Ok ()
   | Start _ | Active _ | Turn_inflight _ ->
-    (match Store.failure_disposition (failure t) with
-     | Ambiguous | Fatal -> wait_for_recovery t ~detail
-     | Transient ->
+    (match failure t with
+     | Store.Recovery failure -> wait_for_recovery t failure ~detail
+     | Store.Transient failure ->
        (* A claim left open refuses every later turn of this process. One the
-          store will not let go waits for recovery, by now as
-          [State_persistence_failed]. *)
-       let_go t
+          store will not let go waits for recovery. *)
+       let_go t failure
        |> Result.map_error (fun refused ->
-         match wait_for_recovery t ~detail:(detail ^ "; " ^ refused) with
+         match
+           wait_for_recovery t Store.State_persistence_failed
+             ~detail:(detail ^ "; " ^ refused)
+         with
          | Ok () -> refused
          | Error also_refused -> refused ^ "; " ^ also_refused))
 ;;
@@ -205,14 +205,14 @@ let give_up t ~detail =
    and why (#28012). *)
 let failure_of_exception t exn =
   if Keeper_owner_signals.is_owner_cancel_reason exn
-  then Store.Owner_stopped_turn
+  then Store.Transient Store.Owner_stopped_turn
   else (
     match exn with
-    | Eio.Cancel.Cancelled _ -> Store.Transport_interrupted
+    | Eio.Cancel.Cancelled _ -> Store.Recovery Store.Transport_interrupted
     | _ ->
-      (match Store.failure_disposition (failure t) with
-       | Transient -> Store.Transport_interrupted
-       | Ambiguous | Fatal -> failure t))
+      (match failure t with
+       | Store.Transient _ -> Store.Recovery Store.Transport_interrupted
+       | Store.Recovery _ as failure -> failure))
 ;;
 
 let ends_the_process = function
@@ -256,7 +256,7 @@ let run t turn =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
-let released_unsent t = failure t = Store.Pre_dispatch_failed
+let released_unsent t = failure t = Store.Transient Store.Pre_dispatch_failed
 
 let restart_after_size_refusal ~base_path ~keeper_name ~client_kind ~runtime_id =
   match Store.load_for_runtime ~base_path ~keeper_name ~client_kind ~runtime_id with

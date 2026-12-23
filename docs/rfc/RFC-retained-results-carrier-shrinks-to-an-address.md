@@ -206,7 +206,7 @@ blob은 하나다. 바이트는 `Inline` 글 그대로다.
 - Gate continuation Resume은 같은 run에서 다시 보내지 않는다. 그래서 hook이 불리지 않는다.
   - Claude Code: `keeper_claude_code_runtime.ml:1531-1539`
   - Codex: `keeper_codex_runtime.ml:2106-2114`
-- 묶음 때문에 넘치면 `Vendor_session_full`로 기록된다(두 runtime의 `recovery_failure_of_attempt`).
+- 묶음 때문에 넘치면 `Vendor_session_full`로 기록된다(두 runtime의 `session_failure_of_attempt`).
   - 실제로는 vendor 세션이 아니라 묶음이 넘친 것이다.
   - 다음 일반 턴이 fresh 세션을 열고, 그 run은 첫 요청 전에 꼴을 바꾼다(§5.5).
 - 같은 세션에서 다시 보내려면 실측이 먼저다. CLI가 거절된 resume prompt를 세션 기록에 남기지 않는지 봐야 한다. 이 RFC는 그 일을 하지 않는다.
@@ -331,7 +331,7 @@ hook은 typed 크기 거절에만 불린다. 거절 문장을 읽어 크기 거�
 - 효과 뒤의 넘침은 막지 않는다.
   - `Inline` 묶음이 첫 요청에는 들어가도, 턴 안에서 도구 결과가 쌓이면 다음 요청이 넘칠 수 있다.
   - 효과나 응답이 나온 뒤라 같은 run에서 다시 보내지 않는다(두 runtime이 `context_overflow_shrink_sequence`에 넘기는 `same_run_retry_authorized`). hook도 불리지 않는다.
-  - `Input_rejected Effect_fenced`로 기록된다(두 runtime의 `recovery_failure_of_client_error`). 다음 턴이 그 세션을 대신해 fresh 세션을 연다(`Session_store.plan_claim`).
+  - `Input_rejected Effect_fenced`로 기록된다(두 runtime의 `session_failure_of_client_error`). 다음 턴이 그 세션을 대신해 fresh 세션을 연다(`Session_store.plan_claim`).
   - 이 RFC 전에도 있던 경로다. 다만 `Inline` 묶음이 그 턴의 여유를 줄인다.
   - 대신하는 run은 첫 요청 전에 꼴을 바꾼다(§5.5). 그 전에는 `Inline`으로 시작해서 같은 넘침을 되풀이했다.
 - Resume이 `Inline`으로 넘치면 vendor 세션을 버린다(§5.3). receipt가 남아 있는 동안 Resume 턴마다 되풀이될 수 있다.

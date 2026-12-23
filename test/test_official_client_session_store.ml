@@ -527,28 +527,6 @@ let test_moved_tool_surface_starts_fresh () =
     | Error detail -> fail ("claim after a moved surface must succeed: " ^ detail))
 ;;
 
-(* A stop the owner raised is not an ambiguity. Recovery exists to get an
-   operator's judgement on what a crash left behind; the owner knows the turn
-   did not finish and why, and already classifies the operation as
-   Turn_cancelled. Routing it to Recovery_required blocked every later turn for
-   that keeper until someone resolved it by hand -- gamma re-entered three
-   minutes after being cleared (#28012). *)
-let test_owner_stop_releases_without_recovery () =
-  check bool
-    "owner stop is transient"
-    true
-    (failure_disposition Owner_stopped_turn = Transient);
-  (* Control: an unexplained cancellation still needs an operator, so this
-     cannot pass by making every failure transient. *)
-  check bool
-    "unexplained transport interruption stays ambiguous"
-    true
-    (failure_disposition Transport_interrupted = Ambiguous);
-  (* The wire codec is not exported, so the round trip is covered where it is
-     reachable rather than asserted here. *)
-  ()
-;;
-
 let test_terminal_identity_switch_starts_fresh () =
   with_workspace "masc-official-client-store-switch-" (fun base_path ->
     let keeper_name = "switch" in
@@ -716,7 +694,6 @@ let test_forgotten_sessions_follows_the_store_transitions () =
 
 let test_restart_recovery_and_transient_release () =
   List.iter (fun failure ->
-  check bool "release classification is transient" true (failure_disposition failure = Transient);
   with_workspace "masc-official-client-store-restart-" (fun base_path ->
     let keeper_name = "restart" in
     let claimed =
@@ -752,7 +729,6 @@ let test_restart_recovery_and_transient_release () =
     (match recovery.phase with
      | Recovery_required required ->
        check bool "restart class" true (required.failure = Process_restarted);
-       check bool "ambiguous" true (failure_disposition required.failure = Ambiguous);
        check string "claim epoch" owner_epoch required.owner_epoch
      | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
        fail "old process claim did not enter recovery");
@@ -791,70 +767,34 @@ let test_restart_recovery_and_transient_release () =
     [Pre_dispatch_failed; Spawn_resources_busy]
 ;;
 
-(* #28072: a spawn the same request cannot pass is Fatal, and the release
-   path refuses it outright instead of writing a transient release record
-   the stored-record decoders reject. *)
-let test_release_transient_refuses_a_fatal_spawn_refusal () =
-  with_workspace "masc-official-client-store-fatal-spawn-" (fun base_path ->
-    let keeper_name = "fatal-spawn" in
-    let claimed =
-      claim_new ~base_path ~keeper_name ~client_kind:Codex ~runtime_id:"codex.default"
-        ~owner_epoch ~at:1.0
-    in
-    check bool "a refusal of the same input is fatal" true
-      (failure_disposition Spawn_refused_same_input = Fatal);
-    check bool "the release is refused" true
-      (Result.is_error
-         (release_transient ~base_path ~keeper_name ~expected:claimed
-            ~failure:Spawn_refused_same_input ~released_at:2.0));
-    check bool "the claim is left as it was" true
-      (load ~base_path ~keeper_name = Ok (Some claimed)))
-;;
-
-(* #28072: each spawn outlook names its own recovery failure, and the one
-   whose cause is unknown is not transient. *)
-let test_spawn_refusal_recovery_failures () =
+(* #28072: each spawn outlook names its own failure, and only a shortage that
+   passes is released for another try. *)
+let test_spawn_refusal_failures () =
   let failed error = Process_eio.Spawn_failed { executable = "cli"; error } in
   List.iter
-    (fun (label, refusal, expected_failure, expected_disposition) ->
-      let failure = recovery_failure_of_spawn_refusal refusal in
-      check string (label ^ ": failure") (recovery_failure_to_string expected_failure)
-        (recovery_failure_to_string failure);
-      check bool (label ^ ": disposition") true
-        (failure_disposition failure = expected_disposition))
-    [ "argv over the limit", failed Unix.E2BIG, Spawn_refused_same_input, Fatal
-    ; "descriptor table full", failed Unix.EMFILE, Spawn_resources_busy, Transient
+    (fun (label, refusal, expected) ->
+      check bool label true (failure_of_spawn_refusal refusal = expected))
+    [ "argv over the limit", failed Unix.E2BIG, Recovery Spawn_refused_same_input
+    ; "descriptor table full", failed Unix.EMFILE, Transient Spawn_resources_busy
     ; ( "child setup failed"
       , Process_eio.Child_setup_failed { executable = "cli"; detail = "execve: Text file busy" }
-      , Spawn_failed_cause_unknown
-      , Ambiguous )
+      , Recovery Spawn_failed_cause_unknown )
     ]
 ;;
 
 (* #28072: the child's execve errno arrived only as text (the 2026-08-10
-   E2BIG ran 237 times this way). The claim is not released for another
-   automatic try; it is recorded as a recovery that carries the child's text
-   for an operator. *)
-let test_cause_unknown_spawn_is_recorded_not_released () =
+   E2BIG ran 237 times this way). It is recorded as a recovery that carries
+   the child's text. *)
+let test_cause_unknown_spawn_is_recorded () =
   with_workspace "masc-official-client-store-cause-unknown-spawn-" (fun base_path ->
     let keeper_name = "cause-unknown-spawn" in
     let claimed =
       claim_new ~base_path ~keeper_name ~client_kind:Codex ~runtime_id:"codex.default"
         ~owner_epoch ~at:1.0
     in
-    let failure =
-      recovery_failure_of_spawn_refusal
-        (Process_eio.Child_setup_failed
-           { executable = "cli"; detail = "execve: Argument list too long" })
-    in
-    check bool "the release is refused" true
-      (Result.is_error
-         (release_transient ~base_path ~keeper_name ~expected:claimed ~failure
-            ~released_at:2.0));
-    check bool "the claim is left as it was" true
-      (load ~base_path ~keeper_name = Ok (Some claimed));
     match
-      require_recovery ~base_path ~keeper_name ~expected:claimed ~failure
+      require_recovery ~base_path ~keeper_name ~expected:claimed
+        ~failure:Spawn_failed_cause_unknown
         ~detail:"child for \"cli\" could not start: execve: Argument list too long"
         ~required_at:2.0
     with
@@ -1304,11 +1244,7 @@ let test_a_claim_supersedes_a_refused_input () =
        check bool
          "durable failure decodes as the same typed rejection"
          true
-         (required.failure = Input_rejected Effect_fenced);
-       check bool
-         "input rejection is fatal"
-         true
-         (failure_disposition required.failure = Fatal)
+         (required.failure = Input_rejected Effect_fenced)
      | Ok None | Ok (Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Settled _; _ })
      | Error _ ->
        fail "input-rejected recovery did not survive the durable round-trip");
@@ -1467,9 +1403,7 @@ let test_superseded_size_refusal_reads_the_recorded_failure () =
         check bool (recovery_failure_to_string failure ^ " is no size refusal") false
           (reads_size_refusal
              (Some (recorded (Printf.sprintf "other-refusal-%d" index) failure))))
-      (* Every other failure a recovery can record. The four transient ones
-         ([Pre_dispatch_failed], [Spawn_resources_busy], [Owner_stopped_turn],
-         [Retryable_turn_failed]) are released, never recorded. *)
+      (* Every other failure a recovery can record. *)
       [ Spawn_refused_same_input
       ; Spawn_failed_cause_unknown
       ; Transport_interrupted
@@ -2270,34 +2204,6 @@ let test_release_leaves_a_vendor_held_frontier_alone () =
       (released.context_frontier = resumed.context_frontier))
 ;;
 
-let test_retryable_terminal_requires_acknowledged_identity () =
-  with_workspace "masc-retryable-terminal-" (fun base_path ->
-    let keeper_name = "retryable-terminal" in
-    let claimed = claim_new ~base_path ~keeper_name ~client_kind:Codex
-      ~runtime_id:"codex.fixture" ~owner_epoch ~at:1.0 in
-    let release expected = release_transient ~base_path ~keeper_name ~expected
-      ~failure:Retryable_turn_failed ~released_at:5.0 in
-    check bool "an unacknowledged failed attempt cannot claim a reusable terminal" true
-      (Result.is_error (release claimed));
-    check bool "rejected release preserves exact claim" true
-      (load ~base_path ~keeper_name = Ok (Some claimed));
-    let active = mark_active ~base_path ~keeper_name ~expected:claimed
-      ~session_id:"session-retryable" ~updated_at:2.0 |> Result.get_ok in
-    let starting = mark_turn_starting ~base_path ~keeper_name ~expected:active
-      ~session_id:"session-retryable" ~updated_at:3.0 |> Result.get_ok in
-    check bool "missing turn ID cannot be fabricated" true (Result.is_error (release starting));
-    let inflight = mark_turn_started ~base_path ~keeper_name ~expected:starting
-      ~session_id:"session-retryable" ~turn_id:"failed-turn" ~turn_count:1 ~updated_at:4.0 |> Result.get_ok in
-    let released = release inflight |> Result.get_ok in
-    check bool "terminal session remains, despite no prior successful settlement" true
-      (released.phase = Settled {session_id="session-retryable"; turn_id="failed-turn"});
-    check int "observed failed turn ordinal retained" 1 released.turn_count;
-    check bool "failure survives durable roundtrip" true
-      (match load ~base_path ~keeper_name with
-       | Ok (Some {last_transient_release=Some {failure=Retryable_turn_failed; _}; _}) -> true
-       | _ -> false))
-;;
-
 let test_typed_read_preserves_lookup_and_content_failures () =
   with_workspace "masc-session-read-causes-" (fun base_path ->
     let keeper_name = "read-causes" in
@@ -2524,12 +2430,6 @@ let () =
             "duplicate claim and CAS fail closed"
             `Quick
             test_duplicate_claim_and_cas_are_fail_closed
-        ; test_case "retryable terminal retains only acknowledged history" `Quick
-            test_retryable_terminal_requires_acknowledged_identity
-        ; test_case
-            "owner stop releases without recovery"
-            `Quick
-            test_owner_stop_releases_without_recovery
         ; test_case
             "moved tool surface starts fresh"
             `Quick
@@ -2544,12 +2444,9 @@ let () =
             "restart recovery and transient release"
             `Quick
             test_restart_recovery_and_transient_release
-        ; test_case "release refuses a fatal spawn refusal" `Quick
-            test_release_transient_refuses_a_fatal_spawn_refusal
-        ; test_case "spawn refusal recovery failures" `Quick
-            test_spawn_refusal_recovery_failures
-        ; test_case "a spawn whose cause is unknown is recorded, not released" `Quick
-            test_cause_unknown_spawn_is_recorded_not_released
+        ; test_case "spawn refusal failures" `Quick test_spawn_refusal_failures
+        ; test_case "a spawn whose cause is unknown is recorded" `Quick
+            test_cause_unknown_spawn_is_recorded
         ; test_case "a restart ends one recorded recovery" `Quick
             test_a_restart_ends_one_recorded_recovery
         ; test_case "vendor session full ends the continuation and frees the session" `Quick

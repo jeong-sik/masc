@@ -21,13 +21,14 @@ type vendor_session_activity = Keeper_internal_error.vendor_session_activity =
   | No_activity_observed
   | Activity_observed
 
-type recovery_failure =
+type transient_failure =
   | Pre_dispatch_failed
   | Spawn_resources_busy
+  | Owner_stopped_turn
+
+type recovery_failure =
   | Spawn_refused_same_input
   | Spawn_failed_cause_unknown
-  | Owner_stopped_turn
-  | Retryable_turn_failed
   | Transport_interrupted
   | Protocol_failed
   | Provider_rejected
@@ -37,47 +38,16 @@ type recovery_failure =
   | Process_restarted
   | Vendor_session_full of vendor_session_activity
 
-(* Which recovery failure a refused spawn is, from whether the same request
-   can succeed later on its own. *)
-let recovery_failure_of_spawn_refusal refusal =
+type failure =
+  | Transient of transient_failure
+  | Recovery of recovery_failure
+
+(* Whether the same request can succeed later on its own. *)
+let failure_of_spawn_refusal refusal =
   match Process_eio.spawn_refusal_outlook refusal with
-  | Process_eio.Same_input_fails_again -> Spawn_refused_same_input
-  | Process_eio.Resources_may_free -> Spawn_resources_busy
-  | Process_eio.Cause_unknown -> Spawn_failed_cause_unknown
-;;
-
-type failure_disposition =
-  | Transient
-  | Ambiguous
-  | Fatal
-
-(* [Owner_stopped_turn] is transient because it is not an ambiguity: the owner
-   raised the stop itself and already classifies the operation as
-   Turn_cancelled. Recovery exists to get an operator's judgement on what a
-   crash left behind; a stop we made with a known reason has nothing to
-   adjudicate, and routing it to Recovery_required blocked every later turn for
-   that keeper until someone resolved it by hand (#28012). *)
-let failure_disposition = function
-  | Pre_dispatch_failed | Spawn_resources_busy | Owner_stopped_turn | Retryable_turn_failed -> Transient
-  (* The child reported its setup failure only as text, so nothing says the
-     same request can pass either. A transient release would rewind the turn
-     as if a retry were known to be safe and leave only
-     [last_transient_release] behind; the 2026-08-10 E2BIG execve ran 237
-     times that way. Recorded as a recovery instead, with the child's text as
-     its detail, for an operator to read (#28072). *)
-  | Spawn_failed_cause_unknown -> Ambiguous
-  (* The same argv, env and cwd fail the same way again: retrying spends a
-     turn per attempt and changes nothing until an operator does (#28072). *)
-  | Spawn_refused_same_input -> Fatal
-  | Transport_interrupted
-  | Protocol_failed
-  | Host_hook_failed
-  | State_persistence_failed
-  | Process_restarted ->
-    Ambiguous
-  | Provider_rejected -> Fatal
-  | Input_rejected _ -> Fatal
-  | Vendor_session_full _ -> Fatal
+  | Process_eio.Same_input_fails_again -> Recovery Spawn_refused_same_input
+  | Process_eio.Resources_may_free -> Transient Spawn_resources_busy
+  | Process_eio.Cause_unknown -> Recovery Spawn_failed_cause_unknown
 ;;
 
 type recovery_required =
@@ -122,7 +92,7 @@ type recovery_resolution_record =
   }
 
 type transient_release_record =
-  { failure : recovery_failure
+  { failure : transient_failure
   ; owner_epoch : string
   ; released_at : float
   }
@@ -340,12 +310,6 @@ let validate_recovery_resolution_record (record : recovery_resolution_record) =
 ;;
 
 let validate_transient_release_record (record : transient_release_record) =
-  let* () =
-    match failure_disposition record.failure with
-    | Transient -> Ok ()
-    | Ambiguous | Fatal ->
-      Error "official-client transient release must contain a transient failure"
-  in
   let* () = validate_uuid "transient owner_epoch" record.owner_epoch in
   if Float.is_finite record.released_at
   then Ok ()
@@ -507,13 +471,22 @@ let settlement_opt_of_yojson = function
   | json -> Result.map Option.some (settlement_of_yojson json)
 ;;
 
-let recovery_failure_to_string = function
+let transient_failure_to_string = function
   | Pre_dispatch_failed -> "pre_dispatch_failed"
   | Spawn_resources_busy -> "spawn_resources_busy"
+  | Owner_stopped_turn -> "owner_stopped_turn"
+;;
+
+let transient_failure_of_string = function
+  | "pre_dispatch_failed" -> Ok Pre_dispatch_failed
+  | "spawn_resources_busy" -> Ok Spawn_resources_busy
+  | "owner_stopped_turn" -> Ok Owner_stopped_turn
+  | _ -> Error "unknown official-client transient failure"
+;;
+
+let recovery_failure_to_string = function
   | Spawn_refused_same_input -> "spawn_refused_same_input"
   | Spawn_failed_cause_unknown -> "spawn_failed_cause_unknown"
-  | Owner_stopped_turn -> "owner_stopped_turn"
-  | Retryable_turn_failed -> "retryable_turn_failed"
   | Transport_interrupted -> "transport_interrupted"
   | Protocol_failed -> "protocol_failed"
   | Provider_rejected -> "provider_rejected"
@@ -528,12 +501,8 @@ let recovery_failure_to_string = function
 ;;
 
 let recovery_failure_of_string = function
-  | "pre_dispatch_failed" -> Ok Pre_dispatch_failed
-  | "spawn_resources_busy" -> Ok Spawn_resources_busy
   | "spawn_refused_same_input" -> Ok Spawn_refused_same_input
   | "spawn_failed_cause_unknown" -> Ok Spawn_failed_cause_unknown
-  | "owner_stopped_turn" -> Ok Owner_stopped_turn
-  | "retryable_turn_failed" -> Ok Retryable_turn_failed
   | "transport_interrupted" -> Ok Transport_interrupted
   | "protocol_failed" -> Ok Protocol_failed
   | "provider_rejected" -> Ok Provider_rejected
@@ -599,7 +568,7 @@ let recovery_resolution_record_opt_of_yojson = function
 
 let transient_release_record_to_yojson (record : transient_release_record) =
   `Assoc
-    [ "failure", `String (recovery_failure_to_string record.failure)
+    [ "failure", `String (transient_failure_to_string record.failure)
     ; "owner_epoch", `String record.owner_epoch
     ; "released_at", `Float record.released_at
     ]
@@ -610,7 +579,7 @@ let transient_release_record_of_yojson = function
     (match List.sort (fun (left, _) (right, _) -> String.compare left right) fields with
      | [ "failure", `String failure; "owner_epoch", `String owner_epoch
        ; "released_at", `Float released_at ] ->
-       let* failure = recovery_failure_of_string failure in
+       let* failure = transient_failure_of_string failure in
        let record = { failure; owner_epoch; released_at } in
        let* () = validate_transient_release_record record in
        Ok record
@@ -1575,8 +1544,7 @@ let superseded_input_rejection ~expected ~client_kind ~runtime_id =
         Superseding_bootstrap_floor_exceeded
       | Recovery_required
           { failure =
-              ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input
-              | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed
+              ( Spawn_refused_same_input | Spawn_failed_cause_unknown
               | Transport_interrupted | Protocol_failed | Provider_rejected
               | Host_hook_failed | State_persistence_failed | Process_restarted
               | Vendor_session_full _ )
@@ -1607,8 +1575,7 @@ let superseded_size_refusal ~expected ~client_kind ~runtime_id =
           } -> Supersedes_size_refusal
       | Recovery_required
           { failure =
-              ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input
-              | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed
+              ( Spawn_refused_same_input | Spawn_failed_cause_unknown
               | Transport_interrupted | Protocol_failed | Provider_rejected
               | Host_hook_failed | State_persistence_failed | Process_restarted )
           ; _
@@ -1635,10 +1602,8 @@ let plan_claim ~expected ~client_kind ~runtime_id =
       when binding.client_kind <> client_kind
            || not (String.equal binding.runtime_id runtime_id) ->
       Ok (None, 1, None)
-    | Some ({ phase = Recovery_required _; _ } as binding)
-      when binding.client_kind <> client_kind
-           || not (String.equal binding.runtime_id runtime_id) ->
-      Ok (None, 1, None)
+    (* Whatever is left of a session that ended this way is not resumed. *)
+    | Some { phase = Recovery_required _; _ } -> Ok (None, 1, None)
     | Some
         { phase = Settled settlement
         ; turn_count
@@ -1655,25 +1620,6 @@ let plan_claim ~expected ~client_kind ~runtime_id =
       Error Active_unsettled
     | Some { phase = Turn_inflight _; _ } ->
       Error Turn_already_inflight
-    (* On the next turn, both [Input_rejected Effect_fenced] (no same-turn
-       duplicate-effect hazard) and [Input_rejected Bootstrap_floor_exceeded]
-       (rolled over into a minimal anchor-only fresh start via
-       {!superseded_input_rejection}) auto-supersede into a fresh session
-       instead of permanently bricking the binding. *)
-    | Some
-        { phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn | Retryable_turn_failed
-                  | Transport_interrupted | Protocol_failed | Provider_rejected
-                  | Input_rejected (Effect_fenced | Bootstrap_floor_exceeded)
-                  | Host_hook_failed | State_persistence_failed
-                  | Process_restarted | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        } -> Ok (None, 1, None)
   in
   Ok { previous_settlement; turn_count; required_tool_surface_sha256 }
 ;;
@@ -2030,12 +1976,6 @@ let settle_holding ~held_context ~base_path ~keeper_name ~expected ~session_id ~
 let require_recovery ~base_path ~keeper_name ~expected ~failure ~detail
     ~required_at =
   let* () = non_empty "recovery detail" detail in
-  let* () =
-    match failure_disposition failure with
-    | Ambiguous | Fatal -> Ok ()
-    | Transient ->
-      Error "transient official-client failures must use release_transient"
-  in
   let* owner_epoch, previous_settlement, observed_session_id, observed_turn_id =
     match expected.phase with
     | Start { owner_epoch; previous_settlement } ->
@@ -2103,38 +2043,11 @@ let frontier_restored_to previous_settlement frontier =
 ;;
 
 let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
-  let not_transient = "only transient official-client failures may release automatically" in
-  let* () =
-    match failure_disposition failure with
-    | Transient -> Ok ()
-    | Ambiguous | Fatal -> Error not_transient
-  in
   let* owner_epoch, previous_settlement =
     match incomplete_claim expected.phase with
     | Some claim -> Ok claim
     | None -> Error "official-client session has no incomplete claim to release"
   in
-  let* previous_settlement, turn_count =
-    match failure, expected.phase with
-    | Retryable_turn_failed, Turn_inflight {session_id; turn_id=Some turn_id; _} ->
-      (* The host observed a terminal, reusable turn, not a successful answer.
-         Retain its durable history even when this was the first failed turn;
-         the release record preserves the failure while the caller returns it. *)
-      Ok (Some {session_id; turn_id}, expected.turn_count)
-    | Retryable_turn_failed,
-      ( Ready | Start _ | Active _ | Recovery_required _ | Settled _
-      | Turn_inflight { turn_id = None; _ } ) ->
-      Error "retryable official-client terminal requires an acknowledged turn identity"
-    | ( ( Pre_dispatch_failed | Spawn_resources_busy | Owner_stopped_turn )
-      , _ ) -> Ok (previous_settlement, max 0 (expected.turn_count - 1))
-    (* Refused above by [failure_disposition]; refused here as well, so no
-       arm of this match writes a transient release record for a failure the
-       stored-record decoders reject as transient (#28072). *)
-    | ( ( Spawn_refused_same_input | Spawn_failed_cause_unknown
-        | Transport_interrupted | Protocol_failed
-        | Provider_rejected | Input_rejected _ | Host_hook_failed
-        | State_persistence_failed | Process_restarted | Vendor_session_full _ )
-      , _ ) -> Error not_transient in
   let* released =
     transition
       ~base_path
@@ -2144,7 +2057,7 @@ let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
         phase = restored_phase previous_settlement
       ; context_frontier =
           Option.map (frontier_restored_to previous_settlement) expected.context_frontier
-      ; turn_count
+      ; turn_count = max 0 (expected.turn_count - 1)
       ; last_transient_release = Some { failure; owner_epoch; released_at }
       ; updated_at = released_at
       }
@@ -2153,7 +2066,7 @@ let release_transient ~base_path ~keeper_name ~expected ~failure ~released_at =
     ~keeper_name
     "auto-released transient official-client claim owner_epoch=%s failure=%s"
     owner_epoch
-    (recovery_failure_to_string failure);
+    (transient_failure_to_string failure);
   Ok released
 ;;
 

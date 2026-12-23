@@ -761,45 +761,43 @@ let admission_probe_error_to_core_error ?account = function
     claude_error_to_core_error ?account error
 ;;
 
-let recovery_failure_of_client_error = function
+let session_failure_of_client_error : _ -> Session_store.failure = function
   | Runtime_claude_code.Spawn_refused refusal ->
-    Session_store.recovery_failure_of_spawn_refusal refusal
-  | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Timeout _ ->
-    Session_store.Transport_interrupted
-  | Runtime_claude_code.Turn_transport_interrupted _ ->
-    Session_store.Transport_interrupted
+    Session_store.failure_of_spawn_refusal refusal
+  | Runtime_claude_code.Process_exited _
+  | Runtime_claude_code.Timeout _
+  | Runtime_claude_code.Turn_transport_interrupted _ -> Recovery Transport_interrupted
   | Runtime_claude_code.Invalid_config _
   | Runtime_claude_code.Protocol_error _
-  | Runtime_claude_code.Unsupported_control_request _ ->
-    Session_store.Protocol_failed
-  (* No recovery kind names a host exception. Its disposition is the one
-     Protocol_failed carries -- Ambiguous: what the client did is unknown --
-     and the record's detail names the exception. *)
-  | Runtime_claude_code.Unhandled_exception _ -> Session_store.Protocol_failed
+  | Runtime_claude_code.Unsupported_control_request _ -> Recovery Protocol_failed
+  (* No failure names a host exception. What the client did is unknown, as
+     after a protocol failure, and the record's detail names the exception. *)
+  | Runtime_claude_code.Unhandled_exception _ -> Recovery Protocol_failed
   (* Pre-initialize org-config unavailability failed before the CLI opened or
      touched the resumed session and before any input was sent: releasing as
      [Pre_dispatch_failed] restores the previous settled session instead of
      discarding it for a fresh cold start. *)
   | Runtime_claude_code.Startup_refused { reason; api_error_status; detail = _ } ->
     if startup_refused_is_transient_unavailability ~reason ~api_error_status
-    then Session_store.Pre_dispatch_failed
-    else Session_store.Provider_rejected
+    then Transient Pre_dispatch_failed
+    else Recovery Provider_rejected
   | Runtime_claude_code.Subscription_required _
   | Runtime_claude_code.Turn_failed _
   | Runtime_claude_code.Turn_failed_with_observation _
   | Runtime_claude_code.Quota_blocked _ ->
-    Session_store.Provider_rejected
+    Recovery Provider_rejected
   | Runtime_claude_code.Context_window_exceeded
       { tool_effect_attempted; response_emitted; _ } ->
     (* Same activity axis as [context_overflow_retry_safe] above: an
        observation-free overflow exhausted the in-run shrink floor; observed
        response/tool activity instead fenced the retry. Both retain recovery
        on the same identity, but only the former establishes floor rejection. *)
-    Session_store.Input_rejected
-      (if tool_effect_attempted || response_emitted
-       then Session_store.Effect_fenced
-       else Session_store.Bootstrap_floor_exceeded)
-  | Runtime_claude_code.Stopped_by_host _ -> Session_store.Protocol_failed
+    Recovery
+      (Input_rejected
+         (if tool_effect_attempted || response_emitted
+          then Effect_fenced
+          else Bootstrap_floor_exceeded))
+  | Runtime_claude_code.Stopped_by_host _ -> Recovery Protocol_failed
 ;;
 
 (* A Gate continuation may only resume the session it was captured in. When
@@ -812,16 +810,19 @@ let recovery_failure_of_client_error = function
    ({!Keeper_direct_gate_continuation.failed_run_end} reads it) and the next
    ordinary turn supersedes it with a fresh session. Whether a response or tool
    effect was observed first is kept in the record. *)
-let recovery_failure_of_attempt ~session_mode ~gate_continuation error =
+let session_failure_of_attempt ~session_mode ~gate_continuation error
+  : Session_store.failure
+  =
   match session_mode, gate_continuation, error with
   | ( Runtime_claude_code.Resume _
     , true
     , Runtime_claude_code.Context_window_exceeded
         { tool_effect_attempted; response_emitted; _ } ) ->
-    Session_store.Vendor_session_full
-      (if tool_effect_attempted || response_emitted
-       then Session_store.Activity_observed
-       else Session_store.No_activity_observed)
+    Recovery
+      (Vendor_session_full
+         (if tool_effect_attempted || response_emitted
+          then Activity_observed
+          else No_activity_observed))
   | ( ( Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved
       | Runtime_claude_code.Resume _ )
     , (true | false)
@@ -840,36 +841,26 @@ let recovery_failure_of_attempt ~session_mode ~gate_continuation error =
       | Runtime_claude_code.Process_exited _
       | Runtime_claude_code.Unhandled_exception _
       | Runtime_claude_code.Timeout _ ) ) ->
-    recovery_failure_of_client_error error
+    session_failure_of_client_error error
 ;;
 
 (* [Pre_dispatch_failed] is only valid while the durable claim is still in
    [Start] (before [on_session_ready] promoted it to [Active] or
    [Turn_inflight]). Downgrade any later phase to [Provider_rejected] so an
    already-admitted session never auto-releases as transient. *)
-let guard_pre_dispatch_phase ~phase failure =
+let guard_pre_dispatch_phase ~phase (failure : Session_store.failure)
+  : Session_store.failure
+  =
   match failure with
-  | Session_store.Pre_dispatch_failed ->
+  | Transient Pre_dispatch_failed ->
     (match phase with
-     | Session_store.Start _ -> Session_store.Pre_dispatch_failed
+     | Session_store.Start _ -> failure
      | Session_store.Ready
      | Session_store.Active _
      | Session_store.Turn_inflight _
      | Session_store.Recovery_required _
-     | Session_store.Settled _ -> Session_store.Provider_rejected)
-  | Session_store.Spawn_resources_busy
-  | Session_store.Spawn_refused_same_input
-  | Session_store.Spawn_failed_cause_unknown
-  | Session_store.Owner_stopped_turn
-  | Session_store.Retryable_turn_failed
-  | Session_store.Transport_interrupted
-  | Session_store.Protocol_failed
-  | Session_store.Provider_rejected
-  | Session_store.Input_rejected _
-  | Session_store.Host_hook_failed
-  | Session_store.State_persistence_failed
-  | Session_store.Process_restarted
-  | Session_store.Vendor_session_full _ -> failure
+     | Session_store.Settled _ -> Recovery Provider_rejected)
+  | Transient (Spawn_resources_busy | Owner_stopped_turn) | Recovery _ -> failure
 ;;
 
 (* Same inclusive convention as [api_usage_of_turn_usage], for the input side
@@ -937,8 +928,8 @@ module For_testing = struct
     | None -> invalid_arg "native observer did not install Claude stream callback"
   ;;
   let host_stop_turn_identity = host_stop_turn_identity
-  let recovery_failure_of_client_error = recovery_failure_of_client_error
-  let recovery_failure_of_attempt = recovery_failure_of_attempt
+  let session_failure_of_client_error = session_failure_of_client_error
+  let session_failure_of_attempt = session_failure_of_attempt
 
   let start_seed_projection ~input_source ~capacity_bytes ?carried_front_seed ?librarian_front ?on_carried_front
         ~turn_start ?on_model_input_window_observation ~keeper_name ~runtime_id messages
@@ -1699,7 +1690,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         match on_official_execution_ready () with
         | Error error ->
           if not !input_write_started then on_input_never_sent ();
-          Claim.fails_as claim Session_store.Pre_dispatch_failed;
+          Claim.fails_as claim (Transient Pre_dispatch_failed);
           Error error
         | Ok () ->
         let client_result =
@@ -1736,7 +1727,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         in
         (match client_result with
          | Error (Runtime_claude_code.Stopped_by_host { stop; latest_request_input }) ->
-           Claim.fails_as claim Session_store.Host_hook_failed;
+           Claim.fails_as claim (Recovery Host_hook_failed);
            (match stop, !terminal_error with
             | Host.Terminal_tool_boundary _, _
           when Option.is_some on_official_client_tool_boundary ->
@@ -1830,7 +1821,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  slot (#59302). *)
               if not !input_write_started then on_input_never_sent ());
            Claim.fails_as claim
-             (recovery_failure_of_attempt
+             (session_failure_of_attempt
                 ~session_mode
                 ~gate_continuation:(Option.is_some official_client_continuation)
                 error
@@ -1858,7 +1849,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              ~account error)
          | Ok turn ->
            natural_completion := true;
-           Claim.fails_as claim Session_store.Protocol_failed;
+           Claim.fails_as claim (Recovery Protocol_failed);
            let expected_resumed =
              match session_mode with
              | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> false
@@ -1872,7 +1863,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  (internal_error
                     "Claude Code reported a session mode different from the durable claim plan")
            in
-           Claim.fails_as claim Session_store.Host_hook_failed;
+           Claim.fails_as claim (Recovery Host_hook_failed);
            let* () =
              match !terminal_error with
              | None -> Ok ()

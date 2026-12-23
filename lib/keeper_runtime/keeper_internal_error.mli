@@ -195,7 +195,7 @@ and masc_internal_error =
           process exited, or its stdout reached EOF. [turn_accepted] is false
           when nothing was submitted upstream, which is what tells a lost
           connection from an ambiguous one. Kept apart from a failed spawn:
-          a spawn that never started the client is a different recovery
+          a spawn that never started the client is a different session failure
           ([Spawn_resources_busy] or [Spawn_refused_same_input] rather than [Transport_interrupted]) and
           the two shared one rendered sentence before this. *)
   | Receipt_persistence_failed of { detail : string }

@@ -439,7 +439,7 @@ Definition read (t : table seat decision) (one : event seat decision) : reading 
   | Ended how =>
     match decided t, how with
     | None, None => Reads (finished t)
-    | Some is, Some claimed => if same_end is claimed then Reads (finished t) else Misread Another_end
+    | Some truly, Some claimed => if same_end truly claimed then Reads (finished t) else Misread Another_end
     | Some _, None | None, Some _ => Misread Another_end
     end
   | Plays_nothing => Reads t

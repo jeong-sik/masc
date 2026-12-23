@@ -1,4 +1,4 @@
-(** The TRPG table's record: its package and the lines of its log
+(** The TRPG table's record: its package, its log and what the log comes to
     (add-on OCaml RFC #60623, layer 4). *)
 
 module Json = Trpg_json
@@ -8,4 +8,8 @@ module Ending = Trpg_ending
 module Picture = Trpg_picture
 module Event = Trpg_event
 module Event_reader = Trpg_event_reader
+module State = Trpg_state
 module Log = Trpg_log
+module Tally = Trpg_tally
+module Design = Trpg_design
+module Campaigns = Trpg_campaigns

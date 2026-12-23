@@ -260,10 +260,15 @@ export function KeeperChatApprovals(props: {
   // The top card can be answered elsewhere, or an older request can arrive above it, while a command is typed. The
   // command stays with the card that was on top when it began. Once that card is gone the command answers nothing
   // until it is typed again: a second Enter must not land on a request the operator has not read.
+  // The draft outlives this component while another tab is open. A command that was already there on mount began in
+  // front of a card nobody remembers now, so it has no target: only a `/` typed after mount picks one.
   const top = rows[0]?.id ?? null
   const typing = props.draft.trimStart().startsWith('/')
   const [target, setTarget] = useState<string | null>(null)
+  const wasTyping = useRef(typing)
   useEffect(() => {
+    if (wasTyping.current === typing) return
+    wasTyping.current = typing
     setTarget(typing ? top : null)
   }, [typing])
   const command = parseApprovalCommand(props.draft)
@@ -312,6 +317,10 @@ export function KeeperChatApprovals(props: {
     }
     if (rows.length === 0) {
       pushShellToast('이 Keeper가 기다리는 승인이 없습니다.', 'warning')
+      return false
+    }
+    if (target === null) {
+      pushShellToast('이 명령을 어느 요청에 입력했는지 알 수 없어 보내지 않았습니다. 명령을 지우고 다시 입력하세요.', 'warning')
       return false
     }
     const row = rows.find((each) => each.id === target)

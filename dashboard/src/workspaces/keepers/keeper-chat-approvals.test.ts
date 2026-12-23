@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { signal } from '@preact/signals-react'
 import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -24,6 +25,7 @@ import {
 import { renderInShell } from '../../test-support/relay-shell'
 import { KeeperChatTab } from './keeper-chat-tab'
 import { chatApprovalsOf, parseApprovalCommand } from './keeper-chat-approvals'
+import type { KeeperChatDraft } from './keeper-chat-draft'
 import type { KeeperRosterItem } from './types'
 
 const KEEPER = 'fe-leader'
@@ -122,8 +124,8 @@ describe('approvals in the Keeper chat', () => {
     vi.unstubAllGlobals()
   })
 
-  const open = () => {
-    const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+  const open = (draft?: KeeperChatDraft) => {
+    const view = renderInShell(html`<${KeeperChatTab} keeper=${keeper} composerDraft=${draft} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const composer = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     return {
       view,
@@ -205,6 +207,35 @@ describe('approvals in the Keeper chat', () => {
     expect(decisions()).toEqual([])
     expect(composer.value).toBe('/승인')
     expect(card('appr-2')!.textContent).not.toContain('/승인')
+    type('')
+    type('/승인')
+    await waitFor(() => expect(card('appr-2')!.dataset.target).toBe('true'))
+    send()
+    await waitFor(() => expect(decisions()).toEqual([expect.objectContaining({ id: 'appr-2', decision: 'approve' })]))
+  })
+
+  it('gives a command kept while another tab was open no card to answer', async () => {
+    const draft: KeeperChatDraft = { text: signal(''), attachments: signal([]), focusOnOpen: false }
+    pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 200)]
+    const before = open(draft)
+    await waitFor(() => expect(before.card('appr-1')!.textContent).toContain('first post'))
+    before.type('/승인')
+    await waitFor(() => expect(before.card('appr-1')!.dataset.target).toBe('true'))
+    before.view.unmount()
+    pendingGateApprovals.value = [gate('appr-2', 200)]
+
+    const { card, composer, type, send } = open(draft)
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain('second post'))
+    expect(composer.value).toBe('/승인')
+    expect(card('appr-2')!.dataset.target).toBeUndefined()
+    expect(card('appr-2')!.textContent).not.toContain('/승인')
+    for (let press = 0; press < 3; press += 1) {
+      send()
+      await act(async () => { await Promise.resolve() })
+    }
+    expect(decisions()).toEqual([])
+    expect(composer.value).toBe('/승인')
+
     type('')
     type('/승인')
     await waitFor(() => expect(card('appr-2')!.dataset.target).toBe('true'))

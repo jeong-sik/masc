@@ -47,15 +47,12 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 val reload_scope_to_string : reload_scope -> string
 
-val classify_runtime_key_reload_scope :
-  ?known_provider_ids:(string, unit) Hashtbl.t ->
-  string ->
-  reload_scope
+val classify_runtime_key_reload_scope : string -> reload_scope
 (** Classify a non-Registry [runtime.toml] key as {!Hot_reload} only when it
     belongs to a section republished into {!Runtime}'s materialized state by
-    {!Runtime.commit_config_text_locked} ([providers], [models], [runtime],
-    [media_readers], [browser], [machines], [typesafeai], [lsp.servers], or a
-    declared provider binding table), or a connector key synced live after
+    {!Runtime.commit_config_text_locked} ([providers], [runtime],
+    [media_readers], [browser], [machines], [typesafeai] or [lsp.servers]), or
+    a connector key synced live after
     [Target_runtime] patch commit ([slack.enabled], [slack.trigger_policy],
     [discord.trigger_policy]), and {!Restart_required} otherwise (including
     process-lifetime bind/port/storage/pool/TLS settings and non-reloaded

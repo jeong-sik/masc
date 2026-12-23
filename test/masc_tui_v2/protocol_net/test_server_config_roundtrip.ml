@@ -90,8 +90,6 @@ let test_config_schema_server_to_tui_roundtrip () =
           [providers.openrouter]\n\
           endpoint = \"https://openrouter.ai/api/v1\"\n\
           api_key = \"%s\"\n\
-          [models.sample]\n\
-          max_context = 128000\n\
           [exec.ssh.endpoints.box1]\n\
           host = \"127.0.0.1\"\n\
           [voice]\n\
@@ -289,134 +287,11 @@ let test_config_schema_server_to_tui_roundtrip () =
          | Error msg -> Alcotest.fail ("keeper_create schema decode failed: " ^ msg)))
 ;;
 
-let test_quoted_model_entity_meta_roundtrip () =
-  with_temp_workspace (fun config ->
-    let base_path = config.Workspace.base_path in
-    let runtime_toml_path = Filename.concat base_path ".masc/config/runtime.toml" in
-    write_file_raw
-      runtime_toml_path
-      "[providers.openrouter]\n\
-       display-name = \"OpenRouter\"\n\
-       base-url = \"https://openrouter.ai/api/v1\"\n\
-       [providers.openrouter.headers]\n\
-       \"x-api.version\" = \"2026-01\"\n\
-       [models.\"gpt-5.6\"]\n\
-       max_context = 256000\n\
-       [openrouter.\"gpt-5.6\"]\n\
-       is-default = true\n\
-       efforts = [\"low\", \"high\"]\n";
-    let schema =
-      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
-      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
-    in
-    let _decoded_schema, decoded_meta =
-      match Wc.decode_config_schema_with_meta schema with
-      | Ok v -> v
-      | Error msg -> Alcotest.fail ("decode_config_schema_with_meta failed: " ^ msg)
-    in
-    let gpt_meta = List.assoc_opt "models.\"gpt-5.6\".max_context" decoded_meta in
-    Alcotest.(check bool) "client decoded the quoted model as model gpt-5.6" true
-      (Option.map (fun (m : Wc.field_entity_meta) -> m.entity) gpt_meta
-       = Some (Wc.Entity_model "gpt-5.6"));
-    (* The [<provider>.<model>] table is a binding of both, not a provider
-       field with a model-shaped group name. *)
-    Alcotest.(check (list (pair string string)))
-      "client decoded the binding table as openrouter serving gpt-5.6"
-      [ ("openrouter", "gpt-5.6") ]
-      (List.sort_uniq compare
-      @@ List.filter_map
-         (fun (_, (m : Wc.field_entity_meta)) ->
-           match m.entity with
-           | Wc.Entity_binding { provider; model } -> Some (provider, model)
-           | Wc.Entity_provider _ | Wc.Entity_model _ | Wc.Entity_lane _
-           | Wc.Entity_exact_lane _ | Wc.Entity_addon_lane _ | Wc.Entity_ssh_pool _
-           | Wc.Entity_section _ -> None)
-         decoded_meta);
-    (* [efforts] expands the binding into gpt-5.6-low and gpt-5.6-high
-       runtimes. No table declares those ids, so none takes optional keys:
-       writing one would declare the expanded id a second time. *)
-    let open Yojson.Safe.Util in
-    let tables =
-      schema |> member "data" |> member "categories" |> to_list
-      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
-      |> List.map (fun field -> field |> member "table" |> to_string)
-    in
-    Alcotest.(check (list string))
-      "no field sits under an id the efforts expand into"
-      []
-      (List.filter
-         (fun table ->
-           List.exists
-             (fun expanded -> List.mem expanded (Wc.split_dotted_segments table))
-             [ "gpt-5.6-low"; "gpt-5.6-high" ])
-         tables))
-;;
-
 (* Each runtime field says whether the workspace file writes it, and whether
    the written value is the one this build's config/runtime.toml holds. A
    table written inline with its keys in another order is the same value as
    the shipped [[...]] blocks. A provider's optional keys come as optional
    slots, not as empty values. *)
-(* A binding table may name an id that [efforts] expands from another table:
-   [[deepseek.base-low]] serves the [[models.base]] model. Its fields carry
-   that table, so a screen puts them under the model the runtime counts. *)
-let test_a_binding_names_the_model_table_it_serves () =
-  with_temp_workspace (fun config ->
-    let base_path = config.Workspace.base_path in
-    write_file_raw
-      (Filename.concat base_path ".masc/config/runtime.toml")
-      {|[runtime]
-default = "deepseek.base-low"
-[providers.deepseek]
-display-name = "Test Provider"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1"
-[models.base]
-api-name = "deepseek-v4-pro"
-max-context = 8192
-tools-support = true
-streaming = true
-efforts = ["low", "high"]
-[deepseek.base-low]
-is-default = true
-max-concurrent = 1
-[models.solo-low]
-api-name = "deepseek-v4-flash"
-max-context = 8192
-tools-support = true
-streaming = true
-[deepseek.solo]
-efforts = ["low"]
-max-concurrent = 1
-|};
-    let schema =
-      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
-      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
-    in
-    let open Yojson.Safe.Util in
-    let entity_of full_key =
-      schema |> member "data" |> member "categories" |> to_list
-      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
-      |> List.find_opt (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
-      |> Option.map (member "entity")
-    in
-    match entity_of "deepseek.base-low.max-concurrent" with
-    | None -> Alcotest.fail "the binding field is missing"
-    | Some entity ->
-      Alcotest.(check string) "a binding" "binding" (entity |> member "kind" |> to_string);
-      Alcotest.(check string) "the table names the expanded id" "base-low"
-        (entity |> member "model" |> to_string);
-      Alcotest.(check (option string)) "the model comes from [models.base]" (Some "base")
-        (entity |> member "model_table" |> to_string_option);
-    (* [deepseek.solo] expands into solo-low, which its own table declares;
-       no [models.solo] exists. *)
-    match entity_of "deepseek.solo.max-concurrent" with
-    | None -> Alcotest.fail "the efforts binding field is missing"
-    | Some entity ->
-      Alcotest.(check (option string)) "an efforts key stands with the table its models come from"
-        (Some "solo-low") (entity |> member "model_table" |> to_string_option))
-;;
-
 let test_runtime_fields_report_their_value_state () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -566,10 +441,10 @@ let test_runtime_fields_report_their_value_state () =
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
 ;;
 
-(* A provider, model or binding number the file writes carries what it
+(* A number of an account or a model that the file writes carries what it
    measures and the range the runtime parser holds it to, both from
    Runtime_number_key, so a screen can say 「100만 토큰」 instead of 1048576. *)
-let test_provider_model_and_binding_numbers_carry_their_unit () =
+let test_account_and_model_numbers_carry_their_unit () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
     write_file_raw
@@ -579,20 +454,15 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
        endpoint = \"http://localhost:11434\"\n\
        connect-timeout-s = 30.0\n\
        exact-body-timeout-s = 30\n\
+       max-concurrent = 2.0\n\
        [providers.p.usage-read]\n\
        refresh-s = 600.0\n\
-       [models.m]\n\
-       api-name = \"m-model\"\n\
+       [runtime.services.s.models.m]\n\
        max-context = 1048576\n\
-       temperature = 0.7\n\
-       compaction-keep-ratio = 0.5\n\
-       [models.m.capabilities]\n\
-       max-output-tokens = 8192\n\
-       [p.m]\n\
-       max-tokens = 4096\n\
        price-input = 0.5\n\
        price-output = 3\n\
-       max-concurrent = 2.0\n";
+       [runtime.services.s.models.m.capabilities]\n\
+       max-output-tokens = 8192\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -616,29 +486,19 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
          Alcotest.(check (option (option string))) full_key (Some (Some unit)) (unit_of full_key))
       [ "providers.p.connect-timeout-s", "seconds"
       ; "providers.p.usage-read.refresh-s", "seconds_between"
-      ; "models.m.max-context", "tokens"
-      ; "models.m.temperature", "plain"
-      ; "models.m.capabilities.max-output-tokens", "tokens"
-      ; "p.m.max-tokens", "tokens"
-      ; "p.m.price-input", "plain"
+      ; "runtime.services.s.models.m.max-context", "tokens"
+      ; "runtime.services.s.models.m.capabilities.max-output-tokens", "tokens"
+      ; "runtime.services.s.models.m.price-input", "plain"
       ];
     Alcotest.(check (option string))
       "a context window holds at least one token"
       (Some "1")
-      (bound "min_inclusive" "models.m.max-context");
-    Alcotest.(check (option string))
-      "a temperature reaches 2.0 at most"
-      (Some "2.0")
-      (bound "max_inclusive" "models.m.temperature");
+      (bound "min_inclusive" "runtime.services.s.models.m.max-context");
     Alcotest.(check (option string))
       "a connect timeout is above zero"
       (Some "0.0")
       (bound "min_exclusive" "providers.p.connect-timeout-s");
-    Alcotest.(check (option string))
-      "a share of the history kept stays below the whole"
-      (Some "1.0")
-      (bound "max_exclusive" "models.m.compaction-keep-ratio");
-    (* The TUI form reads the same ends, so it refuses 0 and 1.0 itself. *)
+    (* The TUI form reads the same end, so it refuses 0 itself. *)
     let decoded_kind full_key =
       match Wc.decode_config_schema schema with
       | Error msg -> Alcotest.fail ("runtime schema decode failed: " ^ msg)
@@ -650,28 +510,21 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
     Alcotest.(check bool) "the TUI reads a connect timeout as above zero" true
       (decoded_kind "providers.p.connect-timeout-s"
        = Some (Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None }));
-    Alcotest.(check bool) "and the share kept as below the whole" true
-      (decoded_kind "models.m.compaction-keep-ratio"
-       = Some
-           (Wc.Field_float
-              { lower = Some (Wc.Inclusive 0.0); upper = Some (Wc.Exclusive 1.0) }));
     (* The word match takes any key with "token" in it for a secret; a
        declared number is a count of tokens, shown as it is. *)
     let member_of name full_key =
       Option.map (fun field -> field |> member name |> Yojson.Safe.to_string) (field full_key)
     in
-    Alcotest.(check (option string)) "max-tokens is not a secret" (Some "false")
-      (member_of "secret" "p.m.max-tokens");
-    Alcotest.(check (option string)) "max-tokens shows its value" (Some "4096")
-      (member_of "current_value" "p.m.max-tokens");
     Alcotest.(check (option string)) "max-output-tokens is not a secret" (Some "false")
-      (member_of "secret" "models.m.capabilities.max-output-tokens");
+      (member_of "secret" "runtime.services.s.models.m.capabilities.max-output-tokens");
+    Alcotest.(check (option string)) "max-output-tokens shows its value" (Some "8192")
+      (member_of "current_value" "runtime.services.s.models.m.capabilities.max-output-tokens");
     (* A value that does not fit its declared kind is shown as written, so
        the settings screens can load it and fix it. *)
     Alcotest.(check (option string)) "a fractional max-concurrent keeps the value's type"
-      (Some "\"float\"") (member_of "type" "p.m.max-concurrent");
+      (Some "\"float\"") (member_of "type" "providers.p.max-concurrent");
     Alcotest.(check (option (option string))) "and carries no unit" (Some None)
-      (unit_of "p.m.max-concurrent");
+      (unit_of "providers.p.max-concurrent");
     (* The parser reads a timeout only as a float literal and refuses 30;
        a price it reads as any number. *)
     Alcotest.(check (option string)) "a whole exact-body timeout keeps the value's type"
@@ -679,9 +532,9 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
     Alcotest.(check (option (option string))) "and carries no unit" (Some None)
       (unit_of "providers.p.exact-body-timeout-s");
     Alcotest.(check (option string)) "a whole price is a price" (Some "\"float\"")
-      (member_of "type" "p.m.price-output");
+      (member_of "type" "runtime.services.s.models.m.price-output");
     Alcotest.(check (option (option string))) "in plain numbers" (Some (Some "plain"))
-      (unit_of "p.m.price-output"))
+      (unit_of "runtime.services.s.models.m.price-output"))
 ;;
 
 (* A numeric row's default reaches the settings screen as a number, so the
@@ -1333,17 +1186,9 @@ let () =
             `Quick
             test_config_schema_server_to_tui_roundtrip
         ; Alcotest.test_case
-            "quoted dotted model table -> Wire_config.decode_config_schema_with_meta"
-            `Quick
-            test_quoted_model_entity_meta_roundtrip
-        ; Alcotest.test_case
             "runtime fields report whether the file writes them as shipped"
             `Quick
             test_runtime_fields_report_their_value_state
-        ; Alcotest.test_case
-            "a binding names the model table it serves"
-            `Quick
-            test_a_binding_names_the_model_table_it_serves
         ; Alcotest.test_case
             "a connector turned off differs from the shipped default"
             `Quick
@@ -1353,9 +1198,9 @@ let () =
             `Quick
             test_every_numeric_registry_default_is_a_number
         ; Alcotest.test_case
-            "provider, model and binding numbers carry their unit"
+            "account and model numbers carry their unit"
             `Quick
-            test_provider_model_and_binding_numbers_carry_their_unit
+            test_account_and_model_numbers_carry_their_unit
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

@@ -160,6 +160,8 @@ type runtime_reading =
   ; keepalive_running : bool
   ; receipt : Keeper_execution_receipt.latest_observation
   ; actions : Keeper_execution_receipt.operator_actions
+  ; latest_decision : Yojson.Safe.t option
+  ; turn : Keeper_runtime_trust_turn.t
   }
 
 val trace_changed : runtime_reading -> bool
@@ -174,8 +176,9 @@ val keepalive_json : runtime_reading -> Yojson.Safe.t
 val with_read_diagnostics : runtime_reading -> Yojson.Safe.t -> Yojson.Safe.t
 
 (** The registry entry supplies phase, blocker and streak. The reading
-    captures the newest receipt once, even if a cause is forced later. *)
+    captures both rows and their selected turn before deriving any action. *)
 val read_runtime :
+  ?decision:Yojson.Safe.t option ->
   ?receipt:Keeper_execution_receipt.latest_observation ->
   Workspace_utils.config ->
   keeper_meta ->

@@ -4,6 +4,37 @@ open Keeper_runtime_trust_timeline
 module Trust_core = Keeper_runtime_trust_snapshot_core
 module Turn = Keeper_runtime_trust_turn
 
+(* Fact cells return the same immutable row until the writer changes it.
+   Share only its content digest. A weak key neither keeps the row alive
+   nor needs an invalidation feed. Physical equality is the reuse check,
+   never the cross-read version. Other processes read fresh rows. *)
+module Row_versions = struct
+  module Rows = Ephemeron.K1.Make (struct
+    type t = Yojson.Safe.t
+    let equal a b = a == b
+    let hash = Hashtbl.hash
+  end)
+
+  let memo = Domain.DLS.new_key (fun () -> Rows.create 0)
+
+  let version json =
+    Yojson.Safe.to_string json |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
+  ;;
+
+  let of_row = function
+    | None -> ""
+    | Some json when not (Fact_cell.kept_in_this_process ()) -> version json
+    | Some json ->
+      let rows = Domain.DLS.get memo in
+      match Rows.find_opt rows json with
+      | Some digest -> digest
+      | None ->
+        let digest = version json in
+        Rows.replace rows json digest;
+        digest
+  ;;
+end
+
 (* A receipt may land before the registry clears a failure. Within one
    registration, even at the same turn number, neither a healthy row nor
    an intervention may answer a lookup for the other. Keep diagnostic
@@ -32,11 +63,25 @@ let identity ~(config : Workspace.config) ~(meta : keeper_meta)
       Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
   in
   let actions = reading.actions in
-  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s"
+  let reference =
+    match actions.reference with
+    | None -> ""
+    | Some Other_trace -> "other"
+    | Some (During { number; started_at }) ->
+      Printf.sprintf "during/%d/%Lx" number (Int64.bits_of_float started_at)
+    | Some (After { number; ended_at }) ->
+      Printf.sprintf "after/%d/%Lx" number (Int64.bits_of_float ended_at)
+  in
+  (* Different diagnostics, models and decisions can share a verdict.
+     Fingerprint exactly the immutable rows used by this observation,
+     including order and duplicate fields. Never put the bodies in a key. *)
+  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx:%s:%s:%b:%s:%b:%s:%s:%s:%s:%s"
     config.base_path meta.name lane observed_trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     meta.paused meta.runtime.last_turn_id (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
     phase reported reading.keepalive_running blocker actions.receipt_current
-    (action actions.recorded) (action actions.effective)
+    (action actions.recorded) (action actions.effective) reference
+    (Row_versions.of_row reading.latest_decision)
+    (Row_versions.of_row (Option.map (fun (r : Receipt.observed_row) -> r.json) reading.receipt.row))
 ;;
 
 let cache_identity ~config ~meta =
@@ -226,88 +271,8 @@ let unread_keeper_json ~disposition ~disposition_reason ~attention_reason
        })
 ;;
 
-let decision_log_persistence_surface = "keeper_runtime_trust_decision_log"
-
-let report_decision_log_read_drop ~reason ~path ~detail =
-
-  let reason_wire = Read_drop_reason.to_wire reason in
-  Safe_ops.report_persistence_read_drop
-    ~on_drop:(fun () ->
-      Otel_metric_store.inc_counter Otel_metric_store.metric_persistence_read_drops
-        ~labels:[("surface", decision_log_persistence_surface); ("reason", reason_wire)]
-        ())
-    ~surface:decision_log_persistence_surface
-    ~reason
-    ~path
-    ~detail
-
-(* The newest turn in the tail of the Keeper's mixed decision record, read
-   from the file. This is the read of the kept row
-   ([Keeper_row_facts.newest_decision]): it fails rather than answer [None]
-   for a file it could not read. *)
-let latest_decision_result ~(config : Workspace.config) ~(keeper_name : string) :
-    (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result =
-  let path = Keeper_types_support.keeper_decision_log_path config keeper_name in
-  match
-    Keeper_memory_recall.read_tail_of_file
-      path
-      ~max_bytes:Keeper_row_facts.decision_window_bytes
-      ~max_lines:Keeper_row_facts.decision_window_lines
-  with
-  | Error exn_class -> Error exn_class
-  | Ok Keeper_memory_recall.No_file -> Ok None
-  | Ok (Keeper_memory_recall.Tail { lines; completion; from_file_start = _ }) ->
-    Ok
-      (lines
-       |> List.rev
-       (* [List.rev] puts the newest row first, so index 0 is the file's last
-          line. The decision log is append-only and this read is not
-          synchronised with the writer, so that one line can be mid-write.
-          When the reader reports the tail as unterminated, its parse failure
-          is an in-flight append rather than corruption: [find_map] falls
-          through to the previous complete row and the next read sees it
-          whole. Position alone is not enough — a genuinely malformed last
-          line is newline-terminated and must keep [entry_load_error]. *)
-       |> List.mapi (fun index line -> index, line)
-       |> List.find_map (fun (index, line) ->
-         match Keeper_row_facts.decision_line line with
-         | Keeper_row_facts.Decision_row json -> Some json
-         | Keeper_row_facts.Other_event -> None
-         | Keeper_row_facts.Not_json detail ->
-           let reason =
-             match index, completion with
-             | 0, Keeper_memory_recall.Partial_last_line -> Read_drop_reason.Tail_partial_write
-             | 0, Keeper_memory_recall.Complete
-             | _, Keeper_memory_recall.Partial_last_line
-             | _, Keeper_memory_recall.Complete -> Read_drop_reason.Entry_load_error
-           in
-           report_decision_log_read_drop ~reason ~path ~detail;
-           None
-         | Keeper_row_facts.Not_an_object ->
-           report_decision_log_read_drop
-             ~reason:Read_drop_reason.Invalid_payload
-             ~path
-             ~detail:"decision log row is not a JSON object";
-           None))
-
-(* In the process that writes the record the row comes from memory once it
-   was read, and the record's writer moves it. A row passed over is reported
-   when the file is read, so once for a kept row. *)
-let latest_decision_json ~(config : Workspace.config) ~(keeper_name : string) :
-    Yojson.Safe.t option =
-  let path = Keeper_types_support.keeper_decision_log_path config keeper_name in
-  match
-    Keeper_row_facts.newest_decision ~path ~read:(fun () ->
-      latest_decision_result ~config ~keeper_name)
-  with
-  | Fact_cell.Held row | Fact_cell.Read_and_kept row | Fact_cell.Read_not_kept row -> row
-  | Fact_cell.Read_failed exn_class ->
-    Keeper_memory_recall.record_memory_recall_read_error
-      ~site:"keeper_runtime_trust_decisions"
-      path
-      exn_class;
-    None
-
+let latest_decision_result = Turn.latest_decision_result
+let latest_decision_json = Turn.latest_decision_json
 
 let latest_turn_id ~trace_id ~reference ~(turn : Turn.t) ~latest_tool_call =
   let from_tool json =
@@ -582,8 +547,6 @@ let approval_audit_rows_or_fail = function
 
 type 'entries raw_observations =
   { reading : Keeper_status_bridge.runtime_reading
-  ; turn : Turn.t
-  ; latest_decision : Yojson.Safe.t option
   ; latest_approval_audit : Yojson.Safe.t option
   ; pending_approval_projection : 'entries pending_approval_projection
   ; approvals : Keeper_status_bridge.approval_queue_attention
@@ -619,20 +582,13 @@ let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
   let pending_approval_projection = read_pending ~keeper_name:meta.name in
   (* Finish unrelated reads before sampling the two turn records. They
      still advance independently, so [Turn.select] checks their identities. *)
-  let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let reading : Keeper_status_bridge.runtime_reading = read_runtime () in
-  let turn =
-    Turn.select ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-      ~actions:reading.actions ~decision:latest_decision ~receipt:reading.receipt.row
-  in
   let approvals =
     approval_queue_attention_of_projection ~base_path:config.base_path pending_approval_projection
   in
   let attention, _ = Keeper_status_bridge.attention_of_reading meta reading approvals in
   let observed_at_unix = Time_compat.now () in
   ( { reading
-    ; turn
-    ; latest_decision
     ; latest_approval_audit
     ; pending_approval_projection
     ; approvals
@@ -646,13 +602,19 @@ let collect_raw_observations ~read_runtime ~read_pending ~read_approval_audit
    original rows for inspection, but never fill a field of one completed
    turn from a different one. Both public views use this projection. *)
 let project_turn ~meta (raw : _ raw_observations) =
-  let runtime_blocker = blocker_surface raw.reading.blocker in
+  (* A decision's own blocker supplies status and roster attention.
+     Use the original terminal here, with its code and timeline provenance. *)
+  let runtime_blocker =
+    match raw.reading.actions.report with
+    | Decision_review -> None
+    | Unreported | Active_report _ | Superseded_by_receipt -> blocker_surface raw.reading.blocker
+  in
   let terminal, next_action, receipt_operator_disposition =
     match runtime_blocker with
     | Some blocker ->
       let reason = terminal_reason_of_runtime_blocker blocker in
       Some reason, reason.next_action, None
-    | None -> raw.turn.terminal, raw.turn.next_action, raw.turn.disposition
+    | None -> raw.reading.turn.terminal, raw.reading.turn.next_action, raw.reading.turn.disposition
   in
   let model =
     if Keeper_status_bridge.trace_changed raw.reading then Trust_core.changed_trace
@@ -663,7 +625,7 @@ let project_turn ~meta (raw : _ raw_observations) =
       ; receipt_operator_disposition
       ; status_attention = raw.attention
       ; terminal
-      ; turn_issue = raw.turn.issue
+      ; turn_issue = raw.reading.turn.issue
       }
   in
   let approval =
@@ -675,8 +637,8 @@ let project_turn ~meta (raw : _ raw_observations) =
     trust_model_json_fields model
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
-      ; "execution", execution_summary_json ~meta ~turn:raw.turn ~receipt_row:raw.reading.receipt.row
-      ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.turn.issue)
+      ; "execution", execution_summary_json ~meta ~turn:raw.reading.turn ~receipt_row:raw.reading.receipt.row
+      ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.reading.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
       ; "latest_next_action", Json_util.string_opt_to_json next_action
       ]
@@ -695,7 +657,7 @@ let summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~(meta 
     | Some event -> event
     | None ->
         latest_causal_event_summary ~observed_at_unix:raw.observed_at_unix
-          ~meta ~turn:raw.turn
+          ~meta ~turn:raw.reading.turn
           ~latest_tool_call
           ~latest_approval_audit:raw.latest_approval_audit
           ~runtime_blocker:raw.reading.blocker
@@ -793,7 +755,7 @@ let summary_observation_inner ~read_runtime ~read_pending ~read_approval_audit ~
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
   let turn =
-    match raw.turn.issue with
+    match raw.reading.turn.issue with
     | None -> Dashboard_projection_read.Complete
     | Some issue -> Partial (Turn.issue_to_wire issue)
   in
@@ -969,7 +931,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
       ~tool_calls:raw.calls.events
       ~recent_approval_audit_rows:raw.recent_approval_audit_rows
       ~recent_transition_rows:raw.recent_transition_rows ~meta
-      ~turn:observations.turn
+      ~turn:observations.reading.turn
       ~runtime_blocker:observations.reading.blocker
       ~next_human_action:trust_model.next_human_action
       ~pending_approval_projection:observations.pending_approval_projection
@@ -989,7 +951,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        , match
            latest_turn_id ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
              ~reference:observations.reading.actions.reference
-             ~turn:observations.turn ~latest_tool_call
+             ~turn:observations.reading.turn ~latest_tool_call
          with
          | Some turn_id -> `Int turn_id
          | None -> `Null )
@@ -997,7 +959,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
      ; ( "current_task_id"
        , Json_util.string_opt_to_json
            (Keeper_runtime_contract.current_task_id_opt meta) )
-     ; ("active_model", Json_util.string_opt_to_json observations.turn.selected_model)
+     ; ("active_model", Json_util.string_opt_to_json observations.reading.turn.selected_model)
      ; ("runtime_contract", raw.runtime_contract)
      ; ( "runtime_blockers"
        , `Assoc
@@ -1015,7 +977,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
            | Some entries -> `List entries
            | None -> `Null )
        ; ( "latest_decision"
-         , Option.value ~default:`Null observations.latest_decision )
+         , Option.value ~default:`Null observations.reading.latest_decision )
        ; ( "latest_tool_call"
          , Option.value ~default:`Null latest_tool_call )
        ; ( "latest_receipt"
@@ -1070,7 +1032,7 @@ let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_met
   let complete =
     not (Keeper_status_bridge.trace_changed raw.observations.reading)
     && Option.is_none raw.calls.unavailable
-    && Option.is_none raw.observations.turn.issue
+    && Option.is_none raw.observations.reading.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
   trust, (if complete then Some raw.observations.reading else None)

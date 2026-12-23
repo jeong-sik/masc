@@ -1025,6 +1025,12 @@ status: reference
   현재 Keeper와 다르거나 유효하지 않으면 해당 판정은 이력으로만 남는다. 추적 ID 필드가
   없는 구형 영수증은 기존대로 처리한다.
 
+  같은 턴의 판정이 영수증과 충돌하면 `turn_issue`에 `conflicting_effect_review`를
+  남긴다. 판정에만 도구 효과 확인이 명시돼 있으면 상세 상태와 명단이 해당 확인을
+  권하고, 대시보드의 `runtime_attention.source`는 `turn_decision`으로 표시한다.
+  기존 장애 안내는 새 판정의 추적 ID와 턴 번호가 그 장애 뒤에 시작한 턴과 일치할 때만
+  교체한다. 이후 다시 보고된 장애와 별도 heartbeat 실패 기록은 유지한다.
+
   → [Keeper_roster_row](../../lib/keeper/keeper_roster_row.mli),
   [Keeper_execution_receipt](../../lib/keeper/keeper_execution_receipt.mli),
   [Keeper_terminal_reason](../../lib/keeper_runtime/keeper_terminal_reason.mli)

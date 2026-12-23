@@ -390,12 +390,13 @@ let ready_row ~runtime_class ~now config ~name (meta : keeper_meta) ~group
   : Keeper_roster_row.ready option =
   let ( let* ) = Option.bind in
   let runtime_id = Keeper_meta_contract.runtime_id_of_meta meta in
+  let decision = Keeper_runtime_trust_turn.latest_decision_json ~config ~keeper_name:meta.name in
   let receipt = Keeper_execution_receipt.observe_latest config meta.name in
   let* { registry_entry; lifecycle; diagnostic; short } =
     read_runtime ~now config ~name meta ~path_rest:(listed_path_rest ~now ~runtime_id meta)
   in
   let { Keeper_status_bridge.registry_entry; blocker; fault; keepalive_running; actions; _ } =
-    Keeper_status_bridge.read_runtime ~receipt config meta ~registry_entry
+    Keeper_status_bridge.read_runtime ~decision ~receipt config meta ~registry_entry
   in
   let last_failure =
     match registry_entry with

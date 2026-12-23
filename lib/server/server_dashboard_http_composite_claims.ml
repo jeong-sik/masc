@@ -190,6 +190,7 @@ let classify_blocker (disposition : Receipt.operator_disposition option) : Advic
 type blocker_source =
   | Registry_failure
   | Execution_receipt
+  | Turn_decision
   | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = {
@@ -286,6 +287,7 @@ let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry
   let blocker_source =
     match actions.report with
     | Active_report _ -> Some Registry_failure
+    | Decision_review -> Some Turn_decision
     | Superseded_by_receipt | Unreported ->
       if Option.exists (requires_attention disposition) current_receipt
       then Some Execution_receipt
@@ -304,9 +306,9 @@ let composite_runtime_attention ~config ~(entry : Keeper_registry.registry_entry
       let reason = match blocker_source, disposition with
         | Some (Runtime_fault fault), _ ->
           Keeper_status_bridge.runtime_blocker_class_to_string fault
-        | (Some (Registry_failure | Execution_receipt) | None), Some (_, reason) ->
+        | (Some (Registry_failure | Execution_receipt | Turn_decision) | None), Some (_, reason) ->
           Receipt.operator_disposition_reason_to_string reason
-        | (Some (Registry_failure | Execution_receipt) | None), None ->
+        | (Some (Registry_failure | Execution_receipt | Turn_decision) | None), None ->
           Option.bind current_receipt (fun row -> Json_util.get_string_nonempty row "terminal_reason_code")
           |> Option.value ~default:"runtime_blocked"
       in
@@ -362,6 +364,7 @@ let composite_runtime_attention_json attention ~snapshot =
           (match attention.cra_blocker_source with
            | Some Registry_failure -> "registry_failure"
            | Some Execution_receipt -> "execution_receipt"
+           | Some Turn_decision -> "turn_decision"
            | Some (Runtime_fault _) -> "runtime_blocker"
            | None when attention.cra_fiber_stop_requested -> "registry_fiber_stop"
            | None when attention.cra_stale_execution_receipt && attention.cra_is_live -> "live_turn"

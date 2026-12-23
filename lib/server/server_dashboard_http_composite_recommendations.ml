@@ -16,7 +16,7 @@ let fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution =
 let composite_recommended_actions_json ~keeper_name ~snapshot ~execution ~attention =
   let execution =
     match attention.cra_blocker_source with
-    | Some (Registry_failure | Runtime_fault _) -> `Null
+    | Some (Registry_failure | Turn_decision | Runtime_fault _) -> `Null
     | Some Execution_receipt | None -> if attention.cra_execution_current then execution else `Null
   in
   let reason = Option.value ~default:"runtime_attention" attention.cra_reason in

@@ -2,6 +2,26 @@
     shares one turn only when both trace and Keeper turn numbers agree.
     The caller retains the unfiltered rows for inspection. *)
 
+val latest_decision_result :
+  config:Workspace.config -> keeper_name:string ->
+  (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result
+(** The newest turn decision within the last
+    [Keeper_row_facts.decision_window_lines] lines and
+    [Keeper_row_facts.decision_window_bytes] bytes of the Keeper's decision
+    record, read from the file. [Ok None] when the window holds no such row
+    or there is no file ([ENOENT]); an [Error] when the file could not be
+    read. A row passed over (not JSON, or not an object) is reported as a
+    read drop. Other event kinds do not represent completed turns and are skipped. *)
+
+val latest_decision_json :
+  config:Workspace.config -> keeper_name:string -> Yojson.Safe.t option
+(** The decision row the trust snapshot shows: {!latest_decision_result}
+    through the row kept in memory ([Keeper_row_facts.newest_decision]). In
+    the process that writes the record the file is read once and the
+    record's writer moves the kept row after that; any other process reads
+    the file every time. A read that fails is reported and answers [None],
+    and nothing is kept. *)
+
 type issue =
   | Invalid_receipt_disposition
   | Invalid_decision_terminal
@@ -38,3 +58,8 @@ val select :
   decision:Yojson.Safe.t option ->
   receipt:Keeper_execution_receipt.observed_row option ->
   t
+
+val select_actions :
+  failure:Keeper_execution_receipt.failure_standing ->
+  t -> Keeper_execution_receipt.operator_actions -> Keeper_execution_receipt.operator_actions
+(** Apply exactly the selected rows to the roster, status and composite actions. *)

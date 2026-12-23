@@ -40,6 +40,7 @@ type response = Keeper_state_machine_laws.Advice.response =
 type blocker_source =
   | Registry_failure
   | Execution_receipt
+  | Turn_decision
   | Runtime_fault of Keeper_status_bridge.runtime_blocker_class
 
 type pending_window = private {

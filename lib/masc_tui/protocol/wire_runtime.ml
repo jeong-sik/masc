@@ -10,31 +10,15 @@ let runtime_config_raw_path = "/api/v1/runtime/config/raw"
 let runtime_config_raw_read_path = Runtime_config_raw_graphql_query.get_path
 let setup_inventory_read_path = Setup_inventory_graphql_query.get_path
 let setup_credential_path = "/api/v1/setup/credential"
-type setup_login_owner = Setup_login_person | Setup_login_operator
 
-let equal_setup_login_owner a b =
-  match (a, b) with
-  | Setup_login_person, Setup_login_person
-  | Setup_login_operator, Setup_login_operator ->
-      true
-  | Setup_login_person, Setup_login_operator
-  | Setup_login_operator, Setup_login_person ->
-      false
+let setup_login_base_path = "/api/v1/setup/accounts/login"
+let setup_login_start_path = setup_login_base_path ^ "?auth_hints=1"
 
-let setup_login_base_path = function
-  | Setup_login_person -> "/api/v1/setup/accounts/login"
-  | Setup_login_operator -> "/api/v1/setup/host-accounts/login"
+let setup_login_status_path ~login_id =
+  setup_login_base_path ^ "/" ^ percent_encode login_id
 
-let setup_login_start_path owner = setup_login_base_path owner ^ "?auth_hints=1"
-
-let setup_login_status_path owner ~login_id =
-  setup_login_base_path owner ^ "/" ^ percent_encode login_id
-
-let setup_login_input_path owner ~login_id =
-  setup_login_status_path owner ~login_id ^ "/input"
-
-let setup_login_cancel_path owner ~login_id =
-  setup_login_status_path owner ~login_id ^ "/cancel"
+let setup_login_input_path ~login_id = setup_login_status_path ~login_id ^ "/input"
+let setup_login_cancel_path ~login_id = setup_login_status_path ~login_id ^ "/cancel"
 
 let keeper_costs_path ~window_minutes =
   Keeper_costs_graphql_query.get_path ~window_minutes:(max 1 window_minutes)
@@ -651,12 +635,6 @@ let credential_source_of_accounts_graphql :
       Source_official_client_home { client; home }
   | Accounts_gql.RuntimeAccountCredentialProviderRow { provider } ->
       Source_provider_row provider
-
-let credential_source_line = function
-  | Source_env name -> "env " ^ name
-  | Source_file path -> "file " ^ path
-  | Source_official_client_home { client; home } -> client ^ " " ^ home
-  | Source_provider_row provider -> "row " ^ provider
 
 let standing_of_accounts_graphql (s : Accounts_gql.standing) :
     Wire_runtime_standing.t =
@@ -3845,8 +3823,6 @@ let decode_mcp_clients json =
   in
   Ok { clients; read_failures }
 
-type runtime_config_raw_meta = { source_revision : string }
-
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -3892,10 +3868,6 @@ let decode_runtime_config_raw_source json =
     Error "runtimeConfigRaw.sourceRevision must not be blank"
   else Ok { path; revision; text = raw.source_text }
 
-let decode_runtime_config_raw_meta json =
-  let* source = decode_runtime_config_raw_source json in
-  Ok { source_revision = source.revision }
-
 let decode_runtime_edit_commit ~path json =
   let* source = decode_runtime_edit_source json in
   let* _, body = unwrap_v2_or_raw json in
@@ -3918,59 +3890,13 @@ let is_lowercase_sha256_hex s =
        (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
        s
 
-type setup_integration = {
-  id : string;
-  display_name : string;
-  protocol : string option;
-  origin : string;
-  setup_support : string;
-  enabled : bool;
-  credential_kind : string option;
-  host_login : Setup_inventory_graphql_t.setup_host_login;
-  api_key_writable : bool;
-  configured_runtime_ids : string list;
-}
-
-type setup_account_state =
-  | Account_read of { email : string; plan : string list }
-  | Account_not_read of { cause : string }
-
-type setup_account_email = {
-  integration_id : string;
-  account : setup_account_state;
-}
+type setup_integration = { id : string; configured_runtime_ids : string list }
+type setup_account_email = { integration_id : string; email : string option }
 
 type setup_inventory = {
-  default_runtime_id : string option;
   integrations : setup_integration list;
   account_emails : setup_account_email list;
 }
-
-(* The strings below are the words the TUI's [setup_integration] has always
-   carried. *)
-let setup_support_word = function
-  | Setup_inventory_graphql_t.EXISTING_BINDING -> "existing_binding"
-  | Setup_inventory_graphql_t.NEW_CONNECTION -> "new_connection"
-  | Setup_inventory_graphql_t.UNSUPPORTED -> "unsupported"
-
-let setup_origin_word = function
-  | Setup_inventory_graphql_t.RUNTIME_CONFIG -> "runtime_config"
-  | Setup_inventory_graphql_t.AGENT_CORE_CATALOG -> "agent_core_catalog"
-  | Setup_inventory_graphql_t.MASC_INTEGRATION -> "masc_integration"
-
-let setup_credential_kind_word = function
-  | Setup_inventory_graphql_t.ENV -> "env"
-  | Setup_inventory_graphql_t.FILE -> "file"
-  | Setup_inventory_graphql_t.INLINE -> "inline"
-  | Setup_inventory_graphql_t.NONE -> "none"
-
-(* The word the account line has always shown for each unread cause. *)
-let setup_account_unread_cause_word = function
-  | Setup_inventory_graphql_t.SOURCE_UNAVAILABLE -> "source_unavailable"
-  | Setup_inventory_graphql_t.SOURCE_UNRECOGNIZED -> "source_unrecognized"
-  | Setup_inventory_graphql_t.NOT_REPORTED -> "not_reported"
-  | Setup_inventory_graphql_t.INVALID_EMAIL -> "invalid_email"
-  | Setup_inventory_graphql_t.ENVIRONMENT_CREDENTIAL -> "environment_credential"
 
 let require_nonblank_setup_field field s =
   let trimmed = String.trim s in
@@ -3978,47 +3904,22 @@ let require_nonblank_setup_field field s =
     Error (Printf.sprintf "setup inventory %s must not be blank" field)
   else Ok trimmed
 
-(* [enabled] is declared for a provider in the runtime config only. An
-   integration the config does not declare is offered as enabled. *)
-let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration)
-    =
+let decode_setup_integration (row : Setup_inventory_graphql_t.setup_integration) =
   let* id = require_nonblank_setup_field "id" row.id in
-  let* display_name =
-    require_nonblank_setup_field "displayName" row.display_name
-  in
-  Ok
-    {
-      id;
-      display_name;
-      protocol = nonblank_opt_str row.protocol;
-      origin = setup_origin_word row.origin;
-      setup_support = setup_support_word row.setup_support;
-      enabled = Option.value row.enabled ~default:true;
-      credential_kind =
-        Option.map setup_credential_kind_word row.credential_kind;
-      host_login = row.host_login;
-      api_key_writable = row.api_key_writable;
-      configured_runtime_ids = row.configured_runtime_ids;
-    }
+  Ok { id; configured_runtime_ids = row.configured_runtime_ids }
 
 let decode_setup_account_email
     (row : Setup_inventory_graphql_t.setup_account_email) =
   let* integration_id =
     require_nonblank_setup_field "integrationId" row.integration_id
   in
-  let* account =
+  let* email =
     match row.account with
     | Setup_inventory_graphql_t.SetupAccountRead read ->
-        let* email = require_nonblank_setup_field "email" read.email in
-        Ok (Account_read { email; plan = read.plan })
-    | Setup_inventory_graphql_t.SetupAccountNotRead not_read ->
-        Ok (Account_not_read { cause = setup_account_unread_cause_word not_read.cause })
+        Result.map Option.some (require_nonblank_setup_field "email" read.email)
+    | Setup_inventory_graphql_t.SetupAccountNotRead _ -> Ok None
   in
-  Ok { integration_id; account }
-
-let setup_account_line = function
-  | Account_read { email; plan } -> String.concat " · " (email :: plan)
-  | Account_not_read { cause } -> "? " ^ cause
+  Ok { integration_id; email }
 
 let decode_setup_inventory json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
@@ -4042,14 +3943,7 @@ let decode_setup_inventory json =
     decode_list "accountEmails" decode_setup_account_email
       inventory.Setup_inventory_graphql_t.account_emails
   in
-  Ok
-    {
-      default_runtime_id =
-        nonblank_opt_str
-          inventory.Setup_inventory_graphql_t.default_runtime_id;
-      integrations;
-      account_emails;
-    }
+  Ok { integrations; account_emails }
 
 type setup_login_receipt = {
   login_id : string;
@@ -4098,87 +3992,11 @@ let decode_setup_login_receipt json =
   in
   Ok { login_id; integration_id; status; account; account_ref; authentication }
 
-let encode_setup_credential ~provider_id ~secret ~source_revision ?expected_scope_id () =
-  let fields =
+let encode_setup_credential ~provider_id ~secret ~source_revision =
+  `Assoc
     [ ("provider_id", `String provider_id);
       ("secret", `String secret);
       ("source_revision", `String source_revision) ]
-  in
-  `Assoc
-    (match expected_scope_id with
-     | None -> fields
-     | Some id -> fields @ [ ("expected_scope_id", `String id) ])
-
-let setup_account_removal_path = "/api/v1/setup/accounts/removal"
-let setup_account_remove_path = "/api/v1/setup/accounts/remove"
-
-type account_removal_change =
-  | Removal_table of string
-  | Removal_lane_candidate of { lane : string; runtime : string }
-  | Removal_exact_lane_slot of { lane : string; runtime : string }
-  | Removal_media_override of { key : string; runtime : string }
-  | Removal_assignment of { keeper : string; runtime : string }
-
-type account_removal_state =
-  | Removal_removable of {
-      changes : account_removal_change list;
-      login_store : string option;
-    }
-  | Removal_refused of string
-
-type account_removal_preview = {
-  removal_integration_id : string;
-  removal_revision : string;
-  removal_state : account_removal_state;
-}
-
-let decode_account_removal_change json =
-  let* kind = required_nonblank_string json "kind" in
-  match kind with
-  | "table" ->
-      let* path = required_nonblank_string json "path" in
-      Ok (Removal_table path)
-  | "lane_candidate" ->
-      let* lane = required_nonblank_string json "lane" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_lane_candidate { lane; runtime })
-  | "exact_lane_slot" ->
-      let* lane = required_nonblank_string json "lane" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_exact_lane_slot { lane; runtime })
-  | "media_override" ->
-      let* key = required_nonblank_string json "key" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_media_override { key; runtime })
-  | "assignment" ->
-      let* keeper = required_nonblank_string json "keeper" in
-      let* runtime = required_nonblank_string json "runtime" in
-      Ok (Removal_assignment { keeper; runtime })
-  | other -> Error (Printf.sprintf "unknown removal change kind %S" other)
-
-let decode_account_removal_preview json =
-  let* removal_integration_id = required_nonblank_string json "integration_id" in
-  let* removal_revision = required_nonblank_string json "revision" in
-  let* state = required_nonblank_string json "state" in
-  let* removal_state =
-    match state with
-    | "removable" ->
-        let* items = required_list_field json "changes" in
-        let* changes = decode_list "changes" decode_account_removal_change items in
-        let* login_store = optional_nonblank_string json "login_store" in
-        Ok (Removal_removable { changes; login_store })
-    | "refused" ->
-        let* reason = required_nonblank_string json "reason" in
-        Ok (Removal_refused reason)
-    | other -> Error (Printf.sprintf "unknown removal state %S" other)
-  in
-  Ok { removal_integration_id; removal_revision; removal_state }
-
-let encode_account_removal_preview ~integration_id =
-  `Assoc [ ("integration_id", `String integration_id) ]
-
-let encode_account_remove ~integration_id ~revision =
-  `Assoc [ ("integration_id", `String integration_id); ("revision", `String revision) ]
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in
@@ -4204,7 +4022,7 @@ let clamp_setup_login_terminal_size ~rows ~columns =
       let r' = Int.max 1 (Int.min r_scaled (max_cells / c')) in
       Some (r', c')
 
-let encode_setup_account_login_start ~integration_id ?expected_scope_id ?terminal_size () =
+let encode_setup_account_login_start ~integration_id ?terminal_size () =
   let size_fields =
     match
       Option.bind terminal_size (fun (rows, columns) ->
@@ -4214,11 +4032,7 @@ let encode_setup_account_login_start ~integration_id ?expected_scope_id ?termina
         [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
     | None -> []
   in
-  let fields = match expected_scope_id with
-    | None -> size_fields
-    | Some id -> ("expected_scope_id", `String id) :: size_fields
-  in
-  `Assoc (("integration_id", `String integration_id) :: fields)
+  `Assoc (("integration_id", `String integration_id) :: size_fields)
 
 type setup_login_key =
   | Login_key_enter

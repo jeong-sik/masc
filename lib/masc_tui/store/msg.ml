@@ -348,7 +348,6 @@ type http_reply =
       result : (Wire_account.key_remove_response, http_error) result;
     }
   | Reply_setup_login_cancel of {
-      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       result : (unit, http_error) result;
     }
@@ -688,8 +687,6 @@ type http_reply =
       (Wire_runtime.runtime_metrics_snapshot, http_error) result
   | Reply_runtime_resolved of
       (Wire_runtime.runtime_resolved_snapshot, http_error) result
-  | Reply_runtime_config_raw of
-      (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
   | Reply_setup_login_interrupted of {
       attempt : int;  (** the start whose stream broke *)
@@ -697,24 +694,8 @@ type http_reply =
       error : http_error;
     }
   | Reply_setup_login_receipt of {
-      owner : Wire_runtime.setup_login_owner;
-          (** the owner of the request that read the receipt *)
       origin : setup_login_origin;
       result : (Wire_runtime.setup_login_receipt, http_error) result;
-    }
-  | Reply_setup_account_key of {
-      integration_id : string;
-      result : (unit, http_error) result;
-    }
-  | Reply_setup_account_removal_preview of {
-      request_id : int;
-      scope_id : string;
-      result : (Wire_runtime.account_removal_preview, http_error) result;
-    }
-  | Reply_setup_account_remove of {
-      request_id : int;
-      scope_id : string;
-      result : (unit, http_error) result;
     }
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result

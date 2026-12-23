@@ -138,13 +138,6 @@ type machine_view = {
   screen_read : machine_screen_read;
 }
 
-(* A setup login the TUI started or polled, with whose login it is: its
-   status, input and cancel go to the route that started it. *)
-type setup_login = {
-  login_owner : Wire_runtime.setup_login_owner;
-  login_receipt : Wire_runtime.setup_login_receipt;
-}
-
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -153,9 +146,8 @@ type t = {
   models_metrics : Wire_runtime.models_metrics_snapshot Observed.t;
   runtime_metrics : Wire_runtime.runtime_metrics_snapshot Observed.t;
   runtime_resolved : Wire_runtime.runtime_resolved_snapshot Observed.t;
-  runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login : setup_login option;
+  setup_login : Wire_runtime.setup_login_receipt option;
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
@@ -315,7 +307,6 @@ let empty =
     models_metrics = Observed.unreported;
     runtime_metrics = Observed.unreported;
     runtime_resolved = Observed.unreported;
-    runtime_config_raw = Observed.unreported;
     setup_inventory = Observed.unreported;
     setup_login = None;
     setup_login_auth_url = None;
@@ -627,13 +618,6 @@ let apply_runtime_resolved ~observed_at (snap : Wire_runtime.runtime_resolved_sn
       Observed.settle (Observed.answer ~observed_at snap) t.runtime_resolved;
   }
 
-let apply_runtime_config_raw ~observed_at meta t =
-  {
-    t with
-    runtime_config_raw =
-      Observed.settle (Observed.answer ~observed_at meta) t.runtime_config_raw;
-  }
-
 let apply_setup_inventory ~observed_at inv t =
   {
     t with
@@ -645,29 +629,17 @@ let is_terminal_setup_login_status status =
   Wire_runtime.is_terminal_setup_login_status
     (Wire_runtime.classify_setup_login_status status)
 
-let setup_login_receipt t =
-  Option.map (fun login -> login.login_receipt) t.setup_login
-
-let setup_login_owner ~login_id t =
+let is_setup_login ~login_id t =
   match t.setup_login with
-  | Some { login_owner; login_receipt }
-    when String.equal login_receipt.login_id login_id ->
-      Some login_owner
-  | Some _ | None -> None
+  | Some receipt -> String.equal receipt.login_id login_id
+  | None -> false
 
-let apply_setup_login_receipt ~owner (receipt : Wire_runtime.setup_login_receipt)
-    t =
-  let same_session =
-    match t.setup_login with
-    | Some { login_owner; login_receipt = prev } ->
-        Wire_runtime.equal_setup_login_owner login_owner owner
-        && String.equal prev.login_id receipt.login_id
-    | None -> false
-  in
+let apply_setup_login_receipt (receipt : Wire_runtime.setup_login_receipt) t =
+  let same_session = is_setup_login ~login_id:receipt.login_id t in
   let is_terminal = is_terminal_setup_login_status receipt.status in
   {
     t with
-    setup_login = Some { login_owner = owner; login_receipt = receipt };
+    setup_login = Some receipt;
     setup_login_auth_url = if same_session then t.setup_login_auth_url else None;
     setup_login_device_code =
       if same_session then t.setup_login_device_code else None;
@@ -684,15 +656,13 @@ let begin_setup_login t =
 
 let is_current_setup_login_attempt ~attempt t = Int.equal attempt t.setup_login_attempt
 
-let active_setup_login t =
+let active_setup_login_id t =
   match t.setup_login with
-  | Some { login_owner; login_receipt = r }
-    when (not (is_terminal_setup_login_status r.status))
-         && not (String.equal (String.trim r.login_id) "") ->
-      Some (login_owner, r.login_id)
+  | Some receipt
+    when (not (is_terminal_setup_login_status receipt.status))
+         && not (String.equal (String.trim receipt.login_id) "") ->
+      Some receipt.login_id
   | Some _ | None -> None
-
-let active_setup_login_id t = Option.map snd (active_setup_login t)
 
 let apply_setup_login_output ~text ~auth_url ~device_code t =
   let trimmed = String.trim text in
@@ -1297,18 +1267,13 @@ let runtime_account_email t runtime_id =
           inventory.integrations
       with
       | None -> None
-      | Some integration -> (
-          match
-            List.find_opt
-              (fun (row : Wire_runtime.setup_account_email) ->
-                String.equal row.integration_id integration.id)
-              inventory.account_emails
-          with
-          | Some { Wire_runtime.account = Wire_runtime.Account_read { email; _ }; _ } ->
-              Some email
-          | Some { Wire_runtime.account = Wire_runtime.Account_not_read _; _ }
-          | None ->
-              None))
+      | Some integration ->
+          Option.bind
+            (List.find_opt
+               (fun (row : Wire_runtime.setup_account_email) ->
+                 String.equal row.integration_id integration.id)
+               inventory.account_emails)
+            (fun (row : Wire_runtime.setup_account_email) -> row.email))
 
 let all_accounts t =
   match Observed.to_option t.usage_windows with
@@ -1375,18 +1340,6 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
         false
   in
   if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
-
-let meter_awaits_observation ~now_unix (w : Wire_runtime.usage_window) =
-  match w.role, w.utilization with
-  | Wire_runtime.Role_unclassified_limit,
-    (Wire_runtime.Util_percent _ | Wire_runtime.Util_fraction _) ->
-      is_window_reset_elapsed ~now_unix:(valid_now_unix (Some now_unix)) w
-  | (Wire_runtime.Role_gates_model_calls | Wire_runtime.Role_counts_other_use), _
-  | Wire_runtime.Role_unclassified_limit,
-    ( Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
-    | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
-    | Wire_runtime.Util_credit_retracted ) ->
-      false
 
 let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
   match Observed.to_option t.runtime_resolved with
@@ -2951,7 +2904,6 @@ let mark_stale_all ~now t =
     models_metrics = Observed.invalidate t.models_metrics;
     runtime_metrics = Observed.invalidate t.runtime_metrics;
     runtime_resolved = Observed.invalidate t.runtime_resolved;
-    runtime_config_raw = Observed.invalidate t.runtime_config_raw;
     setup_inventory = Observed.invalidate t.setup_inventory;
     exact_lane_runs = Observed.invalidate t.exact_lane_runs;
     exact_run_detail = Observed.invalidate t.exact_run_detail;

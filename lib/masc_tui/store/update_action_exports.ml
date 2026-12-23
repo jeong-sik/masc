@@ -124,8 +124,6 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Goal_confirmation_proof
             | Nav.Memory_act_form
             | Nav.Wiki_edit_form
-            | Nav.Setup_account_key_form
-            | Nav.Setup_login_start_form
             | Nav.Ma_provider_login_form
             | Nav.Ma_provider_key_add_form
             | Nav.Ma_provider_key_replace_form _
@@ -807,8 +805,7 @@ let open_external ~now (m : Model.t) =
                            ~en:"Focus Browser Tabs (Tab → Space) to open a tab URL with [o]")
                         m
                     , [] )
-              | Nav.Runtime_models ->
-                  open_url_or_notice m.runtime.setup_login_auth_url
+              | Nav.Runtime_models
               | Nav.Runtime_efficiency_spend
               | Nav.Runtime_job_runs
               | Nav.Runtime_tools_usage

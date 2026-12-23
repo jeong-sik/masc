@@ -19,18 +19,12 @@ val exact_lane_run_detail_path : run_id:string -> string
 val setup_inventory_read_path : string
 val setup_credential_path : string
 
-(** Whose account a setup login makes. A person's login makes their own
-    provider account ([/api/v1/setup/accounts/login]); an operator's makes an
-    account Keepers run on ([/api/v1/setup/host-accounts/login], admin). A
-    login's status, input and cancel go under the path that started it. *)
-type setup_login_owner = Setup_login_person | Setup_login_operator
-
-val equal_setup_login_owner : setup_login_owner -> setup_login_owner -> bool
-
-val setup_login_start_path : setup_login_owner -> string
-val setup_login_status_path : setup_login_owner -> login_id:string -> string
-val setup_login_input_path : setup_login_owner -> login_id:string -> string
-val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
+(** A person's login, which makes their own provider account
+    ([/api/v1/setup/accounts/login]). *)
+val setup_login_start_path : string
+val setup_login_status_path : login_id:string -> string
+val setup_login_input_path : login_id:string -> string
+val setup_login_cancel_path : login_id:string -> string
 
 val keeper_costs_path : window_minutes:int -> string
 val keeper_efficiency_path : string
@@ -180,9 +174,6 @@ type credential_source =
   | Source_file of string  (** the key file path *)
   | Source_official_client_home of { client : string; home : string }
   | Source_provider_row of string  (** inline or no credential: the provider row id *)
-
-val credential_source_line : credential_source -> string
-(** One display line naming where the credential lives. *)
 
 type account_usage = {
   scope : string;
@@ -1027,12 +1018,6 @@ val decode_mcp_clients :
 
 (** {1 Runtime Config, Setup Inventory & Login} *)
 
-type runtime_config_raw_meta = { source_revision : string }
-(** What a write that names the settings it was made on needs of them. *)
-
-val decode_runtime_config_raw_meta :
-  Yojson.Safe.t -> (runtime_config_raw_meta, string) result
-
 type runtime_edit_source = {
   path : string;
   revision : string;
@@ -1050,38 +1035,16 @@ val decode_runtime_edit_commit :
 
 val is_lowercase_sha256_hex : string -> bool
 
-type setup_integration = {
-  id : string;
-  display_name : string;
-  protocol : string option;
-  origin : string;
-  setup_support : string;
-  enabled : bool;
-  credential_kind : string option;
-  host_login : Setup_inventory_graphql_t.setup_host_login;
-  api_key_writable : bool;
-  configured_runtime_ids : string list;
-}
+type setup_integration = { id : string; configured_runtime_ids : string list }
 
-(** The email and plan labels a provider's own login file reports
-    (setup inventory [account_emails]), or why it was not read. Display only. *)
-type setup_account_state =
-  | Account_read of { email : string; plan : string list }
-  | Account_not_read of { cause : string }
-
-type setup_account_email = {
-  integration_id : string;
-  account : setup_account_state;
-}
+(** The email a provider's own login file reports; [None] while the login was
+    not read. *)
+type setup_account_email = { integration_id : string; email : string option }
 
 type setup_inventory = {
-  default_runtime_id : string option;
   integrations : setup_integration list;
   account_emails : setup_account_email list;
 }
-
-val setup_account_line : setup_account_state -> string
-(** [email · plan…] for a read login, [? <cause>] otherwise. *)
 
 val decode_setup_inventory : Yojson.Safe.t -> (setup_inventory, string) result
 
@@ -1131,48 +1094,7 @@ val extract_device_code : string -> string option
     in CLI login output/screen text. *)
 
 val encode_setup_credential :
-  provider_id:string -> secret:string -> source_revision:string ->
-  ?expected_scope_id:string -> unit -> Yojson.Safe.t
-
-(** {1 Account removal ([/api/v1/setup/accounts/removal] and [remove])}
-
-    Removing an official-client account (a Claude Code, Codex or Antigravity
-    sign-in) from runtime.toml. The preview names what the removal changes at
-    one config revision; [remove] commits it only while the file is still
-    that revision. *)
-
-val setup_account_removal_path : string
-val setup_account_remove_path : string
-
-(** One thing a removal changes in runtime.toml. *)
-type account_removal_change =
-  | Removal_table of string  (** a table removed, by its header path *)
-  | Removal_lane_candidate of { lane : string; runtime : string }
-  | Removal_exact_lane_slot of { lane : string; runtime : string }
-  | Removal_media_override of { key : string; runtime : string }
-  | Removal_assignment of { keeper : string; runtime : string }
-      (** the Keeper now routes to the default *)
-
-type account_removal_state =
-  | Removal_removable of {
-      changes : account_removal_change list;
-      login_store : string option;
-          (** the sign-in's store, which stays on disk *)
-    }
-  | Removal_refused of string  (** why the server will not remove it *)
-
-type account_removal_preview = {
-  removal_integration_id : string;
-  removal_revision : string;
-  removal_state : account_removal_state;
-}
-
-val decode_account_removal_preview :
-  Yojson.Safe.t -> (account_removal_preview, string) result
-
-val encode_account_removal_preview : integration_id:string -> Yojson.Safe.t
-val encode_account_remove :
-  integration_id:string -> revision:string -> Yojson.Safe.t
+  provider_id:string -> secret:string -> source_revision:string -> Yojson.Safe.t
 
 val clamp_setup_login_terminal_size :
   rows:int -> columns:int -> (int * int) option
@@ -1182,8 +1104,7 @@ val clamp_setup_login_terminal_size :
     when either dimension is non-positive so the caller omits [terminal_size]. *)
 
 val encode_setup_account_login_start :
-  integration_id:string -> ?expected_scope_id:string -> ?terminal_size:(int * int) ->
-  unit -> Yojson.Safe.t
+  integration_id:string -> ?terminal_size:(int * int) -> unit -> Yojson.Safe.t
 
 (** {1 Addon Package Catalog & Connector Names} *)
 

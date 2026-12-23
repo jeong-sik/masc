@@ -1,4 +1,5 @@
-(** Connection-only configuration projection for an isolated readiness client.
+(** Connection-only configuration projection for an isolated client: a
+    readiness check, or a run that takes every tool from MASC.
     No inherited MCP servers, plugins, hooks, skills, or instructions are copied.
     Retired inline [profile]/[profiles] settings are rejected instead of being
     reinterpreted as a connection the installed client no longer selects. *)
@@ -7,11 +8,13 @@
     from the source home. *)
 type purpose =
   | Verification
-  (** A readiness client: hooks are off with every other extension. *)
+  (** A readiness client, or a run that takes every tool from MASC: hooks are
+      off with every other extension, and so is each built-in tool a feature
+      key can remove. *)
   | Asks_first
   (** A client started with a pre-tool hook
       ({!type:Runtime_codex_app_server.pre_tool_hook}): the home does not turn
-      hooks off, and image viewing and sleep are off as well. *)
+      hooks off. Everything else is as in [Verification]. *)
 
 val project_config :
   ?disabled_mcp_servers:string list -> ?purpose:purpose -> string -> (string, string) result

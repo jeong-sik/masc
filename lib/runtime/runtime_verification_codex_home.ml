@@ -16,26 +16,25 @@ type purpose =
 
 (* Feature keys the private home turns off. A verification client runs no
    hook. An asks-first client does not turn hooks off, because Codex asks
-   its pre-tool hook before the tool calls it asks about, and also loses the
-   two built-in tools a feature key can remove that the read posture leaves:
-   image viewing and sleep (codex-cli 0.177.4: with both keys false neither
+   its pre-tool hook before the tool calls it asks about. Neither has the two
+   built-in tools a feature key can remove that the read posture leaves:
+   image viewing and sleep (codex-cli 0.180.0: with both keys false neither
    tool is in the request).
    [apps] is not listed: Runtime_codex_app_server.client_argv turns it off
    for every Codex client, and [cli_overrides] repeats each key listed here
    as another -c. *)
 let disabled_features purpose =
-  let hooks, asks_first_only =
+  let hooks =
     match purpose with
-    | Verification -> [ "hooks" ], []
-    | Asks_first -> [], [ "view_image"; "sleep_tool" ]
+    | Verification -> [ "hooks" ]
+    | Asks_first -> []
   in
   [ "plugins" ]
   @ hooks
   @ [ "enable_mcp_apps"; "skill_search"; "skill_mcp_dependency_install"
     ; "multi_agent"; "multi_agent_v2"; "browser_use"; "browser_use_external"
     ; "browser_use_full_cdp_access"; "computer_use"; "in_app_browser"
-    ; "shell_tool"; "unified_exec" ]
-  @ asks_first_only
+    ; "shell_tool"; "unified_exec"; "view_image"; "sleep_tool" ]
 ;;
 
 let project_config ?(disabled_mcp_servers = []) ?(purpose = Verification) body =
@@ -129,21 +128,21 @@ let prepared_as purpose ~home =
   | Sys_error _ | Otoml.Parse_error _ | Otoml.Type_error _ -> false
 ;;
 
-let inherited_server_names ~directory =
-  let rec ancestors path =
-    let config = Filename.concat path ".codex/config.toml" in
-    let parent = Filename.dirname path in
-    config :: (if parent = path then [] else ancestors parent)
-  in
-  (* Codex's documented Unix system configuration layer is independent of
-     CODEX_HOME. CLI overrides below outrank it and project ancestor layers. *)
-  (* The original user home is absent from the isolated client's layers.
-     Do not add disabled-only entries for those absent servers: Codex still
-     requires a transport definition even when a server is disabled. *)
-  let paths = "/etc/codex/config.toml" :: ancestors directory in
-  paths |> List.concat_map (fun path ->
-    if Sys.file_exists path then server_names (Fs_compat.load_file path) else [])
-  |> List.sort_uniq String.compare
+(* Codex's documented Unix system configuration layer is independent of
+   CODEX_HOME, and the CLI overrides below outrank it. It is the only layer
+   beside the private home that a client MASC starts reads: every client is
+   given [project_root_markers=[]], and codex-cli 0.180.0 then loaded no
+   server from the [.codex/config.toml] of the working folder or of a folder
+   above it. A server named here that no layer defines stops the client: Codex
+   requires a transport even of a disabled server ("invalid transport"). So
+   the account's own servers, and those of a folder above the private home,
+   are not named. *)
+let system_config_path = "/etc/codex/config.toml"
+
+let system_server_names () =
+  if Sys.file_exists system_config_path
+  then server_names (Fs_compat.load_file system_config_path)
+  else []
 ;;
 
 (* A private home holds no login of its own. Codex writes a refreshed login
@@ -178,7 +177,7 @@ let prepare ?(purpose = Verification) ~source_home ~directory () =
   try
   let source_config = Filename.concat source "config.toml" in
   let body = if Sys.file_exists source_config then Fs_compat.load_file source_config else "" in
-  match project_config ~disabled_mcp_servers:(inherited_server_names ~directory) ~purpose body with
+  match project_config ~disabled_mcp_servers:(system_server_names ()) ~purpose body with
   | Error _ as error -> error
   | Ok config ->
     let destination = Filename.concat directory "codex-home" in

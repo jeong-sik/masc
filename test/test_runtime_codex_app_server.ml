@@ -2936,16 +2936,9 @@ let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full
     result, In_channel.with_open_bin argv_path In_channel.input_lines)
 ;;
 
-(* Codex cannot turn its built-in tools off. A none posture is refused after
-   the client has started, so its argv is still the one this posture builds. *)
-let check_posture_admission native result =
-  match native, result with
-  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), Ok _ -> ()
-  | Runtime_native_tools.Native_none, Error (Runtime_codex_app_server.Invalid_config _) -> ()
-  | Runtime_native_tools.Native_none, Ok _ -> fail "Codex accepted a none posture"
-  | ( Runtime_native_tools.Native_read | Runtime_native_tools.Native_full
-    | Runtime_native_tools.Native_none ), Error error ->
-    fail (Runtime_codex_app_server.error_to_string error)
+let check_admitted = function
+  | Ok _ -> ()
+  | Error error -> fail (Runtime_codex_app_server.error_to_string error)
 ;;
 
 let apps_override = "features.apps=false"
@@ -2995,7 +2988,7 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
   with_account_home @@ fun account_home ->
   List.iter (fun (native, context_window) ->
     let result, argv = run_capturing_client_argv ~account_home ~native ?context_window () in
-    check_posture_admission native result;
+    check_admitted result;
     let expected = ["app-server"; "--stdio"] @
       (match context_window with
        | None -> []
@@ -3003,7 +2996,8 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
       (match native with
        | Runtime_native_tools.Native_read ->
          ["-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false"]
-       | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> []) @
+       | Runtime_native_tools.Native_full -> []
+       | Runtime_native_tools.Native_none -> fail "none runs only in a private home") @
       read_profile_overrides @
       (match native with
        | Runtime_native_tools.Native_full -> fixture_full_profile_overrides
@@ -3018,8 +3012,27 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
     check (list string) "same process receives the posture-scoped, sub-agent and account apps overrides" expected argv;
     check int "account apps are turned off exactly once" 1 (apps_override_count argv))
     [Runtime_native_tools.Native_read, None;
-     Runtime_native_tools.Native_full, Some 872000;
-     Runtime_native_tools.Native_none, None]
+     Runtime_native_tools.Native_full, Some 872000]
+;;
+
+(* Codex has no switch that removes every built-in tool. On the account home,
+   or in a private home that leaves some on, a none posture is refused before
+   the client starts. *)
+let test_native_none_needs_a_home_that_turns_the_tools_off () =
+  let refused ?isolated_home ~account_home label =
+    let result, argv =
+      run_capturing_client_argv ~account_home ?isolated_home
+        ~native:Runtime_native_tools.Native_none ()
+    in
+    (match result with
+     | Error (Runtime_codex_app_server.Invalid_config _) -> ()
+     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+     | Ok _ -> fail (label ^ " ran a none posture"));
+    check (list string) (label ^ " started no client") [] argv
+  in
+  with_account_home (fun account_home -> refused ~account_home "the account home");
+  with_account_home ~config:"[features]\nshell_tool = true\n" (fun account_home ->
+    refused ~account_home ~isolated_home:account_home "a home with a tool left on")
 ;;
 
 (* The folder of the client's install that the full profile reads again
@@ -3141,10 +3154,10 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   let run_ok ~account_home ~cli_path refused reopened =
     match run_at ~account_home ~cli_path refused reopened with
     | result, Some argv ->
-      check_posture_admission Runtime_native_tools.Native_full result;
+      check_admitted result;
       profile_entries argv
     | result, None ->
-      check_posture_admission Runtime_native_tools.Native_full result;
+      check_admitted result;
       fail "expected client argv to be captured"
   in
   let run_refused ~label ~account_home ~cli_path refused =
@@ -3208,7 +3221,7 @@ let test_account_mcp_servers_are_turned_off () =
     let result, argv =
       run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_read ()
     in
-    check_posture_admission Runtime_native_tools.Native_read result;
+    check_admitted result;
     check bool "each declared server is turned off by name" true
       (List.mem {|mcp_servers={"alpha"={enabled=false},"dotted.name"={enabled=false}}|} argv));
   with_account_home (fun account_home ->
@@ -3240,9 +3253,12 @@ let test_readiness_home_turns_account_apps_off_once () =
     Unix.rmdir isolated_home; Unix.rmdir directory; Unix.rmdir account_home) (fun () ->
     List.iter (fun native ->
       let result, argv = run_capturing_client_argv ~account_home ~isolated_home ~native () in
-      check_posture_admission native result;
-      check bool "the readiness home's own overrides arrive" true
-        (List.mem "features.plugins=false" argv);
+      check_admitted result;
+      List.iter
+        (fun override ->
+           check bool ("the readiness home's own override arrives: " ^ override) true
+             (List.mem override argv))
+        [ "features.plugins=false"; "features.view_image=false" ];
       check int "account apps are turned off exactly once with a readiness home" 1
         (apps_override_count argv))
       [ Runtime_native_tools.Native_read; Runtime_native_tools.Native_full;
@@ -9530,6 +9546,8 @@ let () =
             test_invalid_elicitation_keeps_protocol_error
         ; test_case "read posture disables native host shell; no posture allows sub-agents" `Quick
             test_client_argv_carries_posture_and_sub_agent_overrides
+        ; test_case "a none posture needs a home that turns the tools off" `Quick
+            test_native_none_needs_a_home_that_turns_the_tools_off
         ; test_case "the executable folder names the install" `Quick
             test_executable_folder_names_the_install
         ; test_case "the full profile carves a refused executable folder" `Quick

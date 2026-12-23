@@ -473,27 +473,22 @@ type error =
    codex-cli 0.179.0 app-server: a profile defined with [-c] and named in
    [thread/start] is the one the OS sandbox holds the tools to.
 
-   Codex cannot disable its built-in tools, so [Native_none] alone is refused
-   as config. With a pre-tool hook it is the client that asks first: the hook
-   stands before each tool call, and the read profile still refuses a write
-   the hook let through. [Native_full] names its profile only with the folders
-   its shell may not read. *)
+   Codex has no switch that removes every built-in tool. [Native_none] is
+   kept by where the client runs: a private home that turns off each tool a
+   switch can remove and declares no server ([with_spawned_client] checks
+   it), under the read profile, whose OS sandbox holds what is left to the
+   working folder. [Native_full] names its profile only with the folders its
+   shell may not read. *)
 let read_profile_id = "masc-keeper-read"
 let full_profile_id = "masc-keeper-full"
 let full_shell_boundary_missing = "Codex native full needs the folders its shell may not read"
 
-let permissions_profile_of_posture ~pre_tool_hook ~full_shell_boundary posture =
-  match posture, pre_tool_hook, full_shell_boundary with
-  | Runtime_native_tools.Native_read, (Some _ | None), (Some _ | None) -> Ok read_profile_id
-  | Runtime_native_tools.Native_full, (Some _ | None), Some (_ : full_shell_boundary) ->
-    Ok full_profile_id
-  | Runtime_native_tools.Native_full, (Some _ | None), None ->
-    Error (Invalid_config full_shell_boundary_missing)
-  | Runtime_native_tools.Native_none, Some _, (Some _ | None) -> Ok read_profile_id
-  | Runtime_native_tools.Native_none, None, (Some _ | None) ->
-    Error
-      (Invalid_config
-         "Codex cannot disable its built-in tools; use native read or full")
+let permissions_profile_of_posture ~full_shell_boundary posture =
+  match posture, full_shell_boundary with
+  | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_none), (Some _ | None) ->
+    Ok read_profile_id
+  | Runtime_native_tools.Native_full, Some (_ : full_shell_boundary) -> Ok full_profile_id
+  | Runtime_native_tools.Native_full, None -> Error (Invalid_config full_shell_boundary_missing)
 ;;
 
 (* Match Codex UserInput::Text.text.chars().count(), not UTF-8 bytes or
@@ -3133,8 +3128,8 @@ let run_protocol io (config : config) ~on_undelivered_tool_result ~on_tool_respo
   in
   let* subscription = parse_subscription account in
   let* permissions_profile =
-    permissions_profile_of_posture ~pre_tool_hook:config.pre_tool_hook
-      ~full_shell_boundary:config.full_shell_boundary config.native
+    permissions_profile_of_posture ~full_shell_boundary:config.full_shell_boundary
+      config.native
   in
   (* A client with a hook starts no thread until Codex itself lists the hook
      as the one in force. Codex skips a hook it does not trust without saying
@@ -3816,8 +3811,8 @@ let started_hook_of_config (config : config) =
    Supported app-server CLI overrides outrank inherited config. ShellTool=false
    suppresses both shell and unified exec registration; disable both explicitly.
    Native_full retains its explicitly selected vendor execution surface.
-   Native_none is started only with a hook, in a home that turns both off
-   itself ([with_spawned_client] checks the home), so it adds nothing here.
+   Native_none is started only in a home that turns both off itself
+   ([with_spawned_client] checks the home), so it adds nothing here.
    Upstream: codex-rs/core/src/tools/spec_plan.rs (register_shell_tools). *)
 (* The overrides that come from the client's home. A private home repeats what
    it turns off. A client on the account home turns off each MCP server the
@@ -3874,14 +3869,28 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ?started_hook ?pr
   let started_hook = Option.value started_hook ~default:(started_hook_of_config config) in
   let* () =
     (* The home decides which features are off, hooks among them. A hook
-       given to a home that turns hooks off would never be asked. *)
-    match started_hook, config.isolated_home with
-    | No_hook, (Some _ | None) -> Ok ()
-    | (Hook_to_read _ | Hook_in_force _), Some home
+       given to a home that turns hooks off would never be asked. Without a
+       hook, [Native_none] is what the home itself turns off. *)
+    match started_hook, config.native, config.isolated_home with
+    | No_hook, (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), (Some _ | None)
+      -> Ok ()
+    | No_hook, Runtime_native_tools.Native_none, Some home
+      when Runtime_verification_codex_home.prepared_as
+             Runtime_verification_codex_home.Verification
+             ~home -> Ok ()
+    | No_hook, Runtime_native_tools.Native_none, (Some _ | None) ->
+      Error (Invalid_config "Codex keeps native none only in a private home that turns its tools off")
+    | (Hook_to_read _ | Hook_in_force _)
+      , ( Runtime_native_tools.Native_none | Runtime_native_tools.Native_read
+        | Runtime_native_tools.Native_full )
+      , Some home
       when Runtime_verification_codex_home.prepared_as
              Runtime_verification_codex_home.Asks_first
              ~home -> Ok ()
-    | (Hook_to_read _ | Hook_in_force _), (Some _ | None) ->
+    | (Hook_to_read _ | Hook_in_force _)
+      , ( Runtime_native_tools.Native_none | Runtime_native_tools.Native_read
+        | Runtime_native_tools.Native_full )
+      , (Some _ | None) ->
       Error (Invalid_config "a pre-tool hook needs a private home prepared to ask first")
   in
   (* Under a MASC permissions profile Codex's file-system sandbox helper runs

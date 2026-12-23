@@ -1030,13 +1030,12 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
     session_failure_of_client_error error
 ;;
 
-(* Codex ships its own file tools and neither it nor MASC can switch them
-   off -- [permissions_profile_of_posture] says as much. Under [Native_read]
-   they run in a read-only sandbox, so the model holds a working [Write] and a
-   refused [apply_patch] at the same time and cannot tell them apart until one
-   of them fails. The refusal it meets first is the one it reports: a keeper
-   with an open write path stopped for six hours saying the workspace was
-   read-only.
+(* Codex ships its own patch tool, and no switch removes it. Under
+   [Native_read] it runs in a read-only sandbox, so the model holds a working
+   [Write] and a refused [apply_patch] at the same time and cannot tell them
+   apart until one of them fails. The refusal it meets first is the one it
+   reports: a keeper with an open write path stopped for six hours saying the
+   workspace was read-only.
 
    This states which of the two the session refused. It is a projection of the
    configuration MASC already chose, not an instruction -- what the keeper does
@@ -1122,7 +1121,49 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+(* The CODEX_HOME one attempt runs in. [None] is the account's own.
+
+   A run that takes every tool from MASC (a fork, a patch walk, a completion
+   review) is sent whole and never resumed, so it gets a private home that
+   turns Codex's own tools off, and the home ends with the attempt. The home
+   holds links to the account's login and never a copy: a login Codex
+   refreshes is written to the account home, and removing the home removes
+   the links alone. A cleanup that fails is logged and does not undo the
+   attempt that already finished. A home that cannot be made ends the attempt
+   before anything was sent. *)
+let with_client_home ~keeper_name ~base_path ~required_native_posture ~on_input_never_sent
+    ~(account : Runtime_codex_app_server.authorized_account) run =
+  match required_native_posture with
+  | None | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) -> run None
+  | Some Runtime_native_tools.Native_none ->
+    let refuse detail =
+      on_input_never_sent ();
+      Error (config_error ~field:"codex_app_server.private_home" detail)
+    in
+    (* The switch comes first: it raises when the attempt was already
+       cancelled, and a folder made before it would stay. *)
+    Eio.Switch.run @@ fun home_sw ->
+    (match Filename.temp_dir ~temp_dir:base_path "codex-client-" "" with
+     | exception Sys_error detail -> refuse detail
+     | directory ->
+       Eio.Switch.on_release home_sw (fun () ->
+         match Fs_compat.remove_tree directory with
+         | () -> ()
+         | exception exn ->
+           Llm_provider.Reserved_exn.reraise_if_reserved exn;
+           Log.Keeper.error ~keeper_name "Codex private home cleanup: %s: %s" directory
+             (Printexc.to_string exn));
+       (match
+          Runtime_verification_codex_home.prepare
+            ~source_home:(Runtime_official_account.home (Runtime_account_access.account account))
+            ~directory
+            ()
+        with
+        | Error detail -> refuse detail
+        | Ok home -> run (Some home)))
+;;
+
+let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1242,11 +1283,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         claim_plan
         ~tool_surface_sha256
     in
+    (* A run in a private home starts even when the store holds a settled
+       session under this base path and name, and settles nothing: Codex saves
+       no thread there ([Claim.Unsaved]), as Claude Code saves none of a
+       sessionless input. *)
     let thread_mode =
-      match claim_plan.previous_settlement with
-      | None -> Runtime_codex_app_server.Start
-      | Some { session_id; _ } ->
+      match isolated_home, claim_plan.previous_settlement with
+      | Some (_ : string), (Some _ | None) | None, None -> Runtime_codex_app_server.Start
+      | None, Some { session_id; _ } ->
         Runtime_codex_app_server.Resume { thread_id = session_id }
+    in
+    let thread, session =
+      match isolated_home with
+      | Some (_ : string) -> Runtime_codex_app_server.Ephemeral, Claim.Unsaved
+      | None -> Runtime_codex_app_server.Persistent thread_mode, Claim.Saved
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message = match official_task_reference with
@@ -1464,7 +1514,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     in
     let client_config =
       { Runtime_codex_app_server.cli_path = config.cli_path
-      ; isolated_home = None
+      ; isolated_home
       ; model = config.model
       ; context_window
       ; native = native_posture
@@ -1552,7 +1602,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       (match
          Runtime_codex_app_server.validate_turn
            ~dynamic_tools
-           ~thread:(Runtime_codex_app_server.Persistent thread_mode)
+           ~thread
            ~cwd:process_cwd
            client_config
            ~prompt
@@ -1625,7 +1675,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         host_dynamic_tools
     in
     let* claim =
-      Claim.take found ~session:Claim.Saved ~tool_surface_sha256 ~context_frontier ~raw_trace_run
+      Claim.take found ~session ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
     (* Set when a thread request (thread/start, thread/resume) reaches Codex
        stdin. Setup traffic (initialize, account) is not a context
@@ -1751,7 +1801,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  ~hook_name:"codex_reasoning_effort" ~hook_decision:"admitted"
                  ~hook_detail:(Yojson.Safe.to_string (`Assoc [
                    "model", `String model; "requested", wire requested; "effective", wire effective])) ()))) raw_trace_run)
-         ~thread:(Runtime_codex_app_server.Persistent thread_mode)
+         ~thread
          ~history
          ~developer_context
          ~on_undelivered_tool_result:
@@ -2034,11 +2084,18 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let outcome =
       Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result
     in
-    (* After the store settled, so a refused delete cannot change the turn:
-       the store no longer names these threads and no run resumes them. *)
-    delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd:process_cwd ~account
-      client_config
-      (forgotten_threads ~keeper_name ~visited:(Claim.records claim) ~final:(Claim.held claim));
+    (match session with
+     | Claim.Unsaved ->
+       (* Codex kept no thread, so there is none to delete, and the home the
+          delete would run in ends with this attempt. *)
+       ()
+     | Claim.Saved ->
+       (* After the store settled, so a refused delete cannot change the turn:
+          the store no longer names these threads and no run resumes them. *)
+       delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd:process_cwd ~account
+         client_config
+         (forgotten_threads ~keeper_name ~visited:(Claim.records claim)
+            ~final:(Claim.held claim)));
     outcome
 ;;
 
@@ -2193,7 +2250,10 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        with_client_home ~keeper_name ~base_path ~required_native_posture ~on_input_never_sent
+          ~account
+        @@ fun isolated_home ->
+        run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id

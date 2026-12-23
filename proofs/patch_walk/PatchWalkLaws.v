@@ -75,10 +75,9 @@
       given. A tool the reading leaves out is not covered by its laws, so
       the reading must be of the client that runs, not of its documents.
       The OCaml caller of [admits_walk] does not list a client's tools. It
-      hands over one entry that stands for every tool of the client's own
-      but its session tools: [Surface_asked] when it reads each of them as
-      off or asked, [Surface_unasked] otherwise. So [admits_walk] answers
-      for the client only when that reading is right.
+      hands over one entry that stands for every tool of the client's own,
+      in the least closed state it reads any of them in. So [admits_walk]
+      answers for the client only when that reading is right.
     - That a client asks its hook before every call of a [Surface_asked]
       tool, wherever the call is made from, a session tool's script
       included, and runs a call only on an allow. A hosted tool, which the

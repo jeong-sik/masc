@@ -1,6 +1,8 @@
 (* The read boundary of a Codex Keeper's built-in tools, against a real Codex
    executable (docs/rfc/RFC-a-keeper-built-in-tool-reads-only-its-own-folder.md
-   §1.2, §3.2). In each turn the model calls one built-in tool on one path: a
+   §1.2, §3.2), and what is left of those tools in the private home of a run
+   that takes every tool from MASC (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md).
+   In each turn the model calls one built-in tool on one path: a
    stand-in provider on loopback answers the first model request with the
    call, and the next model request carries what the tool gave back.
 
@@ -114,14 +116,17 @@ let field name = function
   | _ -> None
 ;;
 
-(* The output of the call, as the next model request carries it. *)
+(* The output of the call, as the next model request carries it. A tool the
+   model calls with text and not with JSON answers under a type of its own. *)
 let output_of request =
   match field "input" request with
   | Some (`List items) ->
     List.find_map
       (fun item ->
          match field "type" item, field "call_id" item with
-         | Some (`String "function_call_output"), Some (`String id) when String.equal id call_id ->
+         | ( Some (`String ("function_call_output" | "custom_tool_call_output"))
+           , Some (`String id) )
+           when String.equal id call_id ->
            field "output" item
          | _ -> None)
       items
@@ -150,12 +155,30 @@ let came_back_to_string = function
   | Other json -> "an output this test does not read: " ^ Yojson.Safe.to_string json
 ;;
 
-(* One turn in which the model calls [name] with [arguments]. *)
-let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
+(* The home the client runs in: the account's own, or a private one that turns
+   the tools off, made from it for the turn. *)
+type home =
+  | Account_home
+  | Private_home
+
+let home_of layout = function
+  | Account_home -> Ok layout.codex_home
+  | Private_home ->
+    Runtime_verification_codex_home.prepare ~source_home:layout.codex_home
+      ~directory:(Filename.temp_dir ~temp_dir:layout.private_dir "client-" "")
+      ()
+;;
+
+let function_call name arguments =
+  Provider.Function_call { call_id; name; namespace = None; arguments = `Assoc arguments }
+;;
+
+(* One turn in which the model makes [call]. *)
+let turn ?(home = Account_home) ~env ~cli_path layout ~native ~full_shell_boundary ~call () =
   let output = ref None in
   let answer ~index request =
     if index = 0
-    then [ Provider.Function_call { call_id; name; namespace = None; arguments } ]
+    then [ call ]
     else (
       if Option.is_none !output then output := output_of request;
       [ Provider.Message "done" ])
@@ -167,11 +190,12 @@ let turn ~env ~cli_path layout ~native ~full_shell_boundary ~name ~arguments =
       write_file
         (Filename.concat layout.codex_home "config.toml")
         (account_config ~base_url:(Provider.base_url provider));
+      Result.bind (home_of layout home) @@ fun isolated_home ->
       let clock = Eio.Stdenv.clock env in
       let config =
         { (Client.default_config ()) with
           Client.cli_path
-        ; isolated_home = Some layout.codex_home
+        ; isolated_home = Some isolated_home
         ; model = Some model
         ; native
         ; full_shell_boundary
@@ -226,8 +250,9 @@ let test_the_read_posture_views_only_its_working_folder () =
     Eio_main.run (fun env ->
       let view path =
         turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_read
-          ~full_shell_boundary:None ~name:"view_image"
-          ~arguments:(`Assoc [ "path", `String path ])
+          ~full_shell_boundary:None
+          ~call:(function_call "view_image" [ "path", `String path ])
+          ()
         |> finished
       in
       (match view (Filename.concat layout.cwd "inside.png") with
@@ -238,6 +263,40 @@ let test_the_read_posture_views_only_its_working_folder () =
       | Text _ -> ()
       | (Image | Other _) as other ->
         fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
+;;
+
+(* The private home has no image tool and no shell, on files the read posture
+   could view, and a patch writes nothing in the working folder. *)
+let test_a_private_home_keeps_the_tools_inside_the_session () =
+  let cli_path = cli_path () in
+  with_layout (fun layout ->
+    Eio_main.run (fun env ->
+      let refused ~what call =
+        match
+          turn ~home:Private_home ~env ~cli_path layout
+            ~native:Runtime_native_tools.Native_none ~full_shell_boundary:None ~call ()
+          |> finished
+        with
+        | Text text when not (contains ~mark:inside_mark text) -> ()
+        | (Text _ | Image | Other _) as other ->
+          fail (what ^ " came back as " ^ came_back_to_string other)
+      in
+      refused ~what:"an image in the working folder"
+        (function_call "view_image"
+           [ "path", `String (Filename.concat layout.cwd "inside.png") ]);
+      refused ~what:"a file read by the shell"
+        (function_call "exec_command"
+           [ "cmd", `String ("cat " ^ Filename.quote (Filename.concat layout.cwd "inside.txt")) ]);
+      let written = Filename.concat layout.cwd "written.txt" in
+      refused ~what:"a patch"
+        (Provider.Custom_call
+           { call_id
+           ; name = "apply_patch"
+           ; input =
+               Printf.sprintf "*** Begin Patch\n*** Add File: %s\n+%s\n*** End Patch\n" written
+                 written_mark
+           });
+      check bool "the patch wrote no file" false (Sys.file_exists written)))
 ;;
 
 (* A folder that holds the client's install, as the account home [~/.codex]
@@ -279,8 +338,9 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
         let run command =
           match
             turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
-              ~full_shell_boundary:(Some boundary) ~name:"exec_command"
-              ~arguments:(`Assoc [ "cmd", `String command ])
+              ~full_shell_boundary:(Some boundary)
+              ~call:(function_call "exec_command" [ "cmd", `String command ])
+              ()
             |> finished
           with
           | Text text -> text
@@ -313,6 +373,8 @@ let () =
     [ ( "a real Codex executable"
       , [ test_case "the read posture views only its working folder" `Slow
             test_the_read_posture_views_only_its_working_folder
+        ; test_case "a private home keeps the tools inside the session" `Slow
+            test_a_private_home_keeps_the_tools_inside_the_session
         ; test_case "the full posture's shell works in its folder and reads no refused one" `Slow
             test_the_full_posture_shell_reads_no_refused_folder
         ] )

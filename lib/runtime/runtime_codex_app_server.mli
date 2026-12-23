@@ -106,8 +106,9 @@ type config =
         with, and a link there stops the session. *)
   ; isolated_home : string option
     (** Private CODEX_HOME that {!Runtime_verification_codex_home.prepare}
-        made, for verification or for a client with a hook, with projected
-        auth and provider configuration. Its CLI overrides apply only here. The
+        made, for verification, for a run that takes every tool from MASC or
+        for a client with a hook, with projected auth and provider
+        configuration. Its CLI overrides apply only here. The
         app-server starts with the environment of the authorized account and
         this home as its CODEX_HOME
         ({!Runtime_official_account.private_codex_environment}). [None]
@@ -127,10 +128,15 @@ type config =
         [full_shell_boundary] applied. Both are defined on the client's
         command line and sent as [thread/start]'s [permissions], not values
         of the CLI's [SandboxMode] vocabulary, which belongs to the [sandbox]
-        field this client never sends. Codex cannot disable its built-in
-        tools, so [Native_none] fails as config unless [pre_tool_hook] is
-        set, and [Native_full] fails as config without
-        [full_shell_boundary]. *)
+        field this client never sends. Codex has no switch that removes
+        every built-in tool, so [Native_none] runs under the read profile and
+        fails as config, before the client starts, unless [isolated_home] is
+        a home prepared as {!Runtime_verification_codex_home.Verification}
+        (or, with [pre_tool_hook], as its [Asks_first]). What is left there
+        stays inside the session: codex-cli 0.180.0 refused a write, had no
+        shell, image or web tool, found no MCP server and gave a clock and
+        empty lists (2026-12-23, a stand-in provider on loopback).
+        [Native_full] fails as config without [full_shell_boundary]. *)
   ; pre_tool_hook : trusted_pre_tool_hook option
     (** [Some] starts the client with this hook: no thread starts until Codex
         lists it, alone and trusted, as the one hook before its tool calls,

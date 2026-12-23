@@ -65,28 +65,14 @@ type usage_report =
   | Each_agent_core_response
   | Client_usage_stream
 
-type own_tools =
-  | Closed_by_kind
-  | Closed_by_measurement
-  | Not_closed
-
-let own_tools ~measured = function
-  | Agent_core _ | Claude_code _ | Acp _ -> Closed_by_kind
-  | Codex_app_server _ ->
-    (match (measured : Runtime_codex_asks_first.admitted option) with
-     | Some _ -> Closed_by_measurement
-     | None -> Not_closed)
+let own_tools = function
+  | Agent_core _ -> Patch_walk_laws.Surface_off
+  | Acp _ -> Patch_walk_laws.Surface_asked
+  | Claude_code _ | Codex_app_server _ -> Patch_walk_laws.Surface_session
 ;;
 
-(* The least closed state a tool of the owner's own can be in, its session
-   tools aside. A closed owner has each of them off or asked. *)
-let least_closed = function
-  | Closed_by_kind | Closed_by_measurement -> Patch_walk_laws.Surface_asked
-  | Not_closed -> Patch_walk_laws.Surface_unasked
-;;
-
-let own_tools_closed own =
-  Patch_walk_laws.admits_walk [ () ] (fun () -> least_closed own)
+let own_tools_closed execution =
+  Patch_walk_laws.admits_walk [ () ] (fun () -> own_tools execution)
 ;;
 
 let model_id = function

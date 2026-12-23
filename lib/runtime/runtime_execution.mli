@@ -89,45 +89,29 @@ type usage_report =
   | Each_agent_core_response
   | Client_usage_stream
 
-(** What a run that takes every tool from MASC can count on about the tools
-    an execution owner brings itself, and where MASC knows it from. A tool
-    that stays inside the session of the run is not counted and remains
-    under every answer: Claude Code's [ToolSearch], an ACP client's session
-    tools, Codex's [exec] and [wait]. Claude Code also keeps
-    [ReadMcpResourceTool] when the run has MCP servers; it reads a declared
-    server's resource and changes nothing.
+val own_tools : t -> Patch_walk_laws.surface_state
+(** The least closed state a tool of the execution owner's own is in during a
+    run that takes every tool from MASC ([Runtime_native_tools.Native_none]
+    required by the program).
 
-    - [Closed_by_kind]: the execution kind closes them itself, and MASC
-      reads that from the kind and measures nothing. Agent Core has none.
-      Claude Code leaves them out of the run. An ACP client has them
-      switched off or asks MASC for permission before each call.
-    - [Closed_by_measurement]: the client asks MASC's hook before each
-      call, and a measurement of the client that runs found it
-      ({!Runtime_codex_asks_first.admit}). A Codex client is closed in no
-      other way.
-    - [Not_closed]: a tool of the owner's can run without MASC being
-      asked. *)
-type own_tools =
-  | Closed_by_kind
-  | Closed_by_measurement
-  | Not_closed
+    - Agent Core has none.
+    - An ACP client has them switched off or asks MASC for permission before
+      each call.
+    - Claude Code leaves them out of the run but [ToolSearch], and
+      [ReadMcpResourceTool] when the run has MCP servers, which reads a
+      declared server's resource and changes nothing.
+    - Codex runs in a private home of the run's own, on a thread it does not
+      save, under a read profile that holds file access to an empty working
+      folder. What is left there computes, reads a clock or answers with an
+      empty list ({!Runtime_codex_app_server.config.native}). *)
 
-val own_tools : measured:Runtime_codex_asks_first.admitted option -> t -> own_tools
-(** [measured] is the judgement that admitted the Codex client of this
-    execution, when one was made. Only [Codex_app_server] reads it, and
-    without one it is [Not_closed]. A judgement does not say which
-    executable, model and connection it measured, so the caller pairs it
-    with the execution. Nothing judges a client for a Keeper's turn yet,
-    so every caller passes [None]. *)
-
-val own_tools_closed : own_tools -> bool
+val own_tools_closed : t -> bool
 (** Whether a run that takes every tool from MASC may run on that owner: a
-    guest's turn, a fork, a patch walk, a task completion review. A turn
-    whose Keeper declares [native = "none"] has its [none] kept there too,
-    on every owner but Codex, which runs such a turn at [read] whatever this
-    says.
-    It is [Patch_walk_laws.admits_walk] over one entry that stands for
-    every tool of the owner's own but its session tools. *)
+    fork, a patch walk, a task completion review. It is
+    [Patch_walk_laws.admits_walk] over {!own_tools}. An ordinary turn whose
+    Keeper declares [native = "none"] is not such a run on Codex: it resumes
+    a thread kept in the account home and runs at [read]
+    ([Keeper_native_posture]). *)
 
 val model_id : t -> string option
 val label : t -> string

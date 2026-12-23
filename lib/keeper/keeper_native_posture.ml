@@ -5,12 +5,17 @@ let config_error = Keeper_official_client_context_projection.config_error
 type client =
   { label : string
   ; default : Runtime_native_tools.posture
-  ; none_supported : bool
+  ; none_supported : bool  (** A profile's [none] is kept on ordinary turns. *)
+  ; closes_own_tools : bool  (** A program's [none] is kept. *)
   ; direct_mcp : bool
   }
 
-let supports_none execution =
-  Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
+(* Codex keeps [none] only in a private home that ends with the run. An
+   ordinary turn resumes a thread kept in the account home, so a Keeper that
+   declares [none] runs at [read] there. *)
+let keeps_declared_none = function
+  | Runtime_execution.Codex_app_server _ -> false
+  | Agent_core _ | Claude_code _ | Acp _ -> true
 ;;
 
 (* Only this adapter hands profile servers directly to the client. Tools
@@ -21,7 +26,8 @@ let supports_direct_mcp = function
 ;;
 
 let client label default execution =
-  { label; default; none_supported = supports_none execution
+  { label; default; none_supported = keeps_declared_none execution
+  ; closes_own_tools = Runtime_execution.own_tools_closed execution
   ; direct_mcp = supports_direct_mcp execution }
 ;;
 
@@ -94,11 +100,12 @@ type declaration =
   | Required of Runtime_native_tools.posture
   | Profile of Runtime_native_tools.posture option
 
-let effective ~keeper_name { label = client_label; default; none_supported; _ } declaration =
-  let declared =
+let effective ~keeper_name client declaration =
+  let client_label = client.label in
+  let declared, none_supported =
     match declaration with
-    | Required posture -> posture
-    | Profile value -> Option.value value ~default
+    | Required posture -> posture, client.closes_own_tools
+    | Profile value -> Option.value value ~default:client.default, client.none_supported
   in
   let approval_mode =
     Keeper_tool_approval_mode.resolve (Keeper_tool_approval_mode.shared ()) ~keeper_name
@@ -204,12 +211,13 @@ let floor_error ~allow_fallback ~runtime_id ~declared limit refusal =
 ;;
 
 let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~request ~runtime_id execution =
-  if supports_none execution then Ok ()
-  else
-    match required with
-    | Some Runtime_native_tools.Native_none -> Error (cannot_close runtime_id)
-    | Some (Native_read | Native_full) -> Ok ()
-    | None ->
+  match required with
+  | Some Runtime_native_tools.Native_none ->
+    if Runtime_execution.own_tools_closed execution then Ok () else Error (cannot_close runtime_id)
+  | Some (Native_read | Native_full) -> Ok ()
+  | None ->
+    if keeps_declared_none execution then Ok ()
+    else
       match read_limit ~keeper_name with
       | None -> Ok ()
       | Some (limit, refusal) ->

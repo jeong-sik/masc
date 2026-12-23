@@ -40,11 +40,11 @@ let test_asks_first_home_leaves_hooks_on () =
   check (option bool) "plugins stay off" (Some false) (feature doc "plugins")
 ;;
 
-let test_verification_home_is_unchanged () =
+let test_verification_home_turns_hooks_off_too () =
   let doc = Otoml.Parser.from_string (projected Home.Verification) in
   check (option bool) "hooks is off" (Some false) (feature doc "hooks");
-  check (option bool) "image viewing is not listed" None (feature doc "view_image");
-  check (option bool) "sleep is not listed" None (feature doc "sleep_tool")
+  check (option bool) "image viewing is off" (Some false) (feature doc "view_image");
+  check (option bool) "sleep is off" (Some false) (feature doc "sleep_tool")
 ;;
 
 (* A directory of this test's own. Everything in it is removed afterwards. *)
@@ -773,7 +773,8 @@ let () =
     "runtime_codex_pre_tool_hook"
     [ ( "home"
       , [ test_case "an asks-first home leaves hooks on" `Quick test_asks_first_home_leaves_hooks_on
-        ; test_case "a verification home is unchanged" `Quick test_verification_home_is_unchanged
+        ; test_case "a verification home turns hooks off too" `Quick
+            test_verification_home_turns_hooks_off_too
         ; test_case "a home's purpose is read back" `Quick test_home_purpose_is_read_back
         ; test_case "a home links to the account home's login" `Quick
             test_home_links_to_the_account_login

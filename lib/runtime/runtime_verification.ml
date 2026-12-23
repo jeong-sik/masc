@@ -1016,9 +1016,9 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
           ~directory:cwd_path () with
         | Error detail -> Error (Unavailable (Invalid_configuration detail))
         | Ok isolated_home ->
-        (* Codex rejects Native_none. Native_read is its least supported
-           posture and disables shell/unified_exec in the existing adapter;
-           the only host-declared tool is the private challenge above. *)
+        (* The home turns Codex's own tools off, and the default posture's
+           read profile refuses a write. The only host-declared tool is the
+           private challenge above. *)
         let config =
           { (Runtime_codex_app_server.default_config ()) with
             cli_path = execution.cli_path

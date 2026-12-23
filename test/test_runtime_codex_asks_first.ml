@@ -1014,58 +1014,6 @@ let test_member (label, observation, expected) () =
   check bool label true (List.mem expected (refusals_of observation))
 ;;
 
-(* --- what a judgement changes for the execution owner --- *)
-
-let own_tools =
-  testable
-    (fun formatter (own : Runtime_execution.own_tools) ->
-       Format.pp_print_string
-         formatter
-         (match own with
-          | Runtime_execution.Closed_by_kind -> "closed by kind"
-          | Runtime_execution.Closed_by_measurement -> "closed by measurement"
-          | Runtime_execution.Not_closed -> "not closed"))
-    ( = )
-;;
-
-let test_only_a_judged_codex_is_closed () =
-  let codex =
-    Runtime_execution.Codex_app_server
-      { cli_path = "codex"
-      ; account_home = Masc_test_deps.codex_account ()
-      ; model = None
-      ; timeout_s = 1.0
-      }
-  in
-  match admit base with
-  | Error refusals ->
-    fail (String.concat "; " (List.map Asks_first.refusal_to_string refusals))
-  | Ok admitted ->
-    check
-      own_tools
-      "a Codex client with a judgement that admitted it"
-      Runtime_execution.Closed_by_measurement
-      (Runtime_execution.own_tools ~measured:(Some admitted) codex);
-    check
-      own_tools
-      "a Codex client nobody judged"
-      Runtime_execution.Not_closed
-      (Runtime_execution.own_tools ~measured:None codex)
-;;
-
-let test_a_run_of_masc_tools_alone_needs_closed_own_tools () =
-  check
-    (list bool)
-    "closed by kind, closed by measurement, not closed"
-    [ true; true; false ]
-    (List.map
-       Runtime_execution.own_tools_closed
-       [ Runtime_execution.Closed_by_kind
-       ; Runtime_execution.Closed_by_measurement
-       ; Runtime_execution.Not_closed
-       ])
-;;
-
 let () =
   run
     "Codex asks first"
@@ -1098,11 +1046,5 @@ let () =
       , List.map
           (fun ((label, _, _) as case) -> test_case label `Quick (test_member case))
           member_cases )
-    ; ( "the execution owner"
-      , [ test_case "only a judged Codex client is closed" `Quick
-            test_only_a_judged_codex_is_closed
-        ; test_case "a run of MASC's tools alone needs closed own tools" `Quick
-            test_a_run_of_masc_tools_alone_needs_closed_own_tools
-        ] )
     ]
 ;;

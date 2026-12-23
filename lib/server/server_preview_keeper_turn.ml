@@ -458,7 +458,7 @@ let call_claude
 
 (* An ephemeral thread: Codex writes no rollout and no history for it, as
    the turn writes nothing to the log. The posture is the default of the
-   client, its least one (Native_read): Codex has no Native_none, so the
+   client, its least one on the account's own home (Native_read), so the
    multi-account preview refuses the turn before Codex starts (plan D3c). *)
 let call_codex
       ~env

@@ -1,8 +1,8 @@
 (* A sessionless fork or patch walk is isolated by its base path and name, which do not
    reach a client that saves its sessions in the server's own home: the
    walk's input would stay there after the walk. Claude Code saves nothing
-   of a sessionless input, Codex refuses [Native_none] first, and Agent Core
-   keeps no vendor session. *)
+   of a sessionless input, Codex takes it in a private home on a thread it
+   does not save, and Agent Core keeps no vendor session. *)
 let sessions_stay_in_server_home
     (input_source : Keeper_request_source.t)
     (execution : Runtime_execution.t)
@@ -28,7 +28,7 @@ let can_run_fork ~keeper_name ~runtime_id =
       | None -> false
       | Some candidate ->
         let execution = candidate.Runtime_instance.execution in
-        Runtime_execution.own_tools_closed (Runtime_execution.own_tools ~measured:None execution)
+        Runtime_execution.own_tools_closed execution
         && not (sessions_stay_in_server_home (Sessionless Fork_snapshot) execution))
 ;;
 

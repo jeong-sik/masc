@@ -1285,9 +1285,8 @@ the hook can tell a supplied tool's call from a call of the client's own,
 that a session tool stays inside its session, and what a client keeps or
 starts outside the calls of a run. `Runtime_execution` does not list a
 client's tools: it hands `admits_walk` one entry that stands for every
-tool of the client's own but its session tools, asked when it reads each
-of them as off or asked and unasked otherwise. The answer is the client's
-only when that reading is right. Which lane candidate runs a walk is
+tool of the client's own, in the least closed state it reads any of them
+in. The answer is the client's only when that reading is right. Which lane candidate runs a walk is
 decided in OCaml and is not modelled here.
 
 ### Failure progress

@@ -121,6 +121,12 @@ let the_account_that_sends_the_code_becomes_the_owner () =
   check int "a turn" 1 !(rig.turns)
 ;;
 
+let sender_link zone =
+  let trusted = Result.get_ok (Authz_zone.read zone) in
+  let slack_user_id = slack_id Authz_types.Slack_user_id.of_string sender in
+  fst (Result.get_ok (Authz_slack_link.active_link trusted ~team_id:host_team_id ~slack_user_id))
+;;
+
 let an_unlinked_owner_withdraws_the_notice () =
   with_ownerless @@ fun rig ->
   let person = rig.fixture.admin_user_id in
@@ -128,13 +134,54 @@ let an_unlinked_owner_withdraws_the_notice () =
     (Rig.receipt_label
        (rig.submit_other (direct ~text:(take_code (admin rig)) ~ts:"1710000000.000404" ())));
   let zone = rig.fixture.zone in
-  let trusted = Result.get_ok (Authz_zone.read zone) in
-  let slack_user_id = slack_id Authz_types.Slack_user_id.of_string sender in
-  let link_id, _ =
-    Result.get_ok (Authz_slack_link.active_link trusted ~team_id:host_team_id ~slack_user_id)
-  in
+  let link_id = sender_link zone in
   Rig.check_replaced_notice rig ~replace:(fun () ->
     Result.get_ok (Authz_slack_link.unlink zone ~person link_id))
+;;
+
+let the_same_account_cannot_answer_an_earlier_tool_prompt () =
+  with_ownerless @@ fun rig ->
+  let module Approval = Slack_tool_approval in
+  let keeper_name = Rig.other_keeper and person = rig.fixture.admin_user_id in
+  let zone = rig.fixture.zone and team_id = Some Rig.host_team in
+  let register ts =
+    let message = direct ~text:(take_code (admin rig)) ~ts () in
+    check string "owner code received" "owner_code_sent" (Rig.receipt_label (rig.submit_other message));
+    rig.drain ();
+    check owned_by "same manager and Slack account"
+      (Some (Authz_types.User_id.to_string person, Rig.host_team ^ "/" ^ sender)) (owner rig);
+    Rig.F.slack_owner_link rig.fixture ~keeper:keeper_name |> Authz_record.Hash.to_hex
+  in
+  let registration = register "1710000000.000450" in
+  let approval_id = "ap-before-relink" and channel_id = "D0OWNERCODE" in
+  let message_ts = "1710000000.000451" in
+  let now () = Eio.Time.now rig.clock in
+  Approval.register_prompt ~registration ~approval_id ~keeper_name ~channel_id ~message_ts
+    ~tool_call_id:"tc-before-relink" ~tool_call_name:"keeper_shell" ~now:(now ()) ();
+  Fun.protect ~finally:(fun () -> Approval.remove_prompt ~approval_id) @@ fun () ->
+  Result.get_ok (Authz_slack_link.unlink zone ~person (sender_link zone));
+  check owned_by "link ended" None (owner rig);
+  let current = register "1710000000.000452" in
+  check bool "a new registration for the same app" false (String.equal registration current);
+  let prompt () = Option.get (Approval.find_prompt ~approval_id ~now:(now ())) in
+  let refuse decision =
+    let before = prompt () in
+    rig.notice_checks := [];
+    let click = Gw.Tool_approval_action
+      { channel_id; message_ts; thread_ts = None; user_id = sender; keeper_name; approval_id
+      ; decision; team_id; user_team_id = team_id }
+    in
+    check string "earlier button refused" "sender_not_allowed" (Rig.receipt_label (rig.submit_other click));
+    check bool "the current owner can receive the explanation" true (Rig.notice_check rig ());
+    check bool "the click did not settle the prompt" true (prompt () = before)
+  in
+  refuse Approval.Approve;
+  ignore (Approval.mark_timed_out ~approval_id ~now:(now ()) ~ttl_sec:Masc.Keeper_late_approval.ttl_sec);
+  (match (prompt ()).settlement with
+   | Approval.Timed_out_pending_late _ -> ()
+   | Open | Settled_via_slack _ -> fail "expected a prompt waiting for a late answer");
+  refuse Approval.Deny;
+  check int "no turn" 0 !(rig.turns)
 ;;
 
 (* Messages through an app that replaced the registered one are not read. An
@@ -282,6 +329,8 @@ let cases =
       the_account_that_sends_the_code_becomes_the_owner
   ; test_case "an owner whose account is unlinked withdraws the notice" `Quick
       an_unlinked_owner_withdraws_the_notice
+  ; test_case "relinking the same account cannot revive a tool approval button" `Quick
+      the_same_account_cannot_answer_an_earlier_tool_prompt
   ; test_case "the owner registers the app that replaced theirs" `Quick
       the_owner_registers_the_app_that_replaced_theirs
   ; test_case "a code of a person who does not manage the Keeper registers nobody" `Quick

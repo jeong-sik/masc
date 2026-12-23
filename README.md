@@ -286,7 +286,9 @@ declarations are left as they are, and no browser route works. See
 server, and writes an MCP bearer to `.masc/config/mcp-client.env`. It starts
 no Keeper and needs no provider key. `--team classic` seeds a Keeper preset
 that uses the configured default runtime and needs that runtime’s credentials.
-The fresh quickstart configuration uses `OLLAMA_CLOUD_API_KEY`.
+The fresh quickstart configuration defaults to `[runtime.orders.main]` over
+`claude-code` and `codex` (or connect another provider via `masc setup` /
+`masc models connect`).
 
 To rebuild and restart a running source TUI, inspect the target processes first:
 

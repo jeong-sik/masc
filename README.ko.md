@@ -253,11 +253,23 @@ git fetch origin main && scripts/install-local-build.sh --from origin/main
 [저장 상태 배포 검사](docs/guides/DURABLE-STORE-HARD-CUT.md)에 절차가 있습니다.
 `masc restart`는 기동 검사를 하며, 전체 기록을 감사하지는 않습니다.
 
+브라우저 경로는 브라우저 Lane Add-on에서 실행되므로, 스크립트는
+`masc-native-addon-launcher`, `masc-browser-addon-worker`, `masc-addon-worker`도
+같은 설치 경로에 함께 빌드해 설치합니다. 설치된 `masc`는 이어서 작업 공간에
+`masc browser-lane-setup --mode addon`을 실행합니다. 작업 공간이 ego lite를 쓰면
+빌드에 포함된 패키지를 `.masc/packages/browser-ego`에 쓰고, 작업 공간에 선언이
+없을 때 `browser-ego.toml`에 선언을 추가합니다. 서버는 시작할 때 이를 연결합니다.
+Add-on을 빼려면 `--no-browser-addon`을 넘기세요. 해당 프로그램은 빌드·설치하지
+않고 작업 공간 선언도 건드리지 않으며, 브라우저 경로는 동작하지 않습니다.
+[브라우저 Add-on 설정](addons/browser/README.md)을 참고하세요.
+
 `./quickstart.sh`는 `~/masc-quickstart` 아래에 작업 공간을 만들고, 서버를
 띄우고, MCP bearer를 `.masc/config/mcp-client.env`에 씁니다. Keeper는 띄우지
 않고 프로바이더 키도 필요 없습니다. `--team classic`으로 만드는 Keeper 프리셋은
 설정된 기본 런타임을 사용하므로 해당 런타임의 인증 정보가 필요합니다.
-새 quickstart 기본 설정은 `OLLAMA_CLOUD_API_KEY`를 사용합니다.
+새 quickstart 기본 설정은 `claude-code`와 `codex`로 구성된
+`[runtime.orders.main]`을 기본값으로 씁니다(다른 공급자는 `masc setup`이나
+`masc models connect`로 연결합니다).
 
 </details>
 
@@ -395,7 +407,12 @@ curl -fsS -H "Authorization: Bearer $MASC_TOKEN" http://127.0.0.1:8935/health \
 | `masc-tui --base-path <dir>` | TUI를 명시적으로 실행 |
 | `masc dashboard --base-path <dir>` | 이 컴퓨터의 브라우저로 대시보드를 로그인된 채 열기 |
 | `masc doctor --base-path <dir>` | 모델을 띄우거나 파일을 바꾸지 않고 작업 공간·모델·샌드박스 준비 상태 확인 |
+| `masc browser-lane-setup` | 브라우저 레인 설정(`addon` 또는 `ego`) |
+| `masc web-search-setup --base-path <dir>` | 작업 공간 웹 검색 확인·설정(`searxng`, `zai` 등) |
 | `masc --help` | 명령 목록. 자세한 옵션은 `<command> --help` |
+
+작업 공간 임대(lease)와 포트 점유 동작은
+[서버 기동 소유권](docs/guides/server-startup-ownership.md)을 참고하세요.
 
 포트에 응답하는 서버가 없으면 TUI가 로컬 서버를 시작합니다(`--no-auto-start`로 끌 수 있음).
 `masc start`나 `masc setup`으로 별도 실행한 서버는 `Ctrl+Q`로 TUI를 닫아도 계속 실행되어
@@ -423,6 +440,7 @@ Keeper가 작업을 이어갈 수 있으며, TUI가 자동 시작해 소유한 �
 |---|---|
 | 설치, 업그레이드, 작업 공간 복구 | [설치 가이드](docs/INSTALL.ko.md) |
 | 대시보드·TUI·MCP 클라이언트에 로그인하기 | [로그인하기](docs/guides/sign-in.ko.md) |
+| 다른 사람이 로그인해 자기 구독으로 Keeper 실행하기 | [계정 서버 설정](docs/guides/account-server-setup.md) · [초대](docs/guides/account-server-invitations.md) · [개인 MCP](docs/guides/account-server-mcp.md) |
 | 터미널 인터페이스 익히기 | [TUI 가이드](docs/TUI-GUIDE.md) |
 | 내 에이전트 연결하기 | [MCP 템플릿](docs/MCP-TEMPLATE.md) |
 | Keeper 설정과 운영 | [Keeper 매뉴얼](docs/KEEPER-USER-MANUAL.ko.md) · [파일 모델](docs/KEEPER-FILE-MODEL.md) |

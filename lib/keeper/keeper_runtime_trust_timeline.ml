@@ -105,19 +105,7 @@ type timeline_call =
   ; at : float
   }
 
-let unique_time key json =
-  match Keeper_row_facts.unique_member key json with
-  | Some (`Float ts) when Float.is_finite ts -> Some ts
-  | Some (`Int ts) -> Some (float_of_int ts)
-  | Some (`Float _ | `Null | `Assoc _ | `Bool _ | `List _ | `Intlit _ | `String _)
-  | None -> None
-;;
-
-let tool_time json =
-  match unique_time "ts" json with
-  | Some ts when Keeper_memory_time.displayable ts -> Some ts
-  | Some _ | None -> None
-;;
+let tool_time = Keeper_row_facts.unique_time "ts"
 
 let timeline_call json =
   match tool_time json, json_string_opt_member "tool" json with
@@ -148,7 +136,7 @@ let timeline_call json =
 ;;
 
 let live_pending_approval_timeline_event json =
-  match json_float_opt_member "requested_at" json with
+  match Keeper_row_facts.unique_time "requested_at" json with
   | None -> None
   | Some ts_unix ->
       let tool_name =
@@ -175,7 +163,7 @@ let live_pending_approval_timeline_event json =
            ())
 
 let approval_event_timeline_event json =
-  match json_float_opt_member "ts" json, json_string_opt_member "event" json with
+  match Keeper_row_facts.unique_time "ts" json, json_string_opt_member "event" json with
   | Some ts_unix, Some event ->
       let tool_name =
         json_string_opt_member "tool" json |> Option.value ~default:"tool"
@@ -303,18 +291,15 @@ let approval_event_timeline_event json =
   | _ -> None
 
 let decision_time json =
-  match unique_time "ts_unix" json with
+  match Keeper_row_facts.unique_time "ts_unix" json with
   | Some ts when ts > 0. -> Some ts
   | Some _ | None -> None
 ;;
 
 let receipt_time json =
-  match Keeper_row_facts.unique_member "ended_at" json with
-  | Some (`String at) ->
-    (match Masc_domain.parse_iso8601_opt at with
-     | Some ts when Float.is_finite ts && ts > 0. -> Some ts
-     | Some _ | None -> None)
-  | None | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) -> None
+  match Keeper_row_facts.receipt_end json with
+  | Some (ts, _) when ts > 0. -> Some ts
+  | Some _ | None -> None
 ;;
 
 let decision_timeline_event ?next_human_action json =
@@ -334,7 +319,7 @@ let decision_timeline_event ?next_human_action json =
 ;;
 
 let transition_timeline_event json =
-  match json_float_opt_member "wall_clock_at_decision" json with
+  match Keeper_row_facts.unique_time "wall_clock_at_decision" json with
   | None -> None
   | Some ts_unix ->
       let prev_phase =

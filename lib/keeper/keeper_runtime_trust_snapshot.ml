@@ -500,8 +500,8 @@ let runtime_blocker_timeline_event ~observed_at_unix ~meta ~next_human_action
     (fun (blocker : Keeper_status_bridge.runtime_blocker_observation) ->
        let ts_unix, observation_only =
          match blocker.failed_at_unix with
-         | Some failed_at_unix -> failed_at_unix, false
-         | None -> observed_at_unix, true
+         | Some at when Keeper_memory_time.displayable at -> at, false
+         | Some _ | None -> observed_at_unix, true
        in
        blocker_timeline_event ~ts_unix ~observed_at_unix
          ~runtime_blocker:(Some blocker.surface)

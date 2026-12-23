@@ -1019,6 +1019,8 @@ let test_older_legacy_decision () =
   write_completed_decision config name 90 ~ts:1_700_000_000.;
   append (effect_receipt ~trace ~turn:7 ~ended_at:"2026-06-01T00:00:07Z"
     ~reason:"terminal_effect_failed" ~code:"success");
+  check_effect_turn ~turn:7 ~code:"success" (observe ());
+  write_completed_decision config name 90 ~ts:1e18;
   check_effect_turn ~turn:7 ~code:"success" (observe ())
 ;;
 
@@ -2065,6 +2067,13 @@ let test_current_decision_events () =
 
 let test_decision_event_requires_writer_evidence () =
   let module Timeline = Masc.Keeper_runtime_trust_timeline in
+  let missing label projected = Alcotest.(check bool) label true (Option.is_none projected) in
+  missing "pending approval with no valid time"
+    (Timeline.live_pending_approval_timeline_event (`Assoc [ "requested_at", `Float 1e18 ]));
+  missing "approval audit with no valid time"
+    (Timeline.approval_event_timeline_event (`Assoc [ "event", `String "pending"; "ts", `Float 1e18 ]));
+  missing "transition with no valid time"
+    (Timeline.transition_timeline_event (`Assoc [ "wall_clock_at_decision", `Int max_int ]));
   let event = "event", `String "turn" and turn = "turn_id", `Int 3 in
   let outcome = "outcome", `String (Keeper_decision_outcome.to_string Success) in
   let at = "ts_unix", `Float 1_700_000_000. and old = "wall_clock", `Float 1_700_000_000. in
@@ -2073,6 +2082,8 @@ let test_decision_event_requires_writer_evidence () =
       (Option.is_none (Timeline.decision_timeline_event (`Assoc fields))))
     [ [old; "turn_verdict", `String "run"; turn]
     ; [event; outcome; turn; old]
+    ; [event; outcome; turn; "ts_unix", `Float 1e18]
+    ; [event; outcome; turn; "ts_unix", `Int max_int]
     ; [event; outcome; turn; at; at]
     ; [event; outcome; at; turn; turn]
     ; [event; outcome; at; turn; outcome]

@@ -1,0 +1,8 @@
+;; Pure Rocq-extracted rules for which Space of the ego browser a worker opens,
+;; makes or claims (proofs/browser_space/BrowserSpaceLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_browser_space_laws)
+ (public_name masc.browser_space_laws)
+ (wrapped false))

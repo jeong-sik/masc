@@ -4,5 +4,5 @@
  (name browser_configuration)
  (public_name masc.browser_configuration)
  (wrapped false)
- (libraries otoml yojson masc.runtime_toml_namespace)
+ (libraries otoml yojson masc.runtime_toml_namespace masc.browser_space_laws)
  (preprocess (pps ppx_deriving.show ppx_deriving.eq)))

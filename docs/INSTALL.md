@@ -290,7 +290,8 @@ They are outside this installation and verification scope.
   `OPENROUTER_API_KEY`;
 - the models of a server that answers on this computer, such as Ollama.
 
-Logins and keys start marked, and local models do not. Enter connects what is
+Logins and keys start marked. A local model, an account that was switched off
+and a second way to the same login or key do not. Enter connects what is
 marked. **Connect something else…** lists every service: an official client is
 installed if it is missing and signed in there, a key is typed where it is not
 shown, and a server of your own takes its address and then its key, if it needs

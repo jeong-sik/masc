@@ -131,7 +131,7 @@
   flex-wrap: wrap;
 }
 
-.ap-provider-verify-field {
+.ap-provider-verify-group {
   display: flex;
   flex-direction: column;
   flex: 1 1 140px;
@@ -141,7 +141,7 @@
   font-size: var(--fs-12);
 }
 
-.ap-provider-verify-field--model {
+.ap-provider-verify-group--model {
   flex: 2 1 200px;
 }
 
@@ -184,7 +184,7 @@
     touch-action: manipulation;
   }
 
-  .ap-provider-verify-field .ap-select {
+  .ap-provider-verify-group .ap-select {
     min-height: var(--mobile-touch-target-min);
     font-size: var(--fs-16);
   }

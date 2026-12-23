@@ -81,14 +81,14 @@ function ChoiceForm({ models, onCheck, onClose }: ChoiceFormProps): ReactElement
         })
       }}
     >
-      <label className="ap-provider-verify-field ap-provider-verify-field--model">
+      <label className="ap-provider-verify-group ap-provider-verify-group--model">
         <span>${resolveCopy({ ko: '검증할 모델', en: 'Model to check' })}</span>
         <select className="ap-select" value=${chosen.model} onChange=${(ev: SyntheticEvent<HTMLSelectElement>) => chooseModel(ev.currentTarget.value)}>
           ${models.map((offered) => html`<option key=${offered.model} value=${offered.model}>${offered.model}</option>`)}
         </select>
       </label>
       ${efforts.length > 0 && html`
-        <label className="ap-provider-verify-field">
+        <label className="ap-provider-verify-group">
           <span>${resolveCopy({ ko: '추론 강도', en: 'Effort' })}</span>
           <select
             className="ap-select"
@@ -102,7 +102,7 @@ function ChoiceForm({ models, onCheck, onClose }: ChoiceFormProps): ReactElement
         </label>
       `}
       ${chosen.thinkingSwitch && html`
-        <label className="ap-provider-verify-field">
+        <label className="ap-provider-verify-group">
           <span>${resolveCopy({ ko: '생각하기', en: 'Thinking' })}</span>
           <select className="ap-select" value=${thinking} onChange=${(ev: SyntheticEvent<HTMLSelectElement>) => setThinking(ev.currentTarget.value)}>
             <option value=${UP_TO_SERVICE}>${upToService()}</option>

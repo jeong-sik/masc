@@ -635,7 +635,8 @@ let project_turn ~meta (raw : _ raw_observations) =
           Option.map (fun blocker -> blocker.Keeper_status_bridge.blocker_class) runtime_blocker
       ; receipt_operator_disposition
       ; status_attention = raw.attention
-      ; terminal_next_human_action = next_action
+      ; terminal
+      ; turn_issue = raw.turn.issue
       }
   in
   let approval =
@@ -764,10 +765,17 @@ let summary_observation_inner ~read_pending ~read_approval_audit ~read_call ~pro
   let pending = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
+  let turn =
+    match raw.turn.issue with
+    | None -> Dashboard_projection_read.Complete
+    | Some issue -> Partial (Turn.issue_to_wire issue)
+  in
   { Dashboard_projection_read.json =
       summary_json_of_raw ~latest_tool_call ~recent_tool_calls_unavailable ~meta raw
   ; next_deadline_unix = None
-  ; completeness = Dashboard_projection_read.combine_completeness calls pending }
+  ; completeness =
+      Dashboard_projection_read.combine_completeness turn
+        (Dashboard_projection_read.combine_completeness calls pending) }
 ;;
 
 let read_approval_audit (config : Workspace.config) ~n keeper_name =
@@ -961,6 +969,7 @@ let read_snapshot ~read_pending ~(config : Workspace.config) ~(meta : keeper_met
   let raw = collect_raw_snapshot_with_pending_reader ~read_pending ~config ~meta in
   let complete =
     Option.is_none raw.calls.unavailable
+    && Option.is_none raw.observations.turn.issue
     && Option.is_none raw.observations.pending_approval_projection.error
   in
   snapshot_json_of_raw ~meta raw, complete

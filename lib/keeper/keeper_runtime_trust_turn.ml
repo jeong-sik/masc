@@ -2,6 +2,19 @@ open Keeper_runtime_trust_timeline
 module Receipt = Keeper_execution_receipt
 module Terminal = Keeper_turn_terminal
 
+type issue = Invalid_receipt_disposition | Invalid_decision_terminal
+
+let issue_to_wire = function
+  | Invalid_receipt_disposition -> "invalid_receipt_disposition"
+  | Invalid_decision_terminal -> "invalid_decision_terminal"
+;;
+
+let next_action ~disposition ~(terminal : Terminal.t option) =
+  match Option.bind disposition Receipt.effect_review_of_disposition with
+  | Some _ -> Some Keeper_turn_disposition.effect_review_action
+  | None -> Option.bind terminal (fun reason -> reason.next_action)
+;;
+
 type t =
   { decision : Yojson.Safe.t option
   ; receipt : Keeper_execution_receipt.observed_row option
@@ -10,6 +23,7 @@ type t =
        * Keeper_execution_receipt.operator_disposition_reason) option
   ; turn_id : int option
   ; selected_model : string option
+  ; issue : issue option
   ; terminal : Keeper_turn_terminal.t option
   ; next_action : string option
   ; terminal_event : Yojson.Safe.t option
@@ -56,8 +70,28 @@ let compare_rows decision receipt =
   | _ -> by_time ()
 ;;
 
+(* A legacy row may omit a verdict. An explicit but unreadable one is
+   evidence of a failed read, including duplicate fields. *)
 let from_decision json =
-  Terminal.of_json (json_member "terminal_reason" json)
+  let key = "terminal_reason" in
+  match Keeper_row_facts.unique_member key json with
+  | Some `Null -> Ok None
+  | Some value ->
+    (match Terminal.of_json value with
+     | Some terminal -> Ok (Some terminal)
+     | None -> Error Invalid_decision_terminal)
+  | None ->
+    match json with
+    | `Assoc fields when List.mem_assoc key fields -> Error Invalid_decision_terminal
+    | _ -> Ok None
+;;
+
+let receipt_issue (row : Receipt.observed_row) =
+  match row.json with
+  | `Assoc fields when List.mem_assoc "operator_disposition" fields
+                       || List.mem_assoc "operator_disposition_reason" fields ->
+    Some Invalid_receipt_disposition
+  | _ -> None
 ;;
 
 let from_receipt ~review json =
@@ -128,20 +162,27 @@ let select ~trace_id ~decision ~receipt =
     Option.bind receipt (fun (row, stamp) ->
       Option.map (fun reason -> row.json, stamp, reason) (from_receipt ~review row.json))
   in
+  let from_log, log_issue =
+    match decision with
+    | None -> None, None
+    | Some (json, stamp) ->
+      match from_decision json with
+      | Error issue -> None, Some issue
+      | Ok reason -> Option.map (fun reason -> json, stamp, reason) reason, None
+  in
+  let issue =
+    match receipt, disposition with
+    | Some (row, _), None ->
+      (match receipt_issue row with Some _ as issue -> issue | None -> log_issue)
+    | _ -> log_issue
+  in
   let source =
-    match review, decision with
-    | None, Some (json, stamp) ->
-      (match from_decision json with
-       | Some reason -> Some (json, stamp, reason)
-       | None -> receipt_terminal ())
+    match review, from_log with
+    | None, Some _ -> from_log
     | Some _, _ | None, None -> receipt_terminal ()
   in
   let terminal = Option.map (fun (_, _, reason) -> reason) source in
-  let next_action =
-    match review with
-    | Some _ -> Some Keeper_turn_disposition.effect_review_action
-    | None -> Option.bind terminal (fun reason -> reason.next_action)
-  in
+  let next_action = next_action ~disposition ~terminal in
   let turn_id =
     match decision, receipt with
     | Some (_, stamp), _ | None, Some (_, stamp) -> stamp.number
@@ -158,6 +199,7 @@ let select ~trace_id ~decision ~receipt =
   ; disposition
   ; turn_id
   ; selected_model
+  ; issue
   ; terminal
   ; next_action
   ; terminal_event = Option.bind source (fun (json, stamp, reason) -> terminal_event json stamp reason)

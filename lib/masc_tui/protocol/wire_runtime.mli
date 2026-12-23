@@ -1736,10 +1736,21 @@ type preset_detail = {
         could not read runtime.toml, or take a job out of it. *)
 }
 
+(** What the server says of a file it did replace. *)
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+      (** Whether the file lasts a crash is not known. *)
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+      (** The internal jobs go by the settings from before, and why. *)
+  | Preset_jobs_idle of string  (** No internal job runs yet, and why. *)
+
 type preset_runtime_outcome =
   | Preset_runtime_unchanged
-  | Preset_runtime_committed of { comments_lost : bool }
-      (** [comments_lost]: comments stood in what was rewritten. *)
+  | Preset_runtime_committed of {
+      comments_lost : bool;  (** Comments stood in what was rewritten. *)
+      warnings : preset_runtime_warning list;
+    }
 
 type preset_restore_report = {
   restored : string;

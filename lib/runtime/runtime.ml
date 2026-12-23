@@ -4865,7 +4865,7 @@ let undo_that_saves ~path ~text config undo =
 ;;
 
 (* [plan] also answers with what only it knows of the change. *)
-let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
+let commit_models_plan ?replace_file ?runtime_config_path ~expected_source_revision plan =
   let failed detail = Models_edit_failed detail in
   let* path = runtime_config_path_result ?runtime_config_path () |> Result.map_error failed in
   let* locked =
@@ -4893,6 +4893,7 @@ let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
       let* () = admit_change ~on_disk:config ~order_names after in
       let+ receipt =
         commit_checked_text_locked
+          ?replace_file
           ~called:(Filename.basename path)
           ~order_names
           ~runtime_config_path:path
@@ -4924,8 +4925,8 @@ let commit_models_plan ?runtime_config_path ~expected_source_revision plan =
     Error error
 ;;
 
-let edit_models ?runtime_config_path ~expected_source_revision changes =
-  commit_models_plan ?runtime_config_path ~expected_source_revision (fun ~content config ->
+let edit_models ?replace_file ?runtime_config_path ~expected_source_revision changes =
+  commit_models_plan ?replace_file ?runtime_config_path ~expected_source_revision (fun ~content config ->
     Runtime_models_edit.plan ~content config changes |> Result.map (fun plan -> plan, ()))
   |> Result.map fst
 ;;

@@ -8,7 +8,7 @@
 
 ## 프리셋의 기본 프롬프트 기준
 
-프리셋은 override, Keeper 지시문, 런타임 배정을 저장한다. 저장할 때 등록된 기본
+프리셋은 override, Keeper 지시문, Keeper마다 쓰는 순서와 내부 작업의 설정(칸, 켜고 끄기, 출력 한도)을 저장한다. 저장할 때 등록된 기본
 프롬프트 본문과 fragment 슬롯의 SHA-256도 `manifest.json`의 `default_revisions`에
 기록한다. override가 없는 프롬프트도 포함하며 Markdown frontmatter는 해시에서 제외한다.
 기본 Markdown 본문 자체는 프리셋으로 저장하거나 복원하지 않는다.
@@ -57,7 +57,7 @@ keeper.md ### world.frame.frame
 
 `world.frame.frame` 이 맨 앞에 있는 이유가 있다. `### Your Recent Board Posts` 만 보면 keeper 가 자기가 조회한 결과로 읽고 "보드를 확인했다"고 보고한다. 런타임이 모아준 것이라고 먼저 말해야 그 구분이 생긴다.
 
-Claude Code·Codex 처럼 공식 클라이언트 세션을 이어 쓰는 런타임은 보낸 프롬프트를 세션이 전부 기억한다. 그래서 이어 쓸 때는 지난번과 글자까지 같은 층을 다시 보내지 않고, `world.frame.unchanged_sections` 한 줄로 그 층 이름만 알린다. 이번 턴에 도착한 것(트리거, 대기 메시지, 보드 활동 같은 층)은 같아도 늘 다시 보낸다. 새 세션이거나 클라이언트가 대화를 압축했으면 모든 층을 다시 보낸다.
+Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보낸 프롬프트를 세션이 전부 기억한다. 그래서 이어 쓸 때는 지난번과 글자까지 같은 층을 다시 보내지 않고, `world.frame.unchanged_sections` 한 줄로 그 층 이름만 알린다. 이번 턴에 도착한 것(트리거, 대기 메시지, 보드 활동 같은 층)은 같아도 늘 다시 보낸다. 새 세션이거나 클라이언트가 대화를 압축했으면 모든 층을 다시 보낸다.
 
 | 슬롯 그룹 | 무엇 |
 |---|---|
@@ -86,7 +86,7 @@ Claude Code·Codex 처럼 공식 클라이언트 세션을 이어 쓰는 런타�
 | `judge.md ### board` | `keeper/keeper_board_attention_exact_flow.ml` | system |
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
 | `fusion.judge.md` | `fusion/fusion_judge.ml` — 패널 답을 읽는 심판과, 앞 심판의 종합도 읽는 메타 심판 | system. 둘이 같은 `output` 슬롯을 공유 |
-| `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 기여 평가 레인 | system / user |
+| `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 보상의 기여 평가 | system / user |
 | `exec_policy.md`, `subset_rewrite.md` | Shell IR 정책 판정 및 재작성 | system |
 | `agent_core.md` | agent core 기본 프롬프트 슬롯 | system |
 | `tool_guidance.md`, `tool_help.md`, `mcp.tool_help.md` | 도구 사용 안내 및 도움말 텍스트 | 도구 설명 / 결과 보조 |

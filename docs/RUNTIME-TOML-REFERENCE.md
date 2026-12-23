@@ -2,68 +2,77 @@
 status: reference
 ---
 
-# Runtime TOML Reference — providers, models, bindings, lanes, media readers
+# Runtime TOML Reference — accounts, services, orders, jobs, media readers
 
-Key-by-key reference for the provider-to-lane axis of
-`<base-path>/.masc/config/runtime.toml`: `[providers.<id>]`, `[models.<id>]`,
-binding tables `[<provider>.<model>]`, `[runtime]` orders and lanes, exact-output lanes,
-`[runtime.assignments]`, and `[[media_readers]]` declarations.
+Every key of `<base-path>/.masc/config/runtime.toml` that decides which model
+answers, and with which account:
 
-Workspace administrators can add and edit declarations in **Runtime → Config**
-in the Dashboard, or press **Ctrl+E** in the TUI Runtime workspace to open the
-connected server's source in `$EDITOR`. The server validates the TOML and
-checks the source path and revision at save time. The Dashboard offers a
-preview before saving.
+- `[providers.<account>]` — an account: a login, a key or a server (§2)
+- `[runtime.services.<service>]` — the accounts and models of a service (§3)
+- `[runtime.orders.<order>]` — who answers first, and who next (§4)
+- `[runtime]`, `[runtime.assignments]`, `[runtime.media]` — who uses which order (§5)
+- `[runtime.exact_output_lanes.<job>]`, `[runtime.addon_exact_lanes]` — MASC's own
+  jobs (§6)
+- `[[media_readers]]` — external reader declarations (§10)
+
+[guides/models.md](guides/models.md) explains how these work together and how to
+change them on a screen. This page is for editing the file by hand.
+
+Workspace administrators can edit the whole file under
+**Settings → 고급 · TOML / 실시간 파라미터** in the Dashboard, or press **Ctrl+E** in
+the TUI Runtime workspace to open the connected server's source in `$EDITOR`. The
+server validates the TOML and checks the source path and revision at save time. The
+Dashboard offers a preview before saving.
 
 Related documents, so this one does not repeat them:
 
 - Reload semantics per section: [TOML-RELOAD-MATRIX.md](TOML-RELOAD-MATRIX.md)
-- Keeper runtime selection and context-window precedence:
-  [spec/14-configuration.md](spec/14-configuration.md) §3
-- Native MiniMax Responses candidate setup and limits:
+- Which order a Keeper is on: [spec/14-configuration.md](spec/14-configuration.md) §3
+- Native MiniMax Responses setup and limits:
   [guides/minimax-responses.md](guides/minimax-responses.md)
 - Environment variables the server reads at boot: [ENV-CONTRACT.md](ENV-CONTRACT.md)
 
-Every rule below cites the source that enforces it. Parser:
-`lib/runtime/runtime_toml.ml`; adapter: `lib/runtime/runtime_adapter.ml`;
-catalog: `packages/agent_core/models.toml` with
-`packages/agent_core/lib/llm_provider/{model_catalog,model_provider_catalog,capabilities}.ml`.
+An unknown key in any of these tables refuses the file. The server also reads files
+that say which model answers in `[models]`, `[<account>.<model>]` and `[runtime.lanes]`
+tables. Their keys, and what refuses them, are in
+[this page as of 0.88.0](https://github.com/jeong-sik/masc/blob/v0.88.0/docs/RUNTIME-TOML-REFERENCE.md);
+the `[model_sets.<name>]` table an account takes with `model-set` is in that version's
+[config/runtime.toml](https://github.com/jeong-sik/masc/blob/v0.88.0/config/runtime.toml).
+The readers are
+`lib/runtime/runtime_toml_providers.ml` (§2), `runtime_toml_services.ml` (§3),
+`runtime_toml_orders.ml` (§4 to §6) and `runtime_toml.ml` (§5, §6); the ranges of
+numbers are in `runtime_number_key.ml`, and what each protocol can carry in
+`runtime_adapter.ml`.
 
-## 1. Division of labor with the AGENT_CORE catalog
+## 1. What MASC knows without the file
 
-The catalog (`packages/agent_core/models.toml`) and `runtime.toml` answer
-different questions. Knowing which side owns a fact decides what you write.
+Two files are built into the server. They say what a service and its models are,
+and `runtime.toml` says what they cannot know.
 
-| Fact | Owner |
+| Fact | Where it is |
 | --- | --- |
-| Provider dialect (`kind`), request path, default API-key env | catalog `[[providers]]` row with a matching `id` (`request-path` may still override the row's path, §2) |
-| Model context window, output ceiling, effort ladder, pricing, thinking-control policy | catalog `[[models]]` rows, matched by longest `id_prefix` |
-| Endpoint URL, credentials, timeouts, concurrency | `runtime.toml` |
+| Dialect (`kind`) and request path of an HTTP service, and whether it takes a key | model catalog, `packages/agent_core/models.toml`: the `[[providers]]` row with that `id` (`request-path` may still override the row's path, §2) |
+| Context window, output ceiling, effort levels, price and reasoning control of a model | model catalog: the `[[models]]` row of that model at that service |
+| Models of an ACP client, with the windows and effort levels the catalog has no row for, and which of Antigravity's two quotas a model draws on | `config/model-services.toml` |
+| Address, login or key, timeouts, how many calls at once, which account and model answer | `runtime.toml` |
 
-A provider whose `id` equals a catalog `[[providers]]` `id` is *catalogued*:
-the catalog row answers its dialect, request path, and default credential env,
-and — when the row declares served bare families such as
-`serves_bare_rows = ["claude-"]` — matching bare model rows also answer lookups
-for it. The original row's `id_prefix` must belong to a declared family; a
-requested model name alone does not grant authority (the native `claude` provider
-reads the `claude-*` rows this way; before that declaration it fell to the
-Anthropic preset and refused every reasoning effort, #37849).
+An HTTP account is *catalogued* when its id, or its `catalog-provider`, equals the
+`id` of a `[[providers]]` row. The row then answers its dialect, its request path
+and whether it takes a key. A model is looked up by its whole id, in upper or lower
+case: first the row written for that service (`provider_name`), then a row all
+services share, when the service's row lists the model in `serves_bare_models`. An
+id with something added to it, such as a release date or a quantization, is another
+model: it needs a row of its own, or a table in this file (§3).
 
-`kind` is writable **only** for an HTTP endpoint the catalog has no row for
-(an install-wizard provider id carries a hash, so no catalog row can match it).
-Everywhere else a written `kind` is refused at load — see §9.
+`kind` is writable **only** for an HTTP endpoint the catalog has no row for.
+Everywhere else a written `kind` is refused — see §9.
 
-Context window precedence (binding `max-context` > provider `max-context` >
-model `max-context` > catalog, `lib/runtime/runtime_instance.ml`) is
-documented with examples in
-[spec/14-configuration.md](spec/14-configuration.md) §3. A runtime that
-resolves a window from **neither** the TOML nor the catalog fails at load.
+## 2. `[providers.<account>]` — an account
 
-## 2. `[providers.<id>]` — how to connect
-
-Only declared fields are accepted; unknown keys are load errors. Provider ids
-that name a reserved top-level namespace (`runtime`, `models`, `exec`, …) are
-refused (#39539).
+One table is one account: one login, one key or one server. The id is the
+operator's to choose, and the other tables name the account by it. Two logins at
+one service are two tables. An id that is also a top-level table of this file
+(`runtime`, `exec`, `voice`, …) is refused (#39539).
 
 ### Required
 
@@ -71,7 +80,7 @@ refused (#39539).
 | --- | --- | --- |
 | `protocol` | see table below | names the request shape |
 | `endpoint` | URL | for HTTP protocols |
-| `command` | path | for CLI protocols, instead of `endpoint` |
+| `command` | path | for official clients, instead of `endpoint` |
 
 Protocol inventory (`lib/runtime/runtime_protocol.ml`):
 
@@ -84,32 +93,58 @@ Protocol inventory (`lib/runtime/runtime_protocol.ml`):
 | `vertex-gemini` | HTTP | Vertex AI Gemini | fixed by the protocol |
 | `claude-code` | CLI | Claude Code client | official client |
 | `codex-app-server` | CLI | Codex app server | official client |
-| `acp` | CLI | Persistent ACP v1 JSON-RPC 2.0 over stdio (`agy acp`, `kimi acp`, `vibe-acp`, `muse acp`) | official client |
+| `acp` | CLI | Persistent ACP v1 JSON-RPC 2.0 over stdio (`agy acp`, `kimi acp`, `vibe-acp`, `muse acp`, `grok agent stdio`) | official client |
 | `messages-cli`, `openai-compatible-cli` | CLI | internal | not editable |
 
-Optional:
+The protocol also says which service the account answers for: `claude-code`,
+`codex`, the `driver` of an `acp` account, or, over HTTP, its `catalog-provider` or
+its own id. Steps and service tables (§3, §4) are written with that name. An HTTP
+account whose service would be called like an official client is refused.
 
-| Key | Type | Meaning |
-| --- | --- | --- |
-| `display-name` | string | UI label |
-| `kind` | `anthropic`\|`kimi`\|`openai_compat`\|`ollama`\|`gemini`\|`glm` | dialect, **only** for an uncatalogued `messages-http`/`openai-compatible-http` endpoint; refused elsewhere (§9) |
-| `catalog-provider` | string | HTTP protocols only: the AGENT_CORE catalog provider row this account speaks as when its own provider id names no row, e.g. a second Anthropic account `[providers.claude_a]` with `catalog-provider = "claude"`. Catalog lookups (dialect, capabilities, request policy) read that row; the credential, quota scope, runtime ids and admission stay per account, so two accounts of one row are separate exact-output slots. Write the row id as the catalog spells it. Refused at load (`Catalog_provider_refused`, reported under `Undeclared_bindings`) when it names no catalog row (`Names_no_row`), when the provider's own id is already a catalog row (`Beside_own_row`), when it spells an alias of a row (`Names_alias`; the message gives the id to write), or when `kind` is stated beside it (`Beside_kind`); the check runs only for an enabled provider that an enabled binding names (a disabled provider or binding is skipped first). An official-client protocol may not declare it. See [provider admission fairness](guides/provider-admission-fairness.md#several-accounts-of-one-catalog-provider) |
-| `request-path` | string | request path override, checked before the catalog row's path — also valid for a catalogued provider reached over a different supported surface (e.g. `ollama_cloud` over OpenAI-compatible, where the catalog's native path 404s, #33652) |
-| `enabled` | bool | default `true` |
-| `max-context` | positive int | provider-level window default (precedence in spec/14 §3). At least 100000 for Claude Code, which takes no less |
-| `connect-timeout-s` | positive float | bound on the phase before response headers. **No default**: absent means unbounded. Keeper turns remain bounded by the keeper's first-event budget |
-| `exact-body-timeout-s` | positive float | bound on the whole exact-output request (connect, headers, body). See §7 for when it matters |
-| `driver` (+ `args`, `strip-env`, `skills-dirs`, `effort`, `mode`, `contributor-mode`) | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` (string arrays; `low`\|`medium`\|`high`; string; `on`\|`off`) | `acp` only — refused on every other protocol. `driver` is **required**; `args`, `strip-env`, `skills-dirs` (absolute paths), `effort`, `mode` and `contributor-mode` are optional. An `acp` provider that declares `timeout-s` fails to load: no ACP request has a silence deadline. `contributor-mode` is accepted for `muse_code` only and is `off` when absent. An ACP request (`initialize`, `session/new`, `session/load`, `session/prompt`, …) has no silence deadline: it ends on the agent's answer, the agent's exit, or the caller's cancel, and a failure names the request and the agent's last activity |
-| `account-home` | non-empty absolute path | accepted for `claude-code`/`codex-app-server`; refused elsewhere |
-| `admission-account` | string | Optional public name of an HTTP provider's upstream capacity. Capped bindings for the same name share one process-local queue across keys, endpoints and wire protocols. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
-| `max-concurrent` | positive int | how many calls the account may have running at once, over all its runtimes. A binding of the account that states another number is refused. When a step (§5) calls an HTTP account, a limit stated only in one of its bindings is refused too: state it here |
-| `admission-priority-run-limit` | positive int | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Omitted means strict `Priority` → `Standard` → `Background` ordering (FIFO within each class; `Background` runs only when `Priority` and `Standard` queues are empty). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on official-client providers and when neither the provider nor any of its bindings declares `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
+The models of a `vertex-gemini` account are those of the catalog's `gemini`. With
+`catalog-provider = "gemini"` the account answers for the service `gemini`, beside the
+accounts that have a Gemini key. Without it, the account is a service of its own name.
+
+### Optional
+
+| Key | Type | Without it | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | `false` turns the account off: no step calls it, and a list may still name it |
+| `display-name` | string | the id | what screens call the account. `provider-name` is read in its place when only that is written |
+| `kind` | `anthropic`\|`kimi`\|`openai_compat`\|`ollama`\|`gemini`\|`glm` | the catalog or the protocol | dialect, **only** for an uncatalogued `messages-http`/`openai-compatible-http` endpoint; refused elsewhere (§9). `messages-http` takes `anthropic` or `kimi` and needs one of them there |
+| `catalog-provider` | string | the id | HTTP only: the catalog provider row this account speaks as when its own id names no row, e.g. a second Anthropic account `[providers.claude_a]` with `catalog-provider = "claude"`. Catalog lookups (dialect, capabilities, request policy) read that row; the credential, quota scope and admission stay per account. Write the row id as the catalog spells it. Refused (`Catalog_provider_refused`) when it names no catalog row (`Names_no_row`), when the account's own id is already a catalog row (`Beside_own_row`), when it spells an alias of a row (`Names_alias`; the message gives the id to write), or beside `kind` (`Beside_kind`); checked for an account that is on and that a step calls. See [provider admission fairness](guides/provider-admission-fairness.md#several-accounts-of-one-catalog-provider) |
+| `request-path` | string | catalog row, then the protocol's own | absolute path under the endpoint, without query or fragment, checked before the catalog row's path — also valid for a catalogued service reached over a different supported surface (e.g. `ollama_cloud` over OpenAI-compatible, where the catalog's native path 404s, #33652) |
+| `max-context` | positive int | no limit of its own | the widest window this account is used with. It narrows every step the account answers (§7). At least 100000 for Claude Code, which takes no less |
+| `max-concurrent` | positive int | no limit, no queue | how many calls of the account may run at once, over all its models. HTTP: every request counts, and one over the limit waits in the admission queue. An official client: the internal jobs and the forks of a Keeper it runs count, and a Keeper's own turn does not; a client that does jobs has to state it (§6) |
+| `connect-timeout-s` | positive float | unbounded | bound on the phase before response headers. Keeper turns remain bounded by the Keeper's first-event budget |
+| `exact-body-timeout-s` | positive float | the account takes no jobs | bound on a whole request of an internal job (connect, headers, body), HTTP only in effect (§6) |
+| `account-home` | non-empty absolute path | the one in the server's environment | where the client keeps its login, for `claude-code` and `codex-app-server`; refused elsewhere. A leading `~/` is the home of the server's user |
+| `admission-account` | string | the kind, endpoint and credential | public name of the upstream capacity behind an HTTP account. Accounts with one name share one process-local queue across keys, endpoints and wire protocols, and have to agree on its size. Use the same name when rotating a key. [Provider admission guide](guides/provider-admission-fairness.md) |
+| `admission-priority-run-limit` | positive int | strict `Priority` → `Standard` → `Background` | bounds consecutive `Priority` grants while a `Standard` request waits, and combined `Priority`/`Standard` grants while `Background` work (`Librarian`, `Librarian_memory`, `Workspace_memory_curator`) waits. Without it `Background` runs only when the other queues are empty (FIFO within each class). Set only to bound `Background`/`Standard` starvation on an intentionally shared account, not to protect Keepers. Refused on an official client and on an account without `max-concurrent`. See [provider admission fairness](guides/provider-admission-fairness.md) |
+| `store` | bool | not sent | OpenAI Responses `store`. Refused when the account does not speak Responses |
+| `truncation` | `auto`\|`disabled` | not sent | OpenAI Responses `truncation`. Refused when the account does not speak Responses |
+| `explicit-context-cache-ttl-s` | positive int | not sent | lifetime of Gemini's explicit cached context, for the models that have one. A step may state its own (§4). Refused on a protocol other than `gemini-http` and `vertex-gemini` |
+| `driver` | `antigravity`\|`kimi_code`\|`mistral_vibe`\|`muse_code`\|`grok_build` | | `acp` only, and **required** there: which client speaks |
+| `args`, `strip-env` | string arrays | empty | `acp` only: arguments of the client, and environment variables taken from it |
+| `skills-dirs` | array of absolute paths | empty | `acp` only: skill folders the client also gets |
+| `mode` | string | not sent | `acp` only: the session mode asked of the client |
+| `contributor-mode` | `on`\|`off` | `off` | `muse_code` only |
+
+`connect-timeout-s` and `exact-body-timeout-s` are written with a decimal point:
+`30.0` is read and `30` is refused. An `acp` account that declares `timeout-s`
+does not load: no ACP request (`initialize`, `session/new`, `session/load`,
+`session/prompt`, …) has a silence deadline. It ends on the agent's answer, the
+agent's exit, or the caller's cancel, and a failure names the request and the
+agent's last activity.
 
 Claude Code and Codex capture their selected home and permitted credential
-environment when the binding is materialized. Execution, probes and verification
+environment when the file is loaded. Execution, probes and verification
 retain that selection until reload; changing the process environment does not
-retarget an existing binding. See [Native account selection](guides/native-account-selection.md)
+move an account that is loaded. See
+[Native account selection](guides/native-account-selection.md)
 for inherited versus explicit homes and Codex configuration requirements.
+
+### ACP clients
 
 `acp` runs a persistent ACP v1 (Agent Client Protocol) JSON-RPC 2.0 child over
 stdio for official subscription CLIs, selected by `driver`: `antigravity`
@@ -194,7 +229,7 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   connects the session's MCP server only with it), one
   `-c runtime_capabilities.<id>.enabled=false` per bundled reminder observer,
   and a `-c run.toolset=[...]` that follows the Keeper's native tool posture
-  (next bullet), and `--contributor-mode` with the runtime's `contributor-mode`
+  (next bullet), and `--contributor-mode` with the account's `contributor-mode`
   (below). It also sets `MUSE_NO_AUTO_UPDATE=1`. The host refuses to start when
   `args` repeats one of those `-c` keys or sets `--contributor-mode` (exit
   status 2, "cannot be used multiple times"). With the observers on, all
@@ -265,7 +300,7 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   starts every session in `onRequest`, and `:ask-me` with `onRequest` was not
   tried.
 
-- `contributor-mode = "on"` or `"off"` is the mode the host runs in; a runtime
+- `contributor-mode = "on"` or `"off"` is the mode the host runs in; an account
   that omits it runs the host with `off`. Without the flag the host reads
   `contributor_mode_enabled` from the operator's `settings.json`, and with it
   on the host sends the model as `<model>-contributor`. Measured 2026-11-25
@@ -284,18 +319,17 @@ credential naming an absolute path (`oauth_source` for Antigravity); `env` and
   ([subscriptions](https://dev.meta.ai/docs/muse-code/subscriptions)). `on`
   with a model that has no contributor variant, Ember for example, fails as
   measured above. The key is refused on the other drivers.
-- Muse Code takes reasoning effort when its process starts. Declare it as for the
-  other drivers (provider or binding `effort`, model `reasoning-effort`, effort
-  variants) and MASC starts the host with `-c reasoning_effort="<level>"`; a
-  Keeper whose runtime changes effort gets a new host. The levels are `none`,
-  `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`; any other is
-  refused at load. A turn that asks for an effort other than the one its host
-  started with is refused before the session gets a request.
-- Before declaring an effort for a Muse Code account, remove `reasoning_effort`
-  and `model_reasoning_efforts` from its `args`. With `reasoning_effort` left
-  there the host refuses to start ("one setting, one occurrence", muse 1.5.1).
-  With `model_reasoning_efforts` left there it starts, and the declared effort
-  may not take effect: which of the two a model runs at was not measured.
+- Muse Code takes reasoning effort when its process starts. MASC starts the host
+  with the `effort` of the step (§4), as `-c reasoning_effort="<level>"`; a
+  Keeper that goes on to a step with another effort gets a new host. A turn that
+  asks for an effort other than the one its host started with is refused before
+  the session gets a request.
+- Before a step states an effort for Muse Code, remove `reasoning_effort`
+  and `model_reasoning_efforts` from the `args` of its accounts. With
+  `reasoning_effort` left there the host refuses to start ("one setting, one
+  occurrence", muse 1.5.1). With `model_reasoning_efforts` left there it starts,
+  and the effort of the step may not take effect: which of the two a model runs
+  at was not measured.
 - Sessions live under `.local/share/muse` in the host's own `HOME` (first
   bullet), not in the operator's store. Every run's skill catalog holds Muse's
   bundled skills and its bundled plugins' skills; the operator's personal
@@ -330,10 +364,9 @@ own sign-in and does not update the binary. Below muse 1.4.25 it sends no
 `usage`, because muse takes an argument it does not know as a prompt. The
 answer's current window and weekly window become the account's usage rows,
 each at the `usedPercent` the CLI states, 100 or more included. A window at
-100 percent or more rests every Muse runtime of the account until that
-window's reset, the way a spent `usage-read` window rests its provider. A
-prompt the host refuses over a spent subscription rests them too, until the
-reset the refusal states.
+100 percent or more rests the account until that window's reset, the way a
+spent `usage-read` window does. A prompt the host refuses over a spent
+subscription rests it too, until the reset the refusal states.
 
 `mistral_vibe` takes the Keeper's native tool posture as its own tool
 allowlist (vibe-acp 3.1.0 and 3.1.5, measured offline 2026-11-26). The host
@@ -404,7 +437,7 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   server's `GROK_*` variables thus do not reach a Keeper. The machine-wide
   admin files (`/etc/grok/managed_config.toml`, `/etc/grok/requirements.toml`
   and device management) still apply, as Grok intends. A credential file
-  binding is refused: the host signs in only through `grok login`. Grok
+  is refused: the host signs in only through `grok login`. Grok
   unpacks its bundled
   files into the new home at start (about 15 MB). The host's sessions and
   saved pictures live there and are removed with the host. A session
@@ -495,229 +528,161 @@ operator's X subscription. Measured on grok 1.0.92 (2026-11-30):
   `[vision] max_image_bytes` and reads as an image, once per tool
   call. A refused file is named with the reason in a warning log line, and
   the run returns no picture for it. The model catalog has no Grok Build
-  row, so a binding that should draw declares `supports-image-output = true`
-  under `[models.<id>.capabilities]`.
+  row, so a model that should draw has `supports-image-output = true` in
+  `[runtime.services.grok_build.models."<model>".capabilities]` (§3).
 
-### `[providers.<id>.credentials]`
+### `[providers.<account>.credentials]`
 
 | Key | Meaning |
 | --- | --- |
-| `type = "env"`, `key = <NAME>` | read the environment variable `NAME` |
-| `type = "file"`, `path = <abs>` | read a raw key from a file |
+| `type = "env"`, `key = <NAME>` | read the environment variable `NAME` of the server |
+| `type = "file"`, `path = <path>` | read a raw key from a file; absolute, or starting with `~/` |
 | `type = "inline"`, `value = <key>` | the key itself; avoid for real secrets |
 
-Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
+Which account takes one (`lib/runtime/runtime_credential_selection.ml`,
+`lib/runtime/runtime_adapter.ml`):
 
-- Keyed providers (whose catalog row declares a non-empty `api_key_env`) **must** declare an explicit `[providers.<id>.credentials]` block (`type = "env", key = "..."`, `file`, or `inline`). The file loads without one, but the account then has no key: the server sends it no call and goes on to the next account of the order, and says which account needs a key (#42927, #42933). A catalog row with an **empty** `api_key_env` declares a provider that takes no key.
-  An uncatalogued provider with no credentials still loads — with an empty
-  key, which is what a keyless local endpoint needs. The refusal for a
-  credential-less uncatalogued provider happens at model discovery
-  (`resolve_api_key`), not at load.
-- `env`: the first non-empty variable is used. `OLLAMA_CLOUD_API_KEY` also
-  falls back to `OLLAMA_API_KEY`.
-- `file`: must be absolute, owned by the current user, with no group/other
-  permission bits, and contain a raw key — a JSON document is refused.
-- A key file that cannot be read costs only its account, as an empty environment
-  variable does. So does a Codex home whose `config.toml` MASC cannot use. The
-  server sends the account no call and goes on to the next account of the order.
-  The log and `/health` (`accounts_passed_over`) say which account and why. The
-  server reads the key file and the home again when it starts and when
-  `runtime.toml` is saved. A save that starts calling such an account is refused,
-  and so is the deployment of a file that calls one. An account that no order,
-  assignment, default, media seat, job or Fusion seat names stops neither. It is
-  logged and listed with `called` as `false`.
-- Official clients: `codex-app-server` must **not** declare credentials (the
-  client owns subscription login). `claude-code` and `acp` accept no credentials
-  or a `file` credential (`env` and `inline` are refused); for `claude-code` the
-  file holds an API key, and the account then runs on that key and not on the
-  login of its home.
+- **HTTP accounts of a service that takes a key** state it here. No variable is read
+  that an account does not name. Without the table the file loads, but the account has
+  no key: the server sends it no call, goes on to the next account of the order, and
+  says which account needs a key (#42927, #42933).
+- **HTTP accounts of a service the catalog has no row for** may leave it out. They
+  are called with an empty key, which is what a keyless local endpoint needs.
+- **`vertex-gemini`** must not declare one: it uses Google Application Default
+  Credentials.
+- **`claude-code`** needs none, since the client keeps its own login. A `file`
+  credential makes it run on that API key instead; `env` and `inline` are refused.
+- **`codex-app-server`** must not declare one: the client keeps its own login.
+- **`acp`** takes none, or a `file` with an absolute path, which is how an Antigravity
+  account names the OAuth file of its login; `env` and `inline` are refused.
 
-### `[providers.<id>.healthcheck]`, `.headers`, `.usage-read`, `.capabilities`
+How each is read:
 
-- `healthcheck` declares one of `path` or `url`; any other key is refused.
-  The dashboard and installer reachability probes send a GET there with the
-  provider's credentials. Runtime startup does not use it for admission.
-  - `path` starts with `/` and follows the configured HTTP endpoint path. For
-    example, an endpoint of `https://api.openai.com` with
-    `healthcheck.path = "/v1/models"` probes `https://api.openai.com/v1/models`.
-  - `url` is an absolute `https://` URL on any host with no whitespace, probed
-    as written. Use it when the endpoint's own surface costs money to answer.
-    A Runpod Serverless endpoint starts a worker for `GET /v1/models`, while
-    `url = "https://api.runpod.ai/v2/<endpoint-id>/health"` reports its workers
-    without starting one. The probe sends the provider's key to this host.
-- `headers` injects fixed non-auth HTTP headers per request (e.g.
-  OpenRouter's `HTTP-Referer`), on Keeper turns and exact-output slots alike;
-  an exact request writes its own `Content-Type` and `Content-Length`. `authorization`, `x-api-key`, `api-key` and
-  `x-auth-token` are stripped (case-insensitively) and never reach the
-  request — authentication uses the credentials table only.
-- `usage-read` reads usage windows without a model call: `shape` is one of
-  `openrouter-key`, `zai-quota-limit`, `kimi-coding-usages`, `ollama-balance`,
-  `opencode-go-usage`; plus `url` and `refresh-s`. With `shape = "openrouter-key"`, an optional
-  `[providers.<id>.usage-read.credit]` table adds `url` for the account Credit
-  endpoint. It uses the same credential and refresh period; its URL follows
-  the same HTTPS and provider-host checks as the primary `url`.
-  `opencode-go-usage` is shown only: a spent meter does not rest the
-  provider, because whether it blocks calls depends on the account's
-  "Use balance" setting, which the answer does not state.
-- `capabilities`: `supports-inline-tools`,
-  `argv-prompt-preflight`, `uses-messages-caching`.
+- `env`: while the variable is empty, the server goes past the account to the next
+  one. `OLLAMA_CLOUD_API_KEY` is read from `OLLAMA_API_KEY` when it is empty.
+- `file`: a regular file owned by the server's user, with no group/other permission
+  bits, that holds a raw key on one line and no JSON document.
 
-## 3. `[models.<id>]` — what a model is
+A key file that cannot be read costs only its account, as an empty variable does. So
+does a Codex home whose `config.toml` MASC cannot use. The server sends the account no
+call and goes on to the next account of the order. The Models screen, the log and
+`/health` (`accounts_passed_over`) say which account and why. The server reads the key
+file and the home again when it starts and when `runtime.toml` is saved. A save that
+starts calling such an account is refused, and so is the deployment of a file that
+calls one. An account that no order, assignment, default, media seat, job or Fusion
+seat names stops neither. It is logged and listed with `called` as `false`.
 
-Unknown keys are load errors. The table id is the local model id used by
-bindings and lanes.
+### `[providers.<account>.healthcheck]`
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `api-name` | string | the table id | model id sent on the wire (`model-name` is an accepted alias) |
-| `max-context` | positive int | catalog | operator window override; fail-close at load when no source resolves |
-| `tools-support` | bool | `false` | whether a turn may carry tools. An official-client row is answered by this key. An Agent Core row is answered by its AGENT_CORE catalog row when the catalog has one for this provider and model; the key is read only for a model the catalog has no row for, together with `[models.<id>.capabilities]` |
-| `thinking-support` | bool | absent | absent = follow the caller's policy; on a `reasoning-uncontrolled` row it only says the model thinks and sends no request. When set on an Agent Core row, every turn sends it, so the configuration is refused at load (`Thinking_requests_inadmissible`, naming each runtime) when request admission refuses the request it builds, for example `true` on a `reasoning-effort` wire with no effort to send |
-| `preserve-thinking` | bool | absent | replay policy for prior-turn reasoning |
-| `streaming` | bool | `true` | |
-| `temperature`, `top-p`, `top-k`, `min-p` | float/int | absent | sampling; `top-k`/`min-p` are validated against the declared capabilities |
-| `reasoning-effort` | `low`\|`medium`\|`high`\|`xhigh`\|`max` | absent | |
-| `reasoning-uncontrolled` | bool | `false` | send no reasoning control, including the enable or disable `thinking-support` would ask for; **cannot** coexist with `reasoning-effort` (load error) |
+One of `path` or `url`; both, or any other key, are refused. The Dashboard and
+installer reachability probes send a GET there with the account's credentials.
+Startup does not use it for admission.
 
-### `[models.<id>.capabilities]`
+- `path` starts with `/` and follows the configured HTTP endpoint path. For
+  example, an endpoint of `https://api.openai.com` with
+  `healthcheck.path = "/v1/models"` probes `https://api.openai.com/v1/models`.
+- `url` is an absolute `https://` URL on any host with no whitespace, probed
+  as written. Use it when the endpoint's own surface costs money to answer.
+  A Runpod Serverless endpoint starts a worker for `GET /v1/models`, while
+  `url = "https://api.runpod.ai/v2/<endpoint-id>/health"` reports its workers
+  without starting one. The probe sends the account's key to this host.
 
-All keys optional; absent means "the operator wrote nothing here" and each
-consumer resolves it against the layer it owns — a written `false` is
-different from an unwritten key (#37435).
+### `[providers.<account>.headers]`
 
-- `thinking-control-format`: `none`, `thinking-object`,
-  `thinking-object-adaptive`, `thinking-object-only`,
-  `chat-template-kwargs`, `chat-template-token`, `ollama-think`,
-  `reasoning-effort`. `thinking-control-token` (the token string) requires
-  `chat-template-token`.
-- `accepted-reasoning-efforts`: array of the levels the model takes. A step that
-  asks for another is refused.
-- `reasoning-streaming-format`: `none`, `default`, `template_parser`,
-  `delta:<field>`, `delta:<field>|<field>`, `delta_details:<field>`. The
-  two-member form reads the first member, then the second when the first
-  carries no text; replay writes the first.
-- `anthropic-thinking-control`: `adaptive_default`,
-  `adaptive_disabled_through_high`, `adaptive_between_tools`,
-  `always_adaptive` (hyphen-joined spellings accepted too). Only for an
-  Anthropic-wire binding the model catalog answers no policy for
-  (operator-own pattern: no readable row, or a row that carries no policy);
-  the loader refuses it where the catalog already declares a policy for the
-  binding's model and where the wire is not Anthropic.
-- `max-output-tokens`: positive int (non-positive values are ignored with a
-  warning).
-- Feature booleans: `supports-tool-choice`, `supports-required-tool-choice`,
-  `supports-named-tool-choice`, `supports-parallel-tool-calls`,
-  `supports-image-input`, `supports-document-input`, `supports-audio-input`, `supports-video-input`,
-  `supports-multimodal-inputs`, `supports-response-format-json`,
-  `supports-structured-output`, `supports-system-prompt`,
-  `supports-assistant-prefill`, `supports-prompt-caching`, `supports-top-k`,
-  `supports-min-p`, `supports-seed`, `emits-usage-tokens`.
+Fixed non-auth HTTP headers for each request (e.g. OpenRouter's `HTTP-Referer`),
+on Keeper turns and internal jobs alike; a job writes its own `Content-Type` and
+`Content-Length`. `authorization`, `x-api-key`, `api-key` and `x-auth-token` are
+stripped (case-insensitively) and never reach the request — authentication uses
+the credentials table only. A value that is not a string is left out with a
+warning in the log.
 
-Media keys are opt-in: an absent key does not grant that modality.
-`supports-document-input` declares native document input independently of
-`supports-multimodal-inputs`, which declares combined media input. A PDF alone
-needs document support; a PDF plus an image needs both individual flags and
-the combined-input flag. The materialized API configuration carries the same
-document decision used by admission and request serialization. Native Ollama
-and the official-client transports cannot acquire document support from TOML.
+### `[providers.<account>.capabilities]`
 
-When the candidate cannot carry a document or mixed request, Keeper uses its
-[media reading projection](KEEPER-MEDIA-FALLBACK-H5.md), retaining the canonical
-attachment. Declaring support does not prove that an endpoint accepts the file;
-verify the configured model and wire before enabling it.
+Three booleans, `false` when absent: `supports-inline-tools`,
+`argv-prompt-preflight` and `uses-messages-caching`. No call goes by them; the
+server only reports them with the declaration of the account. What a model can do
+comes from the catalog or from its table (§3). Any other key is refused.
 
-## 4. `[<provider>.<model>]` — bindings
+### `[providers.<account>.usage-read]`
 
-A binding is the runtime unit: `<provider>.<model>` is the runtime id used by
-`[runtime] default`, lane candidates, exact-output slots, and keeper
-assignments. Unknown keys are load errors.
+Reads the usage windows of an HTTP account without a model call. The account has
+to declare credentials.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `max-context` | positive int | per-binding window override |
-| `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is an official-client runtime an enabled exact-output lane lists in `slots` (a CLI slot), whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_seats_undeclared` (§7). `0` or negative is a load error |
-| `max-tokens` | positive int | per-request output budget; omitted lets the provider default decide (ollama.com/v1 defaults to 65536) |
-| `disable-parallel-tool-use` | bool, default `false` | limit responses to one tool call |
-| `price-input`, `price-output` | finite float ≥ 0 | per-million pricing override (catalog otherwise); `0` is a model that costs nothing |
-| `keep-alive`, `num-ctx` (≥ 1), `repeat-penalty` (> 0), `repeat-last-n` (≥ −1), `return-progress` | | Ollama-family knobs |
-| `enabled`, `is-default`, `wizard-default` | bool | internal flags; not hand-written |
+| `shape` | `openrouter-key`\|`zai-quota-limit`\|`kimi-coding-usages`\|`ollama-balance`\|`deepseek-balance`\|`opencode-go-usage` | required: how the answer is written |
+| `url` | absolute `https://` URL | required; its host has to be the host of `endpoint`, since the read sends the account's key |
+| `refresh-s` | positive float, with a decimal point | seconds between two reads. Without it the account is read at the start, after a change of the settings, and when a call is refused for a limit |
+| `credit` | table with one key, `url` | `openrouter-key` only: the account Credit endpoint. It uses the same credential and refresh period, and its URL follows the same rules |
 
-## 5. `[runtime]` — routing roots
+`opencode-go-usage` is shown only: a spent meter does not rest the account,
+because whether it blocks calls depends on the account's "Use balance" setting,
+which the answer does not state.
 
-| Key | Meaning |
-| --- | --- |
-| `default` | the runtime binding id used when nothing more specific applies. May name a lane or a runtime — lanes resolve first, and a lane name enters on the lane's head (`lib/runtime/runtime.ml`) |
-| `spare` | optional. A `[runtime.lanes.<name>]` id. An operator Keeper's turn walks its candidates after its own route's; a person's Keeper, a fork or patch walk and a one-shot walk do not. A candidate whose context window is smaller than the smallest of the route's own is left out. Omitted, no turn walks past its own route |
-| `max-context` | optional. The widest context window a step may use, in an order, in an internal job (§7) or in a media seat, and a Runtime on a person's own account. An order's own `max-context` takes its place, and nothing does for a person's account. Refused in a file without steps |
+### `[providers.<account>.shared-dispatch]`
 
-### `[runtime.orders.<name>]` — which model answers first
-
-An order lists steps. A step names a service and a model, and the accounts of
-that service answer it one after another before the next step is called. A
-model is written once, however many accounts call it. `default`, `spare` and
-`[runtime.assignments]` name an order the way they name a lane.
-
-```toml
-[runtime]
-default = "main"
-max-context = 400000
-
-[runtime.orders.main]
-steps = [
-  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
-  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
-]
-```
-
-| Key of the order | Meaning |
-| --- | --- |
-| `steps` | the steps, first to last |
-| `max-context` | positive int, optional. The widest window this order may use |
-
-| Key of a step | Meaning |
-| --- | --- |
-| `service` | `claude-code`, `codex`, an ACP driver (`antigravity`, `kimi_code`, `mistral_vibe`, `muse_code`, `grok_build`), or for HTTP the catalog provider id. An HTTP account the catalog does not know is a service of its own id |
-| `model` | the model id the service takes |
-| `effort` | optional reasoning level, one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
-| `thinking` | bool, optional, HTTP only: the switch by itself, for a model without levels |
-| `accounts` | optional account ids that answer this step, in order. Omitted, the service's accounts answer |
-| request values | `temperature`, `top-p`, `top-k`, `min-p`, `max-tokens`, `preserve-thinking`, `cache-retention`, `disable-parallel-tool-use`, `provider-only`, `provider-ignore`, the Ollama knobs of §4, `context-rollover-threshold`, `tail-window-messages`, `compaction-keep-ratio` and `agent-compaction-threshold`, as a model or a binding states them. An official client writes its own requests, so its step takes only the last four. An internal job takes fewer (§7) |
-
-- A step without `effort` and `thinking` sends no reasoning control: the
-  provider does what it does on its own.
-- A step without `temperature` samples a Keeper turn at what the catalog row of
-  the model recommends, and at `temperature` of `[turn]` when the row does not
-  say.
-- `effort = "none"` or `thinking = false` goes out with the request or the load
-  is refused. A model described under `[runtime.services]` that reasons
-  (`thinking-support = true`) needs its `thinking-control-format`. One that does
-  not reason has to say `thinking-support = false`: a table that says neither is
-  refused, unless the catalog knows the model.
-- A step none of whose accounts is on is passed over, and the load logs which
-  one. An order with no step anybody answers is refused.
-- A save refuses a step it adds whose service nobody knows, whose window
-  neither the catalog nor a model table states, or whose `effort` the model does
-  not take. A step the file has already can come to that under the catalog of a
-  newer build. The server logs it and goes past it, and other changes are still
-  saved. A server does not start on an order that has no other step.
-- Two steps that ask for the same thing share their runtimes, and a walk calls
-  each runtime once.
-
-### `[runtime.services.<service>]` — the accounts and models of a service
+Hands the calls of an account to one authority that several MASC servers share.
+Only for an account with an `admission-account` that speaks native Ollama or OpenAI
+Responses. All five keys are required.
 
 | Key | Meaning |
 | --- | --- |
-| `accounts` | account ids in the order they answer. Needed when two or more accounts of the service are on and a step does not name its own. An empty list means no account answers for the service |
-| `start` | `"first"` (default): every Keeper starts at the first account. `"by_keeper"`: each Keeper starts at its own and goes round |
-| `models."<model>"` | what a model is, when the catalog does not know it. A step that names such a model needs its `max-context` here. People are offered it for their own accounts too, and not a model that only `[models.<id>]` describes |
+| `origin` | `https://` address of the authority, without a path |
+| `authority-id` | its identity, a version 7 UUID |
+| `service-token-file` | file with the token this server shows it; a leading `~/` is the home of the server's user |
+| `state-dir` | folder this server keeps its dispatch records in; `~/` as above |
+| `timeout-s` | positive float, with a decimal point |
 
-A model table takes `max-context` and `capabilities` (§3). For an HTTP service
-it also takes `tools-support` (required), `thinking-support`, `streaming`,
-`price-input` and `price-output`:
+Accounts that are on and share an `admission-account` name the same authority, or
+the file is refused. See
+[provider admission fairness](guides/provider-admission-fairness.md).
+
+## 3. `[runtime.services.<service>]` — the accounts and models of a service
+
+The name is the one the accounts answer for (§2). A table for a service that
+neither the catalog nor an account has is refused at a save.
+
+| Key | Type | Without it | Meaning |
+| --- | --- | --- | --- |
+| `accounts` | array of account ids | the one account that is on | who answers the steps that name no accounts, in this order. An id may be of an account that is off. An id written twice, an unknown id and an account of another service are refused. `[]` means nobody answers such a step |
+| `start` | `"first"`\|`"by_keeper"` | `"first"` | `"first"`: every walk begins at the first account. `"by_keeper"`: the name of a Keeper decides at which account it begins, always the same one, and it goes round the list from there. The accounts of one step are gone round, never the steps. A step that names its `accounts`, and a job of MASC, begin at the first |
+| `models` | tables | | see below |
+
+Without `accounts`, a service with one account that is on uses that one, and a
+service with none answers nothing. With two or more, a step that names no accounts
+is refused: the file has to say which comes first. An account left out of the list
+is called only by a step that names it.
+
+### `[runtime.services.<service>.models."<model>"]`
+
+What a model is, when the catalog does not say. `<model>` is the id the service
+takes, in quotes when it has a character other than letters, digits, `-` and `_`.
+People who connect an account of their own at the service are offered it too.
+
+| Key | Type | Service | Without it | Meaning |
+| --- | --- | --- | --- | --- |
+| `max-context` | positive int | all | catalog, or `config/model-services.toml` for an ACP client | the context window in tokens. A step on a model whose window nobody states is refused |
+| `capabilities` | table | all | the catalog | what the model can do; see below |
+| `tools-support` | bool | HTTP | **required** | whether the model takes tools |
+| `thinking-support` | bool | HTTP | unknown | whether the model reasons. `false` refuses a step that asks it to |
+| `streaming` | bool | HTTP | `true` | whether answers are streamed |
+| `price-input`, `price-output` | finite number ≥ 0 | HTTP | catalog | price per million tokens; `0` is a model that costs nothing |
+
+An official client handles tools, reasoning and streaming by itself, so its table
+takes the first two only.
+
+For a model the catalog has a row for, the row goes on deciding. The table then
+narrows the window, sets the prices, and of its capabilities changes only
+`max-output-tokens`, `thinking-control-format`, `accepted-reasoning-efforts`,
+`reasoning-streaming-format` and the media keys: `supports-image-input`,
+`supports-image-output`, `supports-audio-input`, `supports-video-input`,
+`supports-document-input` and `supports-multimodal-inputs`. The others are not read
+there, and the log names them once.
 
 ```toml
-[runtime.services.my-server]
-accounts = ["my-server"]
+[providers.my-server]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:8000/v1"
 
 [runtime.services.my-server.models."big/model:1"]
 max-context = 262144
@@ -728,64 +693,224 @@ thinking-support = true
 thinking-control-format = "chat-template-kwargs"
 ```
 
-A step may state an `effort` for an HTTP model once somebody says which levels
-the model takes: this table, its catalog row, or the catalog's word for its
-provider. `accepted-reasoning-efforts` in the capabilities says it here. A
+A step may state an `effort` for an HTTP model once somebody says which levels the
+model takes: this table, its catalog row, or the catalog's word for its service. A
 server that speaks like OpenAI also needs `thinking-support = true` and
-`thinking-control-format = "reasoning-effort"`. Claude's API and Gemini's have a
-field of their own for a level, so the list is enough. For a model at Claude's
-API that the catalog does not know, leave `thinking-support = true` out, or
-state its `anthropic-thinking-control` (§3) as well: with the first alone, a
-step that states an `effort` is refused. Kimi's API and Ollama's own have no
-field for a level.
+`thinking-control-format = "reasoning-effort"` in the table. Claude's API and Gemini's
+have a field of their own for a level, so the list is enough. For a model at Claude's
+API that the catalog does not know, leave `thinking-support = true` out, or state its
+`anthropic-thinking-control` as well: with the first alone, a step that states an
+`effort` is refused. Kimi's API and Ollama's own have no field for a level. When you
+pick a level for such a model on the Models screen, the screen writes these keys too.
 
-### `[runtime.media]` — optional media overrides
+### `[runtime.services.<service>.models."<model>".capabilities]`
 
-Both keys are optional. Vision reading and image generation capabilities are
-derived automatically from each configured binding's model catalog row,
-transport contract, live ACP probe, and explicit `[models.<id>.capabilities]`
-overrides. (`[runtime].media_failover` was removed and is rejected at load.)
+All keys optional; absent means "the operator wrote nothing here" and each
+consumer resolves it against the layer it owns — a written `false` is
+different from an unwritten key (#37435).
 
-Either key may hold one step (the keys of an order's step, above) instead of a
-runtime binding id, as in
-`vision_reader = { service = "gemini", model = "gemini-3.5-flash" }`. The seat
-then calls the first account of that step that is on, and a file with none on is
-refused. A save refuses a model that nothing says reads images (`vision_reader`)
-or makes them (`image_generator`);
-`supports-image-input` and `supports-image-output` in the model's own table say
-it for one the catalog does not know. A server whose catalog refuses the step
-comes up without it. No other model reads images in place of the one chosen;
-images are made by the next model MASC finds.
+- `thinking-control-format`: how the service is told to reason or not. `none`,
+  `thinking-object`, `thinking-object-adaptive`, `thinking-object-only`,
+  `chat-template-kwargs`, `chat-template-token`, `ollama-think`,
+  `reasoning-effort`, `reasoning-effort-default-on` (the model reasons when nothing is
+  sent), `reasoning-enabled`. `thinking-control-token` (the token string) requires
+  `chat-template-token`.
+- `accepted-reasoning-efforts`: array of the effort levels the model takes, out of
+  `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` and `ultra`. A step
+  with another level is refused. Without it the catalog says them, for the model or for
+  its service; when it does not either, a step of an API service takes no level (§4).
+- `reasoning-streaming-format`: `none`, `default`, `template_parser`,
+  `delta:<field>`, `delta:<field>|<field>`, `delta_details:<field>`. The
+  two-member form reads the first member, then the second when the first
+  carries no text; replay writes the first.
+- `anthropic-thinking-control`: `adaptive_default`,
+  `adaptive_disabled_through_high`, `adaptive_between_tools`,
+  `always_adaptive` (hyphen-joined spellings accepted too). Only for a model
+  on the Anthropic wire that the catalog answers no policy for
+  (operator-own pattern: no readable row, or a row that carries no policy);
+  the loader refuses it where the catalog already declares a policy for the
+  model and where the wire is not Anthropic.
+- `max-output-tokens`: positive int (non-positive values are ignored with a
+  warning).
+- Feature booleans: `supports-tool-choice`, `supports-required-tool-choice`,
+  `supports-named-tool-choice`, `supports-parallel-tool-calls`,
+  `supports-image-input`, `supports-image-output`, `supports-document-input`,
+  `supports-audio-input`, `supports-video-input`,
+  `supports-multimodal-inputs`, `supports-response-format-json`,
+  `supports-structured-output`, `supports-system-prompt`,
+  `supports-assistant-prefill`, `supports-prompt-caching`, `supports-top-k`,
+  `supports-min-p`, `supports-seed`, `emits-usage-tokens`.
+
+A step that sends `top-k` or `min-p` to a model with this table needs
+`supports-top-k = true` or `supports-min-p = true` in it.
+
+Without a media key, a model of the catalog takes the images, sound and video its row
+says, and a model only this table describes takes none. A document is taken only where
+`supports-document-input = true` says so, whatever the catalog knows. That key is
+independent of `supports-multimodal-inputs`, which declares combined media input: a PDF
+alone needs document support, and a PDF plus an image needs both individual flags and
+the combined-input flag. The materialized API configuration carries the same document
+decision used by admission and request serialization. Native Ollama cannot acquire
+document support from this file.
+
+An official client takes no documents, sound or video. It is taken to read images unless
+its catalog row or its table says no, or an ACP client itself says so. Codex makes images
+unless `supports-image-output` is `false`, Claude Code makes none, and an ACP client makes
+them when its catalog row or `supports-image-output = true` says so.
+
+When a step cannot carry a document or mixed request, Keeper uses its
+[media reading projection](KEEPER-MEDIA-FALLBACK-H5.md), retaining the canonical
+attachment. Declaring support does not prove that an endpoint accepts the file;
+verify the configured model and wire before enabling it.
+
+## 4. `[runtime.orders.<order>]` — who answers first
+
+An order lists steps. A step names a service and a model, and the accounts of the
+service answer it one after another before the next step is called. A model is
+written once, however many accounts call it. The name of the order is what
+`default`, `spare`, `[runtime.assignments]` and Fusion seats write (§5).
+
+```toml
+[runtime.orders.main]
+steps = [
+  { service = "claude-code", model = "claude-opus-5-6", effort = "high" },
+  { service = "codex", model = "gpt-6.2-sol", effort = "medium" },
+]
+max-context = 400000
+```
+
+| Key of the order | Type | Meaning |
+| --- | --- | --- |
+| `steps` | array of tables | required, one at least: the steps, first to last |
+| `max-context` | positive int | the widest window this order uses, in place of the one in `[runtime]` (§5) |
+
+| Key of a step | Type | Without it | Meaning |
+| --- | --- | --- | --- |
+| `service` | string | **required** | the service that answers (§2) |
+| `model` | string | **required** | the model id the service takes |
+| `effort` | `none`\|`minimal`\|`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | nothing is sent and the service does what it does on its own | how hard to reason; one the model takes at that service. `none` turns reasoning off: at an HTTP service by the switch of its wire, at a client when the model lists it |
+| `thinking` | bool | nothing is sent | HTTP only: the switch by itself, for a model without levels. Refused beside an `effort` that says the opposite |
+| `accounts` | array of account ids | the accounts of the service (§3) | who answers this step alone, in this order and from the first one. An empty array is refused |
+
+A step may also state values that go out with its request, or that say how MASC keeps
+its conversation. Without one of them the service or MASC does what it does on its own.
+
+| Key | Type | Who reads it | Meaning |
+| --- | --- | --- | --- |
+| `temperature` | number 0 to 2 | HTTP | sampling temperature. Without it a Keeper turn is sampled at what the catalog row of the model recommends, and at `temperature` of `[turn]` when the row does not say |
+| `top-p`, `min-p` | number 0 to 1 | HTTP | sampling |
+| `top-k` | positive int | HTTP | sampling |
+| `max-tokens` | positive int | HTTP | the longest answer asked for. Without it the service's default decides (ollama.com/v1 defaults to 65536) |
+| `preserve-thinking` | bool | HTTP | whether earlier reasoning is sent back, at a service with a switch for it |
+| `disable-parallel-tool-use` | bool | `messages-http` and `openai-compatible-http` services whose catalog row says they can | limit an answer to one tool call |
+| `cache-retention` | `5m`\|`1h`, or `in_memory`\|`24h` | the first two: `messages-http`, and Chat Completions models with a prompt cache; the last two: OpenAI Responses. Where the catalog row says the service keeps one | how long the prompt cache that the request writes is kept. Without it, an hour at Kimi Code (`kimi_coding`, `kimi_coding_anthropic`), and what the service does on its own anywhere else |
+| `explicit-context-cache-ttl-s` | positive int | `gemini-http`, `vertex-gemini`, for a model with an explicit cached context | its lifetime in seconds, in place of the account's |
+| `provider-only`, `provider-ignore` | array of host names as the router writes them | `openai-compatible-http` routers such as OpenRouter | the hosts behind the router that may, or may not, see the prompt. A blank name, one written twice and one in both lists are refused |
+| `keep-alive` | string: seconds, or a duration such as `5m` | `ollama-http` | how long the model stays loaded; `-1` keeps it |
+| `num-ctx` | positive int | `ollama-http` | context the server allocates for the request |
+| `repeat-penalty` | number above 0 | `ollama-http` | cost of repeated tokens; `1.0` is off |
+| `repeat-last-n` | int, −1 or more | `ollama-http` | how far back the penalty looks; `-1` is the whole context, `0` turns it off |
+| `return-progress` | bool | Chat Completions | asks a llama.cpp server for progress while it reads the prompt |
+| `context-rollover-threshold` | number above 0, to 1 | ACP clients | how full a client's session gets before the next one starts from a summary; `0.8` without it |
+| `compaction-keep-ratio` | number from 0, below 1 | ACP clients | how much of the newest history such a summary leaves as it is; `0.25` without it |
+| `tail-window-messages` | positive int | official clients | the start of the history a new session is given moves in steps of this many messages |
+| `agent-compaction-threshold` | number above 0, below 1 | Muse Code | how full of the step's window the client gets before it compacts its own session |
+
+A step of an order, or a media seat, may write any of these at an HTTP service, and the
+last four at an official client, which writes its own requests. A step of an internal
+job takes fewer (§6). A value its reader cannot carry is refused, with one exception:
+`context-rollover-threshold`, `compaction-keep-ratio` and `tail-window-messages` do
+nothing at a service that does not read them.
+
+- `effort = "none"` or `thinking = false` goes out with the request or the step
+  is refused. A model described under `[runtime.services]` that reasons
+  (`thinking-support = true`) needs its `thinking-control-format`. One that does
+  not reason has to say `thinking-support = false`: a table that says neither is
+  refused, unless the catalog knows the model.
+- A model of an API service takes an `effort` only when the catalog, or
+  `accepted-reasoning-efforts` in its table (§3), lists its levels. A step that
+  states a level for any other model, such as `glm-5.4` of the GLM Coding Plan
+  (`glm-coding`), is refused at a save, and the Models screen offers none.
+- Codex and an ACP client say which levels they offer for a model when they run.
+  MASC asks for the highest one that is not above `effort`. When all are above it,
+  Codex gets the lowest it offers and an ACP client keeps its own. Muse Code takes
+  the level when it starts (§2).
+- Two steps that ask for the same thing share their calls. A walk calls each
+  account with one model and one set of values once: a later step that comes to
+  the same call goes past it.
+- A step none of whose accounts is on is passed over, and the load logs which
+  one. An order with no step anybody answers is refused.
+
+## 5. `[runtime]` — who uses which order
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `vision_reader` | runtime binding id | optional explicit vision fallback binding for text-only runtimes (`keeper_analyze_image` and text-only attempt projection). When explicitly set, delegated vision fallback is **strictly pinned** to this binding so calls never spill over to unchosen paid providers. When omitted, MASC auto-discovers configured healthy vision-capable runtimes. |
-| `image_generator` | runtime binding id | optional preferred image-generation binding for `keeper_generate_image`. When omitted, MASC resolves from the active runtime, other configured image-output bindings, and sibling image models: for a credentialed HTTP binding, each `packages/agent_core/models.toml` provider row on the same HTTPS origin that the binding's wire kind reaches (`kind` or `identity_kinds`) and whose `default_model` is an image-generation model. A Vertex Gemini binding matches no catalog row; declare an image-output binding and name it here. The tool is offered while the file declares any of these, also when nothing can call the account: its answer then names the account and why. |
+| `default` | order name | **required**: the order of a Keeper without an assignment, and of an internal job without steps (§6) |
+| `spare` | order name | the order a Keeper of the operator goes on to after every step of its own. Calls its own order has made, and steps with a smaller window than the narrowest of its own order, are left out. A person's Keeper, a fork or patch walk and a one-shot walk do not go on to it. Without it no turn goes past its own order |
+| `max-context` | positive int | the widest window a step uses, in an order, in an internal job (§6) or in a media seat, and a model on a person's own account. The `max-context` of an order takes its place for the steps of that order, and nothing does for a person's account. Refused in a file without steps |
 
-## 6. `[runtime.lanes.<name>]` — keeper lanes
+```toml
+[runtime]
+default = "main"
+spare = "reserve"
+max-context = 400000
 
-| Key | Meaning |
-| --- | --- |
-| `candidates` | ordered binding ids; later entries are failover targets |
-| `order` | optional `"fixed"` (default) or `"spread_by_keeper"`. `"fixed"` starts every Keeper at `candidates[0]`. `"spread_by_keeper"` deterministically rotates the starting candidate per Keeper name (cyclic left-rotation), distributing concurrent Keepers across distinct primary candidates while keeping each Keeper sticky to its own primary and preserving full failover and quota/backpressure demotion |
+[runtime.assignments]
+scout = "quick"
+```
 
-Lane behavior to plan around: after a turn breaks on repeated output, the lane
-skips candidates whose `api-name` equals the one that repeated; the lane's turn
-budget is bounded by the **smallest** window among its candidates, so one
-narrow candidate shrinks the whole lane.
+### `[runtime.assignments]`
 
-Keeper assignments (`[runtime.assignments]`, keeper name → binding id) may
-name a lane instead of a single runtime.
+One line for each Keeper that uses another order than the default: the name of the
+Keeper and the name of the order. Fusion seats name an order the same way, in `panel`,
+`judge` and `judges[].model` of `[fusion.presets.<preset>]`.
 
-## 7. `[runtime.exact_output_lanes.<name>]` — exact-output slots
+### `[runtime.media]`
 
-| Key | Meaning |
-| --- | --- |
-| `enabled` | bool, default `true` (a required lane cannot be disabled) |
-| `steps` | services and models, asked in the order written, with the keys of an order's step (§5). The walk calls every account of a step before the next step. A step without `accounts` goes to the accounts of its service that take jobs |
-| `slots` | runtime ids, walked in the order written. HTTP and official-client ids share this one list. Refused beside `steps` |
-| `max_output_tokens` | positive int output budget |
-| `thinking` | bool thinking control. Refused beside `steps`, and in a lane that follows the default order: a step says itself how its model thinks |
+| Key | Type | Without it | Meaning |
+| --- | --- | --- | --- |
+| `vision_reader` | one step (§4) | MASC picks: accounts that are not resting first, HTTP before clients | who reads an image for a model that takes none (`keeper_analyze_image`, and the text a Keeper is given in its place). **Strictly pinned**: when it cannot answer, no other model reads the image, so a delegated read never spills over to a paid service nobody chose |
+| `image_generator` | one step (§4) | MASC picks among the models that draw | who makes an image in `keeper_generate_image`, after the model of the Keeper itself when that one draws. When it cannot, MASC goes on with the next one it finds |
+
+```toml
+[runtime.media]
+vision_reader = { service = "gemini", model = "gemini-3.5-flash" }
+```
+
+The seat calls the first account of its step that is on, and a file with none on is
+refused. A save refuses a model that nothing says reads images (`vision_reader`) or
+makes them (`image_generator`); `supports-image-input` and `supports-image-output` in
+the model's own table (§3) say it for one the catalog does not know. A server whose
+catalog refuses the step comes up without the seat.
+
+Among the models MASC finds for drawing are image models the file does not name: for
+an HTTP account with a credential, each `packages/agent_core/models.toml` provider row
+on the same HTTPS origin that the account's wire kind reaches (`kind` or
+`identity_kinds`) and whose `default_model` is an image-generation model. A Vertex
+Gemini account matches no catalog row; name a model that draws in a step there. The tool
+is offered while the file declares any of these, also when nothing can call the account:
+its answer then names the account and why.
+
+## 6. `[runtime.exact_output_lanes.<job>]` — MASC's own jobs
+
+A job is a question MASC asks a model outside a Keeper's turn, with an answer in a form
+it states. The jobs are fixed; another name is refused.
+
+| Job | Without a table | Can be turned off |
+| --- | --- | --- |
+| `librarian_exact` | runs | yes |
+| `librarian_memory` | does not run | yes |
+| `workspace_memory_curator` | runs | yes |
+| `verifier_exact` | runs | yes |
+| `hitl_auto_judge` | runs | no |
+| `board_attention_exact` | runs | no |
+| `candle_appraiser` | runs | yes |
+
+| Key | Type | Without it | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | `false` turns the job off; refused for the two that cannot be |
+| `steps` | array of steps (§4) | the steps of the default order | who does the job, asked in the order written. The walk calls every account of a step before the next step |
+| `max_output_tokens` | positive int | the service's default | the longest answer. `librarian_memory` needs it while it is on |
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
@@ -796,181 +921,206 @@ steps = [
 max_output_tokens = 8000
 ```
 
-A lane that names no model follows the order `[runtime].default` names, and so
-does a built-in lane the file has no table for. `librarian_memory` is the
-exception: it runs only once its table states `max_output_tokens`. Turn a lane
-off with `enabled = false`. In a file whose default is not an order a built-in
-lane without a table does not run, and an enabled table that names no model is
-refused at load.
+**Accounts.** An account takes jobs when it says how long or how many: an official
+client `max-concurrent`, since each call starts a process, and an HTTP account
+`exact-body-timeout-s`, since a request that never ends would hold the job.
+`connect-timeout-s` alone does not do it (#36979, #38573). A job that follows the
+default order calls only the accounts of it that take jobs, and of their models only
+those that do its work (below); it is unavailable by itself when none is left. A step
+of a job's own that names no `accounts` leaves the others out too. When no account of
+its service takes jobs, or the step names one that does not:
 
-An account takes jobs when a client states `max-concurrent`, or an HTTP account
-`exact-body-timeout-s`. A lane that follows the order calls only the accounts of
-it that do, and of their models only those that do its work (below). It is
-unavailable by itself when none is left. A step of a lane's own that names no
-`accounts` leaves out the other accounts too. When no account of its service
-takes jobs, or the step names one that does not, the rules below apply.
+- an official client without `max-concurrent` refuses the file
+  (`Exact_lane_cli_slot_seats_undeclared`, #53025). A job that is off and an account
+  that is off are not checked;
+- an HTTP account without `exact-body-timeout-s` is refused by the save that brings it
+  in (#38779). One the file has already is passed over when the job runs, and other
+  saves go through.
 
-`[runtime].max-context` caps the window of these runtimes as it does for an
-order. A save refuses to leave an enabled lane without an account that is on for
-any of its steps; the steps of a disabled lane may wait for one. A server that
-comes up goes past a refused step (§5) and walks the lane's others. A lane left
-with nobody to call is unavailable by itself: the other lanes and the orders
-work, and other changes are still saved.
+**What the model has to do.** A step of a job needs more than a step of an order, and a
+save refuses one that does not have it:
 
-A step of a lane needs more than a step of an order, and a save refuses one that
-does not have it:
-
-- A lane takes its answer in a form it states. At an HTTP service the catalog has
-  to know the provider, and the model too unless its table states `max-context`
+- A job takes its answer in a form it states. At an HTTP service the catalog has
+  to know the service, and the model too unless its table states `max-context`
   and, under `capabilities`, `accepted-reasoning-efforts`,
   `supports-response-format-json`, `supports-structured-output` and
-  `max-output-tokens`.
+  `max-output-tokens`. An official client gets the form in its prompt or as an option,
+  and a reply that is not in it fails that call, so the job goes on to the next one.
 - `verifier_exact` judges with the tools MASC hands it, so its model takes tools
-  and a system prompt. Codex runs tools of its own and cannot be kept to these.
-- MASC writes the request for the lane's one question. Of the request values a
+  and a system prompt. At Codex it needs codex-cli 0.179.0 or later.
+- MASC writes the request for the job's one question. Of the request values of §4 a
   step takes only `provider-only` and `provider-ignore`, and none at an official
   client. A review goes out like a turn of a Keeper, so an HTTP step of
   `verifier_exact` takes them all.
 
-A table may list runtime ids instead:
+**The walk.** Calls are made in the order written, whatever the service. Before each
+one the walk moves the accounts that rest (a used-up quota window, a refusal for
+calling too often) behind the others, keeping the written order inside each group. An
+account whose service stated a reset time is not called before that time. An account
+whose `max-concurrent` is taken is passed; when all that remain are taken, the walk
+waits for the first one that frees.
 
-```toml
-[runtime.exact_output_lanes.librarian_exact]
-slots = [
-  "glm-coding.glm-5.3-flash",        # HTTP slot
-  "claude_code_a.claude-haiku-5-5",  # CLI slot
-  "openai-responses.gpt-5-6-luna",   # HTTP slot
-]
-```
+A save refuses to leave a job that is on without an account that is on for
+any of its steps; the steps of a job that is off may wait for one. A server that
+comes up goes past a refused step (§9) and walks the job's others. A job left
+with nobody to call is unavailable by itself: the other jobs and the orders
+work, and other changes are still saved.
 
-An empty `slots` names no model. `cli_slots` is not a key of this table: a lane
-table that has it is refused at load, and the error names the table and the key.
-Move its entries to the end of `slots` to keep the order the lane walked before.
+### `[runtime.addon_exact_lanes.<declaration>.<output>]`
 
-**Slot kind.** Load looks each id up in the runtime table, not in the target
-list:
+The model of a job that a Lane Add-on brings. `<declaration>` is the id of the
+installed Add-on and `<output>` the name it gives the answer: `a`-`z`, `0`-`9` and `_`,
+starting with a letter. The keys and rules are those above, except that a job without a
+table does not run. A table for an Add-on that is not installed does nothing. See
+[lane add-on TOML](guides/lane-addon-toml.md).
 
-| What the id names | Slot |
-| --- | --- |
-| an official-client runtime (`claude-code`, `codex-app-server`, `acp`) | CLI slot: one client run per call |
-| an Agent Core runtime (Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. One whose provider declares no `exact-body-timeout-s` stays degraded (Deadline rule below) |
-| a declared binding or provider switched off with `enabled = false` | not admitted, whatever its kind: the projection lists it in `dropped_slots` and boot logs it as turned off. Neither boot nor the install preflight refuses it |
-| nothing | load error naming the id |
+## 7. How wide a turn is
 
-An ACP client (`protocol = "acp"`) has no output-schema channel. It is a CLI
-slot like the other official clients: the runner puts the answer's JSON
-Schema in the prompt and parses the reply strictly, and a reply that is not
-the asked JSON fails that slot, so the lane moves to the next one.
+Each call has one window:
 
-**Walk order.** The walk calls slots in the order written, whatever their
-kind: `["claude_code_a.claude-haiku-5-5", "glm-coding.glm-5.3-flash"]` calls
-the CLI slot first. Before every step it moves the slots MASC rests (a used-up
-quota window, a 429 inside the rest window) behind the others, keeping the
-written order inside each group. A slot whose provider stated a reset time is
-not called before that time. A slot whose seats are full is passed, whatever
-its kind; when every remaining slot is full the walk waits for the first seat
-that frees.
+1. the window of the model: `max-context` of its table (§3), narrowed by the catalog's
+   when that is smaller, or else the catalog's (for an ACP client first the one in
+   `config/model-services.toml`). A model with neither is refused;
+2. narrowed by `max-context` of the account (§2);
+3. narrowed by `max-context` of the order, or of `[runtime]` when the order states none.
 
-**Seats rule** (#53025): an enabled lane that walks an official client whose
-account declares no `max-concurrent` is refused at load, built-in and add-on
-lanes alike, whether `slots` or `steps` name it. The refusal is
-`Exact_lane_cli_slot_seats_undeclared`
-(`lib/runtime/runtime_config_error.ml`); it names the lane table and the key to
-add, `[providers.<account>].max-concurrent`. A raw-config save is refused the
-same way. A lane with `enabled = false` is not checked, nor is a slot whose
-binding or provider is switched off. See
-[lane add-on TOML](guides/lane-addon-toml.md) and
-[provider admission fairness](guides/provider-admission-fairness.md).
+Nothing here makes a window wider. A turn is written once for all the steps it may walk,
+so the narrowest window among them bounds how much of the conversation each is sent.
+One narrow step shortens the whole order. The spare does not: its narrower steps are
+left out.
 
-**Deadline rule**: a `slots` entry that newly adds an HTTP runtime whose
-provider declares no `exact-body-timeout-s` is refused at save time
-(rule 3, #38779); gaps the file already has are grandfathered — unrelated
-saves stay allowed and boot keeps them degraded. Plan admission requires
-the body deadline specifically (`Missing_deadline`, #36979, #38573):
-`connect-timeout-s` alone never qualifies a provider for exact-output
-slots. A keeper turn is not affected — it keeps its own first-event
-budget.
+Claude Code takes no window under 100000 tokens, and a step that comes to less is
+refused.
 
-## 8. Worked example — catalogued Anthropic provider
+## 8. Worked example — two keys of one catalogued service
 
-The catalog already has a `[[providers]] id = "claude"` row (dialect
-`anthropic`, request path `/v1/messages`, env `ANTHROPIC_API_KEY`,
-`serves_bare_rows = ["claude-"]`), so the runtime side declares only what the catalog
-cannot:
+The catalog already has a `[[providers]] id = "claude"` row (dialect `anthropic`,
+request path `/v1/messages`), and rows for its models, so the file declares only what
+the catalog cannot:
 
 ```toml
 [providers.claude]
 display-name = "Claude API"
 protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
+max-concurrent = 4
 connect-timeout-s = 180.0
+exact-body-timeout-s = 600.0
 
 [providers.claude.credentials]
 type = "env"
 key = "ANTHROPIC_API_KEY_MASC"
 
-[models.claude-sonnet-5-5]
-api-name = "claude-sonnet-5-5"
-tools-support = true
-thinking-support = true
-streaming = true
-
-[claude.claude-sonnet-5-5]
+[providers.claude_b]
+display-name = "Claude API, second key"
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+catalog-provider = "claude"
 max-concurrent = 4
+connect-timeout-s = 180.0
+exact-body-timeout-s = 600.0
+
+[providers.claude_b.credentials]
+type = "env"
+key = "ANTHROPIC_API_KEY_MASC_B"
+
+[runtime]
+default = "main"
+
+[runtime.services.claude]
+accounts = ["claude", "claude_b"]
+
+[runtime.orders.main]
+steps = [{ service = "claude", model = "claude-sonnet-5-6", effort = "medium" }]
 ```
 
-Notes on what is deliberately absent:
+A Keeper is answered by the first key, and by the second one while the first rests.
+MASC's jobs follow `main`. Notes on what is deliberately absent:
 
-- No `kind` — the catalog row owns the dialect; writing one is a load error.
-- No `request-path` — the catalog row's `/v1/messages` is used.
-- No `max-context` — the catalog's `claude-*` row answers (1M).
-- No `exact-body-timeout-s` — this provider serves no exact-output slot; a
-  `slots` entry naming it is refused at save until the key is added
-  (rule 3, #38779).
+- No `kind` and no `request-path` — the catalog row has both; writing `kind` is refused.
+- No table for the model — the catalog knows its window (1M) and its levels.
+- No `[runtime.exact_output_lanes]` — the jobs use the default order, and
+  `librarian_memory` does not run without a table (§6). Both accounts take jobs
+  because they state `exact-body-timeout-s`.
 
-An uncatalogued Anthropic-dialect endpoint instead states `kind =
-"anthropic"` and `request-path = "/v1/messages"` itself.
+With one key, `claude_b` and `[runtime.services.claude]` go: a service with one account
+needs no table. An uncatalogued Anthropic-dialect endpoint instead states `kind =
+"anthropic"` and `request-path = "/v1/messages"` itself, and its models have tables (§3).
 
-## 9. Load-time refusal summary
+## 9. What is refused
+
+A refused save leaves the file as it was. A server that starts without the file, or on
+one it cannot read, comes up without Keepers and says why (`Model setup required: …`);
+the owner can still change the settings. The first save that is accepted starts the
+Keepers at once: one on the Models screen, one with `masc models connect`, or one of the
+whole file. When the file was corrected in an editor instead, choose **Read it now** on
+the Models screen, run `masc setup` or `masc runtime-resume` once, or restart the server.
+
+**By every read of the file**
 
 | Written | Refused because |
 | --- | --- |
-| `kind` on a catalogued provider | the catalog row owns that fact |
+| an unknown key in a table of §2 to §6 | only declared names are accepted |
+| account id naming a top-level table of this file | reserved name (#39539) |
+| `kind` on a catalogued account | the catalog row owns that fact |
 | `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
-| `kind` on a CLI protocol | an official client speaks no HTTP dialect |
-| provider id naming a reserved namespace | reserved top-level namespace (#39539) |
-| an order, an account, or a model of one service, whose name differs from another only in upper and lower case | a person reads the two as one. Only a save that adds such a name is refused; a file that has both loads, and both are called |
-| unknown key in provider/model/binding tables | only declared fields are accepted |
-| credential file missing / relative / not owner-private / JSON | file credentials must be a raw, private, owned key. A save that starts calling such an account is refused, and a server goes past an account whose file it cannot read (§2) |
-| `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP provider | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |
-| credentials on `codex-app-server`; `env`/`inline` credentials on `claude-code`/`acp` | the official client owns subscription login (`claude-code` and `acp` accept only a `file` credential or none) |
-| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
-| `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex official clients |
+| `kind` on an official client | it speaks no HTTP dialect |
+| `messages-http` with neither a catalog row nor a `kind` | nothing says which dialect it speaks |
+| `catalog-provider` naming no catalog row, beside the account's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked for an account that is on and that a step calls |
+| credentials on `codex-app-server` or `vertex-gemini`; `env`/`inline` credentials on `claude-code` or `acp` | the client or Google's default credentials own the login (§2) |
+| missing or unknown `driver` on `acp`; ACP-exclusive keys (`driver`, `args`, `strip-env`, `skills-dirs`, `mode`, `contributor-mode`) on another protocol | ACP options belong exclusively to `protocol = "acp"` |
+| `account-home` outside `claude-code`/`codex-app-server` | the key belongs only to Claude Code and Codex |
 | `healthcheck.path` not starting with `/` | must be absolute |
-| `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the provider's key, and the installer hands curl the string as written |
+| `healthcheck.url` that is not an absolute `https://` URL, or holds whitespace | the probe sends the account's key, and the installer hands curl the string as written |
 | `healthcheck` with both `path` and `url`, or another key | one probe target, and a misspelled key must not fall back to the model list |
-| `reasoning-effort` + `reasoning-uncontrolled` together | two contradictory requests |
-| `max-concurrent` ≤ 0, `max-tokens` ≤ 0, non-positive `max-context` | meaningless values are rejected, not downgraded |
-| `admission-priority-run-limit` on an official-client provider, or with no `max-concurrent` on the provider or a binding | nothing waits in the permit queue it would order |
-| exact-output lane with an empty `slots` and no `steps`, while enabled, in a file whose `[runtime].default` is not an order | nothing to run, and no order to follow (§7) |
-| `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
-| `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
-| `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
-| official client an enabled exact-output lane walks whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
-| `slots` or `thinking` beside `steps` in an exact-output lane table | a step names its model and says how it thinks (§7) |
+| `usage-read` on an official client, without credentials, or with a `url` on another host than `endpoint` | the read sends the account's key |
+| `max-concurrent`, `max-tokens`, `max-context` or `num-ctx` ≤ 0 | meaningless values are rejected, not downgraded |
+| `max-context` under 100000 on a `claude-code` account | the client takes no less |
+| `admission-priority-run-limit` on an official client, or on an account without `max-concurrent` | nothing waits in the permit queue it would order |
+| `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP account | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |
+| a list of accounts with an unknown id, one twice, or one of another service | the list says who answers for that service |
+| a step that names no accounts, of a service with two or more that are on and no `accounts` in its table | nothing says which comes first (§3) |
+| `accounts = []` in a step | a step names one at least, or leaves the key out |
+| `effort` and `thinking` that say the opposite; `thinking` at an official client | one of the two would win without a word; a client takes levels only |
+| a step value its place or its service cannot carry | the request has no field for it (§4) |
+| an order without a name or without steps, or with no step that an account that is on answers | nobody to call |
+| no `[runtime].default`; a `default`, a `spare` or an assignment whose name nothing has | a Keeper without an order has nobody to call |
+| `[runtime].max-context` in a file without steps | there is no window to narrow |
+| an unknown job name; `enabled = false` on `hitl_auto_judge` or `board_attention_exact`; `librarian_memory` on without `max_output_tokens` | §6 |
+| `slots` or `thinking` beside `steps` in a job's table | a step names its model and says how it thinks |
+| an official client in a step of a job that is on, whose account declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the job cannot bound the client processes it starts (§6) |
 | the step of a media seat that no account that is on answers | nobody to call |
-| `steps` of an enabled exact-output lane that no account that is on answers | nobody to call. A save refuses a change that comes to this, and a server that comes up goes on without the lane (§7) |
-| `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
-Discovery (not load-time): an uncatalogued provider with no credentials
-loads with an empty key, but model discovery (`resolve_api_key`) refuses
-it — nothing has said a key is unnecessary.
+**By a save, for what it changes**
 
-Runtime (not load-time): an exact-output slot whose provider lacks
-`exact-body-timeout-s` is refused at plan admission with `Missing_deadline`
-(#36979, #38573) — `connect-timeout-s` alone never qualifies — and a
-`slots` entry that newly adds such a gap is refused already at save time
-(rule 3, #38779); gaps the file already has are grandfathered.
+| Written | Refused because |
+| --- | --- |
+| a step or a `[runtime.services]` table of a service that neither the catalog nor an account has | nobody answers for it |
+| a model whose window neither the catalog nor its table states | a turn cannot be sized (§7) |
+| an `effort` the model does not take | the message lists the levels it takes |
+| an `effort` at an API service for a model whose levels nobody lists | the message names the key that lists them (§4) |
+| an order, an account, or a model of one service, whose name differs from another only in upper and lower case, such as `GPT-6.2-Sol` beside `gpt-6.2-sol` | a person reads the two as one. Only a save that adds such a name is refused; a file that has both loads, and both are called |
+| `effort` or `thinking` for a model of which nothing says whether, or how, it reasons | the request would go out without the switch (§4) |
+| a window under 100000 at Claude Code | the client takes no less |
+| a model that cannot do the job, or that nothing says reads or makes images | §5, §6 |
+| `steps` of a job that is on that no account that is on answers | nobody to call |
+| a Fusion seat whose name nothing in the file has | each run of that preset would fail there |
+| an HTTP account without `exact-body-timeout-s` in a step of a job | nothing bounds the request (`Missing_deadline`, #36979, #38573) |
+| a call to an account whose `credentials` name a file that is missing, relative, open to others, or no raw key | nothing could call the account (§2) |
+
+What the file had before the change does not stop it. Such a step can be in a file that
+was edited by hand, or come to that under the catalog of a newer build. A server that
+starts on one logs it, goes past it and lists it in `steps_passed_over` of `/health`. An
+order that has no other step refuses the file; a job or a media seat is unavailable by
+itself.
+
+**At a call**
+
+| State | What happens |
+| --- | --- |
+| an account of a service that takes a key, without `credentials` | no call goes out, and the next account answers (§2) |
+| `credentials` naming a variable that is empty, or a file that gives no key | no call goes out, and the next account answers |
+| an HTTP account without `exact-body-timeout-s` that a job of the file names | passed over (`Missing_deadline`) |
 
 ## 10. `[[media_readers]]` — external reader declarations
 

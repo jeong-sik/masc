@@ -21,9 +21,10 @@ val notify : base_path:string -> keeper_name:string -> (unit, notify_error) resu
     deliver original result context. Unavailable and unknown routes
     retain receipts without initiating model turns that cannot consume them.
     A receipt that an unsettled execution owns gets no stimulus; the Owner is
-    told it arrived ({!Keeper_receipt_wait_resolution.arrived}). A shutdown
-    hold stops at the first refused receipt, before the live hint and the
-    Owner's arrival notice, exactly as a failed enqueue does. *)
+    told it arrived ({!Keeper_receipt_wait_resolution.arrived}). One durable intake covers
+    the snapshot and all queue writes. A shutdown hold refuses that intake
+    before reading the receipts. The live hint and Owner notification run
+    after releasing the intake. *)
 
 type receipt_route =
   | Route_ready

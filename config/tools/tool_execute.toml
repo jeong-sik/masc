@@ -93,7 +93,7 @@ description = "auto permits restricted execution as configured; request_effect a
 name = "run_in_background"
 type = "boolean"
 default = false
-description = "true returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Defaults to false."
+description = "true requires a stable Keeper ID. It returns a request_id at once and runs the command on the server until it exits or reaches timeout_sec. Only the original Keeper can receive its receipt. Defaults to false."
 
 [[params]]
 name = "stdin_result"

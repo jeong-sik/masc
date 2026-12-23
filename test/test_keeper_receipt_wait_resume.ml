@@ -18,6 +18,7 @@ module Outbox = Keeper_client_tool_outbox
 module Background = Keeper_execute_background.For_testing
 
 let () = Mirage_crypto_rng_unix.use_default ()
+let keeper_id = Keeper_id.Uid.generate ()
 let get = function Ok value -> value | Error detail -> fail detail
 
 let owner_ok = function
@@ -75,6 +76,7 @@ max-context = 400000
              let meta =
                get (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ]))
              in
+             let meta = { meta with keeper_id = Some keeper_id } in
              let meta = get (Keeper_meta_contract.effective_meta_result ~base_path meta) in
              ignore (get (Keeper_meta_store.replace_snapshot config meta));
              ignore (Keeper_registry.register_offline ~base_path keeper_name meta);
@@ -319,10 +321,15 @@ let receipt_arguments config ~request_id =
    its request record. *)
 let recorded_command = `Assoc [ "command", `String "sleep 30" ]
 
-let submit_background_request ~sw (config : Workspace.config) ~f =
+let submit_background_request ?(keeper_id = keeper_id) ~sw (config : Workspace.config) ~f =
   match
     Keeper_msg_async.submit_with_request_id
-      ~request_context:[ "execute_background", `Assoc [ "arguments", recorded_command ] ]
+      ~request_context:
+        (Background.request_context
+           { keeper_id
+           ; arguments = recorded_command
+           ; origin = Keeper_continuation_channel.unrouted "wait resume fixture"
+           })
       ~background_sw:sw
       ~base_path:config.base_path
       ~caller:keeper_name
@@ -349,6 +356,68 @@ let await_done ~clock (config : Workspace.config) request_id =
       sample ()
   in
   Eio.Time.with_timeout_exn clock 15. sample
+;;
+
+(* Pause a real background worker at the point its command would run.
+   No process, network, or external messenger is involved. *)
+let test_worker_after_replacement () =
+  with_workspace (fun ~sw:_ ~clock config ->
+    let base_path = config.Workspace.base_path in
+    let meta =
+      match get (Keeper_meta_store.read_effective_meta config keeper_name) with
+      | Some meta -> meta
+      | None -> fail "missing fixture Keeper"
+    in
+    let run ~turn_sandbox_factory:_ = Keeper_tool_execution.success_data (`Assoc []) in
+    let defer meta run =
+      Keeper_execute_background.defer ~config ~meta ~args:recorded_command run
+    in
+    let refused = defer { meta with keeper_id = None } (fun ~turn_sandbox_factory:_ ->
+      fail "an unidentified Keeper started a worker") in
+    check bool "refused before starting" true
+      (refused.disposition = Tool_result.Failed Tool_result.Dependency_unavailable
+       && refused.failure_effect_disposition = Tool_result.Proven_pre_effect);
+    let started, signal = Eio.Promise.create () in
+    let release, finish = Eio.Promise.create () in
+    let result =
+      defer meta (fun ~turn_sandbox_factory ->
+        Eio.Promise.resolve signal ();
+        Eio.Promise.await release;
+        run ~turn_sandbox_factory)
+    in
+    let request_id =
+      match result.data with
+      | Some data -> Yojson.Safe.Util.(to_string (member "request_id" data))
+      | None -> fail result.raw_output
+    in
+    await ~clock started;
+    (match Keeper_msg_async.load_canonical_request ~base_path ~caller:keeper_name request_id with
+     | Found entry ->
+       check bool "worker recorded the original recipient" true
+         (Option.exists (Keeper_execute_background.belongs_to meta)
+            (Keeper_execute_background.request entry))
+     | Absent | Unreadable _ | Rejected _ -> fail "missing accepted run");
+    ignore (get (Keeper_meta_store.replace_snapshot config
+                   { meta with keeper_id = Some (Keeper_id.Uid.generate ()) }));
+    Eio.Promise.resolve finish ();
+    await_done ~clock config request_id;
+    check bool "no delivery to the new Keeper" false
+      (outbox_has config ~viewer:Outbox.Every_receipt request_id);
+    check int "no wake for the new Keeper" 0 (List.length (queued_receipt_hints config)))
+;;
+
+let test_a_stale_wait_carries_no_old_command () =
+  with_workspace (fun ~sw ~clock config ->
+    let request_id =
+      submit_background_request ~keeper_id:(Keeper_id.Uid.generate ()) ~sw config
+        ~f:(fun ~request_id:_ _ -> Keeper_types_profile.tool_result_ok "done")
+    in
+    await_done ~clock config request_id;
+    let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
+    get (Keeper_receipt_wait_sweep.settle_lost ~base_path:config.base_path ~keeper_name);
+    await ~clock task.finished;
+    check bool "no prior command in the pending conversation" true
+      (receipt_arguments config ~request_id = Keeper_client_tool_outbox_codec.Unknown))
 ;;
 
 (* A run that ended and left no receipt is settled by state. The receipt it
@@ -429,11 +498,11 @@ let settle_lost config ~request_id ~writes =
        ~request_id
        ~retain:(fun () ->
          incr writes;
-         Keeper_execute_background.retain_source_lost_receipt ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+         Keeper_execute_background.retain_source_lost_receipt
            ~base_path:config.base_path
            ~keeper_name
            ~request_id
-           ~arguments:Outbox.Unknown))
+           ~request:None))
 ;;
 
 let test_a_late_sweep_after_the_receipt_was_consumed_writes_nothing () =
@@ -548,7 +617,7 @@ let wait_call config ~execution_scope request_id =
     match
       Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ])
     with
-    | Ok meta -> meta
+    | Ok meta -> { meta with keeper_id = Some keeper_id }
     | Error detail -> fail detail
   in
   Keeper_tool_receipt_wait.handle
@@ -742,6 +811,11 @@ let () =
         ; test_case "a repeated notice changes nothing" `Quick test_arrived_is_safe_to_repeat
         ; test_case "a task waits for every request it named" `Quick
             test_a_task_waits_for_every_request
+        ] )
+    ; ( "recipient"
+      , [ test_case "a worker finishes after replacement" `Quick test_worker_after_replacement
+        ; test_case "a stale wait carries no old command" `Quick
+            test_a_stale_wait_carries_no_old_command
         ] )
     ; ( "late sweep"
       , [ test_case "a sweep after the receipt was consumed writes nothing" `Quick

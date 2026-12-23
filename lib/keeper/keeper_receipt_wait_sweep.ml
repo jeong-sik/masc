@@ -4,29 +4,16 @@ module Background = Keeper_execute_background
 module Resolution = Keeper_receipt_wait_resolution
 module Source = Keeper_receipt_wait_source
 
-(* What the request record says about a run. The arguments of an ended run are
-   what its Unfinished receipt echoes. A record that is absent, or that is not a
-   background Execute run's, holds none, and the receipt says [Unknown]. A wait
+(* Keep the recipient together with the arguments and origin until the
+   Owner resolves the wait. Only that Keeper can receive them. A wait
    for a schedule is recorded under the schedule's receipt key, which holds a
    character a request id cannot. The request store refuses such an id, and that
    refusal is what sends the wait to the schedule rows: the row that holds the
-   key says whether the wake can still write the receipt. The origin of an
-   ended run is the one its record keeps; a record that is absent or not a
-   background run's names none, and the receipt says so. *)
-type ended_run =
-  { arguments : Outbox.arguments
-  ; origin : Keeper_continuation_channel.t
-  }
-
+   key says whether the wake can still write the receipt. *)
 type record =
   | Worker_may_exist
-  | Ended of ended_run
+  | Ended of Background.request option
   | Schedule_ended
-
-let no_request_origin =
-  Keeper_continuation_channel.unrouted
-    "the run has no background Execute request record to name its origin"
-;;
 
 (* The sweep reads the schedule's receipt state, not its row, so it has no
    channel for a lost schedule's receipt. That receipt is owned by the wait it
@@ -59,13 +46,8 @@ let read_record ~base_path ~keeper_name request_id =
   | Keeper_msg_async.Found entry ->
     if Resolution.request_may_have_worker entry
     then Ok Worker_may_exist
-    else
-      (match Background.request entry with
-       | Some { Background.arguments; origin } ->
-         Ok (Ended { arguments = Outbox.Known arguments; origin })
-       | None -> Ok (Ended { arguments = Outbox.Unknown; origin = no_request_origin }))
-  | Keeper_msg_async.Absent ->
-    Ok (Ended { arguments = Outbox.Unknown; origin = no_request_origin })
+    else Ok (Ended (Background.request entry))
+  | Keeper_msg_async.Absent -> Ok (Ended None)
   | Keeper_msg_async.Rejected Keeper_msg_async.Invalid_request_id ->
     read_schedule_record ~base_path ~keeper_name request_id
   | Keeper_msg_async.Unreadable reason ->
@@ -87,7 +69,7 @@ let read_record ~base_path ~keeper_name request_id =
    The other order lets a worker finish between the two reads. [Ok None] is a
    wait with nothing to settle. *)
 type lost =
-  | Lost_run of ended_run
+  | Lost_run of Background.request option
   | Lost_schedule
 
 let lost_source ~base_path ~keeper_name request_id =
@@ -116,9 +98,9 @@ let lost_source ~base_path ~keeper_name request_id =
 let settle_one ~base_path ~keeper_name request_id lost =
   let retain () =
     match lost with
-    | Lost_run { arguments; origin } ->
+    | Lost_run request ->
       Background.retain_source_lost_receipt
-        ~base_path ~keeper_name ~origin ~request_id ~arguments
+        ~base_path ~keeper_name ~request_id ~request
     | Lost_schedule ->
       let* receipt_key =
         Schedule_supported_kinds.receipt_key_of_string request_id

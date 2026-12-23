@@ -11,6 +11,7 @@ open Masc
 module Background = Keeper_execute_background.For_testing
 module Outbox = Keeper_client_tool_outbox
 
+let () = Mirage_crypto_rng_unix.use_default ()
 let get = function Ok value -> value | Error detail -> fail detail
 let keeper_name = "background-owner"
 
@@ -181,6 +182,8 @@ let test_receipt_names_known_and_unknown_arguments () =
   Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:(Some keeper_name));
+  let meta = get (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ])) in
+  ignore (get (Keeper_meta_store.replace_snapshot config meta));
   get
     (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
        ~base_path
@@ -190,11 +193,11 @@ let test_receipt_names_known_and_unknown_arguments () =
           ~arguments
           ~cause:Background.restart_cause));
   get
-    (Keeper_execute_background.retain_source_lost_receipt ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+    (Keeper_execute_background.retain_source_lost_receipt
        ~base_path
        ~keeper_name
        ~request_id:"req-unknown"
-       ~arguments:Outbox.Unknown);
+       ~request:None);
   let decoded =
     List.map
       (fun json ->
@@ -376,12 +379,12 @@ let test_a_receipt_keeps_the_channel_it_came_from () =
 
 (* The request record keeps the origin, so a receipt written after a restart
    names the same channel. A record without one says it names none. *)
-let entry_with context : Keeper_msg_async.entry =
+let entry_with request_context : Keeper_msg_async.entry =
   { request_id = "req-record"
   ; keeper_name
   ; base_path = "/nonexistent"
   ; submitted_by = keeper_name
-  ; request_context = Some [ "execute_background", context ]
+  ; request_context = Some request_context
   ; status = Keeper_msg_async.Running
   ; submitted_at = 0.0
   ; completed_at = None
@@ -390,23 +393,28 @@ let entry_with context : Keeper_msg_async.entry =
 
 let test_the_request_record_keeps_the_origin () =
   let channel = discord_channel () in
+  let keeper_id = Keeper_id.Uid.generate () in
   let with_origin =
-    entry_with
-      (`Assoc
-          [ "arguments", arguments
-          ; "origin", Keeper_continuation_channel.to_yojson channel
-          ])
+    entry_with (Background.request_context { keeper_id; arguments; origin = channel })
   in
   (match Keeper_execute_background.request with_origin with
    | None -> fail "a background run record was not recognized"
-   | Some { Keeper_execute_background.arguments = recorded; origin } ->
+   | Some { Keeper_execute_background.arguments = recorded; origin; keeper_id = saved } ->
+     check bool "the original Keeper" true (Keeper_id.Uid.equal keeper_id saved);
      check bool "the arguments are the recorded ones" true (recorded = arguments);
      check
        bool
        "the origin is the recorded channel"
        true
        (Keeper_continuation_channel.same_route channel origin));
-  match Keeper_execute_background.request (entry_with (`Assoc [ "arguments", arguments ])) with
+  let record fields =
+    entry_with [ "execute_background", `Assoc (("arguments", arguments) :: fields) ]
+    |> Keeper_execute_background.request
+  in
+  List.iter
+    (fun fields -> check bool "no valid Keeper identity" true (Option.is_none (record fields)))
+    [ []; [ "keeper_id", `Null ]; [ "keeper_id", `String "invalid" ] ];
+  match record [ "keeper_id", Keeper_id.uid_to_yojson keeper_id ] with
   | None -> fail "a record without an origin was not recognized"
   | Some { Keeper_execute_background.origin; _ } ->
     check
@@ -421,6 +429,65 @@ let test_the_request_record_keeps_the_origin () =
       (String_util.contains_substring
          (Keeper_continuation_channel.describe origin)
          "names no origin")
+;;
+
+let test_late_result_belongs_to_the_original_keeper () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  let base_path = Filename.temp_dir "execute-background-recipient-" "" in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base_path);
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None);
+  let directory = Filename.concat (Keeper_fs.keeper_dir config) keeper_name in
+  let metadata = Keeper_types_profile.keeper_meta_path config keeper_name in
+  let original = Keeper_id.Uid.generate () in
+  let save keeper_id =
+    let meta = get (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper_name ])) in
+    ignore (get (Keeper_meta_store.replace_snapshot config { meta with keeper_id = Some keeper_id }))
+  in
+  let request : Keeper_execute_background.request =
+    { keeper_id = original; arguments; origin = discord_channel () }
+  in
+  let finish request_id =
+    Background.deliver ~base_path ~keeper_name ~request_id ~request
+      (Keeper_tool_execution.success_data payload)
+  in
+  let recover request_id =
+    let entry = entry_with (Background.request_context request) in
+    Background.recover ~base_path { entry with request_id; base_path }
+  in
+  let held request_id = get (Background.holds_receipt ~base_path ~keeper_name ~request_id) in
+  save original;
+  get (finish "finished");
+  recover "finished";
+  recover "restarted";
+  check bool "completed while stopped" true (held "finished");
+  check bool "startup restores an unfinished run" true (held "restarted");
+  check int "recovery preserves an existing receipt" 2 (List.length (stored_receipts ~base_path));
+  Sys.remove metadata;
+  Fs_compat.remove_tree directory;
+  Keeper_fs.invalidate_dir directory;
+  get (finish "after-delete");
+  recover "restart-deleted";
+  List.iter
+    (fun request ->
+       check bool "a lost run cannot revive a deleted Keeper" true
+         (Result.is_error
+            (Keeper_execute_background.retain_source_lost_receipt ~base_path ~keeper_name
+               ~request_id:"lost-deleted" ~request)))
+    [ Some request; None ];
+  check bool "purged directory stays absent" false (Sys.file_exists directory);
+  save (Keeper_id.Uid.generate ());
+  Fs_compat.mkdir_p directory;
+  get (finish "same-name");
+  recover "restart-replaced";
+  check bool "a replacement gets no old result" false (held "same-name");
+  check bool "a replacement gets no old restart receipt" false (held "restart-replaced");
+  Fs_compat.save_file metadata "{";
+  check bool "damaged metadata is a delivery error" true (Result.is_error (finish "broken"));
+  check bool "damaged metadata cannot receive the result" false (held "broken")
 ;;
 
 let test_summary_names_the_request_and_the_outcome () =
@@ -542,6 +609,8 @@ let () =
         ] )
     ; ( "outbox"
       , [ test_case "outbox keeps the receipt" `Quick test_outbox_keeps_the_receipt
+        ; test_case "late results belong to the original Keeper" `Quick
+            test_late_result_belongs_to_the_original_keeper
         ; test_case
             "a receipt names known and unknown arguments"
             `Quick

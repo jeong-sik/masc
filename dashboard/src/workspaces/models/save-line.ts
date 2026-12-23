@@ -75,7 +75,13 @@ export interface Undo extends Omit<Saved, 'onto'> {
   readonly onto: ModelSettings | null
   /** What became of taking it back, `null` until somebody does. */
   readonly outcome: Outcome | null
+  /** Whether the line about it is there. It can be taken back after that line is closed too. */
+  readonly isShown: boolean
 }
+
+/** Until the next save. One the server refuses to take back is not tried again. */
+export const canBeTakenBack = ({ changes, outcome }: Undo): boolean =>
+  changes.length > 0 && outcome?.kind !== 'saved' && outcome?.kind !== 'refused'
 
 /** `saved` is `null` when the settings held it already, and nothing was sent. */
 type Written = NotSaved | { readonly kind: 'saved'; readonly saved: Saved | null }
@@ -120,6 +126,7 @@ export interface SaveLine {
   sendUndrawn<T, R>(
     send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen?: (settings: ModelSettings) => T | null,
   ): Promise<Done<T, R>>
+  /** Closes the line about the last save. */
   dismissUndo(): void
   dismissUnsaved(): void
   clear(): void
@@ -300,14 +307,16 @@ export function createSaveLine(server: LineServer): SaveLine {
           return
         }
         unsaved.value = null
-        const line = { id: (lastId += 1), edit, outcome: null }
+        const line = { id: (lastId += 1), edit, outcome: null, isShown: true }
         if (written.saved) undo.value = { ...written.saved, ...line }
         else if (edit.held) undo.value = { onto: null, warnings: [], changes: [], before: {}, after: {}, ...line }
       })
     },
     takeBack() {
-      const last = undo.peek()
-      if (last === null) return Promise.resolve(failed())
+      const kept = undo.peek()
+      if (kept === null || now.peek() !== null) return Promise.resolve(failed())
+      const last = { ...kept, isShown: true }
+      undo.value = last
       const grounds = [last.after, ...groundsOf(last.outcome)]
       const draw = (): Writing => ({ changes: last.changes, drawn: null, wanted: last.before })
       return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, partsOf(last.edit), grounds, draw), (written) => {
@@ -328,7 +337,9 @@ export function createSaveLine(server: LineServer): SaveLine {
       })
     },
     dismissUndo() {
-      undo.value = null
+      const last = undo.peek()
+      // Whoever closes the question whether to take it back all the same has not said yes. It is asked again.
+      undo.value = last && canBeTakenBack(last) ? { ...last, outcome: null, isShown: false } : null
     },
     dismissUnsaved() {
       unsaved.value = null

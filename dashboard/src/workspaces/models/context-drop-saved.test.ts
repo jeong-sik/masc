@@ -10,12 +10,12 @@ import { replaceModel } from './replace-edit'
 import { draftOf, withModel, type StepDraft } from './step-draft'
 import { assignKeepers, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
 
-/** How much an order reads, as the server has it: its limit, or the smallest model that an account is on to call. */
-function read(settings: ModelSettings, { steps, contextLimit }: ModelOrder): number {
+/** How much an order reads, as the server has it: its limit, or the smallest model that an account is on to call. `null` when there is none. */
+function read(settings: ModelSettings, { steps, contextLimit }: ModelOrder): number | null {
   const sizes = steps
     .filter(({ service, ownAccounts }) => accountsFor(settings, service, ownAccounts).some(({ enabled }) => enabled))
     .flatMap(({ service, model }) => offerOf(settings, service, model)?.window ?? [])
-  return Math.min(contextLimit ?? settings.contextCap ?? Infinity, ...sizes)
+  return sizes.length === 0 ? null : Math.min(contextLimit ?? settings.contextCap ?? Infinity, ...sizes)
 }
 
 const [wide, narrow, tiny] = [makeStep('box', 'wide'), makeStep('box', 'narrow'), makeStep('off', 'tiny')]
@@ -25,7 +25,7 @@ const plain = makeSettings({
   contextCap: 400_000,
   defaultOrder: 'main',
   services: [box, makeService('off', [o], { kind: 'API', offers: [makeOffer('tiny', { window: 100_000 })] })],
-  orders: [makeOrder('main', [wide]), makeOrder('unused', [wide, narrow]), makeOrder('asleep', [wide, tiny])],
+  orders: [makeOrder('main', [wide]), makeOrder('unused', [wide, narrow]), makeOrder('asleep', [wide, tiny]), makeOrder('dark', [tiny])],
   keepers: [makeKeeper('planner', 'main', { followsDefault: true }), makeKeeper('triage', 'main', { followsDefault: true }), makeKeeper('writer', 'asleep')],
 })
 const before: ModelSettings = { ...plain, orders: plain.orders.map((order) => ({ ...order, window: read(plain, order) })) }

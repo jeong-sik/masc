@@ -78,7 +78,7 @@ export function ServiceCard({ service }: { readonly service: ModelService }) {
       ${areRanked(service) && html`<${StartChoice} service=${service} />`}
       ${aside.length > 0 && html`
         <div className="mdl-aside">
-          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('이름을 적은 순서에서만 씁니다', 'Used only where it is named')}</h4>
+          <h4>${service.undecided ? say('꺼 둔 계정', 'Turned off') : say('평소에는 빼 둡니다', 'Kept aside')}</h4>
           <ul className="mdl-accounts">${aside.map((account) => row(account, null))}</ul>
         </div>
       `}

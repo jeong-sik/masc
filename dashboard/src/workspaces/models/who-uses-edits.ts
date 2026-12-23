@@ -3,7 +3,7 @@
 import type { BilingualCopy } from '../../lib/copy'
 import type { Change } from './changes'
 import type { Edit } from './edit'
-import { followingJobs, orderNamed, type ModelKeeper, type ModelSettings } from './model-types'
+import { followingJobs, keepersOf, orderNamed, type ModelKeeper, type ModelSettings } from './model-types'
 import { counted, usersWords } from './words'
 
 /**
@@ -106,4 +106,15 @@ export function assignKeepers(names: readonly string[], order: string): Edit {
       : null,
     changes: (drawn) => [{ change: 'assign', keepers: names, order: drawn.defaultOrder === order ? null : order }],
   }
+}
+
+/** The orders that the last Keeper leaves with a change, which is why their cards are folded away after it. */
+export function emptiedWords(before: ModelSettings, edit: Edit): readonly BilingualCopy[] {
+  const drawn = edit.draw(before)
+  const left = drawn?.orders.filter(({ name }) => keepersOf(before, name).length > 0 && keepersOf(drawn, name).length === 0) ?? []
+  const [only] = left
+  if (only === undefined) return []
+  return left.length === 1
+    ? [{ ko: `「${only.name}」 순서를 쓰는 Keeper가 이제 없습니다.`, en: `No Keeper uses “${only.name}” now.` }]
+    : [{ ko: `순서 ${left.length}개는 쓰는 Keeper가 이제 없습니다.`, en: `No Keeper uses ${left.length} of the orders now.` }]
 }

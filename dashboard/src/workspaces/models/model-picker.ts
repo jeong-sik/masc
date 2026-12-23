@@ -77,8 +77,8 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
   const current = active === null
     ? rows.findIndex((row) => row.kind === 'model' && isPicked(row.service, row.model))
     : rows.findIndex((row) => row.id === active || (row.kind === 'model' && row.after === active))
-  /** What the accounts said that were asked. A list has only its options read out, so it is told outside of it. */
-  const told = groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat())
+  /** What the accounts said that were asked, the same thing once. A list has only its options read out, so it is told outside of it. */
+  const told = [...new Set(groups.flatMap((group) => [...group.rows.flatMap((row) => (row.kind === 'more' ? noListWords(stored, row) : [])), group.note ?? []].flat()))]
   const optionId = (index: number) => `${listId}-${index}`
 
   // The list opens at the model that is chosen, and the typing goes to the search, unless the editor already

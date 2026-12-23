@@ -4,6 +4,8 @@
 .mdl-accounts { display: flex; flex-direction: column; gap: var(--sp-1); }
 
 .mdl-account {
+  /* Its menu is as tall as the screen lets it be: the last of it disconnects the account, and is not to be cut off. */
+  --pm-preferred-height: 100dvh;
   position: relative;
   display: flex;
   flex-direction: column;

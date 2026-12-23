@@ -639,9 +639,8 @@ let favicon_svg = {|
 let serve_favicon _request reqd =
   Http.Response.bytes ~content_type:"image/svg+xml" favicon_svg reqd
 
-(* The cost window [Query.keeperCosts] reads: the read behind
-   GET /api/v1/dashboard/keeper-costs, over a window refused outside its
-   range. *)
+(* The cost window [Query.keeperCosts] reads, over a window refused outside
+   its range. *)
 let read_keeper_costs ~config ~window_minutes =
   Result.bind
     (Dashboard_http_keeper_feeds.keeper_costs_window_of_minutes window_minutes)
@@ -652,14 +651,12 @@ let read_keeper_costs ~config ~window_minutes =
 let read_runtime_probe ~force =
   Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
 
-(* The series [Query.toolSeries] reads: the value behind
-   GET /api/v1/tool-metrics/series. *)
+(* The series [Query.toolSeries] reads. *)
 let read_tool_series ~config ~since_hours ~width ?utc_offset_min ?tool_name () =
-  Server_dashboard_http_agent_api.tool_series_view ~config ~since_hours ~width
+  Server_tool_series_read.tool_series_view ~config ~since_hours ~width
     ?utc_offset_min ?tool_name ()
 
-(* The per-model inference metrics [Query.modelsMetrics] reads: the value behind
-   GET /api/v1/models/metrics. *)
+(* The per-model inference metrics [Query.modelsMetrics] reads. *)
 let read_models_metrics ~(config : Workspace.config) ~window_minutes
     ~bucket_minutes =
   Server_model_metrics_stream.models_metrics_view

@@ -2751,7 +2751,7 @@ status: reference
 
 **Keeper Item & Candle Ledger Supply (키퍼 아이템과 원장 공급량 체계)**
 : 대시보드 Keeper 상세의 전용 읽기 탭인 `Item` 탭과, `candle-ledger.jsonl` 원장에 기반한 거시 공급량(Supply: 총 발행량 `issued`, 감쇠·구매 소각량 `burned`, 실제 유통량 `circulating`) 및 개별 Keeper 지갑 잔액(`wallet balances`)의 가시성·정합성 체계(#40010·#40013·#40024·#40033·#40039). 지갑 잔액은 Keeper별 지급·구매 기록과 그 지갑의 감쇠 구간을 원장 순서로 재생해 계산한다. `issued`·`burned`·`circulating`은 작업공간 전체 합계이므로 한 Keeper의 잔액을 총공급량에서 나누어 구하지 않는다.
-  - 대시보드 Portrait & Candle 탭([`keeper-portrait-candle-tab.ts`](../../dashboard/src/workspaces/keepers/keeper-portrait-candle-tab.ts)): 개별 Keeper의 권위 있는 Candle 잔액(`/api/v1/candle/ledger?keeper=:k`), 장신구 카탈로그 가격, 부위별 소유·착용 목록, 초상화 미리보기를 단일 읽기 표면으로 제공한다(장신구 구매·착용은 서버 지갑 정책상 Keeper 자율 실행이며 대시보드는 관측과 미리보기만 제공한다).
+  - 대시보드 Portrait & Candle 탭([`keeper-portrait-candle-tab.ts`](../../dashboard/src/workspaces/keepers/keeper-portrait-candle-tab.ts)): 개별 Keeper의 권위 있는 Candle 잔액(`Query.candleLedger`), 장신구 카탈로그 가격, 부위별 소유·착용 목록, 초상화 미리보기를 단일 읽기 표면으로 제공한다(장신구 구매·착용은 서버 지갑 정책상 Keeper 자율 실행이며 대시보드는 관측과 미리보기만 제공한다).
   - 공급량 투영(Supply Projection): TUI와 대시보드는 원장의 `Paid`·`Granted`·`Purchased`·`Half_life_set` 이벤트를 결정론적으로 재생하여 십진 정수 형태의 발행·소각·유통 공급량을 투영한다. UI나 캐시의 임의 추정 수치를 배제한다.
   - 권위 철회와 캐시 무효화(Authority Withdrawal): 서버 부팅 중, 알 수 없는 작업공간 전환, 연결 해제/재접속, 에포크 무효화(epoch invalidation), 런타임 웜업(warm-up) 시 오래된 잔액·소유권·가격·공급량 관측을 즉시 철회(`withdraw`)한다. 과거 웜업이나 실패 응답이 복구된 정상 상태를 덮어쓰지 못하도록 차단한다.
   - 단축 뷰포트 예산 보호: 15~16행의 짧거나 좁은 터미널 화면에서는 Candle 블록이 여유 행(spare rows)에만 진입하며, 화면이 혼잡할 때는 상태 이름과 요약만 남기고 전체 진단과 정확한 수량은 전역 Help/Info 시트로 접어 다른 핵심 작업(Attention, Task)의 시각 예산을 침범하지 않는다.

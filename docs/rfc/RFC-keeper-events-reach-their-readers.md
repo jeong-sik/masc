@@ -475,7 +475,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_dispatch.ml`의 `publish_spec`).
   - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`Keeper_access.pat_allows_keeper_mutation`, `lib/keeper_access.ml`).
   - 턴을 보내는 HTTP 길(chat/stream, AG-UI 실행)은 method 를 보지 않는다. 운영자 Keeper 에서는 판정이 이 효과를 본다(아래 PAT 효과). 사람 Keeper 에서는 지금 `Use_tool` 만 본다. 사람 Keeper 에서도 MCP 의 `masc_keeper_delegate` 처럼 PAT 범위에 `Manage_own_keeper` 가 있어야 한다(§6-8).
-- 행을 통째로 빼는 본보기는 `/api/v1/keepers/turns` 다(`lib/server/server_routes_http_keeper_control.ml:270`).
+- 행을 통째로 빼는 본보기는 `Query.keeperTurns` 다(`lib/graphql_keepers.ml` 의 `read_keeper_turns`).
 
 #### 도구와 범위
 

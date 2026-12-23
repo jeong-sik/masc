@@ -1,14 +1,9 @@
 val keeper_costs_max_window_minutes : int
-(** The longest [window] GET /api/v1/dashboard/keeper-costs accepts. *)
-
-val keeper_costs_window_of_query : string option -> (int, string) result
-(** The [window] query parameter: absent is the default (the maximum); a
-    value that is not an integer in [1, keeper_costs_max_window_minutes] is
-    an error, never clamped. *)
+(** The longest window {!keeper_costs} reads. *)
 
 val keeper_costs_window_of_minutes : int -> (int, string) result
-(** A window given as an integer: the same range as
-    {!keeper_costs_window_of_query}, refused outside it, never clamped. *)
+(** A window of 1 to {!keeper_costs_max_window_minutes} minutes. Outside it the
+    window is refused, never clamped. *)
 
 val keeper_costs :
   config:Workspace.config ->

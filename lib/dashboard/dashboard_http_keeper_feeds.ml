@@ -82,37 +82,23 @@ let sample_counts tally =
   }
 
 (* The longest window a keeper-costs request may ask for. Every day file the
-   window touches is read on each refresh, and the route is a public read,
-   so the window is bounded by what callers ask for: the web cost dashboard
-   offers 30, 60, 360 and 1440 minutes, and a request with no window takes
-   the default below. A view that needs a longer one raises this with it. *)
+   window touches is read on each refresh, so the window is bounded by what
+   callers ask for: the web cost dashboard offers 30, 60, 360 and 1440
+   minutes. A view that needs a longer one raises this with it. *)
 let keeper_costs_max_window_minutes = 24 * 60
-
-let keeper_costs_default_window_minutes = keeper_costs_max_window_minutes
 
 let keeper_costs_window_in_range minutes =
   minutes >= 1 && minutes <= keeper_costs_max_window_minutes
 
-let keeper_costs_window_error got =
-  Error
-    (Printf.sprintf "window must be a whole number of minutes from 1 to %d, got %s"
-       keeper_costs_max_window_minutes got)
-
-(* [window] as the request spelled it. Absent is the default; anything that
-   is not a whole number of minutes in [1, max] is refused, never clamped:
-   a clamped answer would be labelled with a window nobody asked for. *)
-let keeper_costs_window_of_query = function
-  | None -> Ok keeper_costs_default_window_minutes
-  | Some raw -> (
-      match int_of_string_opt raw with
-      | Some minutes when keeper_costs_window_in_range minutes -> Ok minutes
-      | Some _ | None -> keeper_costs_window_error (Printf.sprintf "%S" raw))
-
-(* The same refusal for a reader that has an integer, not a query string. *)
+(* A window outside [1, max] is refused, never clamped: a clamped answer would
+   be labelled with a window nobody asked for. *)
 let keeper_costs_window_of_minutes minutes =
   if keeper_costs_window_in_range minutes
   then Ok minutes
-  else keeper_costs_window_error (string_of_int minutes)
+  else
+    Error
+      (Printf.sprintf "window must be a whole number of minutes from 1 to %d, got %d"
+         keeper_costs_max_window_minutes minutes)
 
 (* What one metrics row the window may hold says, placed in time where the
    row allows it. *)
@@ -562,18 +548,10 @@ let earliest_expiry_of_files ~window_sec ~now files earliest =
         earliest rows.timed)
 
 let keeper_costs_next_change ~base_path ~now =
-  let window_sec = window_seconds keeper_costs_default_window_minutes in
+  let window_sec = window_seconds keeper_costs_max_window_minutes in
   Keeper_map.fold
     (fun _ files earliest -> earliest_expiry_of_files ~window_sec ~now files earliest)
     (kept_for ~base_path) None
-
-type keeper_cost_row_stats =
-  { attributed_usd : float
-  ; metered_turns : int
-  ; subscription_zero_cost_turns : int
-  ; unread_cost_turns : int
-  ; sample_count : int
-  }
 
 let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let window_sec = window_seconds window_minutes in
@@ -584,7 +562,6 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
   let paired_cache_read = ref 0 in
   let paired_cache_input = ref 0 in
   let paired_cache_samples = ref 0 in
-  let zero_cost_reported_samples = ref 0 in
   let sample_count = ref 0 in
   let latencies = Measured_samples.create () in
   let metrics_read =
@@ -606,10 +583,6 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
                       incr sample_count;
                       Measured_samples.add latencies sample.latency_ms;
                       add_reading cost ~add:( +. ) sample.cost;
-                      (match sample.cost with
-                       | Reported v when Float.compare v 0.0 = 0 ->
-                           incr zero_cost_reported_samples
-                       | Reported _ | Unreported | Unread -> ());
                       add_reading tokens
                         ~add:(fun sum counts ->
                           { input = sum.input + counts.input
@@ -646,34 +619,21 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
       then None
       else Some (Float.min 100.0 (Float.max 0.0 pct))
   in
-  let row =
-    { Keeper_cost_view.keeper_name
-    ; total_cost_usd = reported_sum cost Fun.id
-    ; cost_samples = sample_counts cost
-    ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
-    ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
-    ; total_tokens = reported_sum tokens (fun sum -> sum.total)
-    ; cache_read_tokens = reported_sum cache_read Fun.id
-    ; cache_creation_tokens = reported_sum cache_creation Fun.id
-    ; cache_hit_pct
-    ; tokens_samples = sample_counts tokens
-    ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
-    ; p95_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.tail) latency
-    ; sample_count = !sample_count
-    ; metrics_read
-    }
-  in
-  let metered_turns = max 0 (cost.reported_samples - !zero_cost_reported_samples) in
-  let stats =
-    { attributed_usd = cost.reported
-    ; metered_turns
-    ; subscription_zero_cost_turns =
-        cost.unreported_samples + !zero_cost_reported_samples
-    ; unread_cost_turns = cost.unread_samples
-    ; sample_count = !sample_count
-    }
-  in
-  row, stats
+  { Keeper_cost_view.keeper_name
+  ; total_cost_usd = reported_sum cost Fun.id
+  ; cost_samples = sample_counts cost
+  ; total_input_tokens = reported_sum tokens (fun sum -> sum.input)
+  ; total_output_tokens = reported_sum tokens (fun sum -> sum.output)
+  ; total_tokens = reported_sum tokens (fun sum -> sum.total)
+  ; cache_read_tokens = reported_sum cache_read Fun.id
+  ; cache_creation_tokens = reported_sum cache_creation Fun.id
+  ; cache_hit_pct
+  ; tokens_samples = sample_counts tokens
+  ; p50_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.median) latency
+  ; p95_latency_ms = Option.map (fun (s : Measured_samples.summary) -> s.tail) latency
+  ; sample_count = !sample_count
+  ; metrics_read
+  }
 
 (** Per-keeper cost/latency aggregates for the O4 cost dashboard.
 
@@ -705,38 +665,13 @@ let keeper_cost_row ~window_minutes ~now ~keeper_name reading =
     file is in the window: the count is rows that may be in the window, not
     rows known to be. *)
 let project_keeper_cost_view ~window_minutes ~now_ts readings : Keeper_cost_view.t =
-  let row_pairs =
-    List.map
-      (fun (keeper_name, reading) ->
-        keeper_cost_row ~window_minutes ~now:now_ts ~keeper_name reading)
-      readings
-  in
-  let keeper_rows = List.map fst row_pairs in
-  let ( total_attributed_usd
-      , total_metered_turns
-      , total_subscription_zero
-      , total_unread_cost
-      , total_turns ) =
-    List.fold_left
-      (fun (usd, metered, sub_zero, unread, turns) (_, stats) ->
-        ( usd +. stats.attributed_usd
-        , metered + stats.metered_turns
-        , sub_zero + stats.subscription_zero_cost_turns
-        , unread + stats.unread_cost_turns
-        , turns + stats.sample_count ))
-      (0.0, 0, 0, 0, 0)
-      row_pairs
-  in
-  { Keeper_cost_view.keepers = keeper_rows
+  { Keeper_cost_view.keepers =
+      List.map
+        (fun (keeper_name, reading) ->
+          keeper_cost_row ~window_minutes ~now:now_ts ~keeper_name reading)
+        readings
   ; window_minutes
   ; generated_at = now_ts
-  ; reconciliation =
-      { keeper_attributed_usd = total_attributed_usd
-      ; cost_reported_turns = total_metered_turns
-      ; subscription_zero_cost_turns = total_subscription_zero
-      ; unread_cost_turns = total_unread_cost
-      ; total_turns
-      }
   }
 ;;
 

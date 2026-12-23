@@ -1,8 +1,8 @@
 (** What one cost window says about each Keeper's turns: the cost, tokens,
     cache and latency summed over the metrics rows that fall inside the
-    window. [GET /api/v1/dashboard/keeper-costs] writes its JSON from this
-    value with {!to_json}, so the REST document and any other reader answer
-    one state the same way.
+    window. [Query.keeperCosts] answers from this value. Non-Keeper system
+    calls (verifier, librarian, harness, compaction) are not in it; they are
+    in [Query.modelsMetrics].
 
     A sum is [None] when no sample in the window reported it. A sample can say
     nothing about a value in two ways, and the counts keep them apart so an
@@ -52,25 +52,8 @@ type keeper_row =
   ; metrics_read : metrics_read
   }
 
-type reconciliation =
-  { keeper_attributed_usd : float
-  ; cost_reported_turns : int
-        (** Turns that reported a cost above zero. *)
-  ; subscription_zero_cost_turns : int
-        (** Turns that reported [null] or $0. *)
-  ; unread_cost_turns : int
-  ; total_turns : int
-  }
-(** The window's totals over every listed Keeper. Non-Keeper system calls
-    (verifier, librarian, harness, compaction) are not in them; they are in
-    [GET /api/v1/models/metrics]. *)
-
 type t =
   { keepers : keeper_row list
   ; window_minutes : int
   ; generated_at : float
-  ; reconciliation : reconciliation
   }
-
-val to_json : t -> Yojson.Safe.t
-(** The REST document of [GET /api/v1/dashboard/keeper-costs]. *)

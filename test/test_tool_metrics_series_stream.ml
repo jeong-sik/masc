@@ -1,4 +1,4 @@
-module Api = Server_dashboard_http_agent_api
+module Api = Server_tool_series_read
 module Stream = Server_tool_metrics_series_stream
 
 let event topic =
@@ -48,7 +48,7 @@ let test_native_snapshots_expire_rows_without_writes () =
     let config = Masc.Workspace.default_config base_path in
     let now = 1_793_750_400.0 +. 1800.0 in
     let ts = now -. 3600.0 +. 10.0 in
-    let request : Server_dashboard_http_agent_api.tool_series_request =
+    let request : Server_tool_series_read.tool_series_request =
       { since_hours = 1.0; width = Tool_metrics_series.Hour;
         utc_offset_min = 0; tool_name = Some "read" } in
     let get_ok = function Ok value -> value | Error error -> Alcotest.fail error in

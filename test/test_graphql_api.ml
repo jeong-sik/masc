@@ -3605,13 +3605,6 @@ let test_keeper_costs_query () =
           ]
       ; window_minutes
       ; generated_at = 1790000000.5
-      ; reconciliation =
-          { keeper_attributed_usd = 1.5
-          ; cost_reported_turns = 2
-          ; subscription_zero_cost_turns = 3
-          ; unread_cost_turns = 1
-          ; total_turns = 6
-          }
       }
   in
   let query =

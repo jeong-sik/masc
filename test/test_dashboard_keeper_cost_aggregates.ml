@@ -4,14 +4,9 @@ module Workspace = Masc.Workspace
 module Keeper_types = Keeper_types
 module Keeper_types_support = Masc.Keeper_types_support
 module Keeper_metrics_record = Masc.Keeper_metrics_record
-module Keeper_cost_view = Masc.Keeper_cost_view
+open Masc.Keeper_cost_view
 
-(* The tests read the document [GET /api/v1/dashboard/keeper-costs] answers,
-   so they check the JSON written from the typed value. *)
-let keeper_cost_aggregates_json ~config ~keepers ~window_minutes ~now_ts =
-  Keeper_cost_view.to_json
-    (Dashboard_http_keeper_feeds.keeper_cost_aggregates ~config ~keepers
-       ~window_minutes ~now_ts)
+let aggregates = Dashboard_http_keeper_feeds.keeper_cost_aggregates
 
 let test_counter = ref 0
 
@@ -45,42 +40,42 @@ let append_metric config keeper_name fields =
     (Keeper_types_support.keeper_metrics_store config keeper_name)
     (`Assoc fields)
 
-let keeper_item json =
-  match Yojson.Safe.Util.(json |> member "keepers") with
-  | `List [ item ] -> item
-  | other ->
-      fail
-        ("expected exactly one keeper aggregate, got: "
-         ^ Yojson.Safe.to_string other)
+let keeper_item (view : t) =
+  match view.keepers with
+  | [ row ] -> row
+  | rows -> failf "expected exactly one keeper aggregate, got %d" (List.length rows)
 
-let int_field key json =
-  match Yojson.Safe.Util.member key json with
-  | `Int value -> value
-  | other ->
-      fail
-        (Printf.sprintf "field %s is not int: %s"
-           key (Yojson.Safe.to_string other))
+let row_of (view : t) name =
+  match List.find_opt (fun row -> String.equal row.keeper_name name) view.keepers with
+  | Some row -> row
+  | None -> failf "no aggregate for %s" name
+
+(* The turns the window counts over every listed Keeper. *)
+let turns (view : t) =
+  List.fold_left (fun turns row -> turns + row.sample_count) 0 view.keepers
+
+(* The rows a read could not place or read: what makes its sums a floor. *)
+let read_rows (row : keeper_row) =
+  match row.metrics_read with
+  | Read { malformed_rows; unread_turn_rows } -> malformed_rows, unread_turn_rows
+  | Failed { reason } -> failf "the metrics store was not read: %s" reason
+
+let malformed_rows row = fst (read_rows row)
+let unread_turn_rows row = snd (read_rows row)
+
+let samples = testable
+    (fun ppf { reported; unreported; unread } ->
+      Format.fprintf ppf "%d reported, %d unreported, %d unread" reported unreported unread)
+    (fun (a : sample_counts) b -> a = b)
 
 (* Every turn row lands in exactly one of reported, unreported, unread, for
    cost and for tokens alike; a path that skips a tally shows up here. *)
-let check_partition aggregate =
-  let samples = int_field "sample_count" aggregate in
+let check_partition (row : keeper_row) =
   List.iter
-    (fun prefix ->
-      check int (prefix ^ " readings partition the samples") samples
-        (int_field (prefix ^ "_reported_samples") aggregate
-        + int_field (prefix ^ "_unreported_samples") aggregate
-        + int_field (prefix ^ "_unread_samples") aggregate))
-    [ "cost"; "tokens" ]
-
-let float_field key json =
-  match Yojson.Safe.Util.member key json with
-  | `Float value -> value
-  | `Int value -> float_of_int value
-  | other ->
-      fail
-        (Printf.sprintf "field %s is not float: %s"
-           key (Yojson.Safe.to_string other))
+    (fun (name, counts) ->
+      check int (name ^ " readings partition the samples") row.sample_count
+        (counts.reported + counts.unreported + counts.unread))
+    [ "cost", row.cost_samples; "tokens", row.tokens_samples ]
 
 let test_only_current_turn_rows_count_as_cost_samples () =
   Eio_main.run @@ fun env ->
@@ -146,28 +141,26 @@ let test_only_current_turn_rows_count_as_cost_samples () =
          ]);
     ]);
   let aggregate =
-    keeper_cost_aggregates_json
+    aggregates
       ~config ~keepers:[ meta ] ~window_minutes:60 ~now_ts:(Unix.gettimeofday ())
     |> keeper_item
   in
-  check int "only current turns counted" 2 (int_field "sample_count" aggregate);
+  check int "only current turns counted" 2 aggregate.sample_count;
   check_partition aggregate;
-  check (float 0.0001) "total cost excludes retired rows and heartbeat" 0.5
-    (float_field "total_cost_usd" aggregate);
-  check int "input tokens include nested current schema" 17
-    (int_field "total_input_tokens" aggregate);
-  check int "output tokens include nested current schema" 8
-    (int_field "total_output_tokens" aggregate);
-  check int "total tokens include nested current schema" 25
-    (int_field "total_tokens" aggregate);
-  check (float 0.0001) "p50 latency excludes snapshots" 100.0
-    (float_field "p50_latency_ms" aggregate);
-  check (float 0.0001) "p95 latency excludes snapshots" 100.0
-    (float_field "p95_latency_ms" aggregate);
-  check int "every counted turn reported a cost" 2
-    (int_field "cost_reported_samples" aggregate);
-  check int "no counted turn left its cost out" 0
-    (int_field "cost_unreported_samples" aggregate)
+  check (option (float 0.0001)) "total cost excludes retired rows and heartbeat" (Some 0.5)
+    aggregate.total_cost_usd;
+  check (option int) "input tokens include nested current schema" (Some 17)
+    aggregate.total_input_tokens;
+  check (option int) "output tokens include nested current schema" (Some 8)
+    aggregate.total_output_tokens;
+  check (option int) "total tokens include nested current schema" (Some 25)
+    aggregate.total_tokens;
+  check (option (float 0.0001)) "p50 latency excludes snapshots" (Some 100.0)
+    aggregate.p50_latency_ms;
+  check (option (float 0.0001)) "p95 latency excludes snapshots" (Some 100.0)
+    aggregate.p95_latency_ms;
+  check int "every counted turn reported a cost" 2 aggregate.cost_samples.reported;
+  check int "no counted turn left its cost out" 0 aggregate.cost_samples.unreported
 
 let turn_row ~ts ~cost ~latency_ms ~total_tokens =
   Keeper_metrics_record.fields Keeper_metrics_record.Turn
@@ -192,7 +185,7 @@ let run_keeper_aggregate ~prefix ~keeper_name rows =
   let config = Workspace.default_config base_dir in
   ignore (Workspace.init config ~agent_name:None);
   List.iter (append_metric config keeper_name) rows;
-  keeper_cost_aggregates_json
+  aggregates
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes:60
     ~now_ts:(Unix.gettimeofday ())
   |> keeper_item
@@ -211,16 +204,14 @@ let test_unreported_cost_is_counted_not_summed_as_zero () =
         turn_row ~ts ~cost:`Null ~latency_ms:300 ~total_tokens:2000;
       ]
   in
-  check int "all three turns are samples" 3 (int_field "sample_count" aggregate);
+  check int "all three turns are samples" 3 aggregate.sample_count;
   check_partition aggregate;
-  check int "one turn reported its cost" 1
-    (int_field "cost_reported_samples" aggregate);
-  check int "two turns did not report a cost" 2
-    (int_field "cost_unreported_samples" aggregate);
-  check (float 0.0001) "sum covers only the reported cost" 0.25
-    (float_field "total_cost_usd" aggregate);
-  check int "tokens of unreported-cost turns still add up" 3010
-    (int_field "total_tokens" aggregate)
+  check int "one turn reported its cost" 1 aggregate.cost_samples.reported;
+  check int "two turns did not report a cost" 2 aggregate.cost_samples.unreported;
+  check (option (float 0.0001)) "sum covers only the reported cost" (Some 0.25)
+    aggregate.total_cost_usd;
+  check (option int) "tokens of unreported-cost turns still add up" (Some 3010)
+    aggregate.total_tokens
 
 let test_all_unreported_cost_leaves_total_unknown () =
   let ts = Unix.gettimeofday () -. 1.0 in
@@ -233,17 +224,11 @@ let test_all_unreported_cost_leaves_total_unknown () =
       ]
   in
   check_partition aggregate;
-  check int "no turn reported a cost" 0
-    (int_field "cost_reported_samples" aggregate);
-  check int "both turns left their cost out" 2
-    (int_field "cost_unreported_samples" aggregate);
-  (match Yojson.Safe.Util.member "total_cost_usd" aggregate with
-   | `Null -> ()
-   | other ->
-       fail
-         ("total cost must stay unknown when no turn reported one, got: "
-          ^ Yojson.Safe.to_string other));
-  check int "tokens are still counted" 3000 (int_field "total_tokens" aggregate)
+  check int "no turn reported a cost" 0 aggregate.cost_samples.reported;
+  check int "both turns left their cost out" 2 aggregate.cost_samples.unreported;
+  check (option (float 0.0001)) "the total stays unknown when no turn reported a cost" None
+    aggregate.total_cost_usd;
+  check (option int) "tokens are still counted" (Some 3000) aggregate.total_tokens
 
 (* #38718: a turn row the window may hold but whose ts_unix or latency_ms
    has a shape the writer never produces was dropped without a count, so
@@ -268,13 +253,11 @@ let test_unread_turn_rows_are_counted () =
              ~total_tokens:10)
       ]
   in
-  let read = Yojson.Safe.Util.member "metrics_read" aggregate in
   check int "an unplaceable row and an in-window row with no latency" 2
-    (int_field "unread_turn_rows" read);
-  check int "only the readable in-window turn is a sample" 1
-    (int_field "sample_count" aggregate);
-  check (float 0.0001) "the sum covers that turn only" 0.25
-    (float_field "total_cost_usd" aggregate)
+    (unread_turn_rows aggregate);
+  check int "only the readable in-window turn is a sample" 1 aggregate.sample_count;
+  check (option (float 0.0001)) "the sum covers that turn only" (Some 0.25)
+    aggregate.total_cost_usd
 
 (* A row whose kind this build cannot read -- another schema, or no
    record_kind -- may have been a turn, so it is counted with the turn rows
@@ -292,11 +275,9 @@ let test_rows_of_an_unreadable_kind_are_counted () =
         @ [ ("ts_unix", `Float ts) ]
       ]
   in
-  let read = Yojson.Safe.Util.member "metrics_read" aggregate in
-  check int "another schema and no kind are counted" 2
-    (int_field "unread_turn_rows" read);
+  check int "another schema and no kind are counted" 2 (unread_turn_rows aggregate);
   check int "the readable turn is the one sample" 1
-    (int_field "sample_count" aggregate)
+    aggregate.sample_count
 
 let row_with ~ts ~latency_ms ~cost ~usage =
   Keeper_metrics_record.fields Keeper_metrics_record.Turn
@@ -319,14 +300,6 @@ let unreported_usage =
   `Assoc
     [ "input_tokens", `Null; "output_tokens", `Null; "total_tokens", `Null ]
 
-let null_field key json =
-  match Yojson.Safe.Util.member key json with
-  | `Null -> ()
-  | other ->
-      fail
-        (Printf.sprintf "field %s must be null, got: %s"
-           key (Yojson.Safe.to_string other))
-
 (* #38106: a turn whose runtime reported no token usage is counted, not
    summed as 0 tokens. *)
 let test_unreported_tokens_are_counted_not_summed_as_zero () =
@@ -339,20 +312,16 @@ let test_unreported_tokens_are_counted_not_summed_as_zero () =
         row_with ~ts ~latency_ms:200 ~cost:(Some `Null) ~usage:unreported_usage;
       ]
   in
-  check int "both turns are samples" 2 (int_field "sample_count" aggregate);
+  check int "both turns are samples" 2 aggregate.sample_count;
   check_partition aggregate;
-  check int "one turn reported tokens" 1
-    (int_field "tokens_reported_samples" aggregate);
-  check int "one turn did not report tokens" 1
-    (int_field "tokens_unreported_samples" aggregate);
-  check int "no token field was unreadable" 0
-    (int_field "tokens_unread_samples" aggregate);
-  check int "input sum covers only the reported turn" 7
-    (int_field "total_input_tokens" aggregate);
-  check int "output sum covers only the reported turn" 3
-    (int_field "total_output_tokens" aggregate);
-  check int "total sum covers only the reported turn" 10
-    (int_field "total_tokens" aggregate)
+  check int "one turn reported tokens" 1 aggregate.tokens_samples.reported;
+  check int "one turn did not report tokens" 1 aggregate.tokens_samples.unreported;
+  check int "no token field was unreadable" 0 aggregate.tokens_samples.unread;
+  check (option int) "input sum covers only the reported turn" (Some 7)
+    aggregate.total_input_tokens;
+  check (option int) "output sum covers only the reported turn" (Some 3)
+    aggregate.total_output_tokens;
+  check (option int) "total sum covers only the reported turn" (Some 10) aggregate.total_tokens
 
 let test_all_unreported_tokens_leave_totals_unknown () =
   let ts = Unix.gettimeofday () -. 1.0 in
@@ -365,13 +334,11 @@ let test_all_unreported_tokens_leave_totals_unknown () =
       ]
   in
   check_partition aggregate;
-  check int "no turn reported tokens" 0
-    (int_field "tokens_reported_samples" aggregate);
-  check int "both turns left their tokens out" 2
-    (int_field "tokens_unreported_samples" aggregate);
-  null_field "total_input_tokens" aggregate;
-  null_field "total_output_tokens" aggregate;
-  null_field "total_tokens" aggregate
+  check int "no turn reported tokens" 0 aggregate.tokens_samples.reported;
+  check int "both turns left their tokens out" 2 aggregate.tokens_samples.unreported;
+  check (option int) "total input tokens is unknown" None aggregate.total_input_tokens;
+  check (option int) "total output tokens is unknown" None aggregate.total_output_tokens;
+  check (option int) "total tokens is unknown" None aggregate.total_tokens
 
 (* The row-kind check already keeps only turn rows, so a turn that took 0 ms
    and reported no cost is still a turn: its tokens and latency count. *)
@@ -384,13 +351,12 @@ let test_zero_latency_uncosted_turn_is_a_sample () =
           ~usage:(reported_usage ~input:40 ~output:2);
       ]
   in
-  check int "the turn is a sample" 1 (int_field "sample_count" aggregate);
+  check int "the turn is a sample" 1 aggregate.sample_count;
   check_partition aggregate;
-  check int "its cost is counted as unreported" 1
-    (int_field "cost_unreported_samples" aggregate);
-  check int "its tokens add up" 42 (int_field "total_tokens" aggregate);
-  check (float 0.0001) "its latency is in the percentiles" 0.0
-    (float_field "p50_latency_ms" aggregate)
+  check int "its cost is counted as unreported" 1 aggregate.cost_samples.unreported;
+  check (option int) "its tokens add up" (Some 42) aggregate.total_tokens;
+  check (option (float 0.0001)) "its latency is in the percentiles" (Some 0.0)
+    aggregate.p50_latency_ms
 
 (* An integer [cost_usd] is a reported value. A row without the key is kept:
    its cost is counted as unread, and its tokens still add up. *)
@@ -405,18 +371,14 @@ let test_int_cost_is_reported_and_missing_cost_is_unread () =
           ~usage:(reported_usage ~input:5 ~output:5);
       ]
   in
-  check int "both rows are samples" 2 (int_field "sample_count" aggregate);
+  check int "both rows are samples" 2 aggregate.sample_count;
   check_partition aggregate;
-  check int "the integer cost is reported" 1
-    (int_field "cost_reported_samples" aggregate);
-  check int "the missing cost is unread" 1
-    (int_field "cost_unread_samples" aggregate);
-  check int "the missing cost is not an unreported cost" 0
-    (int_field "cost_unreported_samples" aggregate);
-  check (float 0.0001) "the integer cost is summed" 2.0
-    (float_field "total_cost_usd" aggregate);
-  check int "tokens of the row without a cost still add up" 12
-    (int_field "total_tokens" aggregate)
+  check int "the integer cost is reported" 1 aggregate.cost_samples.reported;
+  check int "the missing cost is unread" 1 aggregate.cost_samples.unread;
+  check int "the missing cost is not an unreported cost" 0 aggregate.cost_samples.unreported;
+  check (option (float 0.0001)) "the integer cost is summed" (Some 2.0) aggregate.total_cost_usd;
+  check (option int) "tokens of the row without a cost still add up" (Some 12)
+    aggregate.total_tokens
 
 (* A [usage] the writer never produces (here: tokens as strings) is unread,
    not summed as 0 and not reported as a runtime that gave no usage. *)
@@ -434,14 +396,13 @@ let test_unreadable_usage_is_unread () =
               ]);
       ]
   in
-  check int "the row is a sample" 1 (int_field "sample_count" aggregate);
+  check int "the row is a sample" 1 aggregate.sample_count;
   check_partition aggregate;
-  check int "its tokens are unread" 1 (int_field "tokens_unread_samples" aggregate);
+  check int "its tokens are unread" 1 aggregate.tokens_samples.unread;
   check int "its tokens are not unreported" 0
-    (int_field "tokens_unreported_samples" aggregate);
-  null_field "total_tokens" aggregate;
-  check (float 0.0001) "its cost still adds up" 0.5
-    (float_field "total_cost_usd" aggregate)
+    aggregate.tokens_samples.unreported;
+  check (option int) "total tokens is unknown" None aggregate.total_tokens;
+  check (option (float 0.0001)) "its cost still adds up" (Some 0.5) aggregate.total_cost_usd
 
 (* #38364: the window is read by day file, not as the last N lines. *)
 
@@ -475,19 +436,9 @@ let aggregate_of_workspace ?(now_ts = Unix.gettimeofday ()) ?(window_minutes = d
   let config = Workspace.default_config (temp_dir prefix) in
   ignore (Workspace.init config ~agent_name:None);
   write config;
-  keeper_cost_aggregates_json
+  aggregates
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes ~now_ts
   |> keeper_item
-
-let metrics_read aggregate =
-  match Yojson.Safe.Util.member "metrics_read" aggregate with
-  | `Assoc _ as read -> read
-  | other -> fail ("metrics_read is not an object: " ^ Yojson.Safe.to_string other)
-
-let string_field key json =
-  match Yojson.Safe.Util.member key json with
-  | `String value -> value
-  | other -> fail (Printf.sprintf "field %s is not a string: %s" key (Yojson.Safe.to_string other))
 
 let turn_json ~ts ~tokens =
   Yojson.Safe.to_string
@@ -504,9 +455,9 @@ let test_a_busy_window_counts_every_turn () =
         write_dated_rows config "busy"
           (List.init turns (fun _ -> (now -. 1.0, turn_json ~ts:(now -. 1.0) ~tokens:10))))
   in
-  check int "every turn in the window is a sample" turns (int_field "sample_count" aggregate);
-  check int "every token adds up" (turns * 10) (int_field "total_tokens" aggregate);
-  check string "the whole window was read" "read" (string_field "state" (metrics_read aggregate))
+  check int "every turn in the window is a sample" turns aggregate.sample_count;
+  check (option int) "every token adds up" (Some (turns * 10)) aggregate.total_tokens;
+  check (pair int int) "the whole window was read" (0, 0) (read_rows aggregate)
 
 let seconds_per_day = 86_400.0
 
@@ -536,9 +487,8 @@ let test_the_window_start_day_file_is_read () =
           ; (now -. 1.0, turn_json ~ts:(now -. 1.0) ~tokens:100)
           ])
   in
-  check int "the start, the edge turn and today's turn count" 3
-    (int_field "sample_count" aggregate);
-  check int "the turn before the start does not" 1110 (int_field "total_tokens" aggregate)
+  check int "the start, the edge turn and today's turn count" 3 aggregate.sample_count;
+  check (option int) "the turn before the start does not" (Some 1110) aggregate.total_tokens
 
 (* An unknown kind in the start day's file is still outside a shorter
    window when its own time can place it. An unreadable time remains a
@@ -561,8 +511,8 @@ let test_unread_kind_respects_the_window_before_classification () =
           ])
   in
   check int "readable times place both unknown kinds outside the window" 0
-    (int_field "unread_turn_rows" (metrics_read aggregate));
-  check int "no outside row is a sample" 0 (int_field "sample_count" aggregate);
+    (unread_turn_rows aggregate);
+  check int "no outside row is a sample" 0 aggregate.sample_count;
   let unplaceable =
     ("ts_unix", `String "unreadable") :: List.remove_assoc "ts_unix" (row (now -. 1.0))
     |> List.remove_assoc "record_kind"
@@ -575,7 +525,7 @@ let test_unread_kind_respects_the_window_before_classification () =
           [ now -. 1.0, Yojson.Safe.to_string (`Assoc unplaceable) ])
   in
   check int "an unknown kind with unreadable time remains a possible turn" 1
-    (int_field "unread_turn_rows" (metrics_read uncertain))
+    (unread_turn_rows uncertain)
 ;;
 
 (* A row that is not JSON may have been a turn; the count says the sums
@@ -588,10 +538,8 @@ let test_malformed_rows_are_counted () =
         write_dated_rows config "torn"
           [ (now -. 1.0, turn_json ~ts:(now -. 1.0) ~tokens:10); (now -. 1.0, "{\"ts_unix\":") ])
   in
-  let read = metrics_read aggregate in
-  check string "the window was read" "read" (string_field "state" read);
-  check int "the torn row is counted" 1 (int_field "malformed_rows" read);
-  check int "the whole turn still counts" 1 (int_field "sample_count" aggregate)
+  check int "the torn row is counted" 1 (malformed_rows aggregate);
+  check int "the whole turn still counts" 1 aggregate.sample_count
 
 (* A store that cannot be read says so, and its sums say nothing: they are
    not the fragment read before the failure. *)
@@ -614,43 +562,28 @@ let test_an_unreadable_store_is_a_failure () =
           Unix.mkdir (Filename.dirname dated.path) 0o755;
         Unix.mkdir dated.path 0o755)
   in
-  let read = metrics_read aggregate in
-  check string "the read failed" "failed" (string_field "state" read);
-  check bool "the failure says why" true (String.length (string_field "reason" read) > 0);
-  check int "no fragment is counted" 0 (int_field "sample_count" aggregate);
-  List.iter
-    (fun key -> check int (key ^ " is empty") 0 (int_field key aggregate))
-    [ "cost_reported_samples"; "cost_unreported_samples"; "cost_unread_samples"
-    ; "tokens_reported_samples"; "tokens_unreported_samples"; "tokens_unread_samples"
-    ];
-  List.iter
-    (fun key -> null_field key aggregate)
-    [ "total_cost_usd"; "total_tokens"; "p50_latency_ms"; "p95_latency_ms" ]
+  let nothing = { reported = 0; unreported = 0; unread = 0 } in
+  (match aggregate.metrics_read with
+   | Failed { reason } -> check bool "the failure says why" true (String.length reason > 0)
+   | Read _ -> fail "the unreadable store was read");
+  check int "no fragment is counted" 0 aggregate.sample_count;
+  check samples "no cost sample is counted" nothing aggregate.cost_samples;
+  check samples "no token sample is counted" nothing aggregate.tokens_samples;
+  check (option (float 0.0001)) "the cost is unknown" None aggregate.total_cost_usd;
+  check (option int) "the tokens are unknown" None aggregate.total_tokens;
+  check (option (float 0.0001)) "p50 is unknown" None aggregate.p50_latency_ms;
+  check (option (float 0.0001)) "p95 is unknown" None aggregate.p95_latency_ms
 
 module Feeds = Dashboard_http_keeper_feeds
 
 let window_result = result int string
 
-(* The route refuses a window outside [1, max] rather than clamping it or
-   reading every day file the store has. *)
+(* A window outside [1, max] is refused rather than clamped or read from every
+   day file the store has. *)
 let test_window_bounds () =
   let max = Feeds.keeper_costs_max_window_minutes in
-  check window_result "absent is the default" (Ok max) (Feeds.keeper_costs_window_of_query None);
-  check window_result "one minute is the least" (Ok 1)
-    (Feeds.keeper_costs_window_of_query (Some "1"));
+  check window_result "one minute is the least" (Ok 1) (Feeds.keeper_costs_window_of_minutes 1);
   check window_result "the maximum is accepted" (Ok max)
-    (Feeds.keeper_costs_window_of_query (Some (string_of_int max)));
-  List.iter
-    (fun raw ->
-      match Feeds.keeper_costs_window_of_query (Some raw) with
-      | Error _ -> ()
-      | Ok minutes -> failf "window %S was accepted as %d" raw minutes)
-    [ "0"; "-1"; string_of_int (max + 1); string_of_int max_int; "1e12"; "abc"; "" ]
-  ;
-  (* The reader GraphQL calls has an integer, not a query string, and refuses
-     the same windows. *)
-  check window_result "minutes: one is the least" (Ok 1) (Feeds.keeper_costs_window_of_minutes 1);
-  check window_result "minutes: the maximum is accepted" (Ok max)
     (Feeds.keeper_costs_window_of_minutes max);
   List.iter
     (fun minutes ->
@@ -669,7 +602,7 @@ let with_workspace prefix f =
   f config
 
 let aggregate_at config ~keeper_name ~now_ts =
-  keeper_cost_aggregates_json
+  aggregates
     ~config ~keepers:[ make_meta keeper_name ] ~window_minutes:default_window_minutes ~now_ts
   |> keeper_item
 
@@ -694,8 +627,8 @@ let test_a_second_read_folds_only_the_rows_appended () =
     let now = fixed_now in
     let first = now -. 2.0 and second = now -. 1.0 in
     write_dated_rows config "kept" [ (first, turn_json ~ts:first ~tokens:10) ];
-    check int "the first read takes the row" 10
-      (int_field "total_tokens" (aggregate_at config ~keeper_name:"kept" ~now_ts:now));
+    check (option int) "the first read takes the row" (Some 10)
+      (aggregate_at config ~keeper_name:"kept" ~now_ts:now).total_tokens;
     let location = Keeper_types_support.keeper_store_location config "kept" Metrics in
     let path = (Dated_jsonl.Store.dated_path location ~ts:first).path in
     let rewritten =
@@ -706,8 +639,9 @@ let test_a_second_read_folds_only_the_rows_appended () =
       output_string oc rewritten);
     write_dated_rows config "kept" [ (second, turn_json ~ts:second ~tokens:5) ];
     let aggregate = aggregate_at config ~keeper_name:"kept" ~now_ts:now in
-    check int "the second read adds only the appended row" 15 (int_field "total_tokens" aggregate);
-    check int "both turns are samples" 2 (int_field "sample_count" aggregate))
+    check (option int) "the second read adds only the appended row" (Some 15)
+      aggregate.total_tokens;
+    check int "both turns are samples" 2 aggregate.sample_count)
 
 (* With no new row the answer changes when a kept row leaves the window: at
    the first instant after its time plus the window, which is what the
@@ -723,10 +657,9 @@ let test_the_next_change_is_when_a_kept_row_leaves () =
       (Dashboard_http_keeper_feeds.keeper_costs_next_change
          ~base_path:config.Workspace.base_path ~now);
     check int "the instant before, it counts" 1
-      (int_field "sample_count"
-         (aggregate_at config ~keeper_name:"leaving" ~now_ts:(ts +. default_window_seconds)));
+      (aggregate_at config ~keeper_name:"leaving" ~now_ts:(ts +. default_window_seconds)).sample_count;
     check int "from that instant, it does not" 0
-      (int_field "sample_count" (aggregate_at config ~keeper_name:"leaving" ~now_ts:leaves));
+      (aggregate_at config ~keeper_name:"leaving" ~now_ts:leaves).sample_count;
     let today_starts = now -. Float.rem now seconds_per_day in
     check (option (float 0.)) "then its day file leaving is the next change"
       (Some (today_starts +. seconds_per_day +. default_window_seconds))
@@ -739,17 +672,17 @@ let test_an_unplaced_row_leaves_with_its_day () =
   with_workspace "keeper_cost_unplaced" (fun config ->
     let now = fixed_now in
     write_dated_rows config "torn" [ (now, "{\"ts_unix\":") ];
-    let read now_ts = metrics_read (aggregate_at config ~keeper_name:"torn" ~now_ts) in
-    check int "the torn row counts today" 1 (int_field "malformed_rows" (read now));
+    let read now_ts = malformed_rows (aggregate_at config ~keeper_name:"torn" ~now_ts) in
+    check int "the torn row counts today" 1 (read now);
     let today_starts = now -. Float.rem now seconds_per_day in
     let leaves = today_starts +. seconds_per_day +. default_window_seconds in
     check (option (float 0.)) "its day leaving is the next change" (Some leaves)
       (Dashboard_http_keeper_feeds.keeper_costs_next_change
          ~base_path:config.Workspace.base_path ~now);
-    check int "the instant before, it counts" 1 (int_field "malformed_rows" (read (leaves -. 1.0)));
-    check int "from that instant, it does not" 0 (int_field "malformed_rows" (read leaves)))
+    check int "the instant before, it counts" 1 (read (leaves -. 1.0));
+    check int "from that instant, it does not" 0 (read leaves))
 
-let test_cache_telemetry_and_reconciliation () =
+let test_cache_telemetry () =
   with_workspace "keeper_cost_cache_reconcile" (fun config ->
     let now = Unix.gettimeofday () in
     let ts = now -. 60.0 in
@@ -813,48 +746,28 @@ let test_cache_telemetry_and_reconciliation () =
                ] )
          ]);
     let full =
-      keeper_cost_aggregates_json
+      aggregates
         ~config
         ~keepers:[ make_meta "cache-alpha"; make_meta "sub-beta" ]
         ~window_minutes:60
         ~now_ts:now
     in
-    let keepers =
-      match Yojson.Safe.Util.member "keepers" full with
-      | `List xs -> xs
-      | other -> fail ("expected keepers list, got: " ^ Yojson.Safe.to_string other)
-    in
-    let find_keeper name =
-      List.find (fun k -> String.equal (string_field "keeper_name" k) name) keepers
-    in
-    let alpha = find_keeper "cache-alpha" in
-    check int "alpha cache_read_tokens" 600 (int_field "cache_read_tokens" alpha);
-    check int "alpha cache_creation_tokens" 150 (int_field "cache_creation_tokens" alpha);
+    let alpha = row_of full "cache-alpha" in
+    check (option int) "alpha cache_read_tokens" (Some 600) alpha.cache_read_tokens;
+    check (option int) "alpha cache_creation_tokens" (Some 150) alpha.cache_creation_tokens;
     (* Paired-only cache_hit_pct: 600 / 1000 = 60.0%, NOT diluted by turn 2's 500 input tokens *)
-    check (float 0.0001) "alpha cache_hit_pct" 60.0 (float_field "cache_hit_pct" alpha);
-    let beta = find_keeper "sub-beta" in
+    check (option (float 0.0001)) "alpha cache_hit_pct" (Some 60.0) alpha.cache_hit_pct;
+    let beta = row_of full "sub-beta" in
     (* Never fabricate 0.0 when cache telemetry is unreported *)
-    null_field "cache_read_tokens" beta;
-    null_field "cache_creation_tokens" beta;
-    null_field "cache_hit_pct" beta;
-    let reconciliation = Yojson.Safe.Util.member "reconciliation" full in
-    check (float 0.0001) "keeper_attributed_usd" 1.25
-      (float_field "keeper_attributed_usd" reconciliation);
-    (* $1.25 is metered; $0.0 + two null turns are subscription_zero_cost_turns (mutually exclusive!) *)
-    let metered = int_field "cost_reported_turns" reconciliation in
-    let sub_zero = int_field "subscription_zero_cost_turns" reconciliation in
-    let unread_cost = int_field "unread_cost_turns" reconciliation in
-    let total = int_field "total_turns" reconciliation in
-    check int "cost_reported_turns (metered only, excludes $0.0)" 1 metered;
-    check int "subscription_zero_cost_turns ($0.0 + null)" 3 sub_zero;
-    check int "unread_cost_turns = 0" 0 unread_cost;
-    check int "total_turns (window-accurate)" 4 total;
-    check int "metered + subscription_zero_cost + unread = total_turns" total
-      (metered + sub_zero + unread_cost);
-    check bool "stale total_turns_24h key absent" true
-      (Yojson.Safe.Util.member "total_turns_24h" reconciliation = `Null);
-    check bool "reconciliation note mentions /api/v1/models/metrics" true
-      (String.length (string_field "note" reconciliation) > 0))
+    check (option int) "cache read tokens is unknown" None beta.cache_read_tokens;
+    check (option int) "cache creation tokens is unknown" None beta.cache_creation_tokens;
+    check (option (float 0.0001)) "cache hit pct is unknown" None beta.cache_hit_pct;
+    check samples "alpha reported one cost and left one out"
+      { reported = 1; unreported = 1; unread = 0 } alpha.cost_samples;
+    (* An explicit $0 is a reported cost; a null is not. *)
+    check samples "beta reported one cost and left one out"
+      { reported = 1; unreported = 1; unread = 0 } beta.cost_samples;
+    check (option (float 0.0001)) "beta reported $0" (Some 0.0) beta.total_cost_usd)
 
 let test_metrics_snapshot_unreported_cache_roundtrip () =
   Eio_main.run @@ fun env ->
@@ -988,41 +901,26 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
          })
     ~cost_usd:0.20;
   let full =
-    keeper_cost_aggregates_json
+    aggregates
       ~config
       ~keepers:[ meta_unrep; meta_rep ]
       ~window_minutes:60
       ~now_ts:(Time_compat.now () +. 1.0)
   in
-  let keepers =
-    match Yojson.Safe.Util.member "keepers" full with
-    | `List xs -> xs
-    | other -> fail ("expected keepers list, got: " ^ Yojson.Safe.to_string other)
-  in
-  let find_keeper name =
-    List.find (fun k -> String.equal (string_field "keeper_name" k) name) keepers
-  in
-  let unrep = find_keeper "snap-unreported" in
-  check int "unreported keeper input_tokens summed" 2400 (int_field "total_input_tokens" unrep);
-  null_field "cache_read_tokens" unrep;
-  null_field "cache_creation_tokens" unrep;
-  null_field "cache_hit_pct" unrep;
-  let rep = find_keeper "snap-reported" in
-  check int "reported keeper cache_read_tokens" 750 (int_field "cache_read_tokens" rep);
-  null_field "cache_creation_tokens" rep;
-  check (float 0.0001) "reported keeper cache_hit_pct = 75.0" 75.0
-    (float_field "cache_hit_pct" rep);
-  let reconciliation = Yojson.Safe.Util.member "reconciliation" full in
-  check int "reconciliation cost_reported_turns" 3
-    (int_field "cost_reported_turns" reconciliation);
-  check int "reconciliation subscription_zero_cost_turns" 0
-    (int_field "subscription_zero_cost_turns" reconciliation);
-  check int "reconciliation unread_cost_turns" 0
-    (int_field "unread_cost_turns" reconciliation);
-  check bool "note quotes metered turn(s) when sub_zero = 0" true
-    (String.starts_with
-       ~prefix:"Per-keeper metrics attribute $0.50 across 3 metered turn(s)"
-       (string_field "note" reconciliation))
+  let unrep = row_of full "snap-unreported" in
+  check (option int) "unreported keeper input_tokens summed" (Some 2400) unrep.total_input_tokens;
+  check (option int) "cache read tokens is unknown" None unrep.cache_read_tokens;
+  check (option int) "cache creation tokens is unknown" None unrep.cache_creation_tokens;
+  check (option (float 0.0001)) "cache hit pct is unknown" None unrep.cache_hit_pct;
+  let rep = row_of full "snap-reported" in
+  check (option int) "reported keeper cache_read_tokens" (Some 750) rep.cache_read_tokens;
+  check (option int) "cache creation tokens is unknown" None rep.cache_creation_tokens;
+  check (option (float 0.0001)) "reported keeper cache_hit_pct = 75.0" (Some 75.0)
+    rep.cache_hit_pct;
+  check samples "both unreported-cache turns reported their cost"
+    { reported = 2; unreported = 0; unread = 0 } unrep.cost_samples;
+  check samples "the reported-cache turn reported its cost"
+    { reported = 1; unreported = 0; unread = 0 } rep.cost_samples
 
 let test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends () =
   Eio_main.run @@ fun env ->
@@ -1098,12 +996,11 @@ let test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends () =
          | Error detail -> fail detail
        in
        check int "concurrent 30m and 1440m keeper_costs share one scan" 1 (Atomic.get refreshes);
-       check int "30m answer keeps its window label" 30 v30.Keeper_cost_view.window_minutes;
-       check int "1440m answer keeps its window label" 1440 v1440.Keeper_cost_view.window_minutes;
+       check int "30m answer keeps its window label" 30 v30.window_minutes;
+       check int "1440m answer keeps its window label" 1440 v1440.window_minutes;
        check int "30m sees initial turn" 1
-         v30.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
-       check int "1440m sees initial turn" 1
-         v1440.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+         (turns v30);
+       check int "1440m sees initial turn" 1 (turns v1440);
        append_turn (Unix.gettimeofday ()) 0.50;
        match
          Pool_lane.with_read (fun () ->
@@ -1111,8 +1008,7 @@ let test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends () =
        with
        | Error detail -> fail detail
        | Ok fresh ->
-         check int "freshly appended turn is visible immediately" 2
-           fresh.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns)
+         check int "freshly appended turn is visible immediately" 2 (turns fresh))
 
 let test_keeper_costs_warm_cache_and_invalidation () =
   let base_dir = temp_dir "keeper_costs_warm_cache" in
@@ -1150,13 +1046,11 @@ let test_keeper_costs_warm_cache_and_invalidation () =
   let v1 = read_ok 1440 in
   let v2 = read_ok 1440 in
   let v30 = read_ok 30 in
-  check int "initial 1440m turns" 1 v1.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
-  check int "warm 1440m turns" 1 v2.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
-  check int "warm 30m turns" 1 v30.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
-  append_turn (Unix.gettimeofday ()) 0.35;
+  check int "initial 1440m turns" 1 (turns v1);
+  check int "warm 1440m turns" 1 (turns v2);
+  check int "warm 30m turns" 1 (turns v30); append_turn (Unix.gettimeofday ()) 0.35;
   let v3 = read_ok 1440 in
-  check int "append invalidates warm cache immediately" 2
-    v3.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+  check int "append invalidates warm cache immediately" 2 (turns v3);
   let inv_dir = Workspace.keepers_runtime_dir config in
   let saved_inv = inv_dir ^ ".saved" in
   Unix.rename inv_dir saved_inv;
@@ -1170,8 +1064,7 @@ let test_keeper_costs_warm_cache_and_invalidation () =
       | Error _ -> ()
       | Ok _ -> fail "broken keepers inventory must not return cached keeper_costs");
   let v4 = read_ok 1440 in
-  check int "recovers after inventory restore" 2
-    v4.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns
+  check int "recovers after inventory restore" 2 (turns v4)
 
 let () =
   run "dashboard_keeper_cost_aggregates"
@@ -1214,8 +1107,8 @@ let () =
             test_unread_turn_rows_are_counted;
           test_case "rows of an unreadable kind are counted" `Quick
             test_rows_of_an_unreadable_kind_are_counted;
-          test_case "cache telemetry and reconciliation" `Quick
-            test_cache_telemetry_and_reconciliation;
+          test_case "cache telemetry" `Quick
+            test_cache_telemetry;
           test_case "metrics snapshot unreported cache roundtrip" `Quick
             test_metrics_snapshot_unreported_cache_roundtrip;
           test_case "concurrent windows coalesce and reflect appends" `Quick

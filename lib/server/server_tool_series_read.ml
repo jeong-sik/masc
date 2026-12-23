@@ -1,11 +1,5 @@
-(** Agent API HTTP handlers — activity and tool-metrics.
-
-    Extracted from server_routes_http_routes_dashboard.ml.
-    Contains GET handler logic for /api/v1/agent-activity and
-    /api/v1/tool-metrics/series. *)
-
-module Http = Http_server_eio
-
+(* The hourly and daily tool-call totals the Tools page charts, for
+   [Query.toolSeries] and the mounted stream. *)
 
 let is_ascii_digit = function '0' .. '9' -> true | _ -> false
 
@@ -51,65 +45,6 @@ let positive_float_param ~name ~default = function
      | Some _ | None -> Error (name ^ " must be a positive number"))
 ;;
 
-let positive_int_param ~name ~default = function
-  | None -> Ok default
-  | Some raw ->
-    (match
-       if String.length raw > 0 && String.for_all is_ascii_digit raw
-       then int_of_string_opt raw
-       else None
-     with
-     | Some v when v > 0 -> Ok v
-     | Some _ | None -> Error (name ^ " must be a positive integer"))
-;;
-
-(* Per-agent tool-call rollup for [GET /api/v1/agent-activity].
-
-   The route carried neither of the two protections the dashboard applies to a
-   store scan, so [summarize_agent_activity] ran on the HTTP domain on every
-   request and nothing was reused between them: measured 105 ms cold and 75 ms
-   warm to produce 2.2 KB.
-
-   [hours] is part of the cache key because it selects the window the scan
-   covers — two windows are two answers, not one answer served twice. [since]
-   is derived inside the compute rather than keyed on: it moves with wall-clock,
-   so keying on it would make every request a miss. A cached window is therefore
-   anchored up to one TTL in the past, which is what the 30 s tier means for a
-   rollup whose default window is 24 h.
-
-   Named rather than inlined in the route so the cache policy has one home and
-   a test can reach it without an HTTP round trip. *)
-let agent_activity_http_json ~(config : Workspace.config) ~hours : Yojson.Safe.t =
-  let cache_key =
-    Server_dashboard_http_core_cache.dashboard_query_cache_key
-      config
-      "agent_activity"
-      [ ("hours", Some (string_of_float hours)) ]
-  in
-  Dashboard_cache.get_or_compute
-    cache_key
-    ~ttl:Server_dashboard_http_core_cache.live_cache_ttl_s
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      let since = Time_compat.now () -. (hours *. Masc_time_constants.hour) in
-      let activities = Telemetry_eio.summarize_agent_activity config ~since in
-      `Assoc
-        [ ("hours", `Float hours);
-          ("agents",
-           `List
-             (List.map
-                (fun (a : Telemetry_eio.agent_activity) ->
-                   `Assoc
-                     [ ("agent_id", `String a.agent_id);
-                       ("tool_calls", `Int a.tool_calls);
-                       ("success_count", `Int a.success_count);
-                       ("failure_count", `Int a.failure_count);
-                       ("first_seen", `Float a.first_seen);
-                       ("last_seen", `Float a.last_seen);
-                     ])
-                activities));
-        ]))
-;;
-
 (* [utc_offset_min] is signed, unlike the other numeric query values here: a
    viewer west of Greenwich sends a negative one. *)
 let signed_int_param ~name ~default = function
@@ -126,8 +61,6 @@ let signed_int_param ~name ~default = function
      | None -> Error (name ^ " must be an integer"))
 ;;
 
-(* [GET /api/v1/tool-metrics/series]: hourly or daily totals of the retained
-   tool calls, for the charts on the Tools page. *)
 let tool_series_max_tool_name_bytes = 128
 
 let tool_name_param = function
@@ -241,46 +174,3 @@ let tool_series_view
       let* observed = observe_tool_series ~config ~request ~now:(Time_compat.now ()) in
       Ok observed.series))
 ;;
-
-let add_agent_api_routes router =
-  router
-  (* Agent activity -- per-agent tool call stats from telemetry *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/agent-activity" (fun state req reqd ->
-         let hours_result =
-           positive_float_param ~name:"hours" ~default:24.0 (Server_utils.query_param req "hours")
-         in
-         match hours_result with
-         | Error detail ->
-           Http.Response.json_value
-             ~status:`Bad_request
-             (`Assoc [ "error", `String detail ])
-             reqd
-         | Ok hours ->
-         let json =
-           agent_activity_http_json
-             ~config:(Mcp_server.workspace_config state)
-             ~hours
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       )
-
-  (* Tool call series -- hourly or daily totals for the Tools page charts *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/tool-metrics/series" (fun state req reqd ->
-         match tool_series_request req with
-         | Error detail ->
-           Http.Response.json_value
-             ~status:`Bad_request
-             (`Assoc [ "error", `String detail ])
-             reqd
-         | Ok request ->
-           (match
-              tool_series_snapshot ~config:(Mcp_server.workspace_config state)
-                ~request ~clock:Time_compat.now
-            with
-            | Ok { json; _ } -> Http.Response.json_value ~compress:true ~request:req json reqd
-            | Error detail ->
-              Http.Response.json_value
-                ~status:`Internal_server_error
-                (`Assoc [ "error", `String detail ])
-                reqd)
-       )

@@ -1,5 +1,4 @@
-(** Says that what [GET /api/v1/keepers/turns] answers for one Keeper may have
-    changed.
+(** Says that what [Query.keeperTurns] answers for one Keeper may have changed.
 
     The event is [{"type":"keeper_turn_changed","name":<keeper>,"ts_unix":...}].
     It carries the Keeper name only; a reader that shows turns reads them

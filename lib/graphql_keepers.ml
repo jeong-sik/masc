@@ -13,7 +13,7 @@ type authorized =
   ; authz_state : Authz_state.t option
   ; observer_instance_id : string
   ; read_turn_census :
-      Workspace.config -> (Waiting.turns_waiting_typed, string) result
+      Workspace.config -> (Waiting.turns_waiting, string) result
   }
 
 let keeper_list_max_limit = 200
@@ -831,17 +831,17 @@ let read_turn_census ~(auth : authorized) =
   |> Result.map_error (Printf.sprintf "keeper name census failed: %s")
 
 let census_names = function
-  | Waiting.Typed_waiting_by_name rows -> List.map fst rows
-  | Waiting.Typed_waiting_unavailable { keeper_names; errors = _ } -> keeper_names
+  | Waiting.Waiting_by_name rows -> List.map fst rows
+  | Waiting.Waiting_unavailable { keeper_names; errors = _ } -> keeper_names
 
 let census_waiting census name : turn_waiting =
   match census with
-  | Waiting.Typed_waiting_by_name rows -> Ok (List.assoc_opt name rows)
-  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> Error errors
+  | Waiting.Waiting_by_name rows -> Ok (List.assoc_opt name rows)
+  | Waiting.Waiting_unavailable { keeper_names = _; errors } -> Error errors
 
 let census_waiting_errors = function
-  | Waiting.Typed_waiting_by_name _ -> []
-  | Waiting.Typed_waiting_unavailable { keeper_names = _; errors } -> errors
+  | Waiting.Waiting_by_name _ -> []
+  | Waiting.Waiting_unavailable { keeper_names = _; errors } -> errors
 
 (* One Keeper's turn: its owner's turn in flight and chat token, or why the
    owner cannot be read. It reads memory only. *)
@@ -892,20 +892,18 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
   match auth.reads_keeper with
   | None -> Error keeper_read_policy_missing
   | Some reads_keeper ->
-      Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.keeper_turns"
-        (fun () ->
-          Result.map
-            (fun census ->
-              { ts_observer_instance_id = auth.observer_instance_id
-              ; ts_keepers =
-                  census_names census
-                  |> List.filter reads_keeper
-                  |> List.map
-                       (readable_turn_of ~base_path:auth.config.base_path
-                          ~preparation_details_for census)
-              ; ts_waiting_errors = census_waiting_errors census
-              })
-            (read_turn_census ~auth))
+      Result.map
+        (fun census ->
+          { ts_observer_instance_id = auth.observer_instance_id
+          ; ts_keepers =
+              census_names census
+              |> List.filter reads_keeper
+              |> List.map
+                   (readable_turn_of ~base_path:auth.config.base_path
+                      ~preparation_details_for census)
+          ; ts_waiting_errors = census_waiting_errors census
+          })
+        (read_turn_census ~auth)
 
 (* The reader of [Keeper.activeTurn] for one page, whose Keepers share it, or
    for one [keeper_reader], whose Keepers share it too. A request that asks for
@@ -932,11 +930,7 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
    [preparationDetailsFor]. A Keeper the census does not name (a declared
    Keeper) has no waiting summary, and its owner read decides the rest. *)
 let turn_reader ~(auth : authorized) : turn_reader =
-  let census =
-    lazy
-      (Domain_pool_ref.submit_io_or_inline ~name:"Graphql_keepers.turn_census"
-         (fun () -> read_turn_census ~auth))
-  in
+  let census = lazy (read_turn_census ~auth) in
   fun keeper_name ->
     match auth.reads_keeper with
     | None -> Error keeper_read_policy_missing

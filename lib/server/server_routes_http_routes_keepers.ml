@@ -282,14 +282,6 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/turn/run-next" (fun state actor req reqd -> Server_routes_http_keeper_control.handle_keeper_run_next state ~actor req reqd)
 
-  (* Fleet Keeper efficiency month view, same read authority as the
-     per-keeper [/metrics] tail: month aggregates over the cost and
-     tool-call ledgers through the RFC-0162 boundary cache. *)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
-       Server_dashboard_http_keeper_efficiency.route_path
-       (fun state _agent_name req reqd ->
-          Server_dashboard_http_keeper_efficiency.handle_get state req reqd)
-
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/turn/interrupt"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
           (fun state actor request reqd ->
@@ -310,10 +302,6 @@ let add_routes ~sw ~clock router =
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
           (fun state actor request reqd ->
              Server_routes_http_keeper_asks.handle_keeper_ask_answer ~actor state request reqd))
-
-  (* Which keepers are mid-turn right now. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/turns" (fun state request reqd ->
-         Server_routes_http_keeper_control.handle_keeper_turns_list state request reqd)
 
   (* The per-keeper approval stance the gate consults per call. Its rows follow
      who reads each Keeper privately (D4; the shared pool, D6). *)

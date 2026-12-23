@@ -470,6 +470,3 @@ let add_routes ~sw ~clock router =
 
   (* ── Keeper routes (extracted) ── *)
   |> Server_routes_http_routes_keepers.add_routes ~sw ~clock
-
-  (* ── Agent API routes (extracted) ── *)
-  |> Server_dashboard_http_agent_api.add_agent_api_routes

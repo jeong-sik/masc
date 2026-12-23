@@ -77,7 +77,7 @@ def ollama(*models):
 
 def account(name):
     return {'name': name, 'label': next(row['label'] for row in SERVICES if row['service'] == name),
-            'service': name, 'home': None, 'address': None}
+            'service': name, 'home': None, 'address': None, 'enabled': True}
 
 
 def first_settings():
@@ -435,6 +435,11 @@ class RealExecutable(unittest.TestCase):
 
     def test_enter_is_all_it_takes_with_a_signed_in_client(self):
         signed_in_client(self.root / 'bin/claude', self.home)
+        self.assertEqual(self.connect(''), [CLAUDE])
+
+    def test_enter_keeps_a_client_that_runs_on_a_key(self):
+        signed_in_client(self.root / 'bin/claude', self.home)
+        os.environ['CLAUDE_CODE_OAUTH_TOKEN'] = 'not-a-real-token'
         self.assertEqual(self.connect(''), [CLAUDE])
 
     def test_an_account_somebody_kept_stays_after_it_signs_out(self):

@@ -51,7 +51,7 @@ def connect(workspace, request):
         if any(account['name'] == name for account in workspace['accounts']):
             name, label = name + '-2', wanted.get('label') or label + ' 2'
         workspace['accounts'].append({'name': name, 'label': label, 'service': service or name, 'home': None,
-                                      'address': way.get('address')})
+                                      'address': way.get('address'), 'enabled': True})
         made.append({'account': name, 'orders': [], 'jobs': [], 'seats': [],
                      'models': workspace['served'] if 'address' in way else None})
         for row in workspace['found']:

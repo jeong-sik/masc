@@ -484,7 +484,10 @@ let describe = function
        Printf.sprintf "%s (%s): every slot is blocked; %s is back at %s" lane_id
          (name_list slot_ids) id (clock_text at)
      | (Some _ | None), None | None, Some _ ->
-       Printf.sprintf "%s (%s): every slot is blocked; check credentials, quotas or an official client that needs an update" lane_id
+       Printf.sprintf
+         "%s (%s): every slot is blocked; check credentials, quotas, whether the model takes tools, \
+          and whether an official client needs an update"
+         lane_id
          (name_list slot_ids))
   | Outside_mac_login { runtime_ids } ->
     Printf.sprintf

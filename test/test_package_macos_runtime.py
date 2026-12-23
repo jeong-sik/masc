@@ -119,15 +119,11 @@ class LinuxRuntimeProbe(unittest.TestCase):
         return argv[3]
 
     def test_linux_package_stages_every_smoke_executable(self):
-        smoke = SCRIPT.with_name('install-smoke.sh').read_text()
-        loops = [line for line in smoke.splitlines()
-                 if line.startswith('for a in ') and '$' not in line]
-        self.assertEqual(1, len(loops), 'expected one literal smoke executable loop')
-        words = shlex.split(loops[0])
-        self.assertEqual(['for', 'a', 'in'], words[:3])
-        self.assertEqual('do', words[-1])
-        self.assertTrue(words[-2].endswith(';'))
-        required = set(words[3:-2] + [words[-2][:-1]])
+        smoke = SCRIPT.with_name('install-smoke.sh').read_text(encoding='utf-8')
+        self.assertIn('release-companions.json', smoke)
+        self.assertIn('for a in "${EXECUTABLES[@]}"; do', smoke)
+        manifest = json.loads(SCRIPT.with_name('release-companions.json').read_text(encoding='utf-8'))
+        required = {entry['asset_name'] for entry in manifest['executables']}
         self.assertIn('masc', required)
         original_copy = shutil.copy2
         with patch.object(shutil, 'copy2', wraps=original_copy) as copy:

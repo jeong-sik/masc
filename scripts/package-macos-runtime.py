@@ -13,10 +13,20 @@ import tempfile
 import urllib.request
 import zipfile
 
-NAMES = ('masc', 'masc-tui', 'masc-deployment-preflight-helper',
-         'masc-check-runtime-deployment-preflight', 'masc-exec-ssh-bootstrap',
-         'masc-native-addon-launcher',
-         'masc-browser-addon-worker', 'masc-addon-worker', 'masc-result-filter')
+COMPANIONS_MANIFEST = Path(__file__).with_name('release-companions.json')
+
+
+def load_release_executables(manifest_path=COMPANIONS_MANIFEST):
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if manifest.get('schema') != 'masc.release-companions.v1':
+        raise ValueError('unsupported release-companions.json schema')
+    entries = manifest.get('executables')
+    if not isinstance(entries, list) or not entries:
+        raise ValueError('release-companions.json must list executables')
+    return tuple(entries)
+
+
+NAMES = tuple(entry['asset_name'] for entry in load_release_executables())
 MACH = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf'}
 
 # The interpreter's OpenSSL reads only /private/etc/ssl, the operating system's

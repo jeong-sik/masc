@@ -23,10 +23,29 @@ import tempfile
 SCHEMA = "masc.installed-release.v2"
 RECEIPT = "release.json"
 TRANSACTION = ".masc-install-transaction"
-COMPANIONS = {"masc-tui", "masc-deployment-preflight-helper",
-              "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",
-              "masc-native-addon-launcher",
-              "masc-browser-addon-worker", "masc-addon-worker", "masc-result-filter"}
+# Self-contained fallback when masc-release-dashboard-bundle-<arch>.py runs
+# standalone outside the checkout; verified against scripts/release-companions.json
+# by test/test_release_companion_consistency.py and test/test_installer_dependencies.py.
+_FALLBACK_COMPANIONS = frozenset({
+    "masc-tui", "masc-deployment-preflight-helper",
+    "masc-check-runtime-deployment-preflight", "masc-exec-ssh-bootstrap",
+    "masc-native-addon-launcher", "masc-browser-addon-worker",
+    "masc-addon-worker", "masc-result-filter",
+})
+
+
+def _load_companions():
+    manifest_path = Path(__file__).with_name("release-companions.json")
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("schema") != "masc.release-companions.v1":
+            fail("unsupported release-companions.json schema")
+        return {entry["asset_name"] for entry in manifest["executables"]
+                if entry.get("kind") == "companion"}
+    return set(_FALLBACK_COMPANIONS)
+
+
+COMPANIONS = _load_companions()
 
 
 def runtime_members(archive):

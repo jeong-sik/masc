@@ -77,7 +77,8 @@ let error_to_string = function
   | Ledger_moved { position } ->
       Printf.sprintf "goal ledger changed while it was read at byte %d" position
   | Malformed_row { position; detail } ->
-      Printf.sprintf "goal ledger row at byte %d cannot be read: %s" position detail
+      Printf.sprintf "goal ledger %s: the row at byte %d cannot be read: %s"
+        Goal_store.goal_events_filename position detail
 
 type window_reader = from:int -> with_previous:bool -> (window, error) result
 

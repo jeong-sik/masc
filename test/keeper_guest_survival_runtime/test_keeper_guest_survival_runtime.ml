@@ -322,9 +322,16 @@ let process_step root operation =
       Result.bind (Turn.microvm_remote_endpoint ~timeout_sec:10. runtime) (fun endpoint ->
         let verification_id = "vrf-offline-guest" and task_id = "task-offline-guest" in
         let installation_id = "masc.verifier" and package_id = "masc.verifier.review" in
-        let source = {|{"source":"fusion","run_id":"fixture-run","proof":"frozen-source-evidence"}|} in
+        let source_task = "task-fixture-source" in
+        let source_ref = "task:" ^ source_task in
+        let source = Yojson.Safe.to_string (`Assoc
+            ["source", `String "task"; "backlog_version", `Int 1;
+             "backlog_last_updated", `String "2026-01-01T00:00:00Z";
+             "task", `Assoc ["id", `String source_task; "title", `String "Fixture source";
+               "description", `String "frozen-source-evidence"; "status", `String "todo";
+               "created_at", `String "2026-01-01T00:00:00Z"]]) in
         let item = Workspace_verification_store.Evidence_collaboration
-            {reference="fusion:fixture-run"; content=source;
+            {reference=source_ref; content=source;
              sha256=Agent_core_sha256.(to_hex (digest_string source))} in
         let request_header : Workspace_verification_store.request_header =
           {id=verification_id; task_id; worker=keeper; created_at=1.} in
@@ -335,7 +342,7 @@ let process_step root operation =
         let old = authority () in
         let request : AR.review_request =
           {task_title="T"; task_description="D"; completion_notes="frozen-review-note";
-           agent_name=keeper; task_id; evidence_refs=["fusion:fixture-run"]; evidence_images=[]} in
+           agent_name=keeper; task_id; evidence_refs=[source_ref]; evidence_images=[]} in
         let question : AR.verdict_question =
           {completion_contract=None; required_evidence=[]; evidence_posture=AR.Note_only; few_shot_block=""; confirmation = None} in
         let original = value (V.prepare ~generator_runtime:None ~verification_id ~attempt:0
@@ -386,10 +393,10 @@ let process_step root operation =
               check bool "reviewer receives the frozen note" true
                 (Astring.String.is_infix ~affix:"frozen-review-note" prompt);
               let before_source = call_count () in
-              (match lookup.AR.dispatch ~name:"masc_fusion_status"
-                  ~args:(`Assoc ["run_id", `String "fixture-run"]) with
+              (match lookup.AR.dispatch ~name:"keeper_tasks_list"
+                  ~args:(`Assoc ["task_ids", `List [`String source_task]]) with
                | Tool_result.Completed _ as result ->
-                 check bool "reviewer receives the submitted Fusion snapshot" true
+                 check bool "reviewer receives the submitted Task snapshot" true
                    (Astring.String.is_infix ~affix:"frozen-source-evidence" (Tool_result.message result))
                | Tool_result.Failed _ | Tool_result.Deferred _ -> fail "submitted non-guest source was unavailable");
               check int "non-guest lookup does not inspect the guest" before_source (call_count ());

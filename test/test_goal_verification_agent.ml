@@ -2562,7 +2562,7 @@ let test_invalid_goal_evidence_does_not_request_proof () =
     check bool "invalid evidence request fails" false (Tool_result.is_success result);
     check string "failed capture does not move Goal into verification" "executing" (stored_phase config goal_id))
     [`Null; `String "board:missing"; `List [`Int 1]; `List [`String "not-a-reference"];
-     `List [`String "fusion:missing-goal-submission-source"]]
+     `List [`String "task:missing-goal-submission-source"]]
 ;;
 
 let () =

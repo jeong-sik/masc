@@ -755,7 +755,6 @@ const goalsTabProofVerdictFragment = graphql`
       __typename
       ... on EvidenceArtifact { reference }
       ... on EvidenceBoardPost { reference }
-      ... on EvidenceFusionRun { reference }
       ... on EvidenceNote { reference }
       ... on EvidenceTask { reference }
       ... on EvidenceUnresolvable { reference }

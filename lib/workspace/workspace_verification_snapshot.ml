@@ -25,7 +25,7 @@ type evidence_read_failure =
      producer's file is not at fault. *)
   | Storage_failed of string
 
-type collaboration_kind = Board_source | Fusion_source | Task_source
+type collaboration_kind = Board_source | Task_source
 
 type binary_format =
   | Bmp_png
@@ -228,16 +228,14 @@ let evidence_read_failure_of_yojson = function
 
 let collaboration_kind_word = function
   | Board_source -> "board"
-  | Fusion_source -> "fusion"
   | Task_source -> "task"
 
-let all_collaboration_kinds = [ Board_source; Fusion_source; Task_source ]
+let all_collaboration_kinds = [ Board_source; Task_source ]
 
 let collaboration_reference_form kind =
   let placeholder =
     match kind with
     | Board_source -> "<post-id>"
-    | Fusion_source -> "<run-id>"
     | Task_source -> "<task-id>"
   in
   collaboration_kind_word kind ^ ":" ^ placeholder
@@ -251,10 +249,7 @@ let collaboration_reference reference =
     else None in
   match parse Board_source with
   | Some _ as value -> value
-  | None ->
-    (match parse Fusion_source with
-     | Some _ as value -> value
-     | None -> parse Task_source)
+  | None -> parse Task_source
 
 (* A check run is not a collaboration source: what its evidence says is about
    the files of the same submission, so only a Task submission takes one. *)

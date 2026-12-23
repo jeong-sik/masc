@@ -124,7 +124,9 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
     if (listing?.kind !== 'listed') return { id, head: null, rows: [{ kind: 'more', id, account: name, listing }], note: null }
     const own = found.find(({ account }) => account.name === name)?.models ?? []
     const fit = own.filter((listed) => serves(asOffer(listed), uses))
-    const lacking = uses.find((use) => own.every((listed) => !canServe(asOffer(listed), use))) ?? 'job'
+    // Of those the service lists too, the list above leaves out what does not serve.
+    const unfit = listing.models.map((listed) => known(service, listings, listed.model) ?? asOffer(listed)).filter((offer) => !serves(offer, uses))
+    const lacking = uses.find((use) => unfit.every((offer) => !canServe(offer, use))) ?? 'job'
     const rows = fit
       .filter(({ model }) => finds(query, service, model))
       .map((first): ModelRow => {
@@ -140,7 +142,7 @@ function more(settings: ModelSettings, service: ModelService, listings: Listings
       id,
       head: say(`${ko} 계정에서 찾은 모델`, `Found on ${en}`),
       rows,
-      note: fit.length === 0 && own.length > 0 ? unfitWords(own.length, lacking)
+      note: fit.length === 0 && unfit.length > 0 ? unfitWords(unfit.length, lacking)
         : fit.length === 0 ? say('위의 목록에 없는 모델은 없습니다.', 'It has none that is not on the list above.')
         : rows.length === 0 ? say(`찾은 모델 ${fit.length}개 가운데 맞는 것이 없습니다.`, `None of the ${fit.length} found matches.`) : null,
     }

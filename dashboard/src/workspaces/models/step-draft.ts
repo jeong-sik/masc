@@ -151,6 +151,18 @@ export function withAdded(settings: ModelSettings, drafts: readonly StepDraft[],
   return [...drafts, same ? { ...added, described: same.described } : added]
 }
 
+/**
+ * How a step goes with the accounts its model was found on: it calls none of
+ * those, or others too that nobody asked for it. `null` when there is nothing
+ * to say of them.
+ */
+export function foundApart(settings: ModelSettings, { service, accounts, foundOn = [] }: StepDraft): 'calls_none' | 'calls_others' | null {
+  if (foundOn.length === 0) return null
+  const called = accountsFor(settings, service, accounts).filter(({ enabled }) => enabled)
+  const having = called.filter(({ name }) => foundOn.includes(name)).length
+  return having === 0 ? 'calls_none' : having < called.length ? 'calls_others' : null
+}
+
 /** What the person says of the model, once all of it is said. */
 export function saidOf({ described }: StepDraft): Said | null {
   return described === null || described.window === null || described.tools === null ? null : { window: described.window, tools: described.tools }

@@ -343,9 +343,9 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
       with
       | Some (keeper_opt, content_rect), Some d
         when Memory_diagram.can_render_png_in_rect ~content_rect d -> (
-          match Knowledge_store.memory_diagram_rendered d with
+          match Knowledge_memory_store.memory_diagram_rendered d with
           | Some
-              (Knowledge_store.Diagram_pele_png
+              (Knowledge_state.Diagram_pele_png
                  { png; pixel_size; _ })
             when String.length png > 0 ->
               let rect, _ = Memory_diagram.diagram_body_rect ~content_rect d in
@@ -356,16 +356,16 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                 let scope_key =
                   match keeper_opt with
                   | Some k -> k
-                  | None -> Knowledge_store.world_diagram_scope_key
+                  | None -> Knowledge_state.world_diagram_scope_key
                 in
                 let kind_s =
                   match d.kind with
-                  | Knowledge_store.Diagram_pele_card -> "card"
-                  | Knowledge_store.Diagram_formation_tree -> "tree"
-                  | Knowledge_store.Diagram_category_graph -> "category"
-                  | Knowledge_store.Diagram_merge_pipeline -> "merge"
-                  | Knowledge_store.Diagram_merge_metrics -> "metrics"
-                  | Knowledge_store.Diagram_world_graph -> "world"
+                  | Knowledge_state.Diagram_pele_card -> "card"
+                  | Knowledge_state.Diagram_formation_tree -> "tree"
+                  | Knowledge_state.Diagram_category_graph -> "category"
+                  | Knowledge_state.Diagram_merge_pipeline -> "merge"
+                  | Knowledge_state.Diagram_merge_metrics -> "metrics"
+                  | Knowledge_state.Diagram_world_graph -> "world"
                 in
                 let fit_cols, fit_rows =
                   match protocol with
@@ -381,7 +381,7 @@ let desired_memory_graphic ~(probe : Probe.observation) ~term_program ~in_tmux
                 in
                 Some ({ key; rect; protocol }, png, pixel_size)
               else None
-          | Some (Knowledge_store.Diagram_pele_png _ | Knowledge_store.Diagram_text _)
+          | Some (Knowledge_state.Diagram_pele_png _ | Knowledge_state.Diagram_text _)
           | None ->
               None)
       | (Some _ | None), (Some _ | None) -> None)
@@ -881,7 +881,7 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
 let visible_progress_interval (m : Model.t) =
   let diagram_is_rendering =
     match Memory_diagram.active_diagram m with
-    | Some { render = Knowledge_store.Diagram_rendering _; _ } -> true
+    | Some { render = Knowledge_state.Diagram_rendering _; _ } -> true
     | Some { render = Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _); _ }
     | None -> false
   in

@@ -434,13 +434,13 @@ let mermaid_source ?tz_offset_sec ~ko ?now ~kind chart =
   match chart with
   | Memory_lineage.Single_lineage lineage -> (
       match kind with
-      | Knowledge_store.Diagram_pele_card ->
+      | Knowledge_state.Diagram_pele_card ->
           Memory_lineage.transition_mermaid ?tz_offset_sec ~ko ?now lineage
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics
+      | Knowledge_state.Diagram_world_graph ->
           Memory_lineage.mermaid ?tz_offset_sec ~ko ?now lineage)
   | Memory_lineage.Category_graph _
   | Memory_lineage.Merge_pipeline _
@@ -474,7 +474,7 @@ let render_mermaid_fallback ?tz_offset_sec ~ko ?now ~max_width ~kind chart =
   match Mermaid.render_adaptive ~cols src with
   | Ok rows -> (rows, None)
   | Error failure ->
-      let raw_lines = Knowledge_store.wrap_lines ~max_width:cols src in
+      let raw_lines = Knowledge_memory_reading.wrap_lines ~max_width:cols src in
       (raw_lines, Some (mermaid_failure_note ~ko failure))
 
 let render_tree_lines ?tz_offset_sec ~ko ?now ?keeper_name ~max_width chart =
@@ -489,18 +489,18 @@ let copy_source_of_chart ?tz_offset_sec ~ko ?now ?keeper_name ~max_width ~kind
     |> String.concat "\n"
   in
   match mode with
-  | Knowledge_store.Diagram_mode_tree -> tree_text ()
-  | Knowledge_store.Diagram_mode_mermaid ->
+  | Knowledge_state.Diagram_mode_tree -> tree_text ()
+  | Knowledge_state.Diagram_mode_mermaid ->
       mermaid_source ?tz_offset_sec ~ko ?now ~kind chart
-  | Knowledge_store.Diagram_mode_auto -> (
+  | Knowledge_state.Diagram_mode_auto -> (
       match kind with
-      | Knowledge_store.Diagram_pele_card ->
+      | Knowledge_state.Diagram_pele_card ->
           mermaid_source ?tz_offset_sec ~ko ?now ~kind chart
-      | Knowledge_store.Diagram_formation_tree
-      | Knowledge_store.Diagram_category_graph
-      | Knowledge_store.Diagram_merge_pipeline
-      | Knowledge_store.Diagram_merge_metrics
-      | Knowledge_store.Diagram_world_graph ->
+      | Knowledge_state.Diagram_formation_tree
+      | Knowledge_state.Diagram_category_graph
+      | Knowledge_state.Diagram_merge_pipeline
+      | Knowledge_state.Diagram_merge_metrics
+      | Knowledge_state.Diagram_world_graph ->
           tree_text ())
 
 (* --- Single-SSOT Screen Geometry (matches Chrome + Knowledge + Keepers) --- *)
@@ -710,35 +710,35 @@ let active_memory_keeper (m : Model.t) =
 let active_diagram (m : Model.t) =
   match active_memory_scope_rect m, m.knowledge.memory_diagram with
   | Some (keeper_opt, _), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d ->
       Some d
   | (Some _ | None), (Some _ | None) -> None
 
 let can_render_png_in_rect ~(content_rect : Rect.t)
-    (d : Knowledge_store.memory_diagram_state) =
-  if not (Knowledge_store.equal_memory_diagram_mode d.mode Diagram_mode_auto)
+    (d : Knowledge_state.memory_diagram_state) =
+  if not (Knowledge_state.equal_memory_diagram_mode d.mode Diagram_mode_auto)
   then false
   else
-    match Knowledge_store.memory_diagram_rendered d with
-    | Some (Knowledge_store.Diagram_pele_png _) ->
+    match Knowledge_memory_store.memory_diagram_rendered d with
+    | Some (Knowledge_state.Diagram_pele_png _) ->
         let _, after_hdr = Rect.split_v content_rect ~top_h:1 in
         after_hdr.w >= min_graphic_cols && after_hdr.h >= min_graphic_rows
-    | Some (Knowledge_store.Diagram_text _) | None -> false
+    | Some (Knowledge_state.Diagram_text _) | None -> false
 
 let diagram_body_rect ~(content_rect : Rect.t)
-    (d : Knowledge_store.memory_diagram_state) =
+    (d : Knowledge_state.memory_diagram_state) =
   if Rect.is_empty content_rect then (Rect.empty, false)
   else
     let _, after_hdr = Rect.split_v content_rect ~top_h:1 in
     if Rect.is_empty after_hdr then (Rect.empty, false)
     else
       let has_note =
-        match Knowledge_store.memory_diagram_rendered d with
-        | Some (Knowledge_store.Diagram_text { note = Some n; _ })
+        match Knowledge_memory_store.memory_diagram_rendered d with
+        | Some (Knowledge_state.Diagram_text { note = Some n; _ })
           when not (String.equal (String.trim n) "") ->
             after_hdr.h >= 2
-        | Some (Knowledge_store.Diagram_text _) -> false
-        | Some (Knowledge_store.Diagram_pele_png _) ->
+        | Some (Knowledge_state.Diagram_text _) -> false
+        | Some (Knowledge_state.Diagram_pele_png _) ->
             (not (can_render_png_in_rect ~content_rect d)) && after_hdr.h >= 2
         | None -> false
       in
@@ -750,7 +750,7 @@ let diagram_body_rect ~(content_rect : Rect.t)
 let active_diagram_body_rect (m : Model.t) =
   match active_memory_scope_rect m, m.knowledge.memory_diagram with
   | Some (keeper_opt, content_rect), Some d
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d ->
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d ->
       let body, _ = diagram_body_rect ~content_rect d in
       if Rect.is_empty body then None else Some body
   | (Some _ | None), (Some _ | None) -> None

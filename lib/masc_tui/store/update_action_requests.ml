@@ -220,12 +220,12 @@ let context_primary_action ~now (m : Model.t) =
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
       let rev, sha =
-        match Knowledge_store.artifact_detail_for_entry art m.knowledge with
+        match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
         | Some d -> (d.artifact.revision, d.artifact.body.sha256)
         | None -> (art.revision, art.body.sha256)
       in
       let cur_check =
-        Knowledge_store.artifact_check_for ~id:art.id ~revision:rev
+        Knowledge_documents_store.artifact_check_for ~id:art.id ~revision:rev
           m.knowledge
       in
       let checked =
@@ -317,8 +317,8 @@ let context_primary_action ~now (m : Model.t) =
                       if already_chat then m.knowledge
                       else
                         m.knowledge
-                        |> Knowledge_store.close_memory_reading
-                        |> Knowledge_store.close_memory_diagram
+                        |> Knowledge_memory_store.close_memory_reading
+                        |> Knowledge_memory_store.close_memory_diagram
                     in
                     let drafts =
                       m.drafts
@@ -437,8 +437,8 @@ let find_or_show_facts (m : Model.t) =
           (Nav.equal_workspace m.nav.workspace Nav.Knowledge
            && Nav.equal_knowledge_tab m.knowledge.active_tab
                 Nav.Knowledge_memory
-           && Knowledge_store.equal_memory_subview
-                m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+           && Knowledge_state.equal_memory_subview
+                m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
           || (Nav.equal_workspace m.nav.workspace Nav.Keepers
               && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
               && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
@@ -446,7 +446,7 @@ let find_or_show_facts (m : Model.t) =
     in
     if in_memory then
       let knowledge =
-        Knowledge_store.set_memory_view_mode Knowledge_store.View_facts
+        Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_facts
           m.knowledge
       in
       let nav =
@@ -1043,19 +1043,19 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
           then
             if Model.is_board_detail_active m then
               Option.bind
-                (Knowledge_store.board_detail_post_id m.knowledge)
+                (Knowledge_board_store.board_detail_post_id m.knowledge)
                 (fun post_id -> thread_vote_target ~post_id m.knowledge)
             else
               Option.map
                 (fun (p : Wire_board.board_post) ->
-                  Knowledge_store.Vote_post p.id)
-                (Knowledge_store.selected_post m.knowledge)
+                  Knowledge_state.Vote_post p.id)
+                (Knowledge_board_store.selected_post m.knowledge)
           else None
   in
   match target_opt with
   | None -> (m, [])
   | Some target -> (
-      match Knowledge_store.press_vote ~target ~dir m.knowledge with
+      match Knowledge_board_store.press_vote ~target ~dir m.knowledge with
       | `Armed knowledge ->
           let sym = match dir with `Up -> "+" | `Down -> "-" in
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1072,9 +1072,9 @@ let board_vote ~now (m : Model.t) (dir : [ `Up | `Down ]) =
       | `Confirmed knowledge ->
           let req =
             match target with
-            | Knowledge_store.Vote_post post_id ->
+            | Knowledge_state.Vote_post post_id ->
                 Cmd.Post_board_vote { post_id; direction = dir }
-            | Knowledge_store.Vote_comment { post_id; comment_id } ->
+            | Knowledge_state.Vote_comment { post_id; comment_id } ->
                 Cmd.Post_board_comment_vote
                   { post_id; comment_id; direction = dir }
           in
@@ -1357,7 +1357,7 @@ let delete_selected ~now (m : Model.t) =
               | None -> (m, [])
             else if Model.is_memory_explorer_surface m then
               let knowledge =
-                Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
+                Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
                   m.knowledge
               in
               let nav =

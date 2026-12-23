@@ -340,7 +340,7 @@ type t = {
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
-  knowledge : Knowledge_store.t;
+  knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
@@ -932,7 +932,7 @@ val build_commit_mismatch : t -> bool
 
 val focused_artifact : t -> Wire_artifacts.artifact_entry option
 (** Authoritative artifact for [Nav.Media_viewer] rendering, scrolling, and
-    actions: returns [Knowledge_store.selected_artifact m.knowledge]. *)
+    actions: returns [Knowledge_documents_store.selected_artifact m.knowledge]. *)
 
 type keeper_banner_row = {
   tone : Theme.status_token;

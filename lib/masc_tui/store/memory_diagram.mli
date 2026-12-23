@@ -116,7 +116,7 @@ val mermaid_source :
   ?tz_offset_sec:int ->
   ko:bool ->
   ?now:float ->
-  kind:Knowledge_store.memory_diagram_kind ->
+  kind:Knowledge_state.memory_diagram_kind ->
   Memory_lineage.multi_diagram ->
   string
 (** Generate Mermaid source for [chart] and [kind]:
@@ -129,7 +129,7 @@ val render_mermaid_fallback :
   ko:bool ->
   ?now:float ->
   max_width:int ->
-  kind:Knowledge_store.memory_diagram_kind ->
+  kind:Knowledge_state.memory_diagram_kind ->
   Memory_lineage.multi_diagram ->
   string list * string option
 (** Render [chart] via {!Mermaid.render_adaptive} bounded to [max_width]
@@ -153,8 +153,8 @@ val copy_source_of_chart :
   ?now:float ->
   ?keeper_name:string ->
   max_width:int ->
-  kind:Knowledge_store.memory_diagram_kind ->
-  mode:Knowledge_store.memory_diagram_mode ->
+  kind:Knowledge_state.memory_diagram_kind ->
+  mode:Knowledge_state.memory_diagram_mode ->
   Memory_lineage.multi_diagram ->
   string
 (** Build the plain-text clipboard payload ([y]) for the active diagram
@@ -168,7 +168,7 @@ val active_memory_keeper : Model.t -> string option
     Returns [None] on too-small/Micro viewports, open overlays, or non-memory
     surfaces. *)
 
-val active_diagram : Model.t -> Knowledge_store.memory_diagram_state option
+val active_diagram : Model.t -> Knowledge_state.memory_diagram_state option
 (** Return [Some d] iff [m.knowledge.memory_diagram] is open and strictly
     matches the visibly rendered {!active_memory_keeper} (never hijacking keys
     when the Memory Explorer surface is hidden). *)
@@ -187,14 +187,14 @@ val active_memory_content_rect : Model.t -> (string * Rect.t) option
     surfaces. *)
 
 val can_render_png_in_rect :
-  content_rect:Rect.t -> Knowledge_store.memory_diagram_state -> bool
+  content_rect:Rect.t -> Knowledge_state.memory_diagram_state -> bool
 (** [true] iff [d] holds [Diagram_pele_png] in [Diagram_mode_auto] and the
     diagram body area below the 1-row header is at least
     [min_graphic_cols x min_graphic_rows]. *)
 
 val diagram_body_rect :
   content_rect:Rect.t ->
-  Knowledge_store.memory_diagram_state ->
+  Knowledge_state.memory_diagram_state ->
   Rect.t * bool
 (** Compute [(body_rect, has_note_row)] inside [content_rect], reserving 1 row
     for the diagram header and an optional 1 row for any note banner. Shared as

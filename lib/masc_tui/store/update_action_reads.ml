@@ -5,7 +5,7 @@ open Masc_tui_protocol
 let file_peek_context_lines = 3
 
 let active_memory_reading (m : Model.t) :
-    Knowledge_store.memory_reading_entry option =
+    Knowledge_state.memory_reading_entry option =
   let scope_opt =
     match Model.active_inspector m with
     | Some _ -> None
@@ -28,7 +28,7 @@ let active_memory_reading (m : Model.t) :
   in
   match scope_opt, m.knowledge.memory_reading with
   | Some keeper_opt, Some entry
-    when Knowledge_store.memory_reading_matches_scope ~keeper_opt entry ->
+    when Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt entry ->
       Some entry
   | (Some _ | None), (Some _ | None) -> None
 
@@ -270,17 +270,17 @@ let selected_board_post_for_crud (m : Model.t) : Wire_board.board_post option =
       if
         Nav.equal_workspace m.nav.workspace Nav.Knowledge
         && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
-      then Knowledge_store.board_detail_post m.knowledge
+      then Knowledge_board_store.board_detail_post m.knowledge
       else None
 
-let thread_vote_target ~post_id (knowledge : Knowledge_store.t) =
+let thread_vote_target ~post_id (knowledge : Knowledge_state.t) =
   match knowledge.thread_view with
-  | Knowledge_store.Thread_post -> Some (Knowledge_store.Vote_post post_id)
-  | Knowledge_store.Thread_comments ->
+  | Knowledge_state.Thread_post -> Some (Knowledge_state.Vote_post post_id)
+  | Knowledge_state.Thread_comments ->
       Option.map
-        (fun (tc : Knowledge_store.threaded_comment) ->
-          Knowledge_store.Vote_comment { post_id; comment_id = tc.comment.id })
-        (Knowledge_store.selected_thread_comment ~post_id knowledge)
+        (fun (tc : Knowledge_state.threaded_comment) ->
+          Knowledge_state.Vote_comment { post_id; comment_id = tc.comment.id })
+        (Knowledge_board_store.selected_thread_comment ~post_id knowledge)
 
 let keeper_is_offline = function
   | Wire_fleet.Keeper_offline -> true
@@ -365,7 +365,7 @@ let active_artifact_target (m : Model.t) =
             Nav.equal_workspace m.nav.workspace Nav.Knowledge
             && Nav.equal_knowledge_tab m.knowledge.active_tab
                  Nav.Knowledge_artifacts
-          then Knowledge_store.selected_artifact m.knowledge
+          then Knowledge_documents_store.selected_artifact m.knowledge
           else None)
 
 let active_keeper_for_context (m : Model.t) =

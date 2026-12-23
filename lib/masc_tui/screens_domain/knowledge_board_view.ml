@@ -88,7 +88,7 @@ let format_karma_badge ~lang (p : Wire_board.board_post) =
   else score_part ^ Typography.sep_dot ^ karma_part
 
 let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
-    ~lang ~now_unix ~(model : Model.t) ~(k : Knowledge_store.t)
+    ~lang ~now_unix ~(model : Model.t) ~(k : Knowledge_state.t)
     (post_opt : Wire_board.board_post option) ~focused =
   let chain_subtitle (p : Wire_board.board_post) =
     let hearth_s =
@@ -121,9 +121,9 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   in
   let reading_comments =
     match k.thread_view, post_opt with
-    | Knowledge_store.Thread_comments, Some _ -> true
-    | Knowledge_store.Thread_comments, None
-    | Knowledge_store.Thread_post, _ ->
+    | Knowledge_state.Thread_comments, Some _ -> true
+    | Knowledge_state.Thread_comments, None
+    | Knowledge_state.Thread_post, _ ->
         false
   in
   if reading_comments then begin
@@ -131,7 +131,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     | None -> ()
     | Some p ->
         let post_id = p.id in
-        let selected = Knowledge_store.selected_thread_comment_at ~post_id k in
+        let selected = Knowledge_board_store.selected_thread_comment_at ~post_id k in
         let thread =
           match k.active_thread with
           | Observed.Value { data = post, _; _ } as slot
@@ -180,14 +180,14 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               let age = H.format_age ~now_unix c.created_at_unix in
               let aud_s =
                 match
-                  Knowledge_store.comment_audience_for ~post_id
+                  Knowledge_board_store.comment_audience_for ~post_id
                     ~comment_id:c.id k
                 with
                 | Some a -> " · " ^ a
                 | None -> ""
               in
               let pos_s =
-                match Knowledge_store.active_comment_page_for ~post_id k with
+                match Knowledge_board_store.active_comment_page_for ~post_id k with
                 | Some cp when cp.total > cp.returned ->
                     Printf.sprintf "%d/%d (%d/%d%s)" (index + 1)
                       (List.length comments) cp.returned cp.total
@@ -209,10 +209,10 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               Card.draw_section_band ~pad_x:(H.pad_x ~bp inner) grid
                 ~rect:header ~theme ~left_title:author ~right_meta:meta ();
               let content =
-                Knowledge_store.board_comment_reading_rect ~bp k rect
+                Knowledge_memory_reading.board_comment_reading_rect ~bp k rect
               in
               (match k.armed_vote with
-              | Some (Knowledge_store.Vote_comment _, dir)
+              | Some (Knowledge_state.Vote_comment _, dir)
                 when content.w > 0 && content.y - 1 >= inner.y
                      && content.y - 1 < Rect.bottom inner ->
                   let y = content.y - 1 in
@@ -229,7 +229,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                         ^ Say.resolve lang
                             (Say.make ~ko:"한 번 더 눌러 댓글 투표 확정"
                                ~en:"Press again to confirm the comment vote")))
-              | Some ((Knowledge_store.Vote_post _ | Knowledge_store.Vote_comment _), _)
+              | Some ((Knowledge_state.Vote_post _ | Knowledge_state.Vote_comment _), _)
               | None ->
                   ());
               let comment_md =
@@ -322,7 +322,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let vis_part =
           if String.equal vis "" then "" else Typography.sep_dot ^ vis
         in
-        let extras = Knowledge_store.post_extras_for ~post_id:p.id k in
+        let extras = Knowledge_board_store.post_extras_for ~post_id:p.id k in
         let closed_tag =
           match extras with
           | Some ex when Option.is_some ex.closed_by || Option.is_some ex.closed_successor_id -> (
@@ -369,7 +369,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           let y = ref content.y in
           let bottom = Rect.bottom content in
           (match k.armed_vote with
-           | Some (Knowledge_store.Vote_post pid, dir)
+           | Some (Knowledge_state.Vote_post pid, dir)
              when String.equal pid p.id && !y < bottom ->
                let key_s = match dir with `Up -> "[+]" | `Down -> "[-]" in
                let verb =
@@ -391,7 +391,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                              ~ko:(Printf.sprintf "한 번 더 눌러 %s 확정" verb)
                              ~en:(Printf.sprintf "Press again to confirm %s" verb)))));
                incr y
-           | Some ((Knowledge_store.Vote_post _ | Knowledge_store.Vote_comment _), _)
+           | Some ((Knowledge_state.Vote_post _ | Knowledge_state.Vote_comment _), _)
            | None ->
                ());
           (* Succession chain strip when post belongs to a chain *)
@@ -430,9 +430,9 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                 (`Empty, [])
           in
           let comment_page =
-            Knowledge_store.active_comment_page_for ~post_id:p.id k
+            Knowledge_board_store.active_comment_page_for ~post_id:p.id k
           in
-          let threaded = Knowledge_store.order_comments_threaded comments in
+          let threaded = Knowledge_board_store.order_comments_threaded comments in
           let body_lines =
             if content.w <= 0 then []
             else Markdown.render_lines ~width:content.w ~theme p.body
@@ -466,7 +466,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                   `Divider
                   :: List.concat
                        (List.map
-                          (fun (tc : Knowledge_store.threaded_comment) ->
+                          (fun (tc : Knowledge_state.threaded_comment) ->
                             let c = tc.comment in
                             let indent =
                               if tc.depth <= 0 then ""
@@ -478,7 +478,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                             let c_age = H.format_age ~now_unix c.created_at_unix in
                             let aud_s =
                               match
-                                Knowledge_store.comment_audience_for
+                                Knowledge_board_store.comment_audience_for
                                   ~post_id:p.id ~comment_id:c.id k
                               with
                               | Some a -> " · " ^ a
@@ -754,7 +754,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let all_posts =
     match Observed.to_option k.board with Some f -> f.posts | None -> []
   in
-  let filtered = Knowledge_store.filtered_posts k in
+  let filtered = Knowledge_board_store.filtered_posts k in
   let filtered_len = List.length filtered in
   let server_filtered_out =
     match k.board_feed_meta with
@@ -875,14 +875,14 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       ]
   in
   ignore (H.draw_pills ~grid ~rect:filter_rect ~theme pills);
-  let groups = Knowledge_store.group_succession_chains filtered in
+  let groups = Knowledge_board_store.group_succession_chains filtered in
   let display_posts =
     List.concat_map
-      (fun (grp : Knowledge_store.succession_group) ->
+      (fun (grp : Knowledge_board_store.succession_group) ->
         let is_expanded =
           match grp.chain_root_id with
           | Some root_id when not (String.equal (String.trim root_id) "") ->
-              Knowledge_store.is_succession_chain_expanded ~root_id k
+              Knowledge_board_store.is_succession_chain_expanded ~root_id k
               && List.length grp.members > 1
           | Some _ | None -> false
         in
@@ -932,7 +932,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       match selected_list_post with
       | Some { Wire_board.succession_chain_root_id = Some root_id; _ } ->
           List.exists
-            (fun (grp : Knowledge_store.succession_group) ->
+            (fun (grp : Knowledge_board_store.succession_group) ->
               Option.equal String.equal grp.chain_root_id (Some root_id)
               && List.length grp.members > 1)
             groups
@@ -1055,11 +1055,11 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
            in
            let visual_rows = ref [] in
            List.iter
-             (fun (grp : Knowledge_store.succession_group) ->
+             (fun (grp : Knowledge_board_store.succession_group) ->
                let is_expanded =
                  match grp.chain_root_id with
                  | Some root_id ->
-                     Knowledge_store.is_succession_chain_expanded ~root_id k
+                     Knowledge_board_store.is_succession_chain_expanded ~root_id k
                  | None -> false
                in
                let group_has_sel =
@@ -1205,7 +1205,7 @@ let render_board ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      | Some _ | None -> ()
                    end;
                    let closed_prefix =
-                     match Knowledge_store.post_extras_for ~post_id:p.id k with
+                     match Knowledge_board_store.post_extras_for ~post_id:p.id k with
                      | Some ex
                        when Option.is_some ex.closed_by
                             || Option.is_some ex.closed_successor_id ->

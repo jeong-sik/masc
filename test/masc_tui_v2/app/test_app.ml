@@ -5175,7 +5175,7 @@ let test_bounded_clipboard_url_opener_and_async_wiki_editor () =
        {
          (Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 ()) with
          nav = { (Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 ()).nav with workspace = Nav.Knowledge };
-         knowledge = { Knowledge_store.empty with active_tab = Nav.Knowledge_wiki };
+         knowledge = { Knowledge_state.empty with active_tab = Nav.Knowledge_wiki };
        });
 
   (* 4. P1-6: Cmd.Edit_wiki_page async fetch + stale-epoch, can_launch, and

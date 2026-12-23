@@ -119,7 +119,7 @@ let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
    again. The page it opens on becomes the edit's base, so the save names the
    revision the form's text came from. *)
 let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
-  match Knowledge_store.wiki_page_for ~slug m.knowledge with
+  match Knowledge_documents_store.wiki_page_for ~slug m.knowledge with
   | Observed.Value { data = d; freshness = Observed.Fresh; _ } ->
       (Model.open_wiki_edit_modal_for_detail d m, [])
   | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _ | Observed.Absent
@@ -127,7 +127,7 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
       let m =
         {
           m with
-          knowledge = Knowledge_store.request_wiki_edit ~slug m.knowledge;
+          knowledge = Knowledge_documents_store.request_wiki_edit ~slug m.knowledge;
         }
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -351,9 +351,9 @@ let open_board_comment_for_selected (m : Model.t) =
   | Some p ->
       if
         Model.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_store.Thread_comments
+        && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
-        match Knowledge_store.selected_thread_comment ~post_id:p.id m.knowledge with
+        match Knowledge_board_store.selected_thread_comment ~post_id:p.id m.knowledge with
         | Some tc ->
             Update_nav.open_inline_modal m
               (Nav.Board_comment

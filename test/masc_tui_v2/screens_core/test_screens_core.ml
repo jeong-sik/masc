@@ -588,11 +588,11 @@ let populated_model ~cols ~rows ~lang =
     ]
   in
   let knowledge =
-    Knowledge_store.empty
-    |> Knowledge_store.apply_board ~observed_at:Clock.Mono.zero board_feed
-    |> Knowledge_store.apply_world_memory ~observed_at:Clock.Mono.zero world_memory
-    |> Knowledge_store.apply_wiki_index ~observed_at:Clock.Mono.zero wiki_index
-    |> Knowledge_store.apply_artifacts ~observed_at:Clock.Mono.zero artifacts
+    Knowledge_state.empty
+    |> Knowledge_board_store.apply_board ~observed_at:Clock.Mono.zero board_feed
+    |> Knowledge_memory_store.apply_world_memory ~observed_at:Clock.Mono.zero world_memory
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:Clock.Mono.zero wiki_index
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:Clock.Mono.zero artifacts
   in
   let efficiency : Wire_runtime.efficiency_month =
     {
@@ -2104,8 +2104,8 @@ let test_memory_activity_journal_window () =
       { keeper; limit = 3; journal_lines; undecodable_lines = 0; events = [ event ]; notes = [] }
     in
     let knowledge = model.knowledge
-      |> Knowledge_store.set_memory_view_mode Knowledge_store.View_evolution
-      |> Knowledge_store.set_keeper_memory_activity ~keeper (obs activity)
+      |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_evolution
+      |> Knowledge_memory_store.set_keeper_memory_activity ~keeper (obs activity)
     in
     let grid = Cell_grid.create ~cols:80 ~rows in
     Memory_explorer.render_keeper_memory ~grid ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:rows)
@@ -2122,7 +2122,7 @@ let test_memory_health_os_read_errors () =
   let keeper = "alpha" in
   let health_lines result =
     let model = Model.initial ~auth_session:Rbac.admin_session () in
-    let knowledge = model.knowledge |> Knowledge_store.set_keeper_memory_subview Kmem_health in
+    let knowledge = model.knowledge |> Knowledge_memory_store.set_keeper_memory_subview Kmem_health in
     let reply = Msg.Reply_keeper_memory_os_internals { keeper; result } in
     let model, _ =
       Update.step ~now:Clock.Mono.zero { model with knowledge }

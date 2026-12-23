@@ -638,7 +638,7 @@ let submit_inline_modal ~now (m : Model.t) =
                        ~en:("Saving wiki page: " ^ slug))
                   {
                     m with
-                    knowledge = Knowledge_store.end_wiki_edit m.knowledge;
+                    knowledge = Knowledge_documents_store.end_wiki_edit m.knowledge;
                   }
               , [
                   Cmd.Http_put

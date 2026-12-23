@@ -683,8 +683,8 @@ let edit_or_export_access (m : Model.t) : Rbac.route_access =
       | Nav.Knowledge -> (
           match m.knowledge.active_tab with
           | Nav.Knowledge_memory
-            when Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-                   Knowledge_store.Mem_diff_flow ->
+            when Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+                   Knowledge_state.Mem_diff_flow ->
               Rbac.Workspace_read
           | Nav.Knowledge_wiki
           | Nav.Knowledge_artifacts
@@ -740,8 +740,8 @@ let find_or_show_facts_access (m : Model.t) : Rbac.route_access =
       match m.nav.workspace with
       | Nav.Knowledge
         when Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-             && Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-                  Knowledge_store.Mem_diff_flow ->
+             && Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+                  Knowledge_state.Mem_diff_flow ->
           Rbac.Workspace_read
       | Nav.Keepers
         when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory ->

@@ -2353,7 +2353,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
-    let threads = Knowledge_store.hottest_signal_threads model.knowledge in
+    let threads = Knowledge_board_store.hottest_signal_threads model.knowledge in
     let pane_focused =
       Model.body_has_focus model
       && Model.equal_pulse_pane (Model.active_pulse_pane model) Model.Pulse_world

@@ -11,7 +11,7 @@ let board_feed ~now
       let next0 =
         {
           m with
-          knowledge = Knowledge_store.apply_board ~observed_at:now feed m.knowledge;
+          knowledge = Knowledge_board_store.apply_board ~observed_at:now feed m.knowledge;
         }
         |> Model.sync_effective_scorecard ~now
       in
@@ -25,7 +25,7 @@ let board_feed ~now
           (* Settle the post the detail shows, so a feed that still lacks an
              uncached jump target keeps that target instead of the list
              selection. *)
-          match Knowledge_store.board_detail_post_id next0.knowledge with
+          match Knowledge_board_store.board_detail_post_id next0.knowledge with
           | None -> (next0, [])
           | Some post_id ->
               let already_settled =
@@ -46,7 +46,7 @@ let board_feed ~now
               else
                 let req = Cmd.Get_board_thread { post_id; comment_limit = Some 100 } in
                 let knowledge =
-                  Knowledge_store.mark_thread_loading ~post_id
+                  Knowledge_board_store.mark_thread_loading ~post_id
                     ~read:(Cmd.read_of_get ~epoch:m.epoch ~now req) next0.knowledge
                 in
                 ({ next0 with knowledge }, [ Cmd.Http_get { epoch = m.epoch; req } ])
@@ -57,7 +57,7 @@ let board_feed ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with board = settle_failed_read x.board })))
         ~source:Health.Source_client_http ~ko:"보드 피드 조회"
         ~en:"Board feed fetch" err m
@@ -65,7 +65,7 @@ let board_feed ~now
 let board_feed_meta (meta : Wire_board.board_feed_meta) (m : Model.t) =
   ( {
       m with
-      knowledge = Knowledge_store.apply_board_feed_meta meta m.knowledge;
+      knowledge = Knowledge_board_store.apply_board_feed_meta meta m.knowledge;
     }
   , [] )
 
@@ -79,7 +79,7 @@ let board_thread ~now
         match Model.active_inspector m with
         | Some _ -> false
         | None -> (
-            match Knowledge_store.board_detail_post_id m.knowledge with
+            match Knowledge_board_store.board_detail_post_id m.knowledge with
             | Some id -> String.equal id post_id || String.equal id tp.id
             | None -> true)
       in
@@ -88,8 +88,8 @@ let board_thread ~now
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_thread ~observed_at:now thread m.knowledge
-              |> Knowledge_store.restore_thread_comment ~post_id:tp.id
+              Knowledge_board_store.apply_thread ~observed_at:now thread m.knowledge
+              |> Knowledge_board_store.restore_thread_comment ~post_id:tp.id
                    ~previous:m.knowledge;
           }
         , [] )
@@ -98,7 +98,7 @@ let board_thread ~now
         match Model.active_inspector m with
         | Some _ -> false
         | None -> (
-            match Knowledge_store.board_detail_post_id m.knowledge with
+            match Knowledge_board_store.board_detail_post_id m.knowledge with
             | Some id -> String.equal id post_id
             | None -> true)
       in
@@ -112,8 +112,8 @@ let board_thread ~now
         in
         Update_reply_failure.err_reply ~now
           ~fail:
-            (on_knowledge (fun (x : Knowledge_store.t) ->
-                 Knowledge_store.mark_thread_failed ~target:post_id ~at:now
+            (on_knowledge (fun (x : Knowledge_state.t) ->
+                 Knowledge_board_store.mark_thread_failed ~target:post_id ~at:now
                    ~reason:(Msg.http_error_detail err) ~retryable x))
           ~source:Health.Source_client_http ~ko:"보드 스레드 조회"
           ~en:"Board thread fetch" err m
@@ -123,7 +123,7 @@ let board_thread_meta (meta : Wire_board.board_thread_meta) (m : Model.t) =
     match Model.active_inspector m with
     | Some _ -> false
     | None -> (
-        match Knowledge_store.board_detail_post_id m.knowledge with
+        match Knowledge_board_store.board_detail_post_id m.knowledge with
         | Some id -> String.equal id meta.post_id
         | None -> true)
   in
@@ -131,7 +131,7 @@ let board_thread_meta (meta : Wire_board.board_thread_meta) (m : Model.t) =
   else
     ( {
         m with
-        knowledge = Knowledge_store.apply_board_thread_meta meta m.knowledge;
+        knowledge = Knowledge_board_store.apply_board_thread_meta meta m.knowledge;
       }
     , [] )
 
@@ -143,7 +143,7 @@ let board_hearths ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_board_hearths ~observed_at:now hs m.knowledge;
+            Knowledge_board_store.apply_board_hearths ~observed_at:now hs m.knowledge;
         }
       , [] )
   | Error err -> (
@@ -158,7 +158,7 @@ let board_hearths ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_knowledge (fun (x : Knowledge_store.t) ->
+                (on_knowledge (fun (x : Knowledge_state.t) ->
                    { x with board_hearths = settle_failed_read x.board_hearths })))
             ~source:Health.Source_client_http ~ko:"서브보드 목록 조회"
             ~en:"Board hearths fetch" err m)
@@ -172,13 +172,13 @@ let wiki_index ~now
         {
           m with
           knowledge =
-            Knowledge_store.apply_wiki_index ~observed_at:now idx m.knowledge;
+            Knowledge_documents_store.apply_wiki_index ~observed_at:now idx m.knowledge;
         }
       in
       let selection_changed =
         not (Option.equal String.equal
-          (Knowledge_store.selected_wiki_slug m.knowledge)
-          (Knowledge_store.selected_wiki_slug next.knowledge))
+          (Knowledge_documents_store.selected_wiki_slug m.knowledge)
+          (Knowledge_documents_store.selected_wiki_slug next.knowledge))
       in
       (* A jump asks for its detail before the index arrives. The index only
          starts a detail read when it selects a different page. *)
@@ -187,7 +187,7 @@ let wiki_index ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_index = settle_failed_read x.wiki_index })))
         ~source:Health.Source_client_http ~ko:"위키 색인 조회"
         ~en:"Wiki index fetch" err m
@@ -202,14 +202,14 @@ let wiki_page ~now
         Option.equal String.equal m.knowledge.pending_wiki_edit_slug (Some page)
       in
       let knowledge =
-        Knowledge_store.set_wiki_page ~slug:page
+        Knowledge_documents_store.set_wiki_page ~slug:page
           (Observed.settle
              (Observed.answer ~observed_at:now detail)
-             (Knowledge_store.wiki_page_for ~slug:page m.knowledge))
+             (Knowledge_documents_store.wiki_page_for ~slug:page m.knowledge))
           m.knowledge
       in
       let knowledge =
-        if matches_pending then Knowledge_store.clear_pending_wiki_edit knowledge
+        if matches_pending then Knowledge_documents_store.clear_pending_wiki_edit knowledge
         else knowledge
       in
       let next = { m with knowledge } in
@@ -224,21 +224,21 @@ let wiki_page ~now
          read alone: it may still be in flight. *)
       let landed_selected =
         Option.equal String.equal
-          (Knowledge_store.selected_wiki_slug next.knowledge) (Some page)
+          (Knowledge_documents_store.selected_wiki_slug next.knowledge) (Some page)
       in
       (next, if landed_selected then View_fetches.selected_wiki_page_fetch next else [])
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                let x =
-                 Knowledge_store.set_wiki_page ~slug:page
-                   (settle_failed_read (Knowledge_store.wiki_page_for ~slug:page x))
+                 Knowledge_documents_store.set_wiki_page ~slug:page
+                   (settle_failed_read (Knowledge_documents_store.wiki_page_for ~slug:page x))
                    x
                in
                if Option.equal String.equal x.pending_wiki_edit_slug (Some page)
-               then Knowledge_store.clear_pending_wiki_edit x
+               then Knowledge_documents_store.clear_pending_wiki_edit x
                else x)))
         ~source:Health.Source_client_http ~ko:"위키 문서 조회"
         ~en:"Wiki page fetch" err m
@@ -251,14 +251,14 @@ let wiki_log ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_wiki_log ~observed_at:now log m.knowledge;
+            Knowledge_documents_store.apply_wiki_log ~observed_at:now log m.knowledge;
         }
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_log = settle_failed_read x.wiki_log })))
         ~source:Health.Source_client_http ~ko:"위키 변경 이력 조회"
         ~en:"Wiki log fetch" err m
@@ -276,7 +276,7 @@ let wiki_search ~now
           {
             m with
             knowledge =
-              Knowledge_store.apply_wiki_search ~observed_at:now search
+              Knowledge_documents_store.apply_wiki_search ~observed_at:now search
                 m.knowledge;
           }
         in
@@ -285,14 +285,14 @@ let wiki_search ~now
       let already_has_fresh_match =
         String.equal cur_q ""
         || Option.is_some
-             (Knowledge_store.wiki_search_matching_query m.knowledge)
+             (Knowledge_documents_store.wiki_search_matching_query m.knowledge)
       in
       if already_has_fresh_match then (m, [])
       else
         Update_reply_failure.read_err_reply ~now
           ~fail:
             (fun { settle_failed_read } ->
-              (on_knowledge (fun (x : Knowledge_store.t) ->
+              (on_knowledge (fun (x : Knowledge_state.t) ->
                  { x with wiki_search = settle_failed_read x.wiki_search })))
           ~source:Health.Source_client_http ~ko:"위키 검색"
           ~en:"Wiki search" err m
@@ -305,14 +305,14 @@ let wiki_lint ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_wiki_lint ~observed_at:now lint m.knowledge;
+            Knowledge_documents_store.apply_wiki_lint ~observed_at:now lint m.knowledge;
         }
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with wiki_lint = settle_failed_read x.wiki_lint })))
         ~source:Health.Source_client_http ~ko:"위키 린트 조회"
         ~en:"Wiki lint fetch" err m
@@ -328,8 +328,8 @@ let wiki_put ~now
          them again instead of patching them. *)
       let knowledge =
         let k = m.knowledge in
-        Knowledge_store.set_wiki_page ~slug:page
-          (Observed.invalidate (Knowledge_store.wiki_page_for ~slug:page k))
+        Knowledge_documents_store.set_wiki_page ~slug:page
+          (Observed.invalidate (Knowledge_documents_store.wiki_page_for ~slug:page k))
           { k with wiki_index = Observed.invalidate k.wiki_index }
       in
       let done_ko, done_en =
@@ -373,12 +373,12 @@ let artifacts ~now
       | Observed.Value _ | Observed.Failed _ -> (m, [])
       | Observed.Unreported | Observed.Absent | Observed.Loading _ ->
           let knowledge =
-            Knowledge_store.apply_artifacts ~freshness:Observed.Stale ~observed_at:now items m.knowledge
+            Knowledge_documents_store.apply_artifacts ~freshness:Observed.Stale ~observed_at:now items m.knowledge
           in
           ({ m with knowledge }, []))
   | Ok items ->
       let knowledge =
-        Knowledge_store.apply_artifacts ~observed_at:now items m.knowledge
+        Knowledge_documents_store.apply_artifacts ~observed_at:now items m.knowledge
       in
       let next = { m with knowledge } in
       let detail_cmds =
@@ -390,19 +390,19 @@ let artifacts ~now
                 Nav.equal_workspace next.nav.workspace Nav.Knowledge
                 && Nav.equal_knowledge_tab next.knowledge.active_tab
                      Nav.Knowledge_artifacts
-              then Knowledge_store.selected_artifact next.knowledge
+              then Knowledge_documents_store.selected_artifact next.knowledge
               else None
         in
         match target_artifact_opt with
         | Some a ->
             let already_settled =
               Option.is_some
-                (Knowledge_store.artifact_detail_for_entry a next.knowledge)
+                (Knowledge_documents_store.artifact_detail_for_entry a next.knowledge)
               ||
               match next.knowledge.active_artifact_detail with
               | Observed.Failed { retryable = false; _ } ->
                   Option.is_some
-                    (Knowledge_store.artifact_detail_failure_for_entry a
+                    (Knowledge_documents_store.artifact_detail_failure_for_entry a
                        next.knowledge)
               | Observed.Loading _
               | Observed.Value _
@@ -429,7 +429,7 @@ let artifacts ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                if generation = x.artifact_list_generation then
                  { x with artifacts = settle_failed_read x.artifacts }
                else x)))
@@ -444,12 +444,12 @@ let artifact_detail ~now
   | Ok detail ->
       (* Guard against stale out-of-order responses after selection changed. *)
       let matches_active =
-        match Knowledge_store.selected_artifact m.knowledge with
+        match Knowledge_documents_store.selected_artifact m.knowledge with
         | Some sel -> String.equal sel.id id
         | None -> true
       in
       let matches_rev =
-        Knowledge_store.matches_pending_artifact_revision
+        Knowledge_documents_store.matches_pending_artifact_revision
           ~id:detail.artifact.id ~revision:detail.artifact.revision m.knowledge
       in
       if not (String.equal id detail.artifact.id && matches_active && matches_rev)
@@ -458,13 +458,13 @@ let artifact_detail ~now
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_artifact_detail ~observed_at:now detail
+              Knowledge_documents_store.apply_artifact_detail ~observed_at:now detail
                 m.knowledge;
           }
         , [] )
   | Error err ->
       let matches_active =
-        match Knowledge_store.selected_artifact m.knowledge with
+        match Knowledge_documents_store.selected_artifact m.knowledge with
         | Some sel -> String.equal sel.id id
         | None -> false
       in
@@ -477,7 +477,7 @@ let artifact_detail ~now
           | Msg.Workspace_mismatch _ | Msg.Decode_error _ -> false
         in
         let knowledge =
-          Knowledge_store.mark_artifact_detail_failed ~target:id ~at:now
+          Knowledge_documents_store.mark_artifact_detail_failed ~target:id ~at:now
             ~reason:(Msg.http_error_detail err) ~retryable m.knowledge
         in
         Update_incident.record_http_incident ~now ~source:Health.Source_client_http
@@ -492,7 +492,7 @@ let artifact_checks ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_artifact_checks ~observed_at:now checks
+            Knowledge_documents_store.apply_artifact_checks ~observed_at:now checks
               m.knowledge;
         }
       , [] )
@@ -508,7 +508,7 @@ let artifact_checks ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_knowledge (fun (x : Knowledge_store.t) ->
+                (on_knowledge (fun (x : Knowledge_state.t) ->
                    { x with artifact_checks = settle_failed_read x.artifact_checks })))
             ~source:Health.Source_client_http ~ko:"산출물 확인 체크 조회"
             ~en:"Artifact checks fetch" err m)
@@ -519,7 +519,7 @@ let artifact_check ~now
   match result with
   | Ok chk ->
       let knowledge =
-        Knowledge_store.apply_artifact_check_update ~observed_at:now chk
+        Knowledge_documents_store.apply_artifact_check_update ~observed_at:now chk
           m.knowledge
       in
       let msg =
@@ -546,7 +546,7 @@ let artifact_share ~now
   match result with
   | Ok res ->
       let knowledge =
-        Knowledge_store.apply_artifact_share_result ~observed_at:now res
+        Knowledge_documents_store.apply_artifact_share_result ~observed_at:now res
           m.knowledge
       in
       let level, msg, refresh_cmds =
@@ -592,21 +592,21 @@ let world_memory ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_world_memory ~observed_at:now wm m.knowledge;
+            Knowledge_memory_store.apply_world_memory ~observed_at:now wm m.knowledge;
         }
       , [] )
   | Error err ->
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
+            (on_knowledge (fun (x : Knowledge_state.t) ->
                { x with world_memory = settle_failed_read x.world_memory })))
         ~source:Health.Source_client_http ~ko:"세계 기억 조회"
         ~en:"World memory fetch" err m
 
 let memory_diff ~now
     ~(keeper : string option)
-    ~(window : Knowledge_store.memory_diff_window)
+    ~(window : Knowledge_state.memory_diff_window)
     (result : (Wire_memory_diff.memory_diff, Msg.http_error) result)
     (m : Model.t) =
   match result with
@@ -625,10 +625,10 @@ let memory_diff ~now
         ( {
             m with
             knowledge =
-              Knowledge_store.set_memory_diff ~keeper ~window
+              Knowledge_memory_store.set_memory_diff ~keeper ~window
                 (Observed.settle
                    (Observed.answer ~observed_at:now diff)
-                   (Knowledge_store.memory_diff_for ~keeper ~window m.knowledge))
+                   (Knowledge_memory_store.memory_diff_for ~keeper ~window m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -637,10 +637,10 @@ let memory_diff ~now
       Update_reply_failure.read_err_reply ~now
         ~fail:
           (fun { settle_failed_read } ->
-            (on_knowledge (fun (x : Knowledge_store.t) ->
-               Knowledge_store.set_memory_diff ~keeper ~window
+            (on_knowledge (fun (x : Knowledge_state.t) ->
+               Knowledge_memory_store.set_memory_diff ~keeper ~window
                  (settle_failed_read
-                    (Knowledge_store.memory_diff_for ~keeper ~window x))
+                    (Knowledge_memory_store.memory_diff_for ~keeper ~window x))
                  x)))
         ~source:Health.Source_client_http ~ko:"기억 변화 조회"
         ~en:"Memory diff fetch" err m
@@ -657,10 +657,10 @@ let keeper_memory_os_internals ~now
         ( {
             m with
             knowledge =
-              Knowledge_store.set_memory_os_internals ~keeper
+              Knowledge_memory_store.set_memory_os_internals ~keeper
                 (Observed.settle
                    (Observed.answer ~observed_at:now internals)
-                   (Knowledge_store.memory_os_internals_for ~keeper m.knowledge))
+                   (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -671,9 +671,9 @@ let keeper_memory_os_internals ~now
           ( {
               m with
               knowledge =
-                Knowledge_store.set_memory_os_internals ~keeper
+                Knowledge_memory_store.set_memory_os_internals ~keeper
                   (Observed.settle Observed.answer_absent
-                     (Knowledge_store.memory_os_internals_for ~keeper m.knowledge))
+                     (Knowledge_memory_store.memory_os_internals_for ~keeper m.knowledge))
                   m.knowledge;
             }
           , [] )
@@ -682,10 +682,10 @@ let keeper_memory_os_internals ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_knowledge (fun (x : Knowledge_store.t) ->
-                   Knowledge_store.set_memory_os_internals ~keeper
+                (on_knowledge (fun (x : Knowledge_state.t) ->
+                   Knowledge_memory_store.set_memory_os_internals ~keeper
                      (settle_failed_read
-                        (Knowledge_store.memory_os_internals_for ~keeper x))
+                        (Knowledge_memory_store.memory_os_internals_for ~keeper x))
                      x)))
             ~source:Health.Source_client_http ~ko:"메모리 OS 내부 상태 조회"
             ~en:"Memory OS internals fetch" err m)
@@ -699,9 +699,9 @@ let keeper_memory_facts ~now
       (* Facts land on the keeper they were asked about. An answer that names
          another keeper is not stored. *)
       if String.equal facts.keeper keeper then
-        let knowledge = Knowledge_store.set_keeper_memory_facts ~keeper
+        let knowledge = Knowledge_memory_store.set_keeper_memory_facts ~keeper
           (Observed.settle (Observed.answer ~observed_at:now facts)
-             (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
+             (Knowledge_memory_store.keeper_memory_facts_for ~keeper m.knowledge)) m.knowledge in
         View_fetches.refresh_memory_reading ~keeper ~previous:m {m with knowledge}
       else (m, [])
   | Error err -> (
@@ -710,7 +710,7 @@ let keeper_memory_facts ~now
           ( {
               m with
               knowledge =
-                Knowledge_store.mark_keeper_memory_facts_failed ~at:now ~keeper
+                Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:now ~keeper
                   ~reason:(Msg.http_error_detail err) ~retryable:false
                   ~auth_denied:true m.knowledge;
             }
@@ -719,9 +719,9 @@ let keeper_memory_facts ~now
           ( {
               m with
               knowledge =
-                Knowledge_store.set_keeper_memory_facts ~keeper
+                Knowledge_memory_store.set_keeper_memory_facts ~keeper
                   (Observed.settle Observed.answer_absent
-                     (Knowledge_store.keeper_memory_facts_for ~keeper m.knowledge))
+                     (Knowledge_memory_store.keeper_memory_facts_for ~keeper m.knowledge))
                   m.knowledge;
             }
           , [] )
@@ -730,10 +730,10 @@ let keeper_memory_facts ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_knowledge (fun (x : Knowledge_store.t) ->
-                   Knowledge_store.set_keeper_memory_facts ~keeper
+                (on_knowledge (fun (x : Knowledge_state.t) ->
+                   Knowledge_memory_store.set_keeper_memory_facts ~keeper
                      (settle_failed_read
-                        (Knowledge_store.keeper_memory_facts_for ~keeper x))
+                        (Knowledge_memory_store.keeper_memory_facts_for ~keeper x))
                      x)))
             ~source:(Health.Source_keeper keeper)
             ~ko:("키퍼 기억 사실 조회: " ^ keeper)
@@ -750,10 +750,10 @@ let keeper_memory_activity ~now
         ( {
             m with
             knowledge =
-              Knowledge_store.set_keeper_memory_activity ~keeper
+              Knowledge_memory_store.set_keeper_memory_activity ~keeper
                 (Observed.settle
                    (Observed.answer ~observed_at:now activity)
-                   (Knowledge_store.keeper_memory_activity_for ~keeper m.knowledge))
+                   (Knowledge_memory_store.keeper_memory_activity_for ~keeper m.knowledge))
                 m.knowledge;
           }
         , [] )
@@ -764,9 +764,9 @@ let keeper_memory_activity ~now
           ( {
               m with
               knowledge =
-                Knowledge_store.set_keeper_memory_activity ~keeper
+                Knowledge_memory_store.set_keeper_memory_activity ~keeper
                   (Observed.settle Observed.answer_absent
-                     (Knowledge_store.keeper_memory_activity_for ~keeper m.knowledge))
+                     (Knowledge_memory_store.keeper_memory_activity_for ~keeper m.knowledge))
                   m.knowledge;
             }
           , [] )
@@ -775,10 +775,10 @@ let keeper_memory_activity ~now
           Update_reply_failure.read_err_reply ~now
             ~fail:
               (fun { settle_failed_read } ->
-                (on_knowledge (fun (x : Knowledge_store.t) ->
-                   Knowledge_store.set_keeper_memory_activity ~keeper
+                (on_knowledge (fun (x : Knowledge_state.t) ->
+                   Knowledge_memory_store.set_keeper_memory_activity ~keeper
                      (settle_failed_read
-                        (Knowledge_store.keeper_memory_activity_for ~keeper x))
+                        (Knowledge_memory_store.keeper_memory_activity_for ~keeper x))
                      x)))
             ~source:(Health.Source_keeper keeper)
             ~ko:("키퍼 기억 변천 조회: " ^ keeper)
@@ -793,7 +793,7 @@ let keeper_memory_health ~now
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_keeper_memory_health ~observed_at:now fleet
+            Knowledge_memory_store.apply_keeper_memory_health ~observed_at:now fleet
               m.knowledge;
         }
       , [] )
@@ -821,7 +821,7 @@ let keeper_memory_health ~now
                 false
           in
           let knowledge =
-            Knowledge_store.fail_keeper_memory_health
+            Knowledge_memory_store.fail_keeper_memory_health
               ~reason:(Msg.http_error_detail err) ~retryable ~at:now m.knowledge
           in
           Update_incident.record_http_incident ~now ~source:Health.Source_client_http
@@ -837,7 +837,7 @@ let memory_act ~now
   match result with
   | Ok ans ->
       let knowledge =
-        Knowledge_store.record_memory_act_answer ~keeper ans m.knowledge
+        Knowledge_memory_store.record_memory_act_answer ~keeper ans m.knowledge
       in
       let level, msg =
         match ans with

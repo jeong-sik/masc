@@ -22,13 +22,13 @@ let wiki_source_badge ~lang = function
 let wiki_rail_heading_depth = 3
 
 let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
-    ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~lang ~(k : Knowledge_store.t)
+    ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~lang ~(k : Knowledge_state.t)
     ~focused =
-  let sel_summary = Knowledge_store.selected_wiki_page k in
-  let slug = Knowledge_store.selected_wiki_slug k in
+  let sel_summary = Knowledge_documents_store.selected_wiki_page k in
+  let slug = Knowledge_documents_store.selected_wiki_slug k in
   let page_obs =
     match slug with
-    | Some slug -> Knowledge_store.wiki_page_for ~slug k
+    | Some slug -> Knowledge_documents_store.wiki_page_for ~slug k
     | None -> Observed.unreported
   in
   let page_detail = Observed.to_option page_obs in
@@ -75,7 +75,7 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
     (
         match page_detail with
         | Some d ->
-            let embeds = Knowledge_store.wiki_markdown_embeds ~lang k d in
+            let embeds = Knowledge_documents_store.wiki_markdown_embeds ~lang k d in
             let tags =
               match d.frontmatter.tags with
               | [] -> ""
@@ -84,13 +84,13 @@ let draw_wiki_preview ~show_inline_rail ~zoomed ~scroll ~grid ~cache
             (* The detail response owns link existence. The index only
                supplies a title and summary for the destination. *)
             let link_target =
-              Option.bind (Knowledge_store.selected_wiki_link ~slug:d.slug k)
+              Option.bind (Knowledge_documents_store.selected_wiki_link ~slug:d.slug k)
                 (fun link ->
                   List.find_map
                     (fun (raw, target) ->
                       if String.equal raw link then Some (link, target)
                       else None)
-                    (Knowledge_store.wiki_page_links d))
+                    (Knowledge_documents_store.wiki_page_links d))
             in
             let selected_link = Option.map fst link_target in
             (* While a body link is selected, the subtitle says where Enter
@@ -375,7 +375,7 @@ let wiki_lint_kind_say = function
   | Wire_wiki.Revision_log_hole ->
       Say.make ~ko:"로그에 빠진 리비전" ~en:"Revision missing from log"
 
-let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
+let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_state.t) ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =
   let side_inner =
     Card.draw ~cache grid ~rect ~theme
@@ -392,7 +392,7 @@ let draw_wiki_links_lint_card ~slug ~lang ~(k : Knowledge_store.t) ~cache
         H.draw_observed_placeholder ~grid ~rect:side_inner ~theme ~lang
           k.wiki_index
     | Some sl -> (
-        let page_obs = Knowledge_store.wiki_page_for ~slug:sl k in
+        let page_obs = Knowledge_documents_store.wiki_page_for ~slug:sl k in
         match Observed.to_option page_obs with
         | Some d ->
             if !y < bottom then begin
@@ -562,7 +562,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
   let frame =
     Wiki_card_layout.frame
       ~split_ratio_delta:model.nav.split_ratio_delta
-      ~show_tab_strip:(Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_wiki k)
+      ~show_tab_strip:(Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_wiki k)
       ~zoomed:(Model.is_zoomed_active model) bp rect
   in
   let bar_rect = frame.bar in
@@ -602,7 +602,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                   ]))
   in
   let wiki_search_label =
-    match Knowledge_store.wiki_search_matching_query k with
+    match Knowledge_documents_store.wiki_search_matching_query k with
     | Some resp ->
         Some
           (Printf.sprintf " · %s %d"
@@ -634,7 +634,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
     draw_wiki_preview ~show_inline_rail:frame.inline_rail ~zoomed:true
       ~scroll:k.detail_scroll_offset ~grid ~cache ~rect:main_rect ~theme ~bp
       ~lang ~k ~focused:(Model.body_has_focus model);
-    let slug = Knowledge_store.selected_wiki_slug k in
+    let slug = Knowledge_documents_store.selected_wiki_slug k in
     draw_wiki_links_lint_card ~slug ~lang ~k ~cache ~rect:side_rect ~theme ~bp
       grid
   end
@@ -676,7 +676,7 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
       (match k.wiki_index with
        | Observed.Value _ ->
            let q = String.trim k.filter_query in
-           let visible_pages = Knowledge_store.wiki_pages_filtered k in
+           let visible_pages = Knowledge_documents_store.wiki_pages_filtered k in
            if visible_pages = [] then
              H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp list_area) ~theme
                (Say.resolve lang
@@ -686,9 +686,9 @@ let render_wiki ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~b
                      Say.make ~ko:"필터에 일치하는 위키 페이지 없음"
                        ~en:"No wiki pages match filter"))
            else
-             let clusters = Knowledge_store.cluster_wiki_pages visible_pages in
+             let clusters = Knowledge_documents_store.cluster_wiki_pages visible_pages in
              let sel_slug =
-               match Knowledge_store.selected_wiki_page k with
+               match Knowledge_documents_store.selected_wiki_page k with
                | Some s -> Some s.slug
                | None -> None
              in

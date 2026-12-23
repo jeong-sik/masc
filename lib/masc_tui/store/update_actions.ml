@@ -890,7 +890,7 @@ and execute_action ~now (m : Model.t) action =
       in
       if in_memory_surface then
         Update_nav.open_memory_diagram ~now
-          ~kind:Knowledge_store.Diagram_formation_tree m
+          ~kind:Knowledge_state.Diagram_formation_tree m
       else apply_slash_tools ~now None m
   | Keymap.Open_queue_context -> Update_action_focus.open_queue_context m
   | Keymap.Toggle_thinking ->
@@ -1116,18 +1116,18 @@ and execute_action ~now (m : Model.t) action =
       ( set_personal_memory m (Personal_memory_store.close m.personal_memory)
       , [] )
   | Keymap.Cycle_memory_view when Model.is_memory_explorer_surface m && not (Model.sidebar_has_focus m)
-      && Option.is_some (Option.bind (active_memory_reading m) Knowledge_store.reading_turn) ->
-      let knowledge = Knowledge_store.next_reading_turn m.knowledge in
+      && Option.is_some (Option.bind (active_memory_reading m) Knowledge_memory_reading.reading_turn) ->
+      let knowledge = Knowledge_memory_reading.next_reading_turn m.knowledge in
       if knowledge == m.knowledge then m, []
       else View_fetches.read_memory_transcript { m with knowledge }
   | Keymap.Cycle_memory_view ->
       Update_action_views.cycle_memory_view ~now m
   | Keymap.Toggle_memory_sort when Model.is_memory_explorer_surface m
       && Nav.equal_workspace m.nav.workspace Nav.Knowledge && Option.is_none m.knowledge.memory_diff_keeper
-      && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow
+      && Knowledge_state.equal_memory_subview m.knowledge.memory_subview Knowledge_state.Mem_diff_flow
       && Option.is_none (active_memory_reading m) && Option.is_none (Memory_diagram.active_diagram m)
       && Option.is_none m.knowledge.world_chart ->
-      {m with knowledge = Knowledge_store.cycle_world_order m.knowledge}, []
+      {m with knowledge = Knowledge_memory_store.cycle_world_order m.knowledge}, []
   | Keymap.Toggle_memory_sort ->
       Update_action_views.toggle_memory_sort m
   | Keymap.Cycle_signal_or_source -> Update_action_views.cycle_signal_or_source ~now m
@@ -1137,13 +1137,13 @@ and execute_action ~now (m : Model.t) action =
     when Model.is_memory_explorer_surface m
          && Option.is_none (Memory_diagram.active_diagram m)
          && Option.is_none (active_memory_reading m)
-         && Knowledge_store.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_store.View_facts
+         && Knowledge_state.equal_memory_view_mode m.knowledge.memory_view_mode Knowledge_state.View_facts
          && ((Nav.equal_workspace m.nav.workspace Nav.Keepers
-              && Knowledge_store.equal_keeper_memory_subview m.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow)
+              && Knowledge_state.equal_keeper_memory_subview m.knowledge.keeper_memory_subview Knowledge_state.Kmem_diff_flow)
             || (Nav.equal_workspace m.nav.workspace Nav.Knowledge
                 && Option.is_some m.knowledge.memory_diff_keeper
-                && Knowledge_store.equal_memory_subview m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)) ->
-      {m with knowledge = Knowledge_store.toggle_memory_turn_window m.knowledge}, []
+                && Knowledge_state.equal_memory_subview m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)) ->
+      {m with knowledge = Knowledge_memory_store.toggle_memory_turn_window m.knowledge}, []
   | Keymap.Cycle_time_window -> Update_action_views.cycle_time_window m
   | Keymap.Cycle_view_mode -> Update_action_views.cycle_view_mode ~now m
   | Keymap.Draft_wardrobe_request -> Update_action_requests.draft_wardrobe_request ~now m
@@ -1372,7 +1372,7 @@ and execute_action ~now (m : Model.t) action =
       match active_artifact_target m with
       | Some list_art ->
           let detail_opt =
-            Knowledge_store.artifact_detail_for_entry list_art m.knowledge
+            Knowledge_documents_store.artifact_detail_for_entry list_art m.knowledge
           in
           let art =
             match detail_opt with Some d -> d.artifact | None -> list_art
@@ -1437,7 +1437,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  match Knowledge_store.selected_wiki_slug m.knowledge with
+                  match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                   | Some slug -> open_wiki_edit_modal ~now m ~slug
                   | None -> (m, [])
                 else if
@@ -1479,16 +1479,16 @@ and execute_action ~now (m : Model.t) action =
                   (Nav.equal_workspace m.nav.workspace Nav.Knowledge
                    && Nav.equal_knowledge_tab m.knowledge.active_tab
                         Nav.Knowledge_memory
-                   && Knowledge_store.equal_memory_subview
-                        m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+                   && Knowledge_state.equal_memory_subview
+                        m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
                   || (Nav.equal_workspace m.nav.workspace Nav.Keepers
                       && (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                       && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                            Nav.Keeper_memory)
                 then
                   let knowledge =
-                    Knowledge_store.set_memory_view_mode
-                      Knowledge_store.View_evolution m.knowledge
+                    Knowledge_memory_store.set_memory_view_mode
+                      Knowledge_state.View_evolution m.knowledge
                   in
                   let nav =
                     if Nav.equal_workspace m.nav.workspace Nav.Keepers then
@@ -1720,7 +1720,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_knowledge_tab m.knowledge.active_tab
                        Nav.Knowledge_wiki
                 then
-                  Knowledge_store.selected_wiki_slug m.knowledge
+                  Knowledge_documents_store.selected_wiki_slug m.knowledge
                 else None
           in
           match wiki_slug with

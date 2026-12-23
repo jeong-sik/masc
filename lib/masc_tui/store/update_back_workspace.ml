@@ -60,7 +60,7 @@ let leave_pane (m : Model.t) =
       return_or_clear m
 
 let unpin_memory (m : Model.t) =
-  let next = { m with knowledge = Knowledge_store.unpin_memory_diff_revs m.knowledge } in
+  let next = { m with knowledge = Knowledge_memory_store.unpin_memory_diff_revs m.knowledge } in
   next, View_fetches.fetches_for_current_view next
 
 let back_from_zoom (m : Model.t) =
@@ -69,14 +69,14 @@ let back_from_zoom (m : Model.t) =
   if
     Nav.equal_workspace m.nav.workspace Nav.Keepers
     && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
-    && Knowledge_store.is_memory_diff_pinned m.knowledge
+    && Knowledge_memory_store.is_memory_diff_pinned m.knowledge
   then unpin_memory m
   else if Update_nav.wiki_link_back_ready m then Update_nav.wiki_link_back m
   else if Model.is_zoomed_active m then Update_nav.unzoom_view m, []
   else if
     Nav.equal_workspace m.nav.workspace Nav.Knowledge
     && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_memory
-    && Knowledge_store.is_memory_diff_pinned m.knowledge
+    && Knowledge_memory_store.is_memory_diff_pinned m.knowledge
   then unpin_memory m
   else leave_pane m
 
@@ -103,16 +103,16 @@ let close_raw_detail (m : Model.t) =
 
 let back_from_detail (m : Model.t) =
   if Option.is_some m.knowledge.pending_wiki_edit_slug then
-    ({ m with knowledge = Knowledge_store.clear_pending_wiki_edit m.knowledge }, [])
+    ({ m with knowledge = Knowledge_documents_store.clear_pending_wiki_edit m.knowledge }, [])
   else if
     Model.is_artifact_doc_search_active m
     && not (String.equal m.knowledge.artifact_search_query "")
   then
-    ({ m with knowledge = Knowledge_store.set_artifact_search "" m.knowledge }, [])
-  else if Model.is_board_detail_active m && m.knowledge.thread_view = Knowledge_store.Thread_comments
+    ({ m with knowledge = Knowledge_documents_store.set_artifact_search "" m.knowledge }, [])
+  else if Model.is_board_detail_active m && m.knowledge.thread_view = Knowledge_state.Thread_comments
   then
     let knowledge =
-      m.knowledge |> Knowledge_store.reset_thread_view |> Knowledge_store.clear_armed_vote
+      m.knowledge |> Knowledge_board_store.reset_thread_view |> Knowledge_board_store.clear_armed_vote
     in
     ({ m with knowledge }, [])
   else if
@@ -155,9 +155,9 @@ let back_from_reading ~now (m : Model.t) =
   if Option.is_some (Model.personal_memory_focused m) then
     Update_action_steps.back_out_of_personal_memory m, []
   else if Option.is_some (Memory_diagram.active_diagram m) then
-    ({ m with knowledge = Knowledge_store.close_memory_diagram m.knowledge }, [])
+    ({ m with knowledge = Knowledge_memory_store.close_memory_diagram m.knowledge }, [])
   else if Option.is_some (Update_action_reads.active_memory_reading m) then
-    ({ m with knowledge = Knowledge_store.close_memory_reading m.knowledge }, [])
+    ({ m with knowledge = Knowledge_memory_store.close_memory_reading m.knowledge }, [])
   else
     match chat_interrupt m with
     | Some (keeper, target) ->
@@ -182,7 +182,7 @@ let back ~now (m : Model.t) =
     Option.is_some m.knowledge.armed_vote && Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Knowledge
     && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_board
-  then ({ m with knowledge = Knowledge_store.clear_armed_vote m.knowledge }, [])
+  then ({ m with knowledge = Knowledge_board_store.clear_armed_vote m.knowledge }, [])
   else if m.nav.filter_focused then
     let cleared, cmds = Update_nav.set_active_filter_query "" m in
     ({ cleared with nav = { cleared.nav with filter_focused = false } }, cmds)

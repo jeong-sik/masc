@@ -5180,7 +5180,7 @@ let combine_fallback_note primary extra =
 let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
     ~(probe : Probe.observation) ~term_program ~(palette : Palette.t option)
     ~keeper ~kind ~mode ~ko ~tz_offset_sec ~now_unix ~max_width ~chart () :
-    Knowledge_store.memory_diagram_payload =
+    Knowledge_state.memory_diagram_payload =
   let render_mermaid () =
     Memory_diagram.render_mermaid_fallback ~tz_offset_sec ~ko ~now:now_unix
       ~max_width ~kind chart
@@ -5191,12 +5191,12 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
     |> List.map (fun (ln : Masc_tui_ui.Memory_tree.line) -> ln.text)
   in
   match mode with
-  | Knowledge_store.Diagram_mode_mermaid ->
+  | Knowledge_state.Diagram_mode_mermaid ->
       let lines, note = render_mermaid () in
-      Knowledge_store.Diagram_text { lines; note }
-  | Knowledge_store.Diagram_mode_tree ->
-      Knowledge_store.Diagram_text { lines = render_tree (); note = None }
-  | Knowledge_store.Diagram_mode_auto -> (
+      Knowledge_state.Diagram_text { lines; note }
+  | Knowledge_state.Diagram_mode_tree ->
+      Knowledge_state.Diagram_text { lines = render_tree (); note = None }
+  | Knowledge_state.Diagram_mode_auto -> (
       let proto =
         Graphics.protocol_of_probe ~graphics:probe.graphics ~term_program
       in
@@ -5225,7 +5225,7 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
             if ko then Printf.sprintf "그래픽 미지원 터미널 · %s" fallback_ko
             else Printf.sprintf "Terminal graphics unsupported · %s" fallback_en
           in
-          Knowledge_store.Diagram_text
+          Knowledge_state.Diagram_text
             {
               lines = fallback_lines;
               note = Some (combine_fallback_note reason fallback_note);
@@ -5240,7 +5240,7 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
           | Ok png -> (
               match Memory_diagram.parse_png_dimensions png with
               | Some _ as pixel_size ->
-                  Knowledge_store.Diagram_pele_png
+                  Knowledge_state.Diagram_pele_png
                     { png; pixel_size; format_label; fallback_lines }
               | None ->
                   let reason =
@@ -5249,7 +5249,7 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
                     else
                       Printf.sprintf "Invalid Pele PNG header · %s" fallback_en
                   in
-                  Knowledge_store.Diagram_text
+                  Knowledge_state.Diagram_text
                     {
                       lines = fallback_lines;
                       note = Some (combine_fallback_note reason fallback_note);
@@ -5261,7 +5261,7 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
                 else
                   Printf.sprintf "Pele unavailable (%s) · %s" err fallback_en
               in
-              Knowledge_store.Diagram_text
+              Knowledge_state.Diagram_text
                 {
                   lines = fallback_lines;
                   note = Some (combine_fallback_note reason fallback_note);
@@ -5270,7 +5270,7 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
       match chart with
       | Masc_tui_ui.Memory_lineage.Single_lineage lineage -> (
           match kind with
-          | Knowledge_store.Diagram_pele_card ->
+          | Knowledge_state.Diagram_pele_card ->
               let fallback_lines, mermaid_note = render_mermaid () in
               let input =
                 Masc_tui_ui.Memory_lineage.transition_svg ~tz_offset_sec ~ko
@@ -5280,11 +5280,11 @@ let render_memory_diagram_payload ?run_pele ?(theme_preset = Theme.Midnight)
                 ~scene_width:1240 ~font_size:15 ~input ~fallback_lines
                 ~fallback_note:mermaid_note ~fallback_ko:"Mermaid 텍스트 폴백"
                 ~fallback_en:"Mermaid fallback"
-          | Knowledge_store.Diagram_formation_tree
-          | Knowledge_store.Diagram_category_graph
-          | Knowledge_store.Diagram_merge_pipeline
-          | Knowledge_store.Diagram_merge_metrics
-          | Knowledge_store.Diagram_world_graph ->
+          | Knowledge_state.Diagram_formation_tree
+          | Knowledge_state.Diagram_category_graph
+          | Knowledge_state.Diagram_merge_pipeline
+          | Knowledge_state.Diagram_merge_metrics
+          | Knowledge_state.Diagram_world_graph ->
               let tree_lines = render_tree () in
               let input =
                 Masc_tui_ui.Memory_lineage.formation_graph_json ~tz_offset_sec
@@ -5358,9 +5358,9 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
           (Msg.Memory_diagram_progressed { epoch; request_id; phase })
     in
     let on_progress = function
-      | Pele.Preparing -> report_phase Knowledge_store.Preparing_image
-      | Pele.Loading_fonts -> report_phase Knowledge_store.Loading_fonts
-      | Pele.Rasterizing -> report_phase Knowledge_store.Rasterizing
+      | Pele.Preparing -> report_phase Knowledge_state.Preparing_image
+      | Pele.Loading_fonts -> report_phase Knowledge_state.Loading_fonts
+      | Pele.Rasterizing -> report_phase Knowledge_state.Rasterizing
     in
     let probe = Probe.current_observation () in
     let term_program =
@@ -5394,8 +5394,8 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
                     (fun () ->
                       let res =
                         match mode with
-                        | Knowledge_store.Diagram_mode_mermaid
-                        | Knowledge_store.Diagram_mode_tree ->
+                        | Knowledge_state.Diagram_mode_mermaid
+                        | Knowledge_state.Diagram_mode_tree ->
                             (* Pure-OCaml diagram rendering: run on Worker_pool
                                rather than a Domain 0 systhread so it never
                                contends for Domain 0's runtime lock. *)
@@ -5414,7 +5414,7 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
                                   with
                                   | Eio.Cancel.Cancelled _ as ex -> raise ex
                                   | ex -> Error (Printexc.to_string ex))
-                        | Knowledge_store.Diagram_mode_auto ->
+                        | Knowledge_state.Diagram_mode_auto ->
                             Eio_unix.run_in_systhread (fun () ->
                                 if is_cancelled () then Error "Pele was cancelled"
                                 else
@@ -5423,7 +5423,7 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
                                       if is_cancelled () then
                                         Error "Pele was cancelled"
                                       else
-                                        let () = report_phase Knowledge_store.Starting_renderer in
+                                        let () = report_phase Knowledge_state.Starting_renderer in
                                         let cache_dir =
                                           Pele.cache_dir ~base_path:t.cli.base_path
                                         in

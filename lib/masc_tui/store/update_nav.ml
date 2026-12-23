@@ -227,12 +227,12 @@ let sync_config_for_keeper_view (m : Model.t) =
                       (Some name)
                   then m.knowledge
                   else
-                    Knowledge_store.set_memory_diff_keeper (Some name)
+                    Knowledge_memory_store.set_memory_diff_keeper (Some name)
                       m.knowledge
                 else
                   m.knowledge
-                  |> Knowledge_store.close_memory_reading
-                  |> Knowledge_store.close_memory_diagram
+                  |> Knowledge_memory_store.close_memory_reading
+                  |> Knowledge_memory_store.close_memory_diagram
               in
               {
                 m with
@@ -246,8 +246,8 @@ let sync_config_for_keeper_view (m : Model.t) =
                 m with
                 knowledge =
                   m.knowledge
-                  |> Knowledge_store.close_memory_reading
-                  |> Knowledge_store.close_memory_diagram;
+                  |> Knowledge_memory_store.close_memory_reading
+                  |> Knowledge_memory_store.close_memory_diagram;
               }
           | (Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Runtime | Nav.Infra), _ ->
               m))
@@ -319,12 +319,12 @@ let switch_workspace (m : Model.t) ws =
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
   in
   let attention =
     match ws with
@@ -398,16 +398,16 @@ let capture_workspace_return_frame (m : Model.t) : Model.workspace_return_frame 
     overlay;
     memory_diff_pin =
       (match m.knowledge.memory_diff_window with
-       | Knowledge_store.Window_revs { from_rev; to_rev } ->
+       | Knowledge_state.Window_revs { from_rev; to_rev } ->
            Some
              {
                Model.pin_keeper = m.knowledge.memory_diff_keeper;
                from_rev;
                to_rev;
              }
-       | Knowledge_store.Window_24h
-       | Knowledge_store.Window_7d
-       | Knowledge_store.Window_30d ->
+       | Knowledge_state.Window_24h
+       | Knowledge_state.Window_7d
+       | Knowledge_state.Window_30d ->
            None);
   }
 
@@ -475,24 +475,24 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
   let config = sync_config_for_keeper_tab ~name ~tab:target_tab m.config in
   let knowledge =
     let base0 =
-      m.knowledge |> Knowledge_store.clear_armed_vote
-      |> Knowledge_store.clear_pending_artifact_revision
-      |> Knowledge_store.clear_pending_wiki_edit
+      m.knowledge |> Knowledge_board_store.clear_armed_vote
+      |> Knowledge_documents_store.clear_pending_artifact_revision
+      |> Knowledge_documents_store.clear_pending_wiki_edit
     in
     match target_tab with
     | Nav.Keeper_memory ->
         base0
-        |> Knowledge_store.close_memory_diagram
-        |> Knowledge_store.set_memory_diff_keeper (Some name)
+        |> Knowledge_memory_store.close_memory_diagram
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some name)
     | Nav.Keeper_work_sandbox
     | Nav.Keeper_chat
     | Nav.Keeper_trace
     | Nav.Keeper_config
     | Nav.Keeper_identity ->
         base0
-        |> Knowledge_store.unpin_memory_diff_revs
-        |> Knowledge_store.close_memory_reading
-        |> Knowledge_store.close_memory_diagram
+        |> Knowledge_memory_store.unpin_memory_diff_revs
+        |> Knowledge_memory_store.close_memory_reading
+        |> Knowledge_memory_store.close_memory_diagram
   in
   let next0 =
     {
@@ -590,13 +590,13 @@ let jump_to_knowledge_thread ?zoomed ?return_from (m : Model.t)
   in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
-    |> Knowledge_store.select_post_by_id
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
+    |> Knowledge_board_store.select_post_by_id
          ~read:
            (Cmd.read_of_get ~epoch:m.epoch ~now:m.freshness.last_mono
               (Cmd.Get_board_thread { post_id; comment_limit = Some 100 }))
@@ -676,13 +676,13 @@ let jump_to_knowledge_wiki ?zoomed ?return_from (m : Model.t) (slug : string) =
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
-    |> Knowledge_store.select_wiki_slug ~slug
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
+    |> Knowledge_documents_store.select_wiki_slug ~slug
   in
   let next0 =
     {
@@ -748,12 +748,12 @@ let jump_to_goal ?zoomed ?return_from (m : Model.t) (goal_id : string) =
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
   in
   match Work_store.select_goal_by_id ~goal_id m.work with
   | Error `Not_listed ->
@@ -829,12 +829,12 @@ let jump_to_task ?zoomed ?return_from (m : Model.t) (task_id : string) =
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
   in
   match Work_store.select_task_by_id ~task_id m.work with
   | Error `Not_listed ->
@@ -1025,7 +1025,7 @@ let open_overlay (m : Model.t) overlay =
     | Nav.System_gate
         (Nav.Auth_gate | Nav.Server_offline | Nav.Micro_viewport) ->
         m.knowledge)
-    |> Knowledge_store.clear_pending_wiki_edit
+    |> Knowledge_documents_store.clear_pending_wiki_edit
   in
   let ask_modal =
     match overlay with
@@ -1172,11 +1172,11 @@ let open_inspector (m : Model.t) (insp : Nav.inspector) =
         infra
   in
   let knowledge =
-    m.knowledge |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
+    m.knowledge |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
   in
   let runtime =
     match insp with
@@ -1849,12 +1849,12 @@ let cycle_sub_tab (m : Model.t) dir =
                 let knowledge =
                   let k =
                     m.knowledge
-                    |> Knowledge_store.close_memory_reading
-                    |> Knowledge_store.close_memory_diagram
+                    |> Knowledge_memory_store.close_memory_reading
+                    |> Knowledge_memory_store.close_memory_diagram
                   in
                   if Nav.equal_keeper_tab fleet.keeper_dive_tab Nav.Keeper_memory
                   then k
-                  else Knowledge_store.unpin_memory_diff_revs k
+                  else Knowledge_memory_store.unpin_memory_diff_revs k
                 in
                 let next =
                   { m with nav; drafts; fleet; config; knowledge }
@@ -2006,7 +2006,7 @@ let set_active_filter_query q (m : Model.t) =
         | Nav.System_gate _ )
     | None ->
         if Model.is_artifact_doc_search_active m then
-          { m with knowledge = Knowledge_store.set_artifact_search q m.knowledge }
+          { m with knowledge = Knowledge_documents_store.set_artifact_search q m.knowledge }
         else if Model.is_keeper_config_active m then
           {
             m with
@@ -2326,7 +2326,7 @@ let palette_entries_with_overflow (m : Model.t) :
   let board_entries =
     if not (Rbac.is_allowed m.auth_session Rbac.Member_read) then []
     else
-    Knowledge_store.filtered_posts { m.knowledge with filter_query = "" }
+    Knowledge_board_store.filtered_posts { m.knowledge with filter_query = "" }
     |> List.filter_map (fun (p : Wire_board.board_post) ->
            match fuzzy_opt (p.title ^ " " ^ p.author) with
            | None -> None
@@ -3143,16 +3143,16 @@ type diagram_launch_target =
     }
   | Launch_world_graph of Wire_world_memory.world_memory
 
-let effective_activity_for ~keeper (k : Knowledge_store.t) =
-  Observed.to_option (Knowledge_store.keeper_memory_activity_for ~keeper k)
+let effective_activity_for ~keeper (k : Knowledge_state.t) =
+  Observed.to_option (Knowledge_memory_store.keeper_memory_activity_for ~keeper k)
 
-let effective_facts_for ~keeper (k : Knowledge_store.t) =
-  Observed.to_option (Knowledge_store.keeper_memory_facts_for ~keeper k)
+let effective_facts_for ~keeper (k : Knowledge_state.t) =
+  Observed.to_option (Knowledge_memory_store.keeper_memory_facts_for ~keeper k)
 
-let effective_internals_for ~keeper (k : Knowledge_store.t) =
-  Observed.to_option (Knowledge_store.memory_os_internals_for ~keeper k)
+let effective_internals_for ~keeper (k : Knowledge_state.t) =
+  Observed.to_option (Knowledge_memory_store.memory_os_internals_for ~keeper k)
 
-let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
+let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_state.t) =
   match effective_facts_for ~keeper k with
   | Some ({ ordinary = Wire_keeper_memory.Memory_store_present om; _ } as facts) ->
       List.find_opt
@@ -3170,7 +3170,7 @@ let ordinary_fact_by_id ~keeper ~memory_id (k : Knowledge_store.t) =
   | None ->
       None
 
-let present_ordinary_facts_for ~keeper (k : Knowledge_store.t) =
+let present_ordinary_facts_for ~keeper (k : Knowledge_state.t) =
   match effective_facts_for ~keeper k with
   | Some ({ ordinary = Wire_keeper_memory.Memory_store_present om; _ } as facts) ->
       if om.facts = [] then None else Some (facts, om)
@@ -3184,7 +3184,7 @@ let present_ordinary_facts_for ~keeper (k : Knowledge_store.t) =
   | None ->
       None
 
-let selected_facts_tree_category_graph ~keeper (k : Knowledge_store.t) =
+let selected_facts_tree_category_graph ~keeper (k : Knowledge_state.t) =
   match present_ordinary_facts_for ~keeper k with
   | Some (facts, _) ->
       let cats = keeper_facts_categories facts in
@@ -3222,8 +3222,8 @@ let target_for_ordinary_fact ~keeper ~k ~act_opt ~facts
         }
 
 let selected_event_of_activity ~keeper (act : Wire_keeper_memory.keeper_memory_activity)
-    (k : Knowledge_store.t) =
-  match Knowledge_store.selected_activity_event_for ~keeper k with
+    (k : Knowledge_state.t) =
+  match Knowledge_memory_store.selected_activity_event_for ~keeper k with
   | Some ev -> Some ev
   | None -> (
       match act.events with
@@ -3266,9 +3266,9 @@ let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
       ~now:now_unix ~keeper_name:keeper ~max_width ~kind ~mode chart
   in
   let request_id =
-    Knowledge_store.next_memory_diagram_request_id m.knowledge
+    Knowledge_memory_store.next_memory_diagram_request_id m.knowledge
   in
-  let state : Knowledge_store.memory_diagram_state =
+  let state : Knowledge_state.memory_diagram_state =
     {
       request_id;
       keeper;
@@ -3278,13 +3278,13 @@ let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
       kind;
       mode;
       render =
-        Knowledge_store.Diagram_rendering
+        Knowledge_state.Diagram_rendering
           { phase = Preparing_diagram; started_at = now };
       scroll = 0;
       copy_source;
     }
   in
-  let knowledge = Knowledge_store.open_memory_diagram state m.knowledge in
+  let knowledge = Knowledge_memory_store.open_memory_diagram state m.knowledge in
   let nav =
     match Model.active_inspector m, m.nav.workspace with
     | None, (Nav.Knowledge | Nav.Keepers)
@@ -3341,7 +3341,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
           , [] )
       | Some chart ->
           launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
-            ~source:(Knowledge_store.Diagram_source_event selected.identity)
+            ~source:(Knowledge_state.Diagram_source_event selected.identity)
             ~event_identity:selected.identity ~revision:selected.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Single_lineage chart)
             m)
@@ -3364,8 +3364,8 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
             | None -> "category:all"
           in
           launch_memory_diagram_chart ~now ~keeper ~content_rect
-            ~kind:Knowledge_store.Diagram_category_graph ~mode
-            ~source:(Knowledge_store.Diagram_source_category_graph focus_id)
+            ~kind:Knowledge_state.Diagram_category_graph ~mode
+            ~source:(Knowledge_state.Diagram_source_category_graph focus_id)
             ~event_identity ~revision:cg.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Category_graph cg) m)
   | Launch_merge_pipeline { activity; facts; selected_event_id } -> (
@@ -3387,9 +3387,9 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
             | None -> "merge:all"
           in
           launch_memory_diagram_chart ~now ~keeper ~content_rect
-            ~kind:Knowledge_store.Diagram_merge_pipeline ~mode
+            ~kind:Knowledge_state.Diagram_merge_pipeline ~mode
             ~source:
-              (Knowledge_store.Diagram_source_merge_pipeline selected_event_id)
+              (Knowledge_state.Diagram_source_merge_pipeline selected_event_id)
             ~event_identity ~revision:(max_activity_revision activity)
             ~chart:(Masc_tui_ui.Memory_lineage.Merge_pipeline mg) m)
   | Launch_merge_metrics { chart_kind; facts; activity } -> (
@@ -3429,8 +3429,8 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
                 | None -> 0)
           in
           launch_memory_diagram_chart ~now ~keeper ~content_rect
-            ~kind:Knowledge_store.Diagram_merge_metrics ~mode
-            ~source:(Knowledge_store.Diagram_source_merge_metrics chart_kind)
+            ~kind:Knowledge_state.Diagram_merge_metrics ~mode
+            ~source:(Knowledge_state.Diagram_source_merge_metrics chart_kind)
             ~event_identity ~revision
             ~chart:(Masc_tui_ui.Memory_lineage.Merge_metrics_chart mc) m)
   | Launch_world_graph wm -> (
@@ -3444,26 +3444,26 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
           , [] )
       | Some wg ->
           launch_memory_diagram_chart ~now
-            ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
-            ~kind:Knowledge_store.Diagram_world_graph ~mode
-            ~source:Knowledge_store.Diagram_source_world_graph
+            ~keeper:Knowledge_state.world_diagram_scope_key ~content_rect
+            ~kind:Knowledge_state.Diagram_world_graph ~mode
+            ~source:Knowledge_state.Diagram_source_world_graph
             ~event_identity:"world:graph" ~revision:(List.length wg.claims)
             ~chart:(Masc_tui_ui.Memory_lineage.World_graph wg) m)
 
 let resolve_source_target ~keeper_opt ~source (m : Model.t) =
   match keeper_opt, source with
-  | None, Knowledge_store.Diagram_source_world_graph -> (
+  | None, Knowledge_state.Diagram_source_world_graph -> (
       match Observed.to_option m.knowledge.world_memory with
       | Some wm when wm.claims <> [] -> Some (Launch_world_graph wm)
       | Some _ | None -> None)
   | ( None
-    , ( Knowledge_store.Diagram_source_event _
-      | Knowledge_store.Diagram_source_category_graph _
-      | Knowledge_store.Diagram_source_merge_pipeline _
-      | Knowledge_store.Diagram_source_merge_metrics _ ) ) ->
+    , ( Knowledge_state.Diagram_source_event _
+      | Knowledge_state.Diagram_source_category_graph _
+      | Knowledge_state.Diagram_source_merge_pipeline _
+      | Knowledge_state.Diagram_source_merge_metrics _ ) ) ->
       None
-  | Some _, Knowledge_store.Diagram_source_world_graph -> None
-  | Some keeper, Knowledge_store.Diagram_source_event ev_id ->
+  | Some _, Knowledge_state.Diagram_source_world_graph -> None
+  | Some keeper, Knowledge_state.Diagram_source_event ev_id ->
       let act_opt = effective_activity_for ~keeper m.knowledge in
       Option.bind act_opt (fun activity ->
           List.find_opt
@@ -3471,7 +3471,7 @@ let resolve_source_target ~keeper_opt ~source (m : Model.t) =
               String.equal ev.identity ev_id)
             activity.events
           |> Option.map (fun selected -> Launch_event { activity; selected }))
-  | Some keeper, Knowledge_store.Diagram_source_category_graph focus_id -> (
+  | Some keeper, Knowledge_state.Diagram_source_category_graph focus_id -> (
       match present_ordinary_facts_for ~keeper m.knowledge with
       | Some (facts, _) ->
           Some
@@ -3482,7 +3482,7 @@ let resolve_source_target ~keeper_opt ~source (m : Model.t) =
                  focus_id;
                })
       | None -> None)
-  | Some keeper, Knowledge_store.Diagram_source_merge_pipeline selected_event_id
+  | Some keeper, Knowledge_state.Diagram_source_merge_pipeline selected_event_id
     -> (
       match effective_activity_for ~keeper m.knowledge with
       | Some activity when activity.events <> [] ->
@@ -3494,7 +3494,7 @@ let resolve_source_target ~keeper_opt ~source (m : Model.t) =
                  selected_event_id;
                })
       | Some _ | None -> None)
-  | Some keeper, Knowledge_store.Diagram_source_merge_metrics chart_kind ->
+  | Some keeper, Knowledge_state.Diagram_source_merge_metrics chart_kind ->
       let facts = effective_facts_for ~keeper m.knowledge in
       let activity = effective_activity_for ~keeper m.knowledge in
       let has_facts =
@@ -3515,14 +3515,14 @@ let resolve_source_target ~keeper_opt ~source (m : Model.t) =
 let open_memory_diagram ~now ~kind (m : Model.t) =
   let requested_mode_for_multi =
     match kind with
-    | Knowledge_store.Diagram_formation_tree ->
-        Knowledge_store.Diagram_mode_tree
-    | Knowledge_store.Diagram_pele_card
-    | Knowledge_store.Diagram_category_graph
-    | Knowledge_store.Diagram_merge_pipeline
-    | Knowledge_store.Diagram_merge_metrics
-    | Knowledge_store.Diagram_world_graph ->
-        Knowledge_store.Diagram_mode_auto
+    | Knowledge_state.Diagram_formation_tree ->
+        Knowledge_state.Diagram_mode_tree
+    | Knowledge_state.Diagram_pele_card
+    | Knowledge_state.Diagram_category_graph
+    | Knowledge_state.Diagram_merge_pipeline
+    | Knowledge_state.Diagram_merge_metrics
+    | Knowledge_state.Diagram_world_graph ->
+        Knowledge_state.Diagram_mode_auto
   in
   match Memory_diagram.active_memory_scope_rect m with
   | None -> (m, [])
@@ -3532,7 +3532,7 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           match resolve_source_target ~keeper_opt:None ~source:d.source m with
           | Some target ->
               launch_memory_diagram_target ~now
-                ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
+                ~keeper:Knowledge_state.world_diagram_scope_key ~content_rect
                 ~kind:d.kind ~mode:requested_mode_for_multi ~target m
           | None ->
               ( Model.with_toast ~now ~level:Model.Toast_info
@@ -3545,8 +3545,8 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           match Observed.to_option m.knowledge.world_memory with
           | Some wm when wm.claims <> [] ->
               launch_memory_diagram_target ~now
-                ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
-                ~kind:Knowledge_store.Diagram_world_graph
+                ~keeper:Knowledge_state.world_diagram_scope_key ~content_rect
+                ~kind:Knowledge_state.Diagram_world_graph
                 ~mode:requested_mode_for_multi
                 ~target:(Launch_world_graph wm) m
           | Some _ ->
@@ -3602,17 +3602,17 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
       in
       let resolve_diff_flow () =
         match m.knowledge.memory_view_mode with
-        | Knowledge_store.View_evolution ->
+        | Knowledge_state.View_evolution ->
             ( selected_event_target ()
             , false
             , Say.make ~ko:"다이어그램을 열 기억 변천 이벤트가 없습니다"
                 ~en:"No memory evolution event available for diagram" )
-        | Knowledge_store.View_facts -> (
+        | Knowledge_state.View_facts -> (
             match
-              Knowledge_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge,
+              Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge,
               facts_opt
             with
-            | Some (Knowledge_store.Fact_ordinary { fact; _ }), Some facts ->
+            | Some (Knowledge_state.Fact_ordinary { fact; _ }), Some facts ->
                 ( Some
                     (target_for_ordinary_fact ~keeper ~k:m.knowledge ~act_opt
                        ~facts fact)
@@ -3620,20 +3620,20 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
                     ~en:"Select an ordinary memory fact to open its diagram" )
             | ( Some
-                  ( Knowledge_store.Fact_source _
-                  | Knowledge_store.Fact_source_invalidation _ )
+                  ( Knowledge_state.Fact_source _
+                  | Knowledge_state.Fact_source_invalidation _ )
               , (Some _ | None) ) ->
                 ( None
                 , true
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
                     ~en:"Select an ordinary memory fact to open its diagram" )
-            | Some (Knowledge_store.Fact_ordinary _), None
+            | Some (Knowledge_state.Fact_ordinary _), None
             | None, (Some _ | None) ->
                 ( None
                 , facts_loaded
                 , Say.make ~ko:"다이어그램을 열 일반 기억 사실을 선택하세요"
                     ~en:"Select an ordinary memory fact to open its diagram" ))
-        | Knowledge_store.View_diff ->
+        | Knowledge_state.View_diff ->
             let diff_target =
               let by_id memory_id =
                 match
@@ -3657,22 +3657,22 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                              })
               in
               match
-                Knowledge_store.selected_memory_diff_item_for
+                Knowledge_memory_store.selected_memory_diff_item_for
                   ~keeper_opt:(Some keeper) m.knowledge
               with
-              | Some (Knowledge_store.Keeper_added f) -> by_id f.memory_id
-              | Some (Knowledge_store.Keeper_updated u) -> (
+              | Some (Knowledge_state.Keeper_added f) -> by_id f.memory_id
+              | Some (Knowledge_state.Keeper_updated u) -> (
                   match by_id u.after.memory_id with
                   | Some _ as t -> t
                   | None -> by_id u.before.memory_id)
-              | Some (Knowledge_store.Keeper_retracted r) -> by_id r.memory_id
-              | Some (Knowledge_store.Keeper_invalidated inv) ->
+              | Some (Knowledge_state.Keeper_retracted r) -> by_id r.memory_id
+              | Some (Knowledge_state.Keeper_invalidated inv) ->
                   by_id inv.memory_id
               | Some
-                  ( Knowledge_store.World_current _
-                  | Knowledge_store.World_added _
-                  | Knowledge_store.World_updated _
-                  | Knowledge_store.World_retracted _ ) ->
+                  ( Knowledge_state.World_current _
+                  | Knowledge_state.World_added _
+                  | Knowledge_state.World_updated _
+                  | Knowledge_state.World_retracted _ ) ->
                   None
               | None -> selected_event_target ()
             in
@@ -3689,11 +3689,11 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           | Some target ->
               let next_kind, next_mode =
                 match d.source with
-                | Knowledge_store.Diagram_source_event _ -> (kind, d.mode)
-                | Knowledge_store.Diagram_source_category_graph _
-                | Knowledge_store.Diagram_source_merge_pipeline _
-                | Knowledge_store.Diagram_source_merge_metrics _
-                | Knowledge_store.Diagram_source_world_graph ->
+                | Knowledge_state.Diagram_source_event _ -> (kind, d.mode)
+                | Knowledge_state.Diagram_source_category_graph _
+                | Knowledge_state.Diagram_source_merge_pipeline _
+                | Knowledge_state.Diagram_source_merge_metrics _
+                | Knowledge_state.Diagram_source_world_graph ->
                     (d.kind, requested_mode_for_multi)
               in
               launch_memory_diagram_target ~now ~keeper ~content_rect
@@ -3712,19 +3712,19 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           in
           let target_opt, explicit_reject, empty_toast =
             match m.knowledge.memory_reading with
-            | Some (Knowledge_store.Reading_ordinary_fact row) when String.equal row.keeper keeper ->
+            | Some (Knowledge_state.Reading_ordinary_fact row) when String.equal row.keeper keeper ->
                 let target = ordinary_fact_by_id ~keeper ~memory_id:row.fact.memory_id m.knowledge
                   |> Option.map (fun (facts, _) -> Launch_category_graph
                      {facts; internals = effective_internals_for ~keeper m.knowledge;
                       focus_id = Some row.fact.memory_id}) in
                 target, true, Say.make ~ko:"이 기억의 관계를 확인할 수 없습니다" ~en:"Relations for this memory are unavailable"
-            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
-                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
-                    | Knowledge_store.Reading_diff_item _)
+            | Some (Knowledge_state.Reading_ordinary_fact _ | Knowledge_state.Reading_activity _
+                    | Knowledge_state.Reading_source_fact _ | Knowledge_state.Reading_source_invalidation _
+                    | Knowledge_state.Reading_diff_item _)
             | None when is_keeper_surface -> (
               match m.knowledge.keeper_memory_subview with
-              | Knowledge_store.Kmem_diff_flow -> resolve_diff_flow ()
-              | Knowledge_store.Kmem_facts_tree -> (
+              | Knowledge_state.Kmem_diff_flow -> resolve_diff_flow ()
+              | Knowledge_state.Kmem_facts_tree -> (
                   match selected_facts_tree_category_graph ~keeper m.knowledge with
                   | Some _ as target ->
                       ( target
@@ -3736,20 +3736,20 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
                       , false
                       , Say.make ~ko:"다이어그램을 열 기억 사실이 없습니다"
                           ~en:"No ordinary memory fact available for diagram" ))
-              | Knowledge_store.Kmem_health | Knowledge_store.Kmem_journal ->
+              | Knowledge_state.Kmem_health | Knowledge_state.Kmem_journal ->
                   ( selected_event_target ()
                   , false
                   , Say.make ~ko:"다이어그램을 열 기억 변천 이벤트가 없습니다"
                       ~en:"No memory evolution event available for diagram"
                   )
               )
-            | Some (Knowledge_store.Reading_ordinary_fact _ | Knowledge_store.Reading_activity _
-                    | Knowledge_store.Reading_source_fact _ | Knowledge_store.Reading_source_invalidation _
-                    | Knowledge_store.Reading_diff_item _)
+            | Some (Knowledge_state.Reading_ordinary_fact _ | Knowledge_state.Reading_activity _
+                    | Knowledge_state.Reading_source_fact _ | Knowledge_state.Reading_source_invalidation _
+                    | Knowledge_state.Reading_diff_item _)
             | None ->
               match m.knowledge.memory_subview with
-              | Knowledge_store.Mem_diff_flow -> resolve_diff_flow ()
-              | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context
+              | Knowledge_state.Mem_diff_flow -> resolve_diff_flow ()
+              | Knowledge_state.Mem_health_ledger | Knowledge_state.Mem_context
                 ->
                   ( selected_event_target ()
                   , false
@@ -3761,7 +3761,7 @@ let open_memory_diagram ~now ~kind (m : Model.t) =
           | Some target ->
               let initial_mode =
                 match target with
-                | Launch_event _ -> Knowledge_store.Diagram_mode_auto
+                | Launch_event _ -> Knowledge_state.Diagram_mode_auto
                 | Launch_category_graph _
                 | Launch_merge_pipeline _
                 | Launch_merge_metrics _
@@ -3791,15 +3791,15 @@ let cycle_memory_diagram_mode ~now (m : Model.t) =
     Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
   | Some d, Some (keeper_opt, content_rect)
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d -> (
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d -> (
       match resolve_source_target ~keeper_opt ~source:d.source m with
       | Some target ->
           let keeper =
             match keeper_opt with
             | Some k -> k
-            | None -> Knowledge_store.world_diagram_scope_key
+            | None -> Knowledge_state.world_diagram_scope_key
           in
-          let mode = Knowledge_store.next_memory_diagram_mode d.mode in
+          let mode = Knowledge_state.next_memory_diagram_mode d.mode in
           launch_memory_diagram_target ~now ~keeper ~content_rect ~kind:d.kind
             ~mode ~target m
       | None -> (m, []))
@@ -3810,15 +3810,15 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
     Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
   | Some d, Some (Some keeper, content_rect)
-    when Knowledge_store.memory_diagram_matches_scope
+    when Knowledge_memory_store.memory_diagram_matches_scope
            ~keeper_opt:(Some keeper) d -> (
       let act_opt = effective_activity_for ~keeper m.knowledge in
       let facts_opt = effective_facts_for ~keeper m.knowledge in
       let internals = effective_internals_for ~keeper m.knowledge in
       let selected_ev_opt =
         match d.source, act_opt with
-        | Knowledge_store.Diagram_source_event ev_id, Some activity
-        | Knowledge_store.Diagram_source_merge_pipeline (Some ev_id), Some activity -> (
+        | Knowledge_state.Diagram_source_event ev_id, Some activity
+        | Knowledge_state.Diagram_source_merge_pipeline (Some ev_id), Some activity -> (
             match
               List.find_opt
                 (fun (ev : Wire_keeper_memory.memory_activity_event) ->
@@ -3829,34 +3829,34 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
             | None ->
                 selected_event_of_activity ~keeper activity m.knowledge
                 |> Option.map (fun ev -> (activity, ev)))
-        | ( ( Knowledge_store.Diagram_source_category_graph _
-            | Knowledge_store.Diagram_source_merge_pipeline None
-            | Knowledge_store.Diagram_source_merge_metrics _
-            | Knowledge_store.Diagram_source_world_graph )
+        | ( ( Knowledge_state.Diagram_source_category_graph _
+            | Knowledge_state.Diagram_source_merge_pipeline None
+            | Knowledge_state.Diagram_source_merge_metrics _
+            | Knowledge_state.Diagram_source_world_graph )
           , Some activity ) ->
             selected_event_of_activity ~keeper activity m.knowledge
             |> Option.map (fun ev -> (activity, ev))
-        | ( ( Knowledge_store.Diagram_source_event _
-            | Knowledge_store.Diagram_source_category_graph _
-            | Knowledge_store.Diagram_source_merge_pipeline _
-            | Knowledge_store.Diagram_source_merge_metrics _
-            | Knowledge_store.Diagram_source_world_graph )
+        | ( ( Knowledge_state.Diagram_source_event _
+            | Knowledge_state.Diagram_source_category_graph _
+            | Knowledge_state.Diagram_source_merge_pipeline _
+            | Knowledge_state.Diagram_source_merge_metrics _
+            | Knowledge_state.Diagram_source_world_graph )
           , None ) ->
             None
       in
       let focus_id =
         match d.source with
-        | Knowledge_store.Diagram_source_category_graph fid -> fid
-        | Knowledge_store.Diagram_source_event _
-        | Knowledge_store.Diagram_source_merge_pipeline _
-        | Knowledge_store.Diagram_source_merge_metrics _
-        | Knowledge_store.Diagram_source_world_graph -> (
-            match Knowledge_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge with
-            | Some (Knowledge_store.Fact_ordinary { fact; _ }) ->
+        | Knowledge_state.Diagram_source_category_graph fid -> fid
+        | Knowledge_state.Diagram_source_event _
+        | Knowledge_state.Diagram_source_merge_pipeline _
+        | Knowledge_state.Diagram_source_merge_metrics _
+        | Knowledge_state.Diagram_source_world_graph -> (
+            match Knowledge_memory_store.selected_memory_fact_row ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper m)) ~keeper m.knowledge with
+            | Some (Knowledge_state.Fact_ordinary { fact; _ }) ->
                 Some fact.memory_id
             | Some
-                ( Knowledge_store.Fact_source _
-                | Knowledge_store.Fact_source_invalidation _ )
+                ( Knowledge_state.Fact_source _
+                | Knowledge_state.Fact_source_invalidation _ )
             | None ->
                 None)
       in
@@ -3864,10 +3864,10 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         match selected_ev_opt with
         | Some (activity, selected) ->
             [
-              ( Knowledge_store.Diagram_pele_card
+              ( Knowledge_state.Diagram_pele_card
               , None
               , Launch_event { activity; selected } );
-              ( Knowledge_store.Diagram_formation_tree
+              ( Knowledge_state.Diagram_formation_tree
               , None
               , Launch_event { activity; selected } );
             ]
@@ -3877,7 +3877,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
         match present_ordinary_facts_for ~keeper m.knowledge with
         | Some (facts, _) ->
             [
-              ( Knowledge_store.Diagram_category_graph
+              ( Knowledge_state.Diagram_category_graph
               , None
               , Launch_category_graph { facts; internals; focus_id } );
             ]
@@ -3893,7 +3893,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
                 selected_ev_opt
             in
             [
-              ( Knowledge_store.Diagram_merge_pipeline
+              ( Knowledge_state.Diagram_merge_pipeline
               , None
               , Launch_merge_pipeline
                   { activity; facts = facts_opt; selected_event_id } );
@@ -3903,7 +3903,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
       let category_metrics_slots =
         if category_slots <> [] then
           [
-            ( Knowledge_store.Diagram_merge_metrics
+            ( Knowledge_state.Diagram_merge_metrics
             , Some Masc_tui_ui.Memory_lineage.Chart_categories
             , Launch_merge_metrics
                 {
@@ -3917,7 +3917,7 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
       let velocity_metrics_slots =
         if merge_slots <> [] then
           [
-            ( Knowledge_store.Diagram_merge_metrics
+            ( Knowledge_state.Diagram_merge_metrics
             , Some Masc_tui_ui.Memory_lineage.Chart_merge_velocity
             , Launch_merge_metrics
                 {
@@ -3935,15 +3935,15 @@ let cycle_memory_diagram_kind ~now (m : Model.t) =
       | _ :: _ :: _ ->
           let cur_chart_kind =
             match d.source with
-            | Knowledge_store.Diagram_source_merge_metrics ck -> Some ck
-            | Knowledge_store.Diagram_source_event _
-            | Knowledge_store.Diagram_source_category_graph _
-            | Knowledge_store.Diagram_source_merge_pipeline _
-            | Knowledge_store.Diagram_source_world_graph ->
+            | Knowledge_state.Diagram_source_merge_metrics ck -> Some ck
+            | Knowledge_state.Diagram_source_event _
+            | Knowledge_state.Diagram_source_category_graph _
+            | Knowledge_state.Diagram_source_merge_pipeline _
+            | Knowledge_state.Diagram_source_world_graph ->
                 None
           in
           let matches_current (slot_kind, slot_ck, _) =
-            Knowledge_store.equal_memory_diagram_kind slot_kind d.kind
+            Knowledge_state.equal_memory_diagram_kind slot_kind d.kind
             && Option.equal equal_merge_chart_kind slot_ck cur_chart_kind
           in
           let rec find_idx i = function
@@ -3965,13 +3965,13 @@ let refresh_open_memory_diagram ~now (m : Model.t) =
     Memory_diagram.active_diagram m, Memory_diagram.active_memory_scope_rect m
   with
   | Some d, Some (keeper_opt, content_rect)
-    when Knowledge_store.memory_diagram_matches_scope ~keeper_opt d -> (
+    when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt d -> (
       match resolve_source_target ~keeper_opt ~source:d.source m with
       | Some target ->
           let keeper =
             match keeper_opt with
             | Some k -> k
-            | None -> Knowledge_store.world_diagram_scope_key
+            | None -> Knowledge_state.world_diagram_scope_key
           in
           launch_memory_diagram_target ~now ~keeper ~content_rect ~kind:d.kind
             ~mode:d.mode ~target m
@@ -3983,45 +3983,45 @@ let refresh_open_memory_diagram ~now (m : Model.t) =
 let selected_memory_reading ?(force_diff = false) ~keeper_opt (m : Model.t) =
   let k = m.knowledge in
   if force_diff then
-    match Knowledge_store.selected_memory_diff_item_for ~keeper_opt k with
+    match Knowledge_memory_store.selected_memory_diff_item_for ~keeper_opt k with
     | Some item ->
-        Some (Knowledge_store.Reading_diff_item { keeper = keeper_opt; item })
+        Some (Knowledge_state.Reading_diff_item { keeper = keeper_opt; item })
     | None -> None
   else
     match keeper_opt, k.memory_view_mode with
-    | Some kp, Knowledge_store.View_evolution -> (
-        match Knowledge_store.selected_activity_event_for ~keeper:kp k with
+    | Some kp, Knowledge_state.View_evolution -> (
+        match Knowledge_memory_store.selected_activity_event_for ~keeper:kp k with
         | None -> None
         | Some event ->
             let notes =
               match
                 Observed.to_option
-                  (Knowledge_store.keeper_memory_activity_for ~keeper:kp k)
+                  (Knowledge_memory_store.keeper_memory_activity_for ~keeper:kp k)
               with
               | Some act -> act.notes
               | None -> []
             in
-            Some (Knowledge_store.Reading_activity { keeper = kp; event; notes }))
-    | Some kp, Knowledge_store.View_facts -> (
-        match Knowledge_store.selected_memory_fact_row
+            Some (Knowledge_state.Reading_activity { keeper = kp; event; notes }))
+    | Some kp, Knowledge_state.View_facts -> (
+        match Knowledge_memory_store.selected_memory_fact_row
                 ?captures:(Observed.to_option (Model.memory_prompt_captures ~keeper:kp m)) ~keeper:kp k with
         | None -> None
-        | Some (Knowledge_store.Fact_ordinary { revision; fact; turns }) ->
+        | Some (Knowledge_state.Fact_ordinary { revision; fact; turns }) ->
             Some
-              (Knowledge_store.Reading_ordinary_fact
+              (Knowledge_state.Reading_ordinary_fact
                  { keeper = kp; revision; fact; turns; turn_index = 0; transcript = Turn_loading })
-        | Some (Knowledge_store.Fact_source fact) ->
-            Some (Knowledge_store.Reading_source_fact { keeper = kp; fact })
-        | Some (Knowledge_store.Fact_source_invalidation invalidation) ->
+        | Some (Knowledge_state.Fact_source fact) ->
+            Some (Knowledge_state.Reading_source_fact { keeper = kp; fact })
+        | Some (Knowledge_state.Fact_source_invalidation invalidation) ->
             Some
-              (Knowledge_store.Reading_source_invalidation
+              (Knowledge_state.Reading_source_invalidation
                  { keeper = kp; invalidation }))
-    | _, Knowledge_store.View_diff
-    | None, (Knowledge_store.View_evolution | Knowledge_store.View_facts) -> (
-        match Knowledge_store.selected_memory_diff_item_for ~keeper_opt k with
+    | _, Knowledge_state.View_diff
+    | None, (Knowledge_state.View_evolution | Knowledge_state.View_facts) -> (
+        match Knowledge_memory_store.selected_memory_diff_item_for ~keeper_opt k with
         | Some item ->
             Some
-              (Knowledge_store.Reading_diff_item { keeper = keeper_opt; item })
+              (Knowledge_state.Reading_diff_item { keeper = keeper_opt; item })
         | None -> None)
 
 let acting_keepers (m : Model.t) : string list =
@@ -4225,7 +4225,7 @@ type enter_plan =
   | Enter_attention of Attention.entry
   | Enter_toggle_unreported_accounts
   | Enter_fetch_memory_diff
-  | Enter_open_memory_reading of Knowledge_store.memory_reading_entry
+  | Enter_open_memory_reading of Knowledge_state.memory_reading_entry
   | Enter_scope_memory of string option
   | Enter_toggle_fact_category of string
   | Enter_code_toggle_dir of {
@@ -4313,9 +4313,9 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
       | Keeper_context_store.Trace_runtime ->
           Enter_noop)
   | Nav.Keeper_memory
-    when Knowledge_store.equal_keeper_memory_subview
-           m.knowledge.keeper_memory_subview Knowledge_store.Kmem_facts_tree -> (
-      match Knowledge_store.memory_facts_for_keeper ~keeper:name m.knowledge with
+    when Knowledge_state.equal_keeper_memory_subview
+           m.knowledge.keeper_memory_subview Knowledge_state.Kmem_facts_tree -> (
+      match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name m.knowledge with
       | Some facts -> (
           let cats = keeper_facts_categories facts in
           match
@@ -4379,7 +4379,7 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_toggle_fact_category cat ->
       ( {
           m with
-          knowledge = Knowledge_store.toggle_fact_category cat m.knowledge;
+          knowledge = Knowledge_memory_store.toggle_fact_category cat m.knowledge;
         }
       , [] )
   | Enter_noop
@@ -4406,19 +4406,19 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
 
 (* The page the selected body link of the shown wiki page goes to, when the
    server resolved that link to an existing page. *)
-let wiki_selected_link_target (k : Knowledge_store.t) =
-  match Knowledge_store.selected_wiki_slug k with
+let wiki_selected_link_target (k : Knowledge_state.t) =
+  match Knowledge_documents_store.selected_wiki_slug k with
   | None -> None
   | Some slug -> (
       match
-        ( Knowledge_store.selected_wiki_link ~slug k,
-          Observed.to_option (Knowledge_store.wiki_page_for ~slug k) )
+        ( Knowledge_documents_store.selected_wiki_link ~slug k,
+          Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug k) )
       with
       | Some link, Some detail ->
           List.find_map
             (fun (raw, target) ->
               if String.equal raw link then Some (link, target) else None)
-            (Knowledge_store.wiki_page_links detail)
+            (Knowledge_documents_store.wiki_page_links detail)
       | (Some _ | None), _ -> None)
 
 let enter_plan (m : Model.t) : enter_plan =
@@ -4449,7 +4449,7 @@ let enter_plan (m : Model.t) : enter_plan =
               | Some g -> Enter_jump_goal g.id
               | None -> Enter_noop)
           | Model.Pulse_world -> (
-              match Knowledge_store.selected_pulse_thread m.knowledge with
+              match Knowledge_board_store.selected_pulse_thread m.knowledge with
               | Some p -> Enter_jump_knowledge_thread p.id
               | None -> Enter_noop))
       | Nav.Keepers -> (
@@ -4467,17 +4467,17 @@ let enter_plan (m : Model.t) : enter_plan =
                          Nav.Keeper_identity
                     || (Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                           Nav.Keeper_memory
-                       && Knowledge_store.equal_keeper_memory_subview
+                       && Knowledge_state.equal_keeper_memory_subview
                             m.knowledge.keeper_memory_subview
-                            Knowledge_store.Kmem_facts_tree)) ->
+                            Knowledge_state.Kmem_facts_tree)) ->
               keeper_enter_plan ~name ~tab:m.fleet.keeper_dive_tab m
           | Some name ->
               if m.nav.pane_index >= 1 || Model.is_zoomed_active m then
                 if
                   Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_memory
-                  && Knowledge_store.equal_keeper_memory_subview
+                  && Knowledge_state.equal_keeper_memory_subview
                        m.knowledge.keeper_memory_subview
-                       Knowledge_store.Kmem_diff_flow
+                       Knowledge_state.Kmem_diff_flow
                 then
                   memory_reading_plan ~keeper_opt:(Some name)
                     ~otherwise:(fun () -> Enter_noop)
@@ -4575,7 +4575,7 @@ let enter_plan (m : Model.t) : enter_plan =
               if m.nav.pane_index >= 1 || Model.is_zoomed_active m then Enter_noop
               else if
                 Option.is_some
-                  (Knowledge_store.board_detail_post m.knowledge)
+                  (Knowledge_board_store.board_detail_post m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
           | Nav.Knowledge_wiki ->
@@ -4585,13 +4585,13 @@ let enter_plan (m : Model.t) : enter_plan =
                 | None -> Enter_noop
               end
               else if
-                Option.is_some (Knowledge_store.selected_wiki_slug m.knowledge)
+                Option.is_some (Knowledge_documents_store.selected_wiki_slug m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
           | Nav.Knowledge_artifacts ->
               if m.nav.pane_index >= 1 || Model.is_zoomed_active m then Enter_noop
               else if
-                Option.is_some (Knowledge_store.selected_artifact m.knowledge)
+                Option.is_some (Knowledge_documents_store.selected_artifact m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
           | Nav.Knowledge_studio -> Enter_noop
@@ -4600,7 +4600,7 @@ let enter_plan (m : Model.t) : enter_plan =
                 let rev_bounds =
                   match
                     Observed.to_option
-                      (Knowledge_store.current_memory_diff m.knowledge)
+                      (Knowledge_memory_store.current_memory_diff m.knowledge)
                   with
                   | None -> None
                   | Some diff -> (
@@ -4637,18 +4637,18 @@ let enter_plan (m : Model.t) : enter_plan =
               in
               if
                 not
-                  (Knowledge_store.equal_memory_subview
-                     m.knowledge.memory_subview Knowledge_store.Mem_diff_flow)
+                  (Knowledge_state.equal_memory_subview
+                     m.knowledge.memory_subview Knowledge_state.Mem_diff_flow)
               then Enter_noop
               else if m.nav.pane_index = 1 || Model.is_zoomed_active m then
                 memory_reading_plan ~keeper_opt:m.knowledge.memory_diff_keeper
                   ~otherwise:diff_plan m
               else
-                match Knowledge_store.selected_memory_left_row m.knowledge with
-                | Some (Knowledge_store.Left_writer w) ->
+                match Knowledge_memory_store.selected_memory_left_row m.knowledge with
+                | Some (Knowledge_state.Left_writer w) ->
                     Enter_scope_memory (Some w.keeper)
-                | Some Knowledge_store.Left_world_scope -> Enter_scope_memory None
-                | Some (Knowledge_store.Left_conflict _) | None -> diff_plan ()))
+                | Some Knowledge_state.Left_world_scope -> Enter_scope_memory None
+                | Some (Knowledge_state.Left_conflict _) | None -> diff_plan ()))
       | Nav.Runtime -> (
           match m.runtime.active_tab with
           | Nav.Runtime_quotas_credits ->
@@ -4851,16 +4851,16 @@ let enter_plan (m : Model.t) : enter_plan =
                     Enter_noop)
           | Nav.Infra_repos_changes -> Enter_noop))
 
-let reset_knowledge_zoom_transient (k : Knowledge_store.t) =
-  k |> Knowledge_store.reset_thread_view |> Knowledge_store.clear_armed_vote
-  |> Knowledge_store.clear_pending_wiki_edit
-  |> Knowledge_store.set_artifact_search ""
+let reset_knowledge_zoom_transient (k : Knowledge_state.t) =
+  k |> Knowledge_board_store.reset_thread_view |> Knowledge_board_store.clear_armed_vote
+  |> Knowledge_documents_store.clear_pending_wiki_edit
+  |> Knowledge_documents_store.set_artifact_search ""
 
 let unzoom_view (m : Model.t) : Model.t =
   let knowledge =
     if Nav.equal_workspace m.nav.workspace Nav.Knowledge then
       reset_knowledge_zoom_transient m.knowledge
-    else Knowledge_store.clear_armed_vote m.knowledge
+    else Knowledge_board_store.clear_armed_vote m.knowledge
   in
   let m0 =
     {
@@ -4935,7 +4935,7 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
         m with
         drafts;
         work;
-        knowledge = Knowledge_store.clear_armed_vote m.knowledge;
+        knowledge = Knowledge_board_store.clear_armed_vote m.knowledge;
         nav =
           {
             m.nav with
@@ -4949,10 +4949,10 @@ let toggle_zoom_view (m : Model.t) : Model.t * bool * Cmd.t list =
     (next, true, View_fetches.fetches_for_current_view next)
 
 let follow_wiki_link ~link ~target (m : Model.t) =
-  match Knowledge_store.selected_wiki_slug m.knowledge with
+  match Knowledge_documents_store.selected_wiki_slug m.knowledge with
   | None -> (m, [])
   | Some from ->
-      let knowledge = Knowledge_store.follow_wiki_link ~from ~link ~target m.knowledge in
+      let knowledge = Knowledge_documents_store.follow_wiki_link ~from ~link ~target m.knowledge in
       let next = { m with knowledge } in
       (next, View_fetches.fetches_for_current_view next)
 
@@ -4973,7 +4973,7 @@ let dive_selected (m : Model.t) =
       jump_to_task ~zoomed:true ~return_from:m m task_id
   | Enter_pin_memory_diff { keeper; from_rev; to_rev } ->
       let knowledge =
-        Knowledge_store.pin_memory_diff_revs ~keeper ~from_rev ~to_rev
+        Knowledge_memory_store.pin_memory_diff_revs ~keeper ~from_rev ~to_rev
           m.knowledge
       in
       let m_pinned = { m with knowledge } in
@@ -5030,17 +5030,17 @@ let dive_selected (m : Model.t) =
         ] )
   | Enter_open_memory_reading entry ->
       View_fetches.read_memory_transcript
-        { m with knowledge = Knowledge_store.open_memory_reading entry m.knowledge }
+        { m with knowledge = Knowledge_memory_store.open_memory_reading entry m.knowledge }
   | Enter_scope_memory keeper ->
       let knowledge =
-        Knowledge_store.set_memory_diff_keeper keeper m.knowledge
+        Knowledge_memory_store.set_memory_diff_keeper keeper m.knowledge
       in
       let next = { m with nav = { m.nav with pane_index = 1 }; knowledge } in
       (next, View_fetches.fetches_for_current_view next)
   | Enter_toggle_fact_category cat ->
       ( {
           m with
-          knowledge = Knowledge_store.toggle_fact_category cat m.knowledge;
+          knowledge = Knowledge_memory_store.toggle_fact_category cat m.knowledge;
         }
       , [] )
   | Enter_code_toggle_dir { scope; path } ->
@@ -5499,14 +5499,14 @@ let wiki_page_markdown_rect ~bp (frame : Wiki_card_layout.frame) =
   |> Wiki_card_layout.page_markdown
 
 let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
-    (k : Knowledge_store.t) =
+    (k : Knowledge_state.t) =
   let inner = Masc_tui_ui.Card.inner_rect frame.preview in
   if Rect.is_empty inner then 0
   else
-    let sel_summary = Knowledge_store.selected_wiki_page k in
+    let sel_summary = Knowledge_documents_store.selected_wiki_page k in
     let page_detail =
-      Option.bind (Knowledge_store.selected_wiki_slug k) (fun slug ->
-        Observed.to_option (Knowledge_store.wiki_page_for ~slug k))
+      Option.bind (Knowledge_documents_store.selected_wiki_slug k) (fun slug ->
+        Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug k))
     in
     let max_scroll_in ?embeds (r : Rect.t) text =
       markdown_max_scroll ~theme ~width:r.w ~height:r.h ?embeds text
@@ -5515,7 +5515,7 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
     | Some d -> (
         match wiki_page_markdown_rect ~bp frame with
         | Some r ->
-            max_scroll_in ~embeds:(Knowledge_store.wiki_markdown_embeds ~lang k d) r
+            max_scroll_in ~embeds:(Knowledge_documents_store.wiki_markdown_embeds ~lang k d) r
               d.body_markdown
         | None -> 0)
     | None -> (
@@ -5686,7 +5686,7 @@ let addon_catalog_preview_lines ~width (p : Wire_runtime.addon_package_preview)
     List.iter (fun c -> push ("  · " ^ c)) p.contributions);
   List.rev !lines
 
-let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
+let knowledge_memory_subview_lines ~width (k : Knowledge_state.t) :
     styled_line list =
   let w = max 20 width in
   let lines = ref [] in
@@ -5699,8 +5699,8 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
     | Wire_keeper_memory_health.Alert_warn -> Line_warn
   in
   match k.memory_subview with
-  | Knowledge_store.Mem_diff_flow -> []
-  | Knowledge_store.Mem_health_ledger ->
+  | Knowledge_state.Mem_diff_flow -> []
+  | Knowledge_state.Mem_health_ledger ->
       push ~tone:Line_section "Fleet Keeper Memory Health";
       (match Observed.to_option k.keeper_memory_health with
       | None -> push "  (loading /api/v1/dashboard/keeper-memory-health...)"
@@ -5768,7 +5768,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
                       f.source_state txt)))
             led.facts);
       List.rev !lines
-  | Knowledge_store.Mem_context ->
+  | Knowledge_state.Mem_context ->
       push ~tone:Line_section "Workspace Memory Context";
       (match k.workspace_memory_context with
       | Observed.Failed { reason; _ } ->
@@ -5803,7 +5803,7 @@ let knowledge_memory_subview_lines ~width (k : Knowledge_store.t) :
               push ("  Detail: " ^ detail)));
       List.rev !lines
 
-let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
+let keeper_memory_subview_lines ~width ~name (k : Knowledge_state.t) :
     styled_line list =
   let w = max 20 width in
   let lines = ref [] in
@@ -5816,10 +5816,10 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
     | Wire_keeper_memory_health.Alert_warn -> Line_warn
   in
   match k.keeper_memory_subview with
-  | Knowledge_store.Kmem_diff_flow -> []
-  | Knowledge_store.Kmem_health ->
+  | Knowledge_state.Kmem_diff_flow -> []
+  | Knowledge_state.Kmem_health ->
       push ~tone:Line_section ("Memory Health: " ^ name);
-      (match Knowledge_store.memory_health_for_keeper ~keeper:name k with
+      (match Knowledge_memory_store.memory_health_for_keeper ~keeper:name k with
       | None -> push "  (no health observation for this keeper yet)"
       | Some row ->
           push
@@ -5855,7 +5855,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
                            al.severity)
                         al.code al.label al.message)))
               row.alerts));
-      (match Knowledge_store.memory_os_internals_for ~keeper:name k with
+      (match Knowledge_memory_store.memory_os_internals_for ~keeper:name k with
       | Observed.Value { data = internals; _ } when String.equal internals.keeper name ->
           let compaction = internals.compaction in
           let compaction_summary =
@@ -5905,17 +5905,17 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
           push_all (wrap_lines ~width:w ("  OS read error: " ^ reason))
       | Observed.Value _ | Observed.Unreported | Observed.Absent | Observed.Loading _ -> ());
       List.rev !lines
-  | Knowledge_store.Kmem_facts_tree ->
+  | Knowledge_state.Kmem_facts_tree ->
       push ~tone:Line_section
         ("Facts Tree: " ^ name ^ " ([Space/Enter] fold/expand)");
-      (match Knowledge_store.memory_facts_for_keeper ~keeper:name k with
+      (match Knowledge_memory_store.memory_facts_for_keeper ~keeper:name k with
       | None -> (
-          match Knowledge_store.keeper_memory_facts_for ~keeper:name k with
+          match Knowledge_memory_store.keeper_memory_facts_for ~keeper:name k with
           | Observed.Failed { reason; _ } ->
               push ~tone:Line_error
                 ("  [auth/error] " ^ reason
                 ^ (if
-                     Knowledge_store.String_set.mem name
+                     Knowledge_state.String_set.mem name
                        k.keeper_memory_facts_auth_denied
                    then " (requires CanAdmin — press [r] to retry)"
                    else ""))
@@ -5957,7 +5957,7 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
           List.iteri
             (fun idx (cat, items) ->
               let collapsed =
-                Knowledge_store.String_set.mem cat k.collapsed_fact_categories
+                Knowledge_state.String_set.mem cat k.collapsed_fact_categories
               in
               let mark = if idx = sel then ">" else " " in
               let arrow = if collapsed then "▸" else "▾" in
@@ -5985,16 +5985,16 @@ let keeper_memory_subview_lines ~width ~name (k : Knowledge_store.t) :
                      (Printf.sprintf "  · %s (%s)" sf.claim sf.path)))
               src_facts));
       List.rev !lines
-  | Knowledge_store.Kmem_journal ->
+  | Knowledge_state.Kmem_journal ->
       push ~tone:Line_section ("Memory Journal & Activity: " ^ name);
-      (match Knowledge_store.memory_journal_for_keeper ~keeper:name k with
+      (match Knowledge_memory_store.memory_journal_for_keeper ~keeper:name k with
       | None -> (
           match k.keeper_memory_journal with
           | Observed.Failed { reason; _ } ->
               push ~tone:Line_error
                 ("  [auth/error] " ^ reason
                 ^ (if
-                     Knowledge_store.String_set.mem name
+                     Knowledge_state.String_set.mem name
                        k.keeper_memory_journal_auth_denied
                    then " (requires CanAdmin — press [r] to retry)"
                    else ""))
@@ -7230,12 +7230,12 @@ let code_right_pane_line_count (m : Model.t) : int =
       List.length (Infra_store.review_diff_rows ~cols:diff_cols m.infra)
 
 let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
-    (k : Knowledge_store.t) =
+    (k : Knowledge_state.t) =
   let inner = ui_card_inner rect in
   let content = ui_pad_content ~bp inner in
   if Rect.is_empty content then 0
   else
-    match Observed.to_option (Knowledge_store.current_memory_diff k) with
+    match Observed.to_option (Knowledge_memory_store.current_memory_diff k) with
     | None -> 0
     | Some _ ->
         (* Matches draw_temporal_memory_diff (screen_knowledge.ml):
@@ -7250,7 +7250,7 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
         (match
            Option.bind k.memory_diff_keeper (fun keeper ->
                Observed.to_option
-                 (Knowledge_store.memory_os_internals_for ~keeper k))
+                 (Knowledge_memory_store.memory_os_internals_for ~keeper k))
          with
         | Some _ when !y < bottom -> incr y
         | Some _ | None -> ());
@@ -7260,14 +7260,14 @@ let memory_right_pane_max_scroll ~bp ~(rect : Rect.t)
         if flow_h > 0 then y := !y + flow_h;
         if !y < bottom then incr y;
         let avail_h = max 1 (bottom - !y) in
-        max 0 (Knowledge_store.memory_diff_line_count k - avail_h)
+        max 0 (Knowledge_memory_store.memory_diff_line_count k - avail_h)
 
 (* The Wiki tab's cards, laid out as [Knowledge_wiki_view.render_wiki] draws
    them. *)
 let wiki_preview_frame (m : Model.t) =
   Wiki_card_layout.frame ~split_ratio_delta:m.nav.split_ratio_delta
     ~show_tab_strip:
-      (Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_wiki m.knowledge)
+      (Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_wiki m.knowledge)
     ~zoomed:(Model.is_zoomed_active m) (ui_bp m) (ui_body_rect m)
 
 let knowledge_detail_max_scroll (m : Model.t) =
@@ -7286,7 +7286,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
   let zoomed = Model.is_zoomed_active m in
   match k.active_tab with
   | Nav.Knowledge_board -> (
-      match Knowledge_store.board_detail_post k with
+      match Knowledge_board_store.board_detail_post k with
       | None -> 0
       | Some p ->
           let right_rect =
@@ -7301,16 +7301,16 @@ let knowledge_detail_max_scroll (m : Model.t) =
                    ~left_ratio ~top_ratio:0.54 bp body_after_bar)
           in
           match k.thread_view with
-          | Knowledge_store.Thread_comments -> (
+          | Knowledge_state.Thread_comments -> (
               let content =
-                Knowledge_store.board_comment_reading_rect ~bp k right_rect
+                Knowledge_memory_reading.board_comment_reading_rect ~bp k right_rect
               in
-              match Knowledge_store.selected_thread_comment ~post_id:p.id k with
+              match Knowledge_board_store.selected_thread_comment ~post_id:p.id k with
               | None -> 0
               | Some tc ->
                   markdown_max_scroll ~theme ~width:content.w ~height:content.h
                     tc.comment.body)
-          | Knowledge_store.Thread_post ->
+          | Knowledge_state.Thread_post ->
               let inner = ui_card_inner right_rect in
               let band_h = if inner.h >= 7 then 2 else 1 in
               let content =
@@ -7320,10 +7320,10 @@ let knowledge_detail_max_scroll (m : Model.t) =
               in
               let vote_used =
                 match k.armed_vote with
-                | Some (Knowledge_store.Vote_post pid, _)
+                | Some (Knowledge_state.Vote_post pid, _)
                   when String.equal pid p.id && content.h > 0 ->
                     1
-                | Some ((Knowledge_store.Vote_post _ | Knowledge_store.Vote_comment _), _)
+                | Some ((Knowledge_state.Vote_post _ | Knowledge_state.Vote_comment _), _)
                 | None ->
                     0
               in
@@ -7349,11 +7349,11 @@ let knowledge_detail_max_scroll (m : Model.t) =
                 match k.active_thread with
                 | Observed.Value { data = tp, cs; _ }
                   when String.equal tp.id p.id ->
-                    let threaded = Knowledge_store.order_comments_threaded cs in
+                    let threaded = Knowledge_board_store.order_comments_threaded cs in
                     if threaded = [] then 0
                     else
                       1
-                      + Knowledge_store.wrapped_comment_lines_count ~theme
+                      + Knowledge_board_store.wrapped_comment_lines_count ~theme
                           ~width:(max 8 (content.w - 2)) ~max_body_lines:12
                           threaded
                 | Observed.Loading _ when target_matches -> 2
@@ -7369,12 +7369,12 @@ let knowledge_detail_max_scroll (m : Model.t) =
   | Nav.Knowledge_wiki ->
       wiki_preview_max_scroll ~bp ~theme ~lang:m.lang (wiki_preview_frame m) k
   | Nav.Knowledge_artifacts -> (
-      match Knowledge_store.selected_artifact k with
+      match Knowledge_documents_store.selected_artifact k with
       | None -> 0
       | Some a ->
           let artifacts_body =
             if
-              Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
+              Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
               && br.h >= Wiki_card_layout.doc_tab_strip_min_h
             then
               match
@@ -7412,7 +7412,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
             else 2
           in
           let doc_h = max 1 (content.h - fixed_hdr) in
-          let detail_opt = Knowledge_store.artifact_detail_for_entry a k in
+          let detail_opt = Knowledge_documents_store.artifact_detail_for_entry a k in
           let raw_body =
             match detail_opt with Some d -> d.content | None -> ""
           in
@@ -7428,7 +7428,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
                     (Masc_tui_ui.Html_doc.render_lines ~width:(max 1 content.w)
                        ~theme ~lang:m.lang raw_body)
               | `Document, `Markdown ->
-                  let is_json = Knowledge_store.is_json_artifact a in
+                  let is_json = Knowledge_documents_store.is_json_artifact a in
                   if is_json then
                     List.length
                       (artifact_json_wrapped_lines ~width:(max 1 content.w)
@@ -7470,9 +7470,9 @@ let knowledge_detail_max_scroll (m : Model.t) =
                ~left_ratio ~top_ratio:0.48 bp body_after_bar)
       in
       match k.memory_subview with
-      | Knowledge_store.Mem_diff_flow ->
+      | Knowledge_state.Mem_diff_flow ->
           memory_right_pane_max_scroll ~bp ~rect:right_rect k
-      | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context ->
+      | Knowledge_state.Mem_health_ledger | Knowledge_state.Mem_context ->
           let inner = ui_card_inner right_rect |> ui_pad_content ~bp in
           if Rect.is_empty inner then 0
           else
@@ -7487,9 +7487,9 @@ let knowledge_detail_max_scroll (m : Model.t) =
 let step_wiki_link ~now ~delta (m : Model.t) =
   let k = m.knowledge in
   let page =
-    Option.bind (Knowledge_store.selected_wiki_slug k) (fun slug ->
+    Option.bind (Knowledge_documents_store.selected_wiki_slug k) (fun slug ->
       Option.map (fun detail -> slug, detail)
-        (Observed.to_option (Knowledge_store.wiki_page_for ~slug k)))
+        (Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug k)))
   in
   let size =
     Option.map
@@ -7502,10 +7502,10 @@ let step_wiki_link ~now ~delta (m : Model.t) =
       let theme = Theme.of_preset m.theme_preset in
       let lines =
         Masc_tui_ui.Markdown.render_lines ~theme ~width
-          ~embeds:(Knowledge_store.wiki_markdown_embeds ~lang:m.lang k detail)
+          ~embeds:(Knowledge_documents_store.wiki_markdown_embeds ~lang:m.lang k detail)
           detail.body_markdown
       in
-      let page_links = Knowledge_store.wiki_page_links detail in
+      let page_links = Knowledge_documents_store.wiki_page_links detail in
       let links =
         Masc_tui_ui.Markdown.link_first_lines lines
         |> List.filter (fun (uri, _) ->
@@ -7523,7 +7523,7 @@ let step_wiki_link ~now ~delta (m : Model.t) =
         let max_scroll = Int.max 0 (List.length lines - height) in
         let scroll = Int.min max_scroll k.detail_scroll_offset in
         let current =
-          Option.bind (Knowledge_store.selected_wiki_link ~slug k) (fun uri ->
+          Option.bind (Knowledge_documents_store.selected_wiki_link ~slug k) (fun uri ->
               Array.find_index (fun (seen, _) -> String.equal seen uri) links)
         in
         let index =
@@ -7547,7 +7547,7 @@ let step_wiki_link ~now ~delta (m : Model.t) =
         in
         let knowledge =
           {
-            (Knowledge_store.select_wiki_link ~slug (Some uri) k) with
+            (Knowledge_documents_store.select_wiki_link ~slug (Some uri) k) with
             detail_scroll_offset;
           }
         in
@@ -7557,8 +7557,8 @@ let step_wiki_link ~now ~delta (m : Model.t) =
 let wiki_link_back_knowledge (m : Model.t) =
   if not (Model.is_wiki_detail_active m) then None
   else
-    Option.bind (Knowledge_store.selected_wiki_slug m.knowledge)
-      (fun slug -> Knowledge_store.wiki_link_back ~slug m.knowledge)
+    Option.bind (Knowledge_documents_store.selected_wiki_slug m.knowledge)
+      (fun slug -> Knowledge_documents_store.wiki_link_back ~slug m.knowledge)
 
 let wiki_link_back_ready m = Option.is_some (wiki_link_back_knowledge m)
 
@@ -8785,7 +8785,7 @@ let clamp_for_pane (m : Model.t) =
                   Nav.equal_knowledge_tab m.knowledge.active_tab
                     Nav.Knowledge_board
                   && eff_pane = 1
-                  && m.knowledge.thread_view = Knowledge_store.Thread_comments
+                  && m.knowledge.thread_view = Knowledge_state.Thread_comments
                 then
                   {
                     m.knowledge with
@@ -8855,12 +8855,12 @@ let jump_to_workspace ?(pane_index = 0) ?(zoomed = false) ?return_from
   let config = Config_store.cancel_edit_field m.config in
   let knowledge =
     m.knowledge
-    |> Knowledge_store.unpin_memory_diff_revs
-    |> Knowledge_store.close_memory_reading
-    |> Knowledge_store.close_memory_diagram
-    |> Knowledge_store.clear_pending_wiki_edit
-    |> Knowledge_store.clear_armed_vote
-    |> Knowledge_store.clear_pending_artifact_revision
+    |> Knowledge_memory_store.unpin_memory_diff_revs
+    |> Knowledge_memory_store.close_memory_reading
+    |> Knowledge_memory_store.close_memory_diagram
+    |> Knowledge_documents_store.clear_pending_wiki_edit
+    |> Knowledge_board_store.clear_armed_vote
+    |> Knowledge_documents_store.clear_pending_artifact_revision
   in
   let attention =
     match ws with
@@ -8977,12 +8977,12 @@ let pop_workspace_return (m : Model.t) =
       in
       let knowledge1 =
         knowledge0
-        |> Knowledge_store.unpin_memory_diff_revs
-        |> Knowledge_store.close_memory_reading
-        |> Knowledge_store.clear_armed_vote
-        |> Knowledge_store.clear_pending_artifact_revision
-        |> Knowledge_store.close_memory_diagram
-        |> Knowledge_store.clear_pending_wiki_edit
+        |> Knowledge_memory_store.unpin_memory_diff_revs
+        |> Knowledge_memory_store.close_memory_reading
+        |> Knowledge_board_store.clear_armed_vote
+        |> Knowledge_documents_store.clear_pending_artifact_revision
+        |> Knowledge_memory_store.close_memory_diagram
+        |> Knowledge_documents_store.clear_pending_wiki_edit
       in
       (* The jump unpinned the revision range; the frame carries it back so
          [Esc] returns to the same comparison, not the pre-pin window. *)
@@ -8996,7 +8996,7 @@ let pop_workspace_return (m : Model.t) =
               then None
               else Some pin_keeper
             in
-            Knowledge_store.pin_memory_diff_revs ?keeper ~from_rev ~to_rev
+            Knowledge_memory_store.pin_memory_diff_revs ?keeper ~from_rev ~to_rev
               knowledge1
       in
       let runtime0 =
@@ -9133,11 +9133,11 @@ let close_inspector ?(preserve_overlay = false) (m : Model.t) =
           config = Config_store.cancel_edit_field m.config;
           knowledge =
             m.knowledge
-            |> Knowledge_store.clear_armed_vote
-            |> Knowledge_store.close_memory_reading
-            |> Knowledge_store.clear_pending_artifact_revision
-            |> Knowledge_store.close_memory_diagram
-            |> Knowledge_store.clear_pending_wiki_edit;
+            |> Knowledge_board_store.clear_armed_vote
+            |> Knowledge_memory_store.close_memory_reading
+            |> Knowledge_documents_store.clear_pending_artifact_revision
+            |> Knowledge_memory_store.close_memory_diagram
+            |> Knowledge_documents_store.clear_pending_wiki_edit;
           infra = { m.infra with show_raw_json = false };
         }
       in
@@ -9490,7 +9490,7 @@ let pin_memory_diff_range (m : Model.t) =
         else m.knowledge.memory_diff_keeper
   in
   let diff_obs =
-    Knowledge_store.memory_diff_for ~keeper:keeper_opt
+    Knowledge_memory_store.memory_diff_for ~keeper:keeper_opt
       ~window:m.knowledge.memory_diff_window m.knowledge
   in
   let rev_bounds =
@@ -9521,10 +9521,10 @@ let pin_memory_diff_range (m : Model.t) =
           Option.is_none (Model.active_inspector m)
           && Nav.equal_workspace m.nav.workspace Nav.Knowledge
         then
-          Knowledge_store.pin_memory_diff_revs ~keeper:keeper_opt ~from_rev
+          Knowledge_memory_store.pin_memory_diff_revs ~keeper:keeper_opt ~from_rev
             ~to_rev m.knowledge
         else
-          Knowledge_store.pin_memory_diff_revs ~from_rev ~to_rev m.knowledge
+          Knowledge_memory_store.pin_memory_diff_revs ~from_rev ~to_rev m.knowledge
       in
       let m_pinned =
         {
@@ -9904,7 +9904,7 @@ let can_operate_knowledge_doc_tabs (m : Model.t) =
   | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> false
 
 let finish_knowledge_doc_tab_change ~(prev : Model.t)
-    (knowledge : Knowledge_store.t) =
+    (knowledge : Knowledge_state.t) =
   let next0 = { prev with knowledge } in
   let detail_scroll_offset =
     Int.min (knowledge_detail_max_scroll next0) knowledge.detail_scroll_offset
@@ -9917,10 +9917,10 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
     match next.knowledge.active_tab with
     | Nav.Knowledge_wiki ->
         let prev_slug =
-          Knowledge_store.selected_wiki_slug prev.knowledge
+          Knowledge_documents_store.selected_wiki_slug prev.knowledge
         in
         let next_slug =
-          Knowledge_store.selected_wiki_slug next.knowledge
+          Knowledge_documents_store.selected_wiki_slug next.knowledge
         in
         if not (Option.equal String.equal prev_slug next_slug) then
           View_fetches.selected_wiki_page_fetch next
@@ -9929,16 +9929,16 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
         let prev_art_id =
           Option.map
             (fun (a : Wire_artifacts.artifact_entry) -> a.id)
-            (Knowledge_store.selected_artifact prev.knowledge)
+            (Knowledge_documents_store.selected_artifact prev.knowledge)
         in
-        match Knowledge_store.selected_artifact next.knowledge with
+        match Knowledge_documents_store.selected_artifact next.knowledge with
         | Some a ->
             let changed =
               not (Option.equal String.equal prev_art_id (Some a.id))
             in
             let loaded_matches =
               Option.is_some
-                (Knowledge_store.artifact_detail_for_entry a next.knowledge)
+                (Knowledge_documents_store.artifact_detail_for_entry a next.knowledge)
             in
             if changed && not loaded_matches then
               [
@@ -9960,13 +9960,13 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
 let cycle_knowledge_doc_tab dir (m : Model.t) =
   if not (can_operate_knowledge_doc_tabs m) then (m, [])
   else
-    let knowledge = Knowledge_store.cycle_doc_tab dir m.knowledge in
+    let knowledge = Knowledge_documents_store.cycle_doc_tab dir m.knowledge in
     if knowledge == m.knowledge then (m, [])
     else finish_knowledge_doc_tab_change ~prev:m knowledge
 
 let close_knowledge_doc_tab (m : Model.t) =
   if not (can_operate_knowledge_doc_tabs m) then (m, [])
   else
-    let knowledge = Knowledge_store.close_active_doc_tab m.knowledge in
+    let knowledge = Knowledge_documents_store.close_active_doc_tab m.knowledge in
     if knowledge == m.knowledge then (m, [])
     else finish_knowledge_doc_tab_change ~prev:m knowledge

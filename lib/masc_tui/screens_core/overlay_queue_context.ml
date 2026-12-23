@@ -855,7 +855,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             incr vy;
             (* Latest compaction and history reset facts. *)
             (match
-               Knowledge_store.memory_os_internals_for ~keeper model.knowledge
+               Knowledge_memory_store.memory_os_internals_for ~keeper model.knowledge
              with
              | Observed.Value { data; _ } ->
                  let compaction =

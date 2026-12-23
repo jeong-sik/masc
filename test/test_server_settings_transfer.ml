@@ -804,7 +804,7 @@ let test_apply_rows_of_a_started_keeper () =
     with_place (fun first ->
       put first.config_root "keepers/alpha.toml" keeper;
       put first.config_root Masc.Lane_addon_subscription.filename (toml (subscription "clock"));
-      put first.masc_root "connectors/telegram/bindings.json" {|{"room":"alpha"}|};
+      put first.masc_root "connectors/telegram/bindings.json" {|{"-1005":"alpha"}|};
       schedule_wake first ~id:"daily" ~recurrence:(Schedule_domain.Interval { interval_sec = 3_600 });
       schedule_wake first ~id:"once" ~recurrence:Schedule_domain.One_shot;
       (captured first [ Item.Lane_subscriptions; Item.Channel_bindings; Item.Schedules ]).bundle)

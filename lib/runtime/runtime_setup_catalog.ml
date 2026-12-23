@@ -6,13 +6,11 @@ module Catalog_binding = Agent_core.Provider_runtime_binding
 
 type row =
   { id : string
-  ; max_context : int
-  ; accepted_efforts : string list option
+  ; max_context : int option
   ; supports_tools : bool
   ; supports_image_input : bool option
   ; supports_image_output : bool
   ; supports_streaming : bool
-  ; thinking_control_format : Capabilities.thinking_control_format
   }
 
 let choice_of_catalog_kind :
@@ -80,23 +78,27 @@ let project (provider : Catalog_binding.t) =
     | None -> Error (Printf.sprintf "No model catalog was admitted for %S." provider.id)
   in
   let project (entry : Catalog.model_entry) =
-    match entry.max_context_tokens with
-    | None -> None
-    | Some max_context when max_context <= 0 -> None
-    | Some max_context ->
-      let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
-      Capabilities.resolve_snapshot_request_policy
-        ~snapshot ~wire:provider.kind ~provider_id:provider.id ~model_id:id
-      |> Capabilities.request_policy_capabilities
-      |> Option.map (fun (caps : Capabilities.capabilities) ->
-           { id; max_context
-           ; accepted_efforts = entry.accepted_reasoning_efforts
-           ; supports_tools = caps.supports_tools
-           ; supports_image_input = Capabilities.declared_image_input_for_provider_model
-               ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
-           ; supports_image_output = Capabilities.supports_image_output caps
-           ; supports_streaming = caps.supports_native_streaming
-           ; thinking_control_format = caps.thinking_control_format })
+    let id = Llm_provider.Model_identifiers.Model_id.to_string entry.model_id in
+    let row (caps : Capabilities.capabilities) =
+      match caps.task with
+      | Some (_ : Capabilities.task) -> None
+      | None ->
+        Some
+          { id
+          ; max_context =
+              (match entry.max_context_tokens with
+               | Some window when window > 0 -> Some window
+               | Some _ | None -> None)
+          ; supports_tools = caps.supports_tools
+          ; supports_image_input = Capabilities.declared_image_input_for_provider_model
+              ~catalog ~wire:(Some provider.kind) ~provider:reference ~model_id:entry.model_id
+          ; supports_image_output = Capabilities.supports_image_output caps
+          ; supports_streaming = caps.supports_native_streaming }
+    in
+    Capabilities.resolve_snapshot_request_policy
+      ~snapshot ~wire:provider.kind ~provider_id:provider.id ~model_id:id
+    |> Capabilities.request_policy_capabilities
+    |> Fun.flip Option.bind row
   in
   Ok (List.filter_map project (Catalog.model_entries_for_provider catalog ~provider:reference))
 ;;

@@ -76,6 +76,11 @@ type request_refusal =
       (** Nothing. Anthropic's and Gemini's wires take their switch from the
           catalog alone. *)
 
+val thinking_refusal :
+  Runtime_schema.model_spec -> Runtime_adapter.http_request -> request_refusal option
+(** Why the request a model row comes to cannot go out, with the row's thinking
+    applied as a turn applies it. *)
+
 val request_refusal : Runtime_instance.t -> request_refusal option
 (** Why the request an [Agent_core] runtime sends cannot go out, with its row's
     thinking applied as a turn applies it. [None] for an official client, which

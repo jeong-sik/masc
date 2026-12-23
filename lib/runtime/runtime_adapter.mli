@@ -30,6 +30,28 @@ val http_protocol_metadata :
     Supplying [declarations] keeps a multi-step selection on one snapshot.
     Otherwise the current publication is used. *)
 
+type http_request =
+  { config : Llm_provider.Provider_config.t
+  ; has_catalog_model_row : bool
+      (** An exact catalog [Model_row] answered for the model, not a preset of
+          its provider. *)
+  }
+(** What the catalog and the declaration decide of the requests for one model:
+    the wire, the path, what the model takes and the effort it is asked for. It
+    holds no credential. *)
+
+val http_request :
+  ?declarations:Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.provider ->
+  Runtime_schema.model_spec ->
+  (http_request, string) result
+(** Resolved as {!materialize_provider_binding} resolves it, so what is asked of
+    this request about thinking holds for the one a turn sends. The values that
+    one adds ([keep_alive], [num_ctx], [max_tokens], [repeat_penalty] and the
+    like) are not here: nothing that judges the thinking reads them. No
+    credential is read: a model can be asked about before an account calls
+    it. *)
+
 val http_model_declares_tools : Runtime_schema.provider -> Runtime_schema.model_spec -> (bool, string) result
 (** Whether [spec] on HTTP [provider] resolves [supports_tools = true] through
     the AGENT_CORE catalog and TOML capabilities without reading credentials. *)

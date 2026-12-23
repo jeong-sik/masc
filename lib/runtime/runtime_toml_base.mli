@@ -12,6 +12,9 @@ type parse_error =
 
 val error : string -> string -> parse_error list
 
+val text_of_errors : parse_error list -> string
+(** On one line, each under its path. *)
+
 val unknown_table_keys :
   path:string ->
   expected:string list -> (string * Otoml.t) list -> parse_error list

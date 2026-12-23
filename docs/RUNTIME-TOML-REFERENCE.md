@@ -590,6 +590,8 @@ different from an unwritten key (#37435).
   `chat-template-kwargs`, `chat-template-token`, `ollama-think`,
   `reasoning-effort`. `thinking-control-token` (the token string) requires
   `chat-template-token`.
+- `accepted-reasoning-efforts`: array of the levels the model takes. A step that
+  asks for another is refused.
 - `reasoning-streaming-format`: `none`, `default`, `template_parser`,
   `delta:<field>`, `delta:<field>|<field>`, `delta_details:<field>`. The
   two-member form reads the first member, then the second when the first
@@ -725,6 +727,17 @@ thinking-support = true
 [runtime.services.my-server.models."big/model:1".capabilities]
 thinking-control-format = "chat-template-kwargs"
 ```
+
+A step may state an `effort` for an HTTP model once somebody says which levels
+the model takes: this table, its catalog row, or the catalog's word for its
+provider. `accepted-reasoning-efforts` in the capabilities says it here. A
+server that speaks like OpenAI also needs `thinking-support = true` and
+`thinking-control-format = "reasoning-effort"`. Claude's API and Gemini's have a
+field of their own for a level, so the list is enough. For a model at Claude's
+API that the catalog does not know, leave `thinking-support = true` out, or
+state its `anthropic-thinking-control` (§3) as well: with the first alone, a
+step that states an `effort` is refused. Kimi's API and Ollama's own have no
+field for a level.
 
 ### `[runtime.media]` — optional media overrides
 

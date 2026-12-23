@@ -50,7 +50,7 @@ type connectable =
     (** Whether one more account can be connected. An ACP client keeps one login
         on a computer, and a server without a key is there once. *)
   ; suggested : Runtime_model_services.first_step option
-  ; offers : Runtime_model_offers.t list
+  ; offers : Runtime_model_offers.service
   }
 
 type t =

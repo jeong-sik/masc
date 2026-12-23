@@ -801,7 +801,7 @@ let test_an_account_lists_its_models () =
             match path with
             | "/v1/models" ->
               ( 200
-              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"]},{"id":"plain"}]}|}
+              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"],"supports_image_input":true},{"id":"plain"}]}|}
               )
             | _ -> 404, "")));
     let status, answer = ask "own" in
@@ -809,11 +809,91 @@ let test_an_account_lists_its_models () =
     check
       string
       "under the version its address leaves out"
-      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true},{"model":"plain","window":null,"takes_tools":null}]}|}
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true,"takes_images":true,"efforts":null,"thinking_switch":false},{"model":"plain","window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":false}]}|}
       (Yojson.Safe.to_string answer);
     let status, answer = ask "first" in
     check int "an official client has no list" 400 status;
     check string "and says so" "invalid_request" (code answer))
+;;
+
+(* A service is called over two APIs, and only one has a field for a level. The
+   list of an account goes by its own, as a step that names the account does. *)
+let test_an_account_lists_the_levels_of_a_step_there () =
+  with_variable "MASC_TEST_A_KEY_NOBODY_TAKES" "not-a-real-key"
+  @@ fun () ->
+  with_route (fun { fx; post; write; serve; _ } ->
+    let post = post ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+    let model = "gpt-oss:20b" in
+    let address =
+      serve (fun path _ ->
+        match path with
+        | "/v1/models" -> 200, Printf.sprintf {|{"data":[{"id":%S}]}|} model
+        | "/api/tags" -> 200, Printf.sprintf {|{"models":[{"name":%S}]}|} model
+        | _ -> 404, "")
+    in
+    let text =
+      Printf.sprintf
+        {|%s
+[providers.ollama_cloud]
+protocol = "openai-compatible-http"
+endpoint = "%s/v1"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+
+[providers.ollama_cloud-2]
+protocol = "ollama-http"
+endpoint = "%s"
+catalog-provider = "ollama_cloud"
+credentials = { type = "env", key = "MASC_TEST_A_KEY_NOBODY_TAKES" }
+|}
+        file
+        address
+        address
+    in
+    let listed_by account =
+      write text;
+      let status, answer = post ~path:listed (Printf.sprintf {|{"account":%S}|} account) in
+      check int (Yojson.Safe.to_string answer) 200 status;
+      texts "efforts" Json.(member "models" answer |> index 0)
+    in
+    let is_saved account level =
+      write text;
+      let asked =
+        Printf.sprintf
+          {|[{"change":"set_order","order":"main","max_context":null,"steps":[{"service":"ollama_cloud","model":%S,"effort":%S,"accounts":[%S]},{"service":"own","model":"small"}]}]|}
+          model
+          level
+          account
+      in
+      match post (request ~on:text (changes asked)) with
+      | 200, (_ : Yojson.Safe.t) -> true
+      | 400, answer ->
+        check
+          (list string)
+          (Printf.sprintf "%s at %s is refused for its level" level account)
+          [ "effort_not_taken" ]
+          (List.map code Json.(member "refusals" answer |> to_list));
+        false
+      | status, answer -> failf "%d: %s" status (Yojson.Safe.to_string answer)
+    in
+    let lists =
+      List.map (fun account -> account, listed_by account) [ "ollama_cloud"; "ollama_cloud-2" ]
+    in
+    check int "the two APIs differ" 2 (List.length (List.sort_uniq compare (List.map snd lists)));
+    let module Effort = Llm_provider.Reasoning_effort in
+    (* Over an API [none] is the switch turned off, which is no level. *)
+    let asked = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
+    List.iter
+      (fun (account, listed) ->
+         List.iter
+           (fun level ->
+              let level = Effort.to_string level in
+              check
+                bool
+                (Printf.sprintf "%s takes %s" account level)
+                (List.mem level listed)
+                (is_saved account level))
+           asked)
+      lists)
 ;;
 
 let () =
@@ -853,6 +933,10 @@ let () =
             `Quick
             test_an_answer_lifts_the_mark_in_every_order
         ; test_case "an account lists its models" `Quick test_an_account_lists_its_models
+        ; test_case
+            "an account lists the levels of a step there"
+            `Quick
+            test_an_account_lists_the_levels_of_a_step_there
         ] )
     ]
 ;;

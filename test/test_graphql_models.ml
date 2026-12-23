@@ -181,7 +181,8 @@ let query =
       services { name label kind start undecided
         accounts { name label place enabled billing login loginCommand sameLoginAs maxConcurrent listsModels
           standing { state } accountFactNotedAt usage { window minutes label usedFraction resetsAt observedAt } }
-        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described } }
+        offers { model window efforts thinkingSwitch takesTools takesImages makesImages described }
+        unknownModelEfforts }
       keepers { name order followsDefault resumesAt
         next { order step account runtimeId }
         skipped { order step account standing { state cause } }
@@ -682,6 +683,20 @@ let test_what_the_file_says_of_accounts_and_models () =
     (parsed
        {|[{"model":"big/model:1","window":524288,"efforts":null,"thinkingSwitch":false,"takesTools":true,"takesImages":null,"makesImages":null,"described":true}]|})
     (member "offers" own_service);
+  let of_a_typed_name service =
+    service |> member "unknownModelEfforts" |> to_option (fun levels -> List.map to_string (to_list levels))
+  in
+  check
+    (option (list string))
+    "nobody says what else that server takes"
+    None
+    (of_a_typed_name own_service);
+  check
+    (list bool)
+    "Claude Code has a flag for a high effort, and none that turns thinking off"
+    [ true; false ]
+    (let levels = Option.get (of_a_typed_name claude) in
+     List.map (Fun.flip List.mem levels) [ "high"; "none" ]);
   check
     (list bool)
     "a server can be asked which models it has, and an official client cannot"
@@ -1086,7 +1101,7 @@ let connections_query =
   {|{ modelConnections {
       found { service label source keptLogin variable login sameLoginAs }
       services { service label billing by command installed page connected takesAnother
-        suggested { model effort } offers { model } }
+        suggested { model effort } offers { model } unknownModelEfforts }
     } }|}
 ;;
 
@@ -1225,6 +1240,13 @@ command = "vibe-acp"
       , {|{"billing":"LOCAL","by":"OPEN","command":null,"installed":null,"connected":0,"takesAnother":true}|} )
     ; `Null, {|{"billing":"LOCAL","by":"ADDRESS","command":null,"installed":null,"connected":1,"takesAnother":true}|}
     ];
+  check
+    (list json)
+    "a model typed for a server of one's own may take any level, and Ollama's API has no field for one"
+    [ `Null; `List [] ]
+    (List.map
+       (fun service -> member "unknownModelEfforts" (row service))
+       [ `Null; `String "ollama" ]);
   List.iter
     (fun row ->
        match member "suggested" row with

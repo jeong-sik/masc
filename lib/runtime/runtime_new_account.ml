@@ -160,10 +160,7 @@ let make ~id ~label ~entry ~stated template =
     let* provider = single_row ~path:id providers in
     Ok { provider; table }
   in
-  Result.map_error
-    (fun errors ->
-       String.concat "; " (List.map (fun { path; message } -> path ^ ": " ^ message) errors))
-    made
+  Result.map_error text_of_errors made
 ;;
 
 let of_service config (row : Runtime_model_services.t) ~label entry =

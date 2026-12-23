@@ -5,6 +5,7 @@ open Runtime_toml_providers
 
 let thinking_control_format_key = "thinking-control-format"
 let accepted_reasoning_efforts_key = "accepted-reasoning-efforts"
+let anthropic_thinking_control_key = "anthropic-thinking-control"
 let thinking_control_token_key = "thinking-control-token"
 
 let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : string)
@@ -18,6 +19,12 @@ let exact_non_empty_string_opt_field ~(path : string) (tbl : Otoml.t) (key : str
   | Ok (Some value) when value <> String.trim value ->
     Error (error (path ^ "." ^ key) (key ^ " must not have leading or trailing whitespace"))
   | Ok (Some value) -> Ok (Some value)
+;;
+
+let hyphenated = String.map (function '_' -> '-' | c -> c)
+
+let thinking_control_format_name format =
+  hyphenated (Llm_provider.Capability_vocab.canonical_label_of_thinking_control_format format)
 ;;
 
 let parse_thinking_control_format ~(path : string) ~(token : string option) (raw : string)
@@ -38,10 +45,8 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
   match Llm_provider.Capability_vocab.decode_thinking_control_format { label; token } with
   | Ok format -> Ok format
   | Error (Llm_provider.Capability_vocab.Unknown_label _) ->
-    let kebab_values =
-      List.map
-        (String.map (function '_' -> '-' | c -> c))
-        Llm_provider.Capability_vocab.thinking_control_format_values
+    let names =
+      List.map hyphenated Llm_provider.Capability_vocab.thinking_control_format_values
     in
     Error
       (error
@@ -49,7 +54,7 @@ let parse_thinking_control_format ~(path : string) ~(token : string option) (raw
          (Printf.sprintf
             "unknown thinking-control-format %S — expected one of %s"
             raw
-            (String.concat "|" kebab_values)))
+            (String.concat "|" names)))
   | Error Llm_provider.Capability_vocab.Token_required ->
     Error
       (error
@@ -88,7 +93,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     [ Runtime_number_key.(name Max_output_tokens)
     ; thinking_control_format_key
     ; thinking_control_token_key
-    ; "anthropic-thinking-control"
+    ; anthropic_thinking_control_key
     ; accepted_reasoning_efforts_key
     ; "reasoning-streaming-format"
     ; "supports-tool-choice"
@@ -161,7 +166,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
                  Llm_provider.Capability_vocab.reasoning_streaming_format_syntax)))
   in
   let anthropic_thinking_control_result =
-    match typed_find "a string" path tbl "anthropic-thinking-control" Otoml.get_string with
+    match typed_find "a string" path tbl anthropic_thinking_control_key Otoml.get_string with
     | Error errors -> Error errors
     | Ok None -> Ok None
     | Ok (Some raw) ->
@@ -175,9 +180,10 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
        | None ->
          Error
            (error
-              (path ^ ".anthropic-thinking-control")
+              (path ^ "." ^ anthropic_thinking_control_key)
               (Printf.sprintf
-                 "unknown anthropic-thinking-control %S — expected %s"
+                 "unknown %s %S — expected %s"
+                 anthropic_thinking_control_key
                  raw
                  (String.concat
                     "|"

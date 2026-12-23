@@ -80,7 +80,6 @@ type fleet =
   ; fs_failing_count : int
   ; fs_recovering_count : int
   ; fs_turn_configuration_error_count : int
-  ; fs_official_client_recovery_required_count : int
   ; fs_paused_count : int
   ; fs_target_reaction_capacity : int
   ; fs_reaction_capacity_shortfall : int
@@ -88,7 +87,6 @@ type fleet =
   ; fs_running_names : Names.t
   ; fs_executable_names : Names.t
   ; fs_turn_configuration_error_names : Names.t
-  ; fs_official_client_recovery_required_names : Names.t
   ; fs_active_task_owner_without_fiber_count : int
   ; fs_completion_authority_pending_count : int
   ; fs_active_task_owner_scan_error_count : int

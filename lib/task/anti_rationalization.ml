@@ -944,8 +944,7 @@ let failure_certainty ~dispatch error =
        match Keeper_internal_error.carried_masc_internal_error error with
        | Some (Keeper_internal_error.Provider_paths_waiting _) -> Before_dispatch
        | Some
-           ( Keeper_internal_error.Official_client_recovery_required _
-           | Runtime_exhausted _
+           ( Keeper_internal_error.Runtime_exhausted _
            | Resumable_cli_session _
            | Accept_rejected _
            | Internal_unhandled_exception _

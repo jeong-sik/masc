@@ -9,13 +9,11 @@ type settlement =
   ; turn_id : string
   }
 
-(* A same-runtime input
-   rejection stays held for explicit recovery. [Bootstrap_floor_exceeded]
-   means the provider rejected even the minimum bootstrap input.
-   [Effect_fenced] means an input-capacity retry was stopped after observed
-   response/tool activity; it does not assert that the minimum input was
-   rejected. *)
-type input_rejection_reason = Keeper_internal_error.official_client_input_rejection =
+(* [Bootstrap_floor_exceeded]: the provider refused even the least input a
+   start can send. [Effect_fenced]: a retry with less input was stopped after
+   the client had answered or run a tool, so nothing says the least input
+   would have been refused. *)
+type input_rejection_reason =
   | Bootstrap_floor_exceeded
   | Effect_fenced
 
@@ -113,28 +111,7 @@ type phase =
   | Recovery_required of recovery_required
   | Settled of settlement
 
-type recovery_resolution =
-  | Retry_previous
-  | Restart_fresh
-
-type recovery_resolution_application =
-  | Applied
-  | Replayed
-
-type recovery_commit =
-  | Committed
-  | Recovery_already_resolved
-
-type recovery_resolution_error =
-  | Invalid_resolved_by
-  | Invalid_resolved_at
-  | Session_missing
-  | Session_changed
-  | Recovery_id_changed
-  | Recovery_not_required
-  | Retry_previous_unavailable
-  | Resolution_conflict
-  | Store_unavailable of string
+type recovery_resolution = Restart_fresh
 
 type recovery_resolution_record =
   { recovery_id : string
@@ -199,7 +176,6 @@ type claim_plan =
 
 type claim_error =
   | Invalid_runtime_id
-  | Input_recovery_required of Keeper_internal_error.official_client_recovery
   | Turn_count_exhausted
   | Start_incomplete
   | Active_unsettled
@@ -355,13 +331,8 @@ let validate_recovery (recovery : recovery_required) =
   else Error "official-client recovery required_at must be finite"
 ;;
 
-let validate_recovery_resolution = function
-  | Retry_previous | Restart_fresh -> Ok ()
-;;
-
 let validate_recovery_resolution_record (record : recovery_resolution_record) =
   let* () = validate_uuid "resolved recovery_id" record.recovery_id in
-  let* () = validate_recovery_resolution record.resolution in
   let* () = non_empty "resolved_by" record.resolved_by in
   if Float.is_finite record.resolved_at
   then Ok ()
@@ -578,12 +549,10 @@ let recovery_failure_of_string = function
 ;;
 
 let recovery_resolution_to_yojson = function
-  | Retry_previous -> `Assoc [ "kind", `String "retry_previous" ]
   | Restart_fresh -> `Assoc [ "kind", `String "restart_fresh" ]
 ;;
 
 let recovery_resolution_of_yojson = function
-  | `Assoc [ "kind", `String "retry_previous" ] -> Ok Retry_previous
   | `Assoc [ "kind", `String "restart_fresh" ] -> Ok Restart_fresh
   | `Assoc _ -> Error "official-client recovery resolution fields are not exact"
   | _ -> Error "official-client recovery resolution must be a JSON object"
@@ -1556,45 +1525,6 @@ module For_testing = struct
   ;;
 end
 
-let commit_if_input_recovery_current
-      ~base_path
-      ~keeper_name
-      ~(expected : Keeper_internal_error.official_client_recovery)
-      ~commit
-  =
-  with_store_lock ~base_path ~keeper_name (fun directory ->
-    let* current =
-      load_path (Filename.concat directory filename)
-      |> Result.map_error read_error_to_string
-    in
-    match current with
-    | Some
-        { runtime_id
-        ; phase = Recovery_required { recovery_id; failure = Input_rejected reason; _ }
-        ; _
-        }
-      when String.equal runtime_id expected.runtime_id
-           && String.equal recovery_id expected.recovery_id
-           && reason = expected.reason ->
-      commit ();
-      Ok Committed
-    | Some { phase = Ready | Start _ | Active _ | Turn_inflight _ | Settled _; _ }
-    | Some
-        { phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn | Retryable_turn_failed
-                  | Transport_interrupted | Protocol_failed | Provider_rejected
-                  | Input_rejected _ | Host_hook_failed | State_persistence_failed
-                  | Process_restarted | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        }
-    | None -> Ok Recovery_already_resolved)
-;;
-
 let transition ~base_path ~keeper_name ~expected next =
   let* () = validate next in
   with_store_lock ~base_path ~keeper_name (fun directory ->
@@ -1609,8 +1539,6 @@ let transition ~base_path ~keeper_name ~expected next =
 
 let claim_error_to_string = function
   | Invalid_runtime_id -> "official-client session runtime_id must not be empty"
-  | Input_recovery_required recovery ->
-    Keeper_internal_error.official_client_recovery_summary recovery
   | Turn_count_exhausted ->
     "settled official-client session turn count cannot be incremented"
   | Start_incomplete ->
@@ -1621,17 +1549,10 @@ let claim_error_to_string = function
     "official-client session has an in-flight turn; refusing duplicate execution"
 ;;
 
-let core_error_of_claim_error = function
-  | Input_recovery_required recovery ->
-    Keeper_internal_error.core_error_of_masc_internal_error
-      (Keeper_internal_error.Official_client_recovery_required recovery)
-  | (Invalid_runtime_id | Turn_count_exhausted | Start_incomplete
-    | Active_unsettled | Turn_already_inflight) as error ->
-    Agent_core.Error.Config
-      (Agent_core.Error.InvalidConfig
-         { field = "official_client_session.claim"
-         ; detail = claim_error_to_string error
-         })
+let core_error_of_claim_error error =
+  Agent_core.Error.Config
+    (Agent_core.Error.InvalidConfig
+       { field = "official_client_session.claim"; detail = claim_error_to_string error })
 ;;
 
 type superseded_input_rejection =
@@ -1757,10 +1678,9 @@ let plan_claim ~expected ~client_kind ~runtime_id =
   Ok { previous_settlement; turn_count; required_tool_surface_sha256 }
 ;;
 
-(* A settled session whose tool surface has moved is not resumable, and it was
-   not recoverable either: [Settled] is a healthy phase, so nothing marks it
-   [Recovery_required], and the resolve endpoint has no id to act on. Every
-   turn ended in config_error until an operator deleted the durable file.
+(* A settled session whose tool surface has moved is not resumable, and
+   refusing it ended every turn in config_error until an operator deleted the
+   durable file.
 
    [plan_claim] already treats a changed [client_kind] or [runtime_id] as a
    fresh session rather than a refusal, on the same reasoning: what the prior
@@ -2344,122 +2264,36 @@ let load_reconciled_for_runtime
     Ok stored_session
 ;;
 
-let resolve_recovery ~base_path ~keeper_name ~expected ~recovery_id ~resolution
-    ~resolved_by ~resolved_at =
-  let open Result.Syntax in
-  let* () =
-    match non_empty "resolved_by" resolved_by with
-    | Ok () -> Ok ()
-    | Error _ -> Error Invalid_resolved_by
-  in
-  let* () =
-    if Float.is_finite resolved_at then Ok () else Error Invalid_resolved_at
-  in
-  let replay (current : t) =
-    match current.last_recovery_resolution with
-    | Some record when String.equal record.recovery_id recovery_id ->
-      if record.resolution = resolution
-      then Ok (current, Replayed)
-      else Error Resolution_conflict
-    | Some _ | None -> Error Recovery_not_required
-  in
-  let apply directory (current : t) (recovery : recovery_required) =
-    let* restored_settlement, turn_count =
-      match resolution with
-      | Retry_previous ->
-        (* The conversation is kept, so only the turn that failed is dropped and
-           the next claim re-attempts the same ordinal against it. *)
-        (* A full vendor session refuses the same resume again, so there is
-           no previous settlement worth returning to. *)
-        (match recovery.failure, recovery.previous_settlement with
-         | Vendor_session_full _, (Some _ | None) -> Error Retry_previous_unavailable
-         | ( ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed | Transport_interrupted
-             | Protocol_failed | Provider_rejected | Input_rejected _ | Host_hook_failed
-             | State_persistence_failed | Process_restarted )
-           , None ) -> Error Retry_previous_unavailable
-         | ( ( Pre_dispatch_failed | Spawn_resources_busy | Spawn_refused_same_input | Spawn_failed_cause_unknown | Owner_stopped_turn | Retryable_turn_failed | Transport_interrupted
-             | Protocol_failed | Provider_rejected | Input_rejected _ | Host_hook_failed
-             | State_persistence_failed | Process_restarted )
-           , Some settlement ) -> Ok (Some settlement, current.turn_count - 1))
-      | Restart_fresh ->
-        (* Restart abandons the conversation, so the ordinal restarts with it and
-           the next claim asks for ordinal 1 -- what a fresh provider conversation
-           reports. This is the same reset the automatic supersede already does
-           ([plan_claim]'s [Recovery_required] arm). Carrying
-           [current.turn_count - 1] across the discard left the operator's
-           explicit restart counting from a conversation that no longer exists,
-           and since the observed provider count became authoritative it also
-           made the next turn fail [mark_turn_started]'s regression guard. *)
-        Ok (None, 0)
-    in
-    let resolved =
-      { current with
-        phase = restored_phase restored_settlement
-        (* Retry_previous continues the settled conversation, so its frontier
-           acknowledgement comes back with it, as in [release_transient]. *)
-      ; context_frontier =
-          Option.map (frontier_restored_to restored_settlement) current.context_frontier
-      ; turn_count
-      ; last_recovery_resolution =
-          Some
-            { recovery_id
-            ; failure = recovery.failure
-            ; resolution
-            ; resolved_by
-            ; resolved_at
-            }
-      ; updated_at = resolved_at
-      }
-    in
-    let* () =
-      match save_path ~state_dir:directory resolved with
-      | Ok () -> Ok ()
-      | Error detail -> Error (Store_unavailable detail)
+let restart_fresh ~base_path ~keeper_name ~expected ~resolved_by ~resolved_at =
+  match expected.phase with
+  | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ ->
+    Error "official-client session waits for no recovery"
+  | Recovery_required { recovery_id; failure; _ } ->
+    let* restarted =
+      transition
+        ~base_path
+        ~keeper_name
+        ~expected:(Some expected)
+        { expected with
+          phase = Ready
+        ; turn_count = 0
+        ; context_frontier =
+            Option.map (frontier_restored_to None) expected.context_frontier
+        ; last_recovery_resolution =
+            Some
+              { recovery_id
+              ; failure
+              ; resolution = Restart_fresh
+              ; resolved_by
+              ; resolved_at
+              }
+        ; updated_at = resolved_at
+        }
     in
     Log.Keeper.info
       ~keeper_name
-      "resolved official-client session recovery=%s actor=%s decision=%s"
+      "official-client session restarts fresh recovery=%s by=%s"
       recovery_id
-      resolved_by
-      (match resolution with
-       | Retry_previous -> "retry_previous"
-       | Restart_fresh -> "restart_fresh");
-    Ok (resolved, Applied)
-  in
-  match prepare_state_dir ~base_path ~keeper_name with
-  | Error detail -> Error (Store_unavailable detail)
-  | Ok directory ->
-    (match
-       File_lock_eio.with_durable_lock
-         ~lock_path:(store_lock_path directory)
-         (fun () ->
-      let* current =
-        match load_path (Filename.concat directory filename) with
-        | Ok current -> Ok current
-        | Error detail -> Error (Store_unavailable (read_error_to_string detail))
-      in
-      match current with
-      | None -> Error Session_missing
-      | Some current when not (equal current expected) ->
-        (match replay current with
-         | Ok replayed -> Ok replayed
-         | Error Recovery_not_required -> Error Session_changed
-         | Error
-             (( Invalid_resolved_by | Invalid_resolved_at | Session_missing
-              | Session_changed | Recovery_id_changed
-              | Retry_previous_unavailable | Resolution_conflict
-              | Store_unavailable _ ) as error) -> Error error)
-      | Some current ->
-        (match current.phase with
-         | Recovery_required recovery
-           when String.equal recovery.recovery_id recovery_id ->
-           apply directory current recovery
-         | Recovery_required _ -> Error Recovery_id_changed
-         | Ready | Start _ | Active _ | Turn_inflight _ | Settled _ -> replay current))
-     with
-     | Ok result -> result
-     | Error detail ->
-       Error
-         (Store_unavailable
-            (File_lock_eio.durable_lock_error_to_string detail)))
+      resolved_by;
+    Ok restarted
 ;;

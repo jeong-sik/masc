@@ -2636,14 +2636,6 @@ let test_keeper_shrinks_history_after_statusless_context_error
                  ~expected:(Some full) ~client_kind:checkpoint.client_kind
                  ~runtime_id:checkpoint.runtime_id
                  ~tool_surface_sha256:checkpoint.tool_surface_sha256));
-         (match Eio_main.run (fun _ ->
-             Keeper_official_client_session_store.resolve_recovery ~base_path
-               ~keeper_name:"claude-fixture" ~expected:full ~recovery_id
-               ~resolution:Keeper_official_client_session_store.Retry_previous
-               ~resolved_by:"test"
-               ~resolved_at:(Unix.gettimeofday ())) with
-          | Error Keeper_official_client_session_store.Retry_previous_unavailable -> ()
-          | Error _ | Ok _ -> fail "a full session offered to resend the same resume");
          (* The next ordinary turn is not held for an operator: it supersedes
             the record and starts a new session. *)
          with_fixture

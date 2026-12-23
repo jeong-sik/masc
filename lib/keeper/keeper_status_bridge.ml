@@ -284,7 +284,6 @@ let attention_of_surface_reading
              { blocker_class =
                  ( Blocked_by_heartbeat_failures
                  | Blocked_by_turn_failures
-                 | Blocked_by_official_client_recovery
                  | Blocked_by_turn_configuration_error
                  | Blocked_by_exception
                  | Blocked_by_operator_interrupt )

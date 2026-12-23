@@ -93,7 +93,6 @@ type keeper_phase_snapshot = {
   running_names : string list;
   recovering_names : string list;
   configuration_blocked_names : string list;
-  official_client_recovery_required_names : string list;
 }
 val keeper_phase_snapshot : ?base_path:string -> unit -> keeper_phase_snapshot
 type keeper_execution_owner = {

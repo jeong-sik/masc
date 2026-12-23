@@ -215,11 +215,6 @@ type operator_disposition_reason =
       [Disp_operator_action_required]: every later turn fails at the same
       message until an operator repairs the history with a checkpoint
       purge. *)
-  | Reason_official_client_recovery_required
-  (** A durable official-client session refused its claim before provider
-      dispatch and remains held until explicit recovery resolution. Paired
-      with [Disp_operator_action_required]; no runtime continuation or
-      fallback is claimed. *)
   | Reason_official_client_session_refused
   (** An official-client runtime refused the turn before provider dispatch
       because of its vendor session's state

@@ -438,7 +438,6 @@ let blocker_timeline_event ?task_id ?(goal_ids = []) ?trace_id
             | Keeper_status_bridge_blocker.Blocked_by_heartbeat_failures
             | Keeper_status_bridge_blocker.Blocked_by_turn_failures
             | Keeper_status_bridge_blocker.Blocked_by_provider_runtime_error
-            | Keeper_status_bridge_blocker.Blocked_by_official_client_recovery
             | Keeper_status_bridge_blocker.Blocked_by_turn_configuration_error
             | Keeper_status_bridge_blocker.Blocked_by_unresolved_fiber
             | Keeper_status_bridge_blocker.Blocked_by_exception

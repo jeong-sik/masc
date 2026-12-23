@@ -160,7 +160,6 @@ let test_trust_blocker_uses_structured_state () =
       [ Blocked_by_heartbeat_failures, "heartbeat_failures"
       ; Blocked_by_turn_failures, "turn_failures"
       ; Blocked_by_provider_runtime_error, "provider_runtime_error"
-      ; Blocked_by_official_client_recovery, "official_client_recovery_required"
       ; Blocked_by_turn_configuration_error, "turn_configuration_error"
       ; Blocked_by_exception, "exception"
       ; Blocked_by_operator_interrupt, "operator_interrupt"

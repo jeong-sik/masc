@@ -109,7 +109,6 @@ let disposition_of_runtime_blocker_class
   | Keeper_status_bridge.Blocked_by_heartbeat_failures
   | Keeper_status_bridge.Blocked_by_turn_failures
   | Keeper_status_bridge.Blocked_by_provider_runtime_error
-  | Keeper_status_bridge.Blocked_by_official_client_recovery
   | Keeper_status_bridge.Blocked_by_turn_configuration_error
   | Keeper_status_bridge.Blocked_by_exception
   | Keeper_status_bridge.Blocked_by_operator_interrupt

@@ -19,7 +19,6 @@ let fleet ?(running = 1) () : F.fleet =
   ; fs_failing_count = 0
   ; fs_recovering_count = 0
   ; fs_turn_configuration_error_count = 0
-  ; fs_official_client_recovery_required_count = 0
   ; fs_paused_count = 0
   ; fs_target_reaction_capacity = 0
   ; fs_reaction_capacity_shortfall = 0
@@ -27,7 +26,6 @@ let fleet ?(running = 1) () : F.fleet =
   ; fs_running_names = F.Names.empty
   ; fs_executable_names = F.Names.empty
   ; fs_turn_configuration_error_names = F.Names.empty
-  ; fs_official_client_recovery_required_names = F.Names.empty
   ; fs_active_task_owner_without_fiber_count = 0
   ; fs_completion_authority_pending_count = 0
   ; fs_active_task_owner_scan_error_count = 0

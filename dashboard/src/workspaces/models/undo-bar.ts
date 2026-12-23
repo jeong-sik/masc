@@ -1,6 +1,6 @@
 /** What was just saved, and the way back, which stays in the head of the screen until the next save. It says it too when a save takes long. */
 
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { isNonEditableKeyCode, preventRepeatedEnter } from '../../lib/keyboard'
@@ -10,9 +10,9 @@ import type { ModelSettings } from './model-types'
 import { modelsLine, modelsRead } from './models-read'
 import { useModels } from './models-view'
 import { reasonsOf } from './refusal-reasons'
-import { canBeTakenBack, isUnheard, type Out, type Undo } from './save-line'
+import { canBeTakenBack, goneSince, isUnheard, type Out, type Undo } from './save-line'
 import { emptiedWords } from './who-uses-edits'
-import { say, UNHEARD } from './words'
+import { accountName, say, UNHEARD } from './words'
 
 /** How long the line stays. It does for as long as the pointer or the focus is on it. */
 const OFFERED_MS = 12_000
@@ -26,7 +26,6 @@ function shownFor({ outcome, warnings }: Undo): number | null {
 
 /** What was saved, and what it took: a person who saves with Enter while they write a size has not read that. */
 function savedWords({ edit, onto }: Undo): string {
-  if (onto === null) return resolveCopy(edit.held ?? edit.says)
   return [edit.says, ...dropsSaid(onto, edit, true), ...emptiedWords(onto, edit)].map((words) => resolveCopy(words)).join(' ')
 }
 
@@ -41,8 +40,14 @@ function sentenceOf(stored: ModelSettings, undo: Undo): string {
       return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', 'The settings changed meanwhile. Take it back anyway?')
     case 'refused':
       return [say('되돌리지 못했습니다.', 'Could not take it back.'), ...reasonsOf(outcome, stored)].join(' ')
-    case 'gone':
-      return say('되돌리지 못했습니다.', 'Could not take it back.')
+    case 'gone': {
+      const account = goneSince(undo, stored)
+      const { ko, en } = accountName(undo.onto, account ?? '')
+      return [
+        say('되돌리지 못했습니다.', 'Could not take it back.'),
+        ...(account === undefined ? [] : [say(`${ko} 계정은 이미 연결이 끊겨 있습니다.`, `The ${en} is already disconnected.`)]),
+      ].join(' ')
+    }
     case 'failed':
       return typeof stored.changedRevision === 'string'
         ? say('설정 파일이 밖에서 바뀌어 아직 되돌리지 않았습니다.', 'Not taken back: the settings file was changed outside MASC.')
@@ -106,23 +111,34 @@ function takeFocus(question: HTMLElement | null) {
   if (document.activeElement === document.body) question?.focus({ preventScroll: true })
 }
 
-function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) {
-  const { stored } = useModels()
+/** A line that closes by itself after `ms`, or waits for the person where that is `null`. */
+function Closing({ ms, children }: { readonly ms: number | null; readonly children?: ReactNode }) {
   const [isHeld, setIsHeld] = useState(false)
-  const { outcome, warnings } = undo
-  const isAsked = out === null && outcome?.kind === 'overtaken'
   useEffect(() => {
-    const ms = shownFor(undo)
-    if (ms === null || isHeld || out !== null) return
+    if (ms === null || isHeld) return
     const timer = setTimeout(modelsLine.dismissUndo, ms)
     return () => clearTimeout(timer)
-  }, [undo, isHeld, out])
+  }, [ms, isHeld])
   return html`
     <div
       className="mdl-undo" data-testid="models-undo"
       onPointerEnter=${() => setIsHeld(true)} onPointerLeave=${() => setIsHeld(false)}
       onFocus=${() => setIsHeld(true)} onBlur=${() => setIsHeld(false)} onKeyDown=${preventRepeatedEnter}
     >
+      ${children}
+      <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${modelsLine.dismissUndo}>
+        <${ShellIcon} name="x" size=${13} />
+      </button>
+    </div>
+  `
+}
+
+function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) {
+  const { stored } = useModels()
+  const { outcome, warnings } = undo
+  const isAsked = out === null && outcome?.kind === 'overtaken'
+  return html`
+    <${Closing} ms=${out === null ? shownFor(undo) : null}>
       <div>
         <p ref=${isAsked ? takeFocus : undefined} tabIndex=${isAsked ? -1 : undefined}>${out ? lateWords(out) : sentenceOf(stored, undo)}</p>
         ${warnings.length > 0 && html`<p className="mdl-hint">${outcome?.kind === 'saved' ? say('다만:', 'But:') : say('저장했습니다. 다만:', 'Saved, but:')} ${warnings.join(' ')}</p>`}
@@ -130,10 +146,7 @@ function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) 
       ${isUnheard(out)
         ? html`<${ReadAgain} />`
         : isAsked ? html`<${TakeBackAnyway} />` : canBeTakenBack(undo) && html`<${TakeBack} size="btn-sm" />`}
-      <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${modelsLine.dismissUndo}>
-        <${ShellIcon} name="x" size=${13} />
-      </button>
-    </div>
+    <//>
   `
 }
 
@@ -145,6 +158,7 @@ const isForWhatIsOpen = ({ target }: KeyboardEvent): boolean =>
 export function UndoBar() {
   const out = modelsLine.now.value
   const undo = modelsLine.undo.value
+  const already = modelsLine.already.value
   const { canChange } = useModels()
   const hasKey = canChange && undo !== null && canBeTakenBack(undo)
   useEffect(() => {
@@ -161,7 +175,8 @@ export function UndoBar() {
     <div role="status">
       ${out !== null && out.kind !== 'take_back'
         ? html`<div className="mdl-undo mdl-undo--late">${lateWords(out)}${isUnheard(out) && html`<${ReadAgain} />`}</div>`
-        : undo?.isShown && html`<${Line} key=${undo.id} undo=${undo} out=${out} />`}
+        : undo?.isShown ? html`<${Line} key=${undo.id} undo=${undo} out=${out} />`
+        : already && html`<${Closing} key=${already.id} ms=${OFFERED_MS}><div><p>${resolveCopy(already.words)}</p></div><//>`}
     </div>
   `
 }

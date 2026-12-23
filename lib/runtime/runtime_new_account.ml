@@ -110,7 +110,7 @@ let rec sections segments fields =
 (* --- Names --- *)
 
 let free ~taken name ~numbered =
-  let is_taken name = List.exists (String.equal name) taken in
+  let is_taken name = List.exists (Runtime_name_case.equal_but_for_case name) taken in
   let rec next count =
     let name = numbered count in
     if is_taken name then next (count + 1) else name

@@ -155,6 +155,7 @@ type load_failure =
   | Thinking_requests_inadmissible of thinking_request_refusal list
   | Exact_slot_body_deadlines_absent of exact_slot_body_deadline_gap list
   | Accounts_unusable of (string * Runtime_account_fault.t) list
+  | Names_differ_only_in_case of Runtime_name_case.t list
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
 (* A dangling reference is an operator typo, and unlike every other drop reason
    it is not survivable by ignoring the binding: the runtime the operator
@@ -566,6 +567,11 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       "%s: an account cannot be used as it is written:\n%s"
       config_path
       (lines_of_errors (List.map error_of_account_fault faults))
+  | Names_differ_only_in_case names ->
+    Printf.sprintf
+      "%s: %s"
+      config_path
+      (String.concat "; " (List.map Runtime_name_case.to_string names))
   | Exact_lane_cli_slot_seats_undeclared undeclared ->
     let { Runtime_toml.path; message } = error_of_undeclared_seats undeclared in
     Printf.sprintf "%s: %s: %s" config_path path message
@@ -599,5 +605,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _
   | Accounts_unusable _
+  | Names_differ_only_in_case _
   | Exact_lane_cli_slot_seats_undeclared _ -> to_diagnostic_text ~config_path failure
 ;;

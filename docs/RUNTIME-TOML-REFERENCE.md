@@ -939,6 +939,7 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `kind` on `ollama-http`/`gemini-http`/`vertex-gemini` | the protocol already fixes the dialect |
 | `kind` on a CLI protocol | an official client speaks no HTTP dialect |
 | provider id naming a reserved namespace | reserved top-level namespace (#39539) |
+| an order, an account, or a model of one service, whose name differs from another only in upper and lower case | a person reads the two as one. Only a save that adds such a name is refused; a file that has both loads, and both are called |
 | unknown key in provider/model/binding tables | only declared fields are accepted |
 | credential file missing / relative / not owner-private / JSON | file credentials must be a raw, private, owned key. A save that starts calling such an account is refused, and a server goes past an account whose file it cannot read (§2) |
 | `endpoint` with a query, a fragment or a user name, or a `request-path` that is not a plain path, on an HTTP provider | MASC's own jobs are sent to no such address. A save that starts calling such an account is refused. A server that finds one gives the jobs the other accounts, and chats still go to it |

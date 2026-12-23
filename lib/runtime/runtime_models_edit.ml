@@ -121,6 +121,7 @@ type refusal =
   | Count_missing of Runtime_config_error.exact_lane_cli_slot_seats_undeclared
   | Deadline_missing of Runtime_config_error.exact_slot_body_deadline_gap
   | Limit_missing of Standalone_lane.t
+  | Differs_only_in_case of Runtime_name_case.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string
@@ -1488,9 +1489,17 @@ let planned ~before (state, undo) =
   | _ :: _ as refusals -> Error refusals
 ;;
 
+(* A trial writes no name into the file, so only a save is judged on those. *)
+let to_save ~before made =
+  let* (plan : plan) = planned ~before made in
+  match Runtime_name_case.added ~on_disk:(fun () -> Some before.config) plan.config with
+  | [] -> Ok plan
+  | _ :: _ as names -> Error (List.map (fun name -> Differs_only_in_case name) names)
+;;
+
 let plan ~content config changes =
   let before = state_of ~text:content config in
-  Result.bind (make_all before changes) (planned ~before)
+  Result.bind (make_all before changes) (to_save ~before)
 ;;
 
 let trial ~content config (step : Schema.order_step) =
@@ -1550,6 +1559,6 @@ let connect ~content config connections changes =
       connections
   in
   let* state, back = make_all state changes in
-  let+ plan = planned ~before (state, both back undo) in
+  let+ plan = to_save ~before (state, both back undo) in
   plan, List.rev connected
 ;;

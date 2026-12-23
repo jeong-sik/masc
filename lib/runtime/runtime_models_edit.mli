@@ -155,6 +155,7 @@ type refusal =
   | Limit_missing of Standalone_lane.t
     (** The job is on and has to state how long its answers may be
         ({!Standalone_lane.states_output_limit}). *)
+  | Differs_only_in_case of Runtime_name_case.t
   | Step_at_fault of Runtime_config_error.order_refusal
   | Invalid of
       { path : string

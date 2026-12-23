@@ -114,22 +114,6 @@ let evict_oldest_if_full ~max_entries ~age_of cache =
 let take = List.take
 let drop = List.drop
 
-(** Issue #8449 PR C: HTTP query-param sort_by parser. Delegates to
-    [Board_dispatch.sort_order_of_string_opt] instead of duplicating
-    the inline match. HTTP semantics keep the "default to Hot" fallback
-    for missing or invalid query params — graceful UI degradation, not
-    silent data corruption. *)
-let board_sort_order_of_request request =
-  match query_param request "sort_by" with
-  | None -> Board_dispatch.Hot
-  | Some sort ->
-    (match Board_dispatch.sort_order_of_string_opt sort with
-     | Some s -> s
-     | None -> Board_dispatch.Hot)
-
-(** Issue #8449 PR C: thin alias over the Variant SSOT helper. *)
-let board_sort_label = Board_dispatch.sort_order_to_string
-
 (* A registry Keeper name is already lowercase ([Keeper_id.Keeper_name]), so
    its key holds the name as the registry does. Any other author is keyed by
    its trimmed spelling in lower case. *)
@@ -173,64 +157,12 @@ let board_actor_entity raw =
   | Some (keeper_name, _) -> Activity_graph.entity ~kind:"keeper" keeper_name
   | None -> Activity_graph.entity ~kind:"agent" (String.trim raw)
 
-let board_voter_query request =
-  query_param request "voter"
-  |> Option.map String.trim
-  |> Fun.flip Option.bind (fun raw -> if raw = "" then None else Some raw)
-
-let board_current_vote_for_post ~reader ~voter ~post_id =
-  match voter with
-  | None -> None
-  | Some voter -> (
-      match Board_dispatch.current_vote_for_post ~reader ~voter ~post_id with
-      | Ok vote -> Some vote
-      | Error _ -> None)
-
-let board_current_vote_for_comment ~reader ~voter ~comment_id =
-  match voter with
-  | None -> None
-  | Some voter -> (
-      match Board_dispatch.current_vote_for_comment ~reader ~voter ~comment_id with
-      | Ok vote -> Some vote
-      | Error _ -> None)
-
 let max_filtered_board_window = 5200
 
 let board_fetch_limit ~exclude_system ~exclude_automation ~limit ~offset =
   let base = limit + offset in
   if exclude_system || exclude_automation then max base max_filtered_board_window
   else base
-
-let board_vote_state_fields = function
-  | None -> []
-  | Some None -> [ ("current_vote", `Null); ("has_voted", `Bool false) ]
-  | Some (Some direction) ->
-      [
-        ("current_vote", `String (Board.vote_direction_to_string direction));
-        ("has_voted", `Bool true);
-      ]
-
-let board_reactions_for_post ~reader ~voter ~post_id =
-  match
-    Board_dispatch.list_reactions ~reader ~target_type:Board.Reaction_post
-      ~target_id:post_id ?user_id:voter ()
-  with
-  | Ok summaries -> Some summaries
-  | Error err ->
-      Log.Server.warn "board reactions: post %s summary failed: %s" post_id
-        (Board_types.show_board_error err);
-      None
-
-let board_reactions_for_comment ~reader ~voter ~comment_id =
-  match
-    Board_dispatch.list_reactions ~reader ~target_type:Board.Reaction_comment
-      ~target_id:comment_id ?user_id:voter ()
-  with
-  | Ok summaries -> Some summaries
-  | Error err ->
-      Log.Server.warn "board reactions: comment %s summary failed: %s"
-        comment_id (Board_types.show_board_error err);
-      None
 
 let board_reactions_batch ~reader ~targets ~voter =
   match targets with
@@ -272,88 +204,6 @@ let board_current_vote_lookup ~reader ~voter ~targets =
         (Board_dispatch.current_votes ~reader ~voter ~targets)
     in
     fun target -> Reaction_target_map.find_opt target votes
-
-let board_reaction_fields = function
-  | None -> []
-  | Some summaries ->
-      [ ("reactions", `List (List.map Board.reaction_summary_to_yojson summaries))
-      ; ( "supported_reaction_emojis"
-        , `List
-            (List.map
-               (fun emoji -> `String emoji)
-               Board.board_reaction_emojis) )
-      ]
-
-let board_attachments_fields ?base_path (attachment_ids : string list) =
-  match attachment_ids with
-  | [] -> []
-  | ids ->
-    let bp =
-      match base_path with
-      | Some bp -> bp
-      | None -> Env_config_core.base_path ()
-    in
-    let store = Attachment_store.create ~base_path:bp in
-    let resolved =
-      List.filter_map
-        (fun id ->
-           match Attachment_store.get_meta store ~id with
-           | Ok (Some meta) -> Some (Attachment_store.meta_to_wire_json meta)
-           | Ok None | Error _ -> None)
-        ids
-    in
-    if resolved = [] then [] else [ ("attachments", `List resolved) ]
-
-let board_comment_dashboard_json ?base_path ?current_vote
-    ?reactions (c : Board.comment) : Yojson.Safe.t =
-  let author = Board.Agent_id.to_string c.author in
-  match Board.comment_to_yojson c with
-  | `Assoc fields ->
-      `Assoc
-        (fields
-         @ [ ("author_identity", board_actor_identity_json author) ]
-         @ board_attachments_fields ?base_path c.attachment_ids
-         @ board_vote_state_fields current_vote
-         @ board_reaction_fields reactions)
-  | other -> other
-
-let board_post_dashboard_json ?base_path ?current_vote
-    ?reactions ~author_karma (p : Board.post) : Yojson.Safe.t =
-  let author = Board.Agent_id.to_string p.author in
-  let base_fields =
-    match Board_dispatch.post_to_yojson_with_karma p ~author_karma with
-    | `Assoc fields -> fields
-    | _ -> []
-  in
-  let fields =
-    base_fields
-    |> List.remove_assoc "title"
-    |> List.remove_assoc "body"
-    |> List.remove_assoc "votes"
-    |> List.remove_assoc "comment_count"
-    |> List.remove_assoc "created_at_iso"
-    |> List.remove_assoc "updated_at_iso"
-    |> List.remove_assoc "hearth"
-    |> List.remove_assoc "hearth_count"
-  in
-  let score = p.votes_up - p.votes_down in
-  `Assoc
-    ( fields
-      @ [
-          ("title", `String p.title);
-          ("body", `String p.body);
-          ("is_signal", `Bool (Board.is_signal_post p));
-          ("votes", `Int score);
-          ("comment_count", `Int p.reply_count);
-          ("created_at_iso", `String (Masc_domain.iso8601_of_unix_seconds p.created_at));
-          ("updated_at_iso", `String (Masc_domain.iso8601_of_unix_seconds p.updated_at));
-          ("hearth", Json_util.string_opt_to_json p.hearth);
-          ("hearth_count", `Int (match p.hearth with Some _ -> 1 | None -> 0));
-          ("author_identity", board_actor_identity_json author);
-        ]
-      @ board_attachments_fields ?base_path p.attachment_ids
-      @ board_vote_state_fields current_vote
-      @ board_reaction_fields reactions )
 
 (** Extract a path parameter after a known prefix.
     Returns None if the path doesn't start with prefix or the parameter is empty.

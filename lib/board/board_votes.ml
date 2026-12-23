@@ -410,23 +410,3 @@ let extract_flair content =
         else find_tag (idx + 1)
   in
   find_tag 0
-
-(** Get flair info as JSON *)
-let flair_to_yojson (name, emoji, label) =
-  `Assoc [("name", `String name); ("emoji", `String emoji); ("label", `String label)]
-
-(** Enhanced {!post_to_yojson} with karma, flair, and derived score.
-    Derives directly from {!post_to_yojson} so every canonical post field
-    (including [origin], [closed], [classification_reason], [meta]) stays in sync. *)
-let post_to_yojson_with_karma (p : post) ~author_karma : Yojson.Safe.t =
-  let flair = extract_flair p.body in
-  let flair_json = match flair with Some f -> flair_to_yojson f | None -> `Null in
-  let extra =
-    [ ("author_karma", `Int author_karma)
-    ; ("flair", flair_json)
-    ; ("score", `Int (p.votes_up - p.votes_down))
-    ]
-  in
-  match post_to_yojson p with
-  | `Assoc fields -> `Assoc (fields @ extra)
-  | other -> other

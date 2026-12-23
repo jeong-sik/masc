@@ -543,6 +543,12 @@ let check_source_io_error = function
   | Error error -> Alcotest.fail ("expected Io_error, got " ^ Board.show_board_error error)
   | Ok _ -> Alcotest.fail "expected source persistence Io_error"
 
+let reactions_on ~user_id target_type target_id =
+  Board_dispatch.list_reactions_batch
+    ~reader:Masc_board_handlers.Board_access.Operator
+    ~targets:[ (target_type, target_id) ] ~user_id ()
+  |> Result.map (List.concat_map snd)
+
 (* The bytes a snapshot holds, copied out for comparison with the file. *)
 let content_string content =
   let length = Fs_compat.Private_jsonl_content.length content in
@@ -1642,10 +1648,7 @@ let test_reaction_toggle_and_summary () =
                   [ "reactor" ]
                   (List.map Board.Agent_id.to_string summary.recent_user_ids)
             | [] -> Alcotest.fail "expected reaction summary"));
-      (match
-         Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
-           ~target_id:post_id ~user_id:"reactor" ()
-       with
+      (match reactions_on ~user_id:"reactor" Board.Reaction_post post_id with
       | Error e -> Alcotest.fail (Board.show_board_error e)
       | Ok summaries ->
            Alcotest.(check int) "listed summary length" 1
@@ -1695,13 +1698,7 @@ let test_reaction_persistence_failure_returns_error_without_publish () =
     (Board.persist_error_count () > before_errors);
   Alcotest.(check int) "Keeper signal not published" 0 !keeper_signals;
   Alcotest.(check int) "SSE reaction not published" 0 !sse_reactions;
-  match
-    Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator
-      ~target_type:Board.Reaction_post
-      ~target_id:post_id
-      ~user_id:"reactor"
-      ()
-  with
+  match reactions_on ~user_id:"reactor" Board.Reaction_post post_id with
   | Error error -> Alcotest.fail (Board.show_board_error error)
   | Ok summaries ->
     Alcotest.(check int) "failed reaction stays absent in memory" 0 (List.length summaries)
@@ -1735,10 +1732,7 @@ let test_comment_reaction_survives_restart () =
       Result.get_ok (Board_dispatch.init_jsonl
         ~base_path:(Env_config_core.base_path ())
         ~recipient_lookup:every_name_declared ());
-      match
-        Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_comment
-          ~target_id:comment_id ~user_id:"reactor" ()
-      with
+      match reactions_on ~user_id:"reactor" Board.Reaction_comment comment_id with
       | Error e -> Alcotest.fail (Board.show_board_error e)
       | Ok summaries ->
           Alcotest.(check int) "restored summary length" 1
@@ -1770,10 +1764,7 @@ let test_reaction_summary_recent_user_ids () =
            | Ok _ -> ()
            | Error e -> Alcotest.fail (Board.show_board_error e))
         [ "reactor-a"; "reactor-b"; "reactor-c" ];
-      match
-        Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
-          ~target_id:post_id ~user_id:"reactor-b" ()
-      with
+      match reactions_on ~user_id:"reactor-b" Board.Reaction_post post_id with
       | Error e -> Alcotest.fail (Board.show_board_error e)
       | Ok summaries ->
           match summaries with
@@ -1850,130 +1841,6 @@ let test_reaction_summary_batch () =
            Alcotest.(check int) "comment count" 1 summary.count;
            Alcotest.(check bool) "comment reacted" true summary.reacted
        | [] -> Alcotest.fail "expected comment reaction summary")
-
-let test_dashboard_detail_uses_authenticated_reaction_actor () =
-  let post =
-    match
-      Board_dispatch.create_post
-        ~author:"reaction-author"
-        ~content:"credential-bound reaction state"
-        ~post_kind:Board.Human_post
-        ()
-    with
-    | Ok post -> post
-    | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  (match
-     Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator
-       ~target_type:Board.Reaction_post
-       ~target_id:post_id
-       ~user_id:"credential-owner"
-       ~emoji:"👍"
-   with
-   | Ok _ -> ()
-   | Error error -> Alcotest.fail (Board.show_board_error error));
-  let status, body =
-    Server_routes_http_runtime.board_post_detail_json ~reader:Masc_board_handlers.Board_access.Operator
-      ~config:None
-      ~voter:(Some "forgeable-query-voter")
-      ~reaction_actor:(Some "credential-owner")
-      ~response_format:Server_board_post_response_format.Flat
-      ~post_id ()
-  in
-  Alcotest.(check bool) "detail status" true (status = `OK);
-  let open Yojson.Safe.Util in
-  let summary =
-    Yojson.Safe.from_string body
-    |> member "reactions"
-    |> to_list
-    |> List.find_opt (fun json -> String.equal (json |> member "emoji" |> to_string) "👍")
-  in
-  match summary with
-  | None -> Alcotest.fail "expected thumbs-up reaction summary"
-  | Some summary ->
-    Alcotest.(check bool)
-      "reacted is bound to authenticated credential, not query voter"
-       true
-       (summary |> member "reacted" |> to_bool)
-
-let test_dashboard_comment_context_contains_page_and_focus_ancestors () =
-  let post = match Board_dispatch.create_post ~author:"context-reader"
-      ~content:"comment context" ~post_kind:Board.Human_post () with
-    | Ok post -> post | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error) in
-  let post_id = Board.Post_id.to_string post.id in
-  let add ?parent_id content = match Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator ~post_id
-      ~author:"context-reader" ~content ?parent_id () with
-    | Ok comment -> Board.Comment_id.to_string comment.id
-    | Error error -> Alcotest.fail (Board.show_board_error error) in
-  let root = add "root" in
-  let old_reply = add ~parent_id:root "old focused reply" in
-  for index = 1 to 20 do ignore (add (string_of_int index)) done;
-  let newest_reply = add ~parent_id:root "newest reply" in
-  let read ?focused_comment () =
-    let status, body = Server_routes_http_runtime.board_post_detail_json ~reader:Masc_board_handlers.Board_access.Operator
-      ?focused_comment ~config:None ~voter:None ~reaction_actor:None
-      ~response_format:Server_board_post_response_format.Flat ~post_id () in
-    Alcotest.(check bool) "detail available" true (status = `OK);
-    Yojson.Safe.from_string body in
-  let ids key json = Yojson.Safe.Util.(json |> member key |> to_list)
-    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string)) in
-  let latest = read () in
-  Alcotest.(check bool) "ordinary numeric page excludes old root" false
-    (List.mem root (ids "comments" latest));
-  Alcotest.(check bool) "newest reply stays in the page" true
-    (List.mem newest_reply (ids "comments" latest));
-  Alcotest.(check bool) "ordinary context restores its parent" true
-    (List.mem root (ids "comment_context" latest));
-  let focused = read ~focused_comment:old_reply () in
-  Alcotest.(check bool) "direct focus includes the old reply" true
-    (List.mem old_reply (ids "comment_context" focused));
-  Alcotest.(check bool) "direct focus retains its ancestor" true
-    (List.mem root (ids "comment_context" focused));
-  let missing = read ~focused_comment:"deleted-comment" () in
-  Alcotest.(check (list string)) "missing focus still returns the ordinary context"
-    (ids "comment_context" latest) (ids "comment_context" missing);
-  (match Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~comment_id:newest_reply ~voter:"context-voter"
-      ~direction:Board.Up with
-   | Ok _ -> ()
-   | Error error -> Alcotest.fail (Board.show_board_error error));
-  let voted = read () in
-  Alcotest.(check bool) "a vote does not invalidate pagination structure" true
-    (Yojson.Safe.Util.member "comment_revision" latest =
-     Yojson.Safe.Util.member "comment_revision" voted);
-  ignore (add "appended after the page");
-  let changed = read () in
-  Alcotest.(check bool) "appending invalidates the page snapshot revision" true
-    (Yojson.Safe.Util.member "comment_revision" latest <>
-     Yojson.Safe.Util.member "comment_revision" changed)
-
-let test_board_post_response_format_query_contract () =
-  let check_format label expected query =
-    match Server_board_post_response_format.of_query query with
-    | Error _ -> Alcotest.fail (label ^ ": expected a supported format")
-    | Ok actual ->
-      Alcotest.(check string)
-        label
-        (Server_board_post_response_format.to_wire expected)
-        (Server_board_post_response_format.to_wire actual)
-  in
-  check_format
-    "missing format defaults to nested"
-    Server_board_post_response_format.Nested
-    None;
-  check_format
-    "flat format is normalized at the boundary"
-    Server_board_post_response_format.Flat
-    (Some " FLAT ");
-  match Server_board_post_response_format.of_query (Some "yaml") with
-  | Ok _ -> Alcotest.fail "unsupported format must be rejected"
-  | Error error ->
-    let open Yojson.Safe.Util in
-    let json = Server_board_post_response_format.error_json error in
-    Alcotest.(check string)
-      "typed error code"
-      "unsupported_board_post_response_format"
-      (json |> member "code" |> to_string)
 
 let test_board_sse_reaction_changed () =
   let post_id =
@@ -2342,16 +2209,9 @@ let test_hearths () =
   let hearths = Board_dispatch.list_hearths ~reader:Masc_board_handlers.Board_access.Operator () in
   let count name rows = List.assoc_opt name rows |> Option.value ~default:0 in
   Alcotest.(check bool) "has hearths" true (List.length hearths >= 3);
-  Alcotest.(check int) "unfiltered system count" 1 (count "system-hearth" hearths);
-  Alcotest.(check int) "unfiltered automation count" 1 (count "automation-hearth" hearths);
-  let without_system = Board_dispatch.list_hearths ~reader:Masc_board_handlers.Board_access.Operator ~exclude_system:true () in
-  Alcotest.(check int) "system excluded" 0 (count "system-hearth" without_system);
-  Alcotest.(check int) "automation retained" 1 (count "automation-hearth" without_system);
-  let direct_only =
-    Board_dispatch.list_hearths ~reader:Masc_board_handlers.Board_access.Operator ~exclude_system:true ~exclude_automation:true ()
-  in
-  Alcotest.(check int) "automation excluded" 0 (count "automation-hearth" direct_only);
-  Alcotest.(check int) "human retained" 1 (count "test-hearth" direct_only)
+  Alcotest.(check int) "system count" 1 (count "system-hearth" hearths);
+  Alcotest.(check int) "automation count" 1 (count "automation-hearth" hearths);
+  Alcotest.(check int) "human count" 1 (count "test-hearth" hearths)
 
 let test_whitespace_hearth_becomes_none () =
   (* Issue #40070: a whitespace-only hearth must not become Some "" in the
@@ -3872,12 +3732,6 @@ let () =
         (with_eio test_reaction_summary_recent_user_ids);
       Alcotest.test_case "summary batch" `Quick
         (with_eio test_reaction_summary_batch);
-       Alcotest.test_case "dashboard detail binds reaction actor" `Quick
-         (with_eio test_dashboard_detail_uses_authenticated_reaction_actor);
-       Alcotest.test_case "post detail response format boundary" `Quick
-         test_board_post_response_format_query_contract;
-       Alcotest.test_case "comment context restores page and focus ancestors" `Quick
-         (with_eio test_dashboard_comment_context_contains_page_and_focus_ancestors);
        Alcotest.test_case "SSE reaction_changed" `Quick
         (with_eio test_board_sse_reaction_changed);
       Alcotest.test_case "board signal reaction_changed resolves comment parent" `Quick

@@ -1119,11 +1119,6 @@ let toggle_reaction ~reader ~target_type ~target_id ~user_id ~emoji =
            target_id user_id emoji) e);
   Result.map (fun (reaction : Board.reaction_toggle_result) -> { post_id = reaction.post_id; reaction }) result
 
-let list_reactions ~reader ~target_type ~target_id ?user_id () =
-  match require_readable_target ~reader ~target_type ~target_id with
-  | Error _ as error -> error
-  | Ok () -> let store = backend () in Board.list_reactions store ~target_type ~target_id ?user_id ()
-
 let list_reactions_batch ~reader ~targets ?user_id () =
   let store = backend () in
   Board_core_persist.maybe_sweep store;
@@ -1229,23 +1224,16 @@ let list_comments ~reader ?(limit = 1000) () =
       ~limit
       ())
 
-let list_hearths ~reader ?choose ?(exclude_system = false) ?(exclude_automation = false) () =
+let list_hearths ~reader () =
   let store = backend () in
   (* Like the other Board reads, this schedules the periodic sweep and flush.
      The flusher runs them later, so this read still sees the posts they
      remove. *)
   Board_core_persist.maybe_sweep store;
-  let chosen (post : Board.post) =
-    match choose with
-    | None -> true
-    | Some choose -> choose post
-  in
   Board.with_lock store (fun () ->
     let counts : (string, int ref) Hashtbl.t = Hashtbl.create 32 in
     Hashtbl.iter (fun _ (post : Board.post) ->
-      if Board_access.can_read ~reader post
-         && chosen post
-         && Board.post_matches_filters ~exclude_system ~exclude_automation post then
+      if Board_access.can_read ~reader post then
         match post.hearth with
         | None -> ()
         | Some hearth ->
@@ -1367,9 +1355,6 @@ let get_all_karma ~reader () =
 
 let get_agent_karma ~reader ~agent_name =
   match List.assoc_opt agent_name (get_all_karma ~reader ()) with None -> 0 | Some karma -> karma
-
-let post_to_yojson_with_karma (p : Board.post) ~author_karma =
-  Board.post_to_yojson_with_karma p ~author_karma
 
 let backend_name () =
   match Atomic.get backend_state with

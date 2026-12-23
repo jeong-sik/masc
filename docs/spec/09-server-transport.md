@@ -434,7 +434,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 | Activity | `/api/v1/activity/*` | `_activity` | `GET /api/v1/activity/events` |
 | Channel Gate | `/api/v1/gate/*` | `_channel_gate` | `GET /api/v1/gate/keepers` |
 | Lane Add-ons | `/api/v1/lane-addons/*` | `_lane_addons` | `GET /api/v1/lane-addons` |
-| Board | `/api/v1/board/*` | `_activity` | `GET /api/v1/board/{id}` |
+| Board | `/api/v1/board/{reactions,karma/ledger}`, `/api/v1/tools/masc_board_*` | `_activity` | `POST /api/v1/board/reactions` |
 | OpenAPI | `/api/v1/openapi.json` | `_frontend` (`Transport.Rest`) | OpenAPI 3.1 문서 자동 생성 |
 
 ### 6.3 Dashboard Static Files

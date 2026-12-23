@@ -458,13 +458,6 @@ let query_thread ~reader post_id =
   Board_tool.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
     "masc_board_post_get" (`Assoc ["post_id", `String post_id])
 
-let detail ~reader post_id =
-  Server_routes_http_runtime.board_post_detail_json ~reader ~config:None
-    ~voter:None ~reaction_actor:None
-    ~response_format:Server_board_post_response_format.Nested ~post_id ()
-
-let detail_status ~reader post_id = fst (detail ~reader post_id)
-
 let check_runtime_failure label result =
   Alcotest.(check bool) label true
     (match result with
@@ -530,7 +523,6 @@ let test_query_boundary source base_path =
         | Error (Board.Comment_not_found id) when String.equal id missing_comment_id -> ()
         | Error error -> Alcotest.fail (Board.show_board_error error)
         | Ok _ -> Alcotest.fail "empty source returned an unknown comment");
-       Alcotest.(check bool) "complete HTTP detail succeeds" true (detail_status ~reader post_id = `OK);
        Alcotest.(check bool) "complete empty source can establish no self comment" true
          (match self_status with Signal.Available false -> true
           | Signal.Available true | Signal.Unavailable _ -> false);
@@ -549,8 +541,6 @@ let test_query_boundary source base_path =
        check_runtime_failure "MCP query refuses an incomplete source" result;
        Alcotest.(check bool) "failed tool read carries no complete page" true
          (Option.is_none (Board.Comment_page.Position.of_metadata (Tool_result.metadata result)));
-       Alcotest.(check bool) "HTTP source failure is 503" true
-         (detail_status ~reader post_id = `Service_unavailable);
        Alcotest.(check bool) "Keeper refuses to infer self-comment absence" true
          (match self_status with
           | Signal.Unavailable { error = Board.Read_source_unavailable (Board.Io_error _); _ } -> true
@@ -619,14 +609,12 @@ let test_incomplete_queries_preserve_hidden_target_boundary base_path =
     let public_result = query_thread ~reader public_id in
     check_runtime_failure "unrelated readable public thread reports source failure" public_result;
     no_private_fragment "MCP response hides private parser content" (Tool_result.message public_result);
-    let public_status, public_body = detail ~reader public_id in
-    Alcotest.(check bool) "readable public thread HTTP reports 503" true
-      (public_status = `Service_unavailable);
-    no_private_fragment "HTTP response hides private parser content" public_body;
-    List.iter (fun id -> Alcotest.(check bool) "hidden and absent posts both answer 404" true
-      (detail_status ~reader id = `Not_found)) [post_id; absent_post];
-    Alcotest.(check bool) "operator sees source failure on the same thread" true
-      (detail_status ~reader:Masc_board_handlers.Board_access.Operator post_id = `Service_unavailable);
+    let read ~reader id = Board_dispatch.get_post_and_comments ~reader ~post_id:id in
+    List.iter (fun id -> match read ~reader id with
+      | Error (Board.Post_not_found _) -> ()
+      | Error error -> Alcotest.fail (Board.show_board_error error)
+      | Ok _ -> Alcotest.fail "a hidden or absent post was read") [post_id; absent_post];
+    require_io_error (read ~reader:Masc_board_handlers.Board_access.Operator post_id);
     let reaction_query id = Board_tool.handle_tool ~reader
       ~result_boundary:Tool_output.Sent_to_client "masc_board_reaction"
       (`Assoc ["target_type", `String "comment"; "target_id", `String id; "emoji", `String "👍"]) in
@@ -641,8 +629,7 @@ let test_incomplete_queries_preserve_hidden_target_boundary base_path =
     Alcotest.(check bool) "posts reload reports corruption" true
       (Result.is_error (Rows.load_persisted_posts restarted));
     List.iter (fun id ->
-      Alcotest.(check bool) "unavailable posts source treats every HTTP ID alike" true
-        (detail_status ~reader id = `Service_unavailable);
+      require_io_error (read ~reader id);
       let result = query_thread ~reader id in
       check_runtime_failure "MCP source failure cannot become a permanent lookup miss" result;
       no_private_fragment "MCP posts-source failure retains public redaction" (Tool_result.message result))

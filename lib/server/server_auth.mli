@@ -190,11 +190,6 @@ val admitted_cors_headers : Httpun.Request.t -> (string * string) list
     authority admission; unadmitted or absent origins receive only
     [vary: Origin]. *)
 
-val respond_json_with_cors :
-  ?status:Httpun.Status.t ->
-  Httpun.Request.t -> Http_reqd.t -> string -> unit
-(** Send a JSON body with CORS headers attached. *)
-
 val respond_json_value_with_cors :
   ?status:Httpun.Status.t ->
   Httpun.Request.t -> Http_reqd.t -> Yojson.Safe.t -> unit

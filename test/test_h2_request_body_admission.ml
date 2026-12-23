@@ -722,54 +722,6 @@ let test_authenticated_graphql_post_reads_its_body () =
   in
   check int "tokenless GET /graphql?query=... refused" 401 unauth_get.status
 
-(* HTTP/1 serves GET /api/v1/board/sub-boards/<id> under Auth_gate, so a
-   token-less read is refused. The authenticated member read comes back as
-   the sub-board, not as a post lookup for "sub-boards/<id>". *)
-let test_board_reads_require_a_token () =
-  with_gateway
-    ~prepare_workspace:(fun base_path ->
-      base_path)
-  @@ fun ~fx ~base_path ~clock handler ->
-  Fun.protect ~finally:Masc.Board.reset_global_for_test
-  @@ fun () ->
-  Masc_test_deps.with_workspace base_path
-  @@ fun () ->
-  Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-  @@ fun () ->
-  Masc.Board.reset_global_for_test ();
-  Masc.Board_dispatch.reset_for_test ();
-  Result.get_ok (Masc.Board_dispatch.init_jsonl
-    ~base_path:(Env_config_core.base_path ())
-    ~recipient_lookup:Masc.Recipient_lookup.none_declared ());
-  let slug = "h2-strict-read" in
-  let worker_actor = Masc_test_rbac_fixture.worker_actor fx in
-  (match
-     Masc.Board_dispatch.create_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~slug ~name:"Strict" ~description:""
-       ~owner:worker_actor ~members:[] ()
-   with
-   | Ok _ -> ()
-   | Error error -> fail (Board_tool.board_error_to_string error));
-  let token = Authz_credential_token.Pat.to_string fx.worker_pat in
-  let get ?token path =
-    let headers =
-      Option.fold ~none:[]
-        ~some:(fun token -> [ "authorization", "Bearer " ^ token ])
-        token
-    in
-    exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path
-  in
-  let sub_board_path = "/api/v1/board/sub-boards/" ^ slug in
-  List.iter
-    (fun path ->
-      check int (path ^ " without a token") 401 (get path).status)
-    [ sub_board_path; "/api/v1/board"; "/api/v1/board/some-post-id" ];
-  let reply = get ~token sub_board_path in
-  check int "sub-board detail with a token" 200 reply.status;
-  check string "answered by the sub-board handler" slug
-    Yojson.Safe.Util.(
-      Yojson.Safe.from_string reply.body |> member "slug" |> to_string);
-  check int "board list with a token" 200 (get ~token "/api/v1/board").status
-
 let catalog_path = "/api/v1/lane-addons/package-catalog"
 let preview_path = "/api/v1/lane-addons/package-preview"
 let package_manifest title = Printf.sprintf {|id="catalog-fixture"
@@ -1016,9 +968,5 @@ let () =
             (with_request_scope test_reset_after_eof_prevents_body_delivery)
         ; test_case "repeated 401 uploads preserve authenticated GraphQL POST" `Quick
             test_auth_refusals_preserve_next_authenticated_post
-        ] )
-    ; ( "board read gate"
-      , [ test_case "token-less Board reads are refused" `Quick
-            test_board_reads_require_a_token
         ] )
     ]

@@ -64,9 +64,8 @@ let public_mcp_surface_tools =
        direct message: submit -> operation_id, then poll
        [masc_keeper_delegate_status]. It already had a real handler
        (Keeper_tool_surface.handle_keeper_msg) reachable only from the HTTP
-       copilot chat route and the board-context-inference caller; this adds
-       the MCP tools/call path so an operator can reach the same handler
-       without going through either adapter. *)
+       copilot chat route; this adds the MCP tools/call path so an operator
+       can reach the same handler without going through that adapter. *)
     "masc_keeper_msg"
   ; (* [masc_keeper_delegate_status] is the read-side counterpart operators
        need to poll the operation_id that masc_keeper_msg / masc_keeper_delegate

@@ -498,11 +498,11 @@ let test_later_child_after_decision base_path =
   Alcotest.(check bool) "later child retains its parent index" true
     (match Hashtbl.find_opt restarted.comments_by_post (Board.Post_id.to_string parent.id) with
      | None -> false | Some ids -> List.mem comment_id ids);
-  let reactions = require (Board.list_reactions restarted ~target_type:Board.Reaction_comment
-    ~target_id:comment_id ()) in
+  let reactions = require (Board.list_reactions_batch restarted
+    ~targets:[Board.Reaction_comment, comment_id] ()) in
   Alcotest.(check bool) "later child's reaction survives" true
     (List.exists (fun (summary : Board.reaction_summary) ->
-       String.equal summary.emoji "👍" && summary.count = 1) reactions);
+       String.equal summary.emoji "👍" && summary.count = 1) (List.concat_map snd reactions));
   Alcotest.(check bool) "original decision can retire after preserving later child" false
     (Sys.file_exists marker_path)
 

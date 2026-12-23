@@ -232,14 +232,6 @@ val post_of_yojson : Yojson.Safe.t -> post option
     [None] unless the field set, JSON types, identifiers, derived values, and
     optional typed objects match that current wire shape exactly. *)
 
-(** Encode the typed post origin. Re-exported here so the
-    dashboard board serializer ({!Board_votes.post_to_yojson_with_karma}) can
-    reuse the single origin encoder. *)
-val post_origin_to_yojson : post_origin -> Yojson.Safe.t
-
-(** task-1758/#39356: encode the typed close state. Re-exported here for the
-    same reason as {!post_origin_to_yojson} above. *)
-val post_close_state_to_yojson : post_close_state -> Yojson.Safe.t
 val comment_to_yojson : comment -> Yojson.Safe.t
 val comment_of_yojson : Yojson.Safe.t -> comment option
 (** Decodes one row emitted by the current {!comment_to_yojson} writer, with
@@ -480,14 +472,6 @@ val list_comments : store -> ?limit:int -> unit -> comment list
 (** Reaction summaries require a complete observed reaction source. Target IDs
     are canonicalized with the domain parser for lookup, rows, batch keys and
     write receipts. Unavailable source observations return [Io_error]. *)
-
-val list_reactions
-  :  store
-  -> target_type:reaction_target_type
-  -> target_id:string
-  -> ?user_id:string
-  -> unit
-  -> (reaction_summary list, board_error) Result.t
 
 (** Returns reaction summaries for all requested [targets] after one
     scan of the reaction table. Source failure is not a known empty summary.

@@ -124,12 +124,6 @@ let can_read_keeper_sandbox ~state caller ~keeper =
   check_keeper_access ~state ~caller ~scope:Sandbox_or_stop ~keeper
 ;;
 
-let current_private_reader () =
-  match current () with
-  | Some { caller; state } -> fun keeper -> can_read_keeper_private ~state caller ~keeper
-  | None -> fun (_ : string) -> false
-;;
-
 let strip_single_user_auth_headers (request : Httpun.Request.t) =
   let should_strip_header name =
     let lower = String.lowercase_ascii name in

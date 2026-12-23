@@ -312,8 +312,8 @@ module Payload = struct
      reached 302 MiB across 14 179 rows, and server_runtime_bootstrap.ml:770
      replays all of it on every start, 2 946 ms of read and parse.
 
-     The bound is derived from the consumer rather than copied from
-     fusion/verification (which use 64 and have no paging UI).
+     The bound is derived from the consumer rather than copied from the
+     verification registries (which use 64 and have no paging UI).
      [GET /api/v1/dashboard/exact-lane-runs] serves the internal-agents monitor
      with cursor pagination and [exact_lane_run_page_max = 200], so a bound has
      to be a multiple of that page size or the operator's "older" button walks
@@ -915,7 +915,6 @@ let compact_retained_log_locked t ~log_path =
    | Run_registry_core.Compacted
    | Run_registry_core.Nothing_to_compact
    | Run_registry_core.Skipped_volatile
-   | Run_registry_core.Skipped_retained_history
    | Run_registry_core.Skipped_unbounded_retention -> ()
    | Run_registry_core.Skipped_incomplete_startup _ ->
      Log.Keeper.warn

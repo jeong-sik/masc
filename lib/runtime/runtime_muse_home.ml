@@ -268,7 +268,9 @@ let unpacked_folders =
   ]
 ;;
 
-let shared_folder_path = Filename.concat "official-clients" "muse-unpacked"
+let shared_folder_path =
+  Filename.concat Runtime_account_home_layout.clients_dir "muse-unpacked"
+;;
 
 (* A host reads both folders from the shared place or unpacks both itself. So
    every folder is checked before the first link, and a failure takes away the

@@ -657,7 +657,7 @@ let keeper_home_dir ~runtime_root ~owner_leaf =
   List.fold_left
     Filename.concat
     runtime_root
-    [ "official-clients"; "antigravity"; owner_leaf ]
+    [ Runtime_account_home_layout.clients_dir; "antigravity"; owner_leaf ]
 ;;
 
 let prepare_lock_prefix = "antigravity-"
@@ -682,7 +682,9 @@ let prepare_owner_directory ~runtime_root ~owner_leaf =
   then Error (Invalid_owner_leaf owner_leaf)
   else
     let* () = verify_runtime_root runtime_root in
-    let* official_clients = ensure_private_child runtime_root "official-clients" in
+    let* official_clients =
+      ensure_private_child runtime_root Runtime_account_home_layout.clients_dir
+    in
     let* antigravity_root = ensure_private_child official_clients "antigravity" in
     let* _created = ensure_private_child antigravity_root owner_leaf in
     Ok (keeper_home_dir ~runtime_root ~owner_leaf)

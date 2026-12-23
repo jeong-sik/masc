@@ -1,12 +1,5 @@
 open Result.Syntax
 
-(* Same resolver SSOT the SSH lane uses: runtime.toml lives under
-   .masc/config/, and a hand-built path under the base has never named it. *)
-let runtime_config_path ~base_path =
-  let workspace_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
-  if Sys.file_exists workspace_path then Some workspace_path else Runtime.config_path ()
-;;
-
 (* Which file governs this keeper, decided once.
 
    The lane re-reads its rules per request, and for a while it re-decided
@@ -21,7 +14,7 @@ let runtime_config_path ~base_path =
    read, and a file that vanishes mid-lane is a read failure, which the
    caller already knows how to hold. *)
 let resolve_config_path ~base_path ~keeper_name =
-  runtime_config_path ~base_path
+  Keeper_sandbox_ssh.runtime_config_path ~base_path
   |> Option.to_result
        ~none:
          (Printf.sprintf

@@ -7,7 +7,7 @@ module Change = Verifier_review_authority_change
 module View = Goal_verifier_refusal
 
 open Result.Syntax
-let scope = "goal-proof-reviews"
+let scope = View.scope
 let tool_name = "goal_proof_review"
 let host_installation_id = "masc.goal-verification"
 let host_package_id = "masc.goal-verification.review"

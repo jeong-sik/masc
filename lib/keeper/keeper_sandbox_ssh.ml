@@ -11,10 +11,6 @@ let resolve_path ~base_path path =
 ;;
 
 let runtime_config_path ~base_path =
-  (* Resolver SSOT. The previous inline concat probed
-     <base>/.masc/runtime.toml — a path the live layout has never used
-     (runtime.toml lives under .masc/config/), so the probe always fell
-     through to [Runtime.config_path]. The resolver names the real file. *)
   let workspace_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   if Sys.file_exists workspace_path then Some workspace_path else Runtime.config_path ()
 ;;

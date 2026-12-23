@@ -1,6 +1,10 @@
 (** OpenSSH endpoint resolution for the [Remote_ssh] keeper sandbox profile.
     Execution goes through {!Keeper_sandbox_remote}. *)
 
+val runtime_config_path : base_path:string -> string option
+(** The runtime.toml a sandbox lane of [base_path] reads: the workspace's own
+    when it is there, else the server's. *)
+
 val resolve_endpoint_name :
   base_path:string -> name:string -> (Exec_ssh_endpoint.t, string) result
 (** Resolve one explicit endpoint name against runtime.toml. *)

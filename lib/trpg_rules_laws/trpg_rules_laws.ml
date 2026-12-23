@@ -370,14 +370,6 @@ module Z =
       n
  end
 
-(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
-
-let map f =
-  let rec map0 = function
-  | [] -> []
-  | a :: l0 -> (f a) :: (map0 l0)
-  in map0
-
 (** val skipn : int -> 'a1 list -> 'a1 list **)
 
 let skipn n =
@@ -596,14 +588,6 @@ let rec wounds os seat = function
 | [] -> []
 | d :: rest -> app (wound_of os seat d) (wounds os seat rest)
 
-(** val standing_after :
-    offer list -> declaration list -> ((int * int) * int) list -> bool list **)
-
-let standing_after os ds party =
-  map (fun c ->
-    let (y, most) = c in
-    let (s, hp) = y in Z.ltb 0 (after hp most (wounds os s ds))) party
-
 (** val finder : int -> declaration list -> int option **)
 
 let rec finder i = function
@@ -758,143 +742,3 @@ let apply_design d rs =
     danger_track = d.design_danger_track; idle_track = d.design_idle_track;
     option_gain = d.design_option_gain; option_danger =
     d.design_option_danger }
-
-(** val sound : ruleset **)
-
-let sound =
-  { abilities = (0 :: []); score = { low = 1; high = ((fun p->1+2*p) 1) };
-    deal_count = 1; deal_sides = ((fun p->1+2*p) 1); dropped = 0; modifiers =
-    (((~-) 1) :: (0 :: (1 :: []))); dice_count = 1; dice_sides =
-    ((fun p->2*p) ((fun p->2*p) 1)); hp_base = ((fun p->2*p) 1); hp_ability =
-    0; hp_floor = 1; scene_hp = { low = ((~-) ((fun p->2*p) 1)); high = 0 };
-    goal_track = ((fun p->2*p) 1); danger_track = ((fun p->2*p) 1);
-    idle_track = 1; option_gain = { low = 1; high = ((fun p->2*p) 1) };
-    option_danger = { low = 1; high = ((fun p->2*p) 1) } }
-
-(** val short_table : ruleset **)
-
-let short_table =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = (((~-) 1) :: (0 :: [])); dice_count = sound.dice_count;
-    dice_sides = sound.dice_sides; hp_base = sound.hp_base; hp_ability =
-    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp;
-    goal_track = sound.goal_track; danger_track = sound.danger_track;
-    idle_track = sound.idle_track; option_gain = sound.option_gain;
-    option_danger = sound.option_danger }
-
-(** val falling_table : ruleset **)
-
-let falling_table =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = (1 :: (0 :: (1 :: []))); dice_count = sound.dice_count;
-    dice_sides = sound.dice_sides; hp_base = sound.hp_base; hp_ability =
-    sound.hp_ability; hp_floor = sound.hp_floor; scene_hp = sound.scene_hp;
-    goal_track = sound.goal_track; danger_track = sound.danger_track;
-    idle_track = sound.idle_track; option_gain = sound.option_gain;
-    option_danger = sound.option_danger }
-
-(** val unnamed_hp : ruleset **)
-
-let unnamed_hp =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = ((fun p->1+2*p)
-    ((fun p->1+2*p) 1)); hp_floor = sound.hp_floor; scene_hp =
-    sound.scene_hp; goal_track = sound.goal_track; danger_track =
-    sound.danger_track; idle_track = sound.idle_track; option_gain =
-    sound.option_gain; option_danger = sound.option_danger }
-
-(** val low_floor : ruleset **)
-
-let low_floor =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = 1; hp_ability = sound.hp_ability; hp_floor =
-    0; scene_hp = sound.scene_hp; goal_track = sound.goal_track;
-    danger_track = sound.danger_track; idle_track = sound.idle_track;
-    option_gain = sound.option_gain; option_danger = sound.option_danger }
-
-(** val healing_scene : ruleset **)
-
-let healing_scene =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = { low = ((~-) ((fun p->2*p) 1));
-    high = ((fun p->2*p) 1) }; goal_track = sound.goal_track; danger_track =
-    sound.danger_track; idle_track = sound.idle_track; option_gain =
-    sound.option_gain; option_danger = sound.option_danger }
-
-(** val wide_deal : ruleset **)
-
-let wide_deal =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    ((fun p->2*p) 1); deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
-    sound.goal_track; danger_track = sound.danger_track; idle_track =
-    sound.idle_track; option_gain = sound.option_gain; option_danger =
-    sound.option_danger }
-
-(** val free_gain : ruleset **)
-
-let free_gain =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
-    sound.goal_track; danger_track = sound.danger_track; idle_track =
-    sound.idle_track; option_gain = { low = 0; high = ((fun p->2*p) 1) };
-    option_danger = sound.option_danger }
-
-(** val free_danger : ruleset **)
-
-let free_danger =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
-    sound.goal_track; danger_track = sound.danger_track; idle_track =
-    sound.idle_track; option_gain = sound.option_gain; option_danger =
-    { low = 0; high = ((fun p->2*p) 1) } }
-
-(** val idle_free : ruleset **)
-
-let idle_free =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
-    sound.goal_track; danger_track = sound.danger_track; idle_track = 0;
-    option_gain = sound.option_gain; option_danger = sound.option_danger }
-
-(** val goalless : ruleset **)
-
-let goalless =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track = 0;
-    danger_track = sound.danger_track; idle_track = sound.idle_track;
-    option_gain = sound.option_gain; option_danger = sound.option_danger }
-
-(** val dangerless : ruleset **)
-
-let dangerless =
-  { abilities = sound.abilities; score = sound.score; deal_count =
-    sound.deal_count; deal_sides = sound.deal_sides; dropped = sound.dropped;
-    modifiers = sound.modifiers; dice_count = sound.dice_count; dice_sides =
-    sound.dice_sides; hp_base = sound.hp_base; hp_ability = sound.hp_ability;
-    hp_floor = sound.hp_floor; scene_hp = sound.scene_hp; goal_track =
-    sound.goal_track; danger_track = 0; idle_track = sound.idle_track;
-    option_gain = sound.option_gain; option_danger = sound.option_danger }

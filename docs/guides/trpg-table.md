@@ -51,49 +51,41 @@ Add-on 이 운영자에게 묻고 있는 동안에는 End 를 받지 않습니�
 
 ## 준비 (한 번만)
 
-masc 서버의 `PATH` 에 있는 `python3` 이 3.11 이상이어야 합니다. Add-on 워커와 설치기가 그 `python3` 으로 돕니다.
-
 ### 1. Add-on 설치
 
-masc 저장소 루트에서 실행합니다.
+masc 서버가 이 패키지를 같이 가지고 있습니다. 따로 받을 것은 없습니다.
 `<작업 공간>` 은 `.masc` 폴더가 있는 경로입니다.
 
-```sh
-python3 scripts/install-trpg-table.py --base-path <작업 공간>
-```
+1. [`docs/examples/lane-addons/trpg-table.toml`](../examples/lane-addons/trpg-table.toml) 을 `<작업 공간>/.masc/config/lane-addons/` 로 복사합니다.
+2. 패키지 폴더를 씁니다.
 
-이 명령은 할 일만 보여 주고 아무것도 쓰지 않습니다.
-거절될 것이 있으면 `# Would be refused:` 줄에 나옵니다.
-괜찮으면 `--write` 를 붙여 다시 실행합니다.
+   ```sh
+   masc carried-addon-setup --base-path <작업 공간> --declared
+   ```
 
-```sh
-python3 scripts/install-trpg-table.py --base-path <작업 공간> --write
-```
-
-패키지를 올리고 설치 선언을 씁니다.
-끝에 `runtime.toml` 에 넣을 표를 보여 줍니다. 다음 단계에서 씁니다.
-
-- `--player` 는 붙이지 않습니다. 붙이면 설치기가 플레이어마다 장면 케이블을 하나씩 담은 패치 `trpg-table` 을 씁니다. 그 패치에는 겜마를 깨우는 케이블이 없습니다. 이 문서는 3단계의 프리셋으로 깨웁니다.
-- 그래서 `No patch written: pass --player ...` 줄이 나와도 그대로 둡니다.
-- `--run-id` 도 바꾸지 않습니다. 프리셋의 케이블이 기본값 `trpg-table` 을 가리킵니다.
+선언의 `id` 와 `run_id` 는 바꾸지 않습니다. 프리셋의 케이블이 `trpg-table` 을 가리킵니다.
 
 설치가 끝나고 서버가 선언을 다시 읽으면 Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 **모듈** 목록에 `TRPG table`(`trpg-table`)이 보입니다. 기본 설정에서는 1분 안에 다시 읽습니다.
 
 ### 2. 낭독 모델 정하기
 
-설치가 보여 준 표를 `runtime.toml` 에 넣습니다.
+`runtime.toml` 에 표 둘을 넣습니다. `narrate` 는 장면을 쓰고, `draw` 는 장면의 그림을 그립니다. 같은 모델을 써도 됩니다.
 `<runtime id>.<model id>` 자리에는 이 작업 공간의 runtime 과 모델 이름을 씁니다.
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
 slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
+
+[runtime.addon_exact_lanes.trpg-table.draw]
+slots = ["<runtime id>.<model id>"]
+max_output_tokens = 32768
 ```
 
 Dashboard 의 **Config · 런타임 편집**(`#/observability/config`)에서 고치고 저장하면 바로 적용됩니다. 관리자만 열 수 있습니다.
 저장한 뒤 「내부 작업은 아직 돌지 않습니다: <까닭>」이 나오면 그 까닭을 고치고 다시 저장합니다.
 파일을 손으로 고쳤으면 서버를 다시 시작해야 적용됩니다.
-이 표가 없거나 아직 적용되지 않았으면 Add-on 은 장면을 받지 못하고 기다립니다(아래 「낭독하는 중에서 넘어가지 않는다」).
+`narrate` 표가 없거나 아직 적용되지 않았으면 Add-on 은 장면을 받지 못하고 기다립니다(아래 「낭독하는 중에서 넘어가지 않는다」). `draw` 표가 없으면 그림만 거절되고 이야기는 이어집니다.
 표의 규칙은 [Lane Add-on TOML](lane-addon-toml.md)의 「패키지가 선언하는 exact output」에 있습니다.
 
 ### 3. 패치베이에 프리셋 적용
@@ -351,17 +343,13 @@ Add-on 은 쓰기마다 답의 크기를 미리 잽니다. 캠페인을 끝내�
 
 `0.7.0` 부터 룰셋에는 점수 표 `points` 가 있어야 합니다. 캠페인 기록은 연 룰셋을 그대로 담고 있습니다.
 그래서 `0.6.0` 으로 연 캠페인 폴더는 읽지 못합니다. 판을 올리기 전에 `state/trpg-table/campaigns` 를 다른 곳으로 옮겨 둡니다.
-운영자가 패키지 `rulesets/` 에 둔 룰셋 파일에도 `points` 를 더합니다.
 
 `0.8.0` 부터 장면은 고를 길을 담고, 선언은 길의 번호를 담습니다. 장면의 질문과 체력 변화(`effects`)는 없어졌습니다.
 그래서 `0.7.0` 으로 연 캠페인 폴더도 읽지 못합니다. 판을 올리기 전에 `state/trpg-table/campaigns` 를 다른 곳으로 옮겨 둡니다.
-운영자가 둔 룰셋 파일에는 목표·위험의 길이 `tracks` 와 길 하나가 올리는 폭 `option` 을 더합니다. `rulesets/basic.json` 을 보고 씁니다.
 
-판을 올릴 때는 masc 저장소를 새 판으로 받은 뒤 아래 명령을 씁니다. 새 패키지를 올리고, 이 설치기가 썼던 선언을 새 판으로 옮깁니다.
-
-```sh
-python3 scripts/install-trpg-table.py --base-path <작업 공간> --update-existing
-```
+`0.9.0` 부터 패키지는 masc 와 같이 올라갑니다. 기록의 형식은 `0.8.0` 과 같습니다.
+전에 설치기로 깐 작업 공간은 `lane-addons/trpg-table.toml` 의 `manifest_path` 줄을 `package = "trpg-table"` 로 바꾸고 「1. Add-on 설치」의 명령을 한 번 실행합니다. `id` 를 그대로 두면 캠페인 기록이 이어집니다.
+`rulesets/` 에 직접 넣은 룰셋 파일은 이어지지 않습니다. 룰셋은 masc 저장소의 `addons/trpg-table/rulesets/` 에 있는 것만 씁니다. 이미 연 캠페인은 연 때의 룰셋을 기록에 담고 있어서 그대로 이어집니다.
 
 판은 낭독을 기다리지 않을 때 올립니다. 낭독을 기다리는 중에 올리면 「낭독이 거절됐습니다」 질문이 한 번 옵니다. 「다시 낭독을 청합니다」를 고르면 이어집니다.
 

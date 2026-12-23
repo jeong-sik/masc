@@ -12,11 +12,13 @@ import {
   revokeSlackGuest,
   takeSlackGuestCode,
   withdrawSlackInvitation,
+  type SlackFormerGuest,
   type SlackInvitation,
   type SlackGuestCode,
   type SlackGuestGrant,
   type SlackGuests,
 } from './slack-guests-wire'
+import { slackGuestStatus } from './slack-guests-status'
 import { SLACK_GUEST_WORDS as words, slackGuestFailureWords, guestChangeFailure, type SlackGuestAct } from './slack-guests-words'
 
 export interface SlackGuestsCardProps {
@@ -101,7 +103,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         if (!current) return null
         const present = current.kind === 'withdraw'
           ? res.value.invitations.some(i => i.invitationId === current.id)
-          : res.value.grants.some(g => g.grantId === current.id)
+          : [...res.value.grants, ...res.value.formerGuests].some(g => g.grantId === current.id)
         return present ? current : null
       })
     } else if (!isMoot(res.error)) {
@@ -116,7 +118,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
   useEffect(() => {
     mountedRef.current = true
     let queued = false
-    const stop = followReads(['gate_connectors'], () => {
+    const stop = followReads(['gate_connectors', 'patchbay'], () => {
       if (queued) return
       queued = true
       queueMicrotask(() => {
@@ -214,20 +216,26 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     } else mutationFailed('code', res.error)
   }
 
-  const copyCode = async (shown: SlackLinkCode, hide: () => void) => {
+  const copyCode = async (shown: SlackLinkCode, hide: () => void, text = shown.code, done: string = words.copied) => {
     if (shown.expiresAtMs <= Date.now()) {
       hide()
       return
     }
     const startEpoch = currentSessionEpoch()
-    const copied = await copyToClipboard(shown.code)
+    const copied = await copyToClipboard(text)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    pushShellToast(copied ? words.copied : words.copyFailed, copied ? 'success' : 'warning')
+    pushShellToast(copied ? done : words.copyFailed, copied ? 'success' : 'warning')
   }
 
-  const oneTimeCode = (shown: SlackLinkCode, hide: () => void, label: string, below: unknown) => html`
+  const copyInvitation = (shown: SlackGuestCode) => copyCode(shown, () => setCode(null),
+    words.invitationText(keeperName, shown.code, new Date(shown.expiresAtMs).toLocaleString()), words.invitationCopied)
+
+  const oneTimeCode = (
+    shown: SlackLinkCode, hide: () => void, label: string, below: unknown, first: unknown = null,
+  ) => html`
     <div>${label} <code className="mono">${shown.code}</code></div>
     <div className="ap-acct-actions">
+      ${first}
       <button type="button" className="btn-ghost" data-action="copy-code" disabled=${busy !== null}
         onClick=${() => { void copyCode(shown, hide) }}>${words.copy}</button>
       <button type="button" className="btn-ghost" data-action="hide-code" onClick=${hide}>${words.hide}</button>
@@ -278,7 +286,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     mutationFailed(target.kind, res.error)
   }
 
-  const removal = ({ kind, id }: Removal) => {
+  const removal = ({ kind, id }: Removal, open: string = kind === 'withdraw' ? words.withdraw : words.revoke) => {
     const active = confirming?.kind === kind && confirming.id === id
     const changing = busy?.kind === kind && busy.id === id
     const withdrawing = kind === 'withdraw'
@@ -304,7 +312,7 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           <div className="ap-acct-actions">
             <button type="button" className="btn-ghost" data-action=${kind} disabled=${busy !== null}
               onClick=${() => setConfirming({ kind, id })}>
-              ${withdrawing ? words.withdraw : words.revoke}
+              ${open}
             </button>
           </div>
         `
@@ -328,6 +336,19 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     </li>
   `
 
+  const formerRow = ({ grantId, teamId, slackUserId }: SlackFormerGuest) => html`
+    <li key=${grantId} className="ap-acct-row ap-acct-row--col" data-testid="slack-former-guest">
+      <div className="ap-acct-row-split">
+        <div className="ap-acct-row-top">
+          <span>${words.workspace} <code className="mono">${teamId}</code></span>
+          <span>${words.slackUser} <code className="mono">${slackUserId}</code></span>
+          <span className="rack-wh-pill" data-tone="warn">${words.formerPill}</span>
+        </div>
+        ${removal({ kind: 'revoke', id: grantId }, words.formerRemove)}
+      </div>
+    </li>
+  `
+
   const invitationRow = ({ invitationId, issuedAtMs, expiresAtMs }: SlackInvitation) => html`
     <li key=${invitationId} className="ap-acct-row ap-acct-row--col" data-testid="slack-invitation">
       <div className="ap-acct-row-split">
@@ -342,6 +363,8 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
     </li>
   `
 
+  const status = guests ? slackGuestStatus(guests) : null
+
   return html`
     <section className="kp-card" data-testid="keeper-slack-guests-card">
       <div className="kp-card-head">
@@ -351,22 +374,24 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
         </button>
       </div>
       <p className="kp-roster-sub kp-wrap-text">${words.lead}</p>
+      ${status && html`
+        <div className="ap-inline-panel ap-inline-panel--col"
+          role="status" data-testid="slack-guest-status" data-tone=${status.tone}>
+          <div className="kp-wrap-text"><span className="rack-wh-pill" data-tone=${status.tone}>${words.nowTitle}</span> ${status.now}</div>
+          ${status.next !== null && html`
+            <div className="kp-wrap-text"><strong>${words.nextTitle}</strong> ${status.next}</div>
+          `}
+        </div>
+      `}
 
       ${banner !== null && html`
         <div className="ap-inline-alert ap-inline-alert--err" role="alert" data-testid="slack-guest-banner">${banner.message}</div>
       `}
 
-      ${owner?.state === 'another' && html`<p>이 Keeper에는 다른 사람이 Slack 주인으로 등록되어 있습니다.</p>`}
-      ${owner?.state === 'disconnected' && html`
-        <p role="status">Slack 앱 연결을 확인할 수 없습니다. 앱을 다시 연결하고 새로 읽기를 눌러 주세요. 기존 초대와 손님은 취소할 수 있습니다.</p>
-      `}
-      ${owner?.state === 'workspace_changed' && html`
-        <p role="status">주인을 등록한 워크스페이스(${owner.teamId})에 설치한 앱을 연결해 주세요. 기존 초대와 손님은 취소할 수 있습니다.</p>
-      `}
       ${(owner?.state === 'unregistered' || owner?.state === 'suspended' || owner?.state === 'app_changed') && html`
         <div className="ap-inline-panel ap-inline-panel--col">
           <span>${owner.state === 'unregistered'
-            ? '아직 주인이 없습니다. 등록하기 전에는 이 Keeper가 Slack에서 아무에게도 답하지 않습니다. 처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.'
+            ? '처음 등록한 MASC 계정과 Slack 계정이 이 Keeper의 주인으로 고정됩니다.'
             : owner.state === 'app_changed'
               ? '연결한 앱이 바뀌었습니다. 처음 등록한 Slack 계정으로 새 앱에 다시 등록한 뒤 손님을 다시 초대해 주세요.'
               : '주인 연결과 관리 권한을 확인한 뒤 처음 등록한 Slack 계정으로 다시 등록해 주세요.'}</span>
@@ -412,8 +437,12 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
           <div className="kp-wrap-text" data-testid="slack-guest-code">
             ${oneTimeCode(code, () => setCode(null), words.code, html`
               ${invitationReference(code.invitation.invitationId)}
+              <p className="kp-roster-sub kp-wrap-text">${words.invitationLead}</p>
               <p className="kp-roster-sub kp-wrap-text">${words.codeUntil(new Date(code.expiresAtMs).toLocaleString())}</p>
               <p className="kp-roster-sub kp-wrap-text">${words.codeWarning}</p>
+            `, html`
+              <button type="button" className="btn-primary" data-action="copy-invitation" disabled=${busy !== null}
+                onClick=${() => { void copyInvitation(code) }}>${words.copyInvitation}</button>
             `)}
           </div>
         `}
@@ -432,6 +461,11 @@ function OwnerPanel({ keeperName }: SlackGuestsCardProps): ReactElement {
       ${grants && (grants.length === 0
         ? html`<p className="kp-empty" data-testid="slack-guest-empty">${words.empty}</p>`
         : html`<ul className="ap-acct-list">${grants.map(row)}</ul>`)}
+      ${guests && guests.formerGuests.length > 0 && html`
+        <h4>${words.formerGuests} (${guests.formerGuests.length})</h4>
+        <p className="kp-roster-sub kp-wrap-text">${words.formerHint}</p>
+        <ul className="ap-acct-list">${guests.formerGuests.map(formerRow)}</ul>
+      `}
     </section>
   `
 }

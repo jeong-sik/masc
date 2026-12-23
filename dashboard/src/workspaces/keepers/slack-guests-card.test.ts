@@ -122,6 +122,33 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.container.querySelectorAll('[data-action="revoke"]')).toHaveLength(2)
   })
 
+  it('lists the people to invite again and takes one off the list', async () => {
+    const { sent } = guestServer({ list: () => jsonResp({
+      owner: OWNER, grants: [], invitations: [], guest_path: { state: 'open' }, former_guest_count: 1,
+      former_guests: [{ grant_id: 'old-a', team_id: 'T0AAA', slack_user_id: 'U0OLD' }],
+    }) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(view.getByTestId('slack-former-guest').textContent).toContain('U0OLD'))
+    expect(view.getByTestId('slack-guest-status').textContent).toContain('1명에게 새 코드')
+    fireEvent.click(button(view.container, 'revoke')!)
+    fireEvent.click(button(view.container, 'confirm-revoke')!)
+    await waitFor(() => expect(sent.some(r => r.method === 'DELETE' && r.url.includes('old-a'))).toBe(true))
+  })
+
+  it('copies a message a guest can follow, with the code on its own line', async () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(true)
+    guestServer({ code: () => jsonResp(issued) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await waitFor(() => expect(button(view.container, 'take-code')).toBeTruthy())
+    fireEvent.click(button(view.container, 'take-code')!)
+    await waitFor(() => expect(button(view.container, 'copy-invitation')).toBeTruthy())
+    fireEvent.click(button(view.container, 'copy-invitation')!)
+    await waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
+    const text = copy.mock.calls[0]![0]
+    expect(text.split('\n')).toContain('shown-once')
+    expect(text).toContain('sangsu')
+  })
+
   it('opens the Rack separately without issuing a code or exposing one in the link', async () => {
     const { sent } = guestServer({ code: () => jsonResp(issued) })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
@@ -553,6 +580,27 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(view.getByTestId('slack-guest-banner').textContent).toContain('확인')
     expect(shellToasts.value).toHaveLength(0)
     expect(sent.map(r => r.method)).toEqual(['GET', 'DELETE', 'GET'])
+  })
+
+  it('shows the older grant that a half-done removal left, with its own button', async () => {
+    let left = false
+    const former = { grant_id: 'g-older', team_id: PERSON.team_id, slack_user_id: PERSON.slack_user_id }
+    const { sent } = guestServer({
+      list: () => jsonResp(left
+        ? { owner: OWNER, grants: [], invitations: [], former_guests: [former], former_guest_count: 1 }
+        : { owner: OWNER, grants: [PERSON], invitations: [] }),
+      revoke: () => { left = true; return jsonResp({ code: 'slack_guest_older_grants_left', error: 'not written' }, 503) },
+    })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByText(PERSON.slack_user_id)
+    fireEvent.click(button(view.container, 'revoke')!)
+    await act(async () => { fireEvent.click(button(view.container, 'confirm-revoke')!) })
+    const row = await view.findByTestId('slack-former-guest')
+    expect(view.getByTestId('slack-guest-banner').textContent).toContain('예전 허락이 남았습니다')
+    expect(shellToasts.value).toHaveLength(0)
+    fireEvent.click(button(row, 'revoke')!)
+    await act(async () => { fireEvent.click(button(view.container, 'confirm-revoke')!) })
+    expect(sent.filter(r => r.method === 'DELETE').map(r => r.url.includes('g-older'))).toEqual([false, true])
   })
 
   it('leaves only a manual read when withdrawal and its fresh list both lose their responses', async () => {

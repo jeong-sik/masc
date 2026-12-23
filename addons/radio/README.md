@@ -102,6 +102,12 @@ participating Keepers through Patchbay cables.
   in all, with `radio_listeners`. Listener pages never show any of them. Without
   the keys, receivers send nothing, `/listening` answers 404, these readings are
   absent and `radio_listeners` is refused.
+- **What an operator is warned of**: a channel with a programme and nothing on
+  the air for a minute logs a warning, and its return logs how long the gap was.
+  A line that no configured voice could read logs an error. The `radio/air`
+  observation adds `channels_quiet`, the channels in such a gap now, and
+  `last_unvoiced_line_at` once a line went unread. The worker begins every log
+  line with its syslog priority (`<4>` for a warning), so MASC keeps the level.
 
   When you confirm an upload cannot play in the embedded player, list its
   exact 11-character video ID in the `[station]` array `unavailable_youtube_embeds`.

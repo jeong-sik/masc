@@ -145,15 +145,17 @@ let log_path ws keeper =
     ~keeper_id:keeper
 ;;
 
+let log_end path =
+  match Store.read_tail path with
+  | Ok Store.Nothing_written -> 0
+  | Ok (Store.Written { rows_end; _ }) -> rows_end
+  | Error error -> Alcotest.failf "turn log: %s" (Store.read_error_to_string error)
+;;
+
 (* Appends a line to the Keeper's turn log and answers where it starts. *)
 let append ws keeper line =
   let path = log_path ws keeper in
-  let at_end =
-    match Store.read_tail path with
-    | Ok Store.Nothing_written -> 0
-    | Ok (Store.Written { rows_end; _ }) -> rows_end
-    | Error error -> Alcotest.failf "turn log: %s" (Store.read_error_to_string error)
-  in
+  let at_end = log_end path in
   match Store.append ~path ~at_end (line, []) with
   | Ok _ -> at_end
   | Error _ -> Alcotest.fail "the turn log refused a line"
@@ -185,8 +187,9 @@ let attach ws keeper =
 let trace keeper = "trace-" ^ keeper
 let turn_ref keeper number = Ids.Turn_ref.make ~trace_id:(trace keeper) ~absolute_turn:number
 
-let open_turn ws keeper ?(at = ws.now -. 60.) ?(task = Turn_log.No_task) ?(stimuli = []) number =
-  append ws keeper
+let open_turn ws keeper ?(write = append ws keeper) ?(at = ws.now -. 60.)
+    ?(task = Turn_log.No_task) ?(stimuli = []) number =
+  write
     (Turn_log.Opened
        { at
        ; turn_ref = turn_ref keeper number
@@ -197,9 +200,9 @@ let open_turn ws keeper ?(at = ws.now -. 60.) ?(task = Turn_log.No_task) ?(stimu
        })
 ;;
 
-let close_turn_at ws keeper ?(outcome = Turn_log.Completed) ~opened at =
+let close_turn_at ws keeper ?(write = append ws keeper) ?(outcome = Turn_log.Completed) ~opened at =
   ignore
-    (append ws keeper
+    (write
        (Turn_log.Closed
           { turn = opened
           ; at
@@ -557,18 +560,20 @@ let test_records_when_the_clock_does_not_advance () =
   List.iter check_calls page.turns
 ;;
 
+let recorded_at_opening ws keeper ?(at = ws.now) number ~closed_at calls =
+  let clock = Eio_mock.Clock.make () in
+  Eio_mock.Clock.set_time clock at;
+  let opened = open_turn ws keeper ~at number in
+  Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+  Fun.protect ~finally:Time_compat.clear_clock (fun () -> log_calls keeper number calls);
+  close_turn_at ws keeper ~opened closed_at
+;;
+
 let test_calls_are_selected_before_the_limit () =
   with_workspace
   @@ fun ws ->
   attach ws "alpha";
-  let clock = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time clock ws.now;
-  let record number ~closed_at calls =
-    let opened = open_turn ws "alpha" ~at:ws.now number in
-    Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
-    Fun.protect ~finally:Time_compat.clear_clock (fun () -> log_calls "alpha" number calls);
-    close_turn_at ws "alpha" ~opened closed_at
-  in
+  let record = recorded_at_opening ws "alpha" in
   record 1 ~closed_at:(Float.pred ws.now) [ own_call; ticket "T-1" ];
   let page = read ws [ "alpha" ] in
   check_names "the oldest retained call is at opening" [ "alpha 1" ] page;
@@ -689,6 +694,125 @@ let test_the_pages_end_where_the_ledger_does () =
   check "a turn that closed before the oldest call" [ "alpha 2" ]
 ;;
 
+(* Write the whole page in one durable append. Each close points back to
+   the offset of its opening line in the same batch. *)
+let append_page ws keeper fill =
+  let path = log_path ws keeper in
+  let at_end = log_end path in
+  let next = ref at_end and lines = ref [] in
+  let write line =
+    let at = !next in
+    lines := line :: !lines;
+    next := at + String.length (Yojson.Safe.to_string (Keeper_turn_log_codec.to_json line)) + 1;
+    at
+  in
+  fill write;
+  match List.rev !lines with
+  | [] -> Alcotest.fail "an empty page"
+  | first :: rest ->
+    (match Store.append ~path ~at_end (first, rest) with
+     | Ok appended -> Alcotest.(check int) "the log ends at the predicted offset" !next appended.new_end
+     | Error _ -> Alcotest.fail "the turn log refused a page")
+;;
+
+let test_an_idle_turn_after_a_clock_change () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  recorded_at_opening ws "alpha" 1 ~closed_at:(ws.now -. 7.) [ own_call; ticket "T-1" ];
+  let idle ?write number =
+    let opened = open_turn ws "alpha" ?write ~at:(ws.now -. 6.) number in
+    close_turn_at ws "alpha" ?write ~opened (ws.now -. 5.)
+  in
+  idle 2;
+  let page = read ws [ "alpha" ] in
+  check_names "the earlier call is still retained" [ "alpha 1" ] page;
+  check_unread "its early close is still reported" [ "alpha" ] page;
+  Alcotest.(check bool) "no extra page for the idle turn" false page.has_more;
+  let next = read ws ?after:page.through [ "alpha" ] in
+  check_names "the post does not repeat" [] next;
+  check_unread "neither does the warning" [] next;
+  append_page ws "alpha" (fun write ->
+    for number = 3 to Turns.turns_looked_at + 1 do
+      idle ~write number
+    done);
+  let boundary = read ws [ "alpha" ] in
+  check_names "keep a retained call in the last inspected turn" [ "alpha 1" ] boundary;
+  check_unread "at the start of the log only the reversed clock is reported" [ "alpha" ] boundary;
+  idle (Turns.turns_looked_at + 2);
+  let limited = read ws [ "alpha" ] in
+  check_names "idle turns count towards the scan limit" [] limited;
+  check_unread "an unchecked part of the log is not silent" [ "alpha" ] limited;
+  Alcotest.(check bool) "no false cursor" true (Option.is_none limited.through && not limited.has_more);
+  (* Alpha now supplies a full page of candidates. Beta's last appended
+     turn closes before them, but the one just before it closed later. *)
+  attach ws "beta";
+  recorded_at_opening ws "beta" ~at:(ws.now -. 10.) 1 ~closed_at:ws.now [ ticket "T-2" ];
+  let opened = open_turn ws "beta" ~at:(ws.now -. 8.) 2 in
+  close_turn_at ws "beta" ~opened (ws.now -. 6.);
+  let combined = read ws ~first:1 [ "alpha"; "beta" ] in
+  check_names "a full set from another Keeper cannot hide the newest post" [ "beta 1" ] combined;
+  check_unread "the ledger boundary moved without changing alpha's log" [] combined;
+  Alcotest.(check bool) "older candidates remain" true combined.has_more
+;;
+
+let test_scan_boundary_checks_finished_turn () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  append_page ws "alpha" (fun write ->
+    let reset =
+      Turn_log.Reset
+        { at = ws.now -. 60.; cause = Unannounced; before = mark; after = mark; closed_before = [] }
+    in
+    ignore (write reset : int);
+    for number = 1 to Turns.turns_looked_at + 1 do
+      let at = ws.now -. 60. +. (float_of_int number /. float_of_int (Turns.turns_looked_at + 1)) in
+      let opened = open_turn ws "alpha" ~write ~at number in
+      close_turn_at ws "alpha" ~write ~opened at
+    done);
+  let newest = Turns.turns_looked_at + 2 in
+  recorded_at_opening ws "alpha" newest ~closed_at:ws.now [ ticket "T-1" ];
+  let page = read ws [ "alpha" ] in
+  check_names "only the retained post" [ Printf.sprintf "alpha %d" newest ] page;
+  check_unread "an ordered log can cross retention at the limit" [] page;
+  let older = read ws ?after:page.through [ "alpha" ] in
+  check_names "nothing retained after the cursor" [] older;
+  check_unread "a reset before the window is not a missed turn" [] older;
+  attach ws "beta";
+  let first = open_turn ws "beta" ~at:(ws.now +. 1000.) 1 in
+  close_turn_at ws "beta" ~opened:first (ws.now +. 1000.);
+  append_page ws "beta" (fun write ->
+    for number = 2 to newest do
+      let at = ws.now +. float_of_int number in
+      let opened = open_turn ws "beta" ~write ~at number in
+      close_turn_at ws "beta" ~write ~opened at
+    done);
+  let page = read ws [ "beta" ] in
+  check_unread "a retained turn outside the full window ranks before the cursor" [ "beta" ] page
+;;
+
+let test_the_next_page_can_still_reach_the_turn () =
+  with_workspace
+  @@ fun ws ->
+  attach ws "alpha";
+  (* The oldest turn in file order ranks just ahead of the lookahead
+     turn but after the last turn consumed by the first page. *)
+  recorded_at_opening ws "alpha" 1 ~closed_at:(ws.now +. 1.5) [ ticket "T-1" ];
+  append_page ws "alpha" (fun write ->
+    for i = 1 to Turns.turns_looked_at + 1 do
+      let at = ws.now +. float_of_int i in
+      let opened = open_turn ws "alpha" ~write ~at (i + 1) in
+      close_turn_at ws "alpha" ~write ~opened at
+    done);
+  let page = read ws [ "alpha" ] in
+  check_unread "the next turn can still appear below the cursor" [] page;
+  Alcotest.(check bool) "next page available" true page.has_more;
+  let next = read ws ?after:page.through [ "alpha" ] in
+  check_names "only the next page includes it" [ "alpha 1" ] next;
+  check_unread "no clock or coverage problem" [] next
+;;
+
 (* Makes the line that starts at [at] undecodable and moves no other line. *)
 let spoil_line ws keeper ~at =
   let path = log_path ws keeper in
@@ -707,6 +831,7 @@ let test_what_does_not_read_of_one_keeper_hides_no_other () =
   log_calls "beta" 1 [ ticket "T-1" ];
   close_turn ws "beta" ~opened ~closes:2 ();
   finished ws "beta" ~closes:3 2;
+  check_names "both posts before the log changes" [ "beta 2"; "beta 1" ] (read ws [ "beta" ]);
   spoil_line ws "beta" ~at:opened;
   finished ws "gamma" ~closes:4 1;
   (match Ledger.current_log_path () with
@@ -1004,6 +1129,9 @@ let () =
     ; ( "pages"
       , [ case "they go back over every Keeper" test_pages_go_back_over_every_keeper
         ; case "they end where the ledger does" test_the_pages_end_where_the_ledger_does
+        ; case "an idle turn after a clock change" test_an_idle_turn_after_a_clock_change
+        ; case "the scan boundary checks a finished turn" test_scan_boundary_checks_finished_turn
+        ; case "the next page can still reach the turn" test_the_next_page_can_still_reach_the_turn
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
         ] )

@@ -117,9 +117,11 @@ type page =
             when there is no finished turn to look at. *)
   ; has_more : bool
         (** A finished turn older than [through] exists that the tool-call
-            ledger can still tell about. A turn whose entire call window
-            precedes the oldest retained call is past the end of the feed. *)
+            ledger can still tell about. A turn entirely before the oldest
+            retained call is not itself a reason to offer another page. *)
   ; unread : unread list
+        (** Also names a log when the next finished turn after the scan limit
+            is retained and may be skipped by pagination. *)
   }
 
 val max_first : int
@@ -148,8 +150,10 @@ val read_calls :
     projection before returning them. *)
 
 val turns_looked_at : int
-(** The most finished turns one page looks at, whether or not they used a
-    service. A page can hold fewer than it was asked for because of it. *)
+(** The most finished turns whose calls a page looks up. Each Keeper's log
+    contributes at most that many candidates after the cursor and one for
+    lookahead. Windows before the retained ledger still use that scan budget.
+    The next finished turn is checked only for a possible omission. *)
 
 val read_page :
   config:Workspace.config ->

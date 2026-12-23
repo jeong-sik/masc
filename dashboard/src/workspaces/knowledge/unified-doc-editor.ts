@@ -412,6 +412,8 @@ export interface ArtifactDraftEditorProps {
   readonly onInitialDraftConsumed?: (artifactId: string) => void
   readonly initialDirtyBlocks?: DraftDirtyBlockMap
   readonly onDirtyBlocksChange?: (dirtyBlocks: DraftDirtyBlockMap, artifactId: string) => void
+  /** A save finished after this editor was gone: the text it saved, by block id. */
+  readonly onSavedAfterLeaving?: (artifactId: string, savedText: Readonly<Record<string, string>>) => void
   readonly onDirtyChange?: (dirty: boolean) => void
   readonly onPublished?: (newRevision: number) => void
   readonly onClose: () => void
@@ -459,6 +461,7 @@ export function ArtifactDraftEditor({
   onInitialDraftConsumed,
   initialDirtyBlocks,
   onDirtyBlocksChange,
+  onSavedAfterLeaving,
   onDirtyChange,
   onPublished,
   onClose,
@@ -673,7 +676,12 @@ export function ArtifactDraftEditor({
         ops,
         answering: opts?.answering ?? null,
       })
-      if (!mountedRef.current) return 'error'
+      if (!mountedRef.current) {
+        if (res.ok && res.value.status === 'saved' && opts?.submittedDirtyTextByBlock) {
+          onSavedAfterLeaving?.(artifactId, opts.submittedDirtyTextByBlock)
+        }
+        return 'error'
+      }
       if (!res.ok) {
         setSaveError(res.error.message)
         return 'error'
@@ -854,7 +862,7 @@ export function ArtifactDraftEditor({
     } finally {
       if (mountedRef.current) setSaving(false)
     }
-  }, [artifactId, applyDraftView, loadOrOpen, syncFromServer])
+  }, [artifactId, applyDraftView, loadOrOpen, onSavedAfterLeaving, syncFromServer])
 
   // Multi-file upload queue inserting Media blocks sequentially without aborting
   // subsequent files while an earlier file's save request is in flight.

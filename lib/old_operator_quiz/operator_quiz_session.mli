@@ -1,0 +1,70 @@
+(** Sessions: a fold of the log. Nothing else is stored about a session.
+    Whether an answered session is graded is derived by
+    {!Operator_quiz_grading} from its verdicts. *)
+
+module Event = Operator_quiz_event
+
+type state =
+  | Writing
+  | Asked
+  | Answered of Event.Answer_received.t
+  | Failed of Operator_quiz_parts.Failure.t
+  | Superseded of string  (** by the session opened next, while this one was writing *)
+
+type t = private {
+  session_id : string;
+  action_request_id : string;
+  questions : int;
+  grants : Addon_records.Grant.t list;
+  language : string;
+  opened_at : float;
+  state : state;
+  material : Event.Material_read.t list;
+  requests : Event.Exact_requested.t list;
+  rejected : Event.Draft_rejected.t list;
+  posed : Event.Posed.t list;
+  grading : Event.grading list;  (** in log order *)
+  history_scope : Operator_quiz_parts.History_scope.t option;
+      (** of the latest exact request, when its context was recorded; never
+          read from the request's wire body *)
+}
+(** Every list is in log order. Only {!fold} makes one. *)
+
+val fold : Event.t list -> (t list, [> Addon_records.Errors.log_error ]) result
+(** Sessions in the order they were opened. History that contradicts
+    itself, an event for a session that cannot take it, is refused in the
+    0.6.x Python worker's words: the package wrote it, so a reader that
+    skipped it would hide a fault. Opening a session supersedes the one
+    still writing.
+    A choice answer to a question asked with a rubric is refused. *)
+
+val state_name : state -> string
+(** ["writing"], ["asked"], ["answered"], ["failed"] or ["superseded"]. *)
+
+val answer : t -> Event.Answer_received.t option
+val failure : t -> Operator_quiz_parts.Failure.t option
+val superseded_by : t -> string option
+
+val ask_id : t -> string option
+(** The ask its questions were posed under, once one was posed. *)
+
+val grading_of : t -> string -> Event.grading list
+(** The grading events of one question, in log order. *)
+
+val judgments_of : t -> string -> Event.Judged.t list
+val disputes_of : t -> string -> Event.Disputed.t list
+
+val outstanding_grade : t -> string -> Event.Grade_requested.t option
+(** The question's grade request that has no result yet: the last of its
+    grading events, when that is a request. *)
+
+type dispute_standing =
+  | Disputable of { posed : Event.Posed.t; answer : Event.Answer_received.t }
+      (** with what a grade request reads *)
+  | Not_answered  (** the session has no answer, or did not pose the question *)
+  | Grade_waiting of string  (** the request id with no result yet *)
+
+val dispute_standing : t -> string -> dispute_standing
+(** Whether the operator may dispute this question's grade. The flow takes
+    a dispute and the projection offers one by this rule alone, so a row
+    never offers a dispute the flow refuses. *)

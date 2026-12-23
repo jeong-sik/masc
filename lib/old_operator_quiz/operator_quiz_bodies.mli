@@ -1,0 +1,64 @@
+(** The bodies of the requests the quiz lists for the host: the author and
+    grade exact requests and the ask. A body is a function of the session
+    and what it read, so a restarted worker writes the same bytes, and the
+    digest the log names stays the digest of the kept body. *)
+
+module Event = Operator_quiz_event
+module Material = Addon_records.Material
+
+type prompts = { author : string; grade : string }
+(** The system prompts of the two exact outputs. *)
+
+val session_id_of : string -> string
+(** ["s-"] and the first 16 hex digits of the SHA-256 of the compose
+    action's request id: the session that action opens. *)
+
+val author_request_id : Operator_quiz_session.t -> string
+(** [<session>-author-<n>], where [n] counts the session's exact requests
+    so far. *)
+
+val author_body :
+  prompt:string ->
+  Operator_quiz_session.t ->
+  history:Operator_quiz_grading.item list ->
+  scope:Operator_quiz_parts.History_scope.t ->
+  Material.t list ->
+  (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
+(** The session's next author request, {!author_request_id}. Its one user
+    message is the JSON
+    payload, keys sorted: the language, the question count, the history
+    scope, the material records and the review items of [history] ([All])
+    or only those whose latest attempt is a miss ([Open_debt_only]). A
+    payload that cannot be written as UTF-8 JSON is a [`Log_error]. *)
+
+type author_payload = { material : Material.t list; history_scope : Operator_quiz_parts.History_scope.t }
+
+val author_payload : Yojson.Safe.t -> (author_payload, [> Addon_records.Errors.log_error ]) result
+(** What a kept author request carried: its material and history scope,
+    read back from the user message. *)
+
+type dispute = { note : string; prior : Operator_quiz_grading.verdict; records : Material.t list }
+(** The operator's words, the verdict they dispute, and the records the
+    question cites, as this package read them. *)
+
+val grade_request_id : Operator_quiz_session.t -> Event.Posed.t -> string
+(** [<ask>-grade-<question>-<n>], where [n] counts the question's grade
+    requests so far. *)
+
+val grade_body :
+  prompt:string ->
+  Operator_quiz_session.t ->
+  Event.Posed.t ->
+  Operator_quiz_parts.Response.t ->
+  dispute:dispute option ->
+  (Yojson.Safe.t, [> Addon_records.Errors.log_error ]) result
+(** A grade request for one answered question, {!grade_request_id}. The
+    payload holds the question as asked, the expected
+    answer (the labels of the key's choices, or the rubric's points), the
+    sources with their quotes, the answer, the judgments the question has,
+    and the dispute or null. A posed question without [header], [prompt],
+    [mode] or [choices], or a key naming no choice, is a [`Log_error]. *)
+
+val ask : ask_id:string -> Event.Posed.t list -> Yojson.Safe.t
+(** [{"kind": "ask", "request_id", "questions"}]: the questions as posed,
+    which hold no key and no source. *)

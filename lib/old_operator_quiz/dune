@@ -1,0 +1,4 @@
+(include_subdirs no)
+(library
+ (name old_operator_quiz)
+ (libraries masc.result_list digestif masc.addon_records masc.iana_zone yojson))

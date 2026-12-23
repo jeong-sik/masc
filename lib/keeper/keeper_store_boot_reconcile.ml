@@ -293,28 +293,6 @@ let admit ~accept_quarantine examination =
   | (_ :: _ as mandatory), _, (true | false) -> Error (mandatory @ undecodable)
 ;;
 
-let admit_after_recovery ~recovery_refusals ~accept_quarantine examination =
-  let admitted = admit ~accept_quarantine examination in
-  match recovery_refusals, admitted with
-  | [], result -> result
-  | _ :: _, Ok admitted ->
-    let undecodable = List.map (fun row -> Undecodable row) admitted.undecodable in
-    Error (recovery_refusals @ undecodable)
-  | _ :: _, Error refusals ->
-    let duplicated = function
-      | Unreadable failure ->
-        List.exists (function
-          | Unreadable original ->
-            original.store=failure.store && original.keeper=failure.keeper && original.path=failure.path
-          | Undecodable _ | Discovery_failed _ | Quarantine_failed _ -> false) recovery_refusals
-      | Discovery_failed failure ->
-        List.exists (function
-          | Discovery_failed original -> original.store=failure.store && original.path=failure.path
-          | Undecodable _ | Unreadable _ | Quarantine_failed _ -> false) recovery_refusals
-      | Undecodable _ | Quarantine_failed _ -> false in
-    Error (recovery_refusals @ List.filter (fun refusal -> not (duplicated refusal)) refusals)
-;;
-
 (* The flag by which an operator accepts quarantine, on [masc start] and on
    [masc restart]. Those commands parse this spelling, so the refusal offers
    the flag they take. *)

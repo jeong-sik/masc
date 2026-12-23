@@ -1578,13 +1578,13 @@ let test_history_snapshot_id_containment () =
       check bool "file outside the session dir survives" true
         (Sys.file_exists outside);
       match
-        Keeper_checkpoint_store.load_agent_core_history_file ~session_dir
-          ~snapshot_id:escape
+        Keeper_checkpoint_store.summarize_agent_core_history_file ~session_dir
+          ~snapshot_id:escape ~latest:(fun _ -> None)
       with
       | Error Keeper_checkpoint_store.Not_found -> ()
-      | Ok _ -> fail "escaping snapshot_id load succeeded"
+      | Ok _ -> fail "escaping snapshot_id read succeeded"
       | Error _ ->
-        fail "escaping snapshot_id load returned a non-Not_found error")
+        fail "escaping snapshot_id read returned a non-Not_found error")
 
 let test_invalid_existing_checkpoint_fails_closed () =
   let session_dir = temp_dir () in

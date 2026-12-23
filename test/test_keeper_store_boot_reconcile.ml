@@ -279,16 +279,7 @@ let test_admit_refuses_only_undecodable_without_the_flag () =
    | Ok admitted ->
      check int "the flag lets the undecodable store through to quarantine" 1
        (List.length admitted.R.undecodable)
-   | Error _ -> fail "the flag did not admit the quarantine");
-  let recovery = R.Unreadable
-    {store=D.Refusing.Memory_current;keeper="other";path="/w/other.memory-current.json";
-     error="publication recovery unavailable"} in
-  List.iter (fun accept_quarantine ->
-    match R.admit_after_recovery ~recovery_refusals:[recovery] ~accept_quarantine broken with
-    | Error [R.Unreadable _; R.Undecodable row] ->
-      check string "the separate decode rejection remains visible" "sound" row.keeper
-    | Error _ | Ok _ -> fail "recovery failure must also report the blocked quarantine")
-    [false;true]
+   | Error _ -> fail "the flag did not admit the quarantine")
 ;;
 
 let test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves () =

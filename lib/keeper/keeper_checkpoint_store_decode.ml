@@ -1,6 +1,5 @@
 open Printf
 module Objects = Agent_core.Checkpoint_objects
-open Keeper_checkpoint_store_history_files
 
 (* Checkpoint payloads serialize to 0.7-1.4MB (see the [~pretty:false] note on
    [Keeper_fs.save_json_durable_atomic]). Encoding or decoding one on the
@@ -173,23 +172,3 @@ let read_checkpoint_bytes ~(session_dir : string) path : (string, checkpoint_loa
   | Ok None -> Error Not_found
   | Error error -> Error (classify_owned_read_error error)
 
-let load_agent_core_history_file ~(session_dir : string) ~(snapshot_id : string) :
-    (Agent_core.Checkpoint.t, checkpoint_load_error) result =
-  (* [snapshot_id] reaches this entry point from the dashboard HTTP
-     surface; a non-segment id ("../..") would read outside the session
-     directory, so it is refused as absent before any filesystem access. *)
-  if not (leaf_is_real_segment snapshot_id) then Error Not_found
-  else (
-    let path = agent_core_history_path ~session_dir ~snapshot_id in
-    if Fs_compat.file_exists path then
-      try
-        match read_checkpoint_bytes ~session_dir path with
-        | Error e -> Error e
-        | Ok bytes ->
-          (match decode_head_read_only_off_scheduler ~session_dir bytes with
-           | Ok (_head, ckpt) -> Ok ckpt
-           | Error e -> Error (classify_objects_error e))
-      with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn -> Error (Io_error (Printexc.to_string exn))
-    else Error Not_found)

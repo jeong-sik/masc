@@ -233,19 +233,9 @@ val replay_position_to_yojson : replay_position -> Yojson.Safe.t
     response field cannot be absent the way a request field can, so
     [Whole_turn] is [`Null] and [After_seq n] is [`Int n]. *)
 
-val replay_position_of_yojson : Yojson.Safe.t -> replay_position option
-(** Inverse of {!replay_position_to_yojson}, for a client reading a page:
-    [`Null] is [Whole_turn], [`Int n] with [n >= 0] is [After_seq n], anything
-    else is [None]. *)
-
 val seq_is_after : replay_position -> int -> bool
 (** Whether an entry with this seq lies past the position: every seq for
     [Whole_turn], [seq > held] for [After_seq held]. *)
-
-val replay_position_advance : replay_position -> int -> replay_position
-(** The position after an entry with this seq was received: [After_seq seq]
-    when it lies past the position ({!seq_is_after}), the position unchanged
-    otherwise. *)
 
 (** {1 Page} *)
 

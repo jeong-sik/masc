@@ -62,7 +62,8 @@ export interface WorkspaceNavDef {
   readonly shortLabelCopy?: BilingualCopy
   readonly trunkKey?: '1' | '2' | '3' | '4' | '5'
   readonly shortcut?: string
-  readonly section: 'trunk' | 'footer'
+  /** `null` for a workspace that only its address opens: it is in no menu. */
+  readonly section: 'trunk' | 'footer' | null
   readonly defaultPath: string
   readonly access: RouteAccess
   readonly supportsTimeWindow?: boolean
@@ -311,6 +312,17 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'model-lanes', label: '런타임', labelCopy: NAV_SUBTAB_COPY['model-lanes'], path: ROUTE.runtimeLanes, access: 'member', activeSubroutes: ['model-lanes', 'tools', 'prompts', 'config'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'sandboxes', label: '인프라', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'member', activeSubroutes: ['sandboxes', 'repos', 'logs'], defaultProvenance: 'SYNCED' },
     ],
+  },
+  {
+    id: 'models',
+    label: 'Models',
+    labelCopy: NAV_TRUNK_COPY.models,
+    shortLabel: 'Models',
+    section: null,
+    defaultPath: ROUTE.models,
+    access: 'admin',
+    defaultProvenance: 'SYNCED',
+    subtabs: [],
   },
   {
     id: 'settings',
@@ -634,6 +646,18 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
       access: tab.access,
       supportsTimeWindow: tab.supportsTimeWindow === true,
       defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
+    }
+  }
+
+  if (head === 'models') {
+    return {
+      path: ROUTE.models,
+      workspace: 'models',
+      subroute: 'models',
+      query,
+      access: 'admin',
+      supportsTimeWindow: false,
+      defaultProvenance: 'SYNCED',
     }
   }
 

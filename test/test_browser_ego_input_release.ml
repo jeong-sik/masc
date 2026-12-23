@@ -144,6 +144,8 @@ let describe = function
   | Held_by_script_report -> "the script reports a held input"
 
 end
+let generations = ref 0
+let fresh_generation () = incr generations; Printf.sprintf "generation-%d" !generations
 module Old_input = struct
 type scope = Page_scope | Space_scope
 type pending = {generation:string;command_id:string;page_label:string;scope:scope}
@@ -167,7 +169,7 @@ let begin_holding t ~scope ~page_label =
     let previous=match t.state with
       | Available ready -> ready
       | Pending {pending;_} -> Release_uncertain pending in
-    let generation=Uuidm.(to_string (v4_gen (Random.State.make_self_init ()) ())) in
+    let generation=fresh_generation () in
     let pending={generation;command_id;page_label;scope} in
     t.state <- Pending {pending;previous};
     Ok pending

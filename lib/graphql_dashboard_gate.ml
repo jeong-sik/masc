@@ -12,8 +12,16 @@ module Channel = Keeper_continuation_channel
 module Registry = Runtime_exact_output_registry
 open Result.Syntax
 
+(* Whose rows a caller gets. One that may decide requests sees every Keeper's:
+   an admin does not read a person's own Keeper, and still decides what that
+   Keeper asks. Anyone else sees the rows of the Keepers it may read. *)
+type reader =
+  | Decides_requests
+  | Reads_keepers of (string -> bool)
+
 type authorized =
   { config : Workspace.config
+  ; reader : reader
   }
 
 let gate_note =
@@ -602,10 +610,18 @@ let read_hitl_status ~base_path ~force : hitl_status =
   }
 ;;
 
-let read_approval_queue ~base_path ~now_ts : queue_result =
+let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
   match Keeper_approval_queue.list_pending_entries_for_workspace ~base_path with
   | Ok entries ->
     let waits_for_person = Keeper_gate_person.waits_for_person ~base_path in
+    let shown =
+      match reader with
+      | Decides_requests -> entries
+      | Reads_keepers reads_keeper ->
+        List.filter
+          (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
+          entries
+    in
     let items =
       List.map
         (fun (entry : Rules_types.pending_approval) ->
@@ -613,7 +629,7 @@ let read_approval_queue ~base_path ~now_ts : queue_result =
            ; waiting_sec = now_ts -. entry.requested_at
            ; waits_for_person = waits_for_person entry
            })
-        entries
+        shown
     in
     Queue_ready items
   | Error error ->
@@ -709,6 +725,68 @@ let capture_audit_stamps ~audit_dir ~month_dir ~today_path =
   dir_stamp, month_stamp, today_stamp
 ;;
 
+let unread_history detail : Audit.read_error =
+  { stage = Audit.List_recent_resolved; detail }
+;;
+
+let decode_history (history : (Audit.resolved_history, Audit.read_error) result) :
+    (resolved_ready, Audit.read_error) result =
+  Result.bind history (fun (history : Audit.resolved_history) ->
+    match decode_resolved_rows history.resolved_rows with
+    | Error detail -> Error (unread_history detail)
+    | Ok items ->
+      Ok
+        { items
+        ; page =
+            { returned = List.length items
+            ; matched = history.resolved_matched
+            ; limit = history.resolved_limit
+            ; window_minutes = history.resolved_window_minutes
+            ; truncated = history.resolved_matched > history.resolved_limit
+            ; scan_exhausted = history.resolved_scan_exhausted
+            }
+        })
+;;
+
+let resolved_unavailable ~base_path (error : Audit.read_error) =
+  Log.Keeper.warn
+    "graphql.dashboardGate: recent resolved unavailable base_path=%s: %s"
+    base_path
+    (Audit.read_error_to_string error);
+  Resolved_unavailable
+    { stage = error.stage
+    ; error =
+        sanitize_workspace_detail
+          ~base_path
+          ~fallback:"approval audit store unavailable"
+          error.detail
+    }
+;;
+
+(* The decisions of the Keepers this reader may read. The bounds count their
+   rows alone, so neither the counts nor the cut-off tell of anyone else's. *)
+let read_recent_resolved_of ~(config : Workspace.config) ~now_ts ~limit ~window_minutes
+      ~reads_keeper : resolved_result =
+  let base_path = config.base_path in
+  let names =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_meta_store.persisted_keeper_names_read_only_result config)
+  in
+  let history =
+    match names with
+    | Error detail -> Error (unread_history detail)
+    | Ok names ->
+      let keepers = List.filter reads_keeper names in
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Audit.list_recent_resolved_for_keepers
+          ~base_path ~now_ts ~keepers ~limit ~window_minutes
+        |> decode_history)
+  in
+  match history with
+  | Ok value -> Resolved_ready value
+  | Error error -> resolved_unavailable ~base_path error
+;;
+
 let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force :
     resolved_result =
   let audit_dir, month_dir, today_path = audit_paths ~base_path ~now_ts in
@@ -751,32 +829,8 @@ let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force :
     ignore (Atomic.fetch_and_add recent_resolved_cache_misses_count 1);
     let computed =
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        match
-          Audit.list_recent_resolved
-            ~base_path
-            ~now_ts
-            ~limit
-            ~window_minutes
-            ()
-        with
-        | Error error -> Error error
-        | Ok history ->
-          (match decode_resolved_rows history.resolved_rows with
-           | Error detail ->
-             Error
-               ({ Audit.stage = Audit.List_recent_resolved; detail }
-                 : Audit.read_error)
-           | Ok items ->
-             let page =
-               { returned = List.length items
-               ; matched = history.resolved_matched
-               ; limit = history.resolved_limit
-               ; window_minutes = history.resolved_window_minutes
-               ; truncated = history.resolved_matched > history.resolved_limit
-               ; scan_exhausted = history.resolved_scan_exhausted
-               }
-             in
-             Ok { items; page }))
+        Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
+        |> decode_history)
     in
     (match computed with
      | Ok value ->
@@ -822,28 +876,31 @@ let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force :
      | Error error ->
        Stdlib.Mutex.protect resolved_cache_mu (fun () ->
          Hashtbl.remove resolved_cache key);
-       Log.Keeper.warn
-         "graphql.dashboardGate: recent resolved unavailable base_path=%s: %s"
-         base_path
-         (Audit.read_error_to_string error);
-       Resolved_unavailable
-         { stage = error.stage
-         ; error =
-             sanitize_workspace_detail
-               ~base_path
-               ~fallback:"approval audit store unavailable"
-               error.detail
-         })
+       resolved_unavailable ~base_path error)
 ;;
 
-let read_snapshot ~base_path ~limit ~window_minutes ~force : gate_snapshot =
+let read_snapshot { config; reader } ~limit ~window_minutes ~force : gate_snapshot =
   Eio_guard.check_if_ready ();
+  let base_path = config.Workspace.base_path in
   let now_ts = Unix.gettimeofday () in
-  let approval_queue = read_approval_queue ~base_path ~now_ts in
+  let approval_queue = read_approval_queue ~base_path ~now_ts ~reader in
   let recent_resolved =
-    read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force
+    match reader with
+    | Decides_requests ->
+      read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force
+    | Reads_keepers reads_keeper ->
+      read_recent_resolved_of ~config ~now_ts ~limit ~window_minutes ~reads_keeper
   in
-  let approval_rules = read_approval_rules ~base_path ~force in
+  let approval_rules =
+    match reader, read_approval_rules ~base_path ~force with
+    | Decides_requests, rules -> rules
+    | Reads_keepers _, (Rules_unavailable _ as unavailable) -> unavailable
+    | Reads_keepers reads_keeper, Rules_ready rules ->
+      Rules_ready
+        (List.filter
+           (fun (rule : Rules_types.approval_rule) -> reads_keeper rule.keeper_name)
+           rules)
+  in
   let hitl = read_hitl_status ~base_path ~force in
   { generated_at = Masc_domain.now_iso ()
   ; note = gate_note
@@ -2069,11 +2126,10 @@ let make_fields (type ctx)
         let* auth =
           authorize info.Schema.ctx ~parent:"Query" ~field:"dashboardGate"
         in
-        let base_path = auth.config.Workspace.base_path in
         let force = Option.value force ~default:false in
         let limit = resolve_limit limit in
         let window_minutes = resolve_window_minutes window_minutes in
-        Ok (read_snapshot ~base_path ~limit ~window_minutes ~force))
+        Ok (read_snapshot auth ~limit ~window_minutes ~force))
   in
   [ dashboard_gate_field ]
 ;;

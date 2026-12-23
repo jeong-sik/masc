@@ -1524,11 +1524,7 @@ let open_inline_modal (m : Model.t) kind =
         in
         { modal with fields }
     | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
-        let models =
-          match Account_store.integration_by_id ~integration_id m.account with
-          | Some { models; _ } -> models
-          | None -> []
-        in
+        let models = Account_store.models_of ~integration_id m.account in
         let offered = List.map (fun (entry : Wire_account.person_model) -> entry.model) models in
         let checked =
           Account_store.runtimes_for_account ~provider_account_id m.account

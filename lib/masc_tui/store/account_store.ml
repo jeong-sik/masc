@@ -390,6 +390,11 @@ let integration_by_id ~integration_id t =
       String.equal it.integration_id integration_id)
     (integrations_list t)
 
+let models_of ~integration_id t =
+  match integration_by_id ~integration_id t with
+  | Some { models; _ } -> models
+  | None -> []
+
 let index_of_row ~rows row =
   let rec go i = function
     | [] -> None

@@ -3363,11 +3363,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Some Discord_reply_store.Content | None -> None)
                     | Nav.Discord_reply_form _, None -> None
                     | Nav.Ma_provider_verify_form { integration_id; _ }, Some { key; value; _ } ->
-                        let models =
-                          match Account_store.integration_by_id ~integration_id m.account with
-                          | Some { models; _ } -> models
-                          | None -> []
-                        in
+                        let models = Account_store.models_of ~integration_id m.account in
                         cycle_in
                           (Account_check_form.choices ~models ~key modal)
                           (String.trim value)

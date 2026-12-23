@@ -2111,11 +2111,7 @@ let submit_inline_modal ~now (m : Model.t) =
                       };
                   ] )
           | Nav.Ma_provider_verify_form { provider_account_id; integration_id } -> (
-              let models =
-                match Account_store.integration_by_id ~integration_id m.account with
-                | Some { models; _ } -> models
-                | None -> []
-              in
+              let models = Account_store.models_of ~integration_id m.account in
               match Account_check_form.chosen ~models modal with
               | Error reason -> set_modal_error (Say.resolve m.lang reason)
               | Ok { model; effort; thinking } -> (

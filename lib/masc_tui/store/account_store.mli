@@ -160,6 +160,9 @@ val unread_reason : Wire_account.runtime_unread_reason -> Say.t
 val integration_by_id :
   integration_id:string -> t -> Wire_account.person_integration option
 
+val models_of : integration_id:string -> t -> Wire_account.person_model list
+(** The models to offer of a service; none while the list is not read. *)
+
 val move_selection : rows:account_row list -> delta:int -> t -> t
 (** Move the cursor [delta] rows within [rows], clamped to the ends. *)
 

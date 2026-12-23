@@ -1426,7 +1426,19 @@ let always_there =
                                                 ((fun p->1+2*p) 1))
                                                 ((fun p->2*p) ((fun p->1+2*p)
                                                 ((fun p->2*p) ((fun p->2*p)
-                                                ((fun p->1+2*p) 1)))))) :: [])))))
+                                                ((fun p->1+2*p) 1)))))) :: (
+  (moves0 ((fun p->1+2*p) ((fun p->1+2*p) ((fun p->2*p) ((fun p->1+2*p)
+    ((fun p->1+2*p) ((fun p->2*p) ((fun p->1+2*p) 1))))))) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p) 1)))) ((fun p->2*p)
+    ((fun p->2*p) ((fun p->2*p) ((fun p->1+2*p) ((fun p->2*p) ((fun p->2*p)
+    ((fun p->1+2*p) 1)))))))) :: ((moves0 ((fun p->1+2*p) ((fun p->2*p)
+                                    ((fun p->1+2*p) ((fun p->1+2*p)
+                                    ((fun p->1+2*p) ((fun p->2*p)
+                                    ((fun p->1+2*p) 1))))))) ((fun p->1+2*p)
+                                    ((fun p->1+2*p) ((fun p->1+2*p) 1)))
+                                    ((fun p->2*p) ((fun p->2*p) ((fun p->2*p)
+                                    ((fun p->1+2*p) ((fun p->2*p)
+                                    ((fun p->2*p) ((fun p->1+2*p) 1)))))))) :: [])))))))
 
 (** val entry : 'a1 list -> int -> 'a1 option **)
 

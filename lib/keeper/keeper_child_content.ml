@@ -256,10 +256,7 @@ let prepare ~keeper_name ~source ~attempt ~redact_text observation =
           | Command_inherited witness -> Command_inherited_parent_input {stamp_uuid=witness.stamp_uuid} in
         bound.content,Original_parent_input evidence
     | Child_rejected {content;reason} -> content,Parent_input_refused reason in
-  let source=match source with
-    | Keeper_native_task_journal.Operation operation_id -> Runtime_native_tasks.Operation
-        {operation_id=Keeper_chat_operation.Operation_id.to_string operation_id}
-    | Autonomous_turn turn_ref -> Runtime_native_tasks.Autonomous_turn {turn_ref=Ids.Turn_ref.to_string turn_ref} in
+  let source=Keeper_native_task_journal.observed_source source in
   let ticket=content.invocation in
   let origin={keeper_name;source;attempt;invocation={Runtime_native_tasks.receiver_generation=ticket.receiver_generation;
     session_id=ticket.session_id;client_uuid=ticket.client_uuid}} in

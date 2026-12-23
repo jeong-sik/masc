@@ -98,8 +98,6 @@ type inline_action_kind =
   | Goal_confirmation_proof
   | Memory_act_form
   | Wiki_edit_form
-  | Setup_account_key_form
-  | Setup_login_start_form
   | Board_comment of { post_id : string; parent_id : string option }
   | Github_token_form of string
   | Code_finder_form

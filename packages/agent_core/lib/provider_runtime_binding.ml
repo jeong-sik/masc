@@ -1,6 +1,5 @@
 (** Read-only runtime provider bindings. *)
 
-module PR = Llm_provider.Provider_registry
 module PConfig = Llm_provider.Provider_config
 module PD = Llm_provider.Catalog_snapshot
 
@@ -24,8 +23,6 @@ type t =
   ; discovery_timeout_s : float option
   ; max_context : int option
   ; capabilities : capabilities option
-  ; available : bool
-  ; credential_scope : string option
   ; declarations : PD.t
   }
 
@@ -39,16 +36,14 @@ let trim_non_empty value =
 let binding_of_declaration declarations (entry : PD.entry) =
   let auth = match entry.authentication with
     | PD.No_auth -> No_auth
-    | Caller_api_key | Api_key_env _ -> Api_key
-    | Setup_token_env _ -> Setup_token in
+    | Caller_api_key -> Api_key in
   { id=normalize entry.id;aliases=List.map normalize entry.aliases;kind=entry.kind;base_url=entry.base_url;
     request_path=entry.request_path;
     requires_api_key=PD.requires_api_key entry.authentication;auth;
     default_model=entry.default_model;discovery_timeout_s=entry.discovery_timeout_s;
     max_context=entry.max_context;
     capabilities=entry.capabilities;
-    available=PR.authentication_available entry.authentication;
-    credential_scope=entry.credential_scope;declarations }
+    declarations }
 ;;
 
 let all_from_declarations declarations =
@@ -108,6 +103,6 @@ let to_provider_config ?model binding =
          ?max_context
          ()
        |> PConfig.with_binding_policy ~authentication:binding.auth
-            ~credential_scope:binding.credential_scope policy)
+            ~credential_scope:None policy)
     (resolve_model binding ~requested_model:model)
 ;;

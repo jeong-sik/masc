@@ -554,7 +554,7 @@ let complete_stream_http
          the final chunk. stream_acc (which only sees content/tool deltas)
          cannot capture either, so we trap them here and patch the
          finalised response below. *)
-          let provider = Provider_registry.provider_name_of_config config in
+          let provider = Provider_config.string_of_provider_kind config.kind in
           let model = config.model_id in
           let active_wire_format =
             match http_codec with

@@ -1786,8 +1786,8 @@ thinking_control_format = "chat_template_kwargs"
        match Model_catalog.load_file path with
        | Error msg -> Alcotest.failf "model catalog parse error: %s" msg
        | Ok catalog ->
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog manifest))) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((Model_catalog.with_model_overrides catalog manifest)))));
          Fun.protect
            ~finally:(fun () -> isolate_ambient_runtime_sources ())
            (fun () ->
@@ -1829,7 +1829,7 @@ thinking_control_token = "<|provider|>"
            Llm_provider.Catalog_snapshot.publish previous_catalog
          in
          Fun.protect ~finally:restore (fun () ->
-           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
            (match
               Capabilities.for_provider_model_id
                 ~wire:None
@@ -2711,7 +2711,7 @@ reasoning_replay = "preserve_always"
            Llm_provider.Catalog_snapshot.publish previous_catalog
          in
          Fun.protect ~finally:restore (fun () ->
-           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+           (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
            let catalog_caps =
              match Capabilities.for_model_id "parity-model" with
              | Some caps -> caps
@@ -2873,7 +2873,7 @@ accepted_reasoning_efforts = ["high"]
         (fun () ->
           match Model_catalog.load_file path with
           | Error detail -> fail detail
-          | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))); f ()))
+          | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); f ()))
 ;;
 
 let test_a_bare_row_outranks_the_provider_base () =

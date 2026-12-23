@@ -597,7 +597,7 @@ let test_shared_model_provider_outcomes ~stream () =
     in
     let result = outcome.Completion_outcome.result in
     check bool "transport result" (Result.is_ok response) (Result.is_ok result);
-    Provider_registry.provider_name_of_config config
+    Provider_config.string_of_provider_kind config.kind
   in
   let good = complete Provider_config.OpenAI_compat (Ok (make_response ~usage:(make_usage ()) ())) in
   let failed = complete Provider_config.Anthropic
@@ -848,7 +848,7 @@ let test_custom_stream_interval_observer () =
            | Standalone_metrics -> fail "lost caller metrics"
            | Caller_observes_stream observe ->
              observe
-               ~provider:(Provider_registry.provider_name_of_config request.config)
+               ~provider:(Provider_config.string_of_provider_kind request.config.kind)
                ~model_id:request.config.model_id ~chunk_index:1 ~inter_chunk_ms:3.);
           Ok response)
       }

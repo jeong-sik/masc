@@ -228,7 +228,7 @@ reasoning_streaming_format = "delta:reasoning_content"
   (match Llm_provider.Model_catalog.load_file catalog_path with
    | Ok models ->
      Llm_provider.Catalog_snapshot.publish
-       (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None)
+       (Masc_test_deps.admit_catalogs ~models:(Some models))
    | Error detail -> fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path

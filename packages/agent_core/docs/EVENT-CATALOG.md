@@ -320,7 +320,7 @@ It builds the payloads directly and makes no LLM call.
 1. **Hosted API**: create `lib/llm_provider/backend_<name>.ml` implementing
    the same normalized streaming interface (`Types.sse_event` output).
    OpenAI-compatible endpoints don't need a new backend module — declare
-   the endpoint in `Llm_provider.Provider_registry`/`Provider_catalog`, then
+   the endpoint as a `[[providers]]` row of `models.toml`, then
    pass the resulting exact `Provider_config.t` to
    `Agent.options.provider_config`.
 2. **SSE normalization**: map the provider's wire events to

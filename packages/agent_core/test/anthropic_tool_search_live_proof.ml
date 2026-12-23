@@ -142,7 +142,7 @@ let () =
   (match Llm_provider.Model_catalog.load_default () with
    | Ok catalog ->
      Llm_provider.Catalog_snapshot.publish
-       (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
+       (Agent_core_test_deps.admit_catalogs ~models:(Some catalog))
    | Error detail -> fail "catalog" detail);
   let config = base_config ~api_key ~model_id in
   if not (Provider_config.supports_deferred_tool_loading config)

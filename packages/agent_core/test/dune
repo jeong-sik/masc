@@ -152,10 +152,8 @@
   test_provider
   test_provider_admission
   test_provider_failure_attribution
-  test_provider_catalog_coverage
   test_provider_config
   test_provider_runtime_binding
-  test_provider_registry
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -263,10 +261,8 @@
   test_provider
   test_provider_admission
   test_provider_failure_attribution
-  test_provider_catalog_coverage
   test_provider_config
   test_provider_runtime_binding
-  test_provider_registry
   test_raw_trace
   test_raw_trace_deep
   test_retry

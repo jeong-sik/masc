@@ -1020,7 +1020,7 @@ let serialization_observation
   =
   { Request_wire_observer.phase = Pre_dispatch_serialization
   ; capture_id
-  ; provider = Provider_registry.provider_name_of_config config
+  ; provider = Provider_config.string_of_provider_kind config.kind
   ; model = config.model_id
   ; http_codec = Provider_http_codec.fingerprint_tag serialized.http_codec
   ; stream
@@ -1061,7 +1061,7 @@ let%test "the final request carries the digest of the bytes it sends" =
          && (serialization_observation ~capture_id:None ~config ~stream serialized)
             = Request_wire_observer.observation
                 ~capture_id:None
-                ~provider:(Provider_registry.provider_name_of_config config)
+                ~provider:(Provider_config.string_of_provider_kind config.kind)
                 ~model:config.model_id
                 ~http_codec:(Provider_http_codec.fingerprint_tag serialized.http_codec)
                 ~stream

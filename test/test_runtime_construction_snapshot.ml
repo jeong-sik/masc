@@ -80,7 +80,7 @@ let with_reload ~before ~after inspect =
       Unix.chmod path 0o600;
       Out_channel.with_open_bin path (fun out ->
         output_string out "construction-fixture-key\n");
-      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog before))) ~providers:(None)));
+      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog before)))));
       let cfg, binding = configuration path in
       (* Warm the immutable declarations before forking. Every operation in
          the constructor before the owned File read is synchronous. Fork runs
@@ -98,7 +98,7 @@ let with_reload ~before ~after inspect =
           check bool "construction started before catalog reload" true !started;
           check bool "File materialization suspended before returning" true
             (Option.is_none (Eio.Promise.peek selected));
-          (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog after))) ~providers:(None)));
+          (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog after)))));
           let selected = Eio.Promise.await_exn selected in
           check string "the real owned File credential was materialized"
             "construction-fixture-key" (selected.Config.api_key :> string);

@@ -37,7 +37,6 @@
   request_wire
   http_retry_after
   provider_admission_state
-  provider_registry_state
   exact_output_catalog_binding
   exact_output_resolver
   exact_output_execution

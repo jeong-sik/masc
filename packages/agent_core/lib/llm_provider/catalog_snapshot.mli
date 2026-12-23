@@ -4,8 +4,6 @@
 type authentication =
   | No_auth
   | Caller_api_key
-  | Api_key_env of string
-  | Setup_token_env of string
 
 type entry =
   { id : string
@@ -20,7 +18,6 @@ type entry =
   ; capabilities : Capability_profile.capabilities option
     (** [None] is an explicit models-only declaration. Unknown models acquire
         no provider preset; it is never a missing-field fallback. *)
-  ; credential_scope : string option
   }
 
 type error =
@@ -29,27 +26,16 @@ type error =
 val error_to_string : error -> string
 type t
 
-val of_catalogs :
-  models:Model_catalog.t option -> providers:Provider_catalog.t option ->
-  (t, error) result
-(** Admit the complete pair without reading or changing global state. An
-    explicit provider overlay replaces the whole same canonical seed id,
-    including its old aliases. Reject remaining identity collisions.
-    Capability declarations have already been decoded to closed presets or an
-    explicit models-only choice. [models=None] captures absent model facts;
-    [providers=None] means no JSON overlay. Neither selects a fallback. *)
+val of_model_catalog : Model_catalog.t option -> (t, error) result
+(** Admit the providers a model catalog declares, without reading or changing
+    global state. An identity two providers share is refused. [None] captures
+    absent model facts; it does not select a fallback. *)
 
 val models : t -> Model_catalog.t option
 val model_catalog_for_provider :
   t -> Model_catalog.provider_reference -> Model_catalog.t option
 (** Exact model lookup view using only this admitted provider's aliases and
-    bare-row permissions. Raw id-based observations do not acquire the JSON
-    provider's capability profile or credentials. Anonymous wires retain their
-    protocol scope. Removed aliases retain only exact custom scoped rows. *)
-val sources : t -> Model_catalog.t option * Provider_catalog.t option
-(** The immutable explicit input pair owned by this selection, for callers
-    preparing another complete configuration. This does not read global state,
-    interpret policy again or permit either input to be changed in place. *)
+    bare-row permissions. Anonymous wires retain their protocol scope. *)
 val entries : t -> entry list
 (** Preserve admitted declaration order and spelling. *)
 val find : t -> string -> entry option
@@ -62,16 +48,6 @@ val supports_extended_cache_ttl : t -> provider_id:string -> bool
 (** The model-policy provider of [provider_id] declares the one-hour
     prompt-cache lifetime. An unknown provider declares nothing. *)
 val supports_prompt_cache_retention : t -> provider_id:string -> bool
-(** The model-policy provider of [provider_id] declares OpenAI Responses
-    [prompt_cache_retention] (["in_memory"] | ["24h"]). An unknown provider
-    returns [false]. *)
-val cache_session_wire : t -> provider_id:string -> Capability_vocab.cache_session_wire
-(** The prompt-cache session wire field declared by the model-policy provider of
-    [provider_id]. An unknown provider returns [No_cache_session_wire]. *)
-val cache_session_header : t -> provider_id:string -> string option
-(** The optional HTTP header name declared by the model-policy provider of
-    [provider_id] for per-session prompt-cache routing (for example
-    ["x-opencode-session"]). An unknown provider returns [None]. *)
 val supports_provider_routing_filter : t -> provider_id:string -> bool
 (** The model-policy provider of [provider_id] declares upstream provider
     routing filter support ([provider: { only; ignore }]). An unknown provider

@@ -263,7 +263,7 @@ supports_native_streaming = true
 |} |> Result.get_ok
     in
     Snapshot.publish
-      (Snapshot.of_catalogs ~models:(Some replacement) ~providers:None |> Result.get_ok);
+      (Snapshot.of_model_catalog (Some replacement) |> Result.get_ok);
     let changed label = function
       | Error (A.Catalog_changed "openai") -> ()
       | Error error -> Alcotest.failf "%s: %s" label (A.error_message error)

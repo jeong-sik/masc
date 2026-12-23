@@ -61,7 +61,7 @@ supports_tools = true
       (match Llm_provider.Model_catalog.load_file catalog with
        | Error detail -> Alcotest.failf "catalog fixture: %s" detail
        | Ok loaded ->
-         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (loaded)) ~providers:(None))));
+         (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (loaded)))));
       with_temp_dir "routing-body-runtime" @@ fun dir ->
       let path = Filename.concat dir "runtime.toml" in
       write_file path

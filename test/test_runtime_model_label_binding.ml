@@ -66,7 +66,7 @@ let catalog endpoint = match Model_catalog.of_toml_string ~source:"label binding
 let with_catalog ?(endpoint="http://127.0.0.1:11434") f =
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    (fun () -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog endpoint))) ~providers:(None))); f ())
+    (fun () -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog endpoint))))); f ())
 
 let resolve_binding ?model provider =
   match Agent_core.Provider_runtime_binding.find provider with
@@ -129,28 +129,6 @@ let with_env key value f =
       (match value with None -> Unix.unsetenv key | Some value -> Unix.putenv key value);
       f ())
 
-let with_mock_server_on ~sw ~net handler f =
-  let socket = Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true
-    (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
-  let port = match Eio.Net.listening_addr socket with
-    | `Tcp (_, port) -> port
-    | `Unix _ -> Alcotest.fail "expected a TCP listener" in
-  let server = Cohttp_eio.Server.make ~callback:handler () in
-  Eio.Fiber.fork ~sw (fun () -> Cohttp_eio.Server.run socket server ~on_error:(fun _ -> ()));
-  let endpoint = Printf.sprintf "http://127.0.0.1:%d" port in
-  f ~endpoint
-
-let with_mock_server handler f =
-  Eio_main.run @@ fun env ->
-  try
-    Eio.Switch.run @@ fun sw ->
-    with_mock_server_on ~sw ~net:env#net handler (fun ~endpoint ->
-      f ~sw ~net:env#net ~clock:env#clock ~endpoint;
-      Eio.Switch.fail sw Exit)
-  with
-  | Unix.Unix_error ((Unix.EPERM | Unix.EADDRINUSE), "bind", _) -> Alcotest.skip ()
-  | Exit -> ()
-
 let no_default () = with_catalog (fun () ->
   Alcotest.(check bool) "provider without catalog default cannot reach execution" true
     (Result.is_error (resolve_binding "label-a")))
@@ -167,21 +145,6 @@ let alias_default () = with_catalog (fun () ->
     | Ok config -> config | Error _ -> Alcotest.fail "alias default was refused" in
   Alcotest.(check string) "alias resolves declared default" "overlap" config.model_id;
   Alcotest.(check (option string)) "alias carries canonical binding identity" (Some "label-b") config.provider_id)
-let supported_is_not_default () = with_catalog (fun () ->
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    (fun () ->
-      let entry : Provider_catalog.entry =
-        {id="label-a";aliases=[];kind=Provider_config.OpenAI_compat;
-         base_url="https://a.invalid";request_path="/v1/chat/completions";
-         auth=Provider_catalog.No_auth;default_model=None;discovery_timeout_s=None;max_context=None;
-         capabilities=Some {Capabilities.default_capabilities with supported_models=Some ["supported-not-default"]};
-         credential_scope=None} in
-      let overlay = match Provider_catalog.of_entries [entry] with
-        | Ok catalog -> catalog | Error detail -> Alcotest.fail detail in
-      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(Some (overlay))));
-      Alcotest.(check bool) "supported-model metadata cannot invent an execution default" true
-        (Result.is_error (resolve_binding "label-a"))))
 
 let expect_timeout clock request =
   match Eio.Time.with_timeout clock 5. (fun () -> Ok (request ())) with
@@ -261,48 +224,10 @@ let get_sync_deadline_covers_stalled_body () =
   | Unix.Unix_error ((Unix.EPERM | Unix.EADDRINUSE), "bind", _) -> Alcotest.skip ()
   | Exit -> ()
 
-let global_registry_probe_uses_declared_deadline () =
-  let clock = Eio_mock.Clock.make () in
-  Eio_mock.Clock.set_time clock 1000.;
-  let tag_requests = ref 0 in
-  let handler _conn req body =
-    ignore (Eio.Buf_read.(of_flow ~max_size:(1024 * 1024) body |> take_all) : string);
-    match Uri.path (Cohttp.Request.uri req) with
-    | "/api/tags" ->
-      incr tag_requests;
-      Eio_mock.Clock.advance clock;
-      let pending, _ = Eio.Promise.create () in
-      Eio.Promise.await pending
-    | _ -> Cohttp_eio.Server.respond_string ~status:`Not_found ~body:"missing" ()
-  in
-  with_mock_server handler (fun ~sw ~net ~clock:_ ~endpoint ->
-    let declared = Discovery.endpoint
-      ~discovery_timeout_s:4.0
-      ~protocol:Discovery.Ollama_native
-      ~capabilities:Capabilities.ollama_capabilities endpoint in
-    (match Eio.Time.with_timeout clock 5. (fun () ->
-       Ok (Provider_registry.refresh_llama_endpoints
-         ~sw ~net ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
-         ~endpoints:[declared] ())) with
-     | Ok (Error (Provider_registry.No_healthy_endpoints [ status ])) ->
-       Alcotest.(check bool) "declared timeout produces an unhealthy endpoint"
-         false status.healthy
-     | Ok (Error Provider_registry.No_endpoints_declared) ->
-       Alcotest.fail "the declared endpoint disappeared"
-     | Ok (Error (Provider_registry.No_healthy_endpoints _)) ->
-       Alcotest.fail "registry returned an unexpected endpoint count"
-     | Ok (Ok _) -> Alcotest.fail "an unanswered registry probe became healthy"
-     | Error `Timeout -> Alcotest.fail "the registry probe escaped its declared deadline");
-    Alcotest.(check (float 0.001)) "registry probe expires at its declared four seconds"
-      1004.0 (Eio.Time.now clock);
-    Alcotest.(check int) "the bounded registry attempt reached the endpoint"
-      1 !tag_requests)
-
 let () = Alcotest.run "runtime model label binding"
   ["provider authority",["identity",`Quick,identity;"context",`Quick,context;"policy and wire",`Quick,policy];
    "catalog defaults",["missing default",`Quick,no_default;"declared default",`Quick,declared_default;
-     "canonical alias",`Quick,alias_default;"supported is not default",`Quick,supported_is_not_default];
+     "canonical alias",`Quick,alias_default];
    "http deadlines",["DNS deadline",`Quick,get_sync_deadline_covers_dns_resolution;
      "POST DNS deadline",`Quick,post_sync_deadline_covers_dns_resolution;
-     "stalled body deadline",`Quick,get_sync_deadline_covers_stalled_body];
-   "discovery deadlines",["global registry declared deadline",`Quick,global_registry_probe_uses_declared_deadline]]
+     "stalled body deadline",`Quick,get_sync_deadline_covers_stalled_body]]

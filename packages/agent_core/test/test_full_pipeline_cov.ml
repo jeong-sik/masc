@@ -523,91 +523,6 @@ let test_agent_clone_run () =
   | Exit -> ()
 ;;
 
-(* ── 16. Structured output via provider-native JSON schema ────── *)
-
-let test_structured_extract () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let body = openai_text_response {|{"name":"test","age":25}|} in
-    let url = start_multi ~sw ~net:env#net ~port:21016 [ body ] in
-    let provider_id = "full-pipeline-structured-mock" in
-    let previous_provider_catalog = Llm_provider.Catalog_snapshot.current () in
-    Eio.Switch.on_release sw (fun () ->
-      Llm_provider.Catalog_snapshot.publish previous_provider_catalog);
-    let provider_capabilities =
-      { Llm_provider.Capabilities.default_capabilities with
-        supports_response_format_json = true
-      ; supports_structured_output = true
-      }
-    in
-    let provider_entry : Llm_provider.Provider_catalog.entry =
-      { id = provider_id
-      ; aliases = []
-      ; kind = Llm_provider.Provider_config.OpenAI_compat
-      ; base_url = url
-      ; request_path = "/v1/chat/completions"
-      ; auth = Llm_provider.Provider_catalog.No_auth
-      ; default_model = Some "test-model"
-      ; discovery_timeout_s = None
-      ; max_context = None
-      ; capabilities = Some provider_capabilities
-      ; credential_scope = None
-      }
-    in
-    let provider_catalog =
-      match Llm_provider.Provider_catalog.of_entries [ provider_entry ] with
-      | Ok catalog -> catalog
-      | Error msg -> fail msg
-    in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(Some (provider_catalog))));
-    let schema : (string * int) Structured.schema =
-      { params =
-          [ { name = "name"
-            ; param_type = Types.String
-            ; description = "name"
-            ; required = true
-            }
-          ; { name = "age"
-            ; param_type = Types.Integer
-            ; description = "age"
-            ; required = true
-            }
-          ]
-      ; parse =
-          (fun json ->
-            let open Yojson.Safe.Util in
-            Ok (json |> member "name" |> to_string, json |> member "age" |> to_int))
-      }
-    in
-    let config =
-      { (Types.default_config ~model:"test-model") with name = "struct-agent" }
-    in
-    let provider_config =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~provider_id
-        ~model_id:"test-model"
-        ~base_url:url
-        ~api_key:""
-        ~headers:[ "Content-Type", "application/json" ]
-        ~request_path:"/v1/chat/completions"
-        ~model_capabilities_override:provider_capabilities
-        ()
-    in
-    match
-      Structured.extract ~sw ~net:env#net ~provider_config ~config ~schema "extract"
-    with
-    | Ok (name, age) ->
-      check string "name" "test" name;
-      check int "age" 25 age;
-      Eio.Switch.fail sw Exit
-    | Error e -> fail (Error.to_string e)
-  with
-  | Exit -> ()
-;;
 
 (* ── 17. Structured schema_to_json_schema ───────────────────────── *)
 
@@ -699,8 +614,7 @@ let () =
         ] )
     ; "streaming", [ test_case "sse streaming" `Quick test_streaming_sse ]
     ; ( "structured"
-      , [ test_case "extract" `Quick test_structured_extract
-        ; test_case "schema json" `Quick test_schema_to_json
+      , [ test_case "schema json" `Quick test_schema_to_json
         ] )
     ; ( "errors"
       , [ test_case "http 500" `Quick test_http_500

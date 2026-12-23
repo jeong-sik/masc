@@ -320,7 +320,7 @@ let with_lanes f =
                  | Error detail -> fail detail
                  | Ok loaded ->
                    Llm_provider.Catalog_snapshot.publish
-                     (Masc_test_deps.admit_catalogs ~models:(Some loaded) ~providers:None));
+                     (Masc_test_deps.admit_catalogs ~models:(Some loaded)));
                 let config_path = Filename.concat root "runtime.toml" in
                 write config_path
                   (runtime_toml ~codex ~old_codex ~claude:client

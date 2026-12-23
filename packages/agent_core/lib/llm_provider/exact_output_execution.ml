@@ -237,8 +237,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
       | Ok ((response, usage), responses_lifecycle) ->
         let raw_response = { raw_response with responses_lifecycle; usage } in
         (* Before normalization: the provider spent these tokens even when the
-           answer is then rejected. The provider label is the kind's name, as
-           [Provider_registry.provider_name_of_config] gives it elsewhere. *)
+           answer is then rejected. *)
         Complete_common.emit_token_usage_metrics
           (Metrics.get_global ())
           ~request_stream:false

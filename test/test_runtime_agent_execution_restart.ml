@@ -53,7 +53,7 @@ let install_catalog ~sw =
   let source = Printf.sprintf
       "[[models]]\nmodel_id = %S\nprovider_name = \"fixture\"\nbase = \"openai_chat\"\nmax_context_tokens = 8192\nmax_output_tokens = 128\nsupports_native_streaming = false\n" model_id in
   match Llm_provider.Model_catalog.of_toml_string ~source:"execution-restart-test" source with
-  | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)))
+  | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))))
   | Error detail -> Alcotest.fail detail
 
 let setup ~sw env ~root ~reply ~require_receipt =

@@ -13,20 +13,8 @@ let with_env name value f =
     f
 ;;
 
-let with_provider_catalog json f =
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  let models, _ = Llm_provider.Catalog_snapshot.sources previous in
-  match Llm_provider.Provider_catalog.of_json (Yojson.Safe.from_string json) with
-  | Error msg -> Alcotest.fail msg
-  | Ok catalog ->
-    Llm_provider.Catalog_snapshot.publish
-      (Agent_core_test_deps.admit_catalogs ~models ~providers:(Some catalog));
-    Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous) f
-;;
-
 let with_model_catalog toml f =
   let previous = Llm_provider.Catalog_snapshot.current () in
-  let _, providers = Llm_provider.Catalog_snapshot.sources previous in
   let path = Filename.temp_file "agent_core-provider-runtime-binding-models" ".toml" in
   let oc = open_out path in
   Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc toml);
@@ -40,97 +28,8 @@ let with_model_catalog toml f =
        | Error msg -> Alcotest.fail msg
        | Ok catalog ->
          Llm_provider.Catalog_snapshot.publish
-           (Agent_core_test_deps.admit_catalogs ~models:(Some catalog) ~providers);
+           (Agent_core_test_deps.admit_catalogs ~models:(Some catalog));
          f ())
-;;
-
-let catalog_json =
-  {|
-{
-  "schema_version": 1,
-  "providers": [
-    {
-      "id": "subscriber-local",
-      "aliases": ["Subscriber-Alias"],
-      "kind": "openai_compat",
-      "base_url": "http://127.0.0.1:8123",
-      "request_path": "/v1/chat/completions",
-      "auth": {"type": "none"},
-      "default_model": "local-model",
-      "capabilities_base": "openai_chat",
-      "capabilities": {
-        "supports_tools": true,
-        "supports_reasoning": true
-      },
-      "credential_scope": "test runtime"
-    }
-  ]
-}
-|}
-;;
-
-let catalog_variants_json =
-  {|
-{
-  "schema_version": 1,
-  "providers": [
-    {
-      "id": "custom-rich",
-      "aliases": ["Rich-Alias"],
-      "kind": "openai_compat",
-      "base_url": "https://rich.example/v1/",
-      "request_path": "/chat/completions",
-      "auth": {"type": "setup_token_env", "env": "RICH_SETUP_TOKEN"},
-      "default_model": "rich-default",
-      "capabilities_base": "openai_chat"
-    },
-    {
-      "id": "api-key-auth",
-      "kind": "openai_compat",
-      "base_url": "https://api-key.example/v1",
-      "request_path": "/chat/completions",
-      "auth": {"type": "api_key_env", "env": "API_KEY_AUTH"},
-      "capabilities_base": "openai_chat"
-    }
-  ]
-}
-|}
-;;
-
-let shared_endpoint_catalog_json =
-  {|
-{
-  "schema_version": 1,
-  "providers": [
-    {
-      "id": "shared-alpha",
-      "aliases": ["Alpha-Alias"],
-      "kind": "openai_compat",
-      "base_url": "https://shared.example/v1",
-      "request_path": "/chat/completions",
-      "auth": {"type": "none"},
-      "capabilities_base": "openai_chat",
-      "capabilities": {"supports_reasoning": false}
-    },
-    {
-      "id": "shared-beta",
-      "aliases": ["Beta-Alias"],
-      "kind": "openai_compat",
-      "base_url": "https://shared.example/v1",
-      "request_path": "/chat/completions",
-      "auth": {"type": "none"},
-      "capabilities_base": "openai_chat",
-      "capabilities": {"supports_reasoning": true}
-    }
-  ]
-}
-|}
-;;
-
-let auth_to_string = function
-  | Provider_runtime_binding.No_auth -> "none"
-  | Provider_runtime_binding.Api_key -> "api-key"
-  | Provider_runtime_binding.Setup_token -> "setup"
 ;;
 
 let expect_binding label =
@@ -142,203 +41,6 @@ let expect_binding label =
 let expect_ok = function
   | Ok value -> value
   | Error err -> Alcotest.fail (Error.to_string err)
-;;
-
-let test_catalog_alias_default_and_capabilities () =
-  with_provider_catalog catalog_json (fun () ->
-    let binding = expect_binding " subscriber-alias " in
-    Alcotest.(check string) "canonical id" "subscriber-local" binding.id;
-    Alcotest.(check (list string)) "aliases" [ "subscriber-alias" ] binding.aliases;
-    Alcotest.(check (option string))
-      "default model"
-      (Some "local-model")
-      binding.default_model;
-    Alcotest.(check bool)
-      "supports tools"
-      true
-      (Option.fold
-         ~none:false
-         ~some:(fun capabilities -> capabilities.Llm_provider.Capabilities.supports_tools)
-         binding.capabilities);
-    Alcotest.(check (option string))
-      "credential scope"
-      (Some "test runtime")
-      binding.credential_scope;
-    Alcotest.(check string)
-      "resolved default"
-      "local-model"
-      (expect_ok (Provider_runtime_binding.resolve_model binding ~requested_model:None));
-    Alcotest.(check string)
-      "requested model wins"
-      "explicit-model"
-      (expect_ok
-         (Provider_runtime_binding.resolve_model
-            binding
-            ~requested_model:(Some " explicit-model "))))
-;;
-
-let test_catalog_to_provider_config () =
-  with_provider_catalog catalog_json (fun () ->
-    let binding = expect_binding "subscriber-local" in
-    let cfg = expect_ok (Provider_runtime_binding.to_provider_config binding) in
-    Alcotest.(check (option string))
-      "canonical provider id"
-      (Some "subscriber-local")
-      cfg.provider_id;
-    Alcotest.(check string) "model id" "local-model" cfg.model_id;
-    Alcotest.(check string) "base url" "http://127.0.0.1:8123" cfg.base_url;
-    Alcotest.(check string) "request path" "/v1/chat/completions" cfg.request_path;
-    Alcotest.(check bool)
-      "kind"
-      true
-      (cfg.kind = Llm_provider.Provider_config.OpenAI_compat))
-;;
-
-let test_explicit_provider_identity_selects_catalog_binding () =
-  with_provider_catalog catalog_json (fun () ->
-    [ "subscriber-local"; "Subscriber-Alias" ]
-    |> List.iter (fun provider_id ->
-      let binding = expect_binding provider_id in
-      let cfg = expect_ok (Provider_runtime_binding.to_provider_config binding) in
-      let cfg = {cfg with base_url="https://deliberately-different.example/v9";
-        request_path="/not-the-catalog-path"} in
-      Alcotest.(check bool) (provider_id ^ " retains selected attribution") true
-        (Option.is_some (Llm_provider.Provider_config.selected_provider_identity cfg));
-      Alcotest.(check string)
-        (provider_id ^ " canonical provider id") "subscriber-local"
-        (Provider_runtime_binding.provider_id_of_provider_config cfg)))
-;;
-
-let test_endpoint_only_config_does_not_select_catalog_facts () =
-  with_provider_catalog catalog_json (fun () ->
-    let cfg =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~model_id:"unlisted-local-model"
-        ~base_url:"http://127.0.0.1:8123"
-        ~request_path:"/v1/chat/completions"
-        ()
-    in
-    Alcotest.(check bool)
-      "endpoint does not select binding"
-      true
-      (Option.is_none (Llm_provider.Provider_config.selected_provider_identity cfg));
-    let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
-    Alcotest.(check bool)
-      "endpoint does not select catalog reasoning capability"
-      false
-      caps.supports_reasoning)
-;;
-
-let test_explicit_provider_id_requires_selected_catalog_capabilities () =
-  with_provider_catalog catalog_json (fun () ->
-    let config = Llm_provider.Provider_config.make
-      ~kind:OpenAI_compat ~provider_id:"subscriber-local"
-      ~model_id:"unlisted-local-model"
-      ~base_url:"https://deliberately-different.example/v9"
-      ~request_path:"/not-the-catalog-path" () in
-    let caps = Provider_runtime_binding.capabilities_for_provider_config config in
-    Alcotest.(check bool) "raw provider id does not reopen overlay capability policy" false
-      caps.supports_reasoning;
-    Alcotest.(check bool) "runtime capability agrees with completion admission" true
-      (caps = fst (Llm_provider.Provider_config.resolve_request_capabilities config));
-    let binding = expect_binding "subscriber-local" in
-    let selected = expect_ok (Provider_runtime_binding.to_provider_config
-      ~model:"unlisted-local-model" binding) in
-    let caps = Provider_runtime_binding.capabilities_for_provider_config selected in
-    Alcotest.(check bool) "selected catalog declaration retains reasoning" true
-      caps.supports_reasoning;
-    Alcotest.(check bool) "selected declaration agrees with completion admission" true
-      (caps = fst (Llm_provider.Provider_config.resolve_request_capabilities selected)))
-;;
-
-(* A model no catalog row names is the deployment's own, and its capability
-   declaration is the only statement about it. The three tool-choice flags stay
-   separate there: a wire can take an advisory choice and refuse a forced one,
-   which is what DeepSeek's thinking mode does. *)
-let test_capabilities_for_provider_config_take_the_declared_capabilities () =
-  with_provider_catalog catalog_json (fun () ->
-    let declared =
-      { Llm_provider.Capabilities.default_capabilities with
-        supports_tool_choice = true
-      ; supports_required_tool_choice = false
-      ; supports_named_tool_choice = false
-      }
-    in
-    let cfg =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~provider_id:"subscriber-alias"
-        ~model_id:"unlisted-local-model"
-        ~base_url:"https://deliberately-different.example/v9"
-        ~request_path:"/not-the-catalog-path"
-        ~model_capabilities_override:declared
-        ()
-    in
-    let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
-    Alcotest.(check bool) "an advisory choice is taken" true caps.supports_tool_choice;
-    Alcotest.(check bool)
-      "a forced choice is refused"
-      false
-      caps.supports_required_tool_choice;
-    Alcotest.(check bool)
-      "a named choice is refused"
-      false
-      caps.supports_named_tool_choice)
-;;
-
-let test_shared_endpoint_is_disambiguated_by_explicit_provider_id () =
-  with_provider_catalog shared_endpoint_catalog_json (fun () ->
-    let config provider_id =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~provider_id
-        ~model_id:"shared-model"
-        ~base_url:"https://shared.example/v1"
-        ~request_path:"/chat/completions"
-        ()
-    in
-    let beta = config "Beta-Alias" in
-    let alpha_binding = expect_binding "shared-alpha" in
-    let beta_binding = expect_binding "Beta-Alias" in
-    Alcotest.(check string) "alpha binding" "shared-alpha" alpha_binding.id;
-    Alcotest.(check string) "beta alias canonical binding" "shared-beta" beta_binding.id;
-    Alcotest.(check bool) "raw beta identity alone grants no reasoning policy" false
-      (Provider_runtime_binding.capabilities_for_provider_config beta).supports_reasoning;
-    let alpha = expect_ok (Provider_runtime_binding.to_provider_config
-      ~model:"shared-model" alpha_binding) in
-    let beta = expect_ok (Provider_runtime_binding.to_provider_config
-      ~model:"shared-model" beta_binding) in
-    let alpha_caps = Provider_runtime_binding.capabilities_for_provider_config alpha in
-    let beta_caps = Provider_runtime_binding.capabilities_for_provider_config beta in
-    Alcotest.(check bool) "alpha provider capability" false alpha_caps.supports_reasoning;
-    Alcotest.(check bool) "beta provider capability" true beta_caps.supports_reasoning)
-;;
-
-let test_unknown_explicit_provider_id_never_switches_by_endpoint () =
-  with_provider_catalog catalog_json (fun () ->
-    let cfg =
-      Llm_provider.Provider_config.make
-        ~kind:Llm_provider.Provider_config.OpenAI_compat
-        ~provider_id:"Unknown-Explicit"
-        ~model_id:"unlisted-local-model"
-        ~base_url:"http://127.0.0.1:8123"
-        ~request_path:"/v1/chat/completions"
-        ()
-    in
-    Alcotest.(check bool)
-      "unknown explicit id has no binding"
-      true
-      (Option.is_none (Llm_provider.Provider_config.selected_provider_identity cfg));
-    Alcotest.(check string)
-      "unknown explicit id remains normalized and opaque"
-      "unknown-explicit"
-      (Provider_runtime_binding.provider_id_of_provider_config cfg);
-    let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
-    Alcotest.(check bool)
-      "matching endpoint does not select another provider's capabilities"
-      false
-      caps.supports_reasoning)
 ;;
 
 let test_local_openai_compat_capabilities_not_inflated_by_locality () =
@@ -387,25 +89,6 @@ let test_capabilities_host_invariant_local_vs_remote () =
     "both resolve to base (no reasoning)"
     false
     local.supports_reasoning
-;;
-
-let test_catalog_structured_output_capability_projects_to_provider_config () =
-  with_provider_catalog catalog_json (fun () ->
-    let binding = expect_binding "subscriber-local" in
-    let cfg =
-      expect_ok
-        (Provider_runtime_binding.to_provider_config
-           ~model:"qwen/qwen3.6-35b-a3b"
-           binding)
-    in
-    let schema = `Assoc [ "type", `String "object" ] in
-    let cfg =
-      { cfg with Llm_provider.Provider_config.response_format = Types.JsonSchema (Types.Raw_schema schema) }
-    in
-    Alcotest.(check bool)
-      "catalog endpoint accepts declared structured output"
-      true
-      (Result.is_ok (Llm_provider.Provider_config.validate_output_schema_request cfg)))
 ;;
 
 let test_capabilities_for_provider_config_uses_provider_scoped_model_catalog () =
@@ -463,93 +146,6 @@ reasoning_replay = "preserve_always"
          "ollama cloud row preserves reasoning replay"
          true
          (caps.reasoning_replay_override = Llm_provider.Capabilities.Force_preserve_always))
-;;
-
-let test_capabilities_for_provider_config_uses_exact_provider_model_tuple () =
-  with_provider_catalog
-    {|
-{
-  "schema_version": 1,
-  "providers": [
-    {
-      "id": "vllm-qwen3-mtp",
-      "kind": "openai_compat",
-      "base_url": "https://runpod.example.invalid/v1",
-      "request_path": "/chat/completions",
-      "auth": {"type": "none"},
-      "capabilities_base": "openai_chat",
-      "capabilities": {
-        "supports_parallel_tool_calls": false,
-        "supports_reasoning": false
-      }
-    }
-  ]
-}
-|}
-    (fun () ->
-       with_model_catalog
-         {|
-[[models]]
-model_id = "qwen36-35b-a3b-mtp"
-base = "openai_chat"
-provider_name = "vllm-qwen3-mtp"
-supports_tools = true
-supports_tool_choice = true
-supports_parallel_tool_calls = true
-supports_reasoning = true
-thinking_control_format = "chat_template_kwargs"
-preserve_thinking_control_format = "chat_template_kwargs_preserve_thinking"
-|}
-         (fun () ->
-            let cfg =
-              Llm_provider.Provider_config.make
-                ~kind:Llm_provider.Provider_config.OpenAI_compat
-                ~provider_id:"vllm-qwen3-mtp"
-                ~model_id:"qwen36-35b-a3b-mtp"
-                ~base_url:"https://runpod.example.invalid/v1"
-                ~request_path:"/chat/completions"
-                ()
-            in
-            let caps = Provider_runtime_binding.capabilities_for_provider_config cfg in
-            Alcotest.(check bool)
-              "vllm-qwen3-mtp row keeps tools"
-              true
-              caps.supports_tools;
-            Alcotest.(check bool)
-              "exact model row overrides provider-level parallel tools"
-              true
-              caps.supports_parallel_tool_calls;
-            Alcotest.(check bool)
-              "exact model row overrides provider-level reasoning"
-              true
-              caps.supports_reasoning;
-            Alcotest.(check bool)
-              "vllm-qwen3-mtp row uses chat_template_kwargs"
-              true
-              (caps.thinking_control_format
-               = Llm_provider.Capabilities.Chat_template_kwargs);
-            let binding = expect_binding "vllm-qwen3-mtp" in
-            let projected =
-              expect_ok
-                (Provider_runtime_binding.to_provider_config
-                   ~model:"qwen36-35b-a3b-mtp"
-                   binding)
-            in
-            Alcotest.(check (option string))
-              "projection preserves exact provider id"
-              (Some "vllm-qwen3-mtp")
-              projected.provider_id;
-            Alcotest.(check bool)
-              "projection does not mask exact model row with provider override"
-              true
-              (Option.is_none projected.model_capabilities_override);
-            let projected_caps =
-              Provider_runtime_binding.capabilities_for_provider_config projected
-            in
-            Alcotest.(check bool)
-              "projected config retains exact model reasoning"
-              true
-              projected_caps.supports_reasoning))
 ;;
 
 let expect_tool_choice_ok label cfg =
@@ -785,34 +381,6 @@ supports_named_tool_choice = false
        expect_required_tool_choice_rejected "ollama cloud minimax any" hosted_minimax_any)
 ;;
 
-let test_all_includes_catalog_entry_once () =
-  with_provider_catalog catalog_json (fun () ->
-    let matches =
-      Provider_runtime_binding.all ()
-      |> List.filter (fun (binding : Provider_runtime_binding.t) ->
-        String.equal binding.id "subscriber-local")
-    in
-    Alcotest.(check int) "catalog entry count" 1 (List.length matches))
-;;
-
-let test_catalog_auth_variants () =
-  with_provider_catalog catalog_variants_json (fun () ->
-    let cases =
-      [ "rich-alias", "setup", Some "rich-default"
-      ; "api-key-auth", "api-key", None
-      ]
-    in
-    List.iter
-      (fun (label, auth, default_model) ->
-         let binding = expect_binding label in
-         Alcotest.(check string) (label ^ " auth") auth (auth_to_string binding.auth);
-         Alcotest.(check (option string))
-           (label ^ " default model")
-           default_model
-           binding.default_model)
-      cases)
-;;
-
 let test_find_empty_and_unknown_are_missing () =
   Alcotest.(check bool)
     "empty missing"
@@ -971,7 +539,7 @@ provider_name = "snapshot-provider"
 base = "openai_chat_extended"
 |} with
       | Ok catalog -> catalog | Error detail -> Alcotest.fail detail in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     Alcotest.(check bool) "low-level policy retains its observed absence" true
       (Llm_provider.Provider_config.capabilities_for_config_model config = None);
     let actual = Provider_runtime_binding.capabilities_for_provider_config config in
@@ -979,38 +547,6 @@ base = "openai_chat_extended"
       (Llm_provider.Provider_config.capabilities_for_config_model config)
       ~default:Llm_provider.Capabilities.default_capabilities in
     Alcotest.(check bool) "runtime projection cannot revive a missing model policy" true
-      (actual = expected))
-;;
-
-let test_frozen_absence_survives_provider_overlay () =
-  with_model_catalog "" (fun () ->
-    let config = Llm_provider.Provider_config.make
-      ~kind:OpenAI_compat ~provider_id:"subscriber-local"
-      ~model_id:"unlisted-local-model" ~base_url:"https://example.invalid" ()
-      |> Llm_provider.Provider_config.freeze_for_request in
-    with_provider_catalog catalog_json (fun () ->
-      let actual = Provider_runtime_binding.capabilities_for_provider_config config in
-      let expected = Option.value
-      (Llm_provider.Provider_config.capabilities_for_config_model config)
-      ~default:Llm_provider.Capabilities.default_capabilities in
-      Alcotest.(check bool) "runtime projection cannot acquire a later provider overlay" true
-        (actual = expected)))
-;;
-
-let test_selected_binding_carries_provider_capabilities () =
-  with_provider_catalog catalog_json (fun () ->
-    let binding = expect_binding "subscriber-alias" in
-    let config = expect_ok (Provider_runtime_binding.to_provider_config
-      ~model:"unlisted-local-model" binding) in
-    let config = Llm_provider.Provider_config.freeze_for_request config in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(None)));
-    let actual = Provider_runtime_binding.capabilities_for_provider_config config in
-    let expected = Option.value
-      (Llm_provider.Provider_config.capabilities_for_config_model config)
-      ~default:Llm_provider.Capabilities.default_capabilities in
-    Alcotest.(check bool) "selected provider reasoning survives overlay removal" true
-      actual.supports_reasoning;
-    Alcotest.(check bool) "selected provider facts match request admission" true
       (actual = expected))
 ;;
 
@@ -1098,9 +634,8 @@ supports_required_tool_choice = %b
   | Ok catalog -> catalog | Error error -> Alcotest.fail error
 ;;
 
-let captured_binding catalog providers =
-  let declarations = match Llm_provider.Catalog_snapshot.of_catalogs
-      ~models:(Some catalog) ~providers with
+let captured_binding catalog =
+  let declarations = match Llm_provider.Catalog_snapshot.of_model_catalog (Some catalog) with
     | Ok declarations -> declarations
     | Error error -> Alcotest.fail (Llm_provider.Catalog_snapshot.error_to_string error) in
   match Provider_runtime_binding.find_in_declarations declarations "captured-provider" with
@@ -1111,12 +646,12 @@ let test_selection_survives_model_replacement ~before_construction =
   let module C = Llm_provider.Provider_config in
   let original = captured_catalog ~reasoning:false ~bare:false in
   let replacement = captured_catalog ~reasoning:true ~bare:false in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original)) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original))));
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
-    let binding = captured_binding original None in
-    if before_construction then (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+    let binding = captured_binding original in
+    if before_construction then (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     let config = expect_ok (Provider_runtime_binding.to_provider_config binding) in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     let config = {config with base_url="https://override.example.invalid";
       tool_choice=Some Llm_provider.Types.Any} in
     let frozen = C.freeze_for_request config in
@@ -1126,24 +661,6 @@ let test_selection_survives_model_replacement ~before_construction =
       (Result.is_error (C.validate_tool_choice_request_typed frozen));
     Alcotest.(check (option string)) "endpoint override retains canonical identity"
       (Some "captured-provider") frozen.provider_id)
-;;
-
-let test_overlay_removes_seed_bare_authority () =
-  let original = captured_catalog ~reasoning:true ~bare:true in
-  let overlay = match Llm_provider.Provider_catalog.of_json (Yojson.Safe.from_string
-    {|{"schema_version":1,"providers":[{"id":"captured-provider",
-      "aliases":["new-captured-alias"],"kind":"openai_compat",
-      "base_url":"https://overlay.example.invalid","request_path":"/chat/completions",
-      "auth":{"type":"none"},"default_model":"bare-model",
-      "capabilities_base":"openai_chat","capabilities":{"supports_reasoning":false}}]}|}) with
-    | Ok catalog -> catalog | Error error -> Alcotest.fail error in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original)) ~providers:(None)));
-  Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
-    let binding = captured_binding original (Some overlay) in
-    let config = expect_ok (Provider_runtime_binding.to_provider_config binding) in
-    Alcotest.(check string) "selected replacement endpoint" "https://overlay.example.invalid" config.base_url;
-    Alcotest.(check bool) "replacement does not inherit seed bare-model permission" false
-      (Provider_runtime_binding.capabilities_for_provider_config config).supports_reasoning)
 ;;
 
 let test_captured_anthropic_absence () =
@@ -1166,8 +683,8 @@ base = "anthropic"
     | Ok catalog -> catalog | Error error -> Alcotest.fail error in
   let original = catalog "" in
   let replacement = catalog "anthropic_thinking_control = \"adaptive_default\"" in
-  let binding = captured_binding original None in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+  let binding = captured_binding original in
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
   Fun.protect ~finally:Llm_provider.Catalog_snapshot.reset (fun () ->
     let config = expect_ok (Provider_runtime_binding.to_provider_config binding) in
     let frozen = Llm_provider.Provider_config.freeze_for_request config in
@@ -1194,7 +711,7 @@ base = "openai_chat"
   let catalog = match Llm_provider.Model_catalog.of_toml_string ~source:"wire-capture-fixture" toml with
     | Ok catalog -> catalog | Error error -> Alcotest.fail error in
   let check model =
-    let binding = captured_binding catalog None in
+    let binding = captured_binding catalog in
     let config = expect_ok (Provider_runtime_binding.to_provider_config ~model binding) in
     let config = {config with response_format=Llm_provider.Types.JsonSchema
       (Llm_provider.Types.Raw_schema (`Assoc ["type",`String "object"]))} in
@@ -1215,8 +732,6 @@ let () =
             (fun () -> test_selection_survives_model_replacement ~before_construction:true)
         ; Alcotest.test_case "model replacement after construction" `Quick
             (fun () -> test_selection_survives_model_replacement ~before_construction:false)
-        ; Alcotest.test_case "overlay removes seed bare authority" `Quick
-            test_overlay_removes_seed_bare_authority
         ; Alcotest.test_case "captured Anthropic absence" `Quick test_captured_anthropic_absence
         ; Alcotest.test_case "selected wire base controls model and provider fallback" `Quick
             test_selected_wire_base ])
@@ -1226,64 +741,18 @@ let () =
         ; Alcotest.test_case "projected options match public admission" `Quick
             test_projected_options_match_public_admission
         ; Alcotest.test_case "missing model policy survives replacement" `Quick
-            test_frozen_absence_survives_model_catalog_replacement
-        ; Alcotest.test_case "missing provider policy survives overlay" `Quick
-            test_frozen_absence_survives_provider_overlay
-        ; Alcotest.test_case "selected binding carries provider facts" `Quick
-            test_selected_binding_carries_provider_capabilities ])
+            test_frozen_absence_survives_model_catalog_replacement ])
     ; ( "catalog"
       , [ Alcotest.test_case "wire fallback preserves provider authority" `Quick
             test_wire_fallback_preserves_provider_authority
-        ; Alcotest.test_case
-            "alias default capabilities"
-            `Quick
-            test_catalog_alias_default_and_capabilities
-        ; Alcotest.test_case "to provider config" `Quick test_catalog_to_provider_config
-        ; Alcotest.test_case
-            "explicit provider identity selects binding"
-            `Quick
-            test_explicit_provider_identity_selects_catalog_binding
-        ; Alcotest.test_case
-            "endpoint-only config does not select catalog facts"
-            `Quick
-            test_endpoint_only_config_does_not_select_catalog_facts
-        ; Alcotest.test_case
-            "provider capabilities require selected binding"
-            `Quick
-            test_explicit_provider_id_requires_selected_catalog_capabilities
-        ; Alcotest.test_case
-            "an uncatalogued model keeps its three tool-choice flags apart"
-            `Quick
-            test_capabilities_for_provider_config_take_the_declared_capabilities
-        ; Alcotest.test_case
-            "shared endpoint is disambiguated by provider id"
-            `Quick
-            test_shared_endpoint_is_disambiguated_by_explicit_provider_id
-        ; Alcotest.test_case
-            "unknown explicit id stays opaque"
-            `Quick
-            test_unknown_explicit_provider_id_never_switches_by_endpoint
-        ; Alcotest.test_case
-            "structured output projects to provider config"
-            `Quick
-            test_catalog_structured_output_capability_projects_to_provider_config
         ; Alcotest.test_case
             "provider-scoped model catalog capabilities"
             `Quick
             test_capabilities_for_provider_config_uses_provider_scoped_model_catalog
         ; Alcotest.test_case
-            "exact provider/model tuple capabilities"
-            `Quick
-            test_capabilities_for_provider_config_uses_exact_provider_model_tuple
-        ; Alcotest.test_case
             "forced tool_choice provider invariants"
             `Quick
             test_forced_tool_choice_provider_invariants
-        ; Alcotest.test_case
-            "all includes catalog once"
-            `Quick
-            test_all_includes_catalog_entry_once
-        ; Alcotest.test_case "auth variants" `Quick test_catalog_auth_variants
         ; Alcotest.test_case
             "find empty and unknown"
             `Quick

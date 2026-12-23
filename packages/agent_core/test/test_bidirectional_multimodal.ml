@@ -246,7 +246,7 @@ let test_media_capabilities_projection () =
   check bool "text-only image output" false (Cap.supports_image_output_of_media text_only)
 ;;
 
-(* ── 2. models.toml / Manifest / Provider_catalog declarations ────────── *)
+(* ── 2. models.toml / Manifest declarations ────────── *)
 
 let test_models_toml_image_output_contracts () =
   let catalog =
@@ -317,108 +317,6 @@ let test_models_toml_image_output_contracts () =
     "google/gemini-3.1-flash-image"
     Cap.In_turn_openai_chat_modalities;
   check_row "openai-responses" "gpt-6-sol" Cap.In_turn_openai_responses_tool
-;;
-
-let test_manifest_and_provider_catalog_image_output () =
-  let valid_manifest_json =
-    Yojson.Safe.from_string
-      {|{
-        "schema_version": 2,
-        "models": [
-          {
-            "model_id": "custom-image-model",
-            "base": "openai_chat_extended",
-            "image_output": "in_turn_openai_chat_modalities"
-          }
-        ]
-      }|}
-  in
-  (match Capability_manifest.of_json valid_manifest_json with
-   | Error msg -> fail ("manifest parse failed: " ^ msg)
-   | Ok manifest ->
-     let id = Result.get_ok (Model_identifiers.Model_id.of_string "custom-image-model") in
-     match Capability_manifest.lookup manifest id with
-     | None -> fail "missing custom-image-model"
-     | Some entry ->
-       check
-         (option image_output_testable)
-         "manifest image_output"
-         (Some Cap.In_turn_openai_chat_modalities)
-         entry.image_output);
-  let invalid_manifest_json =
-    Yojson.Safe.from_string
-      {|{
-        "schema_version": 2,
-        "models": [
-          {
-            "model_id": "bad-image-model",
-            "image_output": "not_a_real_contract"
-          }
-        ]
-      }|}
-  in
-  check
-    bool
-    "invalid manifest image_output rejected"
-    true
-    (Result.is_error (Capability_manifest.of_json invalid_manifest_json));
-
-  let valid_provider_json =
-    Yojson.Safe.from_string
-      {|{
-        "schema_version": 1,
-        "providers": [
-          {
-            "id": "custom-img-gw",
-            "kind": "openai_compat",
-            "base_url": "http://127.0.0.1:9000",
-            "request_path": "/v1/chat/completions",
-            "auth": {"type": "none"},
-            "capabilities_base": "openai_chat",
-            "capabilities": {
-              "supports_image_input": true,
-              "image_output": "in_turn_openai_chat_modalities"
-            }
-          }
-        ]
-      }|}
-  in
-  (match Provider_catalog.of_json valid_provider_json with
-   | Error msg -> fail ("provider catalog parse failed: " ^ msg)
-   | Ok cat ->
-     match Provider_catalog.lookup cat "custom-img-gw" with
-     | Some { capabilities = Some caps; _ } ->
-       check
-         image_output_testable
-         "provider catalog image_output"
-         Cap.In_turn_openai_chat_modalities
-         caps.image_output
-     | _ -> fail "expected capabilities on custom-img-gw");
-
-  let invalid_provider_json =
-    Yojson.Safe.from_string
-      {|{
-        "schema_version": 1,
-        "providers": [
-          {
-            "id": "bad-img-gw",
-            "kind": "openai_compat",
-            "base_url": "http://127.0.0.1:9000",
-            "request_path": "/v1/chat/completions",
-            "auth": {"type": "none"},
-            "capabilities_base": "openai_chat",
-            "capabilities": {
-              "image_output": "invalid_mode"
-            }
-          }
-        ]
-      }|}
-  in
-  check
-    bool
-    "invalid provider catalog image_output rejected"
-    true
-    (Result.is_error (Provider_catalog.of_json invalid_provider_json))
 ;;
 
 (* ── 3. Gemini bidirectional wire codec ───────────────────────────────── *)
@@ -1660,10 +1558,6 @@ let () =
             "models.toml image_output contracts"
             `Quick
             test_models_toml_image_output_contracts
-        ; test_case
-            "manifest and provider_catalog image_output"
-            `Quick
-            test_manifest_and_provider_catalog_image_output
         ] )
     ; ( "wire_codecs"
       , [ test_case

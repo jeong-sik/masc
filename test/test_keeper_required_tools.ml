@@ -48,7 +48,7 @@ let with_candidates ?(more = fun ~native_command:_ -> "") f =
   write catalog_path (row "binding" "tool-fixture" false ^ row "good" "tool-fixture" true ^
     row "native" "tool-fixture" true ^ row "good" "no-tools-model" false);
   (match Llm_provider.Model_catalog.load_file catalog_path with
-   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))) | Error e -> fail e);
+   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)))) | Error e -> fail e);
   let config_path = Filename.concat root "runtime.toml" in
   write config_path (Printf.sprintf {|[runtime]
 default = "required_tools_fixture"
@@ -285,8 +285,7 @@ let test_frozen_runtime_media_survives_registry_replacement () =
       provider) ["image";"standby"]) in
     (match Llm_provider.Model_catalog.of_toml_string ~source:label catalog_text with
      | Ok models ->
-       let _,providers=Llm_provider.Catalog_snapshot.sources catalog in
-       Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers)
+       Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models))
      | Error error -> fail error);
     let path=Filename.concat root "runtime.toml" in
     let image_runtime = "image.frozen-image-model" in
@@ -439,7 +438,7 @@ let test_unclosed_native_candidate_skipped_when_accounts_present () =
   let catalog_path = Filename.concat root "models.toml" in
   write catalog_path (row "codex" "codex-fixture" true ^ row "claude" "claude-fixture" true ^ row "good" "tool-fixture" true);
   (match Llm_provider.Model_catalog.load_file catalog_path with
-   | Ok catalog -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers:None)
+   | Ok catalog -> Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog))
    | Error e -> fail e);
   let config_path = Filename.concat root "runtime.toml" in
   let install ?claude_home account =

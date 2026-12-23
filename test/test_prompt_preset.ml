@@ -991,7 +991,7 @@ let with_runtime_catalog f =
   Fun.protect ~finally:(fun () ->
     Runtime.For_testing.restore previous_runtime;
     Llm_provider.Catalog_snapshot.publish previous_catalog) @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog))));
   f ()
 ;;
 

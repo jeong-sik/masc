@@ -323,7 +323,7 @@ model_id = "fixture"
 provider_name = "client.kimi_acp"
 base = "openai_chat"
 |} |> Result.get_ok in
-  (match Snapshot.of_catalogs ~models:(Some catalog) ~providers:None with
+  (match Snapshot.of_model_catalog (Some catalog) with
    | Ok current -> Snapshot.publish current
    | Error e -> Alcotest.fail (Snapshot.error_to_string e));
   let module Inventory = Runtime_wizard_inventory in

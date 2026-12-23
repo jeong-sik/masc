@@ -5066,7 +5066,7 @@ supports_native_streaming = false
   | Error detail -> fail detail
   | Ok models ->
     Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish saved) (fun () ->
-      Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models) ~providers:None);
+      Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some models));
       use ())
 ;;
 

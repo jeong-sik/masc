@@ -6,7 +6,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from keeper_access import PAGE_SIZE, enable_wal, page_window
+from keeper_access import enable_wal
+from studio_pages import PAGE_SIZE, page_window
 from lane_worker_wire import WIDEST_HOST_ID
 from protocol import Frame, InvalidInput, decode_json, encode_output
 from studio_reply import StudioReply, confirmed, refused
@@ -95,7 +96,7 @@ class ArrangementRequests:
         # with this request, including the channel chosen by the editor.
         if not reply.fits(confirmed(record)):
             return refused("invalid", "Arrangement receipt exceeds the Lane reply size")
-        source = self.run(source_action(record))
+        source = self.run({**source_action(record), "check_windows": True})
         if source["status"] != "confirmed":
             return source
         if not self.keeper_reply.fits(confirmed({**record, "source": source["result"]})):

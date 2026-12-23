@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import importlib.util
+from io import BytesIO
+from itertools import product
 import json
 import os
 import runpy
@@ -109,7 +111,10 @@ class DiagnosticsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "diagnostic protocol"):
             package_files(launcher, self.root)
         module.write_bytes(MODULE.read_bytes())
-        self.assertEqual(package_files(launcher, self.root)[MODULE.name], module.read_bytes())
+        files = package_files(launcher, self.root)
+        self.assertEqual(files[MODULE.name], module.read_bytes())
+        for name in ("lane_worker_wire.py", "studio_pages.py", "projection.toml"):
+            self.assertIn(name, files)
 
     def test_installer_write_and_update_existing_declarations(self):
         installer = MODULE.parents[2] / "scripts/install-music-studio-lane.py"
@@ -280,6 +285,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
             import arrangement_requests
             import lane_worker_wire
             import studio_reply
+            import studio_pages
             import keeper_access
             import protocol
             import server
@@ -290,6 +296,7 @@ class MusicStudioHardeningTest(unittest.TestCase):
         cls.arrangement_requests = arrangement_requests
         cls.host_id = lane_worker_wire.WIDEST_HOST_ID
         cls.studio_reply = studio_reply
+        cls.pages = studio_pages
         cls.keeper_access = keeper_access
         cls.protocol = protocol
         cls.server = server
@@ -550,6 +557,51 @@ class MusicStudioHardeningTest(unittest.TestCase):
             seen.extend(page["notes"]["items"])
             offset = page["notes"]["next_offset"]
         self.assertEqual(seen, notes[100:])
+
+    def test_observation_has_no_write_receipt(self):
+        frame = self.protocol.Frame(self.host_id, 262144)
+        with patch.object(self.server.Worker, "query", return_value=self.studio_reply.confirmed({"total": 2})):
+            view = self.framed("lane_observe", {"binding": {"sources": []}, "sources": []}, frame)
+        self.assertFalse(view["isError"])
+        self.assertEqual(view["structuredContent"]["coverage"], [])
+        self.assertEqual(view["structuredContent"]["rows"][0]["fields"], {"total": 2})
+
+    def test_projection_policy_has_one_numeric_owner(self):
+        path = self.root.parent / "projection.toml"
+        path.parent.mkdir(parents=True)
+        self.assertEqual(self.server.NAME["maxLength"], self.pages.PROJECTION["name_characters"])
+        self.assertEqual(self.keeper_access.PAGE_SIZE, self.pages.PROJECTION["rows_per_page"])
+        for value in ("true", "0", "-3", "1.5", "'2'", "2\nrows_per_pag = 1"):
+            path.write_text("notes_per_page = 2\nname_characters = 8\nrows_per_page = " + value + "\n")
+            with self.assertRaises(ValueError):
+                self.pages.policy(path)
+
+    def test_every_single_step_of_independent_source_windows_is_deliverable(self):
+        # The largest item on each axis occurs at a different offset.
+        windows = {"notes": [{"tick": i, "note": ('"\\가' * 40 if i == 12 else "x")} for i in range(14)],
+                   "timing": [{"bpm": 11.25, "mark": "나" * 31}, {"bpm": 72}],
+                   "bars": [{"n": 1}, {"n": 2, "part": "다" * 85}, {"n": 3}]}
+        def one(choices):
+            return {name: self.pages.page_window(items[idx:idx + 1], idx, len(items))
+                    for (name, items), idx in zip(windows.items(), choices)}
+        header = self.studio_reply.confirmed({
+            name: {"total": len(items), "offset": 0, "next_offset": None, "items": len(items)}
+            for name, items in windows.items()})
+        stream = [header, *(item for items in windows.values() for item in items)]
+        for n, delta in enumerate((-1, 0)):
+            fields = self.selection(n, '노래"\\' * 70)
+            record = {**fields, "state": "requested"}
+            sizes = [self.confirmation_size("lane_call", self.host_id, {**record, "source": one(indices)})
+                     for indices in product(*(range(len(items) + 1) for items in windows.values()))]
+            worker = self.server.Worker(SimpleNamespace(node="node", companion=".", project_root=self.root),
+                                        max(sizes) + delta)
+            process = SimpleNamespace(stdin=BytesIO(), stdout=BytesIO(b"".join(self.protocol.wire(v) for v in stream)))
+            worker.process = process
+            out = worker.arrangements.call("request_arrangement", fields)
+            self.assertEqual(out["status"], "failed_before_effect" if delta < 0 else "confirmed")
+            self.assertEqual(process.stdout.read(), b"")
+            self.assertTrue(json.loads(process.stdin.getvalue())["check_windows"])
+            self.assertGreater(max(sizes), sizes[0])
 
     def proposed_arrangement(self, apply):
         def query(action):

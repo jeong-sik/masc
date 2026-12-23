@@ -305,14 +305,6 @@ let codex_dynamic_tool ~observe_effect_attempted ~observe_successful_tool_comple
   }
 ;;
 
-(* A late report stays with the CLI home selected for this turn, even if the
-   provider row is rebound while the app-server is running. *)
-let record_usage_windows ~quota_scope report =
-  if not (Runtime_provider_usage_window.is_person_scope quota_scope)
-  then Runtime_provider_usage_window.record
-    ~scope:quota_scope ~observed_at:(Time_compat.now ()) report
-;;
-
 (* A turn refused for spent usage carries no reset time
    ([turn_failure_to_provider_error]), and the router stops picking the
    account, so no later turn will report its windows either. The account
@@ -516,7 +508,10 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
     Some
       (function
         | Runtime_codex_app_server.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
+          (* A late report stays with the CLI home selected for this turn, even if the
+             provider row is rebound while the app-server is running. *)
+          Runtime_provider_usage_window.record ~scope:quota_scope
+            ~observed_at:(Time_compat.now ()) report
         | Runtime_codex_app_server.Usage_reported { thread_id; turn_id; model; frame } ->
           report_usage ~thread_id ~turn_id ~model frame
         | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
@@ -711,7 +706,8 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
             "Codex MCP request cancelled: host input unavailable (server=%s); the user did not decline it"
             server_name
         | Runtime_codex_app_server.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
+          Runtime_provider_usage_window.record ~scope:quota_scope
+            ~observed_at:(Time_compat.now ()) report
         | Runtime_codex_app_server.Usage_reported { thread_id; turn_id; model; frame } ->
           report_usage ~thread_id ~turn_id ~model frame
         | Runtime_codex_app_server.Compaction_observed ->

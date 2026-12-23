@@ -160,9 +160,9 @@ let () =
           | Sig_value (id, vd, _) -> d "v" vd.val_uid (Ident.name id) "" vd.val_loc
           | Sig_type (id, td, _, _) -> let t = Ident.name id in d "t" td.type_uid t "" td.type_loc;
             (match td.type_kind with
-             | Type_variant (cs, _, _) -> List.iter (fun (c : Types.constructor_declaration) -> d "c" c.cd_uid (Ident.name c.cd_id) t c.cd_loc;
+             | Type_variant (cs, _) -> List.iter (fun (c : Types.constructor_declaration) -> d "c" c.cd_uid (Ident.name c.cd_id) t c.cd_loc;
                  match c.cd_args with Cstr_record ls -> List.iter (fun (l : Types.label_declaration) -> d "f" l.ld_uid (Ident.name l.ld_id) (t ^ "." ^ Ident.name c.cd_id) l.ld_loc) ls | _ -> ()) cs
-             | Type_record (ls, _, _) -> List.iter (fun (l : Types.label_declaration) -> d "f" l.ld_uid (Ident.name l.ld_id) t l.ld_loc) ls
+             | Type_record (ls, _) -> List.iter (fun (l : Types.label_declaration) -> d "f" l.ld_uid (Ident.name l.ld_id) t l.ld_loc) ls
              | _ -> ())
           | Sig_typext (id, e, _, _) -> d "c" e.ext_uid (Ident.name id) "exn" e.ext_loc
           | Sig_module (id, _, md, _, _) -> d "m" md.md_uid (Ident.name id) "" md.md_loc

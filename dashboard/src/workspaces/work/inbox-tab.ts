@@ -374,7 +374,8 @@ export function mapRelayDashboardGateToInbox(
           rows.push({
             id,
             keeper,
-            toolName,
+            // An outside-text review is recorded under its own operation.
+            toolName: asNonEmptyString(row.heldTool) ?? toolName,
             decision,
             decisionSource: row.decisionSource ? mapRelayDecisionSource(row.decisionSource) : null,
             reason,

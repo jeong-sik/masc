@@ -138,10 +138,10 @@ type restore_error =
 val restore_error_to_string : restore_error -> string
 
 val restore : base_path:string -> string -> (restore_report, restore_error) result
-(** Loads the named preset and takes the current state, saves the settings of
-    runtime.toml, keeps the state from before as {!autosave_name} over the
-    previous one, and then applies the prompt overrides and the instructions one
-    by one.
+(** Loads the named preset, keeps the current state as {!autosave_name} over the
+    previous one, saves the settings of runtime.toml, and then applies the prompt
+    overrides and the instructions one by one. When the settings are not saved,
+    the previous {!autosave_name} takes its name back.
     Restores of the same workspace are serialized across fibers, threads and
     processes from target loading through the last surface. The autosave of a
     later restore therefore cannot capture another restore's intermediate state.

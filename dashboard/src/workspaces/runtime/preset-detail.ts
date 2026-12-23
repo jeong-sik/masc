@@ -419,7 +419,7 @@ function JobsBackToDefault({ jobs }: { jobs: PresetShow['jobs_back_to_default'] 
   return html`
     <div data-testid="preset-jobs-back-to-default">
       ${jobs === null
-        ? '지금 runtime.toml 을 읽지 못해서, 어떤 내부 작업의 설정이 지워지는지 알 수 없습니다.'
+        ? '지금 runtime.toml 로는, 어떤 내부 작업의 설정이 지워지는지 알 수 없습니다.'
         : html`
           이 프리셋에 없는 내부 작업 ${jobs.length}개는 설정을 지웁니다.
           <ul style=${{ margin: 0, paddingLeft: 'var(--sp-5)' }}>
@@ -460,13 +460,15 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
     void (action === 'restore' ? onRestore(name) : onDelete(name))
   }
 
-  // The question says what becomes of the jobs as they are now.
+  // The question says what becomes of the jobs as they are now, so nobody can
+  // answer it before this read does.
   const askToRestore = () => {
     setPending('restore')
     void loadPresetShow(name, 'manual')
   }
 
   const show = obs.kind === 'value' ? obs.data : null
+  const current = obs.kind === 'value' && !obs.stale
   const isAutosave = name === AUTOSAVE_PRESET
   return html`
     <div data-testid="preset-detail" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
@@ -507,7 +509,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
               `}
             </div>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-              <button type="button" className="btn-primary" data-testid="preset-restore-go" disabled=${busy} onClick=${() => void run('restore')}>복원</button>
+              <button type="button" className="btn-primary" data-testid="preset-restore-go" disabled=${busy || !current} onClick=${() => void run('restore')}>복원</button>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setPending(null)}>취소</button>
             </div>
           </div>

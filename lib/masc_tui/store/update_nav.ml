@@ -7054,12 +7054,47 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                           ~ko:"[a] 를 한 번 더 누르면 복원합니다 · [Esc] 취소"
                           ~en:"Press [a] again to restore · [Esc] to cancel" );
                     ]
+                | Runtime_store.Restore_sent ->
+                    [
+                      ( Line_plain
+                      , Say.make
+                          ~ko:"복원하는 중입니다. 서버의 답을 기다립니다"
+                          ~en:"Restoring. Waiting for the server to answer" );
+                    ]
                 | Runtime_store.Restore_failed reason ->
                     [
                       ( Line_error
                       , Say.make
                           ~ko:("복원하지 못했습니다: " ^ reason)
                           ~en:("The restore failed: " ^ reason) );
+                    ]
+                | Runtime_store.Restore_unknown reason ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:("복원됐는지 알 수 없습니다: " ^ reason)
+                          ~en:("Whether it was restored is not known: " ^ reason) );
+                      ( Line_plain
+                      , Say.make
+                          ~ko:
+                            "서버가 아직 복원하는 중일 수 있습니다. [r] 로 다시 \
+                             읽으면 아래 saved_settings 가 지금 설정이 이 \
+                             프리셋과 같은지 말합니다"
+                          ~en:
+                            "The server may still be at work. Press [r] to read \
+                             again: saved_settings below says whether the \
+                             settings are those of this preset" );
+                    ]
+                | Runtime_store.Restore_unread reason ->
+                    [
+                      ( Line_warn
+                      , Say.make
+                          ~ko:
+                            ("복원했습니다. 답을 읽지 못해서 무엇을 건너뛰었는지는 \
+                              알 수 없습니다: " ^ reason)
+                          ~en:
+                            ("Restored. What it skipped is not known, since the \
+                              answer could not be read: " ^ reason) );
                     ]
                 | Runtime_store.Restore_done report ->
                     preset_restored_lines report)
@@ -7171,8 +7206,8 @@ let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
                     (wrap_lines ~width:w
                        (Say.resolve lang
                           (Say.make
-                             ~ko:"  runtime.toml 을 읽지 못해, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
-                             ~en:"  runtime.toml could not be read, so the jobs a restore sends back to the default are not known"))));
+                             ~ko:"  지금 runtime.toml 로는, 복원하면 기본으로 돌아갈 작업을 알 수 없습니다"
+                             ~en:"  the jobs a restore sends back to the default cannot be told from runtime.toml as it is"))));
               List.iter
                 (fun (k, r) ->
                   push_kv ~prefix:"  assign " (Printf.sprintf "@%s -> %s" k r))

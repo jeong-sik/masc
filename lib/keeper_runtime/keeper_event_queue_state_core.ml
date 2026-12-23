@@ -502,14 +502,12 @@ let admit_tool_results ~arrived_at ~admitted_at results state =
   let rec stimuli acc = function
     | [] -> Ok (List.rev acc)
     | (result : Queue.tool_result_ready) :: rest ->
-      if not (String_util.is_lowercase_sha256_hex result.tr_receipt_id) then
-        Error "tool result receipt_id must be a lowercase SHA256"
-      else
-        let source =
-          { Queue.post_id = "keeper-tool-result:" ^ result.tr_receipt_id
-          ; urgency = Immediate; arrived_at; payload = Tool_result_ready result }
-        in
-        stimuli (source :: acc) rest
+      let source =
+        { Queue.post_id = "keeper-tool-result:" ^ result.tr_receipt_id
+        ; urgency = Immediate; arrived_at; payload = Tool_result_ready result }
+      in
+      let* () = Queue.validate_delivery_identity source in
+      stimuli (source :: acc) rest
   in
   if not (Float.is_finite admitted_at && Float.is_finite arrived_at) then
     Error "event queue admission time must be finite"
@@ -557,7 +555,7 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
         else Error "event queue admission time must be finite"))
   in
   let open Result.Syntax in
-  let* () = Keeper_event_queue.validate_fork_completion source in
+  let* () = Keeper_event_queue.validate_delivery_identity source in
   let* () = match Keeper_event_queue.fork_completion source with
     | None -> Ok ()
     | Some incoming ->
@@ -603,7 +601,7 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
   else if not (Keeper_event_queue_operation_id.is_operator
                  ~keeper_name:transfer.from_keeper transfer.operator_operation_id)
   then Error "accepted transfer cannot claim an automatic operation id"
-  else Ok ()
+  else Keeper_event_queue.validate_delivery_identity transfer.source
 ;;
 
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
@@ -810,12 +808,25 @@ let with_pending_at ~admitted_at pending state =
   then Error "event queue admission time must be finite"
   else (
     let next = reconcile_pending ~first_admitted_at:(Some admitted_at) pending state in
-    let next_len = List.length next.pending_entries in
-    let prev_len = List.length state.pending_entries in
-    if next_len > max_pending_entries && next_len > prev_len
-    then
-      Error capacity_error
-    else Ok next)
+    (* General queue replacement can introduce a source without going
+       through plan_admission. Reconciliation retains the arrival of every
+       exact sibling, so only new identities need the wire check. *)
+    let rec check count = function
+      | [] ->
+        if count > max_pending_entries && count > List.length state.pending_entries
+        then Error capacity_error
+        else Ok next
+      | (item : pending_selection) :: rest ->
+        if Int64.compare item.arrival state.next_arrival < 0
+        then check (count + 1) rest
+        else
+          match Keeper_event_queue.validate_delivery_identity item.source with
+          | Error _ as error -> error
+          | Ok () -> check (count + 1) rest
+    in
+    if Int64.compare next.next_arrival state.next_arrival < 0
+    then Error "event queue arrival number exhausted"
+    else check 0 next.pending_entries)
 ;;
 
 let with_revision revision state = { state with revision }
@@ -1017,7 +1028,7 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation operator operation id must not be empty"
   else if String.equal (String.trim cancellation.reason) ""
   then Error "accepted cancellation reason must not be empty"
-  else Ok ()
+  else Keeper_event_queue.validate_delivery_identity cancellation.source
 ;;
 
 let source_terminal_receipt_of_stimulus source =

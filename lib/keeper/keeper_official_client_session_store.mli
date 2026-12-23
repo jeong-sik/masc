@@ -147,7 +147,8 @@ type context_delivery =
 (** One piece of per-turn context a resume carries in front of its prompt,
     named by what composed it: one typed block of the context carrier, one
     World State section of its [Dynamic_context] block when the renderer's
-    partition of that block is known, one row of such a section, the whole
+    partition of that block is known, one row of such a section, one fact of
+    the memory block when its division is known, the whole
     carrier when its blocks are not known, the Librarian working state, the
     historical task reference, or the standing Keeper System prompt sent to
     Codex as Developer context. *)
@@ -164,6 +165,9 @@ type carried_context =
           fixed while its section's window moves, so its digest names it and
           equals the held digest. A frontier lists a section's rows in the
           order they were sent, and a resume reads that order. *)
+  | Context_memory_row of { memory_id : string }
+      (** One fact the session's latest [Memory_os_recall] block lists, held
+          under the digest of its row. *)
   | Context_carrier
   | Librarian_working_state
   | Tool_result_receipts

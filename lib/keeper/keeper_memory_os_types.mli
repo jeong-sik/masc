@@ -336,6 +336,11 @@ val derived
 (** True for a canonical ordinary or personal SHA-256 identity. *)
 val is_memory_id : string -> bool
 
+val short_memory_id : string -> string
+(** An ordinary ID with the first 12 digits of its digest, enough to name a
+    fact among the ones a session was shown. Any other text is returned as it
+    is. Lookups take the whole ID. *)
+
 val is_ordinary_memory_id : string -> bool
 (** Recognizes the ordinary ID form used by unscoped Memory views. *)
 

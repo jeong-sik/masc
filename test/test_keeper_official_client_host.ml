@@ -3917,7 +3917,7 @@ let test_every_world_state_section_goes_out_when_the_session_may_not_hold_it () 
           match held.context with
           | Keeper_official_client_session_store.(Context_section _ | Context_section_row _) -> false
           | Keeper_official_client_session_store.(
-              Context_block _ | Context_carrier | Librarian_working_state
+              Context_block _ | Context_memory_row _ | Context_carrier | Librarian_working_state
               | Historical_task_reference | Tool_result_receipts | Codex_system_prompt) -> true)
        whole.held_context);
   let after_whole = resume ~held:whole.held_context (world_state_turn (world_state ())) in
@@ -3955,8 +3955,8 @@ let held_row_count (delivery : Host.resume_delivery) =
           match held.context with
           | Keeper_official_client_session_store.Context_section_row _ -> true
           | Keeper_official_client_session_store.(
-              Context_block _ | Context_section _ | Context_carrier | Librarian_working_state
-              | Historical_task_reference | Tool_result_receipts
+              Context_block _ | Context_section _ | Context_memory_row _ | Context_carrier
+              | Librarian_working_state | Historical_task_reference | Tool_result_receipts
               | Codex_system_prompt) -> false)
        delivery.held_context)
 ;;
@@ -4043,7 +4043,7 @@ let test_a_rows_only_omission_names_no_section () =
          | Keeper_official_client_session_store.Context_section section ->
            section = Layers.Layer Layers.Own_recent_actions
          | Keeper_official_client_session_store.(
-             Context_block _ | Context_carrier | Librarian_working_state
+             Context_block _ | Context_memory_row _ | Context_carrier | Librarian_working_state
              | Historical_task_reference | Tool_result_receipts | Codex_system_prompt) -> false)
       (start_holding first)
   in
@@ -4107,6 +4107,156 @@ let test_partial_resumes_in_a_row_send_one_row_each () =
       windows
   in
   ()
+;;
+
+(* The memory block as its renderer divides it: a head that names the revision,
+   one row per listed fact, and the text under them. *)
+let fact_row id = Printf.sprintf "\n- [fact memory_id=%s] claim" id
+
+let memory_turn ?prefix ?(divided = true) ?(row = fact_row) ~revision listed =
+  let block =
+    { Keeper_context_assembly.memory_head = Printf.sprintf "MEMORY-REVISION-%d" revision
+    ; memory_rows = List.map (fun id -> id, row id) listed
+    ; memory_tail = "\n\nMEMORY-GUIDE"
+    }
+  in
+  let text =
+    block.memory_head ^ String.concat "" (List.map snd block.memory_rows) ^ block.memory_tail
+  in
+  let assembly =
+    Keeper_context_assembly.assemble ~dynamic_context_partition:None
+      ~existing_extra_system_context:prefix
+      ~blocks:
+        [ Prompt_block_id.Memory_os_recall, text; Prompt_block_id.Temporal_summary, "CLOCK" ]
+    |> Keeper_context_assembly.with_memory_block (if divided then Some block else None)
+  in
+  carrier_message (Option.get assembly.extra_system_context), assembly
+;;
+
+let lists (delivery : Host.resume_delivery) id =
+  contains delivery.prompt (Printf.sprintf "memory_id=%s]" id)
+;;
+
+let names (delivery : Host.resume_delivery) id = contains delivery.prompt id
+
+let still_current_line ids =
+  match
+    Prompt_registry.render_prompt_template
+      Prompt_names.keeper_context_memory_os_recall_still_current
+      [ "memory_ids", String.concat ", " ids ]
+  with
+  | Ok line -> line
+  | Error detail -> fail detail
+;;
+
+(* The head of the memory block names the snapshot's revision, so compared as
+   one text the block went out whole after every Librarian commit and the
+   session kept every copy. *)
+let test_a_resume_sends_only_the_facts_the_session_lacks () =
+  use_markdown_prompts ();
+  let second = memory_turn ~revision:2 [ "fact-d"; "fact-a" ] in
+  let delivery =
+    resume ~held:(start_holding (memory_turn ~revision:1 [ "fact-a"; "fact-b"; "fact-c" ])) second
+  in
+  check bool "the new fact is sent" true (lists delivery "fact-d");
+  check bool "the head and the text under the rows go with it" true
+    (contains delivery.prompt "MEMORY-REVISION-2" && contains delivery.prompt "MEMORY-GUIDE");
+  check bool "the row of a held fact is not sent again" false (lists delivery "fact-a");
+  check bool "one line names the held fact as still current" true
+    (contains delivery.prompt (still_current_line [ "fact-a" ]));
+  check bool "a fact the block does not list is not named" false
+    (names delivery "fact-b" || names delivery "fact-c");
+  check string "the same memory sends the goal alone" "GOAL"
+    (resume ~held:delivery.held_context second).prompt;
+  let returned = resume ~held:delivery.held_context (memory_turn ~revision:3 [ "fact-a"; "fact-b" ]) in
+  check bool "a fact that is listed again is sent again" true (lists returned "fact-b");
+  check string "an id is named by the first digits of its digest" "sha256:aaaaaaaaaaaa"
+    (Keeper_memory_os_types.short_memory_id ("sha256:" ^ String.make 64 'a'))
+;;
+
+(* A new session, a compacted one, and one whose copy was sent as one text hold
+   no fact by name, so each gets the block whole and no fact is only named. *)
+let test_memory_goes_out_whole_when_the_session_holds_no_fact () =
+  use_markdown_prompts ();
+  let ids = [ "fact-a"; "fact-b" ] in
+  let whole delivery = List.for_all (lists delivery) ids in
+  let undivided = memory_turn ~divided:false ~revision:1 ids in
+  List.iter
+    (fun (label, held) ->
+       check bool (label ^ ": every fact is sent") true
+         (whole (resume ~held (memory_turn ~revision:2 ids))))
+    [ "nothing held", []; "held as one text", start_holding undivided ];
+  check bool "a block without its division goes out whole" true
+    (whole
+       (resume ~held:(start_holding (memory_turn ~revision:1 ids))
+          (memory_turn ~divided:false ~revision:2 ids)))
+;;
+
+(* A row can go back to words the session was sent before. A block that went out
+   as one text in between brought newer words, so the older copy is not what the
+   session last read and the row goes out again. *)
+let test_a_memory_block_sent_as_one_text_replaces_the_held_facts () =
+  use_markdown_prompts ();
+  let row version id = Printf.sprintf "\n- [fact memory_id=%s] claim v%d" id version in
+  let first = memory_turn ~row:(row 0) ~revision:1 [ "fact-a" ] in
+  List.iter
+    (fun (label, between) ->
+       let { Host.held_context = held; _ } = resume ~held:(start_holding first) between in
+       check bool (label ^ ": the row is sent again") true
+         (lists (resume ~held (memory_turn ~row:(row 0) ~revision:3 [ "fact-a" ])) "fact-a"))
+    [ "one text", memory_turn ~divided:false ~row:(row 1) ~revision:2 [ "fact-a" ]
+    ; "whole carrier", memory_turn ~prefix:"PREFIX" ~row:(row 1) ~revision:2 [ "fact-a" ]
+    ]
+;;
+
+(* Over a run of random commits, every listed fact is either sent as it now
+   reads or named, a named one is one the session received in those words, and
+   no other fact is named. Facts leave and return, rows are rewritten, and now
+   and then the lane forgets what the session holds while the session keeps it,
+   as after a turn the owner stopped. *)
+let test_a_resume_names_only_listed_facts_the_session_received () =
+  use_markdown_prompts ();
+  let random = Random.State.make [| 20261223 |] in
+  let one_in n = Random.State.int random n = 0 in
+  let pool = List.init 12 (Printf.sprintf "fact-%04d") in
+  let shuffled ids =
+    List.map (fun id -> Random.State.bits random, id) ids |> List.sort compare |> List.map snd
+  in
+  let rec run ~left revision ~stored ~versions ~held ~received =
+    if revision > 300
+    then left
+    else (
+      let stored =
+        List.filter (fun id -> if List.mem id stored then not (one_in 6) else one_in 6) pool
+      in
+      let versions =
+        List.map (fun (id, version) -> id, if one_in 10 then 1 - version else version) versions
+      in
+      let row id =
+        Printf.sprintf "\n- [fact memory_id=%s] claim v%d" id (List.assoc id versions)
+      in
+      let listed = List.filteri (fun index _ -> index < 5) (shuffled stored) in
+      let held = if one_in 10 then [] else held in
+      let delivery =
+        resume ~held (memory_turn ~divided:(not (one_in 15)) ~row ~revision listed)
+      in
+      let sent, left_out =
+        List.partition (fun id -> contains delivery.prompt (String.trim (row id))) listed
+      in
+      check (list string) "a fact left out is named and was received as it now reads" []
+        (List.filter
+           (fun id -> not (names delivery id && List.assoc_opt id received = Some (row id)))
+           left_out);
+      check (list string) "no other fact is named" []
+        (List.filter (fun id -> names delivery id && not (List.mem id listed)) pool);
+      run ~left:(left + List.length left_out) (revision + 1) ~stored ~versions
+        ~held:delivery.held_context
+        ~received:(List.map (fun id -> id, row id) sent @ received))
+  in
+  let left =
+    run ~left:0 1 ~stored:[] ~versions:(List.map (fun id -> id, 0) pool) ~held:[] ~received:[]
+  in
+  check bool "the run left rows out" true (left > 0)
 ;;
 
 let test_extra_outside_context_is_rejected_fail_closed () =
@@ -4303,6 +4453,14 @@ let () =
             "partial resumes in a row send one row each"
             `Quick
             test_partial_resumes_in_a_row_send_one_row_each
+        ; test_case "a resume sends only the facts the session lacks" `Quick
+            test_a_resume_sends_only_the_facts_the_session_lacks
+        ; test_case "memory goes out whole when the session holds no fact" `Quick
+            test_memory_goes_out_whole_when_the_session_holds_no_fact
+        ; test_case "a memory block sent as one text replaces the held facts" `Quick
+            test_a_memory_block_sent_as_one_text_replaces_the_held_facts
+        ; test_case "a resume names only listed facts the session received" `Quick
+            test_a_resume_names_only_listed_facts_the_session_received
         ] )
     ; ( "native posture admission (RFC-0390)"
       , [ test_case

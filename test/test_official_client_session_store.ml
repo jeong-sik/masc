@@ -1990,6 +1990,28 @@ let test_held_section_rows_are_named_by_their_own_digest () =
     check bool "a row named by another digest is refused" true
       (Result.is_error (claim ~keeper_name:"misnamed-row" [ row ~name:one ~sha256:two ])))
 
+(* The facts of the memory block are held by id, each under its row's digest. *)
+let test_held_memory_facts_are_named_by_id () =
+  with_workspace "masc-held-facts-" (fun base_path ->
+    let fact memory_id digit =
+      { context = Context_memory_row { memory_id }; sha256 = String.make 64 digit }
+    in
+    let claim ~keeper_name held_context =
+      claim_with_context_frontier
+        ~context_frontier:
+          (Some { message_count = 1; delivery = Held_by_vendor_session
+                ; acknowledged_turn = None; held_context })
+        ~base_path ~keeper_name ~expected:None ~client_kind:Claude_code ~owner_epoch
+        ~runtime_id:"claude.default" ~tool_surface_sha256:empty_surface ~updated_at:1.
+    in
+    let claimed =
+      claim ~keeper_name:"held-facts" [ fact "fact-a" '1'; fact "fact-b" '1' ] |> Result.get_ok
+    in
+    check bool "held facts survive reopen" true
+      (load ~base_path ~keeper_name:"held-facts" = Ok (Some claimed));
+    check bool "one fact is not held under two rows" true
+      (Result.is_error (claim ~keeper_name:"held-twice" [ fact "fact-a" '1'; fact "fact-a" '2' ])))
+
 (* A frontier that names no held context does not load: it is not read as
    "nothing held". *)
 let test_frontier_without_held_context_does_not_load () =
@@ -2403,6 +2425,8 @@ let () =
             test_held_context_is_read_only_from_the_acknowledged_frontier
         ; test_case "held section rows are named by their own digest" `Quick
             test_held_section_rows_are_named_by_their_own_digest
+        ; test_case "held memory facts are named by id" `Quick
+            test_held_memory_facts_are_named_by_id
         ; test_case "frontier without held context does not load" `Quick
             test_frontier_without_held_context_does_not_load
         ; test_case "a held section no layer names refuses load and preflight" `Quick

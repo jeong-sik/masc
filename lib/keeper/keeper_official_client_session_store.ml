@@ -106,6 +106,7 @@ type carried_context =
   | Context_block of Prompt_block_id.t
   | Context_section of Keeper_context_layers.source
   | Context_section_row of { section : Keeper_context_layers.source; row_sha256 : string }
+  | Context_memory_row of { memory_id : string }
   | Context_carrier
   | Librarian_working_state
   | Tool_result_receipts
@@ -350,6 +351,7 @@ let carried_context_rank = function
   | Tool_result_receipts -> 5
   | Historical_task_reference -> 6
   | Codex_system_prompt -> 7
+  | Context_memory_row _ -> 8
 ;;
 
 let compare_carried_context a b =
@@ -365,6 +367,7 @@ let compare_carried_context a b =
         (Keeper_context_layers.source_name b.section)
     in
     if c <> 0 then c else String.compare a.row_sha256 b.row_sha256
+  | Context_memory_row a, Context_memory_row b -> String.compare a.memory_id b.memory_id
   | Context_carrier, Context_carrier
   | Librarian_working_state, Librarian_working_state
   | Tool_result_receipts, Tool_result_receipts
@@ -373,6 +376,7 @@ let compare_carried_context a b =
   | ( Context_block _
     | Context_section _
     | Context_section_row _
+    | Context_memory_row _
     | Context_carrier
     | Librarian_working_state
     | Tool_result_receipts
@@ -381,6 +385,7 @@ let compare_carried_context a b =
     ( Context_block _
     | Context_section _
     | Context_section_row _
+    | Context_memory_row _
     | Context_carrier
     | Librarian_working_state
     | Tool_result_receipts
@@ -418,7 +423,7 @@ let validate binding =
                 (fun held -> match held.context with
                    | Context_section_row { row_sha256; _ } ->
                      not (String.equal row_sha256 held.sha256)
-                   | Context_block _ | Context_section _ | Context_carrier
+                   | Context_block _ | Context_section _ | Context_memory_row _ | Context_carrier
                    | Librarian_working_state
                    | Historical_task_reference | Tool_result_receipts | Codex_system_prompt -> false)
                 frontier.held_context
@@ -721,6 +726,8 @@ let held_context_to_yojson { context; sha256 } =
       [ "context", `String "section_row"
       ; "section", `String (Keeper_context_layers.source_name section)
       ; "row_sha256", `String row_sha256 ]
+    | Context_memory_row { memory_id } ->
+      [ "context", `String "memory_row"; "memory_id", `String memory_id ]
     | Context_carrier -> [ "context", `String "carrier" ]
     | Librarian_working_state -> [ "context", `String "working_state" ]
     | Tool_result_receipts -> [ "context", `String "tool_result_receipts" ]
@@ -746,6 +753,9 @@ let held_context_of_yojson = function
            Ok (Context_section_row { section; row_sha256 })
          | Some _ -> Error "invalid held section row digest"
          | None -> Error ("unknown held context section " ^ section))
+      | [ "context", `String "memory_row"; "memory_id", `String memory_id; "sha256", _ ] ->
+        let* () = non_empty "memory_id" memory_id in
+        Ok (Context_memory_row { memory_id })
       | [ "context", `String "carrier"; "sha256", _ ] -> Ok Context_carrier
       | [ "context", `String "working_state"; "sha256", _ ] -> Ok Librarian_working_state
       | [ "context", `String "tool_result_receipts"; "sha256", _ ] -> Ok Tool_result_receipts

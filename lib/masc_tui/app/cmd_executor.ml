@@ -1513,7 +1513,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_model_connections
   | Cmd.Get_model_login _
   | Cmd.Get_runtime_accounts
-  | Cmd.Get_runtime_config_raw
   | Cmd.Get_setup_inventory
   | Cmd.Get_setup_login_status _
   | Cmd.Get_exact_lane_runs _
@@ -2282,13 +2281,6 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_runtime_resolved)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_runtime_config_raw ->
-            let reply =
-              Msg.Reply_runtime_config_raw
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime.decode_runtime_config_raw_meta)
-            in
-            Msg.Http_reply { epoch; reply }
         | Cmd.Get_setup_inventory ->
             let reply =
               Msg.Reply_setup_inventory
@@ -2296,11 +2288,10 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_setup_inventory)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_setup_login_status { owner; login_id } ->
+        | Cmd.Get_setup_login_status { login_id } ->
             let reply =
               Msg.Reply_setup_login_receipt
                 {
-                  owner;
                   origin = Msg.Login_status { login_id };
                   result =
                     fetch_and_decode_get t ~path
@@ -3314,18 +3305,6 @@ let execute_post t ~epoch req =
         | Cmd.Post_model_login_removal { attempt; service; login = _ } ->
             let result = post_ack t ~path ~body in
             Some (Msg.Reply_model_login_removal { attempt; service; result })
-        | Cmd.Post_setup_account_key { integration_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_account_key { integration_id; result })
-        | Cmd.Post_setup_account_removal_preview { request_id; scope_id; _ } ->
-            let result =
-              post_and_decode t ~path ~body
-                ~decode:Wire_runtime.decode_account_removal_preview
-            in
-            Some (Msg.Reply_setup_account_removal_preview { request_id; scope_id; result })
-        | Cmd.Post_setup_account_remove { request_id; scope_id; _ } ->
-            let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_account_remove { request_id; scope_id; result })
         | Cmd.Post_ma_setup_account_key { integration_id; _ } ->
             let result =
               post_and_decode t ~path ~body
@@ -3341,9 +3320,9 @@ let execute_post t ~epoch req =
             in
             Some
               (Msg.Reply_setup_account_verify { request; result })
-        | Cmd.Post_setup_login_cancel { owner; login_id } ->
+        | Cmd.Post_setup_login_cancel { login_id } ->
             let result = post_ack t ~path ~body in
-            Some (Msg.Reply_setup_login_cancel { owner; login_id; result })
+            Some (Msg.Reply_setup_login_cancel { login_id; result })
         | Cmd.Post_auth_keeper_create { keeper_id } ->
             let result =
               post_and_decode t ~path ~body
@@ -3379,7 +3358,7 @@ let execute_post t ~epoch req =
                      ~expected_keeper_id:keeper_id)
             in
             Some (Msg.Reply_auth_keeper_turn { keeper_id; message; result })
-        | Cmd.Post_setup_login_start { owner; attempt; _ } ->
+        | Cmd.Post_setup_login_start { attempt; _ } ->
             let ep = Atomic.get t.endpoint in
             let body_str = Yojson.Safe.to_string body in
             let publish result =
@@ -3389,7 +3368,7 @@ let execute_post t ~epoch req =
                      epoch;
                      reply =
                        Msg.Reply_setup_login_receipt
-                         { owner; origin = Msg.Login_stream { attempt }; result };
+                         { origin = Msg.Login_stream { attempt }; result };
                    })
             in
             let on_output ~text ~auth_url ~device_code =

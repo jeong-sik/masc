@@ -187,9 +187,6 @@ type inline_modal_state = {
   submitting : bool;
   submission_id : int;
   board_attachments : Drafts.board_attachments;
-  setup_key_scope_id : string option;
-  (** The account selected when opening the key form from Accounts. Plain
-      provider setup has no account selection. *)
   skill_target_at_open : Yojson.Safe.t option;
   (** Skill edit and delete bind to this source and revision when opened.
       [None] cannot acquire a target from a later catalog or read reply. *)

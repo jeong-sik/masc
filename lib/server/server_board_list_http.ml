@@ -139,7 +139,7 @@ let attach_chain_fields ~(chains : (string, string * int) Hashtbl.t) ~post_id js
   | `Assoc fields ->
     `Assoc
       (fields
-       @ [ ("succession_chain_root_id", Json_util.string_opt_to_json root_opt)
+       @ [ ("succession_chain_root_id", Json_encode.string_opt root_opt)
          ; ("chain_depth", `Int depth)
          ])
   | other -> other

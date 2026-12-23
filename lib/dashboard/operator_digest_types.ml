@@ -84,8 +84,8 @@ let attention_item_to_yojson (item : attention_item) =
       ("severity", `String (operator_severity_to_string item.severity));
       ("summary", `String item.summary);
       ("target_type", `String (Operator_action_constants.target_type_to_string item.target_type));
-      ("target_id", Json_util.string_opt_to_json item.target_id);
-      ("actor", Json_util.string_opt_to_json item.actor);
+      ("target_id", Json_encode.string_opt item.target_id);
+      ("actor", Json_encode.string_opt item.actor);
       ("evidence", item.evidence);
       ("provenance", `String "derived");
       ("authoritative", `Bool false);
@@ -100,7 +100,7 @@ let recommended_action_to_yojson ~actor (item : recommended_action) =
         ("actor", `String actor);
         ("action_type", `String action_type);
         ("target_type", `String target_type);
-        ("target_id", Json_util.string_opt_to_json item.target_id);
+        ("target_id", Json_encode.string_opt item.target_id);
         ("payload", item.suggested_payload);
       ]
   in
@@ -108,7 +108,7 @@ let recommended_action_to_yojson ~actor (item : recommended_action) =
     [
       ("action_type", `String action_type);
       ("target_type", `String target_type);
-      ("target_id", Json_util.string_opt_to_json item.target_id);
+      ("target_id", Json_encode.string_opt item.target_id);
       ("severity", `String (operator_severity_to_string item.severity));
       ("reason", `String item.reason);
       ( "confirm_required",
@@ -154,7 +154,7 @@ let summary_of_attention_items (items : attention_item list) =
       ("bad_count", `Int bad_count);
       ("warn_count", `Int warn_count);
       ("info_count", `Int info_count);
-      ("top_item", Json_util.option_to_yojson attention_item_to_yojson top_item);
+      ("top_item", Json_encode.option attention_item_to_yojson top_item);
       ("provenance", `String "derived");
       ("authoritative", `Bool false);
     ]

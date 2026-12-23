@@ -179,8 +179,8 @@ let to_json (t : t) =
                   ; "action", `String e.action
                   ; "revision", `Int e.revision
                   ; "page", `String e.page
-                  ; "author", Json_util.string_opt_to_json e.author
-                  ; "note", Json_util.string_opt_to_json e.note
+                  ; "author", Json_encode.string_opt e.author
+                  ; "note", Json_encode.string_opt e.note
                   ])
              t.entries) )
     ]

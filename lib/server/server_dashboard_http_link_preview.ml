@@ -247,15 +247,15 @@ let build_preview_json ~url ~kind ?canonical_url ?title ?description ?site_name
     [
       ("url", `String url);
       ("kind", `String kind);
-      ("canonical_url", Json_util.string_opt_to_json canonical_url);
-      ("title", Json_util.string_opt_to_json title);
-      ("description", Json_util.string_opt_to_json description);
-      ("site_name", Json_util.string_opt_to_json site_name);
-      ("image_url", Json_util.string_opt_to_json image_url);
-      ("image_alt", Json_util.string_opt_to_json image_alt);
-      ("image_preview_id", Json_util.string_opt_to_json (Option.map (fun _ -> preview_id url) image_url));
-      ("favicon_url", Json_util.string_opt_to_json favicon_url);
-      ("content_type", Json_util.string_opt_to_json content_type);
+      ("canonical_url", Json_encode.string_opt canonical_url);
+      ("title", Json_encode.string_opt title);
+      ("description", Json_encode.string_opt description);
+      ("site_name", Json_encode.string_opt site_name);
+      ("image_url", Json_encode.string_opt image_url);
+      ("image_alt", Json_encode.string_opt image_alt);
+      ("image_preview_id", Json_encode.string_opt (Option.map (fun _ -> preview_id url) image_url));
+      ("favicon_url", Json_encode.string_opt favicon_url);
+      ("content_type", Json_encode.string_opt content_type);
       ("fetched_at", `String (Masc_domain.now_iso ()));
       ("cache_state", `String (Server_dashboard_surface.cache_state_to_string cache_state));
     ]

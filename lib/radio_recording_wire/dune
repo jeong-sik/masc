@@ -3,5 +3,5 @@
 (library
  (name radio_recording_wire)
  (public_name masc.radio_recording_wire)
- (libraries masc.radio_recording yojson)
+ (libraries masc.radio_recording yojson masc.json_encode)
  (preprocess (pps ppx_enumerate)))

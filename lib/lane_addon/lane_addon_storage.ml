@@ -10,11 +10,10 @@ type operation =
   | Add of location * string * string
 type request = { id : string; operation : operation }
 let request_id r = r.id
-let strings xs = `List (List.map (fun s -> `String s) xs)
 
 let request_to_json {id; operation} =
   let at {storage; directory} =
-    ["storage", `String storage; "directory", strings directory]
+    ["storage", `String storage; "directory", Json_encode.string_list directory]
   in
   let kind, fields = match operation with
     | List_folders -> "storage_list", []
@@ -151,8 +150,8 @@ let perform ~base_path ~lane ~fits request =
         let* listing = Exchange.incoming folder ~max_bytes in
         let file (name, bytes) = `Assoc ["name", `String name; "bytes", `Int bytes] in
         Ok (success ["files", `List (List.map file listing.files);
-                     "directories", strings listing.directories;
-                     "unavailable", strings listing.unavailable], None)
+                     "directories", Json_encode.string_list listing.directories;
+                     "unavailable", Json_encode.string_list listing.unavailable], None)
     | Read (loc, name) ->
         let* folder = select loc Read in
         let* bytes = Exchange.receive folder ~name ~max_bytes in

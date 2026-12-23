@@ -993,13 +993,13 @@ let build_json_response config ~events ~total_matching ~latest_store_seq
           ] );
       ("events", `List (List.map event_to_yojson events));
       ("count", `Int (List.length events));
-      ("total_matching_events", Json_util.int_opt_to_json total_matching);
+      ("total_matching_events", Json_encode.int_opt total_matching);
       ("after_seq", `Int after_seq);
       ("next_after_seq", `Int next_after_seq);
       ("limit", `Int limit);
       ("kinds", `List (List.map (fun value -> `String value) kinds));
       ("latest_seq", `Int latest_store_seq);
-      ("latest_matching_seq", Json_util.int_opt_to_json latest_matching_seq);
+      ("latest_matching_seq", Json_encode.int_opt latest_matching_seq);
     ] @ coverage_fields coverage)
 ;;
 

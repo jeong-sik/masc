@@ -166,16 +166,12 @@ let mergeable_to_string = function
   | Conflicting -> "conflicting"
   | Mergeable_unknown -> "unknown"
 
-let string_or_null = function
-  | Some value -> `String value
-  | None -> `Null
-
 let actor_to_yojson = function
   | Actor_user login -> `Assoc [ "kind", `String "user"; "login", `String login ]
   | Actor_bot login -> `Assoc [ "kind", `String "bot"; "login", `String login ]
   | Actor_other { typename; login } ->
     `Assoc
-      [ "kind", `String "other"; "typename", string_or_null typename; "login", string_or_null login ]
+      [ "kind", `String "other"; "typename", Json_encode.string_opt typename; "login", Json_encode.string_opt login ]
   | Actor_absent -> `Assoc [ "kind", `String "absent" ]
 
 let verdict_to_string = function
@@ -201,7 +197,7 @@ let latest_review_to_yojson ~head_oid (review : latest_review) =
         | Verdict_unrecognized raw -> `String raw
         | Verdict_approved | Verdict_changes_requested | Verdict_commented | Verdict_dismissed
         | Verdict_pending -> `Null )
-    ; "commit_oid", string_or_null review.commit_oid
+    ; "commit_oid", Json_encode.string_opt review.commit_oid
     ; ( "on_head"
       , match head_oid with
         | Some head -> `Bool (review_on_head ~head review)
@@ -233,10 +229,10 @@ let pull_request_to_yojson ~keepers pull =
     ; "checks", `String (check_state_to_string pull.checks)
     ; "review", `String (review_state_to_string pull.review)
     ; "mergeable", `String (mergeable_to_string pull.mergeable)
-    ; "author", string_or_null pull.author
-    ; "keeper", string_or_null keeper
-    ; "title", string_or_null pull.title
-    ; "head_oid", string_or_null pull.head_oid
+    ; "author", Json_encode.string_opt pull.author
+    ; "keeper", Json_encode.string_opt keeper
+    ; "title", Json_encode.string_opt pull.title
+    ; "head_oid", Json_encode.string_opt pull.head_oid
     ; "head_review", `String (head_review_to_string (head_review_of pull))
     ; "reviews", latest_reviews_to_yojson ~head_oid:pull.head_oid pull.reviews
     ]

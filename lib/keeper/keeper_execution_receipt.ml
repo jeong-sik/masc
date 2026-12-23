@@ -444,8 +444,8 @@ let to_json_with_operator_disposition
     | error_kind, error_message ->
       `Assoc
         [ ( "kind"
-          , string_opt_json (Option.map error_kind_to_string error_kind) )
-        ; ( "message", string_opt_json error_message )
+          , Json_encode.string_opt (Option.map error_kind_to_string error_kind) )
+        ; ( "message", Json_encode.string_opt error_message )
         ]
   in
   let runtime_contract =
@@ -468,7 +468,7 @@ let to_json_with_operator_disposition
         (`Assoc
             [ "action", `String "run_turn"
             ; "target_kind", `String "keeper"
-            ; "target_path", string_opt_json receipt.sandbox_root
+            ; "target_path", Json_encode.string_opt receipt.sandbox_root
             ])
       ~duration_ms:(receipt_duration_ms receipt)
       ?error:receipt.error_message
@@ -481,9 +481,9 @@ let to_json_with_operator_disposition
     ; "recorded_at", `String receipt.ended_at
     ; "keeper_name", `String receipt.keeper_name
     ; "trace_id", `String receipt.trace_id
-    ; ( "turn_count", Json_util.int_opt_to_json receipt.turn_count )
-    ; ( "agent_core_turn_count", Json_util.int_opt_to_json receipt.agent_core_turn_count )
-    ; ( "current_task_id", string_opt_json receipt.current_task_id )
+    ; ( "turn_count", Json_encode.int_opt receipt.turn_count )
+    ; ( "agent_core_turn_count", Json_encode.int_opt receipt.agent_core_turn_count )
+    ; ( "current_task_id", Json_encode.string_opt receipt.current_task_id )
     ; "outcome", `String (outcome_kind_to_receipt_tag receipt.outcome)
     ; "terminal_reason_code", `String terminal_reason_code
     ; "operator_disposition", `String operator_disposition
@@ -506,14 +506,14 @@ let to_json_with_operator_disposition
     ; ( "sandbox"
       , `Assoc
           [ "kind", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string receipt.sandbox_kind)
-          ; ( "sandbox_root", string_opt_json receipt.sandbox_root )
+          ; ( "sandbox_root", Json_encode.string_opt receipt.sandbox_root )
           ; ( "network_mode"
             , `String (Keeper_types_profile_sandbox.network_mode_to_string receipt.network_mode) )
           ] )
     ; ( "runtime"
       , `Assoc
           [ "name", `String (receipt.runtime_id)
-          ; "selected_model", string_opt_json receipt.runtime_selected_model
+          ; "selected_model", Json_encode.string_opt receipt.runtime_selected_model
           ; "attempt_count", `Int receipt.runtime_attempt_count
           ; "lane_attempt_count", `Int receipt.runtime_lane_attempt_count
           ; "lane_evidence", (match receipt.runtime_lane_evidence with
@@ -533,11 +533,11 @@ let to_json_with_operator_disposition
     ; "started_at", `String receipt.started_at
     ; "ended_at", `String receipt.ended_at
     ; ( "extra_system_context_digest"
-      , string_opt_json receipt.extra_system_context_digest )
+      , Json_encode.string_opt receipt.extra_system_context_digest )
     ; ( "extra_system_context_injected_size"
-      , Json_util.int_opt_to_json receipt.extra_system_context_injected_size )
+      , Json_encode.int_opt receipt.extra_system_context_injected_size )
     ; ( "extra_system_context_computed_size"
-      , Json_util.int_opt_to_json receipt.extra_system_context_computed_size )
+      , Json_encode.int_opt receipt.extra_system_context_computed_size )
     ]
 ;;
 
@@ -569,12 +569,12 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
     [ "schema", `String "keeper.operator_broadcast_required.v1"
     ; "keeper_name", `String receipt.keeper_name
     ; "trace_id", `String receipt.trace_id
-    ; ( "turn_count", Json_util.int_opt_to_json receipt.turn_count )
+    ; ( "turn_count", Json_encode.int_opt receipt.turn_count )
     ; "disposition", `String disposition_s
     ; "disposition_reason", `String reason_s
     ; "outcome", `String (outcome_kind_to_receipt_tag receipt.outcome)
     ; "terminal_reason_code", `String terminal_reason_code
-    ; ( "current_task_id", string_opt_json receipt.current_task_id )
+    ; ( "current_task_id", Json_encode.string_opt receipt.current_task_id )
     ; "response_text_present", `Bool receipt.response_text_present
     ; "runtime_id", `String (receipt.runtime_id)
     ; "runtime_outcome", `String (runtime_outcome_to_string receipt.runtime_outcome)
@@ -587,7 +587,7 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
     ; ( "sandbox"
       , `Assoc
           [ "kind", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string receipt.sandbox_kind)
-          ; "sandbox_root", string_opt_json receipt.sandbox_root
+          ; "sandbox_root", Json_encode.string_opt receipt.sandbox_root
           ; ( "network_mode"
             , `String (Keeper_types_profile_sandbox.network_mode_to_string receipt.network_mode) )
           ] )
@@ -599,7 +599,7 @@ let operator_broadcast_payload (receipt : t) ~disposition ~reason =
       , match receipt.error_kind with
         | Some v -> `String (error_kind_to_string v)
         | None -> `Null )
-    ; ( "error_message", string_opt_json receipt.error_message )
+    ; ( "error_message", Json_encode.string_opt receipt.error_message )
     ; "ended_at", `String receipt.ended_at
     ]
 ;;
@@ -778,7 +778,7 @@ let runtime_lane_observation_to_yojson observation =
     | None -> `Null
     | Some turn ->
       `Assoc [ "trace_id", `String turn.receipt_trace_id
-             ; "turn_count", Json_util.int_opt_to_json turn.receipt_turn_count
+             ; "turn_count", Json_encode.int_opt turn.receipt_turn_count
              ; "ended_at", `String turn.receipt_ended_at ]
   in
   `Assoc [ "state", `String state; "turn", turn; "evidence", evidence; "error", error ]

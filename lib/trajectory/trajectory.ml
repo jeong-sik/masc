@@ -142,7 +142,7 @@ let entry_to_json ?(result_max_len = default_result_truncation)
                    |> String_util.to_string)
               else `String r) );
        ("duration_ms", `Int e.duration_ms);
-       ("error", Json_util.string_opt_to_json e.error);
+       ("error", Json_encode.string_opt e.error);
      ]
     @ (match e.execution_id with
        | Some id -> [ ("execution_id", `String id) ]
@@ -182,7 +182,7 @@ let trajectory_line_to_json ?(result_max_len = default_result_truncation) = func
 
 let trajectory_to_json (t : trajectory) : Yojson.Safe.t =
   `Assoc [
-    ("scenario_id", Json_util.string_opt_to_json t.scenario_id);
+    ("scenario_id", Json_encode.string_opt t.scenario_id);
     ("keeper_name", `String t.keeper_name);
     ("trace_id", `String t.trace_id);
     ("started_at", `Float t.started_at);
@@ -190,7 +190,7 @@ let trajectory_to_json (t : trajectory) : Yojson.Safe.t =
     ("total_turns", `Int t.total_turns);
     ("total_tool_calls", `Int t.total_tool_calls);
     ("outcome", outcome_to_json t.outcome);
-    ("task_id", Json_util.string_opt_to_json t.task_id);
+    ("task_id", Json_encode.string_opt t.task_id);
     ("entries", `List (List.map entry_to_json t.entries));
   ]
 
@@ -578,7 +578,7 @@ let summary_to_json (traj : trajectory) =
     ("total_turns", `Int traj.total_turns);
     ("total_tool_calls", `Int traj.total_tool_calls);
     ("outcome", outcome_to_json traj.outcome);
-    ("task_id", Json_util.string_opt_to_json traj.task_id);
+    ("task_id", Json_encode.string_opt traj.task_id);
     ("started_at", `Float traj.started_at);
     ("ended_at", `Float traj.ended_at);
   ]

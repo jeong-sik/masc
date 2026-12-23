@@ -256,7 +256,7 @@ let load ~held_schemas ~keeper_name ~agent_cell ~entries ~usage ~receipts ~invoc
       ~details:
         (`Assoc
             [ "error_kind", `String "keeper_identity_tool_search_no_agent"
-            ; "requested", Json_util.json_string_list requested
+            ; "requested", Json_encode.string_list requested
             ])
       "Attached tool listing has no running agent to make tools callable";
     Error
@@ -366,7 +366,7 @@ let observe_turn ~keeper_name ~usage () =
       ~details:
         (`Assoc
            [ "error_kind", `String "keeper_attached_tool_loaded_unused"
-           ; "loaded", Json_util.json_string_list loaded
+           ; "loaded", Json_encode.string_list loaded
            ])
       "A turn loaded attached tools and called none of them";
     Loaded_unused loaded

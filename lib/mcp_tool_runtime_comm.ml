@@ -119,7 +119,7 @@ let handle_broadcast ~tool_name ~start_time ~sender_origin (ctx : context) : too
         ; ("request_id", `String delivery.request_id)
         ; ("from", `String from_agent)
         ; ("content", `String message)
-        ; ("mention", Json_util.string_opt_to_json mention)
+        ; ("mention", Json_encode.string_opt mention)
         ; ("workspace_only", `Bool delivery.workspace_only)
         ; ( "mention_delivery"
           , Workspace_broadcast.mention_delivery_to_yojson

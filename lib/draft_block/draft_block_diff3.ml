@@ -172,17 +172,15 @@ let equal_hunk a b =
   | Same _, Changed _ | Changed _, Same _ -> false
 ;;
 
-let string_list_to_json xs = `List (List.map (fun s -> `String s) xs)
-
 let hunk_to_json = function
   | Same lines ->
-    `Assoc [ "kind", `String "same"; "lines", string_list_to_json lines ]
+    `Assoc [ "kind", `String "same"; "lines", Json_encode.string_list lines ]
   | Changed { base; ours; theirs } ->
     `Assoc
       [ "kind", `String "changed"
-      ; "base", string_list_to_json base
-      ; "ours", string_list_to_json ours
-      ; "theirs", string_list_to_json theirs
+      ; "base", Json_encode.string_list base
+      ; "ours", Json_encode.string_list ours
+      ; "theirs", Json_encode.string_list theirs
       ]
 ;;
 

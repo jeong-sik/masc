@@ -428,7 +428,8 @@
   ; keeper_up and the declaration commit pick the group they check with it.
   masc.group_membership_laws
   ; Outside_text_writer judges who wrote what a Keeper reads with it.
-  masc.outside_text_laws)
+  masc.outside_text_laws
+  masc.json_encode)
  (preprocess
   (pps
    ppx_deriving_yojson

@@ -432,7 +432,7 @@ let keeper_diagnostic_observation
     [
       ("health_state", `String (keeper_health_to_string health_state));
       ( "quiet_reason",
-        Json_util.string_opt_to_json
+        Json_encode.string_opt
           (Option.map keeper_quiet_reason_to_string quiet_reason) );
       ("next_action_path",
        `String (keeper_next_action_path_to_string next_action_path));

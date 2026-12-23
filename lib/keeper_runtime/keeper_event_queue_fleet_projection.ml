@@ -176,11 +176,11 @@ let keeper_summary_json ~now (summary : keeper_summary) =
     ; "owner_lifecycle_detail", owner_lifecycle_detail_json summary.owner_lifecycle
     ; "pending_count", `Int summary.pending_count
     ; "total_count", `Int summary.pending_count
-    ; "oldest_source_arrived_at_unix", Json_util.float_opt_to_json summary.pending_oldest_source
+    ; "oldest_source_arrived_at_unix", Json_encode.float_opt summary.pending_oldest_source
     ; "oldest_source_age_seconds", age_seconds_json ~now summary.pending_oldest_source
     ; "queue_residence", queue_residence_to_yojson
         (keeper_residence ~now summary)
-    ; "pending_oldest_source_arrived_at_unix", Json_util.float_opt_to_json summary.pending_oldest_source
+    ; "pending_oldest_source_arrived_at_unix", Json_encode.float_opt summary.pending_oldest_source
     ; "pending_oldest_source_age_seconds", age_seconds_json ~now summary.pending_oldest_source
     ; "transition_outbox_count", `Int summary.outbox_count
     ; "counts_complete", `Bool summary.counts_complete
@@ -349,13 +349,13 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
     ; "total_count", `Int pending_count
     ; "transition_outbox_count", `Int outbox_count
     ; "counts_complete", `Bool counts_complete
-    ; "oldest_source_arrived_at_unix", Json_util.float_opt_to_json oldest
+    ; "oldest_source_arrived_at_unix", Json_encode.float_opt oldest
     ; "oldest_source_age_seconds", age_seconds_json ~now oldest
     ; "queue_residence", queue_residence_to_yojson
         (queue_residence_of_selections ~now ~complete:counts_complete
            (List.concat_map (fun (summary : keeper_summary) -> summary.pending_selections) summaries))
     ; "runnable_backlog_count", `Int runnable.pending_count
-    ; "runnable_oldest_source_arrived_at_unix", Json_util.float_opt_to_json runnable.oldest
+    ; "runnable_oldest_source_arrived_at_unix", Json_encode.float_opt runnable.oldest
     ; "runnable_oldest_source_age_seconds", age_seconds_json ~now runnable.oldest
     ; ( "runnable_by_keeper"
       , `List
@@ -363,7 +363,7 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
            |> List.filter (fun (summary : keeper_summary) -> summary.pending_count > 0)
            |> List.map (compact_backlog_count_json ~now)) )
     ; "recoverable_backlog_count", `Int recoverable.pending_count
-    ; "recoverable_oldest_source_arrived_at_unix", Json_util.float_opt_to_json recoverable.oldest
+    ; "recoverable_oldest_source_arrived_at_unix", Json_encode.float_opt recoverable.oldest
     ; "recoverable_oldest_source_age_seconds", age_seconds_json ~now recoverable.oldest
     ; ( "recoverable_by_keeper"
       , `List
@@ -372,7 +372,7 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
            |> List.map (compact_backlog_count_json ~now)) )
     ; "retained_disabled_backlog_count", `Int retained_disabled.pending_count
     ; ( "retained_disabled_oldest_source_arrived_at_unix"
-      , Json_util.float_opt_to_json retained_disabled.oldest )
+      , Json_encode.float_opt retained_disabled.oldest )
     ; ( "retained_disabled_oldest_source_age_seconds"
       , age_seconds_json ~now retained_disabled.oldest )
     ; ( "retained_disabled_by_keeper"
@@ -381,7 +381,7 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
            |> List.filter (fun (summary : keeper_summary) -> summary.pending_count > 0)
            |> List.map (compact_backlog_count_json ~now)) )
     ; "paused_dead_backlog_count", `Int paused_dead.pending_count
-    ; "paused_dead_oldest_source_arrived_at_unix", Json_util.float_opt_to_json paused_dead.oldest
+    ; "paused_dead_oldest_source_arrived_at_unix", Json_encode.float_opt paused_dead.oldest
     ; "paused_dead_oldest_source_age_seconds", age_seconds_json ~now paused_dead.oldest
     ; ( "paused_dead_by_keeper"
       , `List
@@ -390,7 +390,7 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
            |> List.map (compact_backlog_count_json ~now)) )
     ; "shutdown_fenced_backlog_count", `Int shutdown_fenced.pending_count
     ; ( "shutdown_fenced_oldest_source_arrived_at_unix"
-      , Json_util.float_opt_to_json shutdown_fenced.oldest )
+      , Json_encode.float_opt shutdown_fenced.oldest )
     ; ( "shutdown_fenced_oldest_source_age_seconds"
       , age_seconds_json ~now shutdown_fenced.oldest )
     ; ( "shutdown_fenced_by_keeper"
@@ -399,7 +399,7 @@ let fleet_summary_json ~now ~base_path ~discovery_error summaries =
            |> List.filter (fun (summary : keeper_summary) -> summary.pending_count > 0)
            |> List.map (compact_backlog_count_json ~now)) )
     ; "unclassified_count", `Int unclassified.pending_count
-    ; "unclassified_oldest_source_arrived_at_unix", Json_util.float_opt_to_json unclassified.oldest
+    ; "unclassified_oldest_source_arrived_at_unix", Json_encode.float_opt unclassified.oldest
     ; "unclassified_oldest_source_age_seconds", age_seconds_json ~now unclassified.oldest
     ; ( "unclassified_by_keeper"
       , `List

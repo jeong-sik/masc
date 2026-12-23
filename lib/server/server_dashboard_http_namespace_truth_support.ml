@@ -47,9 +47,9 @@ let dashboard_namespace_truth_focus_json ~initialized ~runtime_count ~top_queue 
         ("source", `String "execution");
         ("provenance", `String "derived");
         ("target_kind", `String "queue");
-        ( "target_id", Json_util.string_opt_to_json target_id );
+        ( "target_id", Json_encode.string_opt target_id );
         ("suggested_tab", `String suggested_tab);
-        ( "suggested_surface", Json_util.string_opt_to_json suggested_surface );
+        ( "suggested_surface", Json_encode.string_opt suggested_surface );
         ("suggested_params", suggested_params);
       ]
   in
@@ -216,10 +216,10 @@ let attention_event_json
       ("kind", `String kind);
       ("summary", `String summary);
       ("requires_decision", `Bool requires_decision);
-      ( "keeper_name", Json_util.string_opt_to_json keeper_name );
-      ( "target_type", Json_util.string_opt_to_json target_type );
-      ( "target_id", Json_util.string_opt_to_json target_id );
-      ( "recommended_action", Json_util.string_opt_to_json recommended_action );
+      ( "keeper_name", Json_encode.string_opt keeper_name );
+      ( "target_type", Json_encode.string_opt target_type );
+      ( "target_id", Json_encode.string_opt target_id );
+      ( "recommended_action", Json_encode.string_opt recommended_action );
       ("provenance", `String provenance);
     ]
 
@@ -477,8 +477,8 @@ let runtime_count_authority_json ~runtime_count ~shell_counts
       ("shell_arbitration_allowed", `Bool false);
       ("live_total_runtimes", `Int runtime_count);
       ("live_keepers", `Int live_keepers);
-      ("configured_keepers", Json_util.int_opt_to_json configured_keepers_count);
-      ("configured_minus_live_keepers", Json_util.int_opt_to_json configured_minus_live);
+      ("configured_keepers", Json_encode.int_opt configured_keepers_count);
+      ("configured_minus_live_keepers", Json_encode.int_opt configured_minus_live);
       ( "count_roles",
         `Assoc
           [

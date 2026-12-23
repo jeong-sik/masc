@@ -248,7 +248,7 @@ let run_state_to_json (rs : run_state) : Yojson.Safe.t =
       [
         "kind", `String "waiting";
         "queue_depth", `Int rs_queue_depth;
-        "queue_head_arrived_at", Json_util.float_opt_to_json rs_head_arrived_at;
+        "queue_head_arrived_at", Json_encode.float_opt rs_head_arrived_at;
         "skip_reasons",
           (match rs_last_skip with
            | Some ls -> `List (List.map (fun r -> `String r) ls.ls_reasons)
@@ -450,7 +450,7 @@ let phase_diagnosis_to_json
     "can_execute_turn", `Bool (Keeper_state_machine.can_execute_turn derived_phase);
     "conditions", Keeper_state_machine_json.conditions_to_json conditions;
     "determining_condition",
-      Json_util.string_opt_to_json determining;
+      Json_encode.string_opt determining;
     "rows",
       `List
         (List.map
@@ -497,11 +497,11 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
           "started_at", `Float live.started_at;
           "last_progress_at", `Float live.last_progress_at;
           "last_progress_kind",
-            Json_util.string_opt_to_json live.last_progress_kind;
+            Json_encode.string_opt live.last_progress_kind;
           "selected_runtime_id",
-            Json_util.string_opt_to_json (selected_runtime_id_of live.selected_runtime);
+            Json_encode.string_opt (selected_runtime_id_of live.selected_runtime);
           "selected_model",
-            Json_util.string_opt_to_json (selected_model_of live.selected_runtime);
+            Json_encode.string_opt (selected_model_of live.selected_runtime);
           "active_tool_count", `Int live.active_tool_count;
         ]
       | None -> `Null);
@@ -515,9 +515,9 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
           "runtime_state",
             `String (runtime_state_to_string lo.runtime_state);
           "selected_runtime_id",
-            Json_util.string_opt_to_json (selected_runtime_id_of lo.selected_runtime);
+            Json_encode.string_opt (selected_runtime_id_of lo.selected_runtime);
           "selected_model",
-            Json_util.string_opt_to_json (selected_model_of lo.selected_runtime);
+            Json_encode.string_opt (selected_model_of lo.selected_runtime);
         ]
       | None -> `Null);
     "last_skip", (match s.last_skip with
@@ -535,7 +535,7 @@ let snapshot_to_json (s : snapshot) : Yojson.Safe.t =
       | None -> `Null);
     "board_cursor", `Assoc [
       "ts", `Float s.board_cursor.bc_ts;
-      "post_id", Json_util.string_opt_to_json s.board_cursor.bc_post_id;
+      "post_id", Json_encode.string_opt s.board_cursor.bc_post_id;
     ];
     "fiber_stop_flag", `Bool s.fiber_stop_flag;
     "fiber_wakeup_flag", `Bool s.fiber_wakeup_flag;

@@ -252,7 +252,7 @@ let test_cost_24h_warms_independently_and_signals_shell_on_change () =
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
-            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
+            both_views (`Assoc [ "cost_24h_usd", Json_encode.float_opt !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []
@@ -313,7 +313,7 @@ let test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction ()
         let shell_notices = Eio.Stream.create 4 in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
-            both_views (`Assoc [ "cost_24h_usd", Json_util.float_opt_to_json !cached_cost ]));
+            both_views (`Assoc [ "cost_24h_usd", Json_encode.float_opt !cached_cost ]));
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []

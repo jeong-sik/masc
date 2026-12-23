@@ -600,9 +600,6 @@ let transient_release_record_opt_of_yojson = function
   | json -> Result.map Option.some (transient_release_record_of_yojson json)
 ;;
 
-let string_opt_to_yojson = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
 
 let string_opt_of_yojson field = function
@@ -642,8 +639,8 @@ let phase_to_yojson = function
       [ "detail", `String recovery.detail
       ; "failure", `String (recovery_failure_to_string recovery.failure)
       ; "kind", `String "recovery_required"
-      ; "observed_session_id", string_opt_to_yojson recovery.observed_session_id
-      ; "observed_turn_id", string_opt_to_yojson recovery.observed_turn_id
+      ; "observed_session_id", Json_encode.string_opt recovery.observed_session_id
+      ; "observed_turn_id", Json_encode.string_opt recovery.observed_turn_id
       ; "owner_epoch", `String recovery.owner_epoch
       ; ( "previous_settlement"
         , settlement_opt_to_yojson recovery.previous_settlement )

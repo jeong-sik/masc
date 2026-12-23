@@ -204,7 +204,7 @@ let oldest_unanswered_rejection_at rejections =
 let unanswered_rejection_scorecard_fields rejections =
   [ "unanswered_rejections", `Int (List.length rejections)
   ; ( "oldest_unanswered_rejection_at"
-    , Json_util.string_opt_to_json (oldest_unanswered_rejection_at rejections) )
+    , Json_encode.string_opt (oldest_unanswered_rejection_at rejections) )
   ]
 ;;
 
@@ -240,7 +240,7 @@ let keeper_groups_to_json (groups : Keeper_types_profile.keeper_group list) : Yo
     (List.map
        (fun (g : Keeper_types_profile.keeper_group) ->
           `Assoc
-            [ "group", Json_util.string_opt_to_json g.group_name
+            [ "group", Json_encode.string_opt g.group_name
             ; "keeper_count", `Int (List.length g.keepers)
             ; "keepers", `List (List.map (fun s -> `String s) g.keepers)
             ])
@@ -527,10 +527,10 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
            | Some turns_24h -> [ "turns_24h", `Int turns_24h ]
            | None -> [])
           @ tasks.rejections
-          @ [ "verifications_passed_24h", Json_util.int_opt_to_json verif_passed_opt
-            ; "verifications_rejected_24h", Json_util.int_opt_to_json verif_rejected_opt
-            ; "board_posts_24h", Json_util.int_opt_to_json board_posts_opt
-            ; "cost_24h_usd", Json_util.float_opt_to_json cost_24h_opt
+          @ [ "verifications_passed_24h", Json_encode.int_opt verif_passed_opt
+            ; "verifications_rejected_24h", Json_encode.int_opt verif_rejected_opt
+            ; "board_posts_24h", Json_encode.int_opt board_posts_opt
+            ; "cost_24h_usd", Json_encode.float_opt cost_24h_opt
             ]
         in
         `Assoc (tasks.scorecard @ additive_fields), turns_24h_opt, cost_24h_opt)
@@ -552,13 +552,13 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
             ; "tasks", `Int tasks.count
             ; "tasks_done_24h", `Int tasks.done_24h
             ; "keepers", `Int active_keepers
-            ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
+            ; "persisted_keepers", Json_encode.int_opt persisted_keepers
             ; "total_runtimes", `Int (general_agents + active_keepers)
             ] )
       ; "scorecard_24h", scorecard_24h_json
       ; "groups", groups
       ; "capabilities", Server_health_public.capabilities_json
-      ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
+      ; "persisted_keepers", Json_encode.int_opt persisted_keepers
       ; "configured_keepers", `Int configured_keepers
       ; "providers", provider_capacity_json ()
       ; "config_resolution", config_resolution_json

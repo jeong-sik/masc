@@ -91,8 +91,6 @@ module Field = struct
   let since = "since"
 end
 
-let nullable to_yojson = function None -> `Null | Some value -> to_yojson value
-
 let last_review_to_yojson ({ criterion_revision; verdict } : Source.last_review) : Yojson.Safe.t =
   `Assoc
     [
@@ -107,8 +105,8 @@ let memory_to_yojson ({ outside_move; last_review; last_measurement } : Source.m
         [Field.criterion_revision, `String m.measured_criterion; Field.content_digest, `String m.content_digest]] in
   `Assoc
     ([
-      (Field.outside_move, nullable (fun event_id -> `String event_id) outside_move);
-      (Field.last_review, nullable last_review_to_yojson last_review);
+      (Field.outside_move, Json_encode.option (fun event_id -> `String event_id) outside_move);
+      (Field.last_review, Json_encode.option last_review_to_yojson last_review);
     ] @ observation)
 
 let held_to_yojson { reason; since } : Yojson.Safe.t =
@@ -129,7 +127,7 @@ let file_to_yojson { cursor; goals; held } : Yojson.Safe.t =
           (List.map
              (fun (goal_id, memory) -> (goal_id, memory_to_yojson memory))
              (StringMap.bindings goals)) );
-      (Field.held, nullable held_to_yojson held);
+      (Field.held, Json_encode.option held_to_yojson held);
     ]
 
 (* An object with exactly the fields [names], each once. [read] looks the

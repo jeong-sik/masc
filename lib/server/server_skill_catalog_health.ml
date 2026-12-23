@@ -10,16 +10,14 @@ let reload_hint =
    the Skill catalog"
 ;;
 
-let strings values = `List (List.map (fun value -> `String value) values)
-
 let section ?(measured = []) ~status ~config_state ~status_reasons ~operator_action_reasons () =
   `Assoc
     ([ "schema", `String schema
      ; "status", `String (Health_status.to_string status)
      ; "config_state", `String config_state
      ; "operator_action_required", `Bool (operator_action_reasons <> [])
-     ; "status_reasons", strings status_reasons
-     ; "operator_action_reasons", strings operator_action_reasons
+     ; "status_reasons", Json_encode.string_list status_reasons
+     ; "operator_action_reasons", Json_encode.string_list operator_action_reasons
      ]
      @ measured)
 ;;

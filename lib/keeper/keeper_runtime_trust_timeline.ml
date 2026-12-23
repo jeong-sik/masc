@@ -44,14 +44,14 @@ let timeline_event_json ?trace_id ?keeper_turn_id ?task_id ?(goal_ids = [])
       ("observed_at", `String (Masc_domain.iso8601_of_unix_seconds observed_at_unix));
       ("observed_at_unix", `Float observed_at_unix);
       ("observation_only", `Bool observation_only);
-      ("trace_id", Json_util.string_opt_to_json trace_id);
-      ("keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id);
-      ("task_id", Json_util.string_opt_to_json task_id);
+      ("trace_id", Json_encode.string_opt trace_id);
+      ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
+      ("task_id", Json_encode.string_opt task_id);
       ("goal_ids", `List (List.map (fun goal_id -> `String goal_id) goal_ids));
       ("title", `String title);
       ("summary", `String summary);
       ("severity", `String severity);
-      ("next_human_action", Json_util.string_opt_to_json next_human_action);
+      ("next_human_action", Json_encode.string_opt next_human_action);
     ]
 
 let severity_of_outcome = function

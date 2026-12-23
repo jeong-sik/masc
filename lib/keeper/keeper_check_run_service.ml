@@ -21,7 +21,6 @@ type runnable =
   }
 
 let sha256_hex bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
-let strings values = `List (List.map (fun value -> `String value) values)
 
 (* The five fields in a fixed order, as one JSON array: each field is
    delimited, so no two definitions share the text. *)
@@ -36,8 +35,8 @@ let runnable (definition : Keeper_group_check.t) =
         [ `String runner
         ; `String harness_sha256
         ; `Int timeout_sec
-        ; strings definition.argv
-        ; strings definition.steps
+        ; Json_encode.string_list definition.argv
+        ; Json_encode.string_list definition.steps
         ]
       |> Yojson.Safe.to_string
       |> sha256_hex

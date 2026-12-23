@@ -95,12 +95,12 @@ let to_json t =
     ; "dashboard_surface", `String dashboard_surface
     ; ( "freshness_slo_s"
       , `Float Dashboard_tool_source_freshness.tool_call_freshness_slo_s )
-    ; "latest_ts_unix", Json_util.float_opt_to_json t.latest_ts
+    ; "latest_ts_unix", Json_encode.float_opt t.latest_ts
     ; ( "latest_ts_iso"
       , match t.latest_ts with
         | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
         | None -> `Null )
-    ; "latest_age_s", Json_util.float_opt_to_json t.latest_age_s
+    ; "latest_age_s", Json_encode.float_opt t.latest_age_s
     ; "health", `String t.health
     ; "stale_reason", if t.stale_reason = "" then `Null else `String t.stale_reason
     ; "coverage_gaps", `List t.coverage_gaps

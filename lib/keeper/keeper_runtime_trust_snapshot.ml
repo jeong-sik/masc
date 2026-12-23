@@ -209,7 +209,7 @@ let fleet_pending_reader ~base_path =
       List.fold_left add Names.empty entries
       |> Names.map (fun (count, (first : Keeper_approval_queue_rules_types.pending_approval)) ->
         let row = `Assoc ["id", `String first.id; "tool_name", `String first.tool_name;
-                          "task_id", Json_util.string_opt_to_json first.task_id] in
+                          "task_id", Json_encode.string_opt first.task_id] in
         pending_projection ~entries:() (Ok (count, Some row))))
   in
   let captured = Eio.Lazy.from_fun ~cancel:`Restart capture in
@@ -253,9 +253,9 @@ let trust_model_json_fields (model : Trust_core.t) =
   ; "operator_disposition_reason", operator_disposition_reason
   ; "needs_attention", `Bool model.needs_attention
   ; ( "attention_reason"
-    , Json_util.string_opt_to_json
+    , Json_encode.string_opt
         (Option.map Trust_core.attention_reason_to_wire model.attention_reason) )
-  ; "next_human_action", Json_util.string_opt_to_json model.next_human_action
+  ; "next_human_action", Json_encode.string_opt model.next_human_action
   ]
 ;;
 
@@ -303,10 +303,10 @@ let pending_first_json = function
       let blocker_class = None in
       `Assoc
         [
-          ("id", Json_util.string_opt_to_json approval_id);
-          ("tool_name", Json_util.string_opt_to_json tool_name);
-          ("task_id", Json_util.string_opt_to_json task_id);
-          ("blocker_class", Json_util.string_opt_to_json blocker_class);
+          ("id", Json_encode.string_opt approval_id);
+          ("tool_name", Json_encode.string_opt tool_name);
+          ("task_id", Json_encode.string_opt task_id);
+          ("blocker_class", Json_encode.string_opt blocker_class);
         ]
   | None -> `Null
 
@@ -344,15 +344,15 @@ let approval_state_json ~pending_approval_projection
         match pending_approval_projection.count with
         | Some count -> `Int count
         | None -> `Null );
-      ("decision_source", Json_util.string_opt_to_json decision_source);
-      ("latest_event_kind", Json_util.string_opt_to_json latest_event_kind);
+      ("decision_source", Json_encode.string_opt decision_source);
+      ("latest_event_kind", Json_encode.string_opt latest_event_kind);
       ( "latest_event_at",
         match Option.bind latest_approval_audit (Keeper_row_facts.unique_time "ts") with
         | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
         | None -> `Null );
       ( "rule_id",
         match latest_rule_match with
-        | Some json -> json |> json_string_opt_member "rule_id" |> Json_util.string_opt_to_json
+        | Some json -> json |> json_string_opt_member "rule_id" |> Json_encode.string_opt
         | None -> `Null );
       ("pending_first", pending_first_json pending_approval_projection.first);
     ]
@@ -453,7 +453,7 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : T
   in
   `Assoc
     [
-      ("completion_contract_result", Json_util.string_opt_to_json completion_contract_result);
+      ("completion_contract_result", Json_encode.string_opt completion_contract_result);
       ( "runtime_lane_observation",
         (* A prior lane observation carries its own trace and turn, even
            when it cannot supply a model for the current trace. *)
@@ -470,19 +470,19 @@ let execution_summary_json ~(meta : Keeper_meta_contract.keeper_meta) ~(turn : T
         | Some value -> `Bool value
         | None -> `Null );
       ( "provider_selected_model",
-        Json_util.string_opt_to_json runtime_selected_model );
+        Json_encode.string_opt runtime_selected_model );
       ( "runtime_outcome",
-        Json_util.string_opt_to_json runtime_outcome );
+        Json_encode.string_opt runtime_outcome );
       ( "sandbox_summary",
         match (sandbox_kind, network_mode) with
         | Some kind, Some mode -> `String (Printf.sprintf "%s / %s" kind mode)
         | Some kind, None -> `String kind
         | None, Some mode -> `String mode
         | None, None -> `Null );
-      ("sandbox_root", Json_util.string_opt_to_json sandbox_root);
+      ("sandbox_root", Json_encode.string_opt sandbox_root);
       ("completion_observation_summary", `String completion_observation_summary);
       ( "latest_receipt_at",
-        Json_util.string_opt_to_json (Option.bind latest_receipt (json_string_opt_member "ended_at")) );
+        Json_encode.string_opt (Option.bind latest_receipt (json_string_opt_member "ended_at")) );
     ]
 
 let blocker_surface =
@@ -642,9 +642,9 @@ let project_turn ~meta (raw : _ raw_observations) =
     @ [ "approval_queue_state", raw.pending_approval_projection.state
       ; "approval", approval
       ; "execution", execution_summary_json ~meta ~turn:raw.reading.turn ~receipt_row:raw.reading.receipt.row
-      ; "turn_issue", Json_util.string_opt_to_json (Option.map Turn.issue_to_wire raw.reading.turn.issue)
+      ; "turn_issue", Json_encode.string_opt (Option.map Turn.issue_to_wire raw.reading.turn.issue)
       ; "latest_terminal_reason", Option.fold ~none:`Null ~some:Keeper_turn_terminal.to_json terminal
-      ; "latest_next_action", Json_util.string_opt_to_json next_action
+      ; "latest_next_action", Json_encode.string_opt next_action
       ]
   in
   model, fields
@@ -918,7 +918,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
     | None -> `Null
   in
   let latest_tool_call = raw.calls.latest in
-  let recent_tool_calls_unavailable = Json_util.string_opt_to_json raw.calls.unavailable in
+  let recent_tool_calls_unavailable = Json_encode.string_opt raw.calls.unavailable in
   let causal_timeline =
     causal_timeline_json
       ~observed_at_unix:observations.observed_at_unix
@@ -951,9 +951,9 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
          | None -> `Null )
      ; ("phase", runtime_phase)
      ; ( "current_task_id"
-       , Json_util.string_opt_to_json
+       , Json_encode.string_opt
            (Keeper_runtime_contract.current_task_id_opt meta) )
-     ; ("active_model", Json_util.string_opt_to_json observations.reading.turn.selected_model)
+     ; ("active_model", Json_encode.string_opt observations.reading.turn.selected_model)
      ; ("runtime_contract", raw.runtime_contract)
      ; ( "runtime_blockers"
        , `Assoc
@@ -981,7 +981,7 @@ let snapshot_json_of_raw ~(meta : keeper_meta) (raw : raw_snapshot) =
        ; ( "last_event_bus_correlation"
          , match observations.reading.registry_entry with
            | Some entry ->
-               Json_util.string_opt_to_json entry.last_event_bus_correlation
+               Json_encode.string_opt entry.last_event_bus_correlation
            | None -> `Null )
        ])
 ;;

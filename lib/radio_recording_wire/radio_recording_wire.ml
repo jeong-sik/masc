@@ -203,8 +203,6 @@ let request_of_line line =
            let* uploads = read "request" "uploads" (list_of decode_upload) pairs in
            Ok (Split_req uploads))
 
-let json_opt f = function None -> `Null | Some v -> f v
-
 let json_isrc v = `String (R.isrc_to_string v)
 
 let json_match (m : R.match_record) =
@@ -216,7 +214,7 @@ let json_match (m : R.match_record) =
       ("duration_delta_s", `Int m.duration_delta_s);
       ("artist_evidence", `String (R.artist_evidence_name m.artist_evidence));
       ("title_evidence", `String (R.title_evidence_name m.title_evidence));
-      ("isrc", json_opt json_isrc m.isrc);
+      ("isrc", Json_encode.option json_isrc m.isrc);
     ]
 
 let json_plan (p : R.search_plan) =
@@ -224,11 +222,11 @@ let json_plan (p : R.search_plan) =
     [
       ("effective_artist", `String p.effective_artist);
       ("effective_title", `String p.effective_title);
-      ("channel_alias", json_opt (fun s -> `String s) p.channel_alias);
+      ("channel_alias", Json_encode.option (fun s -> `String s) p.channel_alias);
       ( "swapped_credit",
-        json_opt (fun (a, t) -> `List [ `String a; `String t ]) p.swapped_credit );
+        Json_encode.option (fun (a, t) -> `List [ `String a; `String t ]) p.swapped_credit );
       ("queries", `List (List.map (fun s -> `String s) p.queries));
-      ("us_bridge_query", json_opt (fun s -> `String s) p.us_bridge_query);
+      ("us_bridge_query", Json_encode.option (fun s -> `String s) p.us_bridge_query);
     ]
 
 let json_evaluation = function
@@ -256,7 +254,7 @@ let answer line =
          let res = R.select_best reference ~excluded_ids ~preferred_isrc candidates in
          `Assoc
            [
-             ("winner", json_opt json_match res.winner);
+             ("winner", Json_encode.option json_match res.winner);
              ("evaluations", `List (List.map json_evaluation res.evaluations));
            ]
      | Ok (Pair_req { duration_s; first; second }) ->

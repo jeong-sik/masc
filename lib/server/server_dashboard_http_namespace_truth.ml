@@ -248,7 +248,7 @@ let dashboard_namespace_truth_for_scope ~state ~(scope : Mcp_server.workspace_sc
                [
                  ("parallel_ms", `Int (int_of_float parallel_ms));
                  ( "execution_cache_state",
-                   Json_util.string_opt_to_json execution_cache_state );
+                   Json_encode.string_opt execution_cache_state );
                ])
     | Some shell_json ->
         schedule_namespace_truth_shell_refresh ~state ~scope ~sw ~clock config;
@@ -277,7 +277,7 @@ let dashboard_namespace_truth_for_scope ~state ~(scope : Mcp_server.workspace_sc
                ( "shell_refresh_inflight",
                  `Bool (Atomic.get namespace_truth_shell_refreshing) );
                ( "execution_cache_state",
-                 Json_util.string_opt_to_json execution_cache_state );
+                 Json_encode.string_opt execution_cache_state );
              ]
 
 let dashboard_namespace_truth_http_json ~state ~sw ~clock request =

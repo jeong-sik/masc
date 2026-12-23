@@ -516,7 +516,6 @@ let resolve ~config ~keeper_name =
                      ("tool_schema_invalid", Tool_bridge.schema_error_to_string error))))))
 ;;
 
-let string_list values = `List (List.map (fun value -> `String value) values)
 let reference_list values = Skill_reference.list_to_yojson values
 
 let skill_load_reason_to_yojson = function
@@ -584,9 +583,9 @@ let to_yojson = function
           | Some names ->
             `Assoc
               [ "mode", `String "names"
-              ; "names", string_list names
+              ; "names", Json_encode.string_list names
               ] )
-      ; "tool_deny", string_list surface.tool_deny
+      ; "tool_deny", Json_encode.string_list surface.tool_deny
       ; ( "unavailable_skill_names"
         , `List
             (List.map
@@ -613,18 +612,18 @@ let to_yojson = function
       ; "skill_discovery_bytes", `Int surface.skill_discovery_bytes
       ; "skill_body_bytes", `Int surface.skill_body_bytes
       ; "lane_addon_conflicts", `List (List.map (fun (conflict : Lane_addon_tool_export.conflict) ->
-          `Assoc ["name",`String conflict.name; "instances",string_list conflict.instances;
+          `Assoc ["name",`String conflict.name; "instances",Json_encode.string_list conflict.instances;
             "reason",`String (match conflict.reason with
               | Reserved_host_name -> "reserved_host_name"
               | Multiple_installations -> "multiple_installations")]) surface.lane_addon_conflicts)
       ; "lane_addon_unavailable", `List (List.map (fun (unready : Lane_addon_unready.t) ->
           `Assoc ["installation",`String unready.installation; "package",`String unready.package_id;
-            "tools",string_list unready.declared_tools;
+            "tools",Json_encode.string_list unready.declared_tools;
             "state",`String (match unready.reason with
               | Starting -> "starting" | Stopping -> "stopping"
               | Detaching -> "detaching" | Failed _ -> "failed");
             "message",`String (Lane_addon_unready.message unready)]) surface.lane_addon_unready)
-      ; "skills_left_out", string_list surface.skills_left_out
+      ; "skills_left_out", Json_encode.string_list surface.skills_left_out
       ; "count", `Int (List.length surface.tools)
       ; ( "tools"
         , `List

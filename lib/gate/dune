@@ -114,4 +114,5 @@
   ; reads chat.db and spawns a child directly. Sqlite3 here has no READONLY
   ; open (Masc_sqlite3, #36195).
   masc.sqlite_file
-  masc_process))
+  masc_process
+  masc.json_encode))

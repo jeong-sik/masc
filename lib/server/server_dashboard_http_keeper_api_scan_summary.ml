@@ -50,8 +50,8 @@ let event_bus_summary_json
   let run_ids = scan.event_bus_run_ids |> List.rev |> Json_util.dedupe_keep_order in
   `Assoc
     [ "event_bus_correlated_count", `Int scan.event_bus_count
-    ; "correlation_ids", Json_util.json_string_list correlation_ids
-    ; "run_ids", Json_util.json_string_list run_ids
+    ; "correlation_ids", Json_encode.string_list correlation_ids
+    ; "run_ids", Json_encode.string_list run_ids
     ]
 ;;
 

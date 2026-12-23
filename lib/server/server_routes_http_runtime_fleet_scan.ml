@@ -218,7 +218,7 @@ let paused_keeper_detail_json ~now ~name ~activation_mode
     ("name", `String name);
     ("activation_mode", Keeper_activation_mode.to_yojson activation_mode);
     ("pause_kind", `String (pause_kind_to_wire (pause_kind meta)));
-    ("paused_elapsed_sec", Json_util.float_opt_to_json elapsed);
+    ("paused_elapsed_sec", Json_encode.float_opt elapsed);
     ("missing_pause_root_cause", `Bool (Option.is_none meta.latched_reason));
   ]
 
@@ -662,7 +662,7 @@ let owner_execution_truth snapshot ~keeper_name =
 let string_set_of_list values =
   List.fold_left (fun acc value -> String_set.add value acc) String_set.empty values
 
-let json_string_list values = Json_util.json_string_list values
+let json_string_list values = Json_encode.string_list values
 
 let configured_keeper_is_materializable config name =
   (* #22586: autoboot-disabled keepers carry no identity-drift materialization
@@ -886,7 +886,7 @@ let active_task_assignment (task : Masc_domain.task) =
 let active_task_owner_without_executable_fiber_json row =
   `Assoc
     [
-      ("keeper_name", Json_util.string_opt_to_json row.keeper_name);
+      ("keeper_name", Json_encode.string_opt row.keeper_name);
       ("agent_name", `String row.agent_name);
       ("task_id", `String row.task_id);
       ("task_status", `String row.task_status);
@@ -1481,7 +1481,7 @@ let keeper_fleet_safety_health_json
     [ "schema", `String Keeper_fleet_blocker.reading_schema
     ; "status", `String (Keeper_fleet_grade.wire_name judgement.status)
     ; ( "blocker"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map Keeper_fleet_blocker.wire_name judgement.blocker) )
     ; "keeper_bootstrap_enabled", `Bool judgement.keeper_bootstrap_enabled
       (* The setting the Keeper heartbeat loop reads for its periodic turns,

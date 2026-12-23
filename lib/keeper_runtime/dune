@@ -103,4 +103,5 @@
   uuidm
   unix
   yojson
+  masc.json_encode
   masc.string_util))

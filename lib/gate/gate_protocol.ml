@@ -52,9 +52,6 @@ let message_request_status_to_string = function
   | Lost -> "lost"
   | Cancelled -> "cancelled"
 
-let string_list_json values =
-  `List (List.map (fun value -> `String value) values)
-
 let string_assoc_json fields =
   `Assoc (List.map (fun (key, value) -> (key, `String value)) fields)
 
@@ -71,7 +68,7 @@ let message_request_to_json request =
       ("channel", `String request.channel);
       ("actor_id", optional_string request.actor_id);
       ("status", `String (message_request_status_to_string request.status));
-      ("modalities", string_list_json request.modalities);
+      ("modalities", Json_encode.string_list request.modalities);
       ("transport", optional_string request.transport);
       ("metadata", string_assoc_json request.metadata);
     ]

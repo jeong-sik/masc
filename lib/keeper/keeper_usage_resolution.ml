@@ -105,9 +105,9 @@ let sample_to_json sample =
   `Assoc
     [ "input_tokens", `Int sample.input_tokens
     ; "output_tokens", `Int sample.output_tokens
-    ; "cache_creation_input_tokens", Json_util.int_opt_to_json sample.cache_creation_input_tokens
-    ; "cache_read_input_tokens", Json_util.int_opt_to_json sample.cache_read_input_tokens
-    ; "cost_usd", Json_util.float_opt_to_json sample.cost_usd
+    ; "cache_creation_input_tokens", Json_encode.int_opt sample.cache_creation_input_tokens
+    ; "cache_read_input_tokens", Json_encode.int_opt sample.cache_read_input_tokens
+    ; "cost_usd", Json_encode.float_opt sample.cost_usd
     ]
 ;;
 

@@ -95,8 +95,8 @@ let location_json
     ; "scope", `String (string_of_execution_location_scope scope)
     ; "playground_root", `String playground
     ; "relative_cwd", relative_cwd
-    ; "repo_name", Json_util.string_opt_to_json repo_name
-    ; "repo_root", Json_util.string_opt_to_json repo_root
+    ; "repo_name", Json_encode.string_opt repo_name
+    ; "repo_root", Json_encode.string_opt repo_root
     ]
 
 (* An ssh endpoint or a microVM guest runs the command in the Keeper's root

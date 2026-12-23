@@ -106,7 +106,7 @@ let extend_projection_diagnostics json extra_fields =
 
 let surface_snapshot_json ~now surface =
   let iso_json timestamp =
-    Json_util.string_opt_to_json
+    Json_encode.string_opt
       (Option.map Masc_domain.iso8601_of_unix_seconds timestamp)
   in
   let cache_state, stale_reason, stale_age_ms =
@@ -125,8 +125,8 @@ let surface_snapshot_json ~now surface =
       ("last_success_at", iso_json surface.last_success_unix);
       ("last_attempt_at", iso_json surface.last_attempt_unix);
       ("last_error_at", iso_json surface.last_error_unix);
-      ("stale_reason", Json_util.string_opt_to_json stale_reason);
-      ( "stale_age_ms", Json_util.int_opt_to_json stale_age_ms );
+      ("stale_reason", Json_encode.string_opt stale_reason);
+      ( "stale_age_ms", Json_encode.int_opt stale_age_ms );
     ]
 
 let cached_surface_json cache =

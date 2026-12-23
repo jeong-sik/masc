@@ -18,7 +18,6 @@ let reject ?current code message = Error {code;message;current}
 let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let code = function Invalid_request -> "invalid_request" | Not_found -> "not_found"
   | Revision_conflict -> "revision_conflict" | Invalid_declaration -> "invalid_declaration" | Io_error -> "io_error"
-let nullable = function None -> `Null | Some text -> `String text
 let webhook_port (hook : Lane_webhook_config.t) =
   let direction, port = match hook.direction with
     | Inbound {output_id} -> "inbound", output_id
@@ -27,10 +26,10 @@ let webhook_port (hook : Lane_webhook_config.t) =
 
 let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
   "source_path",`String d.source_path; "source_text",`String d.source_text;
-  "source_revision",`String d.source_revision; "desired_revision",nullable d.desired_revision;
+  "source_revision",`String d.source_revision; "desired_revision",Json_encode.string_opt d.desired_revision;
   "enabled",(match d.enabled with None -> `Null | Some flag -> `Bool flag);
-  "run_id",nullable d.run_id; "binding",Option.value d.binding ~default:`Null;
-  "installation_id",nullable d.installation_id;
+  "run_id",Json_encode.string_opt d.run_id; "binding",Option.value d.binding ~default:`Null;
+  "installation_id",Json_encode.string_opt d.installation_id;
   "webhook_ports",(match d.webhooks with None -> `Null | Some ports -> `List (List.map webhook_port ports));
   "validation",`Assoc ["valid",`Bool (d.messages=[]);
     "messages",`List (List.map (fun text -> `String text) d.messages)]]
@@ -41,7 +40,7 @@ let receipt_to_json receipt =
   let durability, detail = match receipt.durability with
     | Durable -> "durable",None | Unconfirmed detail -> "unconfirmed",Some detail in
   `Assoc ["document",document_to_json receipt.document;
-    "write",`Assoc ["state",`String state;"durability",`String durability;"detail",nullable detail];
+    "write",`Assoc ["state",`String state;"durability",`String durability;"detail",Json_encode.string_opt detail];
     "application",`String "pending_reconciliation"]
 let fields allowed = function
   | `Assoc fields ->

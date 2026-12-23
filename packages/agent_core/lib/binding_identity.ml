@@ -91,28 +91,6 @@ let equal left right =
   && equal_credential left.credential_identity right.credential_identity
 ;;
 
-let hash_provider = function
-  | Registered id -> Hashtbl.hash (0, id)
-  | Unregistered kind -> Hashtbl.hash (1, PK.to_string kind)
-;;
-
-let hash_credential = function
-  | None -> None
-  | Some identity -> Some (Secret.hash_identity identity)
-;;
-
-let hash identity =
-  Hashtbl.hash
-    ( hash_provider identity.provider
-    , Llm_provider.Model_id.hash identity.model_id
-    , identity.transport
-    , Uri.to_string identity.endpoint
-    , Uri.to_string identity.request_path
-    , identity.auth_scheme
-    , identity.credential_scope
-    , hash_credential identity.credential_identity )
-;;
-
 let has_credential_identity identity = Option.is_some identity.credential_identity
 
 let transport_to_string = function
@@ -342,6 +320,3 @@ module Redacted_snapshot = struct
   ;;
 end
 
-let to_redacted_yojson identity =
-  identity |> redacted_snapshot |> Redacted_snapshot.to_yojson
-;;

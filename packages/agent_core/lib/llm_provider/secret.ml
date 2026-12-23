@@ -56,7 +56,6 @@ let length = String.length
 let digest s = Agent_core_sha256.(to_hex (digest_string s))
 let identity s = if is_empty s then None else Some (Identity (digest s))
 let equal_identity (Identity left) (Identity right) = String.equal left right
-let hash_identity (Identity digest) = Hashtbl.hash digest
 
 let scope_response_cache_digest (Identity credential_digest) request_digest =
   Agent_core_sha256.digesti_string (fun feed ->
@@ -85,7 +84,6 @@ let%test "secret identity is stable and opaque" =
   | Some left, Some right ->
     let left_fingerprint = Identity_fingerprint.of_identity left in
     equal_identity left right
-    && hash_identity left = hash_identity right
     && Identity_fingerprint.equal
          left_fingerprint
          (Identity_fingerprint.of_identity right)

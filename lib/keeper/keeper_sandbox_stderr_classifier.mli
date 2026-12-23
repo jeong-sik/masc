@@ -5,9 +5,6 @@
 
 type mount_failure = { mount_path : string }
 
-type exec_stderr_hint =
-  | Missing_cwd_directory
-
 val max_mount_path_log_len : int
 (** Maximum length in bytes preserved for an extracted mount path. *)
 
@@ -30,6 +27,3 @@ val classify_mount_failure : string -> mount_failure option
     [mount_path]. Returns [None] when [output] is not daemon-originated or has
     no extractable mount path. *)
 
-val classify_exec_stderr_hint : string -> exec_stderr_hint option
-(** Classify actionable shell stderr hints (e.g. bash missing-cwd error).
-    Returns [None] when no rule matches. *)

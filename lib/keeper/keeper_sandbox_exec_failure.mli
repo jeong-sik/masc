@@ -43,7 +43,4 @@ val docker_run_failure_message :
     container of that name exists and is not running), [absent] (none exists),
     [running], or [unknown] (the probe failed). It is an observation by name,
     not a statement of which run created the container. A mount failure adds
-    the same context suffix as {!docker_failure_message}. *)
-
-val docker_failure_message :
-  image:string -> status:Unix.process_status -> output:string -> string
+    {!Keeper_sandbox_runtime.docker_mount_failure_context_suffix}. *)

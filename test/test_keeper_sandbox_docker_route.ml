@@ -2670,35 +2670,6 @@ let test_binary_read_failure_keeps_only_metadata () =
   Alcotest.(check bool) "byte count" true
     (String_util.contains_substring error ("binary_bytes=" ^ string_of_int (String.length binary)))
 
-let test_docker_mount_failure_message_preserves_path () =
-  let mount_path =
-    "/host_mnt/Users/worker/ws/.masc/playground/docker/repos/masc/.worktrees/"
-    ^ String.make 320 'a'
-    ^ "/repo"
-  in
-  let output =
-    "docker: Error response from daemon: failed to create task for container: "
-    ^ "failed to create shim task: OCI runtime create failed: "
-    ^ "runc create failed: unable to start container process: "
-    ^ "error during container init: error mounting \""
-    ^ mount_path
-    ^ "\" to rootfs at \"/workspace\": stat "
-    ^ mount_path
-    ^ ": no such file or directory"
-  in
-  let message =
-    Keeper_sandbox_exec_failure.docker_failure_message
-      ~image:"masc-keeper-sandbox:local"
-      ~status:(Unix.WEXITED 125)
-      ~output
-  in
-  Alcotest.(check bool) "full mount path preserved" true
-    (String_util.contains_substring message mount_path);
-  Alcotest.(check bool) "mount marker emitted" true
-    (String_util.contains_substring message "docker_mount_failure=true");
-  Alcotest.(check bool) "status emitted" true
-    (String_util.contains_substring message "status=\"exit=125\"")
-
 (* A failed [docker run] that printed only a container id used to read as
    "docker_container_start_failed: <hex>": no exit status, and nothing to say
    whether a container of that name was left behind (#31363). *)
@@ -2799,38 +2770,6 @@ let test_run_failure_message_keeps_mount_context () =
     (contains message "docker_mount_failure=true");
   Alcotest.(check bool) "mount path kept" true (contains message mount_path);
   Alcotest.(check int) "status stated once" 1 (occurrences message "status=exit=125")
-
-let test_docker_mount_failure_structured_details () =
-  let mount_path =
-    "/host_mnt/Users/worker/ws/.masc/playground/docker/repos/agent_core/.worktrees/"
-    ^ String.make 280 'b'
-  in
-  let output =
-    "OCI runtime create failed: runc create failed: error during container init: "
-    ^ "error mounting \""
-    ^ mount_path
-    ^ "\" to rootfs"
-  in
-  match
-    Keeper_sandbox_runtime.docker_mount_failure_details
-      ~base_path_hash:"hash456"
-      ~keeper_name:"nu"
-      ~image:"masc-keeper-sandbox:local"
-      ~status_label:"exit=125"
-      ~container_kind:Masc.Keeper_sandbox_runtime_classify.Turn_container
-      ~network_label:"none"
-      ~output
-      ()
-  with
-  | None -> Alcotest.fail "expected structured docker mount failure details"
-  | Some json ->
-    let field name = Json.member name json |> Json.to_string in
-    Alcotest.(check string) "event" "keeper_docker_mount_failure" (field "event");
-    Alcotest.(check string) "mount_path" mount_path (field "mount_path");
-    Alcotest.(check string) "base_path_hash" "hash456" (field "base_path_hash");
-    Alcotest.(check string) "keeper" "nu" (field "keeper");
-    Alcotest.(check string) "container_kind" "turn" (field "container_kind");
-    Alcotest.(check string) "network" "none" (field "network")
 
 let test_docker_mount_failure_path_is_bounded () =
   let mount_path = "/host_mnt/" ^ String.make 5000 'x' in
@@ -2958,9 +2897,6 @@ let () =
           Alcotest.test_case "binary read failure withholds the payload"
             `Quick test_binary_read_failure_keeps_only_metadata;
           Alcotest.test_case
-            "docker mount failure preserves full path"
-            `Quick test_docker_mount_failure_message_preserves_path;
-          Alcotest.test_case
             "docker run failure carries status and container state"
             `Quick test_run_failure_message_carries_status_and_container_state;
           Alcotest.test_case
@@ -2975,9 +2911,6 @@ let () =
           Alcotest.test_case
             "docker run failure keeps mount context"
             `Quick test_run_failure_message_keeps_mount_context;
-          Alcotest.test_case
-            "docker mount failure emits structured details"
-            `Quick test_docker_mount_failure_structured_details;
           Alcotest.test_case
             "docker mount failure path is bounded"
             `Quick test_docker_mount_failure_path_is_bounded;

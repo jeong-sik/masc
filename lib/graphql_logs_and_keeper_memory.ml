@@ -37,41 +37,36 @@ let sandbox_logs_reader_ref : sandbox_logs_reader option Atomic.t =
 (* Shared JSON decoding helpers (strict, zero wildcard catch-alls)           *)
 (* ------------------------------------------------------------------------- *)
 
-let assoc_member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
 let req_string key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`String s) -> Ok s
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _)
   | None ->
       Error (Printf.sprintf "expected string field %S" key)
 
 let opt_string key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | None | Some `Null -> Ok None
   | Some (`String s) -> Ok (Some s)
   | Some (`Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _) ->
       Error (Printf.sprintf "expected nullable string field %S" key)
 
 let req_int key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Int n) -> Ok n
   | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _)
   | None ->
       Error (Printf.sprintf "expected int field %S" key)
 
 let req_float key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Float f) -> Ok f
   | Some (`Int n) -> Ok (float_of_int n)
   | Some (`Null | `Bool _ | `Intlit _ | `String _ | `List _ | `Assoc _) | None ->
       Error (Printf.sprintf "expected float field %S" key)
 
 let opt_float key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | None | Some `Null -> Ok None
   | Some (`Float f) -> Ok (Some f)
   | Some (`Int n) -> Ok (Some (float_of_int n))
@@ -79,21 +74,21 @@ let opt_float key json =
       Error (Printf.sprintf "expected nullable float field %S" key)
 
 let req_bool key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`Bool b) -> Ok b
   | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _)
   | None ->
       Error (Printf.sprintf "expected bool field %S" key)
 
 let opt_bool key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | None | Some `Null -> Ok None
   | Some (`Bool b) -> Ok (Some b)
   | Some (`Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
       Error (Printf.sprintf "expected nullable bool field %S" key)
 
 let req_list key json =
-  match assoc_member key json with
+  match Json_util.assoc_member_opt key json with
   | Some (`List xs) -> Ok xs
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _)
   | None ->
@@ -1652,7 +1647,7 @@ let decode_pass_changes json =
 
 let decode_changes_since_start json =
   let field k =
-    match assoc_member k json with
+    match Json_util.assoc_member_opt k json with
     | Some v -> decode_pass_changes v
     | None -> Error (Printf.sprintf "missing changes_since_start.%s" k)
   in
@@ -1688,7 +1683,7 @@ let decode_health_alert json =
   Ok { mha_code; mha_severity; mha_target; mha_label; mha_message }
 
 let decode_age_bins json =
-  match assoc_member "age_bins" json with
+  match Json_util.assoc_member_opt "age_bins" json with
   | None | Some `Null -> Ok None
   | Some (`List xs) ->
       let* bins =
@@ -1715,7 +1710,7 @@ let decode_vision_error_reason json =
   Ok { ver_reason; ver_count }
 
 let writer_kind_of_json json =
-  match assoc_member "kind" json with
+  match Json_util.assoc_member_opt "kind" json with
   | Some (`String k) -> k
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _)
   | None ->
@@ -1737,12 +1732,12 @@ let decode_memory_health_row json =
   let* raw_fbh = req_list "facts_by_hour" json in
   let* mhr_facts_by_hour = Masc_result_list.map decode_facts_at_hour raw_fbh in
   let* mhr_changes_since_start =
-    match assoc_member "changes_since_start" json with
+    match Json_util.assoc_member_opt "changes_since_start" json with
     | Some v -> decode_changes_since_start v
     | None -> Error "missing changes_since_start"
   in
   let* writer_val =
-    match assoc_member "writer" json with
+    match Json_util.assoc_member_opt "writer" json with
     | Some v -> Ok v
     | None -> Error "missing writer"
   in
@@ -1804,7 +1799,7 @@ let decode_server_row_json json =
   let* schema = req_string "schema" json in
   let* generated_at = req_float "generated_at" json in
   let* row_opt =
-    match assoc_member "keeper" json with
+    match Json_util.assoc_member_opt "keeper" json with
     | None | Some `Null -> Ok None
     | Some row_json ->
         let* row = decode_memory_health_row row_json in

@@ -683,31 +683,26 @@ let session_record_store =
   { store = "keeper session records"
   ; on_refusal =
       "a session record that does not decode reads as not recorded: every \
-       outward call of that session is judged without knowing who wrote what \
+       outward call of that keeper is judged without knowing who wrote what \
        it read"
   ; scan =
       (fun ~base_path ->
-         let root = Keeper_fs.session_store_path_for_base_path base_path in
-         let* directories = store_directories root in
-         Ok
-           (List.fold_left
-              (fun report session_dir ->
-                 let path = Keeper_session_record.path ~session_dir in
-                 match Keeper_session_record.read_lines ~session_dir with
-                 | Error detail -> count_row report (Error (path ^ ": " ^ detail))
-                 | Ok lines ->
-                   List.fold_left
-                     (fun report (line, decoded) ->
-                        match decoded with
-                        | Ok (_ : Keeper_session_record.line) -> count_row report (Ok ())
-                        | Error detail ->
-                          count_row
-                            report
-                            (Error (Printf.sprintf "%s line %d: %s" path line detail)))
-                     report
-                     lines)
-              empty_report
-              directories))
+         scan_keeper_dirs ~base_path (fun report ~keeper_id ->
+           let place = Keeper_session_record.place ~base_path ~keeper_name:keeper_id in
+           let path = Keeper_session_record.path place in
+           match Keeper_session_record.read_lines place with
+           | Error detail -> count_row report (Error (path ^ ": " ^ detail))
+           | Ok lines ->
+             List.fold_left
+               (fun report (line, decoded) ->
+                  match decoded with
+                  | Ok (_ : Keeper_session_record.line) -> count_row report (Ok ())
+                  | Error detail ->
+                    count_row
+                      report
+                      (Error (Printf.sprintf "%s line %d: %s" path line detail)))
+               report
+               lines))
   }
 ;;
 

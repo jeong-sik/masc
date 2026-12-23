@@ -2726,8 +2726,8 @@ let run_without_lifecycle
      record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
      The agent is given masc's server alone, so no declared server runs. *)
   let* () =
-    Keeper_tool_entry.record_native_reads ~base_path ~input_source ~declared_servers:false
-      native_posture
+    Keeper_tool_entry.record_native_reads ~base_path ~keeper_name ~input_source
+      ~declared_servers:false native_posture
   in
   (* Before the session claim, so a refusal leaves no claim to settle. *)
   let* native_cwd =

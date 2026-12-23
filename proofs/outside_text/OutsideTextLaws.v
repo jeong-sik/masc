@@ -879,6 +879,45 @@ Section Model.
   Theorem unrecorded_carries_unknown : carried Unrecorded = [Unknown_writer].
   Proof. reflexivity. Qed.
 
+  (** L6. A conversation older than its record starts one from what it
+      carries. Until more text enters, a row then asks exactly when it names
+      [Unknown]: the operator's choice decides, not the record that was
+      missing. *)
+  Theorem midway_start_asks_where_unknown_is_named :
+    forall k rs fact pr e,
+      decide k (Rules_read rs)
+        (Recorded (session_run [] [Entered (carried Unrecorded)])) fact pr e = Ask
+      <->
+      outward e = true /\
+      exists r, In r rs /\ rule_keeper r = k /\
+        In Unknown (rule_writers r) /\ In e (rule_ask r).
+  Proof.
+    intros k rs fact pr e.
+    change (session_run [] [Entered (carried Unrecorded)])
+      with [@Unknown_writer P S].
+    assert (standings fact pr [Unknown_writer] = [Unknown]) as Es by reflexivity.
+    split.
+    - intro H. apply ask_has_a_reason in H. destruct H as [Ho H].
+      split; [exact Ho|].
+      destruct H as [[rs' [ids [r [Hrs [Hids [Hin Hm]]]]]]
+                    | [[rs' [r [_ [Hids _]]]] | [Hrs _]]].
+      + injection Hrs as Hrs. injection Hids as Hids. subst rs' ids.
+        apply rules_for_In in Hin. destruct Hin as [Hin Hk].
+        rewrite Es in Hm. unfold rule_matches in Hm.
+        apply andb_prop in Hm. destruct Hm as [Hw He].
+        apply existsb_exists in Hw. destruct Hw as [w [Hw Hmem]].
+        apply mem_standing_In in Hmem. destruct Hmem as [Hu | []]. subst w.
+        exists r. split; [exact Hin|]. split; [exact Hk|].
+        split; [exact Hw | apply mem_effect_In; exact He].
+      + discriminate Hids.
+      + discriminate Hrs.
+    - intros [Ho [r [Hr [Hk [Hw He]]]]].
+      apply (rule_is_enforced k rs [Unknown_writer] fact pr e r Unknown Hr Hk Hw).
+      + rewrite Es. left. reflexivity.
+      + exact He.
+      + exact Ho.
+  Qed.
+
   (** ** Entry paths *)
 
   Definition tool_effect (t : tool_ref P S) : effect_kind :=

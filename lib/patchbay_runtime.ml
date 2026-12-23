@@ -143,6 +143,37 @@ let keeper_status ~base_path keeper_name : Patchbay_engine.member_status =
               then Patchbay_engine.Member_busy
               else Patchbay_engine.Member_idle))
 
+let cable_event_id payload =
+  match Keeper_event_queue.patchbay_event_of_payload payload with
+  | Some (event : Keeper_event_queue.patchbay_event) -> Some event.pe_event_id
+  | None ->
+      Option.map
+        (fun (wake : Keeper_event_queue.scheduled_wake) ->
+          Patchbay_producer.schedule_tick_event_id
+            ~occurrence_id:wake.occurrence_id)
+        (Keeper_event_queue.scheduled_wake_of_payload payload)
+
+type cable_turn = { turn_started_at : float; event_ids : string list }
+
+let cable_turn (entry : Keeper_registry.registry_entry) =
+  match entry.current_turn_observation with
+  | None -> None
+  | Some turn -> (
+      match turn.wake with
+      | Keeper_registry.Proactive_tick | Keeper_registry.Chat_request -> None
+      | Keeper_registry.Woken payloads -> (
+          match List.filter_map cable_event_id payloads with
+          | [] -> None
+          | _ :: _ as event_ids ->
+              Some { turn_started_at = turn.started_at; event_ids }))
+
+let cable_turns ~base_path =
+  Keeper_registry.all ~base_path ()
+  |> List.filter_map (fun (entry : Keeper_registry.registry_entry) ->
+         Option.map (fun turn -> (entry.name, turn)) (cable_turn entry))
+  |> List.sort (fun (a, (_ : cable_turn)) (b, (_ : cable_turn)) ->
+         String.compare a b)
+
 let group_table_of (scan : Keeper_group_config.directory_scan) =
   let tbl = Hashtbl.create (max 4 (List.length scan.groups)) in
   let valid_ids =

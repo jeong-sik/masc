@@ -395,13 +395,15 @@ let with_dos_worker ~env ~sw ~base_path f =
         | None -> fail (name ^ " is not an exported tool") in
       let invoke ~holder name arguments =
         let controller = Some {Machine_controller_contract.observed_holder=holder;
-          release=None;handoff_target=(if name="masc_dos_pass" then Some "minsu" else None)} in
+          release=None;handoff_target=(match arguments with
+            | `Assoc ["to", `String next] -> Some next | _ -> None)} in
         let authority : Lane_addon_call_context.mediation =
           fun ~release_controller:_ ~snapshot:_ ~invoke ->
             invoke (Option.map (fun c -> Lane_addon_call_context.Controller c) controller) in
         match Masc.Lane_addon_runtime.call_exported_tool_with_authority
           ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ()) ~authorize:(Some authority)
-          ~principal:(Some (Lane_addon_call_context.Host_actor "operator"))
+          ~principal:(Some (Lane_addon_call_context.Host_actor
+            (Option.value holder ~default:"operator")))
           ~config ~access:Masc.Lane_addon_sources.Unauthenticated ~reserved:[]
           ~export:(export name) ~arguments with
         | Error (Host_refusal (Rejected detail)) -> fail (name ^ ": " ^ detail)
@@ -458,6 +460,8 @@ let test_the_seat () =
         check bool "unloaded worker has no machine" true (member "machine" answer = Some (`Bool false));
         check bool "nobody holds it" true (member "controller" answer = Some `Null);
         check bool "no saves name without a machine" true (member "saves_name" answer = Some `Null);
+        check bool "no turn without a machine" true (member "turn" answer = Some `Null);
+        check bool "and nothing to move" true (member "can_move" answer = Some (`Bool false));
         check bool "the seat poll does not carry the roster" true (member "participants" answer = None);
         invoke ~holder:None "masc_dos_load" (`Assoc ["program",`String "game.com"]);
         invoke ~holder:(Some "operator") "masc_dos_pass" (`Assoc ["to",`String "minsu"]);
@@ -481,6 +485,35 @@ let test_the_seat () =
         check bool "a machine" true (member "machine" answer = Some (`Bool true));
         check bool "the invite holds the controller" true
           (member "controller" answer = Some (`String "minsu"));
+        check bool "it is the invite's turn" true (member "turn" answer = Some (`String "you"));
+        check bool "and it may move" true (member "can_move" answer = Some (`Bool true));
+        (* A PAT is an agent's credential, but the seat is the person's: its
+           moves are refused once that person has left the play page. *)
+        let admin = Masc_test_rbac_fixture.admin_actor fx in
+        let pat = Authz_credential_token.Pat.to_string fx.admin_pat in
+        let read_with_pat () = Yojson.Safe.from_string (snd (split_response (seat (Some pat)))) in
+        let leave_and_return participation =
+          match Masc.Play_participation.with_lock ~base_path (fun lock ->
+            Masc.Play_participation.write_for_seat ~lock ~base_path ~name:admin participation) with
+          | Ok (Ok ()) -> ()
+          | Ok (Error detail) | Error detail -> fail detail in
+        let waiting = read_with_pat () in
+        check bool "another player's turn" true (member "turn" waiting = Some (`String "another"));
+        check bool "is not a turn to move" true (member "can_move" waiting = Some (`Bool false));
+        invoke ~holder:(Some "minsu") "masc_dos_pass" (`Assoc []);
+        let rec freed () =
+          let answer = read_with_pat () in
+          if member "controller" answer = Some `Null then answer
+          else (Eio.Time.sleep (Eio.Stdenv.clock env) 0.01; freed ()) in
+        let free = freed () in
+        check bool "a free controller is nobody's turn" true (member "turn" free = Some (`String "nobody"));
+        check bool "so anyone may move" true (member "can_move" free = Some (`Bool true));
+        leave_and_return Masc.Play_participation.Departed;
+        let left = read_with_pat () in
+        check bool "the PAT can observe without reconnecting the departed seat" true
+          (member "connected" left = Some (`Bool true));
+        check bool "and may not move" true (member "can_move" left = Some (`Bool false));
+        leave_and_return Masc.Play_participation.Connected;
         check bool "worker inventory name identifies the pad" true
           (member "saves_name" answer = Some (`String "game.com"));
         detach ();

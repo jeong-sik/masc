@@ -128,6 +128,30 @@ let test_counter_limit () =
             ; Committed (carried (n - half) 1, Whole) ])
 ;;
 
+(* A backlog is asked in parts, and a refusal inside a part narrows as any
+   other does. *)
+let test_a_part_carries_at_most_the_setting () =
+  let asked t = Width.within ~most:20 (Width.next t) in
+  let refuse t offered =
+    match Width.breadth offered with
+    | One_item -> fail "expected a wider range"
+    | Wider wider -> Width.refused t ~asked:(asked t) wider
+  in
+  let pass t units = Width.committed t (Width.passed (carried units 3) Whole) in
+  check string "nothing refused: the first part" "20 units" (width_text (asked Width.empty));
+  let narrowed = refuse Width.empty (carried 20 3) in
+  check string "the part refused: half of it" "10 units" (width_text (asked narrowed));
+  check string "the half passed: the rest of the part" "10 units"
+    (width_text (asked (pass narrowed 10)));
+  check string "the part passed: the next part" "20 units"
+    (width_text (asked (pass (pass narrowed 10) 10)));
+  let wide = refuse Width.empty (carried 100 3) in
+  check string "a wider range left from before stays within the setting" "20 units"
+    (width_text (asked wide));
+  let one = refuse Width.empty (carried 1 8) in
+  check string "items are inside one unit already" "4 items" (width_text (asked one))
+;;
+
 let () =
   run "librarian_width"
     [ ( "width"
@@ -137,6 +161,8 @@ let () =
         ; test_case "one item is the bottom" `Quick test_one_item_is_the_bottom
         ; test_case "no progress keeps ranges" `Quick test_no_progress_keeps_ranges
         ; test_case "machine count limit" `Quick test_counter_limit
+        ; test_case "a part carries at most the setting" `Quick
+            test_a_part_carries_at_most_the_setting
         ; test_case "declaration during item walk" `Quick test_in_flight_after_change
         ] )
     ]

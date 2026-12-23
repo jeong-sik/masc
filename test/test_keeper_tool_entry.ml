@@ -7,6 +7,7 @@
 open Alcotest
 module Runtime = Masc.Keeper_tool_runtime
 module Record = Masc.Keeper_session_record
+module Entry = Masc.Keeper_tool_entry
 module L = Outside_text_laws
 
 let trace = "tool-entry-trace"
@@ -58,8 +59,7 @@ let with_runtime f =
          ; capability_surface = Masc_test_deps.keeper_capability_surface ()
          }
        in
-       let session_dir = Filename.concat (Masc.Keeper_fs.session_store_path config) trace in
-       f ctx session_dir)
+       f ctx (Entry.place ~config ~meta:ctx.meta))
 ;;
 
 (* Its writers are known before the call ({!Masc.Keeper_tool_effect.of_call}):
@@ -73,14 +73,14 @@ let constitution_read ctx =
   Runtime.handle ctx ~descriptor ~args:(`Assoc [])
 ;;
 
-let start session_dir =
-  match Record.append ~session_dir Record.Started with
+let start place =
+  match Record.append place Record.Started with
   | Ok () -> ()
   | Error detail -> fail detail
 ;;
 
-let lines session_dir =
-  match Record.read_lines ~session_dir with
+let lines place =
+  match Record.read_lines place with
   | Ok lines -> List.length lines
   | Error detail -> fail detail
 ;;
@@ -100,10 +100,10 @@ let ran_past_the_record what = function
 
 let test_writers_recorded_before_the_call () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   ran_past_the_record "a recorded call was refused" (constitution_read ctx);
-  match Record.record ~session_dir with
+  match Record.record place with
   | L.Recorded [ L.Unknown_writer ] -> ()
   | L.Recorded (_ : Masc.Outside_text_writer.identity list) ->
     fail "the record holds other writers than the call's"
@@ -112,18 +112,16 @@ let test_writers_recorded_before_the_call () =
 
 let test_unrecorded_session_gets_no_line () =
   with_runtime
-  @@ fun ctx session_dir ->
+  @@ fun ctx place ->
   ran_past_the_record "an unrecorded session refused the call" (constitution_read ctx);
-  check int "no line before a start" 0 (lines session_dir)
+  check int "no line before a start" 0 (lines place)
 ;;
 
-(* A directory where the session lock file goes: the lock cannot be taken on
+(* A directory where the record's lock file goes: the lock cannot be taken on
    any platform, the root user included. *)
-let block_session_lock session_dir =
+let block_record_lock place =
   let lock_path =
-    Filename.concat
-      (Unix.realpath (Filename.dirname session_dir))
-      (Filename.basename session_dir ^ ".checkpoint.lock")
+    Filename.concat (Filename.dirname (Record.path place)) "session-record.lock"
   in
   if Sys.file_exists lock_path then Sys.remove lock_path;
   Unix.mkdir lock_path 0o700
@@ -140,9 +138,9 @@ let error_code (result : Masc.Keeper_tool_execution.t) =
 
 let test_unrecordable_call_does_not_run () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
-  block_session_lock session_dir;
+  @@ fun ctx place ->
+  start place;
+  block_record_lock place;
   match constitution_read ctx with
   | None -> fail "the call reached no handler"
   | Some result ->
@@ -164,8 +162,8 @@ let same_writers expected actual =
   && List.for_all (fun writer -> List.mem writer actual) expected
 ;;
 
-let recorded_writers session_dir =
-  match Record.record ~session_dir with
+let recorded_writers place =
+  match Record.record place with
   | L.Recorded writers -> writers
   | L.Unrecorded -> fail "the record did not read"
 ;;
@@ -185,8 +183,8 @@ let execute ?(args = `Assoc [ "command", `String "true" ]) ctx =
 
 let test_command_writers_follow_where_it_runs () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   execute
     { ctx with
       meta =
@@ -199,7 +197,7 @@ let test_command_writers_follow_where_it_runs () =
     bool
     "a closed sandbox's output is the workspace's"
     true
-    (same_writers [ L.Workspace ] (recorded_writers session_dir));
+    (same_writers [ L.Workspace ] (recorded_writers place));
   execute
     { ctx with
       meta = { ctx.meta with sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh }
@@ -208,11 +206,11 @@ let test_command_writers_follow_where_it_runs () =
     bool
     "an SSH host's output is anyone's"
     true
-    (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+    (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers place))
 ;;
 
 let check_command_source ~admitted ~current ?override ~background expected () =
-  with_runtime @@ fun ctx session_dir ->
+  with_runtime @@ fun ctx place ->
   let module Factory = Masc.Keeper_sandbox_factory in
   let meta =
     { ctx.meta with
@@ -232,11 +230,11 @@ let check_command_source ~admitted ~current ?override ~background expected () =
      check bool "the turn retains its own network selection" true
        (binding.network_mode = Option.value override ~default:admitted)
    | Remote_ssh_profile | No_factory -> fail "expected a guest binding");
-  start session_dir;
+  start place;
   let args = `Assoc [ "argv", `List [ `String "true" ]; "run_in_background", `Bool background ] in
   execute ~args { ctx with meta; turn_sandbox_factory = Some factory };
   check bool "the command owner's network determines the recorded writer" true
-    (same_writers [expected] (recorded_writers session_dir))
+    (same_writers [expected] (recorded_writers place))
 ;;
 
 let test_writers_a_handler_names_are_unknown_before_the_call () =
@@ -258,7 +256,6 @@ let test_writers_a_handler_names_are_unknown_before_the_call () =
      = [ L.Workspace ])
 ;;
 
-module Entry = Masc.Keeper_tool_entry
 module E = Masc.Keeper_tool_effect
 
 (* A thread read's kind: its rows name their writers. *)
@@ -271,39 +268,39 @@ let entered = function
 ;;
 
 (* The record file becomes a directory: it no longer reads. *)
-let break_record session_dir =
-  let path = Record.path ~session_dir in
+let break_record place =
+  let path = Record.path place in
   Sys.remove path;
   Unix.mkdir path 0o700
 ;;
 
 let test_the_writers_a_handler_names_go_on_the_record () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let after ?(call_effect = at_handler) read_writers =
     entered (Entry.after_call ~config:ctx.config ~meta:ctx.meta call_effect ~read_writers)
   in
   entered (Entry.before_call ~config:ctx.config ~meta:ctx.meta at_handler);
-  check bool "nothing before the rows are read" true (same_writers [] (recorded_writers session_dir));
+  check bool "nothing before the rows are read" true (same_writers [] (recorded_writers place));
   after (Some [ slack_writer; L.Workspace ]);
   check
     bool
     "the writers the handler named"
     true
-    (same_writers [ slack_writer; L.Workspace ] (recorded_writers session_dir));
+    (same_writers [ slack_writer; L.Workspace ] (recorded_writers place));
   after (Some []);
   check
     bool
     "rows with no writer add none"
     true
-    (same_writers [ slack_writer; L.Workspace ] (recorded_writers session_dir));
+    (same_writers [ slack_writer; L.Workspace ] (recorded_writers place));
   after None;
   check
     bool
     "a handler that named none brought in anyone's"
     true
-    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers session_dir));
+    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers place));
   after
     ~call_effect:(E.Known { effect_kind = E.Before_call L.Within; writers = E.Before_call [ L.Workspace ] })
     (Some [ L.Bot_app "B1" ]);
@@ -311,36 +308,36 @@ let test_the_writers_a_handler_names_go_on_the_record () =
     bool
     "a call whose writers were known before adds nothing after"
     true
-    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers place))
 ;;
 
 (* A web fetch: its handler would know the writers, but its effect is not a
    read, so it does not wait for them. *)
 let test_a_call_beyond_reading_records_anyone_before_it_runs () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let fetch = E.Known { effect_kind = E.Before_call L.Sends_to_network; writers = E.At_handler } in
   entered (Entry.before_call ~config:ctx.config ~meta:ctx.meta fetch);
   check
     bool
     "anyone's, before it runs"
     true
-    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir));
+    (same_writers [ L.Unknown_writer ] (recorded_writers place));
   entered
     (Entry.after_call ~config:ctx.config ~meta:ctx.meta fetch ~read_writers:(Some [ slack_writer ]));
   check
     bool
     "nothing after"
     true
-    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir))
+    (same_writers [ L.Unknown_writer ] (recorded_writers place))
 ;;
 
 let test_a_read_needs_a_record_that_reads () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
-  break_record session_dir;
+  @@ fun ctx place ->
+  start place;
+  break_record place;
   check
     bool
     "refused before it runs"
@@ -372,8 +369,8 @@ let surface_read ctx =
 (* An empty page of the Keeper's own chat history shows no row. *)
 let test_a_read_through_handle_adds_the_rows_it_shows () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let result = surface_read ctx in
   check
     bool
@@ -382,15 +379,15 @@ let test_a_read_through_handle_adds_the_rows_it_shows () =
     (match result.disposition with
      | Tool_result.Completed () -> true
      | Tool_result.Deferred () | Tool_result.Failed (_ : Tool_result.tool_failure_class) -> false);
-  check bool "an empty page adds no writer" true (same_writers [] (recorded_writers session_dir))
+  check bool "an empty page adds no writer" true (same_writers [] (recorded_writers place))
 ;;
 
 (* A history line the dashboard gate verified names its writer, and the read
    adds that writer, not anyone's. *)
 let test_a_history_read_adds_the_writers_of_its_lines () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let person =
     match Authz_types.User_id.of_string "alice" with
     | Ok person -> person
@@ -424,14 +421,14 @@ let test_a_history_read_adds_the_writers_of_its_lines () =
     bool
     "its line's writer"
     true
-    (same_writers [ L.Masc_person person ] (recorded_writers session_dir))
+    (same_writers [ L.Masc_person person ] (recorded_writers place))
 ;;
 
 let test_a_read_through_handle_does_not_run_on_an_unreadable_record () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
-  break_record session_dir;
+  @@ fun ctx place ->
+  start place;
+  break_record place;
   let result = surface_read ctx in
   check string "refused for the record" "session_record_unwritten" (error_code result);
   check
@@ -457,11 +454,12 @@ let analyze ctx fields =
    records anyone before it runs, in the record its tool calls use (§3.5). *)
 let test_built_in_reads_record_anyone_before_the_turn () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let record ~declared_servers posture =
     Entry.record_native_reads
       ~base_path:ctx.config.Masc.Workspace.base_path
+      ~keeper_name:ctx.meta.name
       ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = trace })
       ~declared_servers
       posture
@@ -471,13 +469,13 @@ let test_built_in_reads_record_anyone_before_the_turn () =
     "no built-in reads and no declared server"
     true
     (Result.is_ok (record ~declared_servers:false Runtime_native_tools.Native_none));
-  check int "add no line" 1 (lines session_dir);
+  check int "add no line" 1 (lines place);
   check
     bool
     "declared servers"
     true
     (Result.is_ok (record ~declared_servers:true Runtime_native_tools.Native_none));
-  check int "add anyone" 2 (lines session_dir);
+  check int "add anyone" 2 (lines place);
   check
     bool
     "built-in reads"
@@ -487,8 +485,8 @@ let test_built_in_reads_record_anyone_before_the_turn () =
     bool
     "anyone is on the record"
     true
-    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir));
-  break_record session_dir;
+    (same_writers [ L.Unknown_writer ] (recorded_writers place));
+  break_record place;
   check
     bool
     "a record that cannot be written stops the turn"
@@ -500,15 +498,15 @@ let test_built_in_reads_record_anyone_before_the_turn () =
    image, and a path beside a stored image is refused, recorded as anyone's. *)
 let test_an_image_call_records_the_image_it_reads () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let query = "query", `String "what is shown?" in
   ignore (analyze ctx [ "path", `String "shots/a.png"; query ] : Masc.Keeper_tool_execution.t);
   check
     bool
     "a sandbox image is the workspace's"
     true
-    (same_writers [ L.Workspace ] (recorded_writers session_dir));
+    (same_writers [ L.Workspace ] (recorded_writers place));
   let mixed =
     analyze ctx [ "path", `String "shots/a.png"; "attachment_id", `String "att_00"; query ]
   in
@@ -521,7 +519,7 @@ let test_an_image_call_records_the_image_it_reads () =
     bool
     "and recorded as anyone's"
     true
-    (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+    (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers place))
 ;;
 
 (* Who wrote a message, from who spoke and where it came in (RFC
@@ -602,8 +600,8 @@ let test_a_message_is_written_by_its_speaker () =
    A host note and a line that restates the input add no one. *)
 let test_a_turns_input_writers_go_on_the_record_before_it_runs () =
   with_runtime
-  @@ fun ctx session_dir ->
-  start session_dir;
+  @@ fun ctx place ->
+  start place;
   let module Input = Masc.Keeper_input_entry in
   let reply_to =
     match Keeper_continuation_channel.dashboard ~thread_id:"t1" with
@@ -645,14 +643,14 @@ let test_a_turns_input_writers_go_on_the_record_before_it_runs () =
        writers);
   let record = Entry.record_input_writers ~config:ctx.config ~meta:ctx.meta in
   check bool "no writers" true (Result.is_ok (record []));
-  check int "add no line" 1 (lines session_dir);
+  check int "add no line" 1 (lines place);
   check bool "recorded" true (Result.is_ok (record writers));
   check
     bool
     "they are on the session's record"
     true
-    (same_writers writers (recorded_writers session_dir));
-  break_record session_dir;
+    (same_writers writers (recorded_writers place));
+  break_record place;
   check
     bool
     "a record that cannot be written stops the turn"

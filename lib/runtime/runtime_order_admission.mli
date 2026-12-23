@@ -31,6 +31,15 @@ val check :
   Runtime_instance.t list ->
   (unit, Runtime_config_error.order_refusal list) result
 
+val faults_at_account :
+  Runtime_schema.config ->
+  Runtime_schema.provider ->
+  Runtime_config_validation.call ->
+  Runtime_schema.order_step ->
+  Runtime_config_error.step_fault list
+(** What a load would refuse of a step that no file holds and this account alone
+    answers with this call. *)
+
 val knows_service : Runtime_schema.config -> Runtime_service.t -> bool
 (** Whether a step may name the service: an official client, one the catalog
     lists, or one an account of the file answers for. *)

@@ -1036,6 +1036,57 @@ let test_stopping_cancels_and_joins_active_child () =
   | None -> fail "settle hook did not fire before stop completed"
 ;;
 
+(* The runner had its result when the stop cancelled it. The operation keeps
+   that result: the one who asked may already hold the answer. *)
+let test_stopping_keeps_a_result_the_runner_returned () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let child_started, resolve_child_started = Eio.Promise.create () in
+  let outcome_ref =
+    Ids.Turn_ref.to_string (Ids.Turn_ref.make ~trace_id:"stopping-answered" ~absolute_turn:1)
+  in
+  let settled = ref None in
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim =
+    match claim () with
+    | Error error -> fail (Owner.error_to_string error)
+    | Ok None -> fail "answered-child test did not claim its operation"
+    | Ok (Some _) ->
+      Eio.Promise.resolve resolve_child_started ();
+      (match Eio.Fiber.await_cancel () with
+       | exception Eio.Cancel.Cancelled _ -> Owner.Operation_succeeded { outcome_ref }
+       | _ -> fail "the child was never cancelled")
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor
+         ~on_execution_settled:(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
+           settled := Some execution)
+         ~sw
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor)
+         ~keeper_name:"stopping-answered-child"
+         ~initial_meta:(Some (make_meta "stopping-answered-child"))
+         ())
+  in
+  let operation_id = operation_id "kmsg-stopping-answered-child" in
+  ignore
+    (owner_ok
+       (Owner.submit_operation owner ~operation_id ~source:operation_source
+          ~input:(operation_input "answer me")));
+  Eio.Promise.await child_started;
+  ignore (owner_ok (Owner.begin_stopping owner));
+  let operation = Option.get (owner_ok (Owner.exact_operation owner operation_id)) in
+  (match operation.state with
+   | Chat_operation.Succeeded { outcome_ref = recorded; _ } ->
+     check string "the operation keeps the answered turn" outcome_ref recorded
+   | state -> fail ("an answered operation was recorded as " ^ Chat_operation.state_to_string state));
+  match !settled with
+  | Some (Owner.Operation_succeeded _) -> ()
+  | Some (Owner.Operation_failed _ | Owner.Operation_deferred) ->
+    fail "the settle hook was told the answered operation did not succeed"
+  | None -> fail "settle hook did not fire before stop completed"
+;;
+
 let test_stopping_cancels_and_joins_autonomous_child () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -9243,6 +9294,10 @@ let () =
             "stopping cancels and joins active child"
             `Quick
             test_stopping_cancels_and_joins_active_child
+        ; test_case
+            "stopping keeps a result the runner returned"
+            `Quick
+            test_stopping_keeps_a_result_the_runner_returned
         ; test_case
             "stopping cancels and joins autonomous child"
             `Quick

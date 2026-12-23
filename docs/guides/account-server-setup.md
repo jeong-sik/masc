@@ -389,10 +389,9 @@ signed in: its Invites, Allowlist and Members tabs
 ## 6. Declare what people connect
 
 - `<base>/.masc/config/runtime.toml` declares what people may connect: a
-  provider for each client, with the models of each. It is the file you
-  copied from `config/runtime.toml` of this release and wrote the address
-  into before `masc auth bootstrap` (step 2). The command does not write
-  it.
+  provider for each client. It is the file you copied from
+  `config/runtime.toml` of this release and wrote the address into before
+  `masc auth bootstrap` (step 2). The command does not write it.
 - Edit the file to change what people connect. The server reads it at each
   request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
@@ -416,20 +415,25 @@ signed in: its Invites, Allowlist and Members tabs
   an absolute directory answers the sign-in of a person with 503 and makes
   no directory for it.
 - `GET /api/v1/auth/integrations` tells a signed-in person which
-  subscriptions and models they may connect. A multi-account process calls
-  the models of Claude Code. It refuses those of Codex for its
-  native tools. It leaves out a model whose runtime.toml row declares no
-  tool calling, and names it under `withheld` with the reason.
-- A subscription that is left with no model has none to check, so no new
-  Runtime is made on it, and the console does not name it among the
-  subscriptions to connect now for a Keeper. For a provider whose models are
-  called, the console says so, with the reason, where the subscription is
-  picked and on the card of an account of it, and the account server writes
-  the same to its log once at its start, as `masc auth preview` prints it.
-  A provider whose models are refused says that refusal instead. The reasons
-  are that runtime.toml binds no model to the provider
-  (`[<provider>."<model>"]`), that the bound model has no row, and that its
-  row does not set `tools-support = true`.
+  subscriptions they may connect and which models to offer for each. A
+  multi-account process calls the models of Claude Code. It refuses those of
+  Codex for its native tools.
+- The models are the ones the catalog lists for the service of the provider,
+  and the ones the table of that service describes
+  (`[runtime.services.<service>.models."<model>"]`). A model that only
+  `[models.<id>]` describes is not offered.
+- A model that a check would refuse is left out: one that calls no tools, one
+  whose context window nobody states or is smaller than its client takes, and
+  one whose table states what its client never reads. The `max-context` of the
+  provider and `[runtime].max-context` bound the window. An order can state its
+  own in place of the second, and a person has no order. The orders of the
+  operator do not change this list.
+- A check that passes records the model the person asked for, with its
+  effort, as a Runtime of theirs. That Runtime keeps its model when the
+  operator edits an order.
+- When a provider whose models are called has none to offer, the account
+  server writes that to its log once at its start, as `masc auth preview`
+  prints it.
 - The person makes Keepers on their own Runtimes, from the console or from
   an MCP client. See [The MCP endpoint of a person](account-server-mcp.md).
 - Account → 제공자 계정 (`/dashboard#/account/providers`) lists the
@@ -478,6 +482,16 @@ signed in: its Invites, Allowlist and Members tabs
   and no list shows the account.
 - Once a key was replaced, 0.73.1 and earlier builds do not read the
   records.
+- Once a check recorded a model (step 6), 0.88.0 and earlier builds do not
+  read the records. A Runtime those builds recorded names no model, and this
+  release does not start while the log holds one. Such a record stays in the
+  log after its person or account is gone, so count them there before the
+  upgrade. This prints the number, which must be 0:
+
+  ```sh
+  jq -r 'select(.kind == "runtime" and (.body | has("model") | not)) | .kind' \
+    <base>/.masc/auth/authz.jsonl | wc -l
+  ```
 
 ## Try it on this machine first
 

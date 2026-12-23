@@ -2,7 +2,6 @@
   "schema": "masc.runtime_verification.v1",
   "path": "/api/v1/setup/accounts/verify",
   "waitMs": 150000,
-  "bindingSeparator": ".",
   "records": { "made": true, "existing": false },
   "success": {
     "status": "verified",

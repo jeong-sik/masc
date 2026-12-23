@@ -10,7 +10,11 @@ type run_failure = Exited of { code : int; output : string } | Signaled of int |
   | Unobserved of string | Unstarted of string
 type runner = window_s:float -> string -> (string, run_failure) result
 type space_target = By_name of string | By_id of int
-type ownership_observation = No_user_owned_match | User_owned_matches of int list | Listing_unavailable of string
+(* Which Space may be opened, made or claimed: the proved rules. *)
+module Space_laws = Browser_space_laws
+type 'why look = 'why Space_laws.look =
+  | No_user_owned_match | User_owned_matches of int list | Listing_unavailable of 'why
+type ownership_observation = string look
 
 (* The server waits Browser_lane.reply_timeout_sec for a command's answer,
    counted from when it was issued. A runner gets that less this margin for
@@ -118,7 +122,8 @@ let step_failure_message = function
    U3); ego then stops every call on the space with
    EGO_TASK_SPACE_USER_IN_CONTROL until the agent takes it back. A space the
    operator made ("user") is theirs. *)
-type space_owner = Agent_owner | Handed_to_operator | Operator_owner [@@deriving enumerate]
+type space_owner = Space_laws.space_owner = Agent_owner | Handed_to_operator | Operator_owner
+[@@deriving enumerate]
 let space_owner_to_wire = function
   | Agent_owner -> "agent"
   | Handed_to_operator -> "agentDelegatedToUser"
@@ -223,28 +228,22 @@ let observe_space ~run ~by =
   let inspected = match run ~window_s:read_window_s script with
     | Error failure -> Error (run_failure_message failure)
     | Ok output -> Result.map_error step_failure_message (answer output) in
-  let rec matches ids unreadable = function
-    | [] ->
-      (match List.rev ids, unreadable with
-       | _ :: _ as ids, _ -> User_owned_matches ids
-       | [], true -> Listing_unavailable "ego listed a matching task space without a recognized id and owner"
-       | [], false -> No_user_owned_match)
-    | row :: rest ->
-      (match field "id" row, field "createdBy" row, field "ownership" row with
-       | Some (`Int id), _, Some (`String "user") when Result.is_ok (Browser_configuration.validate_space_id id) ->
-           matches (id :: ids) unreadable rest
-       | Some (`Int id), Some (`String ("agent" | "user")),
-         Some (`String ("agent" | "user" | "agentDelegatedToUser")) when Result.is_ok (Browser_configuration.validate_space_id id) ->
-           matches ids unreadable rest
-       | _ -> matches ids true rest) in
+  let seen row = match field "id" row, field "createdBy" row, field "ownership" row with
+    | Some (`Int id), _, Some (`String "user") when Result.is_ok (Browser_configuration.validate_space_id id) ->
+        Space_laws.Operators_own id
+    | Some (`Int id), Some (`String ("agent" | "user")), Some (`String ("agent" | "agentDelegatedToUser"))
+      when Result.is_ok (Browser_configuration.validate_space_id id) -> An_agents_own
+    | _ -> Not_readable in
   match inspected with
   | Error detail -> Listing_unavailable detail
-  | Ok (`List rows) -> matches [] false rows
+  | Ok (`List rows) -> Space_laws.looked
+      "ego listed a matching task space without a recognized id and owner" (List.map seen rows)
   | Ok _ -> Listing_unavailable "ego did not list task spaces as an array"
 
 (* What ego lists of a Space before it is opened: its number, the Profile it
    lives in and who owns it. *)
-type listed_space = { listed_id : int; listed_profile : string; listed_owner : space_owner }
+type listed_space = Space_laws.listed =
+  { listed_id : int; listed_profile : string; listed_owner : space_owner }
 
 (* Every Space ego lists under [name], read before the name is opened. A row
    whose number, Profile or owner cannot be read cannot be compared with the
@@ -311,8 +310,8 @@ let claim_space ~run ~space_id =
     match claimed with
     | `Assoc fields when List.sort String.compare (List.map fst fields)=["name";"ownership";"spaceId"] ->
       (match List.assoc_opt "spaceId" fields, List.assoc_opt "name" fields, List.assoc_opt "ownership" fields with
-       | Some (`Int id), Some (`String name), Some (`String "agent")
-         when id=space_id && String.trim name<>"" -> Ok (id,name)
+       | Some (`Int id), Some (`String name), Some (`String owner)
+         when Space_laws.is_claimed space_id id (space_owner_of_wire owner) && String.trim name<>"" -> Ok (id,name)
        | Some (`Int id), Some name, Some ownership ->
          Error (Printf.sprintf "ego returned Space %d with name %s held by %s, not by an agent"
            id (Yojson.Safe.to_string name) (Yojson.Safe.to_string ownership))
@@ -395,25 +394,23 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
      owns is refused here: opening one by its number ends the nodejs process.
      That is also how ego lists a Space an agent made and finished with
      Pages kept: its name stays and its owner is the operator (E7).
-     When the listing cannot be read nothing is opened. [listed_id] is the
-     number ego must answer. *)
-  let* reference,profile_id,listed_id=match admission with
-    | Browser_configuration.Profiled_space {name; profile_id} ->
+     When the listing cannot be read nothing is opened. *)
+  let* opening = match Space_laws.to_open admission with
+    | Open_at_once opening -> Ok opening
+    | Read_the_name ({name; profile_id} as declared) ->
         let* listed = named_spaces ~run ~name |> Result.map_error (fun detail -> Printf.sprintf
           "ego task space %S was not opened: ego's task space listing could not be read (%s), and without it the Space could be made in another Profile"
           name detail) in
-        (match listed with
-         | [] -> Ok (str name, Some profile_id, None)
-         | [space] ->
-           (match space.listed_owner with
-            | Operator_owner -> Error (Printf.sprintf
-                "ego task space %S belongs to the operator, so it is not opened by its name; an installation declares it with operator_space_id so the Keeper can claim it, and a Space a Keeper opens takes another name" name)
-            | Agent_owner | Handed_to_operator ->
-              if String.equal space.listed_profile profile_id then Ok (`Int space.listed_id, None, Some space.listed_id)
-              else Error (other_profile ~name ~actual:space.listed_profile ~declared:profile_id))
-         | _ :: _ :: _ -> Error (Printf.sprintf
-             "ego lists more than one task space named %S, so the one to open is not known; nothing was opened" name))
-    | Agent_space id | Claim_operator_space id -> Ok (`Int id, None, Some id) in
+        (match Space_laws.by_name declared listed with
+         | Open_it opening -> Ok opening
+         | Belongs_to_the_operator -> Error (Printf.sprintf
+             "ego task space %S belongs to the operator, so it is not opened by its name; an installation declares it with operator_space_id so the Keeper can claim it, and a Space a Keeper opens takes another name" name)
+         | Lives_in_profile actual -> Error (other_profile ~name ~actual ~declared:profile_id)
+         | More_than_one -> Error (Printf.sprintf
+             "ego lists more than one task space named %S, so the one to open is not known; nothing was opened" name)) in
+  let reference, profile_id = match opening with
+    | Space_laws.Open_number id -> `Int id, None
+    | Make {name; profile_id} -> str name, Some profile_id in
   let* opened = asked ?profile_id run ~window_s:read_window_s ~step:"space.open" ~space:reference ~holder:Either_holds ~args:`Null
       "  emit({ok: true, value: {spaceId: task.spaceId, name: task.name, ownership: task.ownership}});"
     |> Result.map_error step_failure_message in
@@ -426,36 +423,32 @@ let open_space ~run ~run_native ~now ~admission ~version ~capture_directory ~dow
   let* id=Option.to_result ~none:"ego answered a Space without its ID" (List.assoc_opt "spaceId" fields) in
   let* name=Option.to_result ~none:"ego answered a Space without its name" (List.assoc_opt "name" fields) in
   let* bound_space=Browser_lane.ego_space_of_json (obj ["id",id;"name",name]) in
-  let* ()=match listed_id with
-    | Some id when id<>bound_space.id ->
-        Error "ego answered a different Space ID; no replacement or fallback is permitted"
-    | Some _ | None -> Ok () in
-  let* ()=match admission with
-    | Browser_configuration.Profiled_space {name; _} when not (String.equal name bound_space.name) ->
-        Error "ego answered a different Space name; no replacement or fallback is permitted"
-    | Agent_space _ | Claim_operator_space _ | Profiled_space _ -> Ok () in
+  let* () = match Space_laws.other_than_asked admission opening bound_space.id bound_space.name with
+    | None -> Ok ()
+    | Some Another_number -> Error "ego answered a different Space ID; no replacement or fallback is permitted"
+    | Some Another_name -> Error "ego answered a different Space name; no replacement or fallback is permitted" in
   let* () = match admission with
     (* Read back after the open as well: a Space ego just made is in the
        Profile it was asked for only if ego says so. *)
-    | Profiled_space {name; profile_id} ->
+    | Browser_configuration.Profiled_space ({name; profile_id} as declared) ->
         let* listed = opened_profiles ~run ~space_id:bound_space.id in
-        (match listed with
-         | [actual] when String.equal actual profile_id -> Ok ()
-         | [actual] -> Error (other_profile ~name ~actual ~declared:profile_id)
-         | [] -> Error "ego did not list the opened task space"
-         | _ :: _ :: _ -> Error "ego listed the opened task space more than once")
+        (match Space_laws.where_it_lives declared listed with
+         | At_home -> Ok ()
+         | In_profile actual -> Error (other_profile ~name ~actual ~declared:profile_id)
+         | Not_listed -> Error "ego did not list the opened task space"
+         | Listed_more_than_once -> Error "ego listed the opened task space more than once")
     | Agent_space _ | Claim_operator_space _ -> Ok () in
   let* observation=Browser_ego_space_observation.of_sdk ~expected_id:bound_space.id ~observed_at:(now ()) opened in
   match List.assoc_opt "ownership" fields with
   | Some (`String ownership) ->
     (match space_owner_of_wire ownership with
-     | Some (Agent_owner | Handed_to_operator) ->
+     | Some owner when Space_laws.an_agents owner ->
        let input=Input.create ~space_id:bound_space.id in
        Ok {run; run_native; now; space=bound_space; version; capture_directory; downloads; published = Hashtbl.create 16;
          uploads = Browser_lane.Upload_lease.create_owner ();
          input; finish_state=Active; space_observation=Some observation;
          space_presence={space_id=bound_space.id;observed_at=observation.observed_at;state=Present}; pages=[]; next_tab=0; captures=0}
-     | Some Operator_owner | None ->
+     | Some _ | None ->
        Error (Printf.sprintf "ego task space %s belongs to %s, not to an agent" (Yojson.Safe.to_string reference) ownership))
   | _ -> Error "ego answered the task space without its owner"
 

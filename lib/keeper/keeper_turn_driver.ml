@@ -4739,6 +4739,10 @@ let run_patch_walk ~workspace ~patch_id ~walk_id ~host ~runtime_id ~system_promp
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal ~input_source:Keeper_request_source.(Sessionless Patch_walk)
       ~system_prompt ~cache_system_prompt:true ~tools ~agent_core_tools:tools ~tool_requirement
+      (* An official client refuses tools that come without a context
+         ([Keeper_official_client_host.dynamic_tools]). The walk's own is
+         empty: it shares nothing with its host Keeper. *)
+      ~context:(Agent_core.Context.create ())
       ~required_native_posture:Runtime_native_tools.Native_none
       ~on_runtime_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ error ->
         attempt_errors := error :: !attempt_errors)

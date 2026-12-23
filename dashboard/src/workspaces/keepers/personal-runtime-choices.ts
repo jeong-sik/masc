@@ -92,13 +92,7 @@ function modelRead(rt: PersonalRuntimeOption): ModelRead {
   switch (rt.unread) {
     case 'configuration_unavailable':
       return { kind: 'stop', why: 'settings_unread' }
-    case 'key_missing':
-      return { kind: 'stop', why: 'key_missing' }
-    case 'key_unreadable':
-      return { kind: 'stop', why: 'key_unreadable' }
     case 'template_not_declared':
-    case 'model_not_bound':
-    case 'runtime_not_bound':
     case 'not_materialized':
     case 'unrecognised':
       return { kind: 'stop', why: 'model_unknown' }

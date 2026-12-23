@@ -1,15 +1,11 @@
 module L = Outside_text_laws
 
-let trace_session_dir ~config trace_id =
-  Filename.concat (Keeper_fs.session_store_path config) trace_id
-;;
-
-let session_dir ~config ~(meta : Keeper_meta_contract.keeper_meta) =
-  trace_session_dir ~config (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+let place ~config ~(meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_session_record.place ~base_path:config.Workspace.base_path ~keeper_name:meta.name
 ;;
 
 let enter ~config ~meta writers =
-  Keeper_session_record.enter ~session_dir:(session_dir ~config ~meta) writers
+  Keeper_session_record.enter (place ~config ~meta) writers
 ;;
 
 let record ~config ~meta call_effect =
@@ -95,23 +91,26 @@ let native_writers ~declared_servers posture =
     [ L.Unknown_writer ]
 ;;
 
-let record_native_reads ~base_path ~input_source ~declared_servers posture =
+let record_native_reads ~base_path ~keeper_name ~input_source ~declared_servers posture =
   match native_writers ~declared_servers posture, Keeper_request_source.trace_id input_source with
   | [], (Some (_ : string) | None) -> Ok ()
   (* A sessionless input keeps no history, so it has no record to add to.
      Every sessionless turn runs at [Native_none] with no declared server. *)
   | _ :: _, None -> Ok ()
-  | (_ :: _ as writers), Some trace_id ->
-    Keeper_session_record.enter
-      ~session_dir:(trace_session_dir ~config:(Workspace.default_config base_path) trace_id)
-      writers
+  | (_ :: _ as writers), Some (_ : string) ->
+    Keeper_session_record.enter (Keeper_session_record.place ~base_path ~keeper_name) writers
     |> Result.map_error
          (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
 
 let record_turn_writers ~config ~(meta : Keeper_meta_contract.keeper_meta) writers =
-  Keeper_session_record.enter_turn ~base_path:config.Workspace.base_path
-    ~keeper_name:meta.name ~trace_id:meta.runtime.trace_id writers
+  Keeper_session_record.enter_turn (place ~config ~meta) ~trace_id:meta.runtime.trace_id writers
+  |> Result.map_error
+       (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
+;;
+
+let record_continuation_writers ~config ~meta writers =
+  Keeper_session_record.enter_continuation (place ~config ~meta) writers
   |> Result.map_error
        (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;
@@ -120,7 +119,7 @@ let record_input_writers ~config ~meta writers =
   match writers with
   | [] -> Ok ()
   | (_ : Outside_text_writer.identity) :: (_ : Outside_text_writer.identity list) ->
-    Keeper_session_record.enter ~session_dir:(session_dir ~config ~meta) writers
+    Keeper_session_record.enter (place ~config ~meta) writers
     |> Result.map_error
          (Keeper_internal_error.guidance_preparation_unavailable ~field:"session_record")
 ;;

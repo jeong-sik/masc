@@ -9,5 +9,6 @@ mounted = ["keeper:host"]
 
 [[outside_text]]
 keeper = "host"
+# unknown은 누가 썼는지 모르는 글입니다. 작성자를 기록하기 전에 나눈 대화도 여기에 듭니다.
 writers = ["linked_person", "guest", "stranger", "bot", "unknown", "web", "addon_outside"]
 ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_network", "runs_code"]

@@ -10,8 +10,17 @@ let slug name =
   | Ok slug -> slug
   | Error detail -> failwith detail
 
-let lamps status =
-  [ { Patchbay_engine.group_id = slug "builders"; members = [ ("piano", status) ] } ]
+let lamps ?(cable_turns = []) status =
+  {
+    Watch.rosters =
+      [
+        {
+          Patchbay_engine.group_id = slug "builders";
+          members = [ ("piano", status) ];
+        };
+      ];
+    cable_turns;
+  }
 
 let keeper change = Input.Keeper { keeper = "piano"; change }
 
@@ -76,13 +85,13 @@ let test_follows_this_workspaces_wake_flags () =
       Keeper_wake_flag.set mine false;
       check int "the scope's end stops it" 1 !signals)
 
-(* Runs [watch] over a lamp the test sets. [announce] records how many reads
+(* Runs [watch] over lamps the test sets. [announce] records how many reads
    had run when it was called, so a notice can be tied to its read. *)
 let with_watch ~announce_result f =
   Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       Eio.Time.with_timeout_exn clock 20.0 (fun () ->
-          let status = ref Patchbay_engine.Member_idle in
+          let drawn = ref (lamps Patchbay_engine.Member_idle) in
           let reads = Atomic.make 0 in
           let read = Eio.Stream.create 8 in
           let announced = Eio.Stream.create 8 in
@@ -91,14 +100,14 @@ let with_watch ~announce_result f =
             Eio.Switch.run (fun sw ->
                 Watch.watch ~sw ~clock ~changes
                   ~read:(fun () ->
-                    let value = lamps !status in
+                    let value = !drawn in
                     Eio.Stream.add read (Atomic.fetch_and_add reads 1 + 1);
                     value)
                   ~announce:(fun () ->
                     let at = Atomic.get reads in
                     Eio.Stream.add announced at;
                     announce_result at);
-                f ~status ~read ~announced ~changes;
+                f ~drawn ~read ~announced ~changes;
                 raise Done)
           with
           | () -> ()
@@ -107,21 +116,45 @@ let with_watch ~announce_result f =
 let test_announces_a_lamp_only_when_it_changes () =
   with_watch
     ~announce_result:(fun _ -> Ok ())
-    (fun ~status ~read ~announced ~changes ->
+    (fun ~drawn ~read ~announced ~changes ->
       check int "the first read" 1 (Eio.Stream.take read);
       check int "the first lamps are announced" 1 (Eio.Stream.take announced);
       Eio.Stream.add changes ();
       check int "an input reads the lamps again" 2 (Eio.Stream.take read);
-      status := Patchbay_engine.Member_busy;
+      drawn := lamps Patchbay_engine.Member_busy;
       Eio.Stream.add changes ();
       (* Had the second read announced, its notice would come first. *)
       check int "only the read whose lamp moved is announced" 3
         (Eio.Stream.take announced))
 
+(* The Keeper a cable ends at may be in no group. Its turn lights the cable
+   and moves no lamp. *)
+let test_announces_a_turn_that_took_a_cables_row () =
+  with_watch
+    ~announce_result:(fun _ -> Ok ())
+    (fun ~drawn ~read ~announced ~changes ->
+      check int "the first read" 1 (Eio.Stream.take read);
+      check int "the first lamps are announced" 1 (Eio.Stream.take announced);
+      drawn :=
+        lamps Patchbay_engine.Member_idle
+          ~cable_turns:
+            [
+              ( "violin",
+                {
+                  Patchbay_runtime.turn_started_at = 1_700_000_000.0;
+                  event_ids = [ "ev-1" ];
+                } );
+            ];
+      Eio.Stream.add changes ();
+      check int "the turn's start is announced" 2 (Eio.Stream.take announced);
+      drawn := lamps Patchbay_engine.Member_idle;
+      Eio.Stream.add changes ();
+      check int "and so is its end" 3 (Eio.Stream.take announced))
+
 let test_a_notice_that_fails_goes_out_with_the_next_read () =
   with_watch
     ~announce_result:(fun at -> if Int.equal at 1 then Error (Failure "down") else Ok ())
-    (fun ~status:_ ~read ~announced ~changes ->
+    (fun ~drawn:_ ~read ~announced ~changes ->
       check int "the first read" 1 (Eio.Stream.take read);
       check int "the first notice fails" 1 (Eio.Stream.take announced);
       Eio.Stream.add changes ();
@@ -141,6 +174,8 @@ let () =
         [
           test_case "announces a lamp only when it changes" `Quick
             test_announces_a_lamp_only_when_it_changes;
+          test_case "announces a turn that took a cable's row" `Quick
+            test_announces_a_turn_that_took_a_cables_row;
           test_case "a notice that fails goes out with the next read" `Quick
             test_a_notice_that_fails_goes_out_with_the_next_read;
         ] );

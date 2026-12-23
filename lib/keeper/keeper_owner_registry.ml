@@ -693,7 +693,9 @@ let install_from_store ~sw ~operation_runner config =
    call's terminal disposition under cancellation protection, and
    [Native_call_receipt] lets the child read its native call and record that
    checkpoint and terminal in the owner it runs under. When the child ends,
-   the owner settles the operation from that receipt. The owner answers these
+   the owner settles the operation from that receipt. A child whose answer is
+   already delivered reads its own operation the same way, to report how it
+   ended ([operation_of_draining_child]). The owner answers these
    commands while it stops and refuses new work on its own. *)
 type lookup_purpose =
   | Admission
@@ -1277,6 +1279,11 @@ let batch_operations ~base_path ~keeper_name operation_id =
 
 let exact_operation ~base_path ~keeper_name operation_id =
   with_owner_command ~base_path ~keeper_name (fun owner ->
+    Keeper_owner.exact_operation owner operation_id)
+;;
+
+let operation_of_draining_child ~base_path ~keeper_name operation_id =
+  with_native_call_receipt_command ~base_path ~keeper_name (fun owner ->
     Keeper_owner.exact_operation owner operation_id)
 ;;
 

@@ -1451,13 +1451,8 @@ type http_request =
   ; has_catalog_model_row : bool
   }
 
-let http_request ?declarations (provider : Runtime_schema.provider) (spec : Runtime_schema.model_spec) =
+let http_request ~declarations (provider : Runtime_schema.provider) (spec : Runtime_schema.model_spec) =
   let open Result.Syntax in
-  let declarations =
-    match declarations with
-    | Some selected -> selected
-    | None -> Declarations.current ()
-  in
   let* declaration =
     Result.map_error (catalog_row_refusal_text provider) (catalog_declaration declarations provider)
   in
@@ -1490,16 +1485,6 @@ let http_request ?declarations (provider : Runtime_schema.provider) (spec : Runt
       |> Llm_provider.Provider_config.with_request_policy request_policy
   ; has_catalog_model_row = has_model_row request_policy
   }
-;;
-
-let http_model_declares_tools provider spec =
-  Result.map
-    (fun { config; has_catalog_model_row = _ } ->
-       let capabilities, (_ : Llm_provider.Provider_config.capability_source) =
-         Llm_provider.Provider_config.resolve_request_capabilities config
-       in
-       capabilities.supports_tools)
-    (http_request provider spec)
 ;;
 
 (* Materialize the exact HTTP binding and its credential authority together. *)
@@ -1867,24 +1852,6 @@ let validate_official_binding
         ~provider_ignore:binding.provider_ignore
   in
   refuse_anthropic_thinking_control_on_official_client provider spec
-;;
-
-let validate_official_subscription_declaration
-      (provider : Runtime_schema.provider)
-      (spec : Runtime_schema.model_spec)
-      (binding : Runtime_schema.binding)
-  =
-  let open Result.Syntax in
-  let* () = validate_official_binding provider spec binding in
-  (* Subscription verification substitutes the person's credentials for the
-     template's. Here only the declaration is known, before account lookup. *)
-  let provider = { provider with credentials = None } in
-  match provider.api_format with
-  | Codex_app_server_runtime -> Result.map (fun (_ : string) -> ()) (validate_codex_provider provider)
-  | Claude_code_runtime ->
-    Result.map (fun (_ : string * claude_credential) -> ()) (validate_claude_provider provider)
-  | Acp_runtime | Messages_api | Chat_completions_api
-  | Ollama_api | Gemini_api | Vertex_gemini_api -> Error "not a person subscription runtime"
 ;;
 
 let official_execution_materialization result =

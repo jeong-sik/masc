@@ -55,14 +55,40 @@ val steps_nobody_answers : Runtime_schema.config -> (string * Runtime_service.t)
 (** The steps no account is there to answer, each by its place in the file and
     the service it names. A job that is off walks none. *)
 
+type way =
+  | Over_http of
+      { model : Runtime_schema.model_spec
+      ; request : Runtime_adapter.http_request
+      }
+  | By_claude_code  (** This client counts its own window. *)
+  | By_another_client
+
+(** How a runtime calls its model. The file and the catalog decide it, so it is
+    known before an account has a home or a key. *)
+type call =
+  { window : int option
+    (** {!Runtime_instance.resolve_max_context_of_runtime}, without its source. *)
+  ; way : way
+  }
+
+val call_of_runtime : Runtime_instance.t -> call
+
+val call_of_binding :
+  Llm_provider.Catalog_snapshot.t ->
+  Runtime_schema.provider ->
+  Runtime_schema.binding ->
+  Runtime_schema.model_spec ->
+  (call, string) result
+(** {!call_of_runtime} of the runtime the binding makes on an account of the
+    provider. An error is a declaration that no such call carries. *)
+
 val validate_runtime_max_context : Runtime_instance.t list -> (unit, Runtime_config_error.load_failure) result
 (** Refuse a runtime with no resolvable window, then a Claude Code runtime
     whose resolved window is below
     {!Runtime_claude_code.autocompact_window_floor_tokens}: that client takes
     no such window. *)
-val window_below_client_floor : Runtime_instance.t -> int option
-(** The resolved window of a Claude Code runtime when its client takes no such
-    window. *)
+val window_below_client_floor : call -> int option
+(** The window of a call by Claude Code when that client takes no such window. *)
 
 (** Admission's own reason, by what the row would have to state. *)
 type request_refusal =
@@ -81,9 +107,8 @@ val thinking_refusal :
 (** Why the request a model row comes to cannot go out, with the row's thinking
     applied as a turn applies it. *)
 
-val request_refusal : Runtime_instance.t -> request_refusal option
-(** Why the request an [Agent_core] runtime sends cannot go out, with its row's
-    thinking applied as a turn applies it. [None] for an official client, which
+val request_refusal : call -> request_refusal option
+(** {!thinking_refusal} of a call over HTTP. [None] for an official client, which
     builds its own request. *)
 
 val validate_runtime_thinking_requests :

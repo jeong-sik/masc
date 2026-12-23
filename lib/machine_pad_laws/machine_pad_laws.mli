@@ -70,7 +70,7 @@ type standing =
 | Checked_seat
 | Named_only
 
-val seat_refusal : eyes -> string -> refusal option
+val caller_seat : eyes -> standing -> string -> seat
 
 val caller_refusal : eyes -> standing -> string -> refusal option
 
@@ -116,3 +116,21 @@ type ending =
 | Nothing_happened
 
 val after_call : pad -> string -> ask -> ending -> pad
+
+type whose =
+| Nobodys
+| Yours
+| Left_behind
+| Anothers
+
+type screen = { here : bool; turn_now : whose option; can_move : bool }
+
+type screen_answer =
+| Shown of screen
+| Not_shown of string
+
+val turn_for : eyes -> pad -> string -> whose
+
+val open_to_you : whose -> bool
+
+val screen_for : eyes -> standing -> string -> pad option -> screen_answer

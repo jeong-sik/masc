@@ -165,13 +165,13 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     }, { timeout: 3000 })
     expect(container.textContent).not.toContain('pa-codex-01')
 
-    // Verify account sends exact 2-member { provider_account_id, model }
+    // The check says everything it asks, and what nobody chose is null.
     await runCheck(container)
     await flushUi(30)
 
     expect(postBodies[0]).toEqual({
       url: '/api/v1/setup/accounts/verify',
-      body: { provider_account_id: 'pa-codex-01', model: 'gpt-5-codex' },
+      body: { provider_account_id: 'pa-codex-01', model: 'gpt-5-codex', effort: null, thinking: null },
     })
 
     // Register API key sends exact { integration_id, key } (NOT api_key!)
@@ -477,7 +477,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         })
       }
       if (operation === 'IntegrationsReadQuery') {
-        // Every binding of the provider is withheld: the server lists no model.
+        // The server knows no model of the provider, so it lists none.
         return jsonResponse({
           data: {
             personIntegrations: [{
@@ -603,7 +603,6 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         runtime: null,
       },
       { ok: true },
-      verifiedBody('pa-codex-02.gpt-5-codex'),
       verifiedBody('pa-codex-01.gpt-5-codex'),
     ]
 
@@ -667,16 +666,6 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     })
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
-
-    // A real receipt for another account must not clear this error.
-    const lastToast = shellToasts.value.at(-1)
-    await clickVerify()
-    await vi.waitFor(() => {
-      expect(shellToasts.value.at(-1)).not.toBe(lastToast)
-      expect(shellToasts.value.at(-1)?.tone).toBe('error')
-    })
-    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
-    expect(container.querySelector('[role="alert"]')).not.toBeNull()
 
     // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
     await clickVerify()

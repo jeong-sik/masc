@@ -6,8 +6,8 @@
 
 (test
  (name test_browser_ego_input_release)
- (modules test_browser_ego_input_release)
- (libraries masc alcotest))
+ (modules test_browser_ego_input_release old_browser_ego_peer)
+ (libraries masc masc.browser_lane masc.browser_configuration masc.browser_space_laws alcotest yojson))
 
 (rule
  (alias runtest-test_browser_ego_target)

@@ -607,9 +607,8 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   in
   [ Keeper_metrics_store_artifact
   ; Keeper_root_logs_artifact
-  ; Keeper_runtime_directory_artifact
     (* Memory OS sidecars live next to the toml in the config keepers
-       directory, outside the runtime directory removed above: without
+       directory, outside the runtime directory removed below: without
        explicit entries a purged keeper leaves its ordinary/source-bound
        snapshots and journal behind, and a later keeper with the same name
        inherits them. *)
@@ -634,7 +633,7 @@ let dashboard_purge_artifact_plan ~keeper_name context =
   ; Keeper_configuration_artifact
     (* The chat store is a top-level per-keeper file
        (.masc/keeper_chat/<name>.jsonl), so it sits outside the runtime
-       directory removed above. Without an explicit entry a purged keeper
+       directory removed below. Without an explicit entry a purged keeper
        leaves its conversation behind and a later keeper with the same name
        reads it as its own history. *)
   ; Keeper_chat_store_artifact
@@ -676,6 +675,10 @@ let dashboard_purge_artifact_plan ~keeper_name context =
        only one leaves offered tools that fail to authenticate. *)
   ; Keeper_identity_and_secrets_artifact
   ; Agent_artifact_bundle agent_aliases
+    (* The runtime directory holds the record of who wrote the conversation
+       ({!Keeper_session_record}). It goes last: a purge that stops part way
+       leaves no turns or summaries without it. *)
+  ; Keeper_runtime_directory_artifact
     (* The official-client owner homes (Antigravity keeper HOME plus its
        prepare lock) are
        not listed here: their paths hash the Keeper name with an OAuth

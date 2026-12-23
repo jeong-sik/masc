@@ -17,6 +17,7 @@ Print Assumptions record_only_grows.
 Print Assumptions compaction_keeps_the_record.
 Print Assumptions entered_writers_are_recorded.
 Print Assumptions unrecorded_carries_unknown.
+Print Assumptions midway_start_asks_where_unknown_is_named.
 Print Assumptions unstamped_row_is_unknown.
 Print Assumptions native_runtime_starts_unknown.
 Print Assumptions carried_writers_stay.

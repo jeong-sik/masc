@@ -11561,7 +11561,7 @@ let runtime_resolved_typ =
 (*                                                                           *)
 (* What the Keeper editor and the Integrations tab read from                 *)
 (* [/api/v1/auth/integrations]: each integration a person may connect, the   *)
-(* models withheld from it and whether the runtime calls it. The caller must *)
+(* models to offer for it and whether the runtime calls it. The caller must  *)
 (* manage providers of their own, as the REST route requires.                *)
 (* ------------------------------------------------------------------------- *)
 
@@ -11590,43 +11590,6 @@ let person_refusal_typ =
       (List.map
          (fun v -> Schema.enum_value (person_refusal_name v) ~value:v)
          Person_integrations_view.all_refusal)
-
-let person_withheld_reason_name = function
-  | Person_integrations_view.Model_undeclared -> "MODEL_UNDECLARED"
-  | Person_integrations_view.Runtime_declaration_invalid ->
-      "RUNTIME_DECLARATION_INVALID"
-  | Person_integrations_view.Missing_credential -> "MISSING_CREDENTIAL"
-  | Person_integrations_view.Invalid_credential -> "INVALID_CREDENTIAL"
-  | Person_integrations_view.Unsupported_runtime -> "UNSUPPORTED_RUNTIME"
-  | Person_integrations_view.Tools_not_declared -> "TOOLS_NOT_DECLARED"
-  | Person_integrations_view.Invalid_configuration -> "INVALID_CONFIGURATION"
-  | Person_integrations_view.Client_not_authenticated ->
-      "CLIENT_NOT_AUTHENTICATED"
-  | Person_integrations_view.Client_not_started -> "CLIENT_NOT_STARTED"
-  | Person_integrations_view.Account_not_authorized ->
-      "ACCOUNT_NOT_AUTHORIZED"
-
-let person_withheld_reason_typ =
-  Schema.enum "PersonWithheldReason"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (person_withheld_reason_name v) ~value:v)
-         Person_integrations_view.all_reason)
-
-let person_withheld_model_typ =
-  Schema.obj "PersonWithheldModel"
-    ~fields:
-      [ Schema.field "model"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
-            w.Person_integrations_view.model)
-      ; Schema.field "reason"
-          ~typ:(Schema.non_null person_withheld_reason_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (w : Person_integrations_view.withheld_model) ->
-            w.Person_integrations_view.reason)
-      ]
 
 let person_calls_typ : (ctx, [ `PersonIntegrationCalls ]) Schema.abstract_typ =
   Schema.union "PersonIntegrationCalls"
@@ -11677,13 +11640,6 @@ let person_integration_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (i : Person_integrations_view.integration) ->
             i.Person_integrations_view.models)
-      ; Schema.field "withheld"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null person_withheld_model_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (i : Person_integrations_view.integration) ->
-            i.Person_integrations_view.withheld)
       ; Schema.field "calls"
           ~typ:(Schema.non_null person_calls_typ)
           ~args:Arg.[]
@@ -12283,11 +12239,7 @@ let provider_unread_name = function
       "CONFIGURATION_UNAVAILABLE"
   | Provider_accounts_view.Unread_template_not_declared ->
       "TEMPLATE_NOT_DECLARED"
-  | Provider_accounts_view.Unread_model_not_bound -> "MODEL_NOT_BOUND"
-  | Provider_accounts_view.Unread_runtime_not_bound -> "RUNTIME_NOT_BOUND"
   | Provider_accounts_view.Unread_not_materialized -> "NOT_MATERIALIZED"
-  | Provider_accounts_view.Unread_key_missing -> "KEY_MISSING"
-  | Provider_accounts_view.Unread_key_unreadable -> "KEY_UNREADABLE"
 
 let provider_unread_typ =
   Schema.enum "ProviderRuntimeUnread"

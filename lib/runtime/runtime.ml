@@ -1218,7 +1218,8 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
                     ~provider_account_id:rt_rec.provider_account_id
                     ~integration_id
                     ~account_home
-                    ~binding:(Runtime_person_template.Runtime id)
+                    ~runtime_id:rt_id
+                    rt_rec.asked
                 with
                 | Error err ->
                   Log.Runtime.warn

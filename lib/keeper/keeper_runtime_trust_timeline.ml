@@ -54,11 +54,6 @@ let timeline_event_json ?trace_id ?keeper_turn_id ?task_id ?(goal_ids = [])
       ("next_human_action", Json_util.string_opt_to_json next_human_action);
     ]
 
-let severity_of_decision = function
-  | "run" -> "ok"
-  | "skip" -> "warn"
-  | _ -> "warn"
-
 let severity_of_tool_call = function
   | Tool_result.Recorded_succeeded -> "ok"
   | Tool_result.Recorded_failed -> "bad"
@@ -274,29 +269,6 @@ let approval_event_timeline_event json =
            ?next_human_action
            ~ts_unix ~kind ~title ~summary ~severity ())
   | _ -> None
-
-let decision_timeline_event json =
-  match json_float_opt_member "wall_clock" json with
-  | None -> None
-  | Some ts_unix ->
-      let turn_verdict =
-        json_string_opt_member "turn_verdict" json
-        |> Option.value ~default:"unknown"
-      in
-      let reasons =
-        json_string_list_member "turn_reasons" json
-      in
-      let summary =
-        match reasons with
-        | [] -> Printf.sprintf "turn verdict=%s" turn_verdict
-        | _ -> String.concat "; " reasons
-      in
-      Some
-        (timeline_event_json ~ts_unix ~kind:"decision"
-           ~title:"Turn Decision"
-           ~summary
-           ~severity:(severity_of_decision turn_verdict) ())
-
 
 let transition_timeline_event json =
   match json_float_opt_member "wall_clock_at_decision" json with

@@ -120,11 +120,7 @@ let blocked_values =
 let unread_values =
   [ ("CONFIGURATION_UNAVAILABLE", "configuration_unavailable")
   ; ("TEMPLATE_NOT_DECLARED", "template_not_declared")
-  ; ("MODEL_NOT_BOUND", "model_not_bound")
-  ; ("RUNTIME_NOT_BOUND", "runtime_not_bound")
   ; ("NOT_MATERIALIZED", "not_materialized")
-  ; ("KEY_MISSING", "key_missing")
-  ; ("KEY_UNREADABLE", "key_unreadable")
   ]
 
 let kind_label = function

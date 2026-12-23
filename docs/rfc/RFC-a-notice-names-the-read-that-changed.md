@@ -727,6 +727,10 @@ TUI:
 - 바꿀 수 있는 입력: `Phase`, `Row`, `Composite`, `Turn`(그 Keeper), `Every_keeper_row`(모두), `Event_queue`·`Waiting_inventory Event_queue`(그 Keeper)다. turn 의 시작과 끝은 `Composite` 만 낸다(`keeper_registry_setup.ml` `mark_turn_started`, `keeper_registry.ml` `mark_turn_finished`). 램프는 phase, turn 관찰·전환, 사건 대기열을 읽기 때문이다(`lib/patchbay_runtime.ml:97-137`, 대기열 `:77-88`).
 - 그 Keeper 가 그룹 구성원이면 `keeper_status` 를 다시 계산한다. 구성원 목록은 라우팅이 쓰는 것을 그대로 읽는다(`patchbay_runtime.ml:387-388`).
 - 마지막으로 알린 램프와 다르면 dataset `patchbay` 를 알린다. 라우팅이 쓰는 길과 같다(`patchbay_runtime.ml:431`).
+- 케이블의 불도 같이 견준다. ① 은 케이블이 넣은 줄을 가져간 turn 이 도는 동안 그 케이블을 켠다(`PatchbayCableWaiting.turns`).
+  - 불은 Keeper 가 turn 에 들어간 때와 나온 때 바뀐다. 케이블 끝의 Keeper 가 그룹 구성원이 아니면 이때 바뀌는 램프가 없다. 케이블 줄 감시(서버 2)는 줄이 빠질 때만 알린다. 그래서 램프만 견주면 turn 의 시작을 놓친다.
+  - 견주는 값은 도는 turn 이 가져간 줄의 event id 와 turn 이 시작한 시각이다(`Patchbay_runtime.cable_turns`). registry 가 이미 들고 있는 turn 관찰의 `wake` 에서 읽는다. 새로 저장하는 값은 없다.
+  - 도는 중에 끼어든 사건은 `wake` 에 없다. 그 사건을 넣은 케이블은 켜지지 않는다.
 
 서버 2 — 케이블 줄 감시:
 

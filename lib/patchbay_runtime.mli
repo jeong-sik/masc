@@ -88,6 +88,28 @@ val keeper_status : base_path:string -> string -> Patchbay_engine.member_status
     Schedules, carry and active turns keep their own rules.
     [Member_idle]: running with none of these. *)
 
+val cable_event_id : Keeper_event_queue.stimulus_payload -> string option
+(** The event id by which the passage record names a queue row with this
+    payload: a patchbay event's own id, and for a scheduled wake the id of the
+    schedule's tick, because a cable that wakes on a tick leaves the row to
+    the scheduler. [None] for a payload no cable adds. *)
+
+type cable_turn = {
+  turn_started_at : float;
+  event_ids : string list;
+      (** The {!cable_event_id} of each row the turn took. Never empty. *)
+}
+
+val cable_turn : Keeper_registry.registry_entry -> cable_turn option
+(** The Keeper's running turn, when it took a row a cable can have added. Read
+    from the registry's observation of the turn, which holds what the turn was
+    admitted with: an event that joined the turn later is not in it. [None]
+    outside a turn, and for a turn the Keeper's own cadence or a chat message
+    started. *)
+
+val cable_turns : base_path:string -> (string * cable_turn) list
+(** {!cable_turn} of every registered Keeper that has one, by name. *)
+
 val load_rosters :
   base_path:string -> config_root:string -> Patchbay_engine.group_roster list
 (** Each group of {!load_group_members} with whether a wake reaches each of its

@@ -57,20 +57,12 @@ type provider_account = {
 type runtime_unread_reason =
   | Unread_configuration_unavailable
   | Unread_template_not_declared
-  | Unread_model_not_bound
-  | Unread_runtime_not_bound
   | Unread_not_materialized
-  | Unread_key_missing
-  | Unread_key_unreadable
 
 let runtime_unread_reason_to_string = function
   | Unread_configuration_unavailable -> "configuration_unavailable"
   | Unread_template_not_declared -> "template_not_declared"
-  | Unread_model_not_bound -> "model_not_bound"
-  | Unread_runtime_not_bound -> "runtime_not_bound"
   | Unread_not_materialized -> "not_materialized"
-  | Unread_key_missing -> "key_missing"
-  | Unread_key_unreadable -> "key_unreadable"
 
 type provider_runtime_model =
   | Runtime_model of string
@@ -113,13 +105,8 @@ let runtime_unread_reason_of_graphql :
       Unread_configuration_unavailable
   | Provider_accounts_graphql_t.Unread_template_not_declared ->
       Unread_template_not_declared
-  | Provider_accounts_graphql_t.Unread_model_not_bound -> Unread_model_not_bound
-  | Provider_accounts_graphql_t.Unread_runtime_not_bound ->
-      Unread_runtime_not_bound
   | Provider_accounts_graphql_t.Unread_not_materialized ->
       Unread_not_materialized
-  | Provider_accounts_graphql_t.Unread_key_missing -> Unread_key_missing
-  | Provider_accounts_graphql_t.Unread_key_unreadable -> Unread_key_unreadable
 
 let provider_runtime_model_of_graphql :
     Provider_accounts_graphql_t.model -> provider_runtime_model = function
@@ -181,35 +168,6 @@ let connect_method_to_string = function
   | Connect_login -> "login"
   | Connect_key -> "key"
 
-type withheld_reason =
-  | Withheld_model_undeclared
-  | Withheld_runtime_declaration_invalid
-  | Withheld_missing_credential
-  | Withheld_invalid_credential
-  | Withheld_unsupported_runtime
-  | Withheld_tools_not_declared
-  | Withheld_invalid_configuration
-  | Withheld_client_not_authenticated
-  | Withheld_client_not_started
-  | Withheld_account_not_authorized
-
-let withheld_reason_to_string = function
-  | Withheld_model_undeclared -> "model_undeclared"
-  | Withheld_runtime_declaration_invalid -> "runtime_declaration_invalid"
-  | Withheld_missing_credential -> "missing_credential"
-  | Withheld_invalid_credential -> "invalid_credential"
-  | Withheld_unsupported_runtime -> "unsupported_runtime"
-  | Withheld_tools_not_declared -> "tools_not_declared"
-  | Withheld_invalid_configuration -> "invalid_configuration"
-  | Withheld_client_not_authenticated -> "client_not_authenticated"
-  | Withheld_client_not_started -> "client_not_started"
-  | Withheld_account_not_authorized -> "account_not_authorized"
-
-type withheld_model = {
-  model : string;
-  reason : withheld_reason;
-}
-
 type integration_refusal =
   | Refusal_native_unpublished
   | Refusal_native_tools_reach_other_homes
@@ -231,7 +189,6 @@ type person_integration = {
   display_name : string;
   connect : connect_method list;
   models : string list;
-  withheld : withheld_model list;
   calls : integration_calls;
 }
 
@@ -243,28 +200,6 @@ let connect_method_of_graphql :
     Person_integrations_graphql_t.connect_method -> connect_method = function
   | Person_integrations_graphql_t.Login -> Connect_login
   | Person_integrations_graphql_t.Key -> Connect_key
-
-let withheld_reason_of_graphql :
-    Person_integrations_graphql_t.withheld_reason -> withheld_reason = function
-  | Person_integrations_graphql_t.Model_undeclared -> Withheld_model_undeclared
-  | Person_integrations_graphql_t.Runtime_declaration_invalid ->
-      Withheld_runtime_declaration_invalid
-  | Person_integrations_graphql_t.Missing_credential ->
-      Withheld_missing_credential
-  | Person_integrations_graphql_t.Invalid_credential ->
-      Withheld_invalid_credential
-  | Person_integrations_graphql_t.Unsupported_runtime ->
-      Withheld_unsupported_runtime
-  | Person_integrations_graphql_t.Tools_not_declared ->
-      Withheld_tools_not_declared
-  | Person_integrations_graphql_t.Invalid_configuration ->
-      Withheld_invalid_configuration
-  | Person_integrations_graphql_t.Client_not_authenticated ->
-      Withheld_client_not_authenticated
-  | Person_integrations_graphql_t.Client_not_started ->
-      Withheld_client_not_started
-  | Person_integrations_graphql_t.Account_not_authorized ->
-      Withheld_account_not_authorized
 
 let integration_refusal_of_graphql :
     Person_integrations_graphql_t.refusal -> integration_refusal = function
@@ -294,11 +229,6 @@ let person_integration_of_graphql
     display_name = i.display_name;
     connect = List.map connect_method_of_graphql i.connect;
     models = i.models;
-    withheld =
-      List.map
-        (fun (w : Person_integrations_graphql_t.withheld_model) ->
-          { model = w.model; reason = withheld_reason_of_graphql w.reason })
-        i.withheld;
     calls = integration_calls_of_graphql i.calls;
   }
 
@@ -327,15 +257,15 @@ module Verification = Runtime_verification_account
 type account_verify_response = Verification.t
 
 let encode_account_verify ~provider_account_id ~model =
-  `Assoc
-    [
-      ("provider_account_id", `String (String.trim provider_account_id));
-      ("model", `String (String.trim model));
-    ]
+  Verification.request_json
+    {
+      Verification.provider_account_id = String.trim provider_account_id;
+      model = String.trim model;
+      effort = None;
+      thinking = None;
+    }
 
-let decode_account_verify_response ~provider_account_id ~model =
-  Verification.of_json ~provider_account_id:(String.trim provider_account_id)
-    ~model:(String.trim model)
+let decode_account_verify_response = Verification.of_json
 
 (* ---- Key Account Registration, Replacement & Removal ---- *)
 

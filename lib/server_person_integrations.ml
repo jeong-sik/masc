@@ -5,16 +5,10 @@ type calls =
   | Allowed
   | Refused of Runtime_account_access.native_refusal
 
-type withheld =
-  | Model_undeclared
-  | Model_refused of Runtime_verification.unavailable
-  | Runtime_declaration_invalid
-
 type integration =
   { integration_id : string
   ; display_name : string
   ; models : string list
-  ; withheld : (string * withheld) list
   ; calls : calls
   ; takes_login : bool
   ; takes_key : bool
@@ -37,85 +31,62 @@ let calls_of client =
   | Error refusal -> Refused refusal
 ;;
 
-(* Official-client rows declare tool support directly on [model_spec].
-   HTTP [Agent_core] rows resolve tool support via {!Runtime_adapter.http_model_declares_tools}
-   so catalog rows are never overridden by TOML defaults. *)
-let official_verdict
-      (config : Runtime_schema.config)
-      (provider : Runtime_schema.provider)
-      (binding : Runtime_schema.binding)
-  =
-  match Runtime_schema.model_of_binding config binding with
-  | None -> Error Model_undeclared
-  | Some model ->
-    (match Runtime_verification.model_refusal model with
-     | Some unavailable -> Error (Model_refused unavailable)
-     | None ->
-       Runtime_adapter.validate_official_subscription_declaration provider model binding
-       |> Result.map_error (fun (_ : string) -> Runtime_declaration_invalid))
-;;
-
-let http_verdict
-      (config : Runtime_schema.config)
-      (provider : Runtime_schema.provider)
-      (binding : Runtime_schema.binding)
-  =
-  match Runtime_schema.model_of_binding config binding with
-  | None -> Error Model_undeclared
-  | Some model ->
-    (match Runtime_adapter.http_model_declares_tools provider model with
-     | Ok true -> Ok ()
-     | Ok false | Error (_ : string) ->
-       (* Fail closed: if provider/catalog resolution rejects the declaration,
-          never fall back to trusting bare TOML tools-support. *)
-       Error (Model_refused Runtime_verification.Tools_not_declared))
-;;
-
-(* The bindings of the provider in declared order, each on the side its
-   verdict puts it: the models a person may name, and the others with why. *)
-let models_and_withheld_by ~verdict (config : Runtime_schema.config) provider_id =
-  config.bindings
-  |> List.filter (fun (binding : Runtime_schema.binding) ->
-    String.equal binding.provider_id provider_id)
-  |> List.partition_map (fun (binding : Runtime_schema.binding) ->
-    match verdict binding with
-    | Ok () -> Either.Left binding.model_id
-    | Error why -> Either.Right (binding.model_id, why))
+(* The models a check can pass with: it asks the account for the model and makes
+   the model call a tool. The one to ask first is at the head, since a screen
+   checks a new account with the first of the list. *)
+let models_of (config : Runtime_schema.config) (provider : Runtime_schema.provider) =
+  let service = Runtime_schema.service_of_provider provider in
+  let first_asked =
+    Option.bind (Runtime_model_services.find service) (fun (row : Runtime_model_services.t) ->
+      Option.map
+        (fun (step : Runtime_model_services.first_step) -> step.model)
+        row.first_step)
+  in
+  (* What a model takes is asked of each account in the config. A person's
+     account runs as this provider, whatever other accounts the service has. *)
+  let { Runtime_model_offers.models; unknown_model_efforts = _ } =
+    Runtime_model_offers.of_service
+      (Llm_provider.Catalog_snapshot.current ())
+      { config with providers = [ provider ] }
+      service
+  in
+  let can_be_asked model =
+    Runtime_person_template.question
+      config
+      ~template:provider.id
+      ~provider_id:provider.id
+      { model; effort = None; thinking = None }
+    |> Result.is_ok
+  in
+  let first, others =
+    models
+    |> List.filter_map (fun (offer : Runtime_model_offers.t) ->
+      if offer.takes_tools && can_be_asked offer.model then Some offer.model else None)
+    |> List.partition (fun model -> Option.equal String.equal (Some model) first_asked)
+  in
+  first @ others
 ;;
 
 let of_config (config : Runtime_schema.config) =
   List.filter_map
     (fun (provider : Runtime_schema.provider) ->
-      if Runtime_account_runtime.http_provider_takes_key provider
-      then
-        let models, withheld =
-          models_and_withheld_by ~verdict:(http_verdict config provider) config provider.id
-        in
+      let connected ~calls ~takes_login ~takes_key =
         Some
           { integration_id = provider.id
           ; display_name = provider.display_name
-          ; models
-          ; withheld
-          ; calls = Allowed
-          ; takes_login = false
-          ; takes_key = true
+          ; models = models_of config provider
+          ; calls
+          ; takes_login
+          ; takes_key
           }
+      in
+      if Runtime_account_runtime.http_provider_takes_key provider
+      then connected ~calls:Allowed ~takes_login:false ~takes_key:true
       else
         (match Person_login_target.person_client config ~integration_id:provider.id with
          | Error (_ : Person_login_target.person_refusal) -> None
          | Ok client ->
-           let models, withheld =
-             models_and_withheld_by ~verdict:(official_verdict config provider) config provider.id
-           in
-           Some
-             { integration_id = provider.id
-             ; display_name = provider.display_name
-             ; models
-             ; withheld
-             ; calls = calls_of client
-             ; takes_login = true
-             ; takes_key = Client.takes_key client
-             }))
+           connected ~calls:(calls_of client) ~takes_login:true ~takes_key:(Client.takes_key client)))
     config.providers
 ;;
 
@@ -133,20 +104,6 @@ let calls_fields = function
   | Refused refusal -> [ "calls", `String "refused"; "refusal", `String (refusal_code refusal) ]
 ;;
 
-(* A refused row has the code its verification answers with
-   ([Runtime_verification.failure_code]); a binding of no row has no
-   verification to name it. *)
-let withheld_code = function
-  | Model_undeclared -> "model_undeclared"
-  | Runtime_declaration_invalid -> "runtime_declaration_invalid"
-  | Model_refused unavailable ->
-    Runtime_verification.failure_code (Runtime_verification.Unavailable unavailable)
-;;
-
-let withheld_json (model, why) =
-  `Assoc [ "model", `String model; "reason", `String (withheld_code why) ]
-;;
-
 let connect_json ~takes_login ~takes_key =
   let entries =
     (if takes_login then [ `String "login" ] else [])
@@ -155,13 +112,12 @@ let connect_json ~takes_login ~takes_key =
   `List entries
 ;;
 
-let integration_json { integration_id; display_name; models; withheld; calls; takes_login; takes_key } =
+let integration_json { integration_id; display_name; models; calls; takes_login; takes_key } =
   `Assoc
     ([ "integration_id", `String integration_id
      ; "display_name", `String display_name
      ; "connect", connect_json ~takes_login ~takes_key
      ; "models", `List (List.map (fun model -> `String model) models)
-     ; "withheld", `List (List.map withheld_json withheld)
      ]
      @ calls_fields calls)
 ;;
@@ -169,10 +125,7 @@ let integration_json { integration_id; display_name; models; withheld; calls; ta
 type start_note =
   | Access_unpublished
   | No_person_provider
-  | No_model of
-      { integration_id : string
-      ; withheld : (string * withheld) list
-      }
+  | No_model of string
 
 (* A provider whose calls are refused for its tools gets no note: a model of
    it would still not be called here. Before the publication every provider
@@ -186,7 +139,6 @@ let start_notes = function
         (fun { integration_id
              ; display_name = (_ : string)
              ; models
-             ; withheld
              ; calls
              ; takes_login = (_ : bool)
              ; takes_key = (_ : bool)
@@ -194,7 +146,7 @@ let start_notes = function
           match calls, models with
           | Refused Runtime_account_access.Native_unpublished, (_ : string list) ->
             Some Access_unpublished
-          | Allowed, [] -> Some (No_model { integration_id; withheld })
+          | Allowed, [] -> Some (No_model integration_id)
           | Allowed, _ :: _ -> None
           | ( Refused
                 Runtime_account_access.(
@@ -214,19 +166,11 @@ let start_note_to_string = function
      provider offers people a model is not known"
   | No_person_provider ->
     "runtime.toml declares no provider that a person signs in to, so people can connect nothing"
-  | No_model { integration_id; withheld = [] } ->
+  | No_model integration_id ->
     Printf.sprintf
-      "%s offers people no model: runtime.toml declares no binding of it"
+      "%s offers people no model: neither the catalog nor the table of its service in runtime.toml \
+       has one that calls tools and states its window"
       integration_id
-  | No_model { integration_id; withheld = _ :: _ as withheld } ->
-    Printf.sprintf
-      "%s offers people no model: %s"
-      integration_id
-      (String.concat
-         ", "
-         (List.map
-            (fun (model, why) -> Printf.sprintf "%s (%s)" model (withheld_code why))
-            withheld))
 ;;
 
 (* [Server_runtime_setup_actions.config] logs unreadable files itself. *)
@@ -248,11 +192,17 @@ let start_lines ~base_path =
     ]
 ;;
 
+let read ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Result.map of_config (Server_runtime_setup_actions.config ~base_path))
+;;
+
 let path = "/api/v1/auth/integrations"
 
 let answer ~base_path =
-  match Server_runtime_setup_actions.config ~base_path with
+  match read ~base_path with
   | Error error ->
     R.json R.Service_unavailable_503 [ "error", `String (Server_runtime_setup_actions.error_message error) ]
-  | Ok config -> R.json R.Ok_200 [ "integrations", `List (List.map integration_json (of_config config)) ]
+  | Ok integrations ->
+    R.json R.Ok_200 [ "integrations", `List (List.map integration_json integrations) ]
 ;;

@@ -161,11 +161,6 @@ type installation = {
   inputs : Files.t list;
 }
 
-let io_detail = function
-  | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
-  | Sys_error message -> message
-  | exn -> raise exn
-
 let inspect folder id =
   let expected = List.map (fun file -> file.path, file.contents) (package_files id) in
   match Files.verify_tree ~path:folder expected with
@@ -277,7 +272,7 @@ let leave_behind staged =
   match Fs_compat.remove_tree staged with
   | () -> None
   | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-    Some (staged ^ " was left behind: " ^ io_detail exn)
+    Some (staged ^ " was left behind: " ^ Local_io_failure.detail exn)
 
 let install ~packages id =
   match folder ~packages id with
@@ -301,11 +296,11 @@ let install ~packages id =
         let* () =
           try Fs_compat.mkdir_p packages; Unix.mkdir staged folder_permissions; Ok ()
           with (Unix.Unix_error _ | Sys_error _) as exn ->
-            Error (Folder_unwritable {folder; reason = io_detail exn}) in
+            Error (Folder_unwritable {folder; reason = Local_io_failure.detail exn}) in
         let failed exn =
           let reason = match leave_behind staged with
-            | None -> io_detail exn
-            | Some left -> io_detail exn ^ "; " ^ left in
+            | None -> Local_io_failure.detail exn
+            | Some left -> Local_io_failure.detail exn ^ "; " ^ left in
           Error (Folder_unwritable {folder; reason}) in
         let* () =
           try
@@ -321,7 +316,7 @@ let install ~packages id =
               | Some reason -> Error (Folder_unwritable {folder; reason}))
          | exception ((Unix.Unix_error _ | Sys_error _) as exn) -> failed exn)
     | exception (Unix.Unix_error _ as exn) ->
-        Error (Folder_unwritable {folder; reason = io_detail exn})
+        Error (Folder_unwritable {folder; reason = Local_io_failure.detail exn})
 
 let install_error_to_string id = function
   | Folder_differs { folder; detail } ->

@@ -777,95 +777,24 @@ let image_digest =
   Agent_core_sha256.hex (Buffer.contents buf)
 ;;
 
-type setup_outcome =
-  | Built
-  | Already_built
-
 type setup_error =
   | Image_not_built of
       { image : string
       ; reason : string
       }
 
-let setup_outcome_to_string = function
-  | Built -> "built"
-  | Already_built -> "already built"
-;;
-
 let setup_error_to_string = function
   | Image_not_built { image; reason } ->
     Printf.sprintf "image %s was not built: %s" image reason
 ;;
 
-let io_detail = function
-  | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
-  | Sys_error message -> message
-  | exn -> raise exn
-;;
-
-let status_detail = function
-  | Unix.WEXITED code -> Printf.sprintf "exited with %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "was killed by signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "was stopped by signal %d" signal
-;;
-
-let holds_label ~docker ~image digest =
-  match
-    With_process.with_process_args_in
-      docker
-      [| docker; "image"; "inspect"; "--format"; "{{json .Config.Labels}}"; image |]
-      In_channel.input_all
-  with
-  | raw, Unix.WEXITED 0 ->
-    (match Lane_addon_engine.image_label_of_inspect ~name:image_label raw with
-     | Ok (Some value) -> String.equal value digest
-     | Ok None | Error _ -> false)
-  | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> false
-  | exception (Unix.Unix_error _ | Sys_error _) -> false
-;;
-
-let write_context context files =
-  List.iter
-    (fun { path; contents } ->
-       Out_channel.with_open_bin
-         (Filename.concat context path)
-         (fun ch -> Out_channel.output_string ch contents))
-    files
-;;
-
 let setup ?(docker = "docker") () =
-  if holds_label ~docker ~image:image_name image_digest
-  then Ok Already_built
-  else (
-    match Filename.temp_dir "masc-doc-renderer-image-" "" with
-    | exception Sys_error reason -> Error (Image_not_built { image = image_name; reason })
-    | context ->
-      let result =
-        match
-          write_context context image_inputs;
-          With_process.with_process_args_in
-            docker
-            [| docker
-             ; "build"
-             ; "--quiet"
-             ; "--label"
-             ; image_label ^ "=" ^ image_digest
-             ; "--tag"
-             ; image_name
-             ; context
-            |]
-            In_channel.input_all
-        with
-        | _, Unix.WEXITED 0 -> Ok Built
-        | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-          Error
-            (Image_not_built
-               { image = image_name; reason = "docker build " ^ status_detail status })
-        | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-          Error (Image_not_built { image = image_name; reason = io_detail exn })
-      in
-      (match Fs_compat.remove_tree context with
-       | () -> ()
-       | exception (Unix.Unix_error _ | Sys_error _) -> ());
-      result)
+  Carried_image_build.build
+    ~docker
+    ~context_prefix:"masc-doc-renderer-image-"
+    ~image:image_name
+    ~label:image_label
+    ~digest:image_digest
+    ~files:(List.map (fun { path; contents } -> path, contents) image_inputs)
+  |> Result.map_error (fun reason -> Image_not_built { image = image_name; reason })
 ;;

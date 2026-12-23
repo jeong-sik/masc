@@ -9,7 +9,7 @@ let run () =
     Printf.printf
       "masc document-renderer-setup: %s %s (digest %s)\n%!"
       Image.image_name
-      (Image.setup_outcome_to_string outcome)
+      (Masc.Carried_image_build.outcome_to_string outcome)
       (String.sub Image.image_digest 0 12);
     0
   | Error err ->

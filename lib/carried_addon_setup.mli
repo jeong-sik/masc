@@ -32,13 +32,9 @@ type host_packages =
       (** Leave out those that {!Lane_addon_carried.needs_host_packages}, so a
           new package never meets an older worker. *)
 
-type image_outcome =
-  | Built
-  | Already_built  (** The image already held the label of these inputs. *)
-
 type image = {
   image : string;  (** The image the manifest names. *)
-  image_outcome : image_outcome;
+  image_outcome : Carried_image_build.outcome;
 }
 
 type installed = {

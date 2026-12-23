@@ -75,7 +75,7 @@ let installs_every_package_once () = with_workspace (fun ~base_path ~docker ~sta
         (Carried.installed_manifest ~packages report.package = Ok done_.manifest_path);
       match done_.image, Carried.image report.package with
       | Some { image; image_outcome }, Some inputs ->
-          check bool (name ^ " image is built") true (image_outcome = Setup.Built);
+          check bool (name ^ " image is built") true (image_outcome = Carried_image_build.Built);
           let recorded = Filename.concat state (state_key image) in
           check string (name ^ " image is labelled with its inputs")
             (Carried.image_label ^ "=" ^ inputs.Carried.image_digest) (read recorded);
@@ -93,7 +93,7 @@ let installs_every_package_once () = with_workspace (fun ~base_path ~docker ~sta
       check bool (name ^ " folder is already installed") true (done_.folder = Carried.Already_installed);
       check bool (name ^ " image is already built, if it has one") true
         (match done_.image with
-         | Some { image_outcome; image = _ } -> image_outcome = Setup.Already_built
+         | Some { image_outcome; image = _ } -> image_outcome = Carried_image_build.Already_built
          | None -> true))
     (reports ~host_packages ~base_path ~docker ());
   check int "a second run builds nothing" (List.length with_image) (builds state))

@@ -4,9 +4,7 @@ type scope = Every_carried | Declared
 
 type host_packages = Write_host_packages | Skip_host_packages
 
-type image_outcome = Built | Already_built
-
-type image = { image : string; image_outcome : image_outcome }
+type image = { image : string; image_outcome : Carried_image_build.outcome }
 
 type installed = {
   manifest_path : string;
@@ -32,69 +30,13 @@ type error =
   | Base_path_not_absolute of string
   | Setup_unavailable of string
 
-let io_detail = function
-  | Unix.Unix_error (error, call, arg) -> call ^ " " ^ arg ^ ": " ^ Unix.error_message error
-  | Sys_error message -> message
-  | exn -> raise exn
-
-let status_detail = function
-  | Unix.WEXITED code -> Printf.sprintf "exited with %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "was killed by signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "was stopped by signal %d" signal
-
-(* [docker image inspect] prints the labels as a JSON object, or null for an
-   image without labels. Anything but this label with [digest] means build:
-   an absent image, an engine that does not answer, another label. The
-   build that follows reports what is wrong. *)
-let holds_label ~docker ~image digest =
-  match
-    With_process.with_process_args_in docker
-      [| docker; "image"; "inspect"; "--format"; "{{json .Config.Labels}}"; image |]
-      In_channel.input_all
-  with
-  | raw, Unix.WEXITED 0 ->
-    (match Lane_addon_engine.image_label_of_inspect ~name:Lane_addon_carried.image_label raw with
-     | Ok (Some value) -> String.equal value digest
-     | Ok None | Error _ -> false)
-  | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) -> false
-  | exception (Unix.Unix_error _ | Sys_error _) -> false
-
-let write_context context files =
-  List.iter (fun (file : Lane_addon_carried.file) ->
-      Out_channel.with_open_bin (Filename.concat context file.path)
-        (fun channel -> Out_channel.output_string channel file.contents))
-    files
-
-(* The context holds the image inputs and nothing else, laid out as the
-   Dockerfile reads them, so the label names everything the image is built
-   from. [--quiet] leaves the terminal to docker's errors. *)
 let build ~docker ~image (inputs : Lane_addon_carried.image) =
-  let digest = inputs.Lane_addon_carried.image_digest in
-  if holds_label ~docker ~image digest then Ok Already_built
-  else
-    match Filename.temp_dir "masc-exact-image-" "" with
-    | exception Sys_error reason -> Error (Image_not_built { image; reason })
-    | context ->
-      let result =
-        match
-          write_context context inputs.Lane_addon_carried.inputs;
-          With_process.with_process_args_in docker
-            [| docker; "build"; "--quiet"; "--label"; Lane_addon_carried.image_label ^ "=" ^ digest;
-               "--tag"; image; context |]
-            In_channel.input_all
-        with
-        | _, Unix.WEXITED 0 -> Ok Built
-        | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ as status) ->
-          Error (Image_not_built { image; reason = "docker build " ^ status_detail status })
-        | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-          Error (Image_not_built { image; reason = io_detail exn })
-      in
-      (* The context is in the system's temporary directory and holds only
-         carried files. One that cannot be removed is left to the system. *)
-      (match Fs_compat.remove_tree context with
-       | () -> ()
-       | exception (Unix.Unix_error _ | Sys_error _) -> ());
-      result
+  Carried_image_build.build ~docker ~context_prefix:"masc-exact-image-" ~image
+    ~label:Lane_addon_carried.image_label
+    ~digest:inputs.Lane_addon_carried.image_digest
+    ~files:(List.map (fun (file : Lane_addon_carried.file) -> file.path, file.contents)
+              inputs.Lane_addon_carried.inputs)
+  |> Result.map_error (fun reason -> Image_not_built { image; reason })
 
 let install ~docker ~packages id =
   let* manifest_path, folder = Lane_addon_carried.install ~packages id
@@ -219,7 +161,7 @@ let package_root path =
         if (Unix.lstat root).st_kind <> Unix.S_DIR then
           Error (Setup_unavailable (path ^ " is not a package directory"))
         else Ok (root, stat.st_kind = Unix.S_LNK)
-  with Unix.Unix_error _ as exn -> Error (Setup_unavailable (io_detail exn))
+  with Unix.Unix_error _ as exn -> Error (Setup_unavailable (Local_io_failure.detail exn))
 
 let run ~base_path ~docker ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)
@@ -227,7 +169,7 @@ let run ~base_path ~docker ~scope ~host_packages =
     let logical = Config_dir_resolver.packages_dir ~base_path in
     let* () =
       try Fs_compat.mkdir_p (Filename.dirname logical); Ok ()
-      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn)) in
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (Local_io_failure.detail exn)) in
     let* ((packages, linked) as initial) = package_root logical in
     let changed = Error (Setup_unavailable "package root changed during installation") in
     let install_and_retire () =
@@ -258,7 +200,7 @@ let run ~base_path ~docker ~scope ~host_packages =
               else changed
         in
         publish [] written
-      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (io_detail exn))
+      with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Setup_unavailable (Local_io_failure.detail exn))
     in
     (* Publishing a single release is atomic. Two different releases must
        also agree on which one may retire the other. Keep both actions in
@@ -326,7 +268,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
     match Unix.waitpid [] pid with
     | _, Unix.WEXITED 0 -> Ok ()
     | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-      Error (program ^ " " ^ status_detail status)
+      Error (program ^ " " ^ With_process.status_phrase status)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
   in
   try
@@ -356,13 +298,12 @@ let refresh_operator_addons ~home ~executable ~base_path =
               let pid = Fun.protect ~finally:(fun () -> Unix.close input) (fun () ->
                 Unix.create_process_env program argv env input Unix.stdout Unix.stderr) in
               wait pid
-  with (Unix.Unix_error _ | Sys_error _) as exn -> Error (io_detail exn)
+  with (Unix.Unix_error _ | Sys_error _) as exn -> Error (Local_io_failure.detail exn)
 
 let folder_word = function
   | Lane_addon_carried.Written -> "written"
   | Lane_addon_carried.Already_installed -> "already installed"
 
-let image_word = function Built -> "built" | Already_built -> "already built"
 
 let failure_message id = function
   | Folder error -> Lane_addon_carried.install_error_to_string id error
@@ -374,7 +315,7 @@ let report_line { package; result } =
   match result with
   | Ok { manifest_path; folder; image = Some { image; image_outcome } } ->
     Printf.sprintf "%s: %s %s, image %s %s" name (Filename.dirname manifest_path)
-      (folder_word folder) image (image_word image_outcome)
+      (folder_word folder) image (Carried_image_build.outcome_to_string image_outcome)
   | Ok { manifest_path; folder; image = None } ->
     Printf.sprintf "%s: %s %s, runs on the host" name (Filename.dirname manifest_path)
       (folder_word folder)

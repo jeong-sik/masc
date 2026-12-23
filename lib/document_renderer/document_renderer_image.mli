@@ -28,19 +28,14 @@ val image_digest : string
 (** Deterministic SHA-256 digest over {!image_inputs} (path, byte length, and
     contents of each file). *)
 
-type setup_outcome =
-  | Built
-  | Already_built
-
 type setup_error =
   | Image_not_built of
       { image : string
       ; reason : string
       }
 
-val setup_outcome_to_string : setup_outcome -> string
 val setup_error_to_string : setup_error -> string
 
-val setup : ?docker:string -> unit -> (setup_outcome, setup_error) result
+val setup : ?docker:string -> unit -> (Carried_image_build.outcome, setup_error) result
 (** Ensure {!image_name} is built locally with {!image_label} = {!image_digest}.
     Does not run if the local image already carries the matching digest label. *)

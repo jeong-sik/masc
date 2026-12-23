@@ -276,6 +276,17 @@ let test_a_synthetic_composition_asks_with_its_node_name () =
           Alcotest.fail
             ("unclassified tool should ask, got: " ^ decision_to_string other))
 
+let test_the_hook_redacts_before_the_question_is_cut () =
+  with_gate ~redact_text:mask_secret ~timeout_sec:1.0
+    (fun ~clock:_ ~registry:_ ~events:_ ~gate ->
+      let command = String.make 55 'a' ^ " " ^ secret in
+      check string "a secret that crosses the cut is masked whole"
+        ("ask:Run unclassified_fixture_tool on " ^ String.make 55 'a' ^ " [REDACTED]?")
+        (decision_to_string
+           (gate.Gate.pre_tool_use ~identity_tool_index:gate.Gate.identity_tool_index
+              (pre_tool_use_event ~tool_name:"unclassified_fixture_tool"
+                 ~input:(`Assoc [ "command", `String command ])))))
+
 let test_cancellation_publishes_settled_cancelled_event () =
   with_gate ~timeout_sec:5.0 (fun ~clock ~registry ~events ~gate ->
       Eio.Fiber.first
@@ -333,6 +344,8 @@ let () =
         ; test_case "filesystem calls delegate without native wait" `Quick test_filesystem_hook_delegates_without_interactive_wait
         ; test_case "a synthetic composition asks with its node name" `Quick
             test_a_synthetic_composition_asks_with_its_node_name
+        ; test_case "the hook redacts before the question is cut" `Quick
+            test_the_hook_redacts_before_the_question_is_cut
         ; test_case "other stages pass through" `Quick
             test_other_stages_pass_through
         ] )

@@ -56,15 +56,22 @@ val label : t -> Keeper_chat_events.tool_stream_occurrence -> string option
     {!Observability_redact.redact_text} once the arguments name one. [None]
     when no call opened there. Slack titles a task card with it. *)
 
-val tool_result_digest : result:string -> string option
+val tool_result_digest :
+  redact_text:(string -> string) -> result:string -> string option
 (** One short line for what a call answered, from the result text as served.
 
     A sibling of {!tool_subject}: that one names a call by what it was asked,
     this one by what it said back. [None] means the result was empty -- a call
-    that answered nothing, which a row can leave blank rather than pad. *)
+    that answered nothing, which a row can leave blank rather than pad.
+    [redact_text] is applied as in {!tool_subject}. *)
 
-val tool_subject : name:string -> args:string -> string option
+val tool_subject :
+  redact_text:(string -> string) -> name:string -> args:string -> string option
 (** The one argument a reader identifies a call by.
+
+    [redact_text] sees the argument before it is shortened. Redacting the short
+    text is too late: the cut can take the start of a URL's credentials or part
+    of a known secret, and the rest is then not recognized.
 
     Three passes, in order: a known key at the top level, then the same keys
     (and [name]) one level inside an identity-shaped object, then the whole

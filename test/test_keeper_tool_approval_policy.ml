@@ -75,15 +75,37 @@ let test_the_question_names_the_call () =
   (* Same argument the chat surfaces already show for a tool call, so the
      prompt and the row above it agree on what the call is. *)
   check string "a file the call would change" "Run Edit on lib/a.ml?"
-    (Policy.question_for ~tool_name:"Edit"
+    (Policy.question_for ~redact_text:Fun.id ~tool_name:"Edit"
        ~input:(`Assoc [ "file_path", `String "lib/a.ml" ]));
   check string "a command it would run" "Run Execute on rm -rf build?"
-    (Policy.question_for ~tool_name:"Execute"
+    (Policy.question_for ~redact_text:Fun.id ~tool_name:"Execute"
        ~input:(`Assoc [ "command", `String "rm -rf build" ]));
   check string "and a call with no argument to name is still asked"
     "Run Execute?"
-    (Policy.question_for ~tool_name:"Execute" ~input:no_input)
+    (Policy.question_for ~redact_text:Fun.id ~tool_name:"Execute" ~input:no_input)
 
+(* The question shows 72 bytes of the command. Cut first, the URL starts at
+   "//" without its scheme and the known value loses its end, and neither is
+   recognized any more. *)
+let test_a_shortened_question_keeps_no_secret () =
+  let question ~redact_text command =
+    Policy.question_for ~redact_text ~tool_name:"Execute"
+      ~input:(`Assoc [ "command", `String command ])
+  in
+  check string "a password in a URL"
+    "Run Execute on …/example-org/service.git?"
+    (question ~redact_text:Masc.Observability_redact.redact_text
+       "cd /srv/work && git clone --depth 1 https://deploy:fixture-pw@github.com/example-org/service.git");
+  let known = "known-value-of-this-keeper" in
+  let mask text =
+    String.split_on_char ' ' text
+    |> List.map (fun word -> if String.equal word known then "[REDACTED]" else word)
+    |> String.concat " "
+  in
+  check string "a known value that crosses the cut"
+    ("Run Execute on " ^ String.make 50 'a' ^ " [REDACTED]?")
+    (question ~redact_text:mask (String.make 50 'a' ^ " " ^ known))
+;;
 
 let test_no_direct_call_became_asked () =
   let asked_now =
@@ -155,5 +177,8 @@ let () =
             test_no_direct_call_became_asked
         ] )
     ; ( "the question"
-      , [ test_case "names the call" `Quick test_the_question_names_the_call ] )
+      , [ test_case "names the call" `Quick test_the_question_names_the_call
+        ; test_case "a shortened question keeps no secret" `Quick
+            test_a_shortened_question_keeps_no_secret
+        ] )
     ]

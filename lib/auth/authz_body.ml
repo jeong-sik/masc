@@ -52,6 +52,17 @@ let int_value = function
   | Null | Bool _ | String _ | List _ | Object _ -> None
 ;;
 
+let nullable_int_value = function
+  | Int value -> Some (Some value)
+  | Null -> Some None
+  | Bool _ | String _ | List _ | Object _ -> None
+;;
+
+let is_object = function
+  | Object _ -> true
+  | Null | Bool _ | Int _ | String _ | List _ -> false
+;;
+
 (* The smallest name that appears twice, so the answer does not depend on how
    the caller ordered the members. *)
 let first_repeated_name names =

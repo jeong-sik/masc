@@ -86,29 +86,6 @@ let pat_id_of text =
   Result.map_error (fun error -> Invalid_pat_id error) (Pat_id.of_string text)
 ;;
 
-(* [expires_at_ms] is read only when it is an integer or null, so a member of
-   another type is [Wrong_members]. *)
-type expiry_member =
-  | Expires of int
-  | Never
-  | Not_an_expiry
-
-let expiry_member = function
-  | Authz_body.Int at_ms -> Expires at_ms
-  | Authz_body.Null -> Never
-  | Authz_body.Bool _ | Authz_body.String _ | Authz_body.List _ | Authz_body.Object _ ->
-    Not_an_expiry
-;;
-
-let is_object = function
-  | Authz_body.Object _ -> true
-  | Authz_body.Null
-  | Authz_body.Bool _
-  | Authz_body.Int _
-  | Authz_body.String _
-  | Authz_body.List _ -> false
-;;
-
 let issued_of ~pat_id ~user_id ~secret_digest ~scope ~expires_at_ms =
   let* pat_id = pat_id_of pat_id in
   let* user_id =
@@ -139,18 +116,16 @@ let of_body (body : Authz_body.t) =
            ( Authz_body.string_value pat_id
            , Authz_body.string_value user_id
            , Authz_body.string_value secret_digest
-           , is_object scope
-           , expiry_member expires_at_ms )
+           , Authz_body.is_object scope
+           , Authz_body.nullable_int_value expires_at_ms )
          with
-         | Some pat_id, Some user_id, Some secret_digest, true, Expires at_ms ->
-           issued_of ~pat_id ~user_id ~secret_digest ~scope ~expires_at_ms:(Some at_ms)
-         | Some pat_id, Some user_id, Some secret_digest, true, Never ->
-           issued_of ~pat_id ~user_id ~secret_digest ~scope ~expires_at_ms:None
+         | Some pat_id, Some user_id, Some secret_digest, true, Some expires_at_ms ->
+           issued_of ~pat_id ~user_id ~secret_digest ~scope ~expires_at_ms
          | ( (None | Some _)
            , (None | Some _)
            , (None | Some _)
            , (true | false)
-           , (Expires _ | Never | Not_an_expiry) ) -> Error Wrong_members)
+           , (None | Some _) ) -> Error Wrong_members)
       | _ -> Error Wrong_members)
     else if String.equal event revoked_label
     then (

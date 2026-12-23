@@ -67,6 +67,12 @@ val string_value : t -> string option
 (** The number of an [Int], and [None] for any other value. *)
 val int_value : t -> int option
 
+(** [Some None] for [Null], [Some (Some number)] for an [Int], and [None] for
+    any other value. *)
+val nullable_int_value : t -> int option option
+
+val is_object : t -> bool
+
 (** The canonical text of a body. *)
 val to_string : t -> string
 

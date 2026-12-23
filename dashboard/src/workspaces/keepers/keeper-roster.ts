@@ -19,7 +19,8 @@ import {
   useState,
   type SyntheticEvent,
 } from 'react'
-import { isDismissEscape, isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { isDismissEscape } from '../../lib/keyboard'
+import { listNavDelta } from '../../lib/list-keyboard-shortcuts'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { isWaitingUnavailable, waitingCounts } from './turn-context'
 import { KeeperTurnElapsed, type KeeperTurnsObservation } from './turn-elapsed'
@@ -215,10 +216,10 @@ export function KeeperRoster(props: KeeperRosterProps) {
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposing(event)) return
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      if (isEditableTarget(event.target)) return
-      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]') !== null) return
+      const action = listNavDelta(event, {
+        arrows: 'outside-vlist', homeEnd: 'always', extraContainerSelector: '[role="toolbar"]',
+      })
+      if (action === null || action === 'enter') return
       if (visible.length === 0) return
       if (collapsed === true) return
       const root = rosterRef.current
@@ -226,50 +227,17 @@ export function KeeperRoster(props: KeeperRosterProps) {
       if (root.closest('[data-roster-collapsed="true"]') !== null) return
       if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(root).display === 'none') return
       if (isMobileViewport.peek() && root.closest('[data-keeper-pane="detail"]') !== null) return
-      if (event.target instanceof Element && event.target.closest('[role="tablist"], [role="toolbar"], [role="menu"], [role="listbox"], [role="radiogroup"]') !== null) return
-      const inVlist = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      event.preventDefault()
+      const lastIdx = visible.length - 1
       const currentIdx = selectedKeeper ? visible.findIndex((k) => k.name === selectedKeeper) : -1
-      if (event.code === 'KeyJ' || event.key === 'j' || (!inVlist && event.key === 'ArrowDown')) {
-        event.preventDefault()
-        const nextIdx = currentIdx < 0 ? 0 : Math.min(visible.length - 1, currentIdx + 1)
-        const next = visible[nextIdx]
-        if (next) {
-          onSelectKeeper(next.name)
-          rosterListRef.current?.scrollToIndex(nextIdx)
-          rosterListRef.current?.focusIndex(nextIdx)
-        }
-        return
-      }
-      if (event.code === 'KeyK' || event.key === 'k' || (!inVlist && event.key === 'ArrowUp')) {
-        event.preventDefault()
-        const nextIdx = currentIdx <= 0 ? 0 : currentIdx - 1
-        const next = visible[nextIdx]
-        if (next) {
-          onSelectKeeper(next.name)
-          rosterListRef.current?.scrollToIndex(nextIdx)
-          rosterListRef.current?.focusIndex(nextIdx)
-        }
-        return
-      }
-      if (event.key === 'Home') {
-        event.preventDefault()
-        const first = visible[0]
-        if (first) {
-          onSelectKeeper(first.name)
-          rosterListRef.current?.scrollToIndex(0)
-          rosterListRef.current?.focusIndex(0)
-        }
-        return
-      }
-      if (event.key === 'End') {
-        event.preventDefault()
-        const lastIdx = visible.length - 1
-        const last = visible[lastIdx]
-        if (last) {
-          onSelectKeeper(last.name)
-          rosterListRef.current?.scrollToIndex(lastIdx)
-          rosterListRef.current?.focusIndex(lastIdx)
-        }
+      const nextIdx = action === 'home' ? 0
+        : action === 'end' ? lastIdx
+          : Math.max(0, Math.min(lastIdx, currentIdx + action))
+      const next = visible[nextIdx]
+      if (next) {
+        onSelectKeeper(next.name)
+        rosterListRef.current?.scrollToIndex(nextIdx)
+        rosterListRef.current?.focusIndex(nextIdx)
       }
     }
     window.addEventListener('keydown', onKeyDown)

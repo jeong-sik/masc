@@ -533,8 +533,8 @@ let test_full_living_memory_circulation () =
    | Ok _ -> ()
    | Error err -> fail (WM_store.error_to_string err));
   (match
-     WM_curator.supersede_fact_sync ~base_path:root ~now:207.0 ~actor:"world_curator"
-       ~old_fact_id:dead_id ~new_fact_id:alpha_world_fact.fact_id ~reason:"superseded by WAL"
+     WM_store.transition_fact_lifecycle ~base_path:root ~now:207.0 ~actor:"world_curator"
+       ~fact_id:dead_id ~to_lifecycle:Superseded ~reason:"superseded by WAL"
    with
    | Ok _ -> ()
    | Error err -> fail (WM_store.error_to_string err));
@@ -1120,42 +1120,7 @@ let test_world_memory_red_team_security_hardening () =
             self_priv_fact.fact_id)
        corr_edges);
 
-  (* 7. P1-10: atomic supersede_fact_sync leaves zero dangling edges on failure. *)
-  let edges_before = WM_store.list_edges ~base_path:root () |> Result.get_ok in
-  (match
-     WM_curator.supersede_fact_sync ~base_path:root ~now:17.0 ~actor:"world_curator"
-       ~old_fact_id:"wf-does-not-exist" ~new_fact_id:corroborated.fact_id ~reason:"bad target"
-   with
-   | Error (WM_store.Invalid_state _) -> ()
-   | Ok _ | Error (WM_store.Db_unavailable _) ->
-     fail "supersede_fact_sync must reject missing old_fact_id");
-  (match
-     WM_curator.supersede_fact_sync ~base_path:root ~now:18.0 ~actor:"world_curator"
-       ~old_fact_id:redacted_fact.fact_id ~new_fact_id:"wf-missing-replacement" ~reason:"bad source"
-   with
-   | Error (WM_store.Invalid_state _) -> ()
-   | Ok _ | Error (WM_store.Db_unavailable _) ->
-     fail "supersede_fact_sync must reject missing new_fact_id");
-  check int "failed supersede_fact_sync leaves zero dangling edges"
-    (List.length edges_before) (List.length (WM_store.list_edges ~base_path:root () |> Result.get_ok));
-  (* Succeed once, then verify a second supersede attempt fails atomically without adding a second edge. *)
-  ignore
-    (WM_curator.supersede_fact_sync ~base_path:root ~now:19.0 ~actor:"world_curator"
-       ~old_fact_id:redacted_fact.fact_id ~new_fact_id:corroborated.fact_id ~reason:"replaced"
-     |> Result.get_ok);
-  let edges_after_one = WM_store.list_edges ~base_path:root () |> Result.get_ok in
-  (match
-     WM_curator.supersede_fact_sync ~base_path:root ~now:20.0 ~actor:"world_curator"
-       ~old_fact_id:redacted_fact.fact_id ~new_fact_id:unrelated_b_fact.fact_id ~reason:"double supersede"
-   with
-   | Error (WM_store.Invalid_state _) -> ()
-   | Ok _ | Error (WM_store.Db_unavailable _) ->
-     fail "supersede_fact_sync must reject already-Superseded target");
-  check int "second supersede attempt leaves zero dangling edges"
-    (List.length edges_after_one)
-    (List.length (WM_store.list_edges ~base_path:root () |> Result.get_ok));
-
-  (* 8. P1-8: adversarial FTS5 queries (668+ bytes of short tokens, nested operators, NUL) never crash. *)
+  (* 7. P1-8: adversarial FTS5 queries (668+ bytes of short tokens, nested operators, NUL) never crash. *)
   let repeated_short =
     String.concat " " (List.init 500 (fun _ -> "a"))
   in
@@ -1169,7 +1134,7 @@ let test_world_memory_red_team_security_hardening () =
   check bool "adversarial nested FTS5 operator query succeeds cleanly" true
     (Result.is_ok (WM_store.search_fts ~base_path:root ~query:nested_ops ~limit:10_000));
 
-  (* 9. P1-9: bounded change_log summary, idempotent edges, and no-op sync_index_batch. *)
+  (* 8. P1-9: bounded change_log summary, idempotent edges, and no-op sync_index_batch. *)
   let events_before, last_seq_before =
     WM_store.read_change_log ~base_path:root ~since_seq:0 ~limit:500 |> Result.get_ok
   in

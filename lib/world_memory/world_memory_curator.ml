@@ -79,10 +79,6 @@ let fold_shared_claims_sync ~base_path ~now =
   Store.fold_shared_claims ~base_path ~now ~shared_claim:(shared_claims ~base_path)
 ;;
 
-let supersede_fact_sync ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
-  Store.supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason
-;;
-
 let builtin_mcp_resource_inputs : Store.index_sync_input list =
   [ { entry_id = "resource:world-memory-claims"
     ; kind = Mcp_resource

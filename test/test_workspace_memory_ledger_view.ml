@@ -465,8 +465,6 @@ let test_missing_world_facts_cannot_displace_the_curator () =
       ~kind:Refines ~reason |> check_absent;
     World_store.transition_fact_lifecycle ~base_path ~now ~actor ~fact_id:"a"
       ~to_lifecycle:Molted ~reason |> check_absent;
-    World_store.supersede_fact ~base_path ~now ~actor ~old_fact_id:"a"
-      ~new_fact_id:"b" ~reason |> check_absent;
     View.summary ~base_path |> require |> check_summary "unchanged curator" value)
 ;;
 

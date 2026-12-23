@@ -8,14 +8,17 @@ module Turn = Keeper_runtime_trust_turn
    timestamp bits. A replacement Keeper can have the same name, pause
    state and last turn time as its predecessor. *)
 let identity ~(config : Workspace.config) ~(meta : keeper_meta) entry =
-  let registration =
+  let lane, observed_trace =
     match entry with
-    | None -> ""
+    | None -> "", ""
     | Some (entry : Keeper_registry.registry_entry) ->
-      Keeper_lane.Id.to_string (Keeper_lane.id entry.lane)
+      Keeper_lane.Id.to_string (Keeper_lane.id entry.lane),
+      Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id
   in
-  Printf.sprintf "%S:%S:%S:%S:%b:%d:%Lx"
-    config.base_path meta.name registration (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+  (* The Owner can advance the trace without replacing its registration.
+     A caller holding older metadata must miss even inside the cache TTL. *)
+  Printf.sprintf "%S:%S:%S:%S:%S:%b:%d:%Lx"
+    config.base_path meta.name lane observed_trace (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     meta.paused meta.runtime.last_turn_id
     (Int64.bits_of_float meta.runtime.usage.last_turn_ts)
 ;;

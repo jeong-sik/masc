@@ -84,6 +84,8 @@ type answer =
       revision : string;
       undo : undo option;
           (** [None] when no change can take the save back. *)
+      keys_left : string list;
+          (** The accounts that are gone while their key is still in its file. *)
       warnings : string list;  (** The server's own sentences. *)
       connected : connected option;  (** Of a [Connect]. *)
     }

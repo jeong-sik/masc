@@ -116,7 +116,7 @@ let joined name ~orders store =
       {
         revision = "r2";
         undo = Some undo;
-        warnings = [];
+        keys_left = []; warnings = [];
         connected = Some { account = name; places };
       }
   in
@@ -178,7 +178,7 @@ let test_only_the_connection_goes_back () =
   let settings = Fixture.with_account ~service:"codex" "codex-2" Fixture.settings in
   let changed = { settings with revision = "r3"; context_cap = Some 100_000 } in
   let answer : Wire_models_answer.answer =
-    Saved { revision = "r3"; undo = Some undo; warnings = []; connected = None }
+    Saved { revision = "r3"; undo = Some undo; keys_left = []; warnings = []; connected = None }
   in
   let store, _ = read changed (fst (Models_store.answered (Ok answer) store)) in
   Alcotest.(check bool) "the same window is still open" true

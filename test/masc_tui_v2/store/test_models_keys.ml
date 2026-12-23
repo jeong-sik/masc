@@ -301,7 +301,7 @@ let test_the_last_step_taken_out_twice () =
   let store, _ = press (letters "d") (on_step "긴 글" 1 settings) in
   let store, _ =
     Models_store.answered
-      (Ok (Saved { revision = "r2"; undo = None; warnings = []; connected = None }))
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
       store
   in
   let left = without_step settings "긴 글" 1 in
@@ -345,7 +345,7 @@ let test_the_other_step_with_the_same_model () =
   let store, _ = press (letters "d") (on_step "main" 2 settings) in
   let store, _ =
     Models_store.answered
-      (Ok (Saved { revision = "r2"; undo = None; warnings = []; connected = None }))
+      (Ok (Saved { revision = "r2"; undo = None; keys_left = []; warnings = []; connected = None }))
       store
   in
   Alcotest.(check bool) "nor the next to go when the person takes one out" true

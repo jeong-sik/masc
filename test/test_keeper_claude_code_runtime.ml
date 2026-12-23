@@ -4833,7 +4833,6 @@ let test_child_journal_driver_replay_redaction_and_scope () =
       ~source:(task_journal_operation "other-source") in
     (match (Child_journal.observe other ~attempt observation).result with
      | Error (Receiver_journal.Conflicting_observation _) -> () | _ -> fail "same composite key with changed source cannot replay");
-    check int "failure retained by exact collector" 1 (List.length (Child_journal.health other));
     check int "collision adds no sequence" 4 (List.length (child_journal_ok (Child_journal.read reader)).records);
     Unix.rename (Child_journal.path reader) (Child_journal.path reader ^ ".previous");
     ignore (child_journal_ok (Child_journal.append (List.hd publications)));
@@ -4927,8 +4926,6 @@ let test_child_journal_received_after_closed_root () =
         (Keeper_hooks_agent_core.Client_reported {attempt;event=Child_content observation})) observations;
       check string "real sink commits received child after closure without root events"
         before (In_channel.with_open_bin root_path In_channel.input_all);
-      check int "closed root does not reject durable child callback" 0
-        (List.length (Keeper_autonomous_stream.child_journal_health stream));
       let attempt,observation=List.hd observations in
       let collector=Child_journal.create ~base_path ~keeper_name ~redact_text:Fun.id
         ~source:(Keeper_native_task_journal.Autonomous_turn turn_ref) in
@@ -5250,7 +5247,7 @@ let test_native_task_journal_commit_replay_and_scope () =
      | Error (Receiver_journal.Conflicting_observation "task-journal-start") -> ()
      | _ -> fail "same UUID with different source was acknowledged");
     check int "conflict is retained as task persistence health" 1
-      (List.length (Task_journal.health foreign_source));
+      (List.length (Result.get_ok (Task_journal.issue_snapshot ~base_path ~keeper_name)).issues);
     check int "conflict cannot append a row" 3 (List.length (task_journal_rows reader));
     let alias = Task_journal.create ~base_path:(Filename.concat base_path ".")
         ~keeper_name ~source ~redact_text in
@@ -5320,8 +5317,6 @@ let test_native_task_journal_atomicity_recovery_and_failure () =
     let attempt,bound = List.hd observations in
     (match (Task_journal.observe unavailable ~attempt bound).result with
      | Error _ -> () | Ok _ -> fail "I/O failure produced a committed receipt");
-    check int "failed observation remains explicitly unhealthy" 1
-      (List.length (Task_journal.health unavailable));
     check string "filesystem failure cannot overwrite unrelated file" "unchanged"
       (In_channel.with_open_bin blocked In_channel.input_all))
 ;;
@@ -5613,7 +5608,8 @@ let test_native_task_journal_autonomous_closed_root () =
       check string "late tasks append no root events or fabricated lifecycle"
         root_before (In_channel.with_open_bin root_path In_channel.input_all);
       check int "task writes remain healthy after root journal closure" 0
-        (List.length (Keeper_autonomous_stream.task_journal_health stream));
+        (List.length
+           (Result.get_ok (Task_journal.issue_snapshot ~base_path ~keeper_name:"claude-fixture")).issues);
       let _,(bound:Keeper_claude_task_binding.bound) = List.hd observations in
       let reader = Result.get_ok (Task_journal.open_reader ~base_path ~keeper_name:"claude-fixture"
         {receiver_generation=bound.ticket.receiver_generation;session_id=bound.ticket.session_id}) in

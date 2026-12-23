@@ -2,6 +2,7 @@ module Bundle = Masc.Settings_bundle
 module Capture = Server_settings_capture
 module Item = Masc.Settings_item
 module Package = Builtin_skill_package
+module Plan = Server_settings_plan
 
 let write path content = Out_channel.with_open_bin path (fun output -> output_string output content)
 
@@ -284,9 +285,71 @@ let test_what_a_person_owns_is_left_out () =
           (List.sort String.compare (left_out receipt Bundle.Persons_own))))
 ;;
 
+let standing_word (row : Plan.row) =
+  match row.standing with
+  | Plan.Add -> "add"
+  | Plan.Same -> "same"
+  | Plan.Change _ -> "change"
+  | Plan.Refused _ -> "refused"
+  | Plan.Not_importable_yet -> "not yet"
+;;
+
+let test_plan () =
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "groups/lab.toml" group;
+      put first.config_root "groups/kept.toml" group;
+      put
+        first.config_root
+        "keepers/alpha.toml"
+        "[keeper]\ninstructions = \"Work.\"\ngroup = \"lab\"\nalways_allow = true\n";
+      put first.config_root "patches/line.toml" (patch ());
+      put first.masc_root "skills/mine/SKILL.md" "mine\n";
+      (captured first [ Item.Groups; Item.Keepers; Item.Patches; Item.Skills ]).bundle)
+  in
+  with_place (fun second ->
+    put second.config_root "groups/kept.toml" group;
+    let plan () =
+      Plan.plan ~config:(Masc.Workspace.default_config second.base) ~bundled_skills:[] bundle
+    in
+    let words rows =
+      List.map
+        (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
+        rows
+    in
+    let rows = plan () in
+    Alcotest.check
+      named
+      "one row per document, in the write order"
+      [ "kept.toml", "same"
+      ; "lab.toml", "add"
+      ; "mine/SKILL.md", "not yet"
+      ; "alpha.toml", "add"
+      ; "line.toml", "add"
+      ]
+      (words rows);
+    let row name =
+      List.find
+        (fun (row : Plan.row) -> String.equal (Bundle.Document_name.to_string row.name) name)
+        rows
+    in
+    Alcotest.(check bool)
+      "the Keeper waits for its group and says it may use every tool"
+      true
+      ((row "alpha.toml").notes = [ Plan.Needs_group "lab"; Plan.Allows_every_tool ]);
+    Alcotest.(check bool)
+      "the patch arrives off"
+      true
+      ((row "line.toml").changes = [ Masc.Settings_arrival.Patch_enabled false ]);
+    Alcotest.(check bool)
+      "a preview writes nothing"
+      false
+      (Sys.file_exists (Filename.concat second.config_root "groups/lab.toml")))
+;;
+
 let () =
   Alcotest.run
-    "Server_settings_capture"
+    "Server_settings_transfer"
     [ ( "export"
       , [ Alcotest.test_case "files keep their text" `Quick test_files_keep_their_text
         ; Alcotest.test_case
@@ -305,5 +368,6 @@ let () =
             `Quick
             test_what_a_person_owns_is_left_out
         ] )
+    ; "import", [ Alcotest.test_case "what the preview says" `Quick test_plan ]
     ]
 ;;

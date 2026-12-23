@@ -35,11 +35,12 @@ val keeper :
 (** [here] is the mode the declaration of that name has on this server, and
     [None] when there is none. A new declaration of a name that is
     [registered] here is written [manual]: the server starts a registered
-    Keeper at its next boot. *)
+    Keeper at its next boot. [Error] for a declaration written for a
+    person's Keeper. *)
 
 val patch : here:bool option -> id:string -> string -> (t, string) result
 (** [here] is whether the patch of that id is on. The text is the one a patch
-    save renders. *)
+    save renders. [Error] for a patch that names an owner. *)
 
 val group :
   known_goal:(string -> bool) -> id:Patchbay_first_class.slug -> string -> (t, string) result

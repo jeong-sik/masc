@@ -54,6 +54,18 @@ val capture
     is not copied. What is a person's is named in [left_out], a row of a store
     by its item alone. *)
 
+type here =
+  { documents : (string * string) list  (** Name and text, as the file would hold them. *)
+  ; persons_own : string list  (** Files of the item that are a person's, by name. *)
+  }
+
+val read_here
+  :  config:Workspace.config
+  -> bundled_skills:Builtin_skill_package.package list
+  -> Settings_item.t
+  -> (here, error) result
+(** What this server holds of one item now, for an import to compare with. *)
+
 val survey
   :  config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list

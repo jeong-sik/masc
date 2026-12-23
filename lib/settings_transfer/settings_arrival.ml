@@ -175,6 +175,11 @@ let keeper ~here ~registered incoming =
     Keeper_types_profile.materialization_defaults_of_content ~path:"keeper.toml" incoming
     |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
   in
+  let* () =
+    if Person_keeper_declaration.written_for_a_person incoming
+    then Error "it was written for a person's Keeper"
+    else Ok ()
+  in
   let declared = declared.activation_mode in
   let mode =
     match here with
@@ -201,6 +206,11 @@ let patch ~here ~id incoming =
   let* patch =
     Patchbay_toml.parse_stored ~id incoming
     |> Result.map_error Patchbay_toml.parse_error_to_string
+  in
+  let* () =
+    match patch.authority with
+    | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) -> Error "it is a person's patch"
+    | Patchbay_toml.Operator_authority | Patchbay_toml.Shared -> Ok ()
   in
   let enabled = Option.value here ~default:false in
   Ok

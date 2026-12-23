@@ -6,7 +6,9 @@
       ticked.
     - POST [/api/v1/settings/transfer/export] with [{"items": [...]}]: the
       settings file of those items.
+    - POST [/api/v1/settings/transfer/preview] with [{"bundle": <file>}]: what
+      an import of the file would do here, one row per document.
 
-    Both need an Admin token. A response can hold confidential settings and is
-    not cached. Neither changes a setting. *)
+    Each needs an Admin token. A response can hold confidential settings and is
+    not cached. None changes a setting. *)
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

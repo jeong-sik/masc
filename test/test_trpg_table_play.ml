@@ -1,6 +1,7 @@
 (* masc.trpg_table plays a campaign: what the host is asked next, what a call
-   that comes twice does, that the dice come from the campaign alone, and that
-   an answer that cannot be kept leaves something in the log all the same. *)
+   that comes twice does, that the dice come from the campaign alone, that an
+   answer that cannot be kept leaves something in the log all the same, and
+   how a campaign goes from a proposal to its end. *)
 
 module T = Trpg_table
 module Json = Yojson.Safe
@@ -17,6 +18,7 @@ let get key value = match value with
   | _ -> Alcotest.failf "no object holds %s" key
 
 let text = function `String text -> text | _ -> Alcotest.fail "not a text"
+let items = function `List items -> items | _ -> Alcotest.fail "not an array"
 
 let host =
   let prompt name tokens =
@@ -52,10 +54,10 @@ let refused what = function
 let opens flow =
   write flow "the open" (T.Flow.opens flow {
       asked_as = "first"; words = Said { premise = "A lighthouse went dark."; goal = "Light it again."; ruleset = "basic" };
-      follows = Trpg_campaigns_laws.Stop; language = "en"; theme = "classic"; party = []; pictures = false } ~at:1.0)
+      follows = Trpg_campaigns_laws.Stop; language = "en"; theme = "classic"; party = []; pictures = false } ~seed:7 ~at:1.0)
 
-let choice ability said : Json.t =
-  `Assoc [ "text", `String said; "ability", `String ability; "dc", `Int 12; "gain", `Int 1; "hp_delta", `Int (-2);
+let choice ?(difficulty = 12) ability said : Json.t =
+  `Assoc [ "text", `String said; "ability", `String ability; "dc", `Int difficulty; "gain", `Int 1; "hp_delta", `Int (-2);
            "danger", `Int 1 ]
 
 let scene choices : Json.t =
@@ -127,7 +129,84 @@ let without_room folder =
   opens flow;
   asks_the_operator flow (snd (asked flow)) playable folder
 
+(* -- A whole campaign, by a worker that starts again before every answer. -- *)
+
+(* Two checks that a score of 18 cannot miss meet the goal. *)
+let easy = read "the difficulty" (T.Ruleset.difficulty_of_json (Json.from_string
+    {|{"tracks": {"goal": 2, "danger": 4, "idle": 1}, "dc": {"low": 5, "high": 5}, "scene_hp": {"low": -9, "high": 0},
+       "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 1}}}|}) "difficulty")
+
+let answered output : Json.t = `Assoc [ "status", `String "answered"; "output", `Assoc output ]
+
+let picture = answered [ "shapes", `List [
+    `Assoc [ "kind", `String "rect"; "x", `Int 1; "y", `Int 1; "w", `Int 9; "h", `Int 9; "fill", `String "#102030" ] ] ]
+
+let epilogue = answered [ "narration", `String "It burns."; "epilogue", `String "They went home." ]
+
+(* In words what to do, and the first choice. *)
+let operator request ~at : Json.t =
+  let answer question response : Json.t =
+    `Assoc [ "question_id", get "question_id" question; "response", `Assoc response ] in
+  match items (get "questions" request) with
+  | [ intent; choice ] ->
+    `Assoc [ "status", `String "answered"; "answered_at", `Float at; "responder", `Assoc [ "surface", `String "tui" ];
+             "answers", `List [
+               answer intent [ "kind", `String "wrote"; "text", `String "With the shoulder." ];
+               answer choice [ "kind", `String "chose"; "choice_ids", `List [ `String "1" ] ] ] ]
+  | asked -> Alcotest.failf "%d questions" (List.length asked)
+
+let decided (shown : T.Flow.shown) = match shown.current.table with
+  | Some table -> Option.is_some table.turns.decided
+  | None -> false
+
+let rec played_on folder at =
+  let flow = table folder in
+  match ok "the listing" (T.Flow.listing flow) with
+  | _ :: _ when at > 30.0 -> Alcotest.fail "the campaign does not end"
+  | [] -> flow
+  | request :: _ ->
+    let result = match text (get "kind" request), get "output" request with
+      | "exact_output", `String "draw" -> picture
+      | "exact_output", _ when decided (ok "the table" (T.Flow.shown flow)) -> epilogue
+      | "exact_output", _ -> scene [ choice ~difficulty:5 "str" "Force the door."; choice ~difficulty:5 "cha" "Call out." ]
+      | _, _ -> operator request ~at in
+    Alcotest.(check bool) "the answer is taken" true
+      (delivers flow (text (get "request_id" request)) result ~at);
+    played_on folder (at +. 1.0)
+
+let from_a_proposal_to_the_end folder =
+  let flow = table folder in
+  let ready, name = ok "the proposal" (T.Flow.proposes flow ~by:"designer" ~premise:"A lighthouse went dark."
+      ~goal:"Light it again." ~ruleset:"basic" ~difficulty:easy ~reason:"A short one." ~at:1.0) in
+  write flow "the proposal" (Ok ready);
+  let sitter = { T.Play.seat = "op"; name = "Kiri"; operator = true;
+                 abilities = List.map (fun id -> id, 18) [ "str"; "dex"; "con"; "int"; "wis"; "cha" ] } in
+  write flow "the open" (T.Flow.opens flow {
+      asked_as = "first"; words = From name; follows = Trpg_campaigns_laws.Design; language = "en"; theme = "classic";
+      party = [ sitter ]; pictures = true } ~seed:7 ~at:2.0);
+  (* What a write that was cut short leaves. *)
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600
+    (Filename.concat folder "trpg-table/campaigns/1/log.jsonl") (fun channel ->
+        Out_channel.output_string channel {|{"events":[{"kind":|});
+  let shown = ok "the table" (T.Flow.shown (played_on folder 3.0)) in
+  (match shown.current.state with
+   | Trpg_campaigns_laws.Over (1, Trpg_campaigns_laws.GoalMet) -> ()
+   | Trpg_campaigns_laws.Over _ | Trpg_campaigns_laws.Playing _ | Trpg_campaigns_laws.Empty ->
+     Alcotest.fail "the goal is met and the campaign over");
+  Alcotest.(check bool) "the next one waits for a proposal" true (T.Flow.designs_next shown);
+  let kinds = String.split_on_char '\n' (log folder) |> List.filter (fun line -> line <> "")
+              |> List.concat_map (fun line ->
+                  List.map (fun event -> text (get "kind" event)) (items (get "events" (Json.from_string line)))) in
+  let times kind = kind, List.length (List.filter (String.equal kind) kinds) in
+  Alcotest.(check (list (pair string int))) "what the log holds"
+    [ "design_applied", 1; "scene_narrated", 2; "operator_answered", 2; "declared", 2; "round_closed", 2;
+      "epilogue", 1; "ended", 1; "picture_drawn", 3 ]
+    (List.map times [ "design_applied"; "scene_narrated"; "operator_answered"; "declared"; "round_closed"; "epilogue";
+                      "ended"; "picture_drawn" ])
+
 let () = Alcotest.run "trpg_table_play" [
+    "a campaign", [
+      Alcotest.test_case "from a proposal to its end" `Quick (fun () -> with_folder from_a_proposal_to_the_end) ];
     "play", [ Alcotest.test_case "a round, and the same round again" `Quick the_same_dice ];
     "answers", [
       Alcotest.test_case "a scene that offers a choice twice" `Quick (fun () -> with_folder twice);

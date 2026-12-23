@@ -663,7 +663,7 @@ let observe ~base_path =
 (* Reconciliation *)
 
 module Inventory = Workspace_memory_inventory
-let claim_sha256 = Inventory.claim_sha256
+let claim_sha256 = Agent_core_sha256.hex
 
 let facts_of_observation observation facts =
   match observation with

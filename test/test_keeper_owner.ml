@@ -1479,7 +1479,7 @@ let test_gate_wait_releases_owner_without_repeated_children () =
   let attempts = ref 0 in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "gate-wait-trace" |> Result.get_ok)
-    ~turn_count:2 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "original Gate checkpoint") |> Result.get_ok in
+    ~turn_count:2 ~sha256:(Agent_core_sha256.hex "original Gate checkpoint") |> Result.get_ok in
   let obligation = Keeper_semantic_execution.gate_obligation ~approval_id:"owner-gate-approval"
     ~tool_name:"tool_execute" ~input_hash:(String.make 64 'a') |> Result.get_ok in
   let waiting = Keeper_semantic_execution.gate_wait ~checkpoint ~obligations:[obligation] |> Result.get_ok in
@@ -1662,7 +1662,7 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
   let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cooling-readiness" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "cooling checkpoint") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "cooling checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -1711,7 +1711,7 @@ let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
   let operation = claim () in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "retry-before-wake" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "saved work") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "saved work") |> Result.get_ok in
   let retry at = Keeper_semantic_execution.runtime_retry ~not_before:(Some at)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -1773,7 +1773,7 @@ let test_mixed_retry_release_order () =
     submit id;
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "retry-mixed-order" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes name) |> Result.get_ok in
+        ~turn_count:1 ~sha256:(Agent_core_sha256.hex name) |> Result.get_ok in
     let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
         ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
@@ -1818,7 +1818,7 @@ let test_batch_commit_recovery after_commit () =
     let row = Owner.claim_next_operation owner |> owner_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "retry-recovery" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes
+        ~turn_count:1 ~sha256:(Agent_core_sha256.hex
           (Chat_operation.Operation_id.to_string id)) |> Result.get_ok in
     let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
@@ -1892,7 +1892,7 @@ let test_retry_read_failure_recovers_and_rearms_after_deadline () =
   let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "retry-read-recovery" |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned retry checkpoint") |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned retry checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.) ~checkpoint
     ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
     ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -1952,7 +1952,7 @@ let test_cooling_retry_rearms_earliest ~earlier_added_second () =
   let first = operation_id "kmsg-earliest-first" and second = operation_id "kmsg-earliest-second" in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "earliest-retry" |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "earliest retry checkpoint") |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.hex "earliest retry checkpoint") |> Result.get_ok in
   let defer operation_id deadline =
     Owner.submit_operation owner ~operation_id ~source:operation_source
       ~input:(operation_input "preserve this retry") |> owner_ok |> ignore;
@@ -2015,7 +2015,7 @@ let test_retry_deadline_crossing_automatically_wakes () =
   let operation = Owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "deadline-crossing" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "deadline checkpoint") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "deadline checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -2046,7 +2046,7 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
   let source = Keeper_chat_operation.canonical_json source |> Result.get_ok in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "trace-direct-resume" |> Result.get_ok)
-      ~turn_count:3 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owner fixture checkpoint") |> Result.get_ok in
+      ~turn_count:3 ~sha256:(Agent_core_sha256.hex "owner fixture checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None ~checkpoint
       ~assignment_id:"frozen-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -3386,7 +3386,7 @@ let test_startup_requeues_exact_native_call () =
     let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "exact owner seed") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "exact owner seed") |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-native-owner"]) |> Result.get_ok in
     let call = Keeper_native_call.create
@@ -3427,7 +3427,7 @@ let test_startup_requeues_exact_native_call () =
     writer "binding the resumed call makes this process its writer" Owner.Writer_unproven;
     let advanced_checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:checkpoint.trace_id ~turn_count:2
-      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "native progress after restart") |> Result.get_ok in
+      ~sha256:(Agent_core_sha256.hex "native progress after restart") |> Result.get_ok in
     Owner.checkpoint_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
       ~call_id:call.call_id ~observed:checkpoint ~checkpoint:advanced_checkpoint |> owner_ok;
     (match Owner.checkpoint_direct_native_call owner ~operation_id
@@ -3461,7 +3461,7 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
     let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-unproven-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "unproven seed") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "unproven seed") |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-native-unproven"]) |> Result.get_ok in
     let call = Keeper_native_call.create
@@ -3509,7 +3509,7 @@ let seed_active_native_call ~path ~name ~call_id ~requeued =
   let operation = Keeper_chat_operation_store.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes (name ^ " seed")) |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.hex (name ^ " seed")) |> Result.get_ok in
   let locator = Agent_core.Agent.execution_locator_of_yojson
     (`Assoc ["version", `Int 1; "run_id", `String ("execution-run-" ^ name)]) |> Result.get_ok in
   let call = Keeper_native_call.create ~call_id ~runtime_id:"native.primary"
@@ -4913,7 +4913,7 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
     let owner = Option.get !owner_ref in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "recovery-native-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "recovery native seed")
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "recovery native seed")
       |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-recovery-native"]) |> Result.get_ok in
@@ -5289,7 +5289,7 @@ let test_queue_cancel_waits_for_the_publishing_child () =
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cancel-deferred-child" |> Result.get_ok)
       ~turn_count:1
-      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "cancel checkpoint") |> Result.get_ok in
+      ~sha256:(Agent_core_sha256.hex "cancel checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"frozen-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -8053,7 +8053,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
       ~keeper_name:meta.name ~initial_meta:(Some meta) |> owner_ok in
   let trace_id = meta.runtime.trace_id in
   let checkpoint bytes = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:0
-      ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes bytes) |> function
+      ~sha256:(Agent_core_sha256.hex bytes) |> function
     | Ok reference -> reference | Error _ -> fail "checkpoint identity" in
   let refused label = function
     | Error (Owner.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()
@@ -8127,7 +8127,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
       (Keeper_repetition_snapshot.Fresh scope) |> Result.get_ok in
   let checkpoint = Keeper_semantic_execution.Official_client
       {client_kind=Codex;runtime_id="codex.owner";session_id="owned-session";turn_id="owned-turn";
-       tool_surface_sha256=Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned tools";frame} in
+       tool_surface_sha256=Agent_core_sha256.hex "owned tools";frame} in
   let failure = Keeper_internal_error.guidance_preparation_unavailable
       ~field:"keeper.test_guidance" "missing managed asset" in
   let check_original owner =
@@ -8317,7 +8317,7 @@ let test_owner_receipt_wait_holds_the_claim_until_the_receipt_arrives () =
       (Keeper_repetition_snapshot.Fresh scope) |> Result.get_ok in
   let checkpoint = Keeper_semantic_execution.Official_client
       {client_kind=Codex;runtime_id="codex.owner";session_id="receipt-session";turn_id="receipt-turn";
-       tool_surface_sha256=Keeper_checkpoint_ref.sha256_of_canonical_bytes "receipt tools";frame} in
+       tool_surface_sha256=Agent_core_sha256.hex "receipt tools";frame} in
   let wait = Keeper_semantic_execution.receipt_obligation ~request_id
       ~state:Keeper_semantic_execution.Pending |> Result.get_ok in
   let execute ~sw:_ ~keeper_name:_ ~claim =

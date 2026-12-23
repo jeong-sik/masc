@@ -65,8 +65,6 @@ let with_cache_state preview cache_state =
 let normalize_text value =
   value |> String_util.collapse_whitespace |> String_util.trim_nonempty
 
-let preview_id url = Agent_core_sha256.(to_hex (digest_string url))
-
 let is_http_scheme = function
   | Some "http" | Some "https" -> true
   | _ -> false
@@ -253,7 +251,7 @@ let build_preview_json ~url ~kind ?canonical_url ?title ?description ?site_name
       ("site_name", Json_encode.string_opt site_name);
       ("image_url", Json_encode.string_opt image_url);
       ("image_alt", Json_encode.string_opt image_alt);
-      ("image_preview_id", Json_encode.string_opt (Option.map (fun _ -> preview_id url) image_url));
+      ("image_preview_id", Json_encode.string_opt (Option.map (fun _ -> Agent_core_sha256.hex url) image_url));
       ("favicon_url", Json_encode.string_opt favicon_url);
       ("content_type", Json_encode.string_opt content_type);
       ("fetched_at", `String (Masc_domain.now_iso ()));
@@ -385,7 +383,7 @@ let dashboard_link_previews_http_json ~state ~(args : Yojson.Safe.t) :
         match normalize_request_url requested_url with
         | Error reason -> Preview_error reason
         | Ok url ->
-        let key = base_path, preview_id url in
+        let key = base_path, Agent_core_sha256.hex url in
         try
           match cache_lookup key with
           | Some cached -> (

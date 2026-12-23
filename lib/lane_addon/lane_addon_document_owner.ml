@@ -10,7 +10,7 @@ let dirname = "declaration-owners"
 let identity ~root ~source_path =
   let root = canonical root and source_path = canonical source_path in
   let path = Filename.concat root (Filename.concat dirname
-    (Lane_addon_store.digest source_path ^ ".jsonl")) in
+    (Agent_core_sha256.hex source_path ^ ".jsonl")) in
   root, source_path, path
 let admits owner ~source_revision = String.equal owner.revision source_revision
 let permits owner ~keeper ~source_revision =

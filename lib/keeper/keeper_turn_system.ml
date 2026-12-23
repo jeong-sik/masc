@@ -53,8 +53,7 @@ let front ~digest_at ~first_atom ~(previous : Keeper_carried_front.seed option) 
   | Some _, (Some _ | None) -> Moved_front
 ;;
 
-let digest text = Agent_core_sha256.(digest_string text |> to_hex)
-let basis ~articles ~at ~system = { articles; stored = { at; system_digest = digest system } }
+let basis ~articles ~at ~system = { articles; stored = { at; system_digest = Agent_core_sha256.hex system } }
 
 type decision =
   | From_basis of
@@ -69,7 +68,7 @@ let decide ~front ~basis ~render ~current =
   match front, basis with
   | Same_front, Some basis ->
     let text = render basis.articles in
-    if String.equal (digest text) basis.stored.system_digest
+    if String.equal (Agent_core_sha256.hex text) basis.stored.system_digest
     then
       From_basis
         { text
@@ -133,7 +132,7 @@ let rendered_older ~status ~current ~built_with text
 
 let issue ~held ~lane ~render ~current ~status ~at ~articles_at =
   let by_runtime = Option.fold ~none:Runtime_map.empty ~some:(fun held -> held.by_runtime) held in
-  let from_current text = { at; system_digest = digest text } in
+  let from_current text = { at; system_digest = Agent_core_sha256.hex text } in
   match lane with
   | Without_basis ->
     let text = render current in
@@ -162,7 +161,7 @@ let resend ~held ~runtime_id ~current ~articles_at recorded =
     { text = recorded; amendments = None; current_norms = Not_carried; carried_articles = Not_known }
   in
   match held with
-  | Some held when String.equal held.issued.system_digest (digest recorded) ->
+  | Some held when String.equal held.issued.system_digest (Agent_core_sha256.hex recorded) ->
     let* basis = resolve ~articles_at held.issued in
     Ok
       (match basis with

@@ -642,7 +642,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
   check bool "reference is not complete delivery" true (member "complete" retained = `Bool false);
   let sha256 = text "retained_sha256" retained in
   let bytes = Yojson.Safe.to_string result in
-  check string "advertised digest names exactly the retained JSON" (Store.digest bytes) sha256;
+  check string "advertised digest names exactly the retained JSON" (Agent_core_sha256.hex bytes) sha256;
   check bool "that JSON was actually persisted" true
     (Store.read_blob store (Store.blob_reference bytes) = Ok bytes);
   let captured = Buffer.create (String.length bytes) in
@@ -1348,7 +1348,7 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
   let reference = match output.rows with
     | [{Types.evidence=[reference];_}] -> reference | _ -> fail "expected one retained artifact reference" in
   let bytes = "\000\255\nframe-state" in
-  let expected = Masc.Lane_addon_store.digest bytes in
+  let expected = Agent_core_sha256.hex bytes in
   check (option string) "host hashes the decoded bytes" (Some expected) reference.sha256;
   check string "host assigns content-addressed URI" ("lane-evidence:" ^ expected) reference.uri;
   let retained = match Masc.Lane_addon_store.read_blob store reference with
@@ -1479,7 +1479,7 @@ let test_required_image_label_is_read_from_the_resolved_image () = with_fixture 
    loader, which prefers the terminal outcome over the pending index row. *)
 let sampling_requests store ~instance_id =
   let module Store = Masc.Lane_addon_store in
-  let digest = Agent_core_sha256.(to_hex (digest_string instance_id)) in
+  let digest = Agent_core_sha256.hex instance_id in
   let request_ids directory =
     let path = Filename.concat (Store.root store) (Filename.concat directory digest) in
     try Array.to_list (Sys.readdir path) |> List.filter_map (fun name ->
@@ -1507,10 +1507,10 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
   let fail_index = ref false and fail_journal = ref false in
   let store = Masc.Lane_addon_store.create ~root:(Filename.concat dir "model-evidence") in
   let index_directory = Filename.concat (Masc.Lane_addon_store.root store)
-    (Filename.concat "sampling" Agent_core_sha256.(to_hex (digest_string "sampling-worker"))) in
+    (Filename.concat "sampling" (Agent_core_sha256.hex "sampling-worker")) in
   let saved_index = index_directory ^ ".saved" in
   let outcome_directory = Filename.concat (Masc.Lane_addon_store.root store)
-    (Filename.concat "sampling-outcomes" Agent_core_sha256.(to_hex (digest_string "sampling-worker"))) in
+    (Filename.concat "sampling-outcomes" (Agent_core_sha256.hex "sampling-worker")) in
   let saved_outcomes = outcome_directory ^ ".saved" in
   let invoke ~route ~request (_ : Mcp_protocol.Sampling.create_message_params) =
     incr calls;
@@ -1784,7 +1784,7 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
     | Mcp_protocol.Sampling.Text {text;_} -> text
     | Image _ -> fail "expected retained text response" in
   check string "invalid-response attestation binds the retained text bytes"
-    (Masc.Lane_addon_store.digest retained_text)
+    (Agent_core_sha256.hex retained_text)
     Yojson.Safe.Util.(attested |> member "content" |> member "text_sha256" |> to_string);
   check string "retained invalid response preserves the missing model identity" ""
     retained_answer.model;
@@ -1853,7 +1853,7 @@ let test_known_sampling_outcome_survives_cancellation () = with_fixture (fun _en
     "maxTokens",`Int 8]) with Ok value -> value | Error detail -> fail detail in
   List.iter (fun (instance_id,answer,fail_index) ->
     let index_directory = Filename.concat (Store.root store)
-      (Filename.concat "sampling" (Store.digest instance_id)) in
+      (Filename.concat "sampling" (Agent_core_sha256.hex instance_id)) in
     let saved_index = index_directory ^ ".saved" in
     let cancelled = ref false in
     let observed_broker = ref None in
@@ -2055,7 +2055,7 @@ let test_receipt_projection_reads_shared_outcome_once () = with_fixture (fun _en
     ~max_bytes output) in
   check int "request and row share one terminal read within the 4 MiB envelope" 1 (List.length receipts);
   check string "projection attests the complete 3 MiB answer without repeating it"
-    (Store.digest (String.make (3 * 1024 * 1024) 'x'))
+    (Agent_core_sha256.hex (String.make (3 * 1024 * 1024) 'x'))
     Yojson.Safe.Util.(member "terminal" (List.hd receipts) |> member "response_attestation"
       |> member "content" |> member "text_sha256" |> to_string);
   let outcome = List.nth (List.hd output.rows).evidence 1 in
@@ -2226,10 +2226,10 @@ let test_sampling_receipt_requires_durable_journal () = with_fixture (fun _env _
   require (Store.save_sampling_request store ~instance_id ~request_id (record "pending" `Null));
   let terminal = record "finished" (Types.evidence_to_json outcome) in
   let directory = Filename.concat (Filename.concat (Store.root store) "sampling-outcomes")
-    (Store.digest instance_id) in
+    (Agent_core_sha256.hex instance_id) in
   Unix.mkdir (Filename.dirname directory) 0o700;
   Unix.mkdir directory 0o700;
-  let path = Filename.concat directory (Store.digest request_id ^ ".json") in
+  let path = Filename.concat directory (Agent_core_sha256.hex request_id ^ ".json") in
   let bytes = Yojson.Safe.to_string terminal in
   let fail_sync _ = raise (Unix.Unix_error (Unix.EIO,"fsync",path)) in
   let publication = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
@@ -2395,7 +2395,7 @@ let test_sampling_blob_failure_keeps_request_evidence () = List.iter (fun block_
         "kind",`String "model_outcome";"instance_id",`String "blob-failure";
         "route",`String "r";"request",Types.evidence_to_json request;
         "status",`String "answered";"response",S.create_message_result_to_yojson answer]) in
-      let hash = Store.digest bytes in
+      let hash = Agent_core_sha256.hex bytes in
       let shard = String.sub hash 0 2 in
       let block directory ~sharded =
         let parent =
@@ -2502,12 +2502,12 @@ let test_sampling_retention_error_carries_receipt () = with_fixture (fun _env _s
         if not (Sys.file_exists directory) then Unix.mkdir directory 0o700;
         let target_dir =
           if sharded then (
-            let shard_dir = Filename.concat directory (String.sub (Store.digest bytes) 0 2) in
+            let shard_dir = Filename.concat directory (String.sub (Agent_core_sha256.hex bytes) 0 2) in
             if not (Sys.file_exists shard_dir) then Unix.mkdir shard_dir 0o700;
             shard_dir)
           else directory
         in
-        Unix.mkdir (Filename.concat target_dir (Store.digest bytes ^ ".json")) 0o700)
+        Unix.mkdir (Filename.concat target_dir (Agent_core_sha256.hex bytes ^ ".json")) 0o700)
         ["evidence", true; "sampling-evidence", false];
       Error "failed") ()) in
   let handler = require (Sampling.for_worker broker ~package:p ~instance_id:"x") in
@@ -2523,7 +2523,7 @@ let test_sampling_retention_error_carries_receipt () = with_fixture (fun _env _s
           && member "request" (member "evidence" receipt) <> `Null
           && member "outcome" (member "evidence" receipt) <> `Null));
   let journal = Filename.concat (Store.root store)
-    (Filename.concat "sampling-outcomes" (Store.digest "x")) in
+    (Filename.concat "sampling-outcomes" (Agent_core_sha256.hex "x")) in
   let paths = Sys.readdir journal in
   check int "terminal recovery journal retained" 1 (Array.length paths);
   let terminal = Yojson.Safe.from_string (Fs_compat.load_file (Filename.concat journal paths.(0))) in
@@ -2536,7 +2536,7 @@ let test_sampling_blob_read_preserves_canonical_failure () = with_fixture (fun _
   let store = Store.create ~root:(Filename.concat dir "canonical-read") in
   let bytes = "retained sampling outcome" in
   let reference = require (Store.write_blob store bytes) in
-  let hash = Store.digest bytes in
+  let hash = Agent_core_sha256.hex bytes in
   let shard = String.sub hash 0 2 in
   let canonical = Filename.concat (Store.root store)
     (Filename.concat "evidence" (Filename.concat shard (hash ^ ".json"))) in
@@ -2557,7 +2557,7 @@ let test_sampling_blob_read_preserves_canonical_failure () = with_fixture (fun _
   check bool "failed canonical bytes remain charged" true
     (Store.read_blob_bounded ~budget store reference = Error Store.Read_limit_exceeded);
   let recovery = Filename.concat (Store.root store)
-    (Filename.concat "sampling-evidence" (Store.digest bytes ^ ".json")) in
+    (Filename.concat "sampling-evidence" (Agent_core_sha256.hex bytes ^ ".json")) in
   Unix.symlink recovery canonical;
   check bool "symlink cannot authorize recovery" true (Result.is_error (Store.read_blob store reference));
   Unix.unlink canonical;
@@ -2596,7 +2596,7 @@ let test_sampling_publication_rejects_symlink_parent boundary () =
     let external_dir = Filename.concat dir "external-directory" in
     Unix.mkdir external_dir 0o700;
     let bytes = "known outcome stays inside the owned store" in
-    let hash = Store.digest bytes in
+    let hash = Agent_core_sha256.hex bytes in
     let shard = String.sub hash 0 2 in
     let digest_name = hash ^ ".json" in
     let link, external_blob = match boundary with
@@ -2627,7 +2627,7 @@ let test_sampling_fallback_rejects_external_links name link () =
     let bytes = "matching external outcome" in
     let require = function Ok value -> value | Error detail -> fail detail in
     let reference = require (Store.write_blob store bytes) in
-    let hash = Store.digest bytes in
+    let hash = Agent_core_sha256.hex bytes in
     let canonical = Filename.concat (Store.root store)
       ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json") in
     Unix.unlink canonical;
@@ -2636,7 +2636,7 @@ let test_sampling_fallback_rejects_external_links name link () =
     Unix.mkdir recovery 0o700;
     let external_path = Filename.concat dir "external.json" in
     write external_path bytes;
-    let recovery_path = Filename.concat recovery (Store.digest bytes ^ ".json") in
+    let recovery_path = Filename.concat recovery (Agent_core_sha256.hex bytes ^ ".json") in
     link external_path recovery_path;
     Fun.protect ~finally:(fun () -> Unix.unlink recovery_path) (fun () ->
       check bool "ordinary read refuses external recovery inode" true
@@ -2652,7 +2652,7 @@ let test_canonical_parent_is_not_followed ~directory () =
     let store = Store.create ~root:(Filename.concat dir "canonical-parent-store") in
     let bytes = "retained local outcome" in
     let reference = require (Store.write_blob store bytes) in
-    let hash = Store.digest bytes in
+    let hash = Agent_core_sha256.hex bytes in
     let name = hash ^ ".json" in
     let canonical_parent =
       Filename.concat (Filename.concat (Store.root store) "evidence") (String.sub hash 0 2) in

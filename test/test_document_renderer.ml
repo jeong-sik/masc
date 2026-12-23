@@ -7,7 +7,7 @@ let test_png_1x1 =
 
 let test_pdf_bytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
 
-let sha256 s = Agent_core_sha256.(to_hex (digest_string s))
+let sha256 s = Agent_core_sha256.hex s
 
 let with_temp_base fn =
   let dir = Filename.temp_dir "masc-doc-renderer-test-" "" in

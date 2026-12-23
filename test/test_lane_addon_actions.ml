@@ -30,7 +30,7 @@ let test_canonical_request_identity () =
   let canonical = Action.canonical original |> unwrap in
   check string "existing canonical bytes and array order" retained (Yojson.Safe.to_string canonical);
   let reread = Yojson.Safe.from_string retained |> Action.canonical |> unwrap in
-  check string "retained request digest" (Store.digest retained) (Action.input_digest reread);
+  check string "retained request digest" (Agent_core_sha256.hex retained) (Action.input_digest reread);
   check string "unordered input has the same identity" (Action.input_digest reread) (Action.input_digest canonical);
   let refuse expected input = match Action.canonical input with
     | Error detail -> check string "original refusal" expected detail
@@ -54,7 +54,7 @@ let output : Types.output = {rows=[{id="state";lane_id="state";kind=Types.Event;
 type outcome = Confirm | Refuse | Unknown | Lost_reply | Reply of Yojson.Safe.t
 (* A long request id would inflate the committed observation past a small
    declared bound, so the fixture echoes only its digest. *)
-let echoed request_id = if String.length request_id > 256 then Store.digest request_id else request_id
+let echoed request_id = if String.length request_id > 256 then Agent_core_sha256.hex request_id else request_id
 type fixture = {config:Workspace.config; root:string; calls:int ref; observes:int ref;
   outcome:outcome ref; barrier:unit Eio.Promise.t option ref;
   exited:string Eio.Promise.t option ref; action_schema:Yojson.Safe.t ref}
@@ -66,7 +66,7 @@ let backend fixture : Runtime.For_testing.backend = {
           | None -> Eio.Fiber.await_cancel ());
         resolved_image = (match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
           | Ok image -> Some image | Error detail -> Alcotest.fail detail);
-            host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Store.digest instance_id);
+            host = None; resource=Masc.Lane_addon_lifecycle.Container_resource (Agent_core_sha256.hex instance_id);
       exported_tools = (fun () -> []);
       call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ -> Error (Lane_addon_call_context.Transport_error "no exported tools"));
       operator_schema=(fun () -> None);
@@ -87,7 +87,7 @@ let backend fixture : Runtime.For_testing.backend = {
             let output = {output with rows=List.map (fun (row:Types.row) ->
               {row with fields=["action_request",str (echoed (text "request_id" arguments))]}) output.rows} in
             Ok {Action.status;result=obj ["calls",`Int !(fixture.calls)];output=Some output});
-      stop=(fun () -> Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Store.digest instance_id)}))} in
+      stop=(fun () -> Ok (Masc.Lane_addon_lifecycle.Released {engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine";container_id=Some (Agent_core_sha256.hex instance_id)}))} in
     ignore (on_authority (Masc.Lane_addon_lifecycle.Container_authority {runtime=Masc.Lane_addon_types.Docker;engine=Masc.Lane_addon_lifecycle.Docker_engine "fixture-engine"}));
     on_created connection; Ok connection);
   package_ready=(fun ~package:_ -> Ok ());
@@ -253,7 +253,7 @@ let test_one_request_one_effect () = with_fixture (fun clock fixture ->
   Eio.Promise.resolve release ();
   let confirmed = await_state clock fixture id "same-request" "confirmed" in
   check string "authenticated requester retained" "authenticated-tester" (text "requester" confirmed);
-  check string "executor is actual worker container" (Store.digest id) (member "executor" confirmed |> text "id");
+  check string "executor is actual worker container" (Agent_core_sha256.hex id) (member "executor" confirmed |> text "id");
   ignore (act fixture id "same-request" (`Int 1) |> unwrap);
   check int "one worker invocation after duplicate requests" 1 !(fixture.calls);
   let rows = dispatch fixture Runtime.Slice ["run_id",str "action-world"] |> unwrap |> values "rows" in
@@ -469,7 +469,7 @@ let test_orphan_receipts_are_not_replayed () = with_fixture (fun clock fixture -
     let action = obj ["steps",`Int 1] in
     let arguments = Action.arguments ~instance_id:id ~request_id ~action |> Action.canonical |> unwrap in
     let receipt : Action.receipt = {instance_id=id;incarnation=id;request_id;requester="previous-requester";
-      executor=Some (Masc.Lane_addon_lifecycle.Container_resource (Store.digest id));input_sha256=Action.input_digest arguments;
+      executor=Some (Masc.Lane_addon_lifecycle.Container_resource (Agent_core_sha256.hex id));input_sha256=Action.input_digest arguments;
       action;state;result=None;detail=None} in
     Store.save_action store ~instance_id:id ~request_id (Action.to_json receipt) |> unwrap;
     let recovered = status fixture id request_id in
@@ -501,7 +501,7 @@ let test_result_survives_failed_parent_sync () = with_fixture (fun clock fixture
       (* The queued/running receipts already created this directory. Pin the
          real durable path solely to inject the strict writer's parent fsync. *)
       let path = Filename.concat (Store.root store)
-        (Filename.concat "actions" (Filename.concat (Store.digest instance_id) (Store.digest request_id ^ ".json"))) in
+        (Filename.concat "actions" (Filename.concat (Agent_core_sha256.hex instance_id) (Agent_core_sha256.hex request_id ^ ".json"))) in
       Atomic.set failed_path (Some path);
       let result = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
         ~sync_parent:(fun parent -> raise (Unix.Unix_error (Unix.EIO, "fsync", parent)))
@@ -692,8 +692,8 @@ let test_binding_publication_commits_the_held_observation () =
       let initial=number "observation_seq" (inspect fixture id) in
       let held=initial+1 in
       let record=List.fold_left Filename.concat root
-        ["observations";Store.digest id;Printf.sprintf "%020d.json" held] in
-      let bound () = List.fold_left Filename.concat root ["bindings";Store.digest id ^ ".json"]
+        ["observations";Agent_core_sha256.hex id;Printf.sprintf "%020d.json" held] in
+      let bound () = List.fold_left Filename.concat root ["bindings";Agent_core_sha256.hex id ^ ".json"]
         |> Fs_compat.load_file |> Yojson.Safe.from_string |> number "observation_seq" in
       let phase () = text "kind" (member "phase" (inspect fixture id)) in
       armed:=true;
@@ -871,7 +871,7 @@ let test_confirmed_receipt_requires_result () = with_fixture (fun clock fixture 
   let confirmed = await_state clock fixture id request_id "confirmed" in
   let store = Store.create ~root:(Filename.concat (Workspace.masc_dir fixture.config) "lane-addons") in
   let path = Filename.concat (Store.root store)
-    (Filename.concat "actions" (Filename.concat (Store.digest id) (Store.digest request_id ^ ".json"))) in
+    (Filename.concat "actions" (Filename.concat (Agent_core_sha256.hex id) (Agent_core_sha256.hex request_id ^ ".json"))) in
   let saved_receipt = Fs_compat.load_file path in
   let corrupt = match confirmed with
     | `Assoc fields -> obj (("result",`Null)::List.remove_assoc "result" fields)
@@ -903,8 +903,8 @@ let test_failed_terminal_and_fallback_keep_hot_uncertainty ~detach_first () = wi
     if Atomic.get armed &&
        (receipt.state = Action.Confirmed || receipt.state = Action.Outcome_unknown) then (
       let path = Filename.concat (Store.root store)
-        (Filename.concat "actions" (Filename.concat (Store.digest instance_id)
-          (Store.digest request_id ^ ".json"))) in
+        (Filename.concat "actions" (Filename.concat (Agent_core_sha256.hex instance_id)
+          (Agent_core_sha256.hex request_id ^ ".json"))) in
       Atomic.set path_seen (Some path);
       let result =
         if receipt.state = Action.Confirmed then (
@@ -1086,7 +1086,7 @@ let test_durable_directory_caches_steady_state_and_detects_replacement () =
     check (list string) "retry after failed sync_parent re-syncs parent"
       [actions] (List.rev !synced);
     (* 5. External replacement of a cached directory (new inode) triggers re-sync. *)
-    let inst_a_dir = Filename.concat actions (Store.digest "inst-a") in
+    let inst_a_dir = Filename.concat actions (Agent_core_sha256.hex "inst-a") in
     let replacement = Filename.concat anchor "replacement-dir" in
     Unix.mkdir replacement 0o700;
     Fs_compat.remove_tree inst_a_dir;
@@ -1111,7 +1111,7 @@ let test_cold_receipt_requires_sync_and_same_file_identity () = with_fixture (fu
   ignore (await_state clock fixture id request_id "confirmed");
   let store = Store.create ~root:(Filename.concat (Workspace.masc_dir fixture.config) "lane-addons") in
   let path = Filename.concat (Store.root store)
-    (Filename.concat "actions" (Filename.concat (Store.digest id) (Store.digest request_id ^ ".json"))) in
+    (Filename.concat "actions" (Filename.concat (Agent_core_sha256.hex id) (Agent_core_sha256.hex request_id ^ ".json"))) in
   let bytes = Fs_compat.load_file path in
   let load ~sync_file ~sync_parent =
     Store.For_testing.load_action ~sync_file ~sync_parent store ~instance_id:id ~request_id in

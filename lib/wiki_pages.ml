@@ -77,7 +77,7 @@ let decode_page_file ~path ~file =
          (Loaded_readable
             { slug
             ; file
-            ; sha256 = Auth.sha256_hash raw
+            ; sha256 = Agent_core_sha256.hex raw
             ; fm
             ; updated
             ; body

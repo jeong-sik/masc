@@ -5,8 +5,6 @@ module Select = Keeper_workspace_memory_selection
 module Io = Keeper_workspace_memory_selection_io
 open Result.Syntax
 
-let sha text = Agent_core_sha256.(digest_string text |> to_hex)
-
 let issue ?id kind detail =
   `Assoc
     ([ "kind", `String kind; "detail", `String detail ]
@@ -33,7 +31,7 @@ type collected =
 
 let source_id (fact : Source.fact) =
   "source:"
-  ^ sha
+  ^ Agent_core_sha256.hex
       (Yojson.Safe.to_string
          (`Assoc
             [ "path", `String fact.source.path

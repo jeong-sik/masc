@@ -309,4 +309,4 @@ let anchor_matches reader position =
   let* () = if position.before=0 then Ok () else
     let* value=byte reader (position.before-1) in if value='\n' then Ok () else Error Source_changed in
   let* line = read_line_at reader position.before in
-  if hash line=position.anchor then Ok () else Error Source_changed
+  if Agent_core_sha256.hex line=position.anchor then Ok () else Error Source_changed

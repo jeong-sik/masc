@@ -144,7 +144,7 @@ let finish_save ~config ~root ~now ~action ~slug ~revision ~before_sha256 ~rende
        | Ok () -> None
        | Error msg -> Some ("index.md write failed: " ^ msg))
   in
-  let sha256 = Auth.sha256_hash rendered in
+  let sha256 = Agent_core_sha256.hex rendered in
   let audit_action =
     match action with
     | Created -> "wiki_create"
@@ -225,7 +225,7 @@ let save ?(now = Time_compat.now ()) ~config ~actor ~slug request =
                  match Wiki_pages.read_file_safe path with
                  | Error msg -> Unavailable msg
                  | Ok current_raw ->
-                   let current_sha = Auth.sha256_hash current_raw in
+                   let current_sha = Agent_core_sha256.hex current_raw in
                    (match Wiki_page.parse_frontmatter current_raw with
                     | Error err ->
                       Unavailable

@@ -146,7 +146,7 @@ let current ?(read_equipment = Candle_equipment.read_persisted ~now:Time_compat.
       let canonical = `List [`String "keeper-memory-scenes/v1"; `String target.keeper;
         `String (Scene.to_string target.scene); scene_claims; Keeper_portrait_equipment.to_json equipment;
         strings generator] in
-      let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json))) in
+      let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string json) in
       let source_revision = digest canonical in
       let revision = digest (`List [`String "keeper-memory-moment/v1"; `String source_revision;
                                     `String moment.local_time]) in

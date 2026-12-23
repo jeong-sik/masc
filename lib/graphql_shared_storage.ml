@@ -794,7 +794,7 @@ let make_grant_fields ~authorize =
             Error (Gql_field_error.Failed (browse_error_message ~preview_limit err))
         | Ok content ->
             let bytes = String.length content in
-            let sha256 = Agent_core_sha256.(to_hex (digest_string content)) in
+            let sha256 = Agent_core_sha256.hex content in
             let binary = String.contains content '\000' || not (String.is_valid_utf_8 content) in
             record_audit ~config ~actor ~action:"shared_storage_transfer"
               ~details:(`Assoc

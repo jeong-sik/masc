@@ -58,8 +58,6 @@ let replay_journal_to_string = function
   | Replay_grant_not_consumed -> "grant_not_consumed"
 ;;
 
-let payload_fingerprint payload =
-  Agent_core_sha256.(digest_string payload |> to_hex)
 ;;
 
 let persist_replay_artifact ~base_path payload =
@@ -77,8 +75,8 @@ let persist_replay_artifact ~base_path payload =
     Log.Keeper.error
       "Gate replay result artifact persistence failed bytes=%d sha256=%s error_sha256=%s"
       (String.length payload)
-      (payload_fingerprint payload)
-      (payload_fingerprint detail);
+      (Agent_core_sha256.hex payload)
+      (Agent_core_sha256.hex detail);
     Error detail
 ;;
 
@@ -181,7 +179,7 @@ let outcome_to_string = function
       "repair_required operation=%s stage=%s detail_sha256=%s"
       operation
       (repair_stage_to_string stage)
-      (payload_fingerprint detail)
+      (Agent_core_sha256.hex detail)
   | Resolution_absent { absence } ->
     Printf.sprintf
       "resolution_absent store=%s"
@@ -709,7 +707,7 @@ let replay_evidence_fragment ?(include_journal = true) evidence =
 ;;
 
 let canonical_evidence_fingerprint evidence =
-  payload_fingerprint (replay_evidence_json ~include_journal:false evidence)
+  Agent_core_sha256.hex (replay_evidence_json ~include_journal:false evidence)
 ;;
 
 let replay_artifact_block evidence =
@@ -793,7 +791,7 @@ let append_model_evidence ~approval_id ~user_message = function
         [ "approval_id", approval_id
         ; "operation", operation
         ; "stage", repair_stage_to_string stage
-        ; "detail_sha256", payload_fingerprint detail
+        ; "detail_sha256", Agent_core_sha256.hex detail
         ]
         ~fallback:
           (String.concat
@@ -801,7 +799,7 @@ let append_model_evidence ~approval_id ~user_message = function
              [ Printf.sprintf "- approval_id: %s" approval_id
              ; Printf.sprintf "- operation: %s" operation
              ; Printf.sprintf "- stage: %s" (repair_stage_to_string stage)
-             ; Printf.sprintf "- detail_sha256: %s" (payload_fingerprint detail)
+             ; Printf.sprintf "- detail_sha256: %s" (Agent_core_sha256.hex detail)
              ])
     in
     resolved_model_message ~user_message repair_fragment
@@ -1016,7 +1014,7 @@ let message_for_stored_resolution ~base_path ~user_message = function
 
 let binding_for_fragment ~(resolution : Keeper_event_queue.hitl_resolution) fragment =
   let input = match fragment.replay_evidence with
-    | [] -> Ok ("resolution_fragment", payload_fingerprint fragment.text)
+    | [] -> Ok ("resolution_fragment", Agent_core_sha256.hex fragment.text)
     | [ evidence ] when String.equal evidence.approval_id resolution.approval_id ->
       Ok ("canonical_replay_evidence", canonical_evidence_fingerprint evidence)
     | [ _ ] -> Error "prepared Gate evidence belongs to another approval"
@@ -1031,7 +1029,7 @@ let binding_for_fragment ~(resolution : Keeper_event_queue.hitl_resolution) frag
       ; "input_kind", `String input_kind; "input_fingerprint", `String input_fingerprint ] in
     Keeper_chat_delivery_identity.approval_input_binding
       ~approval_id:resolution.approval_id
-      ~input_fingerprint:(payload_fingerprint (Yojson.Safe.to_string source)))
+      ~input_fingerprint:(Agent_core_sha256.hex (Yojson.Safe.to_string source)))
 ;;
 
 let bind_model_fragment ~resolution fragment =

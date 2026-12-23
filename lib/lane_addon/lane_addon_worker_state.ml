@@ -17,8 +17,8 @@ let identity owner =
 let volume_name ?(runtime = Lane_addon_types.Docker) owner =
   match runtime with
   | Lane_addon_types.Docker ->
-      "masc-lane-state-" ^ Agent_core_sha256.(to_hex (digest_string (identity owner)))
-  | Apple_container -> Agent_core_sha256.(to_hex (digest_string ("volume:" ^ identity owner)))
+      "masc-lane-state-" ^ Agent_core_sha256.hex (identity owner)
+  | Apple_container -> Agent_core_sha256.hex ("volume:" ^ identity owner)
 
 (* The engine reserves the container name before start. All writers
    of one logical volume use this slot; worker incarnations still have distinct
@@ -80,7 +80,7 @@ let native_identity owner =
   Yojson.Safe.to_string (`List [ `String owner.installation; `String owner.package ])
 
 let native_entry_name owner =
-  Agent_core_sha256.(to_hex (digest_string ("native:" ^ native_identity owner)))
+  Agent_core_sha256.hex ("native:" ^ native_identity owner)
 
 (* Private to the host's user. A directory made under a setgid parent can carry
    the setgid bit, which an exact 0700 would refuse in the host's own tree. *)

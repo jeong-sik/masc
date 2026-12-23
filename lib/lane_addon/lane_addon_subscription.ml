@@ -118,11 +118,11 @@ let load config =
       let rec loop = function [] -> Ok [] | row::rest -> let* row=parse row in let* rest=loop rest in Ok(row::rest) in
       let* rows = loop rows in
       if List.length rows<>List.length (List.sort_uniq compare_subscription rows)
-      then Error "duplicate subscription" else Ok (rows,Some (Store.digest bytes))
+      then Error "duplicate subscription" else Ok (rows,Some (Agent_core_sha256.hex bytes))
 let write path bytes =
   Fs_compat.mkdir_p (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes
-let key s = Store.digest (Yojson.Safe.to_string (identity_json s))
+let key s = Agent_core_sha256.hex (Yojson.Safe.to_string (identity_json s))
 let cursor_path config s = Filename.concat (Filename.concat (root config) "subscriptions") (key s ^ ".json")
 let is_cursor_filename name =
   Filename.check_suffix name ".json"
@@ -522,7 +522,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
     let* output=Store.read_observation ~instance_id:instance ~seq:sequence ~max_bytes store in
     let selected=Types.select_output ~instance_id:instance selection output in
     let receipt=`Assoc ["subscription",identity_json s;"instance_id",`String instance;"sequence",`Int sequence;
-      "output_sha256",`String (Store.digest (Yojson.Safe.to_string (Types.output_to_json output)))] in
+      "output_sha256",`String (Agent_core_sha256.hex (Yojson.Safe.to_string (Types.output_to_json output)))] in
     let acknowledged ()=Ok (`Assoc ["acknowledged",`Bool true;"receipt",receipt]) in
     match request with
     | Reading -> Ok (`Assoc ["receipt",receipt;"output",Types.output_to_json selected;
@@ -662,7 +662,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           "wake = " ^ (if s.wake then "true" else "false");""]) rows) in
       let* ()=write (config_path config) bytes in
       prune_unreferenced_cursors config rows;
-      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Store.digest bytes)))
+      Ok (configuration_snapshot ~io ~keeper_caller:effective_caller ~access ~caller config rows (Some (Agent_core_sha256.hex bytes)))
   | Read ->
       reader ~scope:Keeper_access_scope.Private_read
         ~allowed:["run_id";"installation_id";"output_id"] ~request:(fun () -> Ok Reading)

@@ -31,7 +31,7 @@ type t =
 open Result.Syntax
 let text x = `String x
 let option = function None -> `Null | Some x -> text x
-let hash value = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string value)))
+let hash value = Agent_core_sha256.hex (Yojson.Safe.to_string value)
 let exact s = s <> "" && String.equal s (String.trim s) && not (String.contains s '\000')
 let optional = function
   | `Null -> Ok None

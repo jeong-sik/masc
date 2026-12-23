@@ -19,8 +19,6 @@ type error = Invalid_request | Invalid_cursor | Source_changed
   | Invalid_event of { file : string; offset : int }
   | Invalid_layout of { entry : string } | Source_unavailable
 
-val hash : string -> string
-
 val dated_parts : string -> (source * string * string) option
 
 val compare_relative : string -> string -> int

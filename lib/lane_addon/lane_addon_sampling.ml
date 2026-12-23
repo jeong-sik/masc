@@ -27,7 +27,7 @@ let for_worker t ~package ~instance_id =
 
 let with_observation t ~binding ~sources ~on_error run =
   let digest = Systhread_host.run ~label:"addon-sampling-digest" (fun () ->
-    Store.digest (Yojson.Safe.to_string (`Assoc ["binding",binding;"sources",sources]))) in
+    Agent_core_sha256.hex (Yojson.Safe.to_string (`Assoc ["binding",binding;"sources",sources]))) in
   match !(t.observation) with
   | Observing _ -> Error (on_error "host sampling observation already active")
   | Outside_observation ->
@@ -270,7 +270,7 @@ let retained_receipts ~store ~instance_id ~max_bytes (output : Types.output) =
     `Assoc (List.map (function
       | "content", `Assoc content -> "content", `Assoc (List.map (function
           | ("text" | "data" as key), `String bytes ->
-              key ^ "_sha256", `String (Store.digest bytes)
+              key ^ "_sha256", `String (Agent_core_sha256.hex bytes)
           | field -> field) content)
       | field -> field) (List.remove_assoc "_meta" fields)) in
   let package_terminal = function

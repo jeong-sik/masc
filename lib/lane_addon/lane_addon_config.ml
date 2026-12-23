@@ -325,7 +325,7 @@ let bind_package ~source_path ~source_revision ~id fields
       "package", Lane_addon_types.execution_package_json package; "binding", binding]
     |> Yojson.Safe.sort |> Yojson.Safe.to_string
   in
-  let revision = Agent_core_sha256.(to_hex (digest_string canonical)) in
+  let revision = Agent_core_sha256.hex canonical in
   let declaration =
     { id; enabled; run_id; package_source; manifest_path; package; binding; revision;
       source_revision; source_path; max_exact_in_flight; authority; webhooks } in
@@ -359,7 +359,7 @@ let parse_declaration ?source ~packages ~manifest_scope ~source_path bytes =
         match error with
         | Invalid_manifest detail -> issue ~id ~inputs Invalid_declaration detail
         | Io_failure detail -> issue ~id ~inputs Unreadable detail) in
-    let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
+    let source_revision = Agent_core_sha256.hex bytes in
     let* entry = bind_package ~source_path ~source_revision ~id fields spec observed
       |> Result.map_error (issue ~id ~inputs:observed.files Invalid_declaration) in
     let entry = match source with

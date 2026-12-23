@@ -85,7 +85,7 @@ let receipt_http_status = function
 
 let raw_response_evidence (raw : Http_client.raw_sync_response) response_header_evidence =
   { raw_body = raw.body
-  ; raw_body_sha256 = Agent_core_sha256.(to_hex (digest_string raw.body))
+  ; raw_body_sha256 = Agent_core_sha256.hex raw.body
   ; response_header_evidence
   ; responses_lifecycle = None
   ; usage = None

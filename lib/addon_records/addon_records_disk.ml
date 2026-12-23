@@ -16,9 +16,13 @@ let fsync_directory ~fsync path =
   using path [ Unix.O_RDONLY ] 0 ~missing:(fun () -> Error (io "open" path Unix.ENOENT)) (fun descriptor ->
     Ok (fsync descriptor))
 
-let sync_entry ~fsync directory =
-  let* () = fsync_directory ~fsync directory in
-  fsync_directory ~fsync (Filename.dirname directory)
+let rec sync_folders ~fsync = function
+  | [] -> Ok ()
+  | folder :: above ->
+    let* () = fsync_directory ~fsync folder in
+    sync_folders ~fsync above
+
+let sync_entry ~fsync directory = sync_folders ~fsync [ directory; Filename.dirname directory ]
 
 let is_directory path =
   match Unix.stat path with

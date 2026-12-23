@@ -1,8 +1,90 @@
 module B = Browser_lane
 module Host = Browser_addon_host
 module C = Browser_capabilities
-module Legacy = Tool_misc_browser_lane
 open Result.Syntax
+
+(* These failures come from caller-input parsing, before browser dispatch.
+   Waiting for a different page cannot repair the same malformed arguments. *)
+let make_input_err ~tool_name ~start_time detail =
+  Tool_result.make_err ~tool_name ~start_time
+    ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~data:(Tool_error.to_json (Tool_error.Invalid_input {detail}))
+    ("Invalid browser arguments: " ^ detail
+     ^ ". Correct the arguments using the tool schema and exact observed identities; no browser command was dispatched.")
+
+let required_actions fields =
+  match List.filter (fun (key, _) -> key = "requiredActions") fields with
+  | [] -> Ok []
+  | [ (_, value) ] -> C.parse_required_actions value
+  | _ :: _ :: _ -> Error "requiredActions must occur only once"
+
+(* The [mode] argument of BrowserRead, read once. Top-level reads take the
+   page as a whole; [dialog] reads a live connection's open dialog. The tool
+   schema's enum names the same values. *)
+type read_mode =
+  [ `Text
+  | `Html
+  | `Elements
+  | `Scene
+  | `Regions
+  | `Snapshot
+  | `Screenshot
+  | `Downloads
+  | `Cookies
+  | `Network
+  | `Console
+  | `Dialog
+  ]
+[@@deriving enumerate]
+
+let read_mode_to_string : read_mode -> string = function
+  | `Text -> "text"
+  | `Html -> "html"
+  | `Elements -> "elements"
+  | `Scene -> "scene"
+  | `Regions -> "regions"
+  | `Snapshot -> "snapshot"
+  | `Screenshot -> "screenshot"
+  | `Downloads -> "downloads"
+  | `Cookies -> "cookies"
+  | `Network -> "network"
+  | `Console -> "console"
+  | `Dialog -> "dialog"
+
+let read_mode_of_args args : (read_mode, string) result =
+  let unknown () =
+    Error
+      ("mode must be one of "
+       ^ String.concat ", " (List.map read_mode_to_string all_of_read_mode))
+  in
+  match Json_util.assoc_member_opt "mode" args with
+  | None -> Ok `Text
+  | Some (`String raw) ->
+    (match
+       List.find_opt
+         (fun mode -> String.equal (read_mode_to_string mode) raw)
+         all_of_read_mode
+     with
+     | Some mode -> Ok mode
+     | None -> unknown ())
+  | Some _ -> unknown ()
+
+(* Retention requires an owner that will commit the observation receipt. *)
+let retain_read_result ~base_path ~tool_name ~start_time args result =
+  let retained = match read_mode_of_args args with
+    | Ok `Scene -> Browser_observation.retain ~base_path ~view:B.Content result
+    | Ok `Regions -> Browser_observation.retain ~base_path ~view:B.Regions result
+    | Ok (`Text | `Html | `Elements | `Snapshot | `Screenshot | `Downloads | `Cookies | `Network | `Console | `Dialog) | Error _ -> Ok result in
+  match retained with
+  | Ok result -> result
+  | Error detail ->
+    Tool_result.make_err ~tool_name ~start_time
+      ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      ~data:(Tool_result.data result)
+      ("Browser observation received but could not be retained: " ^ detail
+       ^ "; retry only the read, not preceding navigation or interaction.")
 type projection = Raw | Inventory | Scene of Browser_scene.request | Screenshot of int * B.Capture.t option
   | Scoped_elements of B.elements_filter
 type prepared = {preference:Browser_selection.preference;verb:B.verb;
@@ -36,7 +118,7 @@ let prepare_read json =
     "scope";"expectedUrl";"navigationSource";"within";"selector";"snapshotScope";"root";"screenshotOptions"] json in
   let* request=surface fields in
   let* ()=bound request in
-  let* mode=Legacy.read_mode_of_args json in
+  let* mode=read_mode_of_args json in
   let* options=B.Capture.of_optional_json (List.assoc_opt "screenshotOptions" fields) in
   let* ()=match mode,options with
     | `Screenshot,_ | _,None -> Ok ()
@@ -147,14 +229,16 @@ let prepare ~upload_paths tool json =
         | On_tab {interaction=Upload _;_},None -> Error "upload requires an authoritative Keeper file context"
         | (Open_tab _|Control _|On_tab {interaction=(Back|Forward|Reload
             |Close_tab|Stop_loading|Accept_dialog _|Dismiss_dialog|Set_cookie _|Delete_cookie _|Set_emulation _|Clear_emulation|Block_requests _|Unblock_requests);_}),(None|Some _) -> Ok action in
-      let* request=Legacy.tool_request json in
+      let* request = match json with
+        | `Assoc fields -> surface fields
+        | other -> Browser_surface.parse_request other in
       let* ()=Host.act_route request.route action in
       prepared request Raw (B.Page_act action)
 
   | Tabs ->
       let* fields=fields ["lane";"clientId";"tabId";"requiredActions"] json in
       let* request=surface fields in
-      let* required_actions=Legacy.required_actions json in
+      let* required_actions=required_actions fields in
       let* ()=match request.tab_id,required_actions with Some _,_::_ ->
           Error "requiredActions applies only to initial discovery without tabId"
         | (None|Some _),[]|None,_::_ -> Ok () in
@@ -302,7 +386,7 @@ let handle ?initial_goal_ids ?upload_paths ~config ~access ~principal ~reserved 
      beside its result. *)
   let made = ref [] in
   let result=match prepare_request ~upload_paths tool json with
-    | Error detail -> Legacy.make_input_err ~tool_name ~start_time detail
+    | Error detail -> make_input_err ~tool_name ~start_time detail
     | Ok request ->
           let refuse error=Tool_result.make_err ~tool_name ~start_time
             ~class_:Tool_result.Workflow_rejection ~effect_disposition:Tool_result.Proven_pre_effect error in

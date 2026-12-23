@@ -201,7 +201,7 @@ let test_generic_retention_failure_preserves_read_receipt () = with_base (fun ba
         ~args:(read_args "scene") with
         | Some result -> result | None -> fail "generic dispatch missing" in
       check bool "external read needs no blob storage" true (Tool_result.is_success result);
-      let result = Masc.Tool_misc_browser_lane.retain_read_result ~base_path:base
+      let result = Masc.Browser_addon_tools.retain_read_result ~base_path:base
           ~tool_name:"masc_browser_read" ~start_time:(Tool_timing.start ())
           (`Assoc ["mode",`String "scene"]) result in
       (match result with

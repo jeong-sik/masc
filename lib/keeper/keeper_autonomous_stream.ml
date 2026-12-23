@@ -231,7 +231,3 @@ let finish t ending =
             (Ids.Turn_ref.to_string t.turn_ref) (t.redact_text message);
           Events.event_error (t.redact_text message)
         | Cancelled -> Events.event_error ~issue:Keeper_chat_notice.interrupted "Autonomous turn cancelled"))))
-
-let task_journal_health t = Keeper_native_task_journal.health t.task_journal
-
-let child_journal_health t = Keeper_child_content_journal.health t.child_journal

@@ -167,13 +167,8 @@ let log_unread ~keeper_name : Store.read_error -> string = function
    [Closed] line and the [Opened] line it names have no other turn between
    them. A line that does not decode ends the read: a skipped [Closed] would
    leave its turn out without a word. The turns after that line are kept. *)
-let fold_finished ~config ~keeper_name ~init ~f =
-  let path =
-    Store.path_for_keepers_dir
-      ~keepers_dir:(Workspace.keepers_runtime_dir config)
-      ~keeper_id:keeper_name
-  in
-  let line (closed, acc) (scanned : Store.scanned) =
+let fold_finished ~path ~keeper_name ~init ~f =
+  let line first (closed, acc) (scanned : Store.scanned) =
     match scanned.line with
     | Error (Store.Not_json | Store.Malformed _) ->
       Scan.Stop
@@ -192,7 +187,7 @@ let fold_finished ~config ~keeper_name ~init ~f =
            ; woken_by = cause_of ~task stimuli
            }
          in
-         (match f acc finished with
+         (match f acc ~earlier_rows:(scanned.at > first) finished with
           | Scan.Continue acc -> Scan.Continue (None, acc)
           | Scan.Stop acc -> Scan.Stop (acc, None))
        | Some _ | None -> Scan.Continue (None, acc))
@@ -201,7 +196,8 @@ let fold_finished ~config ~keeper_name ~init ~f =
   | Error error -> init, Some (log_unread ~keeper_name error)
   | Ok None -> init, None
   | Ok (Some log) ->
-    (match Store.scan_back log ~init:(None, init) ~f:line with
+    let first = String.length log.prefix in
+    (match Store.scan_back log ~init:(None, init) ~f:(line first) with
      | Ok (Scan.Reached_end (_, acc)) -> acc, None
      | Ok (Scan.Stopped ended) -> ended
      | Error (Scan.Read_failed { path = _; detail }) ->
@@ -211,6 +207,12 @@ let fold_finished ~config ~keeper_name ~init ~f =
 
 let compare_finished a b = compare_position a.at b.at
 
+let turn_log_path ~config ~keeper_name =
+  Store.path_for_keepers_dir
+    ~keepers_dir:(Workspace.keepers_runtime_dir config)
+    ~keeper_id:keeper_name
+;;
+
 let clock_reversed (turn : finished) = turn.at.closed_at < turn.started_at
 
 (* The ledger and the closing line can share a timestamp. A clock adjustment
@@ -219,44 +221,64 @@ let calls_until (turn : finished) =
   Float.succ (Float.max turn.started_at turn.at.closed_at)
 ;;
 
-(* The newest [wanted] turns of one Keeper that come after [after], down to
-   [floor]: a turn past it is older than every turn already held. None of them
-   have a call window entirely before [since]. *)
-let finished_of ~config ~keeper_name ~after ~since ~floor ~wanted =
-  let ((_ : int), own), problem =
-    fold_finished ~config ~keeper_name ~init:(0, []) ~f:(fun (count, own) (turn : finished) ->
-      let comes_after limit = compare_position turn.at limit > 0 in
-      let too_old =
-        Float.compare (calls_until turn) since <= 0
-        || Option.fold ~none:false ~some:comes_after floor
-      in
-      let wanted_here = Option.fold ~none:true ~some:comes_after after in
-      if too_old
-      then Scan.Stop (count, own)
-      else if not wanted_here
-      then Scan.Continue (count, own)
-      else (
-        let own = turn :: own in
-        if Int.equal (count + 1) wanted
-        then Scan.Stop (count + 1, own)
-        else Scan.Continue (count + 1, own)))
-  in
-  List.sort compare_finished own, problem
+let turns_looked_at = 400
+let candidates_per_log = turns_looked_at + 1
+
+(* Only the log's newest window is shared. Never cache a reader's cursor,
+   the ledger boundary, attached services, permissions, or rendered posts. *)
+let recent_turns : (finished list * bool) File_version_cache.Strict.t =
+  File_version_cache.Strict.create ()
 ;;
 
-(* The newest [wanted] turns over all the Keepers in reach of the ledger.
-   Each log is read back only as far as the turns held so far leave
-   room for. *)
-let newest_finished ~config ~keepers ~after ~since ~wanted =
+(* File order need not be timestamp order. An idle turn after a clock
+   adjustment can precede [since] while the preceding turn has retained
+   calls. For the same reason another Keeper's oldest candidate is not a
+   stopping point in this log. Bound the scan before merging by time. *)
+let finished_of ~config ~keeper_name ~after ~since =
+  let path = turn_log_path ~config ~keeper_name in
+  let visit ((count, own, _) as state) ~earlier_rows (turn : finished) =
+    if Option.exists (fun cursor -> compare_position turn.at cursor <= 0) after
+    then Scan.Continue state
+    else (
+      let own = turn :: own in
+      let count = count + 1 in
+      if count = candidates_per_log
+      then Scan.Stop (count, own, earlier_rows)
+      else Scan.Continue (count, own, false))
+  in
+  let decode () =
+    let (_, own, earlier_rows), problem =
+      fold_finished ~path ~keeper_name ~init:(0, [], false) ~f:visit
+    in
+    let own = List.sort compare_finished own in
+    match problem with
+    | Some detail -> Error (own, detail)
+    | None -> Ok (own, earlier_rows)
+  in
+  let window =
+    match after with
+    | None -> File_version_cache.Strict.load_lstat_regular recent_turns path ~decode
+    | Some _ -> decode ()
+  in
+  let retained turn = calls_until turn > since in
+  match window with
+  | Error (own, detail) -> List.filter retained own, Some detail
+  | Ok (own, earlier_rows) ->
+    let own = List.filter retained own in
+    let problem =
+      if earlier_rows && List.compare_length_with own candidates_per_log < 0
+      then Some "the scan reached its limit across the start of the ledger and may have missed older turns"
+      else None
+    in
+    own, problem
+;;
+
+(* Rank the bounded candidates across Keepers by closing time. *)
+let newest_finished ~config ~keepers ~after ~since =
   List.fold_left
     (fun (held, unread) keeper_name ->
-      let floor =
-        if List.compare_length_with held wanted < 0
-        then None
-        else Option.map (fun turn -> turn.at) (List.nth_opt held (wanted - 1))
-      in
-      let own, problem = finished_of ~config ~keeper_name ~after ~since ~floor ~wanted in
-      ( List.take wanted (List.merge compare_finished held own)
+      let own, problem = finished_of ~config ~keeper_name ~after ~since in
+      ( List.take candidates_per_log (List.merge compare_finished held own)
       , match problem with
         | None -> unread
         | Some detail -> { keeper_name; detail } :: unread ))
@@ -546,7 +568,6 @@ let shown ~base_path ~schedule_title (finished : finished) used =
 (* {1 Reading a page} *)
 
 let max_first = 50
-let turns_looked_at = 400
 
 (* A ledger read holds the ledger's one turn at reading, so a page reads the
    calls of this many turns at a time and stops once it has enough. *)
@@ -624,7 +645,7 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
     | Some since ->
       newest_finished ~config
         ~keepers:(List.map fst (String_map.bindings attached))
-        ~after ~since ~wanted:(turns_looked_at + 1)
+        ~after ~since
   in
   let looked_at = List.take turns_looked_at turns in
   let enough found = List.compare_length_with found first >= 0 in
@@ -671,10 +692,11 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
 ;;
 
 let find_finished ~config ~keeper_name ~turn_ref =
+  let path = turn_log_path ~config ~keeper_name in
   let trace = Ids.Turn_ref.trace_id turn_ref in
   let number = Ids.Turn_ref.absolute_turn turn_ref in
   let found, problem =
-    fold_finished ~config ~keeper_name ~init:None ~f:(fun none (turn : finished) ->
+    fold_finished ~path ~keeper_name ~init:None ~f:(fun none ~earlier_rows:_ (turn : finished) ->
       if Ids.Turn_ref.equal turn.finished_ref turn_ref
       then Scan.Stop (Some turn)
       else if

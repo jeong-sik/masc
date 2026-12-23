@@ -11,7 +11,9 @@ val automatic_wakes :
 type eligibility =
   | Can_wake
   | Held  (** A failed turn stopped it. It stays unread for the next turn. *)
-  | Not_waiting  (** It was read, or an unsettled execution owns it. *)
+  | No_unowned_result
+      (** This Keeper's outbox has no unowned result with this ID. It may have
+          been read, be owned by an unsettled execution, or be gone. *)
 
 val eligibility : automatic_wakes -> receipt_id:string -> eligibility
 (** Whether a result may still open a turn by itself. *)
@@ -27,7 +29,7 @@ val after_failure :
 (** For an attempted effect, stop only this lane's selected tool results
     from opening another turn by themselves. The delivery authority stays
     with the outbox. New input and a fresh lane can still read it. The log
-    names the stopped results and the failure. *)
+    names the lane, the failure and the stopped results. *)
 
 (** Why [notify] did not finish. *)
 type notify_error =

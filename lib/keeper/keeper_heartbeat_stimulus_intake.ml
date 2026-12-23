@@ -707,12 +707,12 @@ let reconcile_spent_selection_with
        (match Keeper_client_tool_outbox_wake.eligibility snapshot ~receipt_id with
         | Can_wake -> Ok Selection_actionable
         | Held -> retire_hint "held_after_failure"
-        | Not_waiting -> retire_hint "read_or_owned")
+        | No_unowned_result -> retire_hint "no_unowned_result")
      | Route_cannot_consume ->
        (* Route retirement must not depend on a store that this client cannot
           consume. Even unreadable evidence stays untouched while unrelated
           work proceeds; Codex re-entry resumes authoritative receipt reads. *)
-       retire_hint "route_cannot_read")
+       retire_hint "route_not_ready")
   | Schedule_due _ -> Ok Selection_actionable
   | Hitl_resolved {approval_id; decision=Keeper_event_queue.Hitl_approved; _}
     when Keeper_approval_queue.continuation_settled_chat_projection_present

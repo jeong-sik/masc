@@ -282,9 +282,13 @@ let with_log f =
 let receipt_id selection =
   Option.get (Keeper_client_tool_outbox_wake.selected_result selection)
 
-let held_line ~failure selection =
-  Printf.sprintf "turn failure: held tool result wakes keeper=%s failure=%s receipts=%s"
-    keeper_name failure (receipt_id selection)
+let held_line ~(entry : Keeper_registry.registry_entry) ~failure selections =
+  Printf.sprintf
+    "turn failure: held tool result wakes keeper=%s lane=%s failure=%s receipts=%s"
+    keeper_name
+    (Keeper_lane.Id.to_string (Keeper_lane.id entry.lane))
+    failure
+    (String.concat "," (List.map receipt_id selections))
 
 let retired_line ~reason selection =
   Printf.sprintf "turn entry: retired inactive tool result hint keeper=%s receipt=%s reason=%s"
@@ -296,9 +300,8 @@ let test_observed_effect_holds_only_selected_wakes () =
     let module Intake = Keeper_heartbeat_stimulus_intake in
     let module Route = Keeper_runtime_failure_route in
     let base_path = config.Workspace.base_path in
-    let settle route selection =
-      get (Wake.after_failure ~entry:(registered ~base_path) ~route ~selections:[selection])
-    in
+    let entry = registered ~base_path in
+    let settle route selections = get (Wake.after_failure ~entry ~route ~selections) in
     let reconcile selection =
       get (Intake.reconcile_spent_selection ~config ~keeper_name selection)
     in
@@ -310,17 +313,17 @@ let test_observed_effect_holds_only_selected_wakes () =
     let fenced displacement = Route.Exhausted_visible_alive
         { terminal = Provider_attempt_effect_fenced displacement } in
     let kept, lines = with_log (fun () ->
-      settle (fenced Fenced_observation_unavailable) selected; reconcile selected) in
+      settle (fenced Fenced_observation_unavailable) [ selected ]; reconcile selected) in
     check bool "an unobserved response cannot settle this wake" true
       (kept = Intake.Selection_actionable);
     check (list string) "nothing stopped, nothing logged" [] lines;
     retain config (receipt "outside-batch");
     let retired, lines = with_log (fun () ->
-      settle (fenced Fenced_effect_attempted) selected; reconcile selected) in
+      settle (fenced Fenced_effect_attempted) [ selected ]; reconcile selected) in
     check bool "the failed turn retires only its hint on the next intake" true
       (retired = Intake.Tool_result_hint_retired);
     check (list string) "the log names the stopped result, the failure and the retired hint"
-      [ held_line ~failure:"provider_attempt_effect_fenced" selected
+      [ held_line ~entry ~failure:"provider_attempt_effect_fenced" [ selected ]
       ; retired_line ~reason:"held_after_failure" selected ] lines;
     check int "neither result was acknowledged" 2 (List.length (ids ()));
     pulse config;
@@ -328,8 +331,11 @@ let test_observed_effect_holds_only_selected_wakes () =
     check bool "the other result can still open a turn" true
       (not (Keeper_event_queue.stimulus_identity_equal selected.source fresh.source)
        && reconcile fresh = Intake.Selection_actionable);
-    settle (Route.Exhausted_visible_alive
-      { terminal = Tool_correction_lost Fenced_effect_attempted }) fresh;
+    let (), lines = with_log (fun () ->
+      settle (Route.Exhausted_visible_alive
+        { terminal = Tool_correction_lost Fenced_effect_attempted }) [ selected; fresh ]) in
+    check (list string) "one line names every stopped result"
+      [ held_line ~entry ~failure:"tool_correction_lost" [ selected; fresh ] ] lines;
     check bool "a lost correction retires the remaining hint" true
       (reconcile fresh = Intake.Tool_result_hint_retired);
     pulse config;
@@ -346,6 +352,10 @@ let test_observed_effect_holds_only_selected_wakes () =
     retain config (receipt "new-input");
     get (Keeper_client_tool_outbox.settle_after_turn all
        ~stop_reason:(Completed {provider_turn_ordinal=2}));
+    check bool "a stopped result that was read is no longer called stopped" true
+      (Wake.eligibility (get (Wake.automatic_wakes ~base_path ~keeper_name))
+         ~receipt_id:(receipt_id selected)
+       = Wake.No_unowned_result);
     pulse config;
     check bool "consumed receipts leave no holds in this lane" true
       (Set_util.StringSet.is_empty (Atomic.get (registered ~base_path).held_result_wakes));
@@ -417,7 +427,7 @@ let test_failed_turn_can_be_notified_again () =
      | Selection_actionable | Spent_grant_replay_acknowledged | Absent_grant_retired _ ->
        fail "delivered hint must retire before another model turn");
     check (list string) "a result that was read is not reported as stopped"
-      [ retired_line ~reason:"read_or_owned" repeated ] lines;
+      [ retired_line ~reason:"no_unowned_result" repeated ] lines;
     pulse config;
     let remaining = only_selection config in
     check bool "a newer unread receipt remains independently recoverable" false
@@ -604,7 +614,7 @@ result-owner = "http.http"
     check bool "unavailable receipt does not poison actual intake" true
       (Option.is_none intake.event_queue_intake_error);
     check (list string) "turn entry logs the retired hint once"
-      [ retired_line ~reason:"route_cannot_read" original ] lines;
+      [ retired_line ~reason:"route_not_ready" original ] lines;
     (match Keeper_heartbeat_source_batch.stimuli intake.source_batch with
      | [source] -> check string "actual intake advances to unrelated work"
          unrelated.post_id source.post_id

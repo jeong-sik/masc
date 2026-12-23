@@ -75,10 +75,10 @@ type automatic_wakes = { unowned : Outbox.snapshot; held : Ids.t }
 type eligibility =
   | Can_wake
   | Held
-  | Not_waiting
+  | No_unowned_result
 
 let eligibility view ~receipt_id =
-  if not (Outbox.contains_receipt view.unowned ~receipt_id) then Not_waiting
+  if not (Outbox.contains_receipt view.unowned ~receipt_id) then No_unowned_result
   else if Ids.mem receipt_id view.held then Held
   else Can_wake
 ;;
@@ -161,8 +161,9 @@ let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
           Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
       in
       Log.Keeper.info ~keeper_name:entry.name
-        "turn failure: held tool result wakes keeper=%s failure=%s receipts=%s"
+        "turn failure: held tool result wakes keeper=%s lane=%s failure=%s receipts=%s"
         entry.name
+        (Keeper_lane.Id.to_string (Keeper_lane.id entry.lane))
         (Keeper_runtime_failure_route.route_class_label route)
         (String.concat "," ids);
       Ok ()

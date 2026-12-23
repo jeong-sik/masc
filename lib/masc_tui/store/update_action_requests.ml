@@ -307,7 +307,7 @@ let context_primary_action ~now (m : Model.t) =
                       if already_chat then m.fleet
                       else
                         m.fleet
-                        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
+                        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
                     in
                     let config =
                       if already_chat then m.config
@@ -1307,7 +1307,7 @@ let interrupt_turn ~now (m : Model.t) =
           m
       , [] )
   | Some keeper ->
-      let active_turn = Fleet_store.active_turn_for ~keeper m.fleet in
+      let active_turn = Fleet_state.active_turn_for ~keeper m.fleet in
       (match Chat_live_phase.explicit_interrupt_target ~model:m ~keeper active_turn with
       | Some target when Chat_live_phase.interrupt_target_pending ~model:m ~keeper target ->
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1422,7 +1422,7 @@ let keeper_stop_armed ~now (m : Model.t) =
             m
         , [] )
     | Some name -> (
-        match Fleet_store.find_keeper ~name m.fleet with
+        match Fleet_state.find_keeper ~name m.fleet with
         | Some k when (not k.keepalive_running) && k.paused ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make

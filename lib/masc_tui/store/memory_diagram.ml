@@ -660,7 +660,7 @@ let active_memory_scope_rect (m : Model.t) =
                        compact widths (< 104 cols) and wide panes share the
                        exact same geometry and never drop [.] / [Ctrl+O]. *)
                     let has_keeper =
-                      Option.is_some (Fleet_store.find_keeper ~name m.fleet)
+                      Option.is_some (Fleet_state.find_keeper ~name m.fleet)
                     in
                     let content =
                       keeper_memory_content_of_tabs_body ~model:m ~name

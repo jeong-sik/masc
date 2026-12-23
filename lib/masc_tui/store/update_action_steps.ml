@@ -628,11 +628,11 @@ let toggle_board_pin ~now (m : Model.t) =
 let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
   let drafts, removed = Drafts.dismiss_notices_for_keeper ~keeper m.drafts in
   let had_err_stream =
-    match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+    match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
     | Some b -> (not b.active) && Option.is_some b.last_error
     | None -> false
   in
-  let fleet = Fleet_store.clear_inactive_chat_stream_error ~keeper m.fleet in
+  let fleet = Fleet_chat_stream.clear_inactive_chat_stream_error ~keeper m.fleet in
   if removed > 0 || had_err_stream then
     let count = Int.max 1 removed in
     ( Model.with_toast ~now ~level:Model.Toast_info
@@ -832,9 +832,9 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
   let fleet0, drafts =
     match target with
     | `Turn_token interrupt_token ->
-        (Fleet_store.mark_turn_interrupting ~keeper ~interrupt_token m.fleet, m.drafts)
+        (Fleet_turn_interrupts.mark_turn_interrupting ~keeper ~interrupt_token m.fleet, m.drafts)
     | `Operation_id operation_id ->
-        ( Fleet_store.set_operation_interrupting ~keeper ~operation_id
+        ( Fleet_turn_interrupts.set_operation_interrupting ~keeper ~operation_id
             ~interrupting:true m.fleet
         , Drafts.set_operation_interrupting ~now ~keeper ~operation_id
             ~interrupting:true m.drafts )
@@ -844,10 +844,10 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
     else
       match target with
       | `Turn_token interrupt_token ->
-          Fleet_store.mark_esc_interrupt_attempted_turn ~keeper ~interrupt_token
+          Fleet_turn_interrupts.mark_esc_interrupt_attempted_turn ~keeper ~interrupt_token
             fleet0
       | `Operation_id operation_id ->
-          Fleet_store.mark_esc_interrupt_attempted_op ~keeper ~operation_id
+          Fleet_turn_interrupts.mark_esc_interrupt_attempted_op ~keeper ~operation_id
             fleet0
   in
   ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -953,14 +953,14 @@ let unbind_on_second_press ~now ~target ~ask ~sent ~req (m : Model.t) =
     , [] )
 
 let dispatch_keeper_smart_wake ~now ~name (m : Model.t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | Some k when k.paused -> dispatch_keeper_resume ~now ~name m
   | Some k when not k.keepalive_running -> dispatch_keeper_boot ~now ~name m
   | Some _ -> dispatch_keeper_wakeup ~now ~name m
   | None -> dispatch_keeper_boot ~now ~name m
 
 let dispatch_keeper_up ~now ~name (m : Model.t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | Some k when k.paused -> dispatch_keeper_resume ~now ~name m
   | Some _ | None -> dispatch_keeper_boot ~now ~name m
 
@@ -997,14 +997,14 @@ let apply_slash_tools ~now mode_opt (m : Model.t) =
   let prev_mode = m.fleet.chat_tools_mode in
   let fleet =
     match mode_opt with
-    | None -> Fleet_store.cycle_tools_mode m.fleet
-    | Some mode -> Fleet_store.set_tools_mode mode m.fleet
+    | None -> Fleet_transcript_view.cycle_tools_mode m.fleet
+    | Some mode -> Fleet_transcript_view.set_tools_mode mode m.fleet
   in
   finalize_tools_mode_change ~now ~prev_mode { m with fleet }
 
 let apply_toggle_turn_details ~now (m : Model.t) =
   let prev_mode = m.fleet.chat_tools_mode in
-  let fleet = Fleet_store.toggle_turn_details m.fleet in
+  let fleet = Fleet_transcript_view.toggle_turn_details m.fleet in
   finalize_tools_mode_change ~now ~prev_mode { m with fleet }
 
 let missing_composer_choice ~now m =

@@ -3275,11 +3275,12 @@ let test_cut_reply_journal_roundtrip () =
 
 (* POST /api/v1/keepers/chat/stream live AG-UI SSE projection:
    Server_keeper_chat_agui_projection.project -> Ag_ui.event_to_json ->
-   Wire_fleet.decode_chat_stream_chunk -> Fleet_store.apply_chat_stream_chunk.
+   Wire_fleet.decode_chat_stream_chunk -> Fleet_chat_stream.apply_chat_stream_chunk.
    Live streaming text must equal [admitted_reply] across runtime attempt
    retries, superseded response generations/scopes, and post-terminal frames. *)
 module Agui_projection = Server_keeper_chat_agui_projection
-module Fleet_store = Masc_tui_store.Fleet_store
+module Fleet_state = Masc_tui_store.Fleet_state
+module Fleet_chat_stream = Masc_tui_store.Fleet_chat_stream
 
 let tui_live_stream_reply events =
   let _, fleet =
@@ -3295,7 +3296,7 @@ let tui_live_stream_reply events =
               let json = Ag_ui.event_to_json agui_ev in
               match Wire_fleet.decode_chat_stream_chunk json with
               | Ok chunk ->
-                  Fleet_store.apply_chat_stream_chunk ~keeper:"alpha"
+                  Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha"
                     ~request_id:cut_operation_id chunk fleet
               | Error detail ->
                   Alcotest.failf
@@ -3305,12 +3306,12 @@ let tui_live_stream_reply events =
         in
         (proj, fleet))
       ( Agui_projection.initial
-      , Fleet_store.start_chat_stream ~keeper:"alpha"
-          ~request_id:cut_operation_id Fleet_store.empty )
+      , Fleet_chat_stream.start_chat_stream ~keeper:"alpha"
+          ~request_id:cut_operation_id Fleet_state.empty )
       (* The bus numbers a stream's events from 0. *)
       (List.mapi (fun seq event -> seq, event) events)
   in
-  match Fleet_store.String_map.find_opt "alpha" fleet.chat_streams with
+  match Fleet_state.String_map.find_opt "alpha" fleet.chat_streams with
   | Some buf when not (String.equal buf.text "") -> Some buf.text
   | Some _ | None -> None
 

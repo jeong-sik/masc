@@ -90,8 +90,8 @@ let tool_calls_model entries_json =
   let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let fleet =
     base.fleet
-    |> Fleet_store.apply_roster ~observed_at:t0 { keepers = [ keeper ]; unreadable = []; declared = [] }
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+    |> Fleet_roster.apply_roster ~observed_at:t0 { keepers = [ keeper ]; unreadable = []; declared = [] }
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace
   in
   let keeper_context =
     Keeper_context_store.apply_tool_calls ~observed_at:t0 ~keeper:"alpha"

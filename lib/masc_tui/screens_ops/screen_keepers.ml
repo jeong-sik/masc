@@ -93,15 +93,15 @@ let count_fleet ~(model : Model.t) (ks : Wire_fleet.keeper_summary list) =
 let company_groups_for_model ~(model : Model.t) =
   let attn_items = attention_items_for_grouping model.attention in
   let keeper_costs_24h = Runtime_store.keeper_costs_24h_assoc model.runtime in
-  Fleet_store.grouped_keepers ~attention:attn_items
+  Fleet_roster.grouped_keepers ~attention:attn_items
     ~now_unix:model.freshness.last_wall_unix ~keeper_costs_24h model.fleet
 
 let context_cell ~lang (obs : Wire_fleet.context_reading Observed.t) :
     Table.cell_content =
   match obs with
   | Observed.Value { data; _ } -> (
-      match Fleet_store.context_display data with
-      | Fleet_store.Context_fill { ratio; estimated } ->
+      match Fleet_live_state.context_display data with
+      | Fleet_live_state.Context_fill { ratio; estimated } ->
           let gradient =
             if ratio >= 0.80 then Chart.Gradient.Thermal
             else Chart.Gradient.Cool_flow
@@ -110,14 +110,14 @@ let context_cell ~lang (obs : Wire_fleet.context_reading Observed.t) :
             {
               ratio;
               gradient;
-              label = Some (Fleet_store.context_fill_label ~estimated ratio);
+              label = Some (Fleet_live_state.context_fill_label ~estimated ratio);
             }
-      | Fleet_store.Context_tokens_only tokens ->
+      | Fleet_live_state.Context_tokens_only tokens ->
           Table.text_cell
             (Format_val.format_value Format_val.Tokens (Float.of_int tokens))
-      | Fleet_store.Context_unavailable reason ->
+      | Fleet_live_state.Context_unavailable reason ->
           Table.text_cell
-            (Say.resolve lang (Fleet_store.context_unavailable_label reason)))
+            (Say.resolve lang (Fleet_live_state.context_unavailable_label reason)))
   | Observed.Loading _ ->
       Table.text_cell (Glyph.to_utf8 Glyph.Transport_reconnecting)
   | Observed.Absent ->
@@ -144,8 +144,8 @@ let company_indent = "  "
 let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
     (k : Wire_fleet.keeper_summary) : Table.row =
   let has_attn = Ops_common.keeper_has_attention model.attention k.name in
-  let path_rest = Fleet_store.path_rest_for ~keeper:k model.fleet in
-  let diag = Fleet_store.diagnostics_for ~keeper:k.name model.fleet in
+  let path_rest = Fleet_roster.path_rest_for ~keeper:k model.fleet in
+  let diag = Fleet_roster.diagnostics_for ~keeper:k.name model.fleet in
   let glyph, tone, _ = keeper_row_status ~has_attention:has_attn ?path_rest k in
   let infra_txt, infra_tone = Ops_common.keeper_sandbox_tag ~model k.name in
   let trail_n = Ops_common.keeper_incident_count model.incidents k.name in
@@ -226,7 +226,7 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
   in
   let spark_samples =
     Ops_common.samples_of_floats
-      (Fleet_store.sparkline_24h ~now_unix:model.freshness.last_wall_unix
+      (Fleet_roster.sparkline_24h ~now_unix:model.freshness.last_wall_unix
          ~keeper:k.name model.fleet)
   in
   let turns_str =
@@ -564,7 +564,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
     match precomputed_selected_name with
     | Some sn -> sn
     | None -> (
-        match Fleet_store.selected_keeper_summary model.fleet with
+        match Fleet_roster.selected_keeper_summary model.fleet with
         | Some k -> Some k.name
         | None -> None)
   in
@@ -579,7 +579,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
         List.concat_map
           (fun (g : Wire_fleet.company_group) ->
             let collapsed =
-              Fleet_store.String_set.mem g.company
+              Fleet_state.String_set.mem g.company
                 model.fleet.collapsed_companies
             in
             let hdr = `Company (g, collapsed) in
@@ -590,7 +590,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
         let ks =
           match precomputed_ks with
           | Some xs -> xs
-          | None -> Fleet_store.filtered_keepers model.fleet
+          | None -> Fleet_roster.filtered_keepers model.fleet
         in
         List.map (fun k -> `Keeper k) ks
   in
@@ -604,9 +604,9 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
     let rail_context_fill (k : Wire_fleet.keeper_summary) =
       match Observed.to_option k.context with
       | Some reading -> (
-          match Fleet_store.context_display reading with
-          | Fleet_store.Context_fill { ratio; estimated } -> Some (ratio, estimated)
-          | Fleet_store.Context_tokens_only _ | Fleet_store.Context_unavailable _
+          match Fleet_live_state.context_display reading with
+          | Fleet_live_state.Context_fill { ratio; estimated } -> Some (ratio, estimated)
+          | Fleet_live_state.Context_tokens_only _ | Fleet_live_state.Context_unavailable _
             ->
               None)
       | None -> None
@@ -784,7 +784,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
           let has_attn =
             has_any_attn && Ops_common.keeper_has_attention model.attention k.name
           in
-          let path_rest = Fleet_store.path_rest_for ~keeper:k model.fleet in
+          let path_rest = Fleet_roster.path_rest_for ~keeper:k model.fleet in
           let glyph, tone, _ =
             keeper_row_status ~has_attention:has_attn ?path_rest k
           in
@@ -821,7 +821,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
                        (if ratio >= 0.80 then Chart.Gradient.Thermal
                         else Chart.Gradient.Cool_flow)
                      ~ratio);
-                let pct_s = Fleet_store.context_fill_label ~estimated ratio in
+                let pct_s = Fleet_live_state.context_fill_label ~estimated ratio in
                 ignore
                   (Cell_grid.put_text ~clip:row_rect grid
                      ~x:(cx + bar_w + 1) ~y:py ~style:struct_st
@@ -841,7 +841,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
       let ks_for_counts =
         match precomputed_ks with
         | Some xs -> xs
-        | None -> Fleet_store.filtered_keepers model.fleet
+        | None -> Fleet_roster.filtered_keepers model.fleet
       in
       let counts = count_fleet ~model ks_for_counts in
       let bg = Color.of_rgb theme.surface_1 in
@@ -861,7 +861,7 @@ let aggregate_pulse_samples ~(model : Model.t)
     List.filter_map
       (fun (k : Wire_fleet.keeper_summary) ->
         match
-          Fleet_store.sparkline_24h ~now_unix ~keeper:k.name model.fleet
+          Fleet_roster.sparkline_24h ~now_unix ~keeper:k.name model.fleet
         with
         | [] -> None
         | xs -> Some xs)
@@ -887,7 +887,7 @@ let aggregate_pulse_samples ~(model : Model.t)
 let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) =
   let bp = Ops_common.layout_bp model in
-  let ks = Fleet_store.filtered_keepers model.fleet in
+  let ks = Fleet_roster.filtered_keepers model.fleet in
   if ks = [] then
     Ops_common.draw_observed_empty grid ~rect ~theme ~lang:model.lang
       model.fleet.keepers
@@ -896,7 +896,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
   else
     let bg = Color.of_rgb theme.surface_1 in
     let selected_name =
-      match Fleet_store.selected_keeper_summary model.fleet with
+      match Fleet_roster.selected_keeper_summary model.fleet with
       | Some k -> Some k.name
       | None -> None
     in
@@ -912,7 +912,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           (fun (k : Wire_fleet.keeper_summary) ->
             List.exists
               (fun v -> Float.is_finite v && v > 0.0)
-              (Fleet_store.sparkline_24h ~now_unix:model.freshness.last_wall_unix
+              (Fleet_roster.sparkline_24h ~now_unix:model.freshness.last_wall_unix
                  ~keeper:k.name model.fleet))
           visible_ks
       in
@@ -926,7 +926,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           List.concat_map
             (fun (grp : Wire_fleet.company_group) ->
               if
-                Fleet_store.String_set.mem grp.company
+                Fleet_state.String_set.mem grp.company
                   model.fleet.collapsed_companies
               then []
               else grp.keepers)
@@ -942,7 +942,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           List.concat_map
             (fun (grp : Wire_fleet.company_group) ->
               let collapsed =
-                Fleet_store.String_set.mem grp.company
+                Fleet_state.String_set.mem grp.company
                   model.fleet.collapsed_companies
               in
               let hdr = company_group_header_row ~model ~theme ~collapsed grp in
@@ -1271,7 +1271,7 @@ let render_with_history_rows
                   List.concat_map
                     (fun (g : Wire_fleet.company_group) ->
                       if
-                        Fleet_store.String_set.mem g.company
+                        Fleet_state.String_set.mem g.company
                           model.fleet.collapsed_companies
                       then []
                       else g.keepers)
@@ -1280,7 +1280,7 @@ let render_with_history_rows
                 if uncollapsed <> [] then uncollapsed
                 else List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers) groups
             | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
-                Fleet_store.filtered_keepers model.fleet
+                Fleet_roster.filtered_keepers model.fleet
           in
           let counts = count_fleet ~model all_ks in
           let stale_roster = Observed.is_stale model.fleet.keepers in
@@ -1295,13 +1295,13 @@ let render_with_history_rows
                 Some
                   (let axis_unit =
                      match model.fleet.group_axis with
-                     | Fleet_store.Group_by_company ->
+                     | Fleet_state.Group_by_company ->
                          Ops_common.say model ~ko:"조직" ~en:"companies"
-                     | Fleet_store.Group_by_status ->
+                     | Fleet_state.Group_by_status ->
                          Ops_common.say model ~ko:"상태" ~en:"statuses"
-                     | Fleet_store.Group_by_sandbox ->
+                     | Fleet_state.Group_by_sandbox ->
                          Ops_common.say model ~ko:"샌드박스" ~en:"sandboxes"
-                     | Fleet_store.Group_by_runtime ->
+                     | Fleet_state.Group_by_runtime ->
                          Ops_common.say model ~ko:"런타임" ~en:"runtimes"
                    in
                    Int.to_string (List.length groups) ^ " " ^ axis_unit);
@@ -1422,8 +1422,8 @@ let render_with_history_rows
                      ~en:"Select a keeper from the fleet roster"))
       | _ -> ()
     else
-      let all_ks = Fleet_store.filtered_keepers model.fleet in
-      let hc = Fleet_store.fleet_health_counts all_ks in
+      let all_ks = Fleet_roster.filtered_keepers model.fleet in
+      let hc = Fleet_roster.fleet_health_counts all_ks in
       let counts = count_fleet ~model all_ks in
       let stale_roster = Observed.is_stale model.fleet.keepers in
       let trunc_suffix =

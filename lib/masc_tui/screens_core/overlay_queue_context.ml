@@ -18,10 +18,10 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
   match k.context with
   | Observed.Value { data; observed_at = _; freshness = _; reading = _ } ->
       let used, estimated =
-        match Fleet_store.context_display data with
-        | Fleet_store.Context_fill { ratio; estimated } ->
+        match Fleet_live_state.context_display data with
+        | Fleet_live_state.Context_fill { ratio; estimated } ->
             (Observed.map (fun _ -> ratio *. 100.0) k.context, estimated)
-        | Fleet_store.Context_tokens_only _ | Fleet_store.Context_unavailable _
+        | Fleet_live_state.Context_tokens_only _ | Fleet_live_state.Context_unavailable _
           ->
             (Observed.absent, false)
       in
@@ -47,7 +47,7 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
                   ~ko:(Printf.sprintf "%s tok · 창 크기 미보고%s" tok turn)
                   ~en:(Printf.sprintf "%s tok · window unreported%s" tok turn))
         | Wire_fleet.Context_not_measured { reason; _ } ->
-            Fleet_store.context_unavailable_label reason
+            Fleet_live_state.context_unavailable_label reason
       in
       (used, Some hint, estimated)
   | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
@@ -372,7 +372,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 end)
               (Store_scroll.drop skip rows)
         | Nav.Drawer_context ->
-            let keeper_opt = Fleet_store.find_keeper ~name:keeper model.fleet in
+            let keeper_opt = Fleet_state.find_keeper ~name:keeper model.fleet in
             let ctx_st =
               Keeper_context_store.get_keeper ~keeper model.keeper_context
             in
@@ -789,7 +789,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
              | None -> ());
             incr vy;
             (* Per-turn fill from the keeper's recent turn records. *)
-            (match Fleet_store.turn_records_for ~keeper model.fleet with
+            (match Fleet_transcript_view.turn_records_for ~keeper model.fleet with
              | Observed.Value { data; _ } -> (
                  let fills =
                    List.map Wire_fleet.turn_record_context_fill data.rows

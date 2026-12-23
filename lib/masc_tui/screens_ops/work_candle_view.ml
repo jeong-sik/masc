@@ -799,7 +799,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           let unfiltered_fleet = { model.fleet with filter_query = "" } in
           let costs_assoc = Runtime_store.keeper_costs_24h_assoc model.runtime in
           let groups =
-            Fleet_store.company_groups_with_costs
+            Fleet_roster.company_groups_with_costs
               ~now_unix:model.freshness.last_wall_unix
               ~keeper_costs_24h:costs_assoc unfiltered_fleet
           in
@@ -920,7 +920,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               grid ~rect:content ~y:!y ~theme;
             incr y
           end;
-          let keepers = Fleet_store.filtered_keepers unfiltered_fleet in
+          let keepers = Fleet_roster.filtered_keepers unfiltered_fleet in
           let keeper_score (k : Wire_fleet.keeper_summary) =
             let done_t =
               List.fold_left

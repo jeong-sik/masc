@@ -160,7 +160,7 @@ let queue_context_max_scroll (m : Model.t) tab =
         + draft_rows + (if others > 0 then 1 else 0)
     | Nav.Drawer_schedules -> List.length (Work_store.schedules_list m.work)
     | Nav.Drawer_context ->
-        let keeper_opt = Fleet_store.find_keeper ~name:keeper m.fleet in
+        let keeper_opt = Fleet_state.find_keeper ~name:keeper m.fleet in
         let ctx_st =
           Keeper_context_store.get_keeper ~keeper m.keeper_context
         in
@@ -192,7 +192,7 @@ let queue_context_max_scroll (m : Model.t) tab =
           r := !r + 1;
         (* Spacer + turn history section *)
         r := !r + 1;
-        (match Fleet_store.turn_records_for ~keeper m.fleet with
+        (match Fleet_transcript_view.turn_records_for ~keeper m.fleet with
         | Observed.Value { data; _ } ->
             let measured =
               List.filter_map Wire_fleet.turn_record_context_fill data.rows
@@ -357,7 +357,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
         (* Fixed rows besides the cadence block: three section hairlines
            (tasks, schedules, posts) and three blank spacers separating them. *)
         let total_rows =
-          Keeper_cadence.block_rows (Fleet_store.turn_pulse m.fleet name)
+          Keeper_cadence.block_rows (Fleet_turns.turn_pulse m.fleet name)
           + 6
           + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
         in
@@ -649,7 +649,7 @@ let move_keeper_config_selection ~embedded ~name ~delta (m : Model.t) =
   in
   let viewport_rows = max 1 (content_h - 4) in
   let fallback_count =
-    if Option.is_some (Fleet_store.find_keeper ~name m.fleet) then 5 else 0
+    if Option.is_some (Fleet_state.find_keeper ~name m.fleet) then 5 else 0
   in
   let config =
     Config_store.move_keeper_selection ~viewport_rows ~lang:m.lang
@@ -701,7 +701,7 @@ let apply_move (m : Model.t) dir =
               ( {
                   m with
                   fleet =
-                    Fleet_store.move_chat_scroll ~max_scroll ~delta:chat_delta
+                    Fleet_transcript_view.move_chat_scroll ~max_scroll ~delta:chat_delta
                       m.fleet;
                 }
               , [] )
@@ -1642,7 +1642,7 @@ let apply_move (m : Model.t) dir =
                         ({ m with attention }, [])
                     | Model.Pulse_companies ->
                         let fleet =
-                          Fleet_store.move_company_selection ~viewport_rows
+                          Fleet_roster.move_company_selection ~viewport_rows
                             ~delta m.fleet
                         in
                         let drafts =
@@ -1687,7 +1687,7 @@ let apply_move (m : Model.t) dir =
                               ( {
                                   m with
                                   fleet =
-                                    Fleet_store.move_chat_scroll ~max_scroll
+                                    Fleet_transcript_view.move_chat_scroll ~max_scroll
                                       ~delta:chat_delta m.fleet;
                                 }
                               , [] )
@@ -1858,7 +1858,7 @@ let apply_move (m : Model.t) dir =
                     else
                       let prev_selected = m.fleet.selected_keeper in
                       let fleet =
-                        Fleet_store.move_selection ~viewport_rows ~delta m.fleet
+                        Fleet_roster.move_selection ~viewport_rows ~delta m.fleet
                       in
                       let drafts =
                         match fleet.selected_keeper with

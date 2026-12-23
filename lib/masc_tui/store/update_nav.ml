@@ -457,16 +457,16 @@ let jump_to_keeper ?tab ?trace_section ?zoomed ?pane_index
     let in_filtered =
       List.exists
         (fun (k : Wire_fleet.keeper_summary) -> String.equal k.name name)
-        (Fleet_store.filtered_keepers m.fleet)
+        (Fleet_roster.filtered_keepers m.fleet)
     in
     if in_filtered || String.equal (String.trim m.fleet.filter_query) "" then
       m.fleet
-    else Fleet_store.set_filter "" m.fleet
+    else Fleet_roster.set_filter "" m.fleet
   in
   let fleet =
     fleet0
-    |> Fleet_store.select_keeper name
-    |> Fleet_store.set_keeper_dive_tab target_tab
+    |> Fleet_roster.select_keeper name
+    |> Fleet_roster.set_keeper_dive_tab target_tab
   in
   let drafts =
     m.drafts |> Drafts.set_active_keeper name |> Drafts.set_focus false
@@ -883,9 +883,9 @@ let refresh_queue_on_entry (m : Model.t) =
        (Some (Nav.Queue_context Nav.Drawer_queue)) then
     match Model.target_keeper m with
     | Some keeper ->
-        let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+        let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
         let fleet =
-          Fleet_store.set_chat_queue ~keeper
+          Fleet_chat_stream.set_chat_queue ~keeper
             { queue with read = Observed.invalidate queue.read } m.fleet
         in
         { m with fleet }
@@ -1274,7 +1274,7 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
       switch_workspace { m with knowledge } Nav.Knowledge |> preserve_sidebar
   | Nav.Menu_keepers -> switch_workspace m Nav.Keepers |> preserve_sidebar
   | Nav.Menu_keeper_tab tab ->
-      let fleet = Fleet_store.set_keeper_dive_tab tab m.fleet in
+      let fleet = Fleet_roster.set_keeper_dive_tab tab m.fleet in
       let m1, cmds1 = switch_workspace { m with fleet } Nav.Keepers in
       let next, cmds =
         match Model.selected_keeper_name m1 with
@@ -1830,7 +1830,7 @@ let cycle_sub_tab (m : Model.t) dir =
                 (not (Model.is_personal_keepers_mode m))
                 && (m.nav.pane_index >= 1 || zoomed_keeper)
               then
-                let fleet = Fleet_store.cycle_keeper_dive_tab dir m.fleet in
+                let fleet = Fleet_roster.cycle_keeper_dive_tab dir m.fleet in
                 let drafts =
                   if Nav.equal_keeper_tab fleet.keeper_dive_tab Nav.Keeper_chat
                   then m.drafts
@@ -1862,7 +1862,7 @@ let cycle_sub_tab (m : Model.t) dir =
                 in
                 (next, View_fetches.fetches_for_current_view next)
               else
-                let fleet = Fleet_store.cycle_fleet_mode dir m.fleet in
+                let fleet = Fleet_roster.cycle_fleet_mode dir m.fleet in
                 let nav =
                   {
                   m.nav with
@@ -2016,7 +2016,7 @@ let set_active_filter_query q (m : Model.t) =
         else
           match m.nav.workspace with
           | Nav.Pulse | Nav.Keepers ->
-              { m with fleet = Fleet_store.set_filter q m.fleet }
+              { m with fleet = Fleet_roster.set_filter q m.fleet }
           | Nav.Work ->
               let work = Work_store.set_filter q m.work in
               let attention =
@@ -2063,7 +2063,7 @@ let palette_filtered_commands (m : Model.t) =
 
 let palette_filtered_keepers (m : Model.t) =
   let q = String.trim m.palette.query in
-  let all = Fleet_store.filtered_keepers { m.fleet with filter_query = "" } in
+  let all = Fleet_roster.filtered_keepers { m.fleet with filter_query = "" } in
   if String.equal q "" then all
   else
     List.filter
@@ -2246,7 +2246,7 @@ let palette_entries_with_overflow (m : Model.t) :
   let keeper_entries =
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
-    Fleet_store.filtered_keepers { m.fleet with filter_query = "" }
+    Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
     |> List.filter_map (fun (k : Wire_fleet.keeper_summary) ->
            match fuzzy_opt (k.name ^ " " ^ k.company) with
            | None -> None
@@ -2266,7 +2266,7 @@ let palette_entries_with_overflow (m : Model.t) :
   let company_entries =
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
-    Fleet_store.company_groups m.fleet
+    Fleet_roster.company_groups m.fleet
     |> List.filter_map (fun (g : Wire_fleet.company_group) ->
            match fuzzy_opt g.company with
            | None -> None
@@ -2509,7 +2509,7 @@ let discord_sources_in_history ~keeper (m : Model.t) =
              | Wire_fleet.Surface_gate _ )
          | None -> None)
   in
-  match Option.bind (Fleet_store.String_map.find_opt keeper m.fleet.chat_histories)
+  match Option.bind (Fleet_state.String_map.find_opt keeper m.fleet.chat_histories)
           Observed.to_option with
   | Some page -> List.rev page.messages |> List.filter_map source
   | None -> []
@@ -2564,16 +2564,16 @@ let resolve_steer ~keeper (m : Model.t) =
      A chat operation there is a request another client or Keeper sent
      (#54475 cut a delegated request that way), so it is not. *)
   let with_control_token resolve =
-    match Fleet_store.chat_control_token_for ~keeper m.fleet with
+    match Fleet_turns.chat_control_token_for ~keeper m.fleet with
     | Some control_token -> resolve control_token
     | None -> Steer_refused Steer_no_control_token
   in
-  match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+  match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
   | Some s when s.active && not s.from_observer ->
       with_control_token (fun control_token ->
           Steer_own { control_token; operation_id = s.request_id })
   | Some _ | None -> (
-      match Fleet_store.owner_turn_for ~keeper m.fleet with
+      match Fleet_turns.owner_turn_for ~keeper m.fleet with
       | Some { Wire_fleet.lane = Wire_fleet.Lane_proactive; interrupt_token; _ } ->
           (* The Owner names an autonomous turn "autonomous", which the turn
              row decodes to [Lane_proactive]. *)
@@ -4439,7 +4439,7 @@ let enter_plan (m : Model.t) : enter_plan =
               | Some entry -> Enter_attention entry
               | None -> Enter_noop)
           | Model.Pulse_companies -> (
-              match Fleet_store.selected_company_keeper m.fleet with
+              match Fleet_roster.selected_company_keeper m.fleet with
               | Some k ->
                   Enter_jump_keeper
                     { name = k.name; tab = None; trace_section = None }
@@ -4996,7 +4996,7 @@ let dive_selected (m : Model.t) =
   | Enter_expand_company company ->
       ( {
           m with
-          fleet = Fleet_store.toggle_company_collapsed company m.fleet;
+          fleet = Fleet_roster.toggle_company_collapsed company m.fleet;
         }
       , [] )
   | Enter_keeper_action cmds | Enter_dispatch cmds -> (m, cmds)
@@ -5126,7 +5126,7 @@ let enter_hint (m : Model.t) =
             match Observed.to_option m.fleet.keepers with
             | Some (_ :: _) -> true
             | Some [] | None -> false
-          else Fleet_store.filtered_keepers m.fleet <> []
+          else Fleet_roster.filtered_keepers m.fleet <> []
       | Model.Pulse_goals ->
           List.exists
             (fun (g : Wire_goals.goal) ->
@@ -5448,7 +5448,7 @@ let queue_run_next_target (m : Model.t) =
                (Some (Nav.Queue_context Nav.Drawer_queue)))
   then None
   else Option.bind (Model.target_keeper m) (fun keeper ->
-      let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let body_height = Int.min 24 (m.viewport.rows - 4) - 4 in
       let queue_header = if Option.is_some queue.running_batch then 2 else 1 in
       (* The convenience key applies exclusively to a confirmed queued row. *)
@@ -5478,7 +5478,7 @@ let queue_run_next_target (m : Model.t) =
                      if not (String.equal keeper row.keeper_name) then None
                      else match row.state with
                        | Wire_fleet.Turn_active turn ->
-                           if Fleet_store.is_turn_interrupting ~keeper
+                           if Fleet_turn_interrupts.is_turn_interrupting ~keeper
                                 ~interrupt_token:turn.interrupt_token m.fleet
                            then None
                            else Some turn.interrupt_token

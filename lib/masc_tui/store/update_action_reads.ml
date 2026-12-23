@@ -87,7 +87,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
   | None -> None
   | Some keeper -> (
       let stream_text =
-        match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+        match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
         | Some s when s.active && not (String.equal (String.trim s.text) "") ->
             Some s.text
         | Some _ | None -> None
@@ -96,7 +96,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
       | Some txt -> Some (keeper, txt)
       | None -> (
           match
-            Fleet_store.String_map.find_opt keeper m.fleet.chat_histories
+            Fleet_state.String_map.find_opt keeper m.fleet.chat_histories
           with
           | None -> None
           | Some obs -> (
@@ -123,7 +123,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
 let loaded_alphatex_sources (m : Model.t) : string list option =
   Option.map
     (fun keeper ->
-      match Fleet_store.String_map.find_opt keeper m.fleet.chat_histories with
+      match Fleet_state.String_map.find_opt keeper m.fleet.chat_histories with
       | None -> []
       | Some observed -> (
           match Observed.to_option observed with
@@ -299,7 +299,7 @@ let selected_keeper_for_lifecycle (m : Model.t) :
     Wire_fleet.keeper_summary option =
   match selected_keeper_name_for_lifecycle m with
   | None -> None
-  | Some _ -> Fleet_store.selected_keeper_summary m.fleet
+  | Some _ -> Fleet_roster.selected_keeper_summary m.fleet
 
 let active_keeper_for_tab target_tab (m : Model.t) =
   if Option.is_some m.nav.overlay then None

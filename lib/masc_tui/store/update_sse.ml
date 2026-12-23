@@ -13,7 +13,7 @@ let admin_usage_cmds (m : Model.t) e reqs =
       else None)
     reqs
 
-let can_retain_keeper_turns (fleet : Fleet_store.t) =
+let can_retain_keeper_turns (fleet : Fleet_state.t) =
   fleet.turns_background_refresh
   || match fleet.turns with
      | Observed.Value { freshness = Observed.Fresh; _ } -> true
@@ -814,20 +814,20 @@ let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
 (* A second notice queues a trailing GET in the executor. Let the first
    recovery settle while new notices arrive. *)
 let await_roster ~now fleet =
-  if Fleet_store.roster_refresh_required fleet then fleet
-  else Fleet_store.require_roster_read ~since:now fleet
+  if Fleet_roster.roster_refresh_required fleet then fleet
+  else Fleet_roster.require_roster_read ~since:now fleet
 
 (* Row notifications do not supersede the observation of the whole roster.
    Bootstrap and reconnect still need its membership and aggregate fields. *)
 let keeper_row_changed ~now ~keeper ~may_end_turn (m : Model.t) =
-  let turn_records = Fleet_store.String_map.update keeper (Option.map Observed.invalidate)
+  let turn_records = Fleet_state.String_map.update keeper (Option.map Observed.invalidate)
       m.fleet.turn_records in
   let fleet = { m.fleet with turn_records } in
   let fleet = if may_end_turn then
       { fleet with turns = Observed.invalidate fleet.turns; turns_background_refresh = false }
     else fleet in
-  let fleet, req = match Fleet_store.roster_observer_instance_id fleet with
-    | Some observer_instance_id when Fleet_store.can_read_roster_member ~keeper fleet &&
+  let fleet, req = match Fleet_roster.roster_observer_instance_id fleet with
+    | Some observer_instance_id when Fleet_roster.can_read_roster_member ~keeper fleet &&
         Option.fold ~none:true ~some:(String.equal observer_instance_id)
           m.server_identity.observer_instance_id ->
         fleet, Cmd.Get_keeper_row { keeper; observer_instance_id }
@@ -886,7 +886,7 @@ let apply_observation_changed ~now (m : Model.t)
       (match payload.scope with
        | `Keeper keeper -> keeper_row_changed ~now ~keeper ~may_end_turn:false m
        | `Workspace | `Operation _ | `Artifact _ ->
-           let fleet = Fleet_store.mark_keeper_details_stale m.fleet |> await_roster ~now in
+           let fleet = Fleet_roster.mark_keeper_details_stale m.fleet |> await_roster ~now in
            ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ]))
   | `Keeper_turns ->
       let wants_turns =
@@ -956,7 +956,7 @@ let apply_observation_changed ~now (m : Model.t)
       match payload.scope with
       | `Operation { keeper_name; _ } | `Keeper keeper_name ->
           let fleet =
-            Fleet_store.mark_chat_history_stale ~keeper:keeper_name m.fleet
+            Fleet_transcript_view.mark_chat_history_stale ~keeper:keeper_name m.fleet
           in
           let cmds =
             if is_viewing_keeper_chat ~keeper:keeper_name m then
@@ -1182,7 +1182,7 @@ let keeper_turns_changed ?keeper ?(preview_only = false) (m : Model.t) =
   let turns_pending_lifecycle =
     match keeper with
     | Some name when not preview_only ->
-        Fleet_store.String_set.add name m.fleet.turns_pending_lifecycle
+        Fleet_state.String_set.add name m.fleet.turns_pending_lifecycle
     | Some _ | None -> m.fleet.turns_pending_lifecycle
   in
   let fleet = { m.fleet with turns; turns_background_refresh; turns_pending_lifecycle } in
@@ -1272,7 +1272,7 @@ let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Tui_dataset_changed dataset -> apply_tui_dataset m dataset
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
   | Wire_observer.Keeper_heartbeat { keeper; in_turn; at_unix; _ } ->
-      let fleet = Fleet_store.apply_heartbeat ~keeper ~in_turn ~at_unix m.fleet in
+      let fleet = Fleet_turns.apply_heartbeat ~keeper ~in_turn ~at_unix m.fleet in
       ({ m with fleet }, [])
   | Wire_observer.Keeper_turn_complete { keeper; turn; model; at_unix; _ } ->
       let summary =
@@ -1300,7 +1300,7 @@ let apply_observer_event ~now (m : Model.t) = function
         {
           m.fleet with
           turn_records =
-            Fleet_store.String_map.update keeper
+            Fleet_state.String_map.update keeper
               (Option.map Observed.invalidate)
               m.fleet.turn_records;
         }
@@ -1315,7 +1315,7 @@ let apply_observer_event ~now (m : Model.t) = function
       in
       (next, get_cmd m.epoch Cmd.Get_dashboard_shell :: view_cmds)
   | Wire_observer.Keeper_turn_succeeded { keeper; elapsed_ms; at_unix } ->
-      let fleet = Fleet_store.observe_worked ~keeper ~elapsed_ms ~at_unix m.fleet in
+      let fleet = Fleet_turns.observe_worked ~keeper ~elapsed_ms ~at_unix m.fleet in
       ({ m with fleet }, [])
   | Wire_observer.Keeper_tool_call { keeper; tool; at_unix; _ } ->
       let infra =
@@ -1341,7 +1341,7 @@ let apply_observer_event ~now (m : Model.t) = function
       in
       (next, cmds)
   | Wire_observer.Keeper_chat_queue_changed keeper ->
-      let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+      let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
       let queue = { queue with read = Observed.invalidate queue.read } in
       let slot_matches =
         match m.runtime.keeper_waiting_inventory with
@@ -1363,7 +1363,7 @@ let apply_observer_event ~now (m : Model.t) = function
         else cleared
       in
       let next =
-        { m with fleet = Fleet_store.set_chat_queue ~keeper queue m.fleet; runtime }
+        { m with fleet = Fleet_chat_stream.set_chat_queue ~keeper queue m.fleet; runtime }
       in
       let reads =
         if Option.equal String.equal (keeper_queue_target m) (Some keeper)
@@ -1443,7 +1443,7 @@ let apply_observer_event ~now (m : Model.t) = function
       in
       (next, cmds)
   | Wire_observer.Keeper_chat_appended { keeper; _ } ->
-      let fleet = Fleet_store.mark_chat_history_stale ~keeper m.fleet in
+      let fleet = Fleet_transcript_view.mark_chat_history_stale ~keeper m.fleet in
       let viewing_chat = is_viewing_keeper_chat ~keeper m in
       let has_pending = Drafts.has_unreconciled_tx_for ~keeper m.drafts in
       let cmds =
@@ -1459,7 +1459,7 @@ let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Keeper_chat_stream_frame
       { keeper; operation_id; position; chunk = Some chunk; _ } -> (
       let fleet =
-        Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id ~position
+        Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper ~operation_id ~position
           chunk m.fleet
       in
       if fleet == m.fleet then (m, [])
@@ -1477,7 +1477,7 @@ let apply_observer_event ~now (m : Model.t) = function
                 | Keeper_chat_operation.State_name.Cancelled );
               _;
             } ->
-            let fleet = Fleet_store.mark_chat_history_stale ~keeper next.fleet in
+            let fleet = Fleet_transcript_view.mark_chat_history_stale ~keeper next.fleet in
             let viewing_chat = is_viewing_keeper_chat ~keeper next in
             let has_pending = Drafts.has_unreconciled_tx_for ~keeper next.drafts in
             let cmds =
@@ -1536,10 +1536,10 @@ let apply_observer_event ~now (m : Model.t) = function
       let changed = keeper_row_changed ~now ~keeper ~may_end_turn:true m in
       if Model.selected_keeper_name m = Some keeper then refresh_scene changed else changed
   | Wire_observer.Keeper_roster_changed None ->
-      let fleet = Fleet_store.mark_keepers_stale m.fleet |> await_roster ~now in
+      let fleet = Fleet_roster.mark_keepers_stale m.fleet |> await_roster ~now in
       refresh_scene ({ m with fleet }, [ get_cmd m.epoch Cmd.Get_keepers_roster ])
   | Wire_observer.Keeper_turn_preview { keeper; update } ->
-      let fleet = Fleet_store.observe_turn_preview ~keeper update m.fleet in
+      let fleet = Fleet_turns.observe_turn_preview ~keeper update m.fleet in
       ({ m with fleet }, [])
   | Wire_observer.Keeper_turn_changed { keeper; preview_only } ->
       keeper_turns_changed ~keeper ~preview_only m
@@ -1658,13 +1658,13 @@ let apply_sse_event ~now (m : Model.t) = function
       let instance_id = hs.handshake.instance_id in
       let previous_owner = match m.server_identity.observer_instance_id with
         | Some _ as owner -> owner
-        | None -> Fleet_store.roster_observer_instance_id m.fleet in
+        | None -> Fleet_roster.roster_observer_instance_id m.fleet in
       let instance_changed =
         match hs.handshake.replay with
         | Reset Instance_changed -> true
         | Fresh | Resumed | Resumed_after_gap _ | Reset (Unscoped_cursor | Cursor_ahead) ->
             Option.exists (fun previous -> not (String.equal previous instance_id)) previous_owner
-            || Fleet_store.turns_owner_changed ~observer_instance_id:(Some instance_id) m.fleet
+            || Fleet_turns.turns_owner_changed ~observer_instance_id:(Some instance_id) m.fleet
       in
       let observer_version, observer_commit =
         match hs.identity with
@@ -1694,9 +1694,9 @@ let apply_sse_event ~now (m : Model.t) = function
       if hs.needs_cold_resync || instance_changed then
         let fleet =
           if instance_changed then
-            next.fleet |> Fleet_store.clear_roster_read_order
-            |> Fleet_store.clear_turns_scope ~since:now
-          else Fleet_store.clear_turn_preview_updates next.fleet
+            next.fleet |> Fleet_roster.clear_roster_read_order
+            |> Fleet_turns.clear_turns_scope ~since:now
+          else Fleet_turns.clear_turn_preview_updates next.fleet
         in
         let fleet = await_roster ~now fleet in
         let next =
@@ -1735,7 +1735,7 @@ let apply_sse_event ~now (m : Model.t) = function
           ({ m' with incidents }, []))
   | Msg.Sse_fleet ev ->
       let fleet =
-        Fleet_store.apply_fleet_stream_event ~observed_at:now ev m.fleet
+        Fleet_turns.apply_fleet_stream_event ~observed_at:now ev m.fleet
       in
       ({ m with fleet }, [])
   | Msg.Sse_log_frame frame ->
@@ -1856,7 +1856,7 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
       (local, [])
 
 let allow_stream_takeover ~keeper ~request_id (m : Model.t) =
-  match Fleet_store.String_map.find_opt keeper m.fleet.chat_streams with
+  match Fleet_state.String_map.find_opt keeper m.fleet.chat_streams with
   | None -> true
   | Some b when String.equal b.request_id request_id -> false
   | Some b -> (
@@ -1997,7 +1997,7 @@ let apply_chat_stream_chunk ~now ~keeper ~request_id ~is_btw ?position ~chunk
   else
     let allow_takeover = allow_stream_takeover ~keeper ~request_id m in
     let fleet =
-      Fleet_store.apply_chat_stream_chunk ~allow_takeover ?position ~keeper
+      Fleet_chat_stream.apply_chat_stream_chunk ~allow_takeover ?position ~keeper
         ~request_id chunk m.fleet
     in
     let drafts, cmds =
@@ -2208,7 +2208,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
     match result with
     | Ok () ->
         let fleet =
-          Fleet_store.finish_chat_stream ~keeper ~request_id ~error:None m.fleet
+          Fleet_chat_stream.finish_chat_stream ~keeper ~request_id ~error:None m.fleet
         in
         (match tx_state_opt with
         | Some (Drafts.Delivered | Drafts.No_operation_record) -> ({ m with fleet }, [])
@@ -2224,7 +2224,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
             let drafts = Drafts.mark_confirming ~now ~request_id m.drafts in
             ({ m with fleet; drafts }, reads m.epoch))
     | Error err when Option.equal Drafts.equal_tx_state tx_state_opt (Some Drafts.No_operation_record) ->
-        let fleet = Fleet_store.finish_chat_stream ~keeper ~request_id ~error:None m.fleet in
+        let fleet = Fleet_chat_stream.finish_chat_stream ~keeper ~request_id ~error:None m.fleet in
         Update_incident.record_http_incident ~now ~source:(Health.Source_keeper keeper) ~context err { m with fleet }
     | Error err
       when refused_by_another_instance err && accepted
@@ -2245,7 +2245,7 @@ let apply_chat_stream_done ~now ~keeper ~request_id ~is_btw ~result (m : Model.t
         in
         let rejected = refusal && not (accepted) in
         let detail = Msg.http_error_detail err in
-        let fleet = Fleet_store.finish_chat_stream ~keeper ~request_id
+        let fleet = Fleet_chat_stream.finish_chat_stream ~keeper ~request_id
             ~error:(if rejected then Some detail else None) m.fleet in
         let drafts =
           if rejected then Drafts.mark_failed_retryable ~now ~request_id ~reason:detail m.drafts

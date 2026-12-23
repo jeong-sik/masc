@@ -297,7 +297,7 @@ type t = {
   incidents : Incidents.t;
   unknown_observation_topics : String_set.t;
   drafts : Drafts.t;
-  fleet : Fleet_store.t;
+  fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
   knowledge : Knowledge_store.t;
@@ -837,7 +837,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     incidents = Incidents.empty;
     unknown_observation_topics = String_set.empty;
     drafts = Drafts.empty;
-    fleet = Fleet_store.set_wall_unix last_wall_unix Fleet_store.empty;
+    fleet = Fleet_roster.set_wall_unix last_wall_unix Fleet_state.empty;
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;
     knowledge = Knowledge_store.empty;
@@ -868,7 +868,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 let active_inspector m = m.nav.inspector
 
 let tools_keeper_names m =
-  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_store.keepers_list m.fleet)
+  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_state.keepers_list m.fleet)
 
 let tools_surface_keeper m =
   Runtime_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
@@ -900,11 +900,11 @@ let active_machine_view m =
   else None
 
 let drawer_queue ~keeper m =
-  let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
   let server_ids =
     queue.operations
     |> List.fold_left (fun ids (row : Wire_fleet.chat_operation) ->
-         Fleet_store.String_set.add (Keeper_chat_operation.Operation_id.to_string row.id) ids) Fleet_store.String_set.empty
+         Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string row.id) ids) Fleet_state.String_set.empty
   in
   let remaining = Drafts.pending_txs_for_keeper ~keeper m.drafts
     |> List.filter (fun (tx : Drafts.pending_message) ->
@@ -912,7 +912,7 @@ let drawer_queue ~keeper m =
          | Drafts.Delivered -> false
          | Drafts.Queued | Drafts.Sending | Drafts.Pending_processing
          | Drafts.Confirming_delivery | Drafts.Interrupting | Drafts.No_operation_record | Drafts.Failed_retryable _ ->
-             not (Fleet_store.String_set.mem
+             not (Fleet_state.String_set.mem
                (Option.value tx.operation_id ~default:tx.request_id) server_ids))
   in
   queue, remaining
@@ -932,10 +932,10 @@ let selected_keeper_name m =
   | Some name
     when filter_empty
          && (m.nav.zoomed
-             || Option.is_some (Fleet_store.find_keeper ~name m.fleet)) ->
+             || Option.is_some (Fleet_state.find_keeper ~name m.fleet)) ->
       Some name
   | Some _ | None -> (
-      match Fleet_store.selected_keeper_summary m.fleet with
+      match Fleet_roster.selected_keeper_summary m.fleet with
       | Some k -> Some k.name
       | None -> if filter_empty then explicit else None)
 
@@ -1137,8 +1137,8 @@ let composer_mode m =
         let keeper = Drafts.target_keeper_key m.drafts in
         let has_tx =
           Drafts.has_active_tx_for ~keeper m.drafts
-          || Fleet_store.has_active_chat_stream ~keeper m.fleet
-          || Option.is_some (Fleet_store.active_turn_for ~keeper m.fleet)
+          || Fleet_turns.has_active_chat_stream ~keeper m.fleet
+          || Option.is_some (Fleet_state.active_turn_for ~keeper m.fleet)
         in
         if
           (not (Drafts.has_non_empty_draft m.drafts))
@@ -1841,8 +1841,8 @@ let focusable_pane_count m =
                      | Some (_ :: _) -> true
                      | Some [] | None -> not (Observed.is_value m.fleet.keepers)
                    else
-                     Fleet_store.filtered_keepers m.fleet <> []
-                     || Fleet_store.companies_nav_rows m.fleet <> [])
+                     Fleet_roster.filtered_keepers m.fleet <> []
+                     || Fleet_roster.companies_nav_rows m.fleet <> [])
                   || Option.is_some (selected_keeper_name m)
                 in
                 if
@@ -2033,7 +2033,7 @@ let pane_rects m =
             in
             let attn_n = Attention.count m.attention in
             let groups_n =
-              max 1 (List.length (Fleet_store.company_groups m.fleet))
+              max 1 (List.length (Fleet_roster.company_groups m.fleet))
             in
             let attn_h_for max_rows =
               if attn_n = 0 then 1 else min max_rows (max 4 (attn_n + 2))
@@ -4883,17 +4883,17 @@ let rebuild_attention m =
     List.fold_left
       (fun acc (entry : Attention.entry) ->
         match entry.keeper with
-        | Some name -> Fleet_store.String_set.add name acc
+        | Some name -> Fleet_state.String_set.add name acc
         | None -> acc)
-      Fleet_store.String_set.empty attention.items
+      Fleet_state.String_set.empty attention.items
   in
-  let fleet = Fleet_store.set_attention_names attention_names m.fleet in
+  let fleet = Fleet_roster.set_attention_names attention_names m.fleet in
   { m with attention; fleet }
 
 let mark_all_domains_stale m =
   {
     m with
-    fleet = Fleet_store.mark_stale_all m.fleet;
+    fleet = Fleet_transcript_view.mark_stale_all m.fleet;
     keeper_context = Keeper_context_store.mark_stale_all m.keeper_context;
     work = Work_store.mark_stale_all m.work;
     knowledge = Knowledge_store.mark_stale_all m.knowledge;
@@ -4974,7 +4974,7 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
     if Observed.is_value shell_turns then shell_turns
     else
       match
-        Fleet_store.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
+        Fleet_roster.total_turns_24h ~now_unix:m.freshness.last_wall_unix m.fleet
       with
       | Some n -> Observed.known ~observed_at:obs_at n
       | None -> shell_turns
@@ -5048,7 +5048,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
   let company_count =
     match company_count with
     | Some n -> n
-    | None -> Fleet_store.company_count m.fleet
+    | None -> Fleet_roster.company_count m.fleet
   in
   let daily = Runtime_store.daily_tool_usage m.runtime in
   let tool_calls_24h = Observed.map (fun (s : Wire_tool_series.summary) -> s.total_calls) daily in
@@ -5068,7 +5068,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     match Infra_store.sandbox_snapshot m.infra with
     | Some sb ->
         (sb.microvm_declared, sb.ssh_keepers_count, sb.docker_keepers_count)
-    | None -> Fleet_store.fleet_infra_counts m.fleet
+    | None -> Fleet_roster.fleet_infra_counts m.fleet
   in
   let active_goals_count =
     List.fold_left
@@ -5127,7 +5127,7 @@ let pulse_hero_metrics m = pulse_hero_metrics_with m
 
 let sync_effective_scorecard ~now:_ m =
   let eff = effective_scorecard m in
-  let fleet = Fleet_store.enrich_scorecard (fun _ -> eff) m.fleet in
+  let fleet = Fleet_turns.enrich_scorecard (fun _ -> eff) m.fleet in
   { m with fleet }
 
 let observed_at_opt = function
@@ -5741,14 +5741,14 @@ let format_elapsed_age ~lang ~now_unix ts =
    health decides as the banner's "최근 실패" does, so a reading left over
    from a keeper that is paused or healthy again names nothing. *)
 let failing_keeper_diagnostics ~name (m : t) =
-  match Fleet_store.find_keeper ~name m.fleet with
+  match Fleet_state.find_keeper ~name m.fleet with
   | None -> None
   | Some k -> (
       match (k.paused, k.health) with
       | ( false,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) ) ->
-          Fleet_store.diagnostics_for ~keeper:name m.fleet
+          Fleet_roster.diagnostics_for ~keeper:name m.fleet
       | ( true,
           ( Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
           | Wire_fleet.Keeper_recovering ) )
@@ -5771,7 +5771,7 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
   let lang = m.lang in
   let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
   let now_unix = m.freshness.last_wall_unix in
-  let keeper_opt = Fleet_store.find_keeper ~name m.fleet in
+  let keeper_opt = Fleet_state.find_keeper ~name m.fleet in
   let is_runnable, is_unhealthy =
     match keeper_opt with
     | None -> (true, false)
@@ -5808,9 +5808,9 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
         in
         (runnable, unhealthy)
   in
-  let diag = Fleet_store.diagnostics_for ~keeper:name m.fleet in
+  let diag = Fleet_roster.diagnostics_for ~keeper:name m.fleet in
   let path_rest =
-    Option.bind keeper_opt (fun k -> Fleet_store.path_rest_for ~keeper:k m.fleet)
+    Option.bind keeper_opt (fun k -> Fleet_roster.path_rest_for ~keeper:k m.fleet)
   in
   let waiting_inv =
     Runtime_store.keeper_waiting_inventory_for ~keeper:name m.runtime

@@ -188,20 +188,20 @@ let toggle_expand ~now (m : Model.t) =
                     ( {
                         m with
                         fleet =
-                          Fleet_store.toggle_company_collapsed company
+                          Fleet_roster.toggle_company_collapsed company
                             m.fleet;
                       }
                     , [] )
                 | None -> (
-                    match Fleet_store.selected_keeper_summary m.fleet with
+                    match Fleet_roster.selected_keeper_summary m.fleet with
                     | Some k ->
                         let group_key =
-                          Fleet_store.group_key_of_keeper m.fleet k
+                          Fleet_roster.group_key_of_keeper m.fleet k
                         in
                         ( {
                             m with
                             fleet =
-                              Fleet_store.toggle_company_collapsed group_key
+                              Fleet_roster.toggle_company_collapsed group_key
                                 m.fleet;
                           }
                         , [] )
@@ -878,10 +878,10 @@ let cycle_view_mode ~now (m : Model.t) =
                        && (not (Model.is_zoomed_active m))
                        && Nav.equal_keepers_fleet_mode m.fleet.fleet_mode
                             Nav.Fleet_companies ->
-                    let fleet = Fleet_store.cycle_group_axis m.fleet in
+                    let fleet = Fleet_roster.cycle_group_axis m.fleet in
                     let axis_lbl =
                       Say.resolve m.lang
-                        (Fleet_store.group_axis_label fleet.group_axis)
+                        (Fleet_state.group_axis_label fleet.group_axis)
                     in
                     let next =
                       { m with fleet }

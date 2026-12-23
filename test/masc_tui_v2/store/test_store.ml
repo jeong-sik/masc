@@ -372,7 +372,7 @@ let test_epoch_stale_reply_rejection () =
          })
   in
   Alcotest.(check bool) "stale HTTP reply dropped" true
-    (Option.is_none (Fleet_store.find_keeper ~name:"stale-k" m2.fleet));
+    (Option.is_none (Fleet_state.find_keeper ~name:"stale-k" m2.fleet));
   Alcotest.(check int) "stale HTTP emits 0 cmds" 0 (List.length cmds2);
   (* Late SSE delivery carrying old epoch must be dropped *)
   let m3, cmds3 =
@@ -403,7 +403,7 @@ let test_epoch_stale_reply_rejection () =
          })
   in
   Alcotest.(check bool) "current epoch reply applied" true
-    (Option.is_some (Fleet_store.find_keeper ~name:"live-k" m4.fleet))
+    (Option.is_some (Fleet_state.find_keeper ~name:"live-k" m4.fleet))
 
 (* 2. 3-channel state separation & Attention urgency/fast-path *)
 let test_three_channel_separation () =
@@ -479,12 +479,12 @@ let test_three_channel_separation () =
   Alcotest.(check int) "stream gap counted in infra" 5 m5.infra.stream_gap_count;
   (* Channel 2 live health MUST remain Healthy! *)
   let alpha =
-    match Fleet_store.find_keeper ~name:"alpha" m5.fleet with
+    match Fleet_state.find_keeper ~name:"alpha" m5.fleet with
     | Some k -> k
     | None -> Alcotest.fail "alpha missing"
   in
   Alcotest.(check bool) "live keeper stays Healthy" true
-    (Health.equal_live_state (Fleet_store.keeper_live_state alpha) Health.Healthy);
+    (Health.equal_live_state (Fleet_live_state.keeper_live_state alpha) Health.Healthy);
   (* Bounded cap 200 on Channel 3 incidents *)
   let inc_capped =
     let rec push_n n st =
@@ -997,14 +997,14 @@ let test_new_epoch_detaches_chat_streams () =
   let drafts, _btw_request =
     Drafts.start_btw ~now:t0 ~keeper:"alpha" ~prompt:"side question" drafts
   in
-  let fleet = Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id m0.fleet in
+  let fleet = Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id m0.fleet in
   let m1 = { m0 with drafts; fleet } in
   let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = 2.0 }) in
   Alcotest.(check bool) "a step that keeps the epoch keeps the stream" true
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m2.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m2.fleet);
   let m3, _ = Update.step ~now:t2 m2 (Msg.Server_start_result (Ok ())) in
   Alcotest.(check bool) "the buffer stops streaming" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m3.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m3.fleet);
   Alcotest.(check bool) "the request waits for the history" true
     (match m3.drafts.Drafts.pending_txs with
     | [ { Drafts.state = Drafts.Confirming_delivery; _ } ] -> true
@@ -1029,11 +1029,11 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
       }
   in
   let apply chunk fleet =
-    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"req-s" chunk fleet
   in
-  let buffer (fleet : Fleet_store.t) = Fleet_store.String_map.find "alpha" fleet.chat_streams in
+  let buffer (fleet : Fleet_state.t) = Fleet_state.String_map.find "alpha" fleet.chat_streams in
   let fresh =
-    Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
+    Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
       (Model.initial ~auth_session:Rbac.admin_session ()).fleet
   in
   let after_head = apply (accepted Keeper_chat_operation.State_name.Succeeded) fresh in
@@ -1095,7 +1095,7 @@ let test_chat_stream_409_from_another_instance () =
           else sent
         in
         let fleet =
-          Fleet_store.start_chat_stream ~keeper:"alpha"
+          Fleet_chat_stream.start_chat_stream ~keeper:"alpha"
             ~request_id:tx.request_id m0.fleet
         in
         let m, _ =
@@ -1117,7 +1117,7 @@ let test_chat_stream_409_from_another_instance () =
   Alcotest.(check bool) "the 409 moves the epoch" false
     (Epoch.equal m0.epoch m1.epoch);
   Alcotest.(check bool) "the buffer stops streaming" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha" m1.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha" m1.fleet);
   Alcotest.(check bool) "the accepted request waits for the history" true
     (match m1.drafts.Drafts.pending_txs with
     | [ { Drafts.state = Drafts.Confirming_delivery; _ } ] -> true
@@ -1318,7 +1318,7 @@ let test_workspace_mismatch_recovery () =
       fleet =
         { initial.fleet with
           sandbox_profiles =
-            Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker };
+            Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker };
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t0 prior) infra }
@@ -1420,7 +1420,7 @@ let test_workspace_mismatch_recovery () =
     true
     (Option.is_none (Infra_store.sandbox_snapshot m1.infra)
      && m1.infra.sandboxes = Observed.unreported
-     && Option.is_none (Fleet_store.sandbox_profile_of ~keeper:"alpha" m1.fleet)
+     && Option.is_none (Fleet_roster.sandbox_profile_of ~keeper:"alpha" m1.fleet)
      && Option.is_none
           (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" m1.infra
            |> Infra_store.keeper_sandbox_detail));
@@ -1561,7 +1561,7 @@ let test_subscriptions_bounded_and_zero_polling () =
         {
           base with
           nav = { base.nav with workspace = Nav.Keepers };
-          fleet = Fleet_store.set_fleet_mode mode base.fleet;
+          fleet = Fleet_roster.set_fleet_mode mode base.fleet;
         }
       in
       check_plan "Keepers" m ~expected_view:0)
@@ -2032,7 +2032,7 @@ let test_cancelled_run_settles_without_an_error () =
     chunk m_queued ~request_id ~is_btw:false
       (Wire_fleet.Chunk_run_cancelled { operation_id = Some "op-q" })
   in
-  let buf = Fleet_store.String_map.find "alpha" m_cancelled.fleet.chat_streams in
+  let buf = Fleet_state.String_map.find "alpha" m_cancelled.fleet.chat_streams in
   Alcotest.(check bool) "the stream ended" true (buf.ended && not buf.active);
   Alcotest.(check (option string)) "a cancel is not an error" None buf.last_error;
   Alcotest.(check string) "no reply text" "" buf.text;
@@ -2986,7 +2986,7 @@ let test_round2_store_regressions () =
   Alcotest.(check (option string)) "R2-P1-5 j moves selected keeper to beta"
     (Some "beta")
     (Option.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
-       (Fleet_store.selected_keeper_summary m_k2.fleet));
+       (Fleet_roster.selected_keeper_summary m_k2.fleet));
   Alcotest.(check bool) "R2-P1-5 j on Keepers auto-fetches Get_chat_history(beta)"
     true (has_get (is_chat_for "beta") cmds_k2);
 
@@ -3073,7 +3073,7 @@ let test_round2_store_regressions () =
   let m_kmem_alpha =
     {
       m_k with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory m_k.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory m_k.fleet;
       knowledge =
         Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
           ~window:Knowledge_store.Window_24h
@@ -3118,7 +3118,7 @@ let test_round2_store_regressions () =
   let m_ksb_alpha =
     {
       m_k with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m_k.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m_k.fleet;
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t1 alpha_sandbox)
@@ -3302,7 +3302,7 @@ let test_round2_store_regressions () =
   let m_kcfg_pulse =
     {
       m_fleet with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m_fleet.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m_fleet.fleet;
     }
   in
   let m_kcfg_alpha, cmds_kcfg_alpha =
@@ -3381,7 +3381,7 @@ let test_round2_store_regressions () =
     {
       m_wall with
       nav = { m_wall.nav with workspace = Nav.Keepers };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_config m_wall.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_config m_wall.fleet;
     }
   in
   let m_roster_synced, cmds_roster_synced =
@@ -5603,11 +5603,11 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           zoomed = true;
         };
       fleet =
-        Fleet_store.empty
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
-        |> Fleet_store.apply_turns ~observed_at:t0
+        Fleet_state.empty
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" chat_page
+        |> Fleet_turns.apply_turns ~observed_at:t0
              [
                {
                  keeper_name = "alpha";
@@ -5662,15 +5662,15 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
   let m_kchat_stale_stream =
     let fleet =
       m_kchat.fleet
-      |> Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
-      |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha" ~request_id:"old-req"
            (Wire_fleet.Chunk_text_delta
               {
                 operation_id = Some "op-old";
                 delta = "Stale previous stream text";
                 owner = Wire_chat_journal.Server_text;
               })
-      |> Fleet_store.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
+      |> Fleet_chat_stream.finish_chat_stream ~keeper:"alpha" ~request_id:"old-req"
            ~error:None
     in
     { m_kchat with fleet }
@@ -5815,10 +5815,10 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     [ "alpha-1"; "alpha-2"; "beta-1"; "beta-2"; "mid-1"; "zeta-1" ]
   in
   let f0 =
-    Fleet_store.empty
-    |> Fleet_store.set_wall_unix wall_unix
-    |> Fleet_store.apply_keepers ~observed_at:t0 raw_ks
-    |> Fleet_store.apply_roster_extras
+    Fleet_state.empty
+    |> Fleet_roster.set_wall_unix wall_unix
+    |> Fleet_roster.apply_keepers ~observed_at:t0 raw_ks
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -5843,16 +5843,16 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   Alcotest.(check (list string))
     "Fleet_companies filtered_keepers matches exact Wire_fleet.group_by_company order"
     expected_grouped
-    (names_of (Fleet_store.filtered_keepers f0));
+    (names_of (Fleet_roster.filtered_keepers f0));
   let flattened_groups =
-    Fleet_store.company_groups f0
+    Fleet_roster.company_groups f0
     |> List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers)
     |> names_of
   in
   Alcotest.(check (list string))
     "filtered_keepers equals flattened company_groups"
     flattened_groups
-    (names_of (Fleet_store.filtered_keepers f0));
+    (names_of (Fleet_roster.filtered_keepers f0));
   Alcotest.(check (option string))
     "initial selection is first visual keeper (alpha-1)" (Some "alpha-1")
     f0.selected_keeper;
@@ -5861,7 +5861,7 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   let rec step_down f n acc =
     if n = 0 then List.rev acc
     else
-      let f' = Fleet_store.move_selection ~viewport_rows:20 ~delta:1 f in
+      let f' = Fleet_roster.move_selection ~viewport_rows:20 ~delta:1 f in
       step_down f' (n - 1) ((f'.selected_index, f'.selected_keeper) :: acc)
   in
   let down_trace = step_down f0 5 [ (f0.selected_index, f0.selected_keeper) ] in
@@ -5877,32 +5877,32 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     ]
     down_trace;
   (* Poll re-ordering preserves selected_keeper and syncs selected_index so next Down advances *)
-  let f_mid = Fleet_store.select_keeper "mid-1" f0 in
+  let f_mid = Fleet_roster.select_keeper "mid-1" f0 in
   let f_reordered =
-    Fleet_store.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_mid
+    Fleet_roster.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_mid
   in
   Alcotest.(check (option string))
     "poll reorder preserves selected_keeper=mid-1" (Some "mid-1")
     f_reordered.selected_keeper;
   Alcotest.(check int) "poll reorder keeps selected_index=4" 4
     f_reordered.selected_index;
-  let f_after_down = Fleet_store.move_selection ~delta:1 f_reordered in
+  let f_after_down = Fleet_roster.move_selection ~delta:1 f_reordered in
   Alcotest.(check (option string))
     "Down after poll reorder advances forward to zeta-1" (Some "zeta-1")
     f_after_down.selected_keeper;
   (* UX-20: Collapsing org-beta anchors cursor on the collapsed org-beta header
      so users can immediately re-expand it with Space/Enter or step past it. *)
-  let f_on_beta = Fleet_store.select_keeper "beta-1" f0 in
-  let f_collapsed = Fleet_store.toggle_company_collapsed "org-beta" f_on_beta in
+  let f_on_beta = Fleet_roster.select_keeper "beta-1" f0 in
+  let f_collapsed = Fleet_roster.toggle_company_collapsed "org-beta" f_on_beta in
   Alcotest.(check (list string))
     "collapsed org-beta skipped from filtered_keepers"
     [ "alpha-1"; "alpha-2"; "mid-1"; "zeta-1" ]
-    (names_of (Fleet_store.filtered_keepers f_collapsed));
+    (names_of (Fleet_roster.filtered_keepers f_collapsed));
   Alcotest.(check (option string))
     "collapsing active group anchors selected_collapsed_company on org-beta"
     (Some "org-beta") f_collapsed.selected_collapsed_company;
   let f_reexpanded =
-    Fleet_store.toggle_company_collapsed "org-beta" f_collapsed
+    Fleet_roster.toggle_company_collapsed "org-beta" f_collapsed
   in
   Alcotest.(check (option string))
     "re-expanding org-beta clears selected_collapsed_company" None
@@ -5910,13 +5910,13 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   Alcotest.(check (option string))
     "re-expanding org-beta selects first member (beta-1)" (Some "beta-1")
     f_reexpanded.selected_keeper;
-  let f_a2 = Fleet_store.select_keeper "alpha-2" f_collapsed in
-  let f_visit_collapsed = Fleet_store.move_selection ~delta:1 f_a2 in
+  let f_a2 = Fleet_roster.select_keeper "alpha-2" f_collapsed in
+  let f_visit_collapsed = Fleet_roster.move_selection ~delta:1 f_a2 in
   Alcotest.(check (option string))
     "Down from alpha-2 visits collapsed org-beta header" (Some "org-beta")
     f_visit_collapsed.selected_collapsed_company;
   let f_past_collapsed =
-    Fleet_store.move_selection ~delta:1 f_visit_collapsed
+    Fleet_roster.move_selection ~delta:1 f_visit_collapsed
   in
   Alcotest.(check (option string))
     "Down again from collapsed org-beta advances to mid-1" (Some "mid-1")
@@ -5933,17 +5933,17 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
       raw_ks
   in
   let f_beta_vanished =
-    Fleet_store.apply_keepers ~observed_at:t1 raw_without_beta f_collapsed
+    Fleet_roster.apply_keepers ~observed_at:t1 raw_without_beta f_collapsed
   in
   Alcotest.(check (option string))
     "roster refresh dropping the collapsed company clears selected_collapsed_company"
     None f_beta_vanished.selected_collapsed_company;
-  let f_roster_empty = Fleet_store.apply_keepers ~observed_at:t1 [] f_collapsed in
+  let f_roster_empty = Fleet_roster.apply_keepers ~observed_at:t1 [] f_collapsed in
   Alcotest.(check (option string))
     "empty roster refresh clears selected_collapsed_company" None
     f_roster_empty.selected_collapsed_company;
   let f_roster_kept =
-    Fleet_store.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_collapsed
+    Fleet_roster.apply_keepers ~observed_at:t1 (List.rev raw_ks) f_collapsed
   in
   Alcotest.(check (option string))
     "roster refresh keeping the collapsed company keeps selected_collapsed_company"
@@ -5951,19 +5951,19 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
   (* Collapsing ALL companies still leaves collapsed headers navigable via companies_nav_rows *)
   let f_all_collapsed =
     f0
-    |> Fleet_store.toggle_company_collapsed "org-alpha"
-    |> Fleet_store.toggle_company_collapsed "org-beta"
-    |> Fleet_store.toggle_company_collapsed "org-mid"
-    |> Fleet_store.toggle_company_collapsed "org-zeta"
+    |> Fleet_roster.toggle_company_collapsed "org-alpha"
+    |> Fleet_roster.toggle_company_collapsed "org-beta"
+    |> Fleet_roster.toggle_company_collapsed "org-mid"
+    |> Fleet_roster.toggle_company_collapsed "org-zeta"
   in
   Alcotest.(check int)
     "all-collapsed companies_nav_rows contains all 4 collapsed company headers" 4
-    (List.length (Fleet_store.companies_nav_rows f_all_collapsed));
+    (List.length (Fleet_roster.companies_nav_rows f_all_collapsed));
   Alcotest.(check (option string))
     "all-collapsed keeps highlight on last collapsed company header"
     (Some "org-zeta") f_all_collapsed.selected_collapsed_company;
   (* set_fleet_mode re-syncs selected_index to selected_keeper in new sort order *)
-  let f_wall = Fleet_store.set_fleet_mode Nav.Fleet_pulse_wall f_mid in
+  let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall f_mid in
   Alcotest.(check (option string))
     "set_fleet_mode preserves selected_keeper=mid-1" (Some "mid-1")
     f_wall.selected_keeper;
@@ -5971,7 +5971,7 @@ let test_nav_fix1_keepers_grouped_order_collapse_and_resync () =
     "set_fleet_mode re-syncs selected_index=0 (highest 24h pulse)" 0
     f_wall.selected_index;
   (* set_filter hides selected keeper -> picks nearest visible cleanly *)
-  let f_filt = Fleet_store.set_filter "alpha" f_mid in
+  let f_filt = Fleet_roster.set_filter "alpha" f_mid in
   Alcotest.(check (option string))
     "set_filter hiding selected keeper picks nearest visible" (Some "alpha-1")
     f_filt.selected_keeper;
@@ -6001,7 +6001,7 @@ let test_nav_fix2_pulse_company_row_stepping () =
     {
       m1 with
       nav = { m1.nav with workspace = Nav.Pulse };
-      fleet = Fleet_store.select_keeper "alpha-3" m1.fleet;
+      fleet = Fleet_roster.select_keeper "alpha-3" m1.fleet;
     }
   in
   let m_d1, _ =
@@ -6389,14 +6389,14 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:30 () in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = msgs; has_more = false; next_cursor = None }
   in
   let m_chat =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       nav =
         {
           m0.nav with
@@ -6865,23 +6865,23 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
         let grp = Printf.sprintf "org-%02d" (i / 3) in
         grouped_keeper ~group:grp (Printf.sprintf "k-%02d" i))
   in
-  let f0 = Fleet_store.apply_keepers ~observed_at:t0 fleet_ks Fleet_store.empty in
+  let f0 = Fleet_roster.apply_keepers ~observed_at:t0 fleet_ks Fleet_state.empty in
   let f_deep =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:1 acc)
       f0 (List.init 8 Fun.id)
   in
   (* Index 8 in 4 groups of 3 = group 2 member 2 -> visual row = 2*(1+3) + 1 + 2 = 11 *)
   Alcotest.(check int) "Fleet grouped scroll_offset tracks visual row (11 - 5 + 1 = 7)"
     7 f_deep.scroll_offset;
-  let f_up1 = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) f_deep in
+  let f_up1 = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) f_deep in
   Alcotest.(check int) "Fleet grouped Up inside window keeps scroll_offset=7"
     7 f_up1.scroll_offset;
-  let f_up2 = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) f_up1 in
+  let f_up2 = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) f_up1 in
   Alcotest.(check int) "Fleet grouped second Up inside window keeps scroll_offset=7"
     7 f_up2.scroll_offset;
   let f_up_past =
-    Fleet_store.move_selection ~viewport_rows:vr ~delta:(-4) f_up2
+    Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-4) f_up2
   in
   Alcotest.(check bool) "Fleet grouped Up past top edge pulls scroll_offset down"
     true (f_up_past.scroll_offset < 7);
@@ -6960,9 +6960,9 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     |> Infra_store.set_tab Nav.Infra_repos_changes
     |> Infra_store.apply_repositories ~observed_at:t0 repos15
   in
-  let inf_deep = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:10 inf0 in
+  let inf_deep = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:10 inf0 in
   Alcotest.(check int) "Infra scroll_offset = 6" 6 inf_deep.scroll_offset;
-  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
+  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
   Alcotest.(check int) "Infra Up inside window keeps scroll_offset = 6" 6
     inf_up1.scroll_offset;
 
@@ -7063,8 +7063,8 @@ let test_nav_left_right_subtab_cycling_and_guards () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha-1"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-1"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m0.nav with
@@ -7193,14 +7193,14 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
   let base_fleet =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = md_msgs; has_more = false; next_cursor = None }
   in
   let make_chat_model fleet drafts =
     {
       m0 with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat fleet;
       drafts;
       nav =
         {
@@ -7219,7 +7219,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   in
   let m_results =
     make_chat_model
-      (Fleet_store.set_tools_mode Slash.Tools_results base_fleet)
+      (Fleet_transcript_view.set_tools_mode Slash.Tools_results base_fleet)
       m0.drafts
   in
   let rows_results =
@@ -7231,7 +7231,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     (rows_compact + 13) rows_results;
   let m_full =
     make_chat_model
-      (Fleet_store.set_tools_mode Slash.Tools_full base_fleet)
+      (Fleet_transcript_view.set_tools_mode Slash.Tools_full base_fleet)
       m0.drafts
   in
   let rows_full =
@@ -7433,19 +7433,19 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     4 (List.length grouped_items);
   let fleet_grouped =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = grouped_msgs; has_more = false; next_cursor = None }
   in
   let m_grp_compact = make_chat_model fleet_grouped m0.drafts in
   let m_grp_hidden_think =
     make_chat_model
-      { fleet_grouped with chat_thinking_mode = Fleet_store.Thinking_hidden }
+      { fleet_grouped with chat_thinking_mode = Fleet_state.Thinking_hidden }
       m0.drafts
   in
   let m_grp_full_think =
     make_chat_model
-      { fleet_grouped with chat_thinking_mode = Fleet_store.Thinking_full }
+      { fleet_grouped with chat_thinking_mode = Fleet_state.Thinking_full }
       m0.drafts
   in
   let rows_grp_folded =
@@ -7470,16 +7470,16 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
   (* (b) Persisted finished stream is deduped (adds 0 rows) so Home+Down has 0 dead presses *)
   let fleet_persisted =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"r-dup"
-    |> Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"r-dup"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"r-dup"
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"r-dup"
          (Wire_fleet.Chunk_turn_done
             {
               operation_id = Some "op-dup";
               turn_ref = Some "t-dup";
               reply = Some "Final persisted assistant reply.";
             })
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
          { messages = md_msgs; has_more = false; next_cursor = None }
   in
   let m_persisted = make_chat_model fleet_persisted m0.drafts in
@@ -7747,7 +7747,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
     {
       m1 with
       nav = { m1.nav with workspace = Nav.Pulse };
-      fleet = Fleet_store.toggle_company_collapsed "org-beta" m1.fleet;
+      fleet = Fleet_roster.toggle_company_collapsed "org-beta" m1.fleet;
     }
   in
   let m_on_beta, _ =
@@ -7761,7 +7761,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
     (Some "beta-1")
     (Option.map
        (fun (k : Wire_fleet.keeper_summary) -> k.name)
-       (Fleet_store.selected_company_keeper m_on_beta.fleet));
+       (Fleet_roster.selected_company_keeper m_on_beta.fleet));
   let m_dived, _ =
     Update.step ~now:t0 m_on_beta (Msg.Key_event (key Keymap.Input.Enter))
   in
@@ -7790,17 +7790,17 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
           ~group:(Printf.sprintf "org-%02d" i)
           (Printf.sprintf "k-%02d" i))
   in
-  let f10 = Fleet_store.apply_keepers ~observed_at:t0 ks10 Fleet_store.empty in
+  let f10 = Fleet_roster.apply_keepers ~observed_at:t0 ks10 Fleet_state.empty in
   let f10_deep =
     List.fold_left
       (fun acc _ ->
-        Fleet_store.move_company_selection ~viewport_rows:4 ~delta:1 acc)
+        Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:1 acc)
       f10 (List.init 7 Fun.id)
   in
   Alcotest.(check int) "pulse_scroll_offset advances symmetrically (7 - 4 + 1 = 4)"
     4 f10_deep.pulse_scroll_offset;
   let f10_up1 =
-    Fleet_store.move_company_selection ~viewport_rows:4 ~delta:(-1) f10_deep
+    Fleet_roster.move_company_selection ~viewport_rows:4 ~delta:(-1) f10_deep
   in
   Alcotest.(check int)
     "Pulse Up inside window keeps pulse_scroll_offset = 4" 4
@@ -7815,22 +7815,22 @@ let test_p2_grouped_top_header_row0_restoration () =
           ~group:(Printf.sprintf "org-%02d" (i / 3))
           (Printf.sprintf "k-%02d" i))
   in
-  let f0 = Fleet_store.apply_keepers ~observed_at:t0 fleet_ks Fleet_store.empty in
+  let f0 = Fleet_roster.apply_keepers ~observed_at:t0 fleet_ks Fleet_state.empty in
   let f_deep =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:1 acc)
       f0 (List.init 8 Fun.id)
   in
   Alcotest.(check bool) "Fleet scrolled down past row 0" true
     (f_deep.scroll_offset > 1);
   let f_back_step =
     List.fold_left
-      (fun acc _ -> Fleet_store.move_selection ~viewport_rows:vr ~delta:(-1) acc)
+      (fun acc _ -> Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-1) acc)
       f_deep (List.init 8 Fun.id)
   in
   Alcotest.(check int) "Fleet stepping Up to index 0 restores scroll_offset=0 (header visible)"
     0 f_back_step.scroll_offset;
-  let f_home = Fleet_store.move_selection ~viewport_rows:vr ~delta:(-100000) f_deep in
+  let f_home = Fleet_roster.move_selection ~viewport_rows:vr ~delta:(-100000) f_deep in
   Alcotest.(check int) "Fleet Home restores scroll_offset=0" 0
     f_home.scroll_offset;
 
@@ -8170,8 +8170,8 @@ let test_keepers_views_request_active_schedules () =
       knowledge with
       fleet =
         knowledge.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           knowledge.nav with
@@ -8208,8 +8208,8 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m0.nav with
@@ -8564,8 +8564,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-leader" ]
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-leader"
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-leader" ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha-leader"
              {
                messages =
                  [
@@ -8575,7 +8575,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
                has_more = false;
                next_cursor = None;
              }
-        |> Fleet_store.move_chat_scroll ~max_scroll:10 ~delta:5;
+        |> Fleet_transcript_view.move_chat_scroll ~max_scroll:10 ~delta:5;
       drafts = Drafts.set_active_keeper "alpha-leader" m0.drafts;
       nav =
         {
@@ -8639,7 +8639,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check (option string)) "Chunk_accepted updates chat_control_token"
     (Some "ctrl-tok-fresh")
-    (Fleet_store.chat_control_token_for ~keeper:"alpha-leader" m3.fleet);
+    (Fleet_turns.chat_control_token_for ~keeper:"alpha-leader" m3.fleet);
 
   (* Live streaming phases: Thinking -> Tool_running -> Streaming *)
   let m4, _ =
@@ -8745,7 +8745,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
     | Some tx -> String.equal tx.request_id tx_a.request_id
     | None -> false);
   let buf_after_followup =
-    Fleet_store.String_map.find "alpha-leader" m9.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m9.fleet.chat_streams
   in
   Alcotest.(check string) "Follow_up submit does NOT wipe active stream A"
     tx_a.request_id buf_after_followup.request_id;
@@ -8772,7 +8772,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   in
   Alcotest.(check string) "Queued acceptance for B does NOT hijack active stream A"
     tx_a.request_id
-    (Fleet_store.String_map.find "alpha-leader" m10.fleet.chat_streams).request_id;
+    (Fleet_state.String_map.find "alpha-leader" m10.fleet.chat_streams).request_id;
 
   (* BUG-5: Chat_transcript.project_transcript orders History -> Active User A -> Stream A -> Queued B *)
   let sections = Chat_transcript.project_transcript ~model:m10 ~keeper:"alpha-leader" in
@@ -8814,7 +8814,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
        (Chat_live_phase.live_chat_phase ~model:m_int ~keeper:"alpha-leader")
        Chat_live_phase.Phase_interrupting);
   Alcotest.(check (option string)) "no premature last_error before server ack" None
-    (Fleet_store.String_map.find "alpha-leader" m_int.fleet.chat_streams).last_error;
+    (Fleet_state.String_map.find "alpha-leader" m_int.fleet.chat_streams).last_error;
 
   (* Unrelated replies with identical text cannot settle a stream. *)
   let m_done_a, _ =
@@ -8832,10 +8832,10 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   let buf_done_a =
-    Fleet_store.String_map.find "alpha-leader" m_done_a.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m_done_a.fleet.chat_streams
   in
   let hist_old =
-    match Observed.to_option (Fleet_store.String_map.find "alpha-leader" m_done_a.fleet.chat_histories) with
+    match Observed.to_option (Fleet_state.String_map.find "alpha-leader" m_done_a.fleet.chat_histories) with
     | Some p -> p.messages
     | None -> []
   in
@@ -8843,7 +8843,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
     false (Chat_live_phase.stream_reply_already_persisted hist_old buf_done_a);
 
   (* Two operations may produce the same reply. *)
-  let buf_turn2_ok : Fleet_store.chat_stream_buffer =
+  let buf_turn2_ok : Fleet_state.chat_stream_buffer =
     {
       buf_done_a with
       request_id = "op-ok-2";
@@ -8923,7 +8923,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   let buf_after_late_err =
-    Fleet_store.String_map.find "alpha-leader" m_late_err.fleet.chat_streams
+    Fleet_state.String_map.find "alpha-leader" m_late_err.fleet.chat_streams
   in
   Alcotest.(check string) "Late RUN_ERROR from older A does NOT clobber active stream B"
     tx_b.request_id buf_after_late_err.request_id;
@@ -8980,8 +8980,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       nav = { m0.nav with workspace = Nav.Keepers; inspector = None };
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha-leader"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-leader"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let _, emb_cmds =
@@ -9097,7 +9097,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "Accepted_queued sets has_active_chat_stream = false" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha-leader" m_q_acc.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha-leader" m_q_acc.fleet);
   Alcotest.(check bool) "Accepted_queued phase is Phase_queued 1" true
     (Chat_live_phase.equal_live_chat_phase
        (Chat_live_phase.live_chat_phase ~model:m_q_acc ~keeper:"alpha-leader")
@@ -9139,7 +9139,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
          })
   in
   Alcotest.(check bool) "Accepted_succeeded sets has_active_chat_stream = false" false
-    (Fleet_store.has_active_chat_stream ~keeper:"alpha-leader" m_acc_done.fleet);
+    (Fleet_turns.has_active_chat_stream ~keeper:"alpha-leader" m_acc_done.fleet);
   Alcotest.(check bool) "Accepted_succeeded moves tx to Confirming_delivery (not Pending_processing)" true
     (match Drafts.active_tx_for_keeper ~keeper:"alpha-leader" m_acc_done.drafts with
     | Some { state = Drafts.Confirming_delivery; _ } -> true
@@ -9178,8 +9178,8 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       nav = { m_c3.nav with workspace = Nav.Keepers; inspector = None };
       fleet =
         m_c3.fleet
-        |> Fleet_store.select_keeper "alpha-leader"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha-leader"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let m_emb_dismissed, _ =
@@ -9190,7 +9190,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
   let m_emb_mem =
     {
       m_emb_fail with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory m_emb_fail.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory m_emb_fail.fleet;
     }
   in
   let m_emb_mem_x, _ =
@@ -9697,8 +9697,8 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
       m_loaded with
       fleet =
         m_loaded.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m_loaded.nav with
@@ -9948,7 +9948,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     {
       m_dive_read with
       fleet =
-        Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m_dive_read.fleet;
+        Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m_dive_read.fleet;
     }
   in
   let m_esc_other, _ =
@@ -9975,10 +9975,10 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let fleet =
       base.fleet
-      |> Fleet_store.apply_keepers ~observed_at:t0
+      |> Fleet_roster.apply_keepers ~observed_at:t0
            [ sample_keeper "alpha"; sample_keeper "beta" ]
-      |> Fleet_store.select_keeper "alpha"
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory
+      |> Fleet_roster.select_keeper "alpha"
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory
     in
     {
       base with
@@ -10323,8 +10323,8 @@ let test_failure_is_asked_again_for_a_new_question () =
       failed with
       fleet =
         failed.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           failed.nav with
@@ -10404,8 +10404,8 @@ let test_answers_land_on_their_own_target () =
       m1 with
       fleet =
         m1.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav =
         {
           m1.nav with
@@ -10501,11 +10501,11 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   let both_denied = check_fleet_denial named_denied 403 in
   Alcotest.(check bool) "both denied sources leave no detail" false
     (has_detail both_denied);
-  let roster = Fleet_store.apply_keepers ~observed_at:t0 [sample_keeper "alpha"] m.fleet in
+  let roster = Fleet_roster.apply_keepers ~observed_at:t0 [sample_keeper "alpha"] m.fleet in
   let fallback =
     reply { m with fleet =
               { roster with sandbox_profiles =
-                  Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
+                  Fleet_state.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
       (Msg.Reply_sandboxes (Error (http 404)))
   in
   Alcotest.(check (option string)) "a declared profile is selectable on older servers"
@@ -10518,9 +10518,9 @@ let test_sandbox_probe_reopens_named_absence () =
     { initial with
       fleet =
         initial.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
       nav = { initial.nav with workspace = Nav.Keepers; zoomed = true } }
   in
   let settle_missing now (m : Model.t) =
@@ -10827,9 +10827,9 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
       nav = { missing.nav with workspace = Nav.Keepers };
       fleet =
         missing.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox }
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox }
   in
   let _, asks = reply ~now:t1 keeper_view [ "beta"; "alpha" ] in
   Alcotest.(check (list string)) "visible Keeper also reopens its absent detail"
@@ -11591,7 +11591,7 @@ let test_infra_changes_follow_the_selected_repository () =
            (fun (n : Masc_tui_ui.Diff.numbered) -> (n.old_line, n.new_line))
            (Infra_store.change_preview_rows fc)
      | None -> []);
-  let inf2 = Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1 inf1 in
+  let inf2 = Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1 inf1 in
   Alcotest.(check (option string)) "the cursor is on docs" (Some "docs")
     (Option.map
        (fun (r : Wire_infra.repository) -> r.id)
@@ -11679,7 +11679,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
-    (paths (Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
+    (paths (Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
@@ -11803,7 +11803,7 @@ let test_roster_keeps_declared_keepers_apart () =
     [ ("imp", [ "runtime"; "sandbox" ]) ]
     (requirement_words m1);
   Alcotest.(check bool) "a roster that counts the declared Keeper accounts for every name" true
-    (Fleet_store.can_read_roster_member ~keeper:"imp" m1.fleet);
+    (Fleet_roster.can_read_roster_member ~keeper:"imp" m1.fleet);
   let m2, _ =
     Update.step ~now:t1 m1
       (Msg.Http_reply
@@ -11902,7 +11902,7 @@ let test_context_tab_reads_turn_records_and_costs () =
     (Option.map
        (fun (r : Wire_fleet.keeper_turn_records) ->
          List.map (fun (row : Wire_fleet.turn_record_row) -> row.absolute_turn) r.rows)
-       (Observed.to_option (Fleet_store.turn_records_for ~keeper:"alpha" m_ok.fleet)));
+       (Observed.to_option (Fleet_transcript_view.turn_records_for ~keeper:"alpha" m_ok.fleet)));
   Alcotest.(check bool) "a fresh slot is not read again" false
     (sent_get turn_records (View_fetches.fetches_for_current_view m_ok));
   (* Opened over alpha's chat, the drawer reads the turns alpha finishes:
@@ -11917,9 +11917,9 @@ let test_context_tab_reads_turn_records_and_costs () =
           zoomed = true;
         };
       fleet =
-        Fleet_store.mark_keepers_stale m_ok.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        Fleet_roster.mark_keepers_stale m_ok.fleet
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     }
   in
   let _, roster_cmds =
@@ -11951,7 +11951,7 @@ let test_context_tab_reads_turn_records_and_costs () =
          })
   in
   Alcotest.(check bool) "a failed read lands on alpha's slot" true
-    (match Fleet_store.turn_records_for ~keeper:"alpha" m_err.fleet with
+    (match Fleet_transcript_view.turn_records_for ~keeper:"alpha" m_err.fleet with
     | Observed.Failed _ -> true
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
         false)
@@ -11965,7 +11965,7 @@ let test_keepers_view_reads_keeper_costs () =
 
 let test_context_display_keeps_estimates_and_reasons_apart () =
   Alcotest.(check bool) "a measured ratio is a fill" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_measured
           {
             ratio = Some 0.42;
@@ -11974,14 +11974,14 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
             absolute_turn = None;
             measured_at_unix = None;
           })
-    = Fleet_store.Context_fill { ratio = 0.42; estimated = false });
+    = Fleet_live_state.Context_fill { ratio = 0.42; estimated = false });
   Alcotest.(check bool) "the server's estimate is a fill marked as an estimate" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_not_measured
           { reason = Wire_fleet.Context_input_estimate; estimated_ratio = Some 0.3 })
-    = Fleet_store.Context_fill { ratio = 0.3; estimated = true });
+    = Fleet_live_state.Context_fill { ratio = 0.3; estimated = true });
   Alcotest.(check bool) "tokens without a window stay tokens" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_measured
           {
             ratio = None;
@@ -11990,12 +11990,12 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
             absolute_turn = None;
             measured_at_unix = None;
           })
-    = Fleet_store.Context_tokens_only 84_000);
+    = Fleet_live_state.Context_tokens_only 84_000);
   Alcotest.(check bool) "no measurement and no estimate keeps the reason" true
-    (Fleet_store.context_display
+    (Fleet_live_state.context_display
        (Wire_fleet.Context_not_measured
           { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
-    = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
+    = Fleet_live_state.Context_unavailable Wire_fleet.Context_cumulative_usage)
 
 let keeper_wardrobe_fixture () =
   let keeper = "alpha" in
@@ -12005,8 +12005,8 @@ let keeper_wardrobe_fixture () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let model = { base with
     server_identity = { base.server_identity with workspace = Some ws };
-    fleet = base.fleet |> Fleet_store.select_keeper keeper
-                       |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox;
+    fleet = base.fleet |> Fleet_roster.select_keeper keeper
+                       |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox;
     nav = { base.nav with workspace = Nav.Keepers; zoomed = true; sidebar_focused = false } } in
   let item = match Keeper_portrait_item.of_id "crown" with
     | Some value -> value | None -> Alcotest.fail "unknown fixture item" in
@@ -12183,7 +12183,7 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   in
   Alcotest.(check (list string)) "open this Keeper’s gift windows" [keeper] (gift_commands model);
   Alcotest.(check (list string)) "other tabs do not open gift windows" []
-    (gift_commands { model with fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
+    (gift_commands { model with fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
   Alcotest.(check string) "gallery address stays on the configured dashboard"
     "/dashboard#/keepers/sample%20keeper/portrait-candle?gift-windows=1"
     (Wire_wardrobe.gift_windows_dashboard_path ~keeper:"sample keeper");
@@ -12566,7 +12566,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
     {
       m with
       fleet =
-        Fleet_store.apply_turns ~observed_at:t0
+        Fleet_turns.apply_turns ~observed_at:t0
           [ turn_row ?lane ~interrupt_token () ]
           m.fleet;
     }
@@ -12576,9 +12576,9 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
     {
       m0 with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
           m0.fleet
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       drafts = Drafts.set_active_keeper keeper m0.drafts;
       nav =
         {
@@ -12663,8 +12663,8 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check (option string)) "busy Enter keeps A's live buffer"
     (Some a.request_id)
     (Option.map
-       (fun (s : Fleet_store.chat_stream_buffer) -> s.request_id)
-       (Fleet_store.String_map.find_opt keeper m3.fleet.chat_streams));
+       (fun (s : Fleet_state.chat_stream_buffer) -> s.request_id)
+       (Fleet_state.String_map.find_opt keeper m3.fleet.chat_streams));
   Alcotest.(check bool) "busy Enter raises no warning" false (warned m3);
   (* The steer chord cuts A, the request this TUI is streaming. *)
   let m4, cmds4 = press ~alt:true "third" m3 in
@@ -13220,8 +13220,8 @@ let test_feature_wave1_store_and_polish_nits () =
       m_eff_live with
       fleet =
         m_eff_live.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m_eff_live.nav with
@@ -13240,8 +13240,8 @@ let test_feature_wave1_store_and_polish_nits () =
       m_eff_live with
       fleet =
         m_eff_live.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m_eff_live.nav with
@@ -14018,8 +14018,8 @@ let in_alpha_chat (m : Model.t) =
     m with
     fleet =
       m.fleet
-      |> Fleet_store.select_keeper "alpha"
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+      |> Fleet_roster.select_keeper "alpha"
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
     nav =
       {
         m.nav with
@@ -14089,7 +14089,7 @@ let test_first_reads_wait_on_the_get_that_went_out () =
   Alcotest.(check bool) "the chat tab sends the first history page" true
     (sent chat chat_cmds history_req);
   Alcotest.(check bool) "a history nobody has read waits on that page" true
-    (match Fleet_store.String_map.find_opt "alpha" chat.fleet.chat_histories with
+    (match Fleet_state.String_map.find_opt "alpha" chat.fleet.chat_histories with
      | Some history -> waits_on chat history_req history
      | None -> false)
 
@@ -14151,13 +14151,13 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
                { keeper = "alpha"; requested_at = t1; operations = []; running_batch = None; result } })
     |> fst
   in
-  let queue_read (m : Model.t) = (Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet).read in
+  let queue_read (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet).read in
   let first = receive model None in
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" first.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" first.fleet in
   let noticed =
     { first with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.invalidate queue.read } first.fleet }
   in
   let second = receive noticed None in
@@ -14193,7 +14193,7 @@ let test_a_queue_failure_after_a_notice_is_retried () =
                { keeper = "alpha"; requested_at = t1; operations = []; running_batch = None; result } })
     |> fst
   in
-  let queue_read (m : Model.t) = (Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet).read in
+  let queue_read (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet).read in
   let failed_with ~retryable (m : Model.t) =
     match queue_read m with
     | Observed.Failed f -> Bool.equal f.retryable retryable
@@ -14212,11 +14212,11 @@ let test_a_queue_failure_after_a_notice_is_retried () =
   Alcotest.(check bool) "a failure with no notice is final" true
     (failed_with ~retryable:false unnoticed);
   Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" first.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" first.fleet in
   let noticed =
     { first with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.invalidate queue.read } first.fleet }
   in
   let after_notice = receive noticed gone in
@@ -14410,7 +14410,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
                    Error (Msg.Http_error { status = 404; body = "gone"; api_error = None }) } })
     |> fst
   in
-  let history (m : Model.t) = Fleet_store.String_map.find_opt "alpha" m.fleet.chat_histories in
+  let history (m : Model.t) = Fleet_state.String_map.find_opt "alpha" m.fleet.chat_histories in
   let failed_with ~retryable (m : Model.t) =
     match history m with
     | Some (Observed.Failed f) -> Bool.equal f.retryable retryable
@@ -14436,7 +14436,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
     (failed_with ~retryable:false unnoticed);
   Alcotest.(check bool) "a final failure is not read again" false (asks_again unnoticed);
   let noticed =
-    { reading with fleet = Fleet_store.mark_chat_history_stale ~keeper:"alpha" reading.fleet }
+    { reading with fleet = Fleet_transcript_view.mark_chat_history_stale ~keeper:"alpha" reading.fleet }
   in
   let after_notice = gone noticed in
   Alcotest.(check bool) "a failure after a notice is retryable" true
@@ -14453,7 +14453,7 @@ let test_first_chat_history_keeps_server_refusal () =
            reply = Msg.Reply_chat_history { keeper; result = Error err } })
     |> fst
   in
-  let history (m : Model.t) = Fleet_store.String_map.find_opt keeper m.fleet.chat_histories in
+  let history (m : Model.t) = Fleet_state.String_map.find_opt keeper m.fleet.chat_histories in
   let check_refusal ~status ~code ~cause ~retryable =
     let json = `Assoc [ "error", `String "declined"; "code", `String code ] in
     let api_error =
@@ -14475,7 +14475,7 @@ let test_first_chat_history_keeps_server_refusal () =
       { messages = []; has_more = false; next_cursor = None }
     in
     let retained =
-      { model with fleet = Fleet_store.apply_chat_history ~observed_at:t1 ~keeper page model.fleet }
+      { model with fleet = Fleet_chat_stream.apply_chat_history ~observed_at:t1 ~keeper page model.fleet }
     in
     Alcotest.(check bool) "refresh refusal leaves the retained page and freshness intact" true
       (history retained = history (receive retained err))
@@ -14508,7 +14508,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
                  running_batch = None; result } })
     |> fst
   in
-  let queue (m : Model.t) = Fleet_store.chat_queue_for ~keeper:"alpha" m.fleet in
+  let queue (m : Model.t) = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m.fleet in
   let rows m =
     List.map
       (fun (op : Wire_fleet.chat_operation) ->
@@ -14519,7 +14519,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
   let noticed =
     { older with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { (queue older) with read = Observed.invalidate (queue older).read } older.fleet }
   in
   let newer = receive ~requested_at:t2 "newer-row" None noticed in
@@ -14824,11 +14824,11 @@ let test_notices_turn_the_slots_they_reread_stale () =
 let test_run_next_overtakes_the_queue_read_out () =
   let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let out = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 (Cmd.Get_chat_queue { keeper = "alpha" }) in
-  let queue = Fleet_store.chat_queue_for ~keeper:"alpha" m0.fleet in
+  let queue = Fleet_chat_stream.chat_queue_for ~keeper:"alpha" m0.fleet in
   let reading =
     { m0 with
       fleet =
-        Fleet_store.set_chat_queue ~keeper:"alpha"
+        Fleet_chat_stream.set_chat_queue ~keeper:"alpha"
           { queue with read = Observed.reserve out queue.read } m0.fleet }
   in
   let moved, cmds =
@@ -14842,7 +14842,7 @@ let test_run_next_overtakes_the_queue_read_out () =
        (Cmd.Http_get { epoch = moved.epoch; req = Cmd.Get_chat_queue { keeper = "alpha" } })
        (Cmd.flatten cmds));
   Alcotest.(check bool) "the queue waits on the read sent after run-next" true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" moved.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" moved.fleet).read with
      | Observed.Loading (read : Observed.read) -> Clock.Mono.equal read.since_ns t2
      | Observed.Value _ | Observed.Unreported | Observed.Absent
      | Observed.Failed _ ->
@@ -14862,7 +14862,7 @@ let test_run_next_overtakes_the_queue_read_out () =
                  result = Some (Ok ()) } })
   in
   Alcotest.(check int) "the overtaken read's answer leaves the queue as it was" 0
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" late.fleet).operations)
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" late.fleet).operations)
 
 let test_reopen_keeper_queue_and_reconcile () =
   let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
@@ -14884,7 +14884,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   Alcotest.(check bool)
     "a partial receipt keeps when its read began and waits for the next page"
     true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" progress.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" progress.fleet).read with
      | Observed.Loading (read : Observed.read) ->
          let next_page =
            Cmd.read_of_get ~epoch:progress.epoch ~now:t2
@@ -14911,7 +14911,7 @@ let test_reopen_keeper_queue_and_reconcile () =
   Alcotest.(check int) "server-only row has no local claim" 0 (List.length local);
   let queue_after operations result =
     let model = receive loaded ~keeper:"alpha" ~requested_at:t2 operations (Some result) in
-    Fleet_store.chat_queue_for ~keeper:"alpha" model.fleet in
+    Fleet_chat_stream.chat_queue_for ~keeper:"alpha" model.fleet in
   let reset = queue_after [] (Ok ()) in
   Alcotest.(check bool) "an authoritative empty first page clears the previous inventory" true
     (Observed.to_option reset.read = Some () && reset.operations = []);
@@ -14929,14 +14929,14 @@ let test_reopen_keeper_queue_and_reconcile () =
   let denied = receive loaded ~keeper:"alpha" ~requested_at:t2 [op]
       (Some (Error (Msg.Http_error { status = 403; body = ""; api_error = None }))) in
   Alcotest.(check bool) "unreadable queue keeps an explicit failure" true
-    (match (Fleet_store.chat_queue_for ~keeper:"alpha" denied.fleet).read with
+    (match (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" denied.fleet).read with
      | Observed.Failed { retryable = false; _ } -> true | _ -> false);
   Alcotest.(check int) "denial withdraws the earlier page" 0
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" denied.fleet).operations);
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" denied.fleet).operations);
   let partial = receive loaded ~keeper:"alpha" ~requested_at:t2 [op]
       (Some (Error (Msg.Transport Health.Timeout))) in
   Alcotest.(check int) "a later transport failure keeps the earlier page" 1
-    (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" partial.fleet).operations);
+    (List.length (Fleet_chat_stream.chat_queue_for ~keeper:"alpha" partial.fleet).operations);
   let typed = Drafts.set_current_text "same input" drafts in
   let pending, tx = Option.get (Drafts.enqueue_submission ~now:t0 ~keeper:"alpha"
       ~mode:Drafts.Mode_follow_up typed) in
@@ -15094,7 +15094,7 @@ let test_exact_operation_absence_recovery () =
   let final m = receive_queue m later [queued] interrupted_read in
   let partial = receive_queue missing later [queued] None in
   let coalesced = final missing in
-  let retained (m : Model.t) = (Fleet_store.chat_queue_for ~keeper m.fleet).operations in
+  let retained (m : Model.t) = (Fleet_chat_stream.chat_queue_for ~keeper m.fleet).operations in
   Alcotest.(check bool) "a received row recovers its exact draft even when only the failed terminal page is consumed" true
     ((row coalesced).state = Drafts.Queued && row coalesced = row (final partial) &&
      retained coalesced = [queued]);
@@ -15140,7 +15140,7 @@ let test_cut_reply_reads_the_operation_journal () =
   Alcotest.(check (list (pair string string)))
     "only the first failure row of the cut operation stands for it"
     [ ("f-cut", "op-cut") ]
-    (Fleet_store.cut_reply_rows ~keeper:"alpha" m1.fleet);
+    (Fleet_transcript_view.cut_reply_rows ~keeper:"alpha" m1.fleet);
   Alcotest.(check string) "the request names the operation and the page size"
     "/api/v1/keepers/alpha/chat/events?operation_id=op-cut&limit=2000"
     (Cmd.get_request_path
@@ -15174,8 +15174,8 @@ let test_cut_reply_reads_the_operation_journal () =
           }));
   Alcotest.(check (list (pair string string)))
     "nothing is drawn before the last page" []
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" m2.fleet));
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" m2.fleet));
   let m2_dup, cmds2_dup =
     journal_reply ~operation_id:"op-cut" ~from:Wire_chat_journal.From_start
       (Ok (journal_page ~next:cursor [ unowned "cut " ]))
@@ -15192,15 +15192,15 @@ let test_cut_reply_reads_the_operation_journal () =
   Alcotest.(check (list (pair string string)))
     "the reply is drawn once, under the first failure row"
     [ ("f-cut", "cut reply") ]
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" m3.fleet));
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" m3.fleet));
   Alcotest.(check (list (pair string string))) "the last page asks nothing more"
     [] (journal_gets cmds3);
   Alcotest.(check (list (pair string string)))
     "a rebuilt reply is not asked again" []
     (journal_gets (View_fetches.fetches_for_current_view m3));
   Alcotest.(check bool) "the answer lands on its own keeper's key" true
-    (match Fleet_store.cut_reply_for ~keeper:"beta" ~operation_id:"op-cut" m3.fleet with
+    (match Fleet_transcript_view.cut_reply_for ~keeper:"beta" ~operation_id:"op-cut" m3.fleet with
     | Observed.Unreported -> true
     | Observed.Value _ | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
         false);
@@ -15210,8 +15210,8 @@ let test_cut_reply_reads_the_operation_journal () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_memory;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_memory;
       nav =
         {
           m0.nav with
@@ -15277,7 +15277,7 @@ let test_cut_reply_journal_failures () =
     (Incidents.count broken.incidents);
   Alcotest.(check bool) "the failure lands on the operation's slot" true
     (match
-       Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-broken"
+       Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-broken"
          broken.fleet
      with
     | Observed.Failed { retryable = true; _ } -> true
@@ -15289,8 +15289,8 @@ let test_cut_reply_journal_failures () =
     [ ("op-broken", "start") ]
     (journal_gets (View_fetches.fetches_for_current_view broken));
   Alcotest.(check (list (pair string string))) "neither draws anything" []
-    (Fleet_store.String_map.bindings
-       (Fleet_store.cut_replies_by_row ~keeper:"alpha" broken.fleet))
+    (Fleet_state.String_map.bindings
+       (Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" broken.fleet))
 
 (* The first page of a long journal landed and a later page fails. The partial
    read draws nothing, so the failure replaces it. A stale partial read would
@@ -15309,7 +15309,7 @@ let test_cut_reply_failure_after_the_first_page () =
   in
   let slot_failure (m : Model.t) =
     match
-      Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-long" m.fleet
+      Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-long" m.fleet
     with
     | Observed.Failed { retryable; _ } -> Some retryable
     | Observed.Value _ | Observed.Loading _ | Observed.Absent
@@ -15334,9 +15334,9 @@ let test_cut_reply_failure_after_the_first_page () =
       [ ("op-long", "start") ] (journal_gets (View_fetches.fetches_for_current_view refused));
     let landed, _ = journal_reply ~operation_id:"op-long" ~from:Wire_chat_journal.From_start
         (Ok (journal_page [ unowned "replacement reply" ])) refused in
-    let shown = Fleet_store.cut_replies_by_row ~keeper:"alpha" landed.fleet in
+    let shown = Fleet_transcript_view.cut_replies_by_row ~keeper:"alpha" landed.fleet in
     Alcotest.(check (option string)) "the new journal replaces the stale prefix"
-      (Some "replacement reply") (Fleet_store.String_map.find_opt "f-long" shown))
+      (Some "replacement reply") (Fleet_state.String_map.find_opt "f-long" shown))
     Keeper_chat_operation_read.all_of_cursor_refusal;
   let unrelated, _ = journal_reply ~operation_id:"op-long" ~from:page2
       (operation_error "invalid_input") after_first in
@@ -15406,15 +15406,15 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
     Wire_fleet.Chunk_text_delta { operation_id = Some req; delta = text; owner }
   in
   let f0 =
-    Fleet_store.empty
-    |> Fleet_store.start_chat_stream ~keeper ~request_id:req
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    Fleet_state.empty
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_run_started { operation_id = Some req })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_thinking_delta
             { operation_id = Some req; delta = "attempt 1 thought";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_tool_start
             {
               operation_id = Some req;
@@ -15424,7 +15424,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
               tool_name = "read_file";
               args_preview = Some "a.ml";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_tool_end
             {
               operation_id = Some req;
@@ -15434,16 +15434,16 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
               ok = Some true;
               output_preview = Some "ok";
             })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 1 0) "Attempt 1 partial ")
   in
   let f1 =
-    Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
       (Wire_fleet.Chunk_runtime_attempt_started
          { operation_id = Some req; runtime_id = Some "rt-2"; attempt_index = Some 2 })
       f0
   in
-  let buf1 = Fleet_store.String_map.find keeper f1.chat_streams in
+  let buf1 = Fleet_state.String_map.find keeper f1.chat_streams in
   Alcotest.(check string) "attempt boundary discards unfinished text" "" buf1.text;
   Alcotest.(check string) "attempt boundary discards unfinished thinking" ""
     buf1.thinking;
@@ -15452,31 +15452,31 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   (* Late delta from retired attempt 1 is dropped; attempt 2 text is accepted. *)
   let f2 =
     f1
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 1 0) "STALE_LATE_TEXT")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 0) "Attempt 2 ")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:Wire_chat_journal.Server_text "scope ")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 2) "final.")
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 2 1) "PRECEDING_SCOPE_DROPPED")
   in
-  let buf2 = Fleet_store.String_map.find keeper f2.chat_streams in
+  let buf2 = Fleet_state.String_map.find keeper f2.chat_streams in
   Alcotest.(check string)
     "stale retired and out-of-scope deltas dropped while attempt 2 accepted"
     "Attempt 2 scope final." buf2.text;
   (* Post-RUN_FINISHED late delta is ignored and does not resurrect buffer. *)
   let f3 =
     f2
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (Wire_fleet.Chunk_turn_done
             { operation_id = Some req; turn_ref = None; reply = None })
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:req
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:req
          (delta ~owner:(obs 3 0) "LATE_AFTER_DONE")
   in
-  let buf3 = Fleet_store.String_map.find keeper f3.chat_streams in
+  let buf3 = Fleet_state.String_map.find keeper f3.chat_streams in
   Alcotest.(check string) "late delta after RUN_FINISHED ignored"
     "Attempt 2 scope final." buf3.text;
   Alcotest.(check bool) "buffer stays inactive after late delta" false buf3.active;
@@ -15662,9 +15662,9 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   in
   let fleet =
     m0.fleet
-    |> Fleet_store.apply_shell ~observed_at:t0 shell_stub
-    |> Fleet_store.apply_keepers ~observed_at:t0 ks
-    |> Fleet_store.apply_roster_extras
+    |> Fleet_roster.apply_shell ~observed_at:t0 shell_stub
+    |> Fleet_roster.apply_keepers ~observed_at:t0 ks
+    |> Fleet_roster.apply_roster_extras
          {
            sandbox_profiles = [];
            candle_balances_milli = [];
@@ -15696,31 +15696,31 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   in
   check_turns "absent turn field survives unavailable roster fallback"
     Observed.absent
-    (Fleet_store.apply_shell ~observed_at:t0
+    (Fleet_roster.apply_shell ~observed_at:t0
        (shell_with_turns Observed.absent) m0.fleet);
   check_turns "known roster count stays useful when shell fails"
     (Observed.known ~observed_at:Clock.Mono.zero 4)
     { fleet with shell = failed };
   let reported_zero = Observed.known ~observed_at:t0 0 in
   check_turns "reported zero takes precedence over roster count" reported_zero
-    (Fleet_store.apply_shell ~observed_at:t0
+    (Fleet_roster.apply_shell ~observed_at:t0
        (shell_with_turns reported_zero) fleet);
   (* Stale keeper has only the 48-slots-ago expired boundary slot and a future
      slot: 0 turns in 24h window and 48 zero slots. *)
   Alcotest.(check (option int)) "stale keeper excludes 48-slots-ago and future slots"
     (Some 0)
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"stale-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"stale-keeper" fleet);
   Alcotest.(check bool) "stale keeper sparkline is 48 zeros" true
-    (let sp = Fleet_store.sparkline_24h ~now_unix ~keeper:"stale-keeper" fleet in
+    (let sp = Fleet_roster.sparkline_24h ~now_unix ~keeper:"stale-keeper" fleet in
      List.length sp = 48 && List.for_all (fun v -> Float.equal v 0.0) sp);
   (* Active keeper counts 47-slots-ago boundary (1) + recent slot (2 ok + 1 failed = 3) = 4;
      excludes 48-slots-ago (20), future (9), and rested. *)
   Alcotest.(check (option int))
     "active keeper includes 47-slots-ago & recent, excludes 48-slots-ago & future"
     (Some 4)
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"active-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"active-keeper" fleet);
   let active_spark =
-    Fleet_store.sparkline_24h ~now_unix ~keeper:"active-keeper" fleet
+    Fleet_roster.sparkline_24h ~now_unix ~keeper:"active-keeper" fleet
   in
   Alcotest.(check int) "active sparkline length is 48" 48
     (List.length active_spark);
@@ -15733,34 +15733,34 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
     (List.filteri (fun i _ -> i >= 45) active_spark);
   (* Keeper without pulse returns None / []. *)
   Alcotest.(check (option int)) "no-pulse keeper returns None" None
-    (Fleet_store.keeper_turns_24h ~now_unix ~keeper:"no-pulse-keeper" fleet);
+    (Fleet_roster.keeper_turns_24h ~now_unix ~keeper:"no-pulse-keeper" fleet);
   Alcotest.(check int) "no-pulse keeper sparkline is empty" 0
     (List.length
-       (Fleet_store.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
+       (Fleet_roster.sparkline_24h ~now_unix ~keeper:"no-pulse-keeper" fleet));
   (* Fleet total_turns_24h and company_groups sum only in-window turns. *)
   Alcotest.(check (option int)) "fleet total_turns_24h sums in-window turns only"
-    (Some 4) (Fleet_store.total_turns_24h ~now_unix fleet);
+    (Some 4) (Fleet_roster.total_turns_24h ~now_unix fleet);
   let org_a =
     List.find
       (fun (g : Wire_fleet.company_group) -> String.equal g.company "org-a")
-      (Fleet_store.company_groups ~now_unix fleet)
+      (Fleet_roster.company_groups ~now_unix fleet)
   in
   Alcotest.(check int) "company turns_24h excludes >24h slots" 4 org_a.turns_24h;
   Alcotest.(check int) "company sparkline has 48 aligned slots" 48
     (List.length org_a.sparkline_24h);
   (* Fleet_pulse_wall sorts active-keeper ahead of stale-keeper even though stale
      keeper has more expired turns in its pulse buffer. *)
-  let f_wall = Fleet_store.set_fleet_mode Nav.Fleet_pulse_wall fleet in
+  let f_wall = Fleet_roster.set_fleet_mode Nav.Fleet_pulse_wall fleet in
   let ordered_names =
     List.map
       (fun (k : Wire_fleet.keeper_summary) -> k.name)
-      (Fleet_store.filtered_keepers f_wall)
+      (Fleet_roster.filtered_keepers f_wall)
   in
   Alcotest.(check (list string))
     "Fleet_pulse_wall ranks in-window active keeper first"
     [ "active-keeper"; "no-pulse-keeper"; "stale-keeper" ]
     ordered_names;
-  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_store.total_turns_24h
+  (* Advancing wall clock via Msg.Tick past 24h refreshes BOTH Fleet_roster.total_turns_24h
      AND the cached scorecard (m.fleet.shell.scorecard_24h.turns_24h). *)
   let m1 =
     { m0 with fleet = f_wall } |> Model.sync_effective_scorecard ~now:t0
@@ -15777,7 +15777,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
   let m2, _ = Update.step ~now:t1 m1 (Msg.Tick { wall_unix = future_unix }) in
   Alcotest.(check (option int))
     "Tick advancing >24h drops fleet total_turns_24h to 0" (Some 0)
-    (Fleet_store.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
+    (Fleet_roster.total_turns_24h ~now_unix:m2.freshness.last_wall_unix m2.fleet);
   Alcotest.(check (option int))
     "Tick advancing >24h refreshes cached scorecard turns_24h to 0" (Some 0)
     (scorecard_turns m2)
@@ -16189,8 +16189,8 @@ let test_single_slot_dive_error_target_guards () =
       base with
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper "beta"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "beta"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context =
         Keeper_context_store.set_trace_section ~keeper:"beta"
           Keeper_context_store.Trace_runtime base.keeper_context;
@@ -16398,7 +16398,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       {
         m0 with
         fleet =
-          Fleet_store.apply_roster ~observed_at:t0
+          Fleet_roster.apply_roster ~observed_at:t0
             (roster_of [ sample_keeper "alpha" ])
             m0.fleet;
         nav =
@@ -16455,8 +16455,8 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
       keeper_context =
         Keeper_context_store.set_trace_section ~keeper:"alpha"
           Keeper_context_store.Trace_tool_calls m0.keeper_context;
@@ -16495,7 +16495,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     {
       m_keepers_p1 with
       nav = { m_keepers_p1.nav with pane_index = 0 };
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace m_keepers_p1.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m_keepers_p1.fleet;
     }
   in
   Alcotest.(check bool)
@@ -16553,7 +16553,7 @@ let test_ux_batch2_modals_settings_overlays () =
     {
       m_base with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ k_alpha; k_beta ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ k_alpha; k_beta ]
           m_base.fleet;
     }
   in
@@ -16791,7 +16791,7 @@ let test_ux_batch2_modals_settings_overlays () =
     {
       m_fleet with
       fleet =
-        Fleet_store.apply_keepers ~observed_at:t0 [ k_alpha; k_beta; k_gamma ]
+        Fleet_roster.apply_keepers ~observed_at:t0 [ k_alpha; k_beta; k_gamma ]
           m_fleet.fleet;
     }
   in
@@ -17154,7 +17154,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   (* UX-20: Keepers collapsed company header re-expands via Space and Enter *)
   let k_a = { (sample_keeper "alpha-1") with company = "org-a"; group = Some "org-a" } in
   let k_b = { (sample_keeper "beta-1") with company = "org-b"; group = Some "org-b" } in
-  let fleet0 = Fleet_store.apply_keepers ~observed_at:t0 [ k_a; k_b ] m0.fleet in
+  let fleet0 = Fleet_roster.apply_keepers ~observed_at:t0 [ k_a; k_b ] m0.fleet in
   let m_k =
     {
       m0 with
@@ -17474,7 +17474,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
   let m_k_empty =
     {
       m_k with
-      fleet = Fleet_store.set_filter "no-such-keeper-xyz" m_k.fleet;
+      fleet = Fleet_roster.set_filter "no-such-keeper-xyz" m_k.fleet;
     }
   in
   Alcotest.(check int) "UX-26 Keepers empty filtered roster has 1 focusable pane" 1
@@ -17523,8 +17523,8 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       m_k with
       fleet =
         m_k.fleet
-        |> Fleet_store.select_keeper "alpha-1"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_config;
+        |> Fleet_roster.select_keeper "alpha-1"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_config;
       nav =
         {
           m_k.nav with
@@ -17555,11 +17555,11 @@ let test_ux_batch3_work_keepers_chat_mouse () =
      Model.pane_rects hit-tests 3-pane layout on Left_press. *)
   let f_chat =
     fleet0
-    |> Fleet_store.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-1"
+    |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-1"
   in
   let f_chat = { f_chat with chat_scroll_offset = 5 } in
   let f_chat2 =
-    Fleet_store.apply_chat_stream_chunk ~keeper:"alpha-1"
+    Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1"
       ~request_id:"req-1"
       (Wire_fleet.Chunk_text_delta
          {
@@ -17934,7 +17934,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     m0.infra
     |> Infra_store.set_tab Nav.Infra_activity_logs
     |> Infra_store.apply_log_snapshot [ mk_log 3; mk_log 2; mk_log 1 ]
-    |> Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1
+    |> Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1
   in
   Alcotest.(check int) "UX-32 logs starts at index 1 (seq 2)" 1
     inf_logs.selected_index;
@@ -18157,12 +18157,12 @@ let test_ux_batch4_knowledge_runtime_infra () =
   let k_b = { (sample_keeper "beta-1") with company = "org-live"; group = Some "org-live" } in
   let fl_col =
     m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ k_a; k_b ]
-    |> Fleet_store.toggle_company_collapsed "org-gone"
+    |> Fleet_roster.apply_keepers ~observed_at:t0 [ k_a; k_b ]
+    |> Fleet_roster.toggle_company_collapsed "org-gone"
   in
   Alcotest.(check (option string)) "Collapsed org-gone anchored before live roster refresh"
     (Some "org-gone") fl_col.selected_collapsed_company;
-  let fl_refreshed = Fleet_store.apply_keepers ~observed_at:t0 [ k_b ] fl_col in
+  let fl_refreshed = Fleet_roster.apply_keepers ~observed_at:t0 [ k_b ] fl_col in
   Alcotest.(check (option string)) "Live roster refresh clears ghost selected_collapsed_company"
     None fl_refreshed.selected_collapsed_company
 
@@ -18847,7 +18847,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     (List.length (Cmd.flatten cmds_cut2));
   Alcotest.(check bool) "repeated cursor marks slot Failed non-retryable" true
     (match
-       Fleet_store.cut_reply_for ~keeper:"alpha" ~operation_id:"op-loop"
+       Fleet_transcript_view.cut_reply_for ~keeper:"alpha" ~operation_id:"op-loop"
          m_cut2.fleet
      with
      | Observed.Failed { retryable = false; _ } -> true
@@ -19085,12 +19085,12 @@ let test_ux_sweep_12_fixes () =
     }
   in
   let fleet_chat =
-    Fleet_store.empty
-    |> Fleet_store.apply_roster ~observed_at:t0
+    Fleet_state.empty
+    |> Fleet_roster.apply_roster ~observed_at:t0
          { keepers = [ keeper_alpha ]; unreadable = []; declared = [] }
-    |> Fleet_store.select_keeper "alpha"
-    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha"
+    |> Fleet_roster.select_keeper "alpha"
+    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+    |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha"
          { messages = chat_msgs; next_cursor = None; has_more = false }
   in
   let drafts_focused =
@@ -20492,7 +20492,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let keeper = "alpha-leader" and request_id = "activity-request" in
   let model = Model.initial ~auth_session:Rbac.admin_session ~cols:56 ~rows:20 () in
   let model =
-    { model with fleet = Fleet_store.start_chat_stream ~keeper ~request_id model.fleet }
+    { model with fleet = Fleet_chat_stream.start_chat_stream ~keeper ~request_id model.fleet }
   in
   let apply ?(request_id = request_id) m chunk =
     fst (Update.step ~now:t1 m
@@ -20599,7 +20599,7 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   check_phase "a same-scope prelude leaves the tool result pending"
     (Phase_tool_waiting "Read") (start args_ended 2);
   let next_response = start args_ended 3 in
-  let buffer (m : Model.t) = Fleet_store.String_map.find keeper m.fleet.chat_streams in
+  let buffer (m : Model.t) = Fleet_state.String_map.find keeper m.fleet.chat_streams in
   check_phase "a new prelude clears still-open reasoning from a lost stop"
     Phase_awaiting_turn (start thinking 2);
   let fresh_run = apply model (Wire_fleet.Chunk_run_started { operation_id = None }) in
@@ -20786,10 +20786,10 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         };
       fleet =
         base.fleet
-        |> Fleet_store.select_keeper keeper
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper hist_page
-        |> Fleet_store.apply_turns ~observed_at:t0
+        |> Fleet_roster.select_keeper keeper
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper hist_page
+        |> Fleet_turns.apply_turns ~observed_at:t0
              [ turn_row_of active_turn_no_tail ];
       drafts =
         base.drafts |> Drafts.set_active_keeper keeper |> Drafts.set_focus true;
@@ -20846,7 +20846,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       m1 with
       drafts = Drafts.set_focus false m1.drafts;
       fleet =
-        Fleet_store.apply_turns ~observed_at:t0
+        Fleet_turns.apply_turns ~observed_at:t0
           [ turn_row_of { active_turn_no_tail with lane = Wire_fleet.Lane_maintenance } ]
           m1.fleet;
     }
@@ -20921,7 +20921,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     | None -> false);
   (* 2c. An inactive stale stream (active = false) does not suppress Section_active_turn. *)
   let m2_stale_stream =
-    let stale_buf : Fleet_store.chat_stream_buffer =
+    let stale_buf : Fleet_state.chat_stream_buffer =
       {
         request_id = "old-req-0";
         operation_id = Some "old-req-0";
@@ -20933,7 +20933,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         text = "Earlier unpersisted reply";
         text_ownership = Cut_reply.fresh_ownership;
         thinking = "";
-        model_activity = Fleet_store.empty_model_activity;
+        model_activity = Fleet_chat_stream.empty_model_activity;
         tools = [];
         active_runtime_id = None;
         attempt_index = None;
@@ -20946,7 +20946,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         tool_only_settled = false;
         last_error = None;
         from_observer = false;
-        seen_positions = Fleet_store.Position_set.empty;
+        seen_positions = Fleet_state.Position_set.empty;
         attachments = [];
       }
     in
@@ -20956,7 +20956,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         {
           m2.fleet with
           chat_streams =
-            Fleet_store.String_map.add keeper stale_buf m2.fleet.chat_streams;
+            Fleet_state.String_map.add keeper stale_buf m2.fleet.chat_streams;
         };
     }
   in
@@ -21017,7 +21017,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     {
       m_unfocused with
       fleet =
-        Fleet_store.apply_turns ~observed_at:t1 [ turn_row_of maint_turn ]
+        Fleet_turns.apply_turns ~observed_at:t1 [ turn_row_of maint_turn ]
           m_unfocused.fleet;
     }
   in
@@ -21051,10 +21051,10 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     }
   in
   let fleet_after_roster =
-    Fleet_store.apply_keepers ~observed_at:t1 [ roster_row ] m0.fleet
+    Fleet_roster.apply_keepers ~observed_at:t1 [ roster_row ] m0.fleet
   in
   let refreshed_k =
-    match Fleet_store.find_keeper ~name:keeper fleet_after_roster with
+    match Fleet_state.find_keeper ~name:keeper fleet_after_roster with
     | Some k -> k
     | None -> Alcotest.fail "keeper missing after apply_keepers"
   in
@@ -21063,7 +21063,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     (Option.is_some refreshed_k.active_turn);
   Alcotest.(check bool) "healthy keeper with active_turn reports Health.Working"
     true
-    (match Fleet_store.keeper_live_state refreshed_k with
+    (match Fleet_live_state.keeper_live_state refreshed_k with
     | Health.Working _ -> true
     | Health.Healthy
     | Health.Needs_attention _
@@ -21071,7 +21071,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     | Health.Down _
     | Health.Idle ->
         false);
-  let hc = Fleet_store.fleet_health_counts [ refreshed_k ] in
+  let hc = Fleet_roster.fleet_health_counts [ refreshed_k ] in
   Alcotest.(check int) "fleet_health_counts counts healthy+active_turn as working"
     1 hc.working;
   (* 6. Keeper_turn_changed SSE during Keepers Focus Mode refreshes only for the viewed
@@ -21168,7 +21168,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
           | _ -> false));
   (* 8. Submitting while busy preserves a prior unpersisted stream buffer (tools/text)
      instead of wiping it with start_chat_stream. *)
-  let prior_tool_buf : Fleet_store.chat_stream_buffer =
+  let prior_tool_buf : Fleet_state.chat_stream_buffer =
     {
       request_id = "prior-req";
       operation_id = Some "prior-req";
@@ -21180,7 +21180,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       text = "Prior streamed answer";
       text_ownership = Cut_reply.fresh_ownership;
       thinking = "";
-      model_activity = Fleet_store.empty_model_activity;
+      model_activity = Fleet_chat_stream.empty_model_activity;
       tools =
         [
           {
@@ -21208,7 +21208,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
       tool_only_settled = false;
       last_error = None;
       from_observer = false;
-      seen_positions = Fleet_store.Position_set.empty;
+      seen_positions = Fleet_state.Position_set.empty;
       attachments = [];
     }
   in
@@ -21219,7 +21219,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
         {
           m0.fleet with
           chat_streams =
-            Fleet_store.String_map.add keeper prior_tool_buf m0.fleet.chat_streams;
+            Fleet_state.String_map.add keeper prior_tool_buf m0.fleet.chat_streams;
         };
       drafts = Drafts.insert_text "go on" m0.drafts;
     }
@@ -21227,7 +21227,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   let m_busy_sent, _ =
     Update.execute_action ~now:t1 m0_with_prior Keymap.Submit_followup
   in
-  let kept_buf = Fleet_store.String_map.find keeper m_busy_sent.fleet.chat_streams in
+  let kept_buf = Fleet_state.String_map.find keeper m_busy_sent.fleet.chat_streams in
   Alcotest.(check string)
     "submitting while busy preserves prior stream buffer request_id"
     "prior-req" kept_buf.request_id;
@@ -21235,7 +21235,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     "submitting while busy preserves prior stream tool cards"
     1 (List.length kept_buf.tools);
   (* Completed tools leave the active stream waiting for the response. *)
-  let tool_done_active : Fleet_store.chat_stream_buffer =
+  let tool_done_active : Fleet_state.chat_stream_buffer =
     {
       prior_tool_buf with
       text = "";
@@ -21252,7 +21252,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
           m0.fleet with
           turns = Observed.known ~observed_at:t1 [];
           chat_streams =
-            Fleet_store.String_map.add keeper tool_done_active
+            Fleet_state.String_map.add keeper tool_done_active
               m0.fleet.chat_streams;
         };
     }
@@ -21373,7 +21373,7 @@ let test_host_disk_rereads_infra_sandboxes () =
   let on_alpha_sandbox =
     let m = on Nav.Keepers in
     { m with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m.fleet;
+      fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox m.fleet;
       infra =
         Infra_store.set_keeper_sandbox ~keeper:"alpha"
           (Observed.known ~observed_at:t0 alpha_sandbox) m.infra }
@@ -21453,7 +21453,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
       (Msg.Http_reply { epoch = model.epoch; reply = turns_reply ~started_at:t2 (Ok rows) })
   in
   let reply model rows = fst (reply_step model rows) in
-  let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
+  let active model name = Fleet_state.active_turn_for ~keeper:name model.Model.fleet in
   let presenting model name =
     Option.bind (active model name)
       (fun turn -> Chat_live_phase.live_turn_elapsed ~model ~keeper:name turn)
@@ -21673,7 +21673,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let idle = reply stale_event [ { b with state = Turn_idle }; other ] in
   check_preview "terminal snapshot withdraws the preview" None idle keeper;
   Alcotest.(check (option string)) "control token still comes from the snapshot"
-    (Some "alpha-control") (Fleet_store.chat_control_token_for ~keeper idle.fleet);
+    (Some "alpha-control") (Fleet_turns.chat_control_token_for ~keeper idle.fleet);
   let after_restart = row ~keeper_name:keeper ~token:"restarted-owner" ~ref_id:"trace#4"
       ~revision:1 ~text:"after restart" in
   let check_restart label message =
@@ -21710,8 +21710,8 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
         base with
         fleet =
           base.fleet
-          |> Fleet_store.select_keeper keeper
-          |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+          |> Fleet_roster.select_keeper keeper
+          |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
         nav =
           {
             base.nav with
@@ -21766,7 +21766,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
     | None -> Alcotest.fail "expected an operation interrupt"
   in
   let stream model =
-    Fleet_store.String_map.find keeper model.Model.fleet.chat_streams
+    Fleet_state.String_map.find keeper model.Model.fleet.chat_streams
   in
   let request_id = (stream m_esc_int).request_id in
   Alcotest.(check bool) "Esc targets this chat operation" true
@@ -21941,7 +21941,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
     true (stream m_after_old_receipt).interrupting;
   Alcotest.(check (option string)) "the older result cannot replace the new control token"
     (Some "newer-control")
-    (Fleet_store.chat_control_token_for ~keeper m_after_old_receipt.fleet)
+    (Fleet_turns.chat_control_token_for ~keeper m_after_old_receipt.fleet)
 
 let test_timeout_detail_retryable_and_update_parity () =
   let cases =
@@ -23186,7 +23186,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            reply = roster_reply (Ok (roster_of [ k_paused; k_offline; k_live ]));
          })
   in
-  (* Fleet_store.sort_roster_keepers orders this roster as:
+  (* Fleet_roster.sort_roster_keepers orders this roster as:
      [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6). *)
   (* Move to paused keeper alpha -> [a] emits Keeper_resume immediately *)
   let m_alpha, _ =
@@ -23270,8 +23270,8 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       m_gamma with
       fleet =
         m_gamma.fleet
-        |> Fleet_store.select_keeper "gamma"
-        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+        |> Fleet_roster.select_keeper "gamma"
+        |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
       nav =
         {
           m_gamma.nav with
@@ -24290,8 +24290,8 @@ let test_layer1_input_esc_focus_traps () =
         base with
         fleet =
           base.fleet
-          |> Fleet_store.select_keeper keeper
-          |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat;
+          |> Fleet_roster.select_keeper keeper
+          |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat;
         nav =
           {
             base.nav with
@@ -24796,7 +24796,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
            [ sample_ask ~id:"ask-p" ~keeper:"alpha" () ]
     in
     let fleet =
-      Fleet_store.apply_roster ~observed_at:t0
+      Fleet_roster.apply_roster ~observed_at:t0
         (roster_of [ sample_keeper "alpha" ])
         base.fleet
     in
@@ -24956,9 +24956,9 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let fleet =
       base.fleet
-      |> Fleet_store.apply_roster ~observed_at:t0
+      |> Fleet_roster.apply_roster ~observed_at:t0
            (roster_of [ sample_keeper "alpha" ])
-      |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace
+      |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace
     in
     let keeper_context =
       Keeper_context_store.apply_tool_calls ~observed_at:t0 ~keeper:"alpha"
@@ -25287,7 +25287,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         {
           base with
           nav = { base.nav with workspace = Nav.Keepers };
-          fleet = Fleet_store.set_keeper_dive_tab kt base.fleet;
+          fleet = Fleet_roster.set_keeper_dive_tab kt base.fleet;
         }
       in
       Alcotest.(check bool) "#17: active_menu_target maps keeper tab 1:1" true
@@ -25347,7 +25347,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   in
   let tools_model keepers =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:26 () in
-    let fleet = Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers) base.fleet in
+    let fleet = Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers) base.fleet in
     let runtime =
       {
         (base.runtime
@@ -25468,7 +25468,7 @@ let test_keeper_lifecycle_controls_and_guards () =
            })
     in
     let m_k, _ = Update.step ~now:t0 m_r (Msg.Key_event (char_key "4")) in
-    (* Fleet_store.sort_roster_keepers orders this roster as:
+    (* Fleet_roster.sort_roster_keepers orders this roster as:
        [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6).
        Step Down once so m0 starts on paused keeper alpha. *)
     let m_alpha, _ =
@@ -25633,7 +25633,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         && Health.equal_incident_status inc.status Health.Retried
     | [] -> false);
   (* 1b. offline unpaused (beta) -> Keeper_boot *)
-  let m_beta = { m0 with fleet = Fleet_store.select_keeper "beta" m0.fleet } in
+  let m_beta = { m0 with fleet = Fleet_roster.select_keeper "beta" m0.fleet } in
   let _, cmds_beta =
     Update.step ~now:t0 m_beta (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -25650,7 +25650,7 @@ let test_keeper_lifecycle_controls_and_guards () =
         true
     | _ -> false);
   (* 1c. online running (gamma) -> Keeper_wakeup *)
-  let m_gamma = { m0 with fleet = Fleet_store.select_keeper "gamma" m0.fleet } in
+  let m_gamma = { m0 with fleet = Fleet_roster.select_keeper "gamma" m0.fleet } in
   let _, cmds_gamma =
     Update.step ~now:t0 m_gamma (Msg.Key_event (char_key ~shift:true "W"))
   in
@@ -26299,7 +26299,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   in
   (* Filtered roster: filter='beta' selects beta; [W] boots beta *)
   let m_filt =
-    { m_multi with fleet = Fleet_store.set_filter "beta" m_multi.fleet }
+    { m_multi with fleet = Fleet_roster.set_filter "beta" m_multi.fleet }
   in
   let _, cmds_filt_w =
     Update.step ~now:t0 m_filt (Msg.Key_event (char_key ~shift:true "W"))
@@ -26315,11 +26315,11 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_attn_mode =
     {
       m_multi with
-      fleet = Fleet_store.set_fleet_mode Nav.Fleet_attention m_multi.fleet;
+      fleet = Fleet_roster.set_fleet_mode Nav.Fleet_attention m_multi.fleet;
     }
   in
   let expected_attn_name =
-    match Fleet_store.selected_keeper_summary m_attn_mode.fleet with
+    match Fleet_roster.selected_keeper_summary m_attn_mode.fleet with
     | Some k -> k.name
     | None -> Alcotest.fail "expected selected keeper in Fleet_attention"
   in
@@ -26331,7 +26331,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let m_coll_p0 =
     let fleet =
       m_multi.fleet
-      |> Fleet_store.toggle_company_collapsed "acme"
+      |> Fleet_roster.toggle_company_collapsed "acme"
       |> fun f -> { f with selected_collapsed_company = Some "acme" }
     in
     {
@@ -26384,7 +26384,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let expected_preview =
     Option.map
       (fun (k : Wire_fleet.keeper_summary) -> k.name)
-      (Fleet_store.selected_keeper_summary m_coll_p1.fleet)
+      (Fleet_roster.selected_keeper_summary m_coll_p1.fleet)
   in
   Alcotest.(check (option string))
     "Collapsed company on Pane 1 Preview targets selected_keeper_summary"
@@ -27361,10 +27361,10 @@ let test_slash_popup_navigation_stays_with_its_query () =
       workspace_sha256 = Some "abc"; instance_id = Some "inst-1" }
   in
   let fleet =
-    Fleet_store.apply_keepers ~observed_at:t0
+    Fleet_roster.apply_keepers ~observed_at:t0
       [ sample_keeper "alpha"; sample_keeper "alpha-dev"; sample_keeper "beta" ]
       base.fleet
-    |> Fleet_store.select_keeper "beta"
+    |> Fleet_roster.select_keeper "beta"
   in
   let draft text cursor : Model.t =
     { base with
@@ -27553,9 +27553,9 @@ let test_hidden_score_command () =
           pane_index = 0;
         };
       fleet =
-        Fleet_store.empty
-        |> Fleet_store.select_keeper "alpha"
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha" page;
+        Fleet_state.empty
+        |> Fleet_roster.select_keeper "alpha"
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper:"alpha" page;
     }
   in
   let run (m : Model.t) raw =
@@ -27645,7 +27645,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let base = Model.initial ~auth_session:Rbac.admin_session () in
   let snapshot state =
     let row : Wire_fleet.keeper_turn_row = { keeper_name = keeper; chat_control_token = None; state } in
-    Fleet_store.apply_turns ~observed_at:t0 [row] base.fleet
+    Fleet_turns.apply_turns ~observed_at:t0 [row] base.fleet
   in
   let badge_matches m glyph tone =
     match snd (Chat_live_phase.live_chat_phase_badges ~model:m ~keeper) with
@@ -27654,8 +27654,8 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   in
   let draining =
     snapshot Wire_fleet.Turn_idle
-    |> Fleet_store.start_chat_stream ~keeper ~request_id
-    |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id (Wire_fleet.Chunk_run_started { operation_id = None })
+    |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id
+    |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id (Wire_fleet.Chunk_run_started { operation_id = None })
   in
   let m = { base with fleet = draining } in
   Alcotest.(check bool) "a draining chat is awaiting its response" true
@@ -27670,7 +27670,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   in
   let with_stream turn =
     snapshot (Wire_fleet.Turn_active turn)
-    |> Fleet_store.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
+    |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper ~operation_id:request_id ~position:None
          (Wire_fleet.Chunk_run_started { operation_id = Some request_id })
   in
   let fleet = with_stream observed in
@@ -27684,7 +27684,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
      | Some (_, tone, _) -> tone = Theme.Status_ai
      | None -> false);
   Alcotest.(check bool) "a stale prefill cannot replace the stream wait" true
-    (badge_matches { base with fleet = Fleet_store.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
+    (badge_matches { base with fleet = Fleet_transcript_view.mark_stale_all fleet } Glyph.Live_idle Theme.Status_active);
   let other_lane = with_stream { observed with lane = Wire_fleet.Lane_proactive } in
   Alcotest.(check bool) "another lane cannot replace the chat stream wait" true
     (badge_matches { base with fleet = other_lane } Glyph.Live_idle Theme.Status_active);
@@ -27697,7 +27697,7 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
       let fleet = snapshot (Wire_fleet.Turn_active { turn with preview = Some preview }) in
       Alcotest.(check bool) "the current owner reports a fresh attempt requiring attention" true
         (badge_matches { base with fleet } Glyph.Action_required Theme.Status_attention);
-      let stale = { base with fleet = Fleet_store.mark_stale_all fleet } in
+      let stale = { base with fleet = Fleet_transcript_view.mark_stale_all fleet } in
       Alcotest.(check bool) "a retained attempt has historical provenance" true
         (badge_matches stale Glyph.Live_idle Theme.Status_historical))
     [{ preview with activity = Wire_fleet.Preview_failed }; { preview with preparation = Some rejected }]
@@ -27705,25 +27705,25 @@ let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
 let ko phrase = Say.resolve Say.Lang_ko phrase
 
 let kind_name = function
-  | Fleet_store.Open_tool_running -> "tool running"
-  | Fleet_store.Open_tool_called -> "tool called"
-  | Fleet_store.Open_prefill -> "prefill"
-  | Fleet_store.Open_reasoning -> "reasoning"
-  | Fleet_store.Open_answer -> "answer"
-  | Fleet_store.Open_nothing_yet -> "nothing yet"
-  | Fleet_store.Open_nothing -> "nothing"
+  | Fleet_live_state.Open_tool_running -> "tool running"
+  | Fleet_live_state.Open_tool_called -> "tool called"
+  | Fleet_live_state.Open_prefill -> "prefill"
+  | Fleet_live_state.Open_reasoning -> "reasoning"
+  | Fleet_live_state.Open_answer -> "answer"
+  | Fleet_live_state.Open_nothing_yet -> "nothing yet"
+  | Fleet_live_state.Open_nothing -> "nothing"
 
 let test_open_work_of_preview_names_what_is_open () =
   let prefill = Wire_fleet.Channel_prefill { processed_tokens = 16; total_tokens = 26 } in
   let prefill_work =
-    Fleet_store.open_work_of_preview
+    Fleet_live_state.open_work_of_preview
       (preview_reporting (Some [ open_response prefill 5.0 ]) None)
   in
   Alcotest.(check (option string)) "prefill is open work before output"
     (Some "prefill")
-    (Option.map (fun (work : Fleet_store.open_work) -> kind_name work.kind) prefill_work);
+    (Option.map (fun (work : Fleet_live_state.open_work) -> kind_name work.kind) prefill_work);
   (match
-     Fleet_store.open_work_of_preview
+     Fleet_live_state.open_work_of_preview
        (preview_reporting
           (Some [ open_response Wire_fleet.Channel_none 5.0; open_tool "Execute" Wire_fleet.Tool_executing 12.0 ])
           None)
@@ -27734,15 +27734,15 @@ let test_open_work_of_preview_names_what_is_open () =
         ("tool running", Some 12.0) (kind_name kind, since_unix)
   | None -> Alcotest.fail "the server reported open work");
   let legacy activity =
-    Fleet_store.open_work_of_preview
+    Fleet_live_state.open_work_of_preview
       (preview_reporting ~activity None (Some "Read"))
-    |> Option.map (fun (work : Fleet_store.open_work) -> ko work.phrase)
+    |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a server that does not report the open work" None
     (legacy Wire_fleet.Preview_tool_observed);
   let of_activity activity =
-    Fleet_store.open_work_of_preview (preview_reporting ~activity (Some []) None)
-    |> Option.map (fun (work : Fleet_store.open_work) -> ko work.phrase)
+    Fleet_live_state.open_work_of_preview (preview_reporting ~activity (Some []) None)
+    |> Option.map (fun (work : Fleet_live_state.open_work) -> ko work.phrase)
   in
   Alcotest.(check (option string)) "a failed attempt is not open work" None
     (of_activity Wire_fleet.Preview_failed);
@@ -27890,8 +27890,8 @@ let discord_reply_form content =
       nav = { start.nav with workspace = Nav.Keepers; zoomed = true };
       fleet =
         start.fleet
-        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
-        |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+        |> Fleet_roster.apply_keepers ~observed_at:t0 [ sample_keeper keeper ]
+        |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
              { messages = [ row ]; has_more = false; next_cursor = None };
       server_identity =
         { start.server_identity with workspace =
@@ -29015,8 +29015,8 @@ let test_keeper_failing_since () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers)
-        |> Fleet_store.apply_roster_extras extras;
+        |> Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers)
+        |> Fleet_roster.apply_roster_extras extras;
     }
   in
   let since_of name = Model.keeper_failing_since ~name m in
@@ -29086,8 +29086,8 @@ let test_keeper_turn_failure_streak () =
       m0 with
       fleet =
         m0.fleet
-        |> Fleet_store.apply_roster ~observed_at:t0 (roster_of keepers)
-        |> Fleet_store.apply_roster_extras extras;
+        |> Fleet_roster.apply_roster ~observed_at:t0 (roster_of keepers)
+        |> Fleet_roster.apply_roster_extras extras;
     }
   in
   let streak_of name = Model.keeper_turn_failure_streak ~name m in
@@ -31019,8 +31019,8 @@ let () =
                     { m0.server_identity with workspace = Some ws };
                   fleet =
                     m0.fleet
-                    |> Fleet_store.select_keeper "alpha"
-                    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_trace;
+                    |> Fleet_roster.select_keeper "alpha"
+                    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace;
                   nav =
                     {
                       m0.nav with
@@ -33569,7 +33569,7 @@ let () =
                     {
                       m1.fleet with
                       interrupting_turn_tokens =
-                        Fleet_store.String_map.singleton "alpha" "itok-stale";
+                        Fleet_state.String_map.singleton "alpha" "itok-stale";
                     };
                   runtime =
                     {
@@ -33600,7 +33600,7 @@ let () =
               Alcotest.(check bool) "epoch incremented on new instance_id" true
                 (not (Epoch.equal m_busy.epoch m_next.epoch));
               Alcotest.(check bool) "interrupting_turn_tokens cleared" true
-                (Fleet_store.String_map.is_empty m_next.fleet.interrupting_turn_tokens);
+                (Fleet_state.String_map.is_empty m_next.fleet.interrupting_turn_tokens);
               Alcotest.(check bool) "mcp_call_form cleared" true
                 (Option.is_none m_next.runtime.mcp_call_form);
               Alcotest.(check bool) "loading mcp_call_result cleared to Absent" true
@@ -34131,10 +34131,10 @@ let () =
                 {
                   base with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper keeper; sample_keeper "beta-2" ]
                       base.fleet
-                    |> Fleet_store.select_keeper keeper;
+                    |> Fleet_roster.select_keeper keeper;
                   nav =
                     {
                       base.nav with
@@ -34346,7 +34346,7 @@ let () =
                 {
                   m_full_cont with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"req-live-9"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-live-9"
                       m_full_cont.fleet;
                 }
               in
@@ -34382,7 +34382,7 @@ let () =
                      | _ -> false)
                    (tool_result_gets cmds_ready));
               let live_buf =
-                Fleet_store.String_map.find keeper m_ready.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_ready.fleet.chat_streams
               in
               Alcotest.(check (option string))
                 "active_tool_call retains execution_id" (Some "ex-live-9")
@@ -34426,7 +34426,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace m0.fleet;
                   keeper_context = kc;
                 }
               in
@@ -35203,10 +35203,10 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper "alpha"; sample_keeper "beta" ]
                       m0.fleet
-                    |> Fleet_store.select_keeper "alpha";
+                    |> Fleet_roster.select_keeper "alpha";
                   runtime =
                     {
                       m0.runtime with
@@ -35254,9 +35254,9 @@ let () =
                   nav = { m_n.nav with workspace = Nav.Keepers; zoomed = true };
                   fleet =
                     m_n.fleet
-                    |> Fleet_store.select_keeper "alpha"
-                    |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                    |> Fleet_store.apply_turns ~observed_at:t0
+                    |> Fleet_roster.select_keeper "alpha"
+                    |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                    |> Fleet_turns.apply_turns ~observed_at:t0
                          [
                            {
                              keeper_name = "alpha";
@@ -35339,7 +35339,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_identity base.fleet;
                   keeper_context = kc_with_url;
                 }
               in
@@ -35358,7 +35358,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_config base.fleet;
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_config base.fleet;
                 }
               in
               let m_cfg_a, _ = step_k m_cfg_p1 (char_key "a") in
@@ -35466,10 +35466,10 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.apply_keepers ~observed_at:t0
+                    Fleet_roster.apply_keepers ~observed_at:t0
                       [ sample_keeper "alpha"; sample_keeper "beta" ]
                       m0.fleet
-                    |> Fleet_store.select_keeper "alpha";
+                    |> Fleet_roster.select_keeper "alpha";
                 }
               in
               (* 1. [t] and { / } switch Trace sections cleanly without overloading [v] *)
@@ -35477,7 +35477,7 @@ let () =
                 {
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
-                  fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_trace base.fleet;
+                  fleet = Fleet_roster.set_keeper_dive_tab Nav.Keeper_trace base.fleet;
                 }
               in
               let m_tr_v1, _ = step_k m_tr0 (char_key "v") in
@@ -35630,7 +35630,7 @@ let () =
                   base with
                   nav = { base.nav with workspace = Nav.Keepers; pane_index = 1 };
                   fleet =
-                    Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox
+                    Fleet_roster.set_keeper_dive_tab Nav.Keeper_work_sandbox
                       base.fleet;
                 }
               in
@@ -36682,15 +36682,15 @@ let () =
               let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let fleet =
                 m0.fleet
-                |> Fleet_store.apply_keepers ~observed_at:t0
+                |> Fleet_roster.apply_keepers ~observed_at:t0
                      [ sample_keeper "alpha" ]
-                |> Fleet_store.select_keeper "alpha"
+                |> Fleet_roster.select_keeper "alpha"
               in
               let zoomed_h_for tab =
                 let m =
                   {
                     m0 with
-                    fleet = Fleet_store.set_keeper_dive_tab tab fleet;
+                    fleet = Fleet_roster.set_keeper_dive_tab tab fleet;
                     nav = { m0.nav with workspace = Nav.Keepers; zoomed = true };
                   }
                 in
@@ -36955,14 +36955,14 @@ let () =
                      })
               in
               let tools =
-                match Fleet_store.String_map.find_opt "alpha" m_s4.fleet.chat_streams with
+                match Fleet_state.String_map.find_opt "alpha" m_s4.fleet.chat_streams with
                 | Some buf -> buf.tools
                 | None -> Alcotest.fail "missing alpha chat stream"
               in
               let find_label name =
                 match
                   List.find_opt
-                    (fun (tc : Fleet_store.active_tool_call) ->
+                    (fun (tc : Fleet_state.active_tool_call) ->
                       String.equal tc.tool_name name)
                     tools
                 with
@@ -36987,14 +36987,14 @@ let () =
                      })
               in
               let tools_after =
-                match Fleet_store.String_map.find_opt "alpha" m_s5.fleet.chat_streams with
+                match Fleet_state.String_map.find_opt "alpha" m_s5.fleet.chat_streams with
                 | Some buf -> buf.tools
                 | None -> Alcotest.fail "missing alpha chat stream after unmatched settle"
               in
               let find_label_after name =
                 match
                   List.find_opt
-                    (fun (tc : Fleet_store.active_tool_call) ->
+                    (fun (tc : Fleet_state.active_tool_call) ->
                       String.equal tc.tool_name name)
                     tools_after
                 with
@@ -37070,11 +37070,11 @@ let () =
                 in
                 let fleet =
                   m.fleet
-                  |> Fleet_store.apply_keepers ~observed_at:t0
+                  |> Fleet_roster.apply_keepers ~observed_at:t0
                        [ sample_keeper keeper ]
-                  |> Fleet_store.select_keeper keeper
-                  |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                  |> Fleet_store.update_chat_control_token ~keeper ~token:"ctrl-1"
+                  |> Fleet_roster.select_keeper keeper
+                  |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                  |> Fleet_turns.update_chat_control_token ~keeper ~token:"ctrl-1"
                 in
                 {
                   m with
@@ -37113,7 +37113,7 @@ let () =
                         { operation_id = Some "op-ghost"; turn_ref = None; reply = None }))
               in
               Alcotest.(check bool) "lone observer RUN_FINISHED spawns no ghost buffer"
-                true (Fleet_store.String_map.is_empty m_ghost1.fleet.chat_streams);
+                true (Fleet_state.String_map.is_empty m_ghost1.fleet.chat_streams);
               Alcotest.(check int) "lone observer RUN_FINISHED emits no cmds" 0
                 (List.length (Cmd.flatten cmds_ghost1));
               let m_ghost2, _ =
@@ -37128,7 +37128,7 @@ let () =
                         }))
               in
               Alcotest.(check bool) "lone observer reply_details spawns no ghost buffer"
-                true (Fleet_store.String_map.is_empty m_ghost2.fleet.chat_streams);
+                true (Fleet_state.String_map.is_empty m_ghost2.fleet.chat_streams);
               (* 2. Observer frames stream live text/thinking/tools without direct POST. *)
               let m1, _ =
                 step_observer m0 ~operation_id:"op-obs-1" ~seq:(Some 1)
@@ -37185,7 +37185,7 @@ let () =
                           owner = Wire_chat_journal.Server_text;
                         }))
               in
-              let obs_buf = Fleet_store.String_map.find keeper m5.fleet.chat_streams in
+              let obs_buf = Fleet_state.String_map.find keeper m5.fleet.chat_streams in
               Alcotest.(check bool) "observer buffer marked from_observer" true
                 obs_buf.from_observer;
               Alcotest.(check bool) "observer buffer active while streaming" true
@@ -37215,7 +37215,7 @@ let () =
                      (Wire_fleet.Chunk_turn_done
                         { operation_id = Some "op-obs-1"; turn_ref = None; reply = None }))
               in
-              let obs_done = Fleet_store.String_map.find keeper m6.fleet.chat_streams in
+              let obs_done = Fleet_state.String_map.find keeper m6.fleet.chat_streams in
               Alcotest.(check bool) "observer RUN_FINISHED sets active = false" false
                 obs_done.active;
               Alcotest.(check bool) "observer RUN_FINISHED sets ended = true" true
@@ -37255,7 +37255,7 @@ let () =
                 {
                   m6 with
                   fleet =
-                    Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                    Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                       { messages = [ persisted_row ]; has_more = false; next_cursor = None }
                       m6.fleet;
                 }
@@ -37275,7 +37275,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"op-dir-1"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"op-dir-1"
                       m0.fleet;
                 }
               in
@@ -37313,7 +37313,7 @@ let () =
                      (Wire_fleet.Chunk_turn_done
                         { operation_id = Some "op-dir-1"; turn_ref = None; reply = None }))
               in
-              let dir_buf = Fleet_store.String_map.find keeper m_dir3.fleet.chat_streams in
+              let dir_buf = Fleet_state.String_map.find keeper m_dir3.fleet.chat_streams in
               Alcotest.(check string)
                 "simultaneous observer frame does not double-append active direct stream"
                 "Direct" dir_buf.text;
@@ -37347,12 +37347,12 @@ let () =
                 {
                   m_race1 with
                   fleet =
-                    Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                    Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                       { messages = [ race_row ]; has_more = false; next_cursor = None }
                       m_race1.fleet;
                 }
               in
-              let race_buf = Fleet_store.String_map.find keeper m_race2.fleet.chat_streams in
+              let race_buf = Fleet_state.String_map.find keeper m_race2.fleet.chat_streams in
               Alcotest.(check bool)
                 "persisted history racing ahead retires active observer buffer" false
                 race_buf.active;
@@ -37382,11 +37382,11 @@ let () =
                 in
                 let fleet =
                   m.fleet
-                  |> Fleet_store.apply_keepers ~observed_at:t0
+                  |> Fleet_roster.apply_keepers ~observed_at:t0
                        [ sample_keeper keeper ]
-                  |> Fleet_store.select_keeper keeper
-                  |> Fleet_store.set_keeper_dive_tab Nav.Keeper_chat
-                  |> Fleet_store.update_chat_control_token ~keeper ~token:"ctrl-1"
+                  |> Fleet_roster.select_keeper keeper
+                  |> Fleet_roster.set_keeper_dive_tab Nav.Keeper_chat
+                  |> Fleet_turns.update_chat_control_token ~keeper ~token:"ctrl-1"
                 in
                 {
                   m with
@@ -37462,15 +37462,15 @@ let () =
                        owner = Wire_chat_journal.Server_text;
                      })
               in
-              let buf_d1 = Fleet_store.String_map.find keeper m_d1.fleet.chat_streams in
+              let buf_d1 = Fleet_state.String_map.find keeper m_d1.fleet.chat_streams in
               Alcotest.(check bool) "direct seq=1 recorded in seen_positions" true
-                (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_d1.seen_positions);
+                (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:1) buf_d1.seen_positions);
               Alcotest.(check bool) "direct stream terminal_seen=false before terminal"
                 false buf_d1.terminal_seen;
               (* One event can produce several frames: a second frame of a
                  seen event is new, the same position again is not. *)
               let text_of fleet =
-                (Fleet_store.String_map.find keeper fleet.Fleet_store.chat_streams).text
+                (Fleet_state.String_map.find keeper fleet.Fleet_state.chat_streams).text
               in
               let second_frame = { Chat_frame_position.seq = 1; index = 1 } in
               let more =
@@ -37482,14 +37482,14 @@ let () =
                   }
               in
               let with_second =
-                Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                Fleet_chat_stream.apply_chat_stream_chunk ~position:second_frame ~keeper
                   ~request_id:req_id more m_d1.fleet
               in
               Alcotest.(check string) "another frame of a seen event applies" "Hello"
                 (text_of with_second);
               Alcotest.(check string) "the same position again is a duplicate" "Hello"
                 (text_of
-                   (Fleet_store.apply_chat_stream_chunk ~position:second_frame ~keeper
+                   (Fleet_chat_stream.apply_chat_stream_chunk ~position:second_frame ~keeper
                       ~request_id:req_id more with_second));
               let m_eof, _ =
                 Update.step ~now:t0 m_d1
@@ -37502,7 +37502,7 @@ let () =
                        result = Error (Msg.Transport Health.Stream_eof);
                      })
               in
-              let buf_eof = Fleet_store.String_map.find keeper m_eof.fleet.chat_streams in
+              let buf_eof = Fleet_state.String_map.find keeper m_eof.fleet.chat_streams in
               Alcotest.(check bool) "transport EOF sets active=false" false buf_eof.active;
               Alcotest.(check bool) "transport EOF sets ended=true" true buf_eof.ended;
               Alcotest.(check bool) "transport EOF keeps terminal_seen=false" false
@@ -37520,7 +37520,7 @@ let () =
                      })
               in
               let buf_obs_dup =
-                Fleet_store.String_map.find keeper m_obs_dup.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_obs_dup.fleet.chat_streams
               in
               Alcotest.(check string) "observer dup seq=1 after EOF does not double-append"
                 "Hel" buf_obs_dup.text;
@@ -37536,7 +37536,7 @@ let () =
                        owner = Wire_chat_journal.Server_text;
                      })
               in
-              let buf_obs2 = Fleet_store.String_map.find keeper m_obs2.fleet.chat_streams in
+              let buf_obs2 = Fleet_state.String_map.find keeper m_obs2.fleet.chat_streams in
               Alcotest.(check bool) "handoff flips from_observer=true" true
                 buf_obs2.from_observer;
               Alcotest.(check bool) "handoff restores active=true" true buf_obs2.active;
@@ -37598,7 +37598,7 @@ let () =
                   (Wire_fleet.Chunk_turn_done
                      { operation_id = Some op_eof; turn_ref = None; reply = None })
               in
-              let buf_obs4 = Fleet_store.String_map.find keeper m_obs4.fleet.chat_streams in
+              let buf_obs4 = Fleet_state.String_map.find keeper m_obs4.fleet.chat_streams in
               Alcotest.(check int) "observer tool_start applied after handoff" 1
                 (List.length buf_obs4.tools);
               Alcotest.(check bool) "observer turn_done sets active=false" false
@@ -37627,7 +37627,7 @@ let () =
                      })
               in
               let buf_obs_late =
-                Fleet_store.String_map.find keeper m_obs_late.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_obs_late.fleet.chat_streams
               in
               Alcotest.(check string) "late observer delta after terminal_seen ignored"
                 "Hello" buf_obs_late.text;
@@ -37636,8 +37636,8 @@ let () =
               (* Direct finish_chat_stream with error clears last_error on observer takeover. *)
               let fleet_err_takeover =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-err-eof"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-eof"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-err-eof";
@@ -37646,9 +37646,9 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.finish_chat_stream ~keeper ~request_id:"req-err-eof"
+                |> Fleet_chat_stream.finish_chat_stream ~keeper ~request_id:"req-err-eof"
                      ~error:(Some "socket reset")
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-eof" ~position:(Some (Chat_frame_position.first ~seq:10))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37658,7 +37658,7 @@ let () =
                         })
               in
               let buf_err_takeover =
-                Fleet_store.String_map.find keeper fleet_err_takeover.chat_streams
+                Fleet_state.String_map.find keeper fleet_err_takeover.chat_streams
               in
               Alcotest.(check (option string))
                 "observer takeover clears transport last_error" None
@@ -37669,8 +37669,8 @@ let () =
                  -> observer takeover cleanly resumes without duplicate seq. *)
               let fleet_detached =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-det-1"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-det-1";
@@ -37679,7 +37679,7 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-det-1"
                      ~position:(Chat_frame_position.first ~seq:1)
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37687,10 +37687,10 @@ let () =
                           delta = "Before ";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.detach_chat_streams
+                |> Fleet_chat_stream.detach_chat_streams
               in
               let buf_det0 =
-                Fleet_store.String_map.find keeper fleet_detached.chat_streams
+                Fleet_state.String_map.find keeper fleet_detached.chat_streams
               in
               Alcotest.(check bool) "detach_chat_streams sets active=false" false
                 buf_det0.active;
@@ -37700,7 +37700,7 @@ let () =
                 buf_det0.terminal_seen;
               let fleet_det_resumed =
                 fleet_detached
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37708,7 +37708,7 @@ let () =
                           delta = "Before ";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-det-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37718,7 +37718,7 @@ let () =
                         })
               in
               let buf_det1 =
-                Fleet_store.String_map.find keeper fleet_det_resumed.chat_streams
+                Fleet_state.String_map.find keeper fleet_det_resumed.chat_streams
               in
               Alcotest.(check bool) "observer takes over detached direct stream" true
                 buf_det1.from_observer;
@@ -37733,7 +37733,7 @@ let () =
                 {
                   m0 with
                   fleet =
-                    Fleet_store.start_chat_stream ~keeper ~request_id:"req-term-1"
+                    Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-term-1"
                       m0.fleet;
                 }
               in
@@ -37767,7 +37767,7 @@ let () =
                      })
               in
               let buf_term3 =
-                Fleet_store.String_map.find keeper m_term3.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_term3.fleet.chat_streams
               in
               Alcotest.(check bool) "direct turn_done sets terminal_seen=true" true
                 buf_term3.terminal_seen;
@@ -37781,7 +37781,7 @@ let () =
                      })
               in
               let buf_term_obs =
-                Fleet_store.String_map.find keeper m_term_obs.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_term_obs.fleet.chat_streams
               in
               Alcotest.(check string)
                 "observer delta after direct Chunk_turn_done is ignored"
@@ -37798,8 +37798,8 @@ let () =
               (* Direct Chunk_error also sets terminal_seen=true and blocks observer replay. *)
               let fleet_err_term =
                 m0.fleet
-                |> Fleet_store.start_chat_stream ~keeper ~request_id:"req-err-term"
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
                      (Wire_fleet.Chunk_accepted
                         {
                           operation_id = "op-err-term";
@@ -37808,14 +37808,14 @@ let () =
                           interactive_outcome = None;
                           control_token = None;
                         })
-                |> Fleet_store.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
+                |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-err-term"
                      (Wire_fleet.Chunk_error
                         {
                           operation_id = Some "op-err-term";
                           code = Some "failed";
                           message = "boom";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-err-term" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37825,7 +37825,7 @@ let () =
                         })
               in
               let buf_err_term =
-                Fleet_store.String_map.find keeper fleet_err_term.chat_streams
+                Fleet_state.String_map.find keeper fleet_err_term.chat_streams
               in
               Alcotest.(check bool) "direct Chunk_error sets terminal_seen=true" true
                 buf_err_term.terminal_seen;
@@ -37842,7 +37842,7 @@ let () =
                      })
               in
               let buf_new_op =
-                Fleet_store.String_map.find keeper m_new_op.fleet.chat_streams
+                Fleet_state.String_map.find keeper m_new_op.fleet.chat_streams
               in
               Alcotest.(check bool) "observer takes over for different op when direct inactive"
                 true buf_new_op.from_observer;
@@ -37870,13 +37870,13 @@ let () =
               in
               let fleet_eof_hist =
                 m_eof.fleet
-                |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper
+                |> Fleet_chat_stream.apply_chat_history ~observed_at:t0 ~keeper
                      {
                        messages = [ persisted_eof_row ];
                        has_more = false;
                        next_cursor = None;
                      }
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:op_eof ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37886,7 +37886,7 @@ let () =
                         })
               in
               let buf_eof_hist =
-                Fleet_store.String_map.find keeper fleet_eof_hist.chat_streams
+                Fleet_state.String_map.find keeper fleet_eof_hist.chat_streams
               in
               Alcotest.(check bool)
                 "persisted history terminal sets terminal_seen=true on EOF buffer" true
@@ -37898,36 +37898,36 @@ let () =
                  KEEPER_RUNTIME_ATTEMPT_STARTED for all siblings and retires
                  cleanly against primary's persisted Terminal_result row. *)
               let fleet_batch =
-                Fleet_store.empty
+                Fleet_state.empty
                 (* seq 0: RUN_STARTED for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-1" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-2" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-batch-3" })
                 (* seq 1: KEEPER_CHAT_BATCH_BOUND for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-1";
                           execution_id = "op-batch-1";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
                           operation_id = "op-batch-2";
                           execution_id = "op-batch-1";
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_batch_bound
                         {
@@ -37935,7 +37935,7 @@ let () =
                           execution_id = "op-batch-1";
                         })
                 (* seq 2: KEEPER_RUNTIME_ATTEMPT_STARTED for all 3 members *)
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-1" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -37943,7 +37943,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-2" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -37951,7 +37951,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_runtime_attempt_started
                         {
@@ -37959,7 +37959,7 @@ let () =
                           runtime_id = Some "rt-1";
                           attempt_index = Some 1;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_text_delta
                         {
@@ -37967,7 +37967,7 @@ let () =
                           delta = "Batch reply";
                           owner = Wire_chat_journal.Server_text;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-batch-3" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
@@ -37977,7 +37977,7 @@ let () =
                         })
               in
               let buf_batch =
-                Fleet_store.String_map.find keeper fleet_batch.chat_streams
+                Fleet_state.String_map.find keeper fleet_batch.chat_streams
               in
               Alcotest.(check (option string))
                 "3-member batch preserves primary execution_id across attempt start"
@@ -38003,12 +38003,12 @@ let () =
                  connector turn ignores discarded diagnostic prose and retires cleanly
                  once its tool row is in history. *)
               let fleet_tool_only =
-                Fleet_store.empty
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                Fleet_state.empty
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:0))
                      (Wire_fleet.Chunk_run_started
                         { operation_id = Some "op-ext-effect" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:1))
                      (Wire_fleet.Chunk_tool_start
                         {
@@ -38019,7 +38019,7 @@ let () =
                           tool_name = "masc_surface_post";
                           args_preview = None;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:2))
                      (Wire_fleet.Chunk_reply_details
                         {
@@ -38028,11 +38028,11 @@ let () =
                           turn_outcome = Some "external_effect_completed";
                           turn_ref = None;
                         })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:3))
                      (Wire_fleet.Chunk_external_effect_completed
                         { operation_id = Some "op-ext-effect" })
-                |> Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                |> Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                      ~operation_id:"op-ext-effect" ~position:(Some (Chat_frame_position.first ~seq:4))
                      (Wire_fleet.Chunk_turn_done
                         {
@@ -38042,7 +38042,7 @@ let () =
                         })
               in
               let buf_tool_only =
-                Fleet_store.String_map.find keeper fleet_tool_only.chat_streams
+                Fleet_state.String_map.find keeper fleet_tool_only.chat_streams
               in
               Alcotest.(check string)
                 "terminal_effect_settled does not copy discarded diagnostic prose"
@@ -38066,15 +38066,15 @@ let () =
                 true
                 (Chat_live_phase.stream_reply_already_persisted
                    [ persisted_tool_row ] buf_tool_only);
-              (* (e) seen_positions stays bounded at Fleet_store.max_seen_positions by pruning oldest. *)
+              (* (e) seen_positions stays bounded at Fleet_chat_stream.max_seen_positions by pruning oldest. *)
               let overflow = 10 in
-              let total_seqs = Fleet_store.max_seen_positions + overflow in
+              let total_seqs = Fleet_chat_stream.max_seen_positions + overflow in
               let fleet_bounded =
                 let rec loop i fl =
                   if i > total_seqs then fl
                   else
                     let fl' =
-                      Fleet_store.apply_observer_chat_stream_chunk ~keeper
+                      Fleet_chat_stream.apply_observer_chat_stream_chunk ~keeper
                         ~operation_id:"op-bounded" ~position:(Some (Chat_frame_position.first ~seq:i))
                         (Wire_fleet.Chunk_text_delta
                            {
@@ -38089,15 +38089,15 @@ let () =
                 loop 1 m0.fleet
               in
               let buf_bounded =
-                Fleet_store.String_map.find keeper fleet_bounded.chat_streams
+                Fleet_state.String_map.find keeper fleet_bounded.chat_streams
               in
               Alcotest.(check int) "seen_positions cardinal capped at max_seen_positions"
-                Fleet_store.max_seen_positions
-                (Fleet_store.Position_set.cardinal buf_bounded.seen_positions);
+                Fleet_chat_stream.max_seen_positions
+                (Fleet_state.Position_set.cardinal buf_bounded.seen_positions);
               Alcotest.(check bool) "oldest seq pruned when exceeding max_seen_positions"
-                false (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);
+                false (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:1) buf_bounded.seen_positions);
               Alcotest.(check bool) "newest seq retained when exceeding max_seen_positions"
-                true (Fleet_store.Position_set.mem (Chat_frame_position.first ~seq:total_seqs) buf_bounded.seen_positions));
+                true (Fleet_state.Position_set.mem (Chat_frame_position.first ~seq:total_seqs) buf_bounded.seen_positions));
           Alcotest.test_case
             "R4 hygiene: error reason ANSI scrub and btw_max_scroll scrubbed height"
             `Quick (fun () ->
@@ -38239,11 +38239,11 @@ let () =
                      })
               in
               let par_tools =
-                (Fleet_store.String_map.find keeper m3.fleet.chat_streams).tools
+                (Fleet_state.String_map.find keeper m3.fleet.chat_streams).tools
               in
               let label_of id =
                 (List.find
-                   (fun (c : Fleet_store.active_tool_call) ->
+                   (fun (c : Fleet_state.active_tool_call) ->
                      String.equal c.tool_use_id id)
                    par_tools)
                   .progress_label
@@ -38311,12 +38311,12 @@ let () =
                      })
               in
               let resumed_tools =
-                (Fleet_store.String_map.find keeper m_resumed.fleet.chat_streams)
+                (Fleet_state.String_map.find keeper m_resumed.fleet.chat_streams)
                   .tools
               in
               let state_of id =
                 (List.find
-                   (fun (c : Fleet_store.active_tool_call) ->
+                   (fun (c : Fleet_state.active_tool_call) ->
                      String.equal c.tool_use_id id)
                    resumed_tools)
                   .tool_state
@@ -38324,11 +38324,11 @@ let () =
               Alcotest.(check bool)
                 "quarantined tool stays Tool_unfinished after observer handoff"
                 true
-                (state_of "scope-1-block-0" = Fleet_store.Tool_unfinished);
+                (state_of "scope-1-block-0" = Fleet_state.Tool_unfinished);
               Alcotest.(check bool)
                 "transport-suspended tool reopens and settles on observer handoff"
                 true
-                (state_of "scope-1-block-1" = Fleet_store.Tool_settled);
+                (state_of "scope-1-block-1" = Fleet_state.Tool_settled);
               (* 4. Tool_approval_mode_changed dispatches Get_tool_approval_modes *)
               let m_modes, cmds_modes =
                 Update.step ~now:t1 m0

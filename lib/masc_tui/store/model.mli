@@ -337,7 +337,7 @@ type t = {
           the name is not put there again. Every notice with one still reads
           the screen again. *)
   drafts : Drafts.t;
-  fleet : Fleet_store.t;
+  fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
   knowledge : Knowledge_store.t;
@@ -649,7 +649,7 @@ val inspected_tool_backend : t -> string option
 val active_machine_view : t -> Runtime_store.machine_view option
 
 val drawer_queue :
-  keeper:string -> t -> Fleet_store.chat_queue * Drafts.pending_message list
+  keeper:string -> t -> Fleet_state.chat_queue * Drafts.pending_message list
 (** Server waiting rows and local transmissions not represented by those rows. *)
 
 val target_keeper : t -> string option

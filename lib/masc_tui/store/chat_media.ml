@@ -109,7 +109,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
             is_rendition_document_retained img
             && List.exists (String.equal url) standalone_targets
           then begin
-            let page = Fleet_store.document_page_in_map ~url document_pages in
+            let page = Fleet_transcript_view.document_page_in_map ~url document_pages in
             let page_path = Wire_attachment.attachment_page_path ~page url in
             let badge =
               match img.mime_type with
@@ -149,7 +149,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
       (List.rev !rev_embeds, List.rev !rev_remaining)
 
 let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height
-    ?(document_pages = Fleet_store.String_map.empty) images =
+    ?(document_pages = Fleet_state.String_map.empty) images =
   List.concat_map
     (fun (img : Wire_fleet.retained_image) ->
       let base_name = retained_base_name ~lang img in
@@ -237,7 +237,7 @@ let retained_image_rows ~(theme : Theme.t) ~lang ~width ~height
                  })
       else if is_rendition_document_retained img then
         let page =
-          Fleet_store.document_page_in_map ~url:img.media_path document_pages
+          Fleet_transcript_view.document_page_in_map ~url:img.media_path document_pages
         in
         let caption_line = document_caption_line ~lang ~page img in
         let text =
@@ -317,7 +317,7 @@ let collect_chat_media_matching ~predicate ~(model : Model.t) ~keeper =
       end
   in
   let hist_msgs =
-    match Fleet_store.String_map.find_opt keeper model.fleet.chat_histories with
+    match Fleet_state.String_map.find_opt keeper model.fleet.chat_histories with
     | Some obs -> (
         match Observed.to_option obs with Some p -> p.messages | None -> [])
     | None -> []
@@ -331,7 +331,7 @@ let collect_chat_media_matching ~predicate ~(model : Model.t) ~keeper =
         (fun att -> add (Wire_fleet.retained_image_of_attachment att))
         tx.attachments)
     (Drafts.pending_txs_for_keeper ~keeper model.drafts);
-  (match Fleet_store.String_map.find_opt keeper model.fleet.chat_streams with
+  (match Fleet_state.String_map.find_opt keeper model.fleet.chat_streams with
    | Some buf -> List.iter add buf.attachments
    | None -> ());
   List.rev !rev_acc

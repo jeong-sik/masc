@@ -288,7 +288,7 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
               let interrupt_token =
                 Option.map
                   (fun (t : Wire_fleet.active_turn) -> t.interrupt_token)
-                  (Fleet_store.active_turn_for ~keeper m.fleet)
+                  (Fleet_state.active_turn_for ~keeper m.fleet)
               in
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make

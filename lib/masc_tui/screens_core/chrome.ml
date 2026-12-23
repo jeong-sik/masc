@@ -2137,7 +2137,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
                 top.summary)
        | None -> ());
       let keeper_status =
-        match Fleet_store.find_keeper ~name:lookup_keeper model.fleet with
+        match Fleet_state.find_keeper ~name:lookup_keeper model.fleet with
         | Some k ->
             let g, _ = Render_util.keeper_health_glyph_and_tone k.health in
             Printf.sprintf "%s @%s %s %s" (Glyph.to_utf8 g) k.name
@@ -2149,7 +2149,7 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
       in
       put_line pri keeper_status;
       (match
-         Fleet_store.String_map.find_opt lookup_keeper model.fleet.chat_histories
+         Fleet_state.String_map.find_opt lookup_keeper model.fleet.chat_histories
        with
        | Some obs -> (
            match Observed.to_option obs with

@@ -56,8 +56,8 @@ val history_tool_groups :
   Wire_fleet.chat_message tool_group list
 val stream_tool_groups :
   tools_mode:Slash.tools_mode ->
-  Fleet_store.active_tool_call list ->
-  Fleet_store.active_tool_call tool_group list
+  Fleet_state.active_tool_call list ->
+  Fleet_state.active_tool_call tool_group list
 
 (** Open work of a running turn as the chat draws it: one activity, or the
     calls that run at once: a batch agent core planned, with its planned size,
@@ -69,7 +69,7 @@ type progress_piece =
 
 val progress_pieces : Wire_fleet.turn_open_activity list -> progress_piece list
 
-val count_history_thinking_rows : theme:Masc_tui_core.Theme.t -> mode:Fleet_store.thinking_display -> width:int -> Masc_tui_protocol.Wire_fleet.history_thinking option -> int
+val count_history_thinking_rows : theme:Masc_tui_core.Theme.t -> mode:Fleet_state.thinking_display -> width:int -> Masc_tui_protocol.Wire_fleet.history_thinking option -> int
 
 val count_tool_detail_rows : theme:Masc_tui_core.Theme.t -> width:int -> tool_detail_section list -> int
 

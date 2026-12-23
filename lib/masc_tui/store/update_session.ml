@@ -315,7 +315,7 @@ let clear_auth_gate_overlay = function
 let purge_session_scoped_state (m : Model.t) : Model.t =
   let fleet =
     {
-      Fleet_store.empty with
+      Fleet_state.empty with
       fleet_mode = m.fleet.fleet_mode;
       chat_origin_mode = m.fleet.chat_origin_mode;
       chat_tools_mode = m.fleet.chat_tools_mode;

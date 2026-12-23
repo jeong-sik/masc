@@ -5,7 +5,7 @@ open Masc_tui_protocol
 open Masc_tui_ui
 
 val stream_reply_already_persisted :
-  Wire_fleet.chat_message list -> Fleet_store.chat_stream_buffer -> bool
+  Wire_fleet.chat_message list -> Fleet_state.chat_stream_buffer -> bool
 (** Whether the operation's durable terminal transcript row has arrived. *)
 
 type live_chat_phase =
@@ -103,7 +103,7 @@ val explicit_interrupt_target :
 
 val active_turn_for_progress : model:Model.t -> keeper:String.t -> Masc_tui_protocol.Wire_fleet.active_turn option
 
-val history_msgs_for_keeper : model:Model.t -> keeper:Fleet_store.String_map.key -> Masc_tui_protocol.Wire_fleet.chat_message list
+val history_msgs_for_keeper : model:Model.t -> keeper:Fleet_state.String_map.key -> Masc_tui_protocol.Wire_fleet.chat_message list
 
 val has_persisted_failure_for_op : Masc_tui_protocol.Wire_fleet.chat_message list -> String.t -> bool
 

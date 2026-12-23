@@ -1367,9 +1367,9 @@ let read_chat_queue ~timeout_sec t ~keeper ~partial =
     List.fold_left
       (fun (seen, ordered) (row : Wire_fleet.chat_operation) ->
          let id = Keeper_chat_operation.Operation_id.to_string row.id in
-         if Fleet_store.String_set.mem id seen then seen, ordered
-         else Fleet_store.String_set.add id seen, row :: ordered)
-      (Fleet_store.String_set.empty, []) acc |> snd
+         if Fleet_state.String_set.mem id seen then seen, ordered
+         else Fleet_state.String_set.add id seen, row :: ordered)
+      (Fleet_state.String_set.empty, []) acc |> snd
   in
   let rec read after acc running_batch =
     if Atomic.get t.closed then

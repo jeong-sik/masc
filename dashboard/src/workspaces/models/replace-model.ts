@@ -207,7 +207,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           `}
           ${isSame && html`<p className="ap-field-error" role="alert">${say('같은 모델입니다. 다른 모델을 고르세요.', 'That is the same model. Choose another one.')}</p>`}
         <//>
-        ${draft && html`<${FoundOn} draft=${draft} />`}
+        ${draft && html`<${FoundOn} draft=${draft} picksAccounts=${false} />`}
         ${draft && html`<${AlsoChanged} draft=${draft} here=${null} />`}
         <${FormNote} saving=${saving} />
         <div className="mdl-editor-acts">

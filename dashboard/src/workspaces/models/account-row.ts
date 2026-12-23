@@ -67,7 +67,8 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
   const moves = (to: number) => ({
     disabled: !canChange || !place?.names[to], onSelect: () => place?.onMove(place.index, to),
   })
-  const wayIn = account.enabled ? wayInWords(service, account) : null
+  // A server of one's own mostly goes without a key. When it asks for one, the line of the account opens the window.
+  const wayIn = account.enabled && account.billing !== 'LOCAL' ? wayInWords(service, account) : null
   const answering = [
     ...askItem(props, view, asking),
     ...(wayIn === null ? [] : [{ id: 'let_in', label: wayIn, onSelect: () => openConnect(service.name, account.name) }]),

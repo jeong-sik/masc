@@ -1410,8 +1410,6 @@ type database_listing = Database_names of listed_names | Databases_unsupported |
 let storage_shape what = "ego answered " ^ what ^ " in another shape"
 let unique_keys fields = let keys = List.map fst fields in
   List.length keys = List.length (List.sort_uniq String.compare keys)
-let has_keys expected fields =
-  unique_keys fields && List.sort String.compare (List.map fst fields) = List.sort String.compare expected
 let strings items = List.fold_right (fun item collected ->
     let* collected = collected in
     match item with `String text -> Ok (text :: collected) | _ -> Error ()) items (Ok [])
@@ -1438,7 +1436,7 @@ let listed_cookie = function
 
 (* [names_held] is how many the page held, [names_listed] the first of them. *)
 let listed_names ~what ~key = function
-  | `Assoc fields when has_keys ["count";key;"truncated"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["count";key;"truncated"] fields ->
     (match List.assoc "count" fields, List.assoc key fields, List.assoc "truncated" fields with
      | `Int count, `List items, `Bool truncated
        when count >= 0 && List.length items = min count Browser_lane.storage_names_limit
@@ -1475,11 +1473,11 @@ let listed_cookie_json {cookie_name; cookie_domain; cookie_path; cookie_secure; 
 (* The answer is rebuilt from what was parsed, so a field the script did not
    name, a cookie value included, never reaches the caller. *)
 let storage_receipt ~tab = function
-  | `Assoc fields when has_keys ["cookies";"total";"storage"] fields ->
+  | `Assoc fields when String_assoc.keys_are ["cookies";"total";"storage"] fields ->
     (match List.assoc "cookies" fields, List.assoc "total" fields, List.assoc "storage" fields with
      | `List rows, `Int total, `Assoc storage
        when List.length rows = min total Browser_lane.storage_cookies_limit
-            && has_keys ["origin";"localStorage";"sessionStorage";"indexedDb"] storage ->
+            && String_assoc.keys_are ["origin";"localStorage";"sessionStorage";"indexedDb"] storage ->
        let* cookies = List.fold_right (fun row collected ->
            let* collected = collected in
            let* cookie = listed_cookie row in

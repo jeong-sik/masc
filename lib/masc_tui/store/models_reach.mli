@@ -36,8 +36,13 @@ type places = {
 
 val places : Wire_models.t -> service:string -> model:string -> places
 
+val released : Models_drop.tense -> Wire_models.t -> Say.t list
+(** How many Keepers lose a choice of their own to an order for everybody. The settings
+    are those from before it. *)
+
 val along : Wire_models.t -> Models_edit.t -> Say.t list
-(** The Keepers a change moves, and whether it changes the default order, when what
-    it is chosen by does not say so. *)
+(** What a change of a menu does, when what it is chosen by does not say so: the
+    Keepers it moves, whether it changes the default order, and what an account that
+    is kept aside is for. *)
 
 val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

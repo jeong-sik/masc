@@ -947,7 +947,7 @@ let test_a_model_that_cannot_do_the_work () =
   let account = "openrouter-home" in
   let unfit choice name =
     Models_choice.unfit settings (Models_choice.type_text name choice)
-    |> List.map (fun (service : service) -> service.name)
+    |> List.map (fun ({ service; accounts = _ } : Models_items.unfit) -> service.name)
   in
   let names = Alcotest.(check (list string)) in
   let for_an_order = Models_choice.start settings (Add (In_order "main")) in
@@ -963,6 +963,63 @@ let test_a_model_that_cannot_do_the_work () =
   in
   names "so is what a server says of one the catalog does not know" [ "openrouter" ]
     (unfit listed "x-ai/grok-9-draws")
+
+(* A step can call either account, so what is written down of the model has to hold
+   for both. *)
+let test_two_accounts_that_say_different_things () =
+  let settings =
+    let with_another (service : service) =
+      match service.accounts with
+      | home :: _ when String.equal service.name "openrouter" ->
+          let team = { home with name = "openrouter-team"; label = "팀 A" } in
+          { service with accounts = service.accounts @ [ team ] }
+      | _ :: _ | [] -> service
+    in
+    { Fixture.settings with services = List.map with_another Fixture.settings.services }
+  in
+  let hear account models choice =
+    Models_choice.ask_account settings ~account choice
+    |> Models_choice.heard settings ~account (Ok models)
+  in
+  let of_the_team : Wire_model_listing.model list =
+    [
+      {
+        model = "x-ai/grok-9"; window = Some 256_000; takes_tools = Some true;
+        takes_images = Some true; efforts = Some [ Effort_low; Effort_high ];
+        thinking_switch = true;
+      };
+      {
+        model = "x-ai/grok-9-mini"; window = None; takes_tools = Some false;
+        takes_images = None; efforts = None; thinking_switch = false;
+      };
+    ]
+  in
+  let choice =
+    Models_choice.start settings (Add (In_order "main"))
+    |> hear "openrouter-home" on_the_server
+    |> hear "openrouter-team" of_the_team
+  in
+  let typed name = Models_choice.type_text name choice in
+  let grok = typed "x-ai/grok-9" in
+  let both : Wire_model_listing.model =
+    {
+      model = "x-ai/grok-9"; window = Some 256_000; takes_tools = Some true;
+      takes_images = None; efforts = Some [ Effort_high ]; thinking_switch = false;
+    }
+  in
+  (match Models_choice.current settings grok with
+  | Some (Listed { model = said; _ } as line) ->
+      Alcotest.(check bool) "the smaller size, and what both can do" true
+        (said = both);
+      Alcotest.(check (list string)) "it was found on both"
+        [ "openrouter-home"; "openrouter-team" ]
+        (Models_items.found_on grok.listings line)
+  | Some (Offered _ | Written _) | None -> Alcotest.fail "the model is on the list");
+  Alcotest.(check (list (list string))) "the account that cannot use one is named"
+    [ [ "openrouter-team" ] ]
+    (Models_choice.unfit settings (typed "x-ai/grok-9-mini")
+    |> List.map (fun ({ accounts; service = _ } : Models_items.unfit) ->
+           List.map (fun (a : account) -> a.name) accounts))
 
 (* {1 The connection to the server} *)
 
@@ -1096,6 +1153,7 @@ let () =
           case "are listed" test_a_server_is_asked;
           case "are not" test_a_server_that_does_not_answer;
           case "cannot all do the work" test_a_model_that_cannot_do_the_work;
+          case "are told of differently" test_two_accounts_that_say_different_things;
         ] );
       ("the server", [ case "another connection" test_a_new_connection ]);
     ]

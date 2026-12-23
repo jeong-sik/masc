@@ -264,7 +264,7 @@ let halted settings =
 (* Before the first account. *)
 let no_account =
   [
-    (T.Title, Say.make ~ko:"아직 연결한 계정이 없습니다" ~en:"No account is connected yet");
+    (T.Title, Say.make ~ko:"아직 연결한 모델 계정이 없습니다" ~en:"No model account is connected yet");
     (T.Plain, Say.literal "");
     ( T.Plain
     , Say.make
@@ -274,7 +274,8 @@ let no_account =
           "Connect a subscription such as Claude Code or Codex, or an API key, and your \
            Keepers can answer." );
     (T.Plain, Say.literal "");
-    (T.Accent, Say.make ~ko:"a를 눌러 계정을 연결하세요." ~en:"Press a to connect an account.");
+    ( T.Accent
+    , Say.make ~ko:"a를 눌러 모델 계정을 연결하세요." ~en:"Press a to connect a model account." );
   ]
 
 let draw_settings grid ~(rect : Rect.t) look (settings : Wire_models.t) (store : Models_store.t)

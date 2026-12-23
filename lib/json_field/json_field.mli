@@ -23,17 +23,9 @@
        is preserved with both the expected OCaml-side type and the
        actual JSON variant name.}}
 
-    Two helpers cover the most common migration shapes:
-
-    {ul
-    {- [to_option] discards the [Wrong_shape] diagnostic. Use at
-       call sites whose surrounding logic already accepts "no value"
-       semantics — the behavior is identical to the legacy
-       catch-all, only the typing is tighter.}
-    {- [log_wrong_shape] adds a [Log.Misc.warn] line on
-       [Wrong_shape] before discarding it. Use where schema drift
-       in upstream payloads should be operator-visible without
-       aborting the calling path.}} *)
+    [to_option] discards the [Wrong_shape] diagnostic. Use it at call
+    sites whose surrounding logic already accepts "no value"
+    semantics. *)
 
 (** Result of a typed JSON field extraction. *)
 type 'a extraction =
@@ -73,12 +65,6 @@ val list : Yojson.Safe.t -> string -> Yojson.Safe.t list extraction
     [| _ -> None] catch-all where the caller already swallows
     schema drift. *)
 val to_option : 'a extraction -> 'a option
-
-(** [log_wrong_shape ~label r] is [to_option r] plus a
-    [Log.Misc.warn] line on the [Wrong_shape] branch.
-    [label] identifies the call site in the log
-    (e.g. ["tool_called_detail_from_fields"]). *)
-val log_wrong_shape : label:string -> 'a extraction -> 'a option
 
 (** [require r] turns both [Field_absent] and [Wrong_shape] into
     [Error msg] with a human-readable diagnostic. Use at strict

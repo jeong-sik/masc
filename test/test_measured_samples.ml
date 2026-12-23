@@ -50,7 +50,6 @@ let check_population data =
     List.iter (fun p ->
       let expected = sorted rule p xs in
       let median = sorted rule R.P50 xs in
-      check (option value) "point" expected (S.percentile_in_place rule p t);
       let pair = S.summary_in_place rule ~tail:p t in
       check (option value) "median" median (Option.map (fun s -> s.S.median) pair);
       check (option value) "tail" expected (Option.map (fun s -> s.S.tail) pair);
@@ -76,9 +75,9 @@ let check_observations () =
   check int "valid" 5 (S.length a);
   check int "shared" 5 (S.length b);
   check (option (float 0.)) "zeroes participate" (Some 5.)
-    (S.percentile_in_place S.Nearest_rank R.P50 b);
+    (Option.map (fun s -> s.S.median) (S.summary_in_place S.Nearest_rank ~tail:R.P95 b));
   check (option (float 0.)) "both populations keep the peak" (Some Float.max_float)
-    (S.percentile_in_place S.Nearest_rank R.P95 a)
+    (Option.map (fun s -> s.S.tail) (S.summary_in_place S.Nearest_rank ~tail:R.P95 a))
 
 let check_small () =
   let rec visit depth samples =
@@ -109,7 +108,7 @@ let check_rounding () =
     S.add t x;
     S.add t y;
     check (option (float 0.)) "nearest even midpoint" (Some expected)
-      (S.percentile_in_place S.Linear R.P50 t)
+      (Option.map (fun s -> s.S.median) (S.summary_in_place S.Linear ~tail:R.P95 t))
   in
   midpoint 1. 9007199254740994. 4503599627370498.;
   midpoint smallest (2. *. smallest) (2. *. smallest);

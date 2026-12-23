@@ -44,7 +44,7 @@ let observe_inference_telemetry
   =
   let model_bucket = inference_model_bucket ~provider ~model in
   (* Token counts are NOT emitted here.  The authoritative per-request
-     token counter is [on_token_usage] -> [Llm_metric_bridge.emit_token_usage]
+     token counter is [on_token_usage] of [Llm_metric_bridge.make_sink]
      with precise {provider, model} labels.  This function retains only
      the latency/rate metrics (prompt_tok/s, decode_tok/s) that are
      unique to the [InferenceTelemetry] event payload. *)

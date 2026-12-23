@@ -28,14 +28,6 @@ val emit_error
   -> reason:Llm_provider.Metrics.error_reason
   -> unit
 
-(** A reported zero is a token sample. Invalid directions are omitted independently. *)
-val emit_token_usage
-  :  provider:string
-  -> model_id:string
-  -> input_tokens:int
-  -> output_tokens:int
-  -> unit
-
 (** A self-contained inference event. [model_id] labels the request.
     Nothing is inferred from an earlier call in the same trace. *)
 val emit_usage_details

@@ -62,11 +62,7 @@ let test_native_send_and_edit () =
   check bool "topic" true (Yojson.Safe.Util.member "message_thread_id" body=`Int 7);
   check bool "reply coordinates" true (Yojson.Safe.Util.member "reply_parameters" body=`Assoc["message_id",`Int 6]);
   check bool "plain authored bytes" true (Yojson.Safe.Util.member "text" body=`String "<unchanged> & 🙂");
-  check bool "no parse mode invented" true (Yojson.Safe.Util.member "parse_mode" body=`Null);
-  ignore(R.edit_message_text ~post client ~chat_id:message.chat_id ~message_id:91 ~text:"edited" () |> ok);
-  let url,body=List.hd !seen in
-  check string "edit endpoint" "https://api.telegram.org/bot123%3Asecret/editMessageText" url;
-  check bool "exact existing message" true (Yojson.Safe.Util.member "message_id" body=`Int 91)
+  check bool "no parse mode invented" true (Yojson.Safe.Util.member "parse_mode" body=`Null)
 let test_failures_keep_typed_directives () =
   List.iter (fun status -> match R.parse_updates_response ~status ~body:error_json with
     | Error (R.Api_error {status=actual;code=429;retry_after=Some 17;migrate_to_chat_id=Some chat}) ->

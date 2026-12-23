@@ -93,8 +93,8 @@ let test_curl_post_response_argv_includes_headers_and_one_content_type () =
   in
   let body_json = "{\"a\":1}" in
   let argv =
-    Masc.Tool_local_runtime_http.curl_post_json_response_argv_for_test ~timeout_sec:7
-      ~headers ~url:"https://example.invalid/mcp" ~body_json ()
+    Masc.Tool_local_runtime_http.curl_post_json_response_argv_with_timeout
+      ~timeout_sec:7. ~url:"https://example.invalid/mcp"
   in
   let config =
     Masc.Tool_local_runtime_http.curl_post_json_config ~headers ~body_json

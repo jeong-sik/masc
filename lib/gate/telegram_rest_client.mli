@@ -61,11 +61,6 @@ val send_message :
     Caller owns safe formatting and chunking after entity parsing. Topic and reply
     coordinates use the native message_thread_id and reply_parameters fields. *)
 
-val edit_message_text :
-  ?post:post -> ?clock:[> float Eio.Time.clock_ty] Eio.Resource.t ->
-  ?timeout_sec:float -> t -> chat_id:int64 -> message_id:int ->
-  text:string -> unit -> (message, error) result
-
 val parse_updates_response : status:int -> body:string -> (update list, error) result
 val parse_message_response : status:int -> body:string -> (message, error) result
 (** Shared strict duplicate-key response boundary. Unknown Telegram fields are

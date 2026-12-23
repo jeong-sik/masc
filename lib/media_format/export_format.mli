@@ -11,8 +11,6 @@ type t =
 val all : t list
 (** Every export format in canonical display order. *)
 
-val equal : t -> t -> bool
-
 val to_string : t -> string
 (** Canonical wire token: ["docx"], ["pptx"], ["pdf"], ["xlsx"], or ["hwpx"]. *)
 

@@ -73,16 +73,6 @@ let[@inline always] to_option = function
   | Wrong_shape _ -> None
 ;;
 
-let log_wrong_shape ~label = function
-  | Found v -> Some v
-  | Field_absent -> None
-  | Wrong_shape { expected; got } ->
-    Log.Misc.warn
-      "[json_field] %s: expected %s, got %s — schema drift on upstream payload"
-      label expected got;
-    None
-;;
-
 let require = function
   | Found v -> Ok v
   | Field_absent -> Error "json_field: field absent"

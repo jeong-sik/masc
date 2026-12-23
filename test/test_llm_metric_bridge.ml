@@ -462,6 +462,17 @@ let test_completion_usage_provenance () =
        !readings)
 ;;
 
+let report_tokens ~provider ~model_id ~input_tokens ~output_tokens =
+  (Bridge.make_sink ()).on_token_usage
+    { provider
+    ; model_id
+    ; response_model = None
+    ; request_stream = None
+    ; input_tokens = Some input_tokens
+    ; output_tokens = Some output_tokens
+    }
+;;
+
 let test_usage_evidence () =
   let module Key = Otel_genai.Attr_key in
   let provider = "evidence" and model_id = "requested" in
@@ -475,7 +486,7 @@ let test_usage_evidence () =
     ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
     ~emit_event:(fun ~name:_ ~attrs -> events := attrs :: !events)
     (fun () ->
-       Bridge.emit_token_usage ~provider ~model_id ~input_tokens:(-1) ~output_tokens:0;
+       report_tokens ~provider ~model_id ~input_tokens:(-1) ~output_tokens:0;
        Bridge.emit_usage_details ~provider ~model_id ~cache_read_input_tokens:0
          ~cache_creation_input_tokens:(-2) ~reasoning_output_tokens:0 ~request_stream:false ();
        Bridge.emit_usage_details ~provider ~model_id ~input_tokens:(-3) ());
@@ -514,7 +525,7 @@ let test_token_usage_emits_genai_otel_surface () =
     ~emit_event:(fun ~name ~attrs -> events := (name, attrs) :: !events)
     ~emit_attrs:(fun ~attrs -> span_attrs := attrs @ !span_attrs)
     (fun () ->
-       Bridge.emit_token_usage
+       report_tokens
          ~provider
          ~model_id
          ~input_tokens:17

@@ -27,7 +27,6 @@
     types kept internal so callers cannot construct half-formed
     state),
     the snippet cleaner [clean_search_text],
-    [valid_search_result_url],
     [parse_json_search_results] (the generic JSON parser
     behind the per-provider parsers), [provider_to_string] /
     [provider_of_string] / [parse_provider_csv] /
@@ -139,7 +138,7 @@ val provider_error_to_string : provider_error -> string
 (** {1 Provider parsers}
 
     Each parser returns [Ok] with [(title, url, text)] triples filtered
-    by {!valid_search_result_url} and non-empty title.  Used
+    by {!Tool_misc_web_fetch.valid_url} and non-empty title.  Used
     internally by {!handle}'s fetch pipeline; exposed for unit
     tests so per-provider payload parsing can be exercised
     without an HTTP roundtrip. Malformed JSON, missing result arrays and

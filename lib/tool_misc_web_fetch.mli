@@ -11,6 +11,10 @@
 val default_timeout_sec : int
 (** Default timeout for HTTP fetch operations (seconds). *)
 
+val valid_url : string -> bool
+(** Whether the tool takes this URL: a nonblank one whose scheme is [http] or
+    [https], in any letter case. *)
+
 val validate_redirect_target : string -> (unit, string) result
 (** [validate_redirect_target target] accepts a redirect hop only when
     it is a valid http(s) URL whose destination passes the literal

@@ -114,7 +114,7 @@ let from_receipt ~review json =
          Terminal.of_disposition ~source
            (Keeper_turn_disposition.Effect_review_required { reason; code })
        | None -> Terminal.of_code ~source code)
-    (json_string_opt_member "terminal_reason_code" json)
+    (Keeper_row_facts.unique_string "terminal_reason_code" json)
 ;;
 
 let decision_model json =
@@ -182,9 +182,8 @@ let select ~trace_id ~decision ~receipt =
       let receipt_review =
         match review, receipt with
         | Some reason, Some (row, _) ->
-          (match Keeper_row_facts.unique_member "terminal_reason_code" row.json with
-           | Some (`String code) -> Some (reason, code)
-           | Some _ | None -> None)
+          Option.map (fun code -> reason, code)
+            (Keeper_row_facts.unique_string "terminal_reason_code" row.json)
         | _ -> None
       in
       match from_decision ~receipt_review json with

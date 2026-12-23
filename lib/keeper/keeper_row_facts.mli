@@ -30,6 +30,9 @@ val decision_window_lines : int
 (** A missing or repeated field provides no identity, even if both
     occurrences of the same key carry the same value. *)
 val unique_member : string -> Yojson.Safe.t -> Yojson.Safe.t option
+val unique_string : string -> Yojson.Safe.t -> string option
+(** A single nonblank string, preserving its exact bytes. *)
+
 val turn_number : string -> Yojson.Safe.t -> int option
 val trace_id : Yojson.Safe.t -> string option
 

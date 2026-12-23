@@ -35,11 +35,13 @@ let turn_number key json =
   | _ -> None
 ;;
 
-let trace_id json =
-  match unique_member "trace_id" json with
-  | Some (`String id) when String.trim id <> "" -> Some id
+let unique_string key json =
+  match unique_member key json with
+  | Some (`String value) when String.trim value <> "" -> Some value
   | _ -> None
 ;;
+
+let trace_id = unique_string "trace_id"
 
 (* A turn, a tool call, a memory lookup and a later evaluation share
    this file. Only a turn can replace a turn. Older rows lack [event]. *)

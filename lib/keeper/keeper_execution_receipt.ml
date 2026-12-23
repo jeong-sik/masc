@@ -882,14 +882,14 @@ let observe_row json =
 let latest_receipt_reading_of_row { json; lane } =
   match
     Option.bind
-      (Json_util.assoc_string_opt "outcome" json)
+      (Keeper_row_facts.unique_string "outcome" json)
       Keeper_execution_receipt_outcome_kind.outcome_kind_of_receipt_tag
   with
   | None -> Latest_receipt_undecodable { field = "outcome" }
   | Some latest_outcome ->
     (match
-       ( Json_util.assoc_string_opt "terminal_reason_code" json
-       , Json_util.assoc_string_opt "ended_at" json )
+       ( Keeper_row_facts.unique_string "terminal_reason_code" json
+       , Keeper_row_facts.unique_string "ended_at" json )
      with
      | None, _ -> Latest_receipt_undecodable { field = "terminal_reason_code" }
      | _, None -> Latest_receipt_undecodable { field = "ended_at" }

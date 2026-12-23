@@ -3880,12 +3880,6 @@ module For_testing = struct
     Atomic.set extra_config_commit_observers snapshot.extra_config_commit_observers;
     publish_loaded_state (copy_publication snapshot.loaded_state)
   ;;
-  let with_config_lock_observed_with_release_failure ~release_failure ~runtime_config_path action =
-    with_runtime_config_write_lock_using
-      (File_lock_eio.For_testing.with_durable_lock_observed_with_release_failure ~release_failure)
-      runtime_config_path action
-  ;;
-
   let with_config_lock_with_journal_sync_parent ~sync_parent ~runtime_config_path action =
     with_runtime_config_write_lock_using
       ~require_resolved:(Keeper_config_journal.For_testing.require_resolved_with_sync_parent ~sync_parent)
@@ -4368,8 +4362,8 @@ let first_run_runtime_text ?(fallback_runtime_ids = []) ~runtime_id content =
        means — otherwise whatever the file already declares that still
        can, because there is nothing to point it at, in their declared order.
        The declared slots are kept because [--setup-lanes] also runs against
-       an operator's existing config through [Runtime_setup_batch], where
-       erasing them would delete the only working judge.
+       an operator's existing config, where erasing them would delete the only
+       working judge.
 
        With nothing left the lane is not written at all: it is not a
        mandatory lane, and a declared lane with no slot is a publication

@@ -330,6 +330,18 @@ base = "anthropic"
       (Some true) (image corrected "omitted");
     Alcotest.(check (option bool)) "the saved model still has no overriding declaration" None saved_image)
 
+let test_a_messages_account_lists_every_page () =
+  let module Discovery = Runtime_model_discovery in
+  let connection : Discovery.connection =
+    { protocol = Anthropic; provider = Anonymous_endpoint; endpoint = "https://fixture.invalid"; credential = None } in
+  let get ~url =
+    Ok (if String.equal url "https://fixture.invalid/v1/models?after_id=first"
+      then {|{"data":[{"id":"second"}],"has_more":false}|}
+      else {|{"data":[{"id":"first"}],"has_more":true,"last_id":"first"}|}) in
+  Alcotest.(check (list string)) "both pages" [ "first"; "second" ]
+    (Discovery.discover_with ~get connection |> Result.get_ok
+     |> List.map (fun (model : Discovery.model) -> model.id))
+
 let test_http_request_surface () =
   let parse path =
     Runtime_setup_spec.of_json (`Assoc (["choice", `String "openai_compatible";
@@ -884,6 +896,7 @@ let () = Alcotest.run "native runtime setup spec" ["contract",[
   Alcotest.test_case "inventory groups existing account providers without renaming" `Quick test_inventory_groups_existing_account_providers;
   Alcotest.test_case "image declaration survives native save" `Quick test_image_declaration_survives_native_save;
   Alcotest.test_case "catalog image declaration provenance survives discovery and save" `Quick test_catalog_image_declarations_survive_discovery_and_save;
+  Alcotest.test_case "a Messages account lists every page" `Quick test_a_messages_account_lists_every_page;
   Alcotest.test_case "installer declarations survive rendering" `Quick test_installer_declarations;
   Alcotest.test_case "typed input rejects incompatible declarations" `Quick test_rejects_invalid_transport_claims;
   Alcotest.test_case "one answer is one connection" `Quick test_one_answer_is_one_connection;

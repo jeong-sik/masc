@@ -2265,39 +2265,6 @@ let test_reasoning_metadata_refusal_precedes_input () =
       (Result.is_ok (run_fixture path)))
 ;;
 
-let test_metadata_listing_pages_without_turn () =
-  let capture = Filename.temp_file "masc-model-list-capture-" ".jsonl" in
-  Fun.protect ~finally:(fun () -> Sys.remove capture) (fun () ->
-    with_fixture ~capture_path:capture [init_result; account_chatgpt;
-      {|{"id":3,"result":{"data":[{"id":"first-ui","model":"exact-first","displayName":"First","isDefault":true,"defaultReasoningEffort":"ultra","supportedReasoningEfforts":[{"reasoningEffort":"high","description":"High"},{"reasoningEffort":"ultra","description":"Ultra"},{"reasoningEffort":"future-effort","description":"Future"}]}],"nextCursor":"page-two"}}|};
-      {|{"id":4,"result":{"data":[{"id":"second-ui","model":"exact-second","displayName":"Second","isDefault":false,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[]}],"nextCursor":null}}|}]
-      (fun path ->
-        let outcome = Eio_main.run (fun env ->
-          let config = { (Runtime_codex_app_server.default_config ()) with cli_path=path; admission_timeout_s=2. } in
-          Runtime_codex_app_server.list_models ~mgr:(Eio.Stdenv.process_mgr env)
-            ~clock:(Eio.Stdenv.clock env) ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
-            ~account:(fixture_account ()) config) in
-        let rows = match outcome with Ok rows -> rows | Error error -> fail (Runtime_codex_app_server.error_to_string error) in
-        check (list string) "exact models across pages" ["exact-first";"exact-second"]
-          (List.map (fun (row : Runtime_codex_app_server.listed_model) -> row.model) rows);
-        check (list string) "open upstream effort strings retained" ["high";"ultra";"future-effort"]
-          (List.hd rows).supported_reasoning_efforts;
-        check string "advertised default retained" "ultra" (List.hd rows).default_reasoning_effort;
-        check (list string) "empty advertised ladder retained" []
-          (List.nth rows 1).supported_reasoning_efforts;
-        let channel = open_in capture in
-        let requests = Fun.protect ~finally:(fun () -> close_in channel) (fun () ->
-          let rec read acc = match input_line channel with
-            | line -> read (Yojson.Safe.from_string line :: acc)
-            | exception End_of_file -> List.rev acc in read []) in
-        let open Yojson.Safe.Util in
-        check (list string) "no thread or turn request"
-          ["initialize";"initialized";"account/read";"model/list";"model/list"]
-          (List.map (fun json -> json |> member "method" |> to_string) requests);
-        let last = List.nth requests 4 in
-        check string "opaque cursor forwarded" "page-two" (last |> member "params" |> member "cursor" |> to_string)))
-;;
-
 (* An exhausted account runs no turn, so no [account/rateLimits/updated] ever
    arrives for it. [account/rateLimits/read] asks without a thread or a turn,
    and every metered limit of the per-limit map is kept; a bucket that does
@@ -9384,7 +9351,6 @@ let () =
             "probe stops before thread"
             `Quick
             test_subscription_probe_stops_before_thread
-        ; test_case "metadata listing pages without turn" `Quick test_metadata_listing_pages_without_turn
         ; test_case "account reasoning effort admission" `Quick test_account_reasoning_effort_admission
         ; test_case "reasoning metadata refuses before input" `Quick test_reasoning_metadata_refusal_precedes_input
         ; test_case "rate limits read without turn" `Quick test_rate_limits_read_without_turn

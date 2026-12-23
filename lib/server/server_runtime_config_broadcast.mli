@@ -8,10 +8,9 @@
     fiber is installed and before the listener starts, so no reader misses
     them. The TUI saves through this server's routes and has no writer of its
     own. [masc config set], [masc web-search-setup], [masc voice-local-setup],
-    [masc runtime-default-set], [masc browser-lane-setup] and
-    [masc runtime-setup-batch] save through them while this server runs, and
-    write the file in their own process only when no server of this workspace
-    answers (RFC-0482).
+    [masc browser-lane-setup] and [masc models connect] save through them
+    while this server runs, and write the file in their own process only when
+    no server of this workspace answers (RFC-0482).
     [install ~sw] forks a fiber on [sw] that waits for each move without
     polling and sends {!Runtime_config_changed_event} to the observers. Commits that land together send one signal. An edit
     made to the file outside the server has no writer here and is not

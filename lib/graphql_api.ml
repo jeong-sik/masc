@@ -17246,30 +17246,22 @@ let execution =
               let base_path = live.workspace_config.base_path in
               (* Reads runtime.toml and the clients' login files. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  match Runtime_setup_batch.observe_inventory ~base_path with
-                  | Error _ ->
+                  match Server_runtime_setup_actions.config ~base_path with
+                  | Error error ->
                       Error
                         (Gql_field_error.Failed
-                           "Runtime configuration is unavailable.")
-                  | Ok (_revision, observation) -> (
-                      match Runtime_toml.parse_string observation.source_text with
-                      | Error _ ->
-                          Error
-                            (Gql_field_error.Failed
-                               "Runtime configuration needs correction.")
-                      | Ok config ->
-                          Ok
-                            {
-                              setup_default_runtime_id =
-                                config.default_runtime_id;
-                              setup_integrations =
-                                Runtime_wizard_inventory.integrations
-                                  ~include_credential_references:false config;
-                              setup_account_emails =
-                                Runtime_account_email.observe_providers
-                                  ~read:Runtime_account_email.read_account
-                                  config.providers;
-                            })))
+                           (Server_runtime_setup_actions.error_message error))
+                  | Ok config ->
+                      Ok
+                        {
+                          setup_default_runtime_id = config.default_runtime_id;
+                          setup_integrations =
+                            Runtime_wizard_inventory.integrations config;
+                          setup_account_emails =
+                            Runtime_account_email.observe_providers
+                              ~read:Runtime_account_email.read_account
+                              config.providers;
+                        }))
     ; Schema.io_field "harnessHealth"
         ~typ:(Schema.non_null harness_health_snapshot_typ)
         ~args:

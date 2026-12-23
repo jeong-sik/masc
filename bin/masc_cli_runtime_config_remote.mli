@@ -130,10 +130,6 @@ val apply_voice_setup :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> revision:string ->
   Voice_setup.change list -> (unit, string) result
 
-val publish_setup_text :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> source -> text:string ->
-  (Runtime.Config_commit_wire.t, Runtime_setup_batch.error) result
-
 val table_store :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server ->
   (Masc.Runtime_table_edit.store, string) result

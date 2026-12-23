@@ -33,9 +33,12 @@ let account_to_make config service =
       | Key { variable; page = _; billing = _ } -> Key_variable variable
       | Login | Open -> Unstated
     in
-    Runtime_new_account.of_service config row ~label:None entry
-    |> Result.to_option
-    |> Option.map Runtime_new_account.provider)
+    match Runtime_new_account.of_service config row ~label:None entry with
+    | Ok account -> Some (Runtime_new_account.provider account)
+    | Error _ ->
+      Log.Misc.warn "Cannot build a model-offer account for service %S"
+        (Runtime_service.name service);
+      None)
 ;;
 
 (* On or off, and where there is none, the one to make. *)
@@ -57,17 +60,20 @@ let accounts_to_ask config service =
 (* The model as a step asks for it at one account, with the request that comes
    to. [None] for a step the loader refuses before there is a request. *)
 let request_at snapshot orders service ~model account ~effort ~thinking =
-  let open Option.Syntax in
-  let* binding =
-    Runtime_toml_orders.ask_account ~orders ~service account ~model ~effort ~thinking
-    |> Result.to_option
+  let unavailable stage =
+    if Option.is_none effort && Option.is_none thinking then
+      Log.Misc.warn "Cannot determine thinking for model %S at account %S: %s"
+        model account.Schema.id stage;
+    None
   in
-  let* spec = binding.spec in
-  let spec = Runtime_binding_effort.apply binding spec in
-  let+ request =
-    Runtime_adapter.http_request ~declarations:snapshot account spec |> Result.to_option
-  in
-  spec, request
+  match Runtime_toml_orders.ask_account ~orders ~service account ~model ~effort ~thinking with
+  | Error _ -> unavailable "step refused"
+  | Ok { spec = None; _ } -> unavailable "model specification missing"
+  | Ok ({ spec = Some spec; _ } as binding) ->
+    let spec = Runtime_binding_effort.apply binding spec in
+    (match Runtime_adapter.http_request ~declarations:snapshot account spec with
+     | Error _ -> unavailable "HTTP request construction failed"
+     | Ok request -> Some (spec, request))
 ;;
 
 let is_taken = function

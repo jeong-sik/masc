@@ -59,7 +59,9 @@ type change =
         (** The levels of thinking the model takes, with what a request needs
             to carry them. An empty list says it does not think, and
             [Some None] that nobody knows. [None] leaves the file as it is.
-            Only for an HTTP service. *)
+            When using a model offer with no levels and a thinking switch,
+            omit [efforts] to keep the switch. An empty list explicitly
+            disables thinking. Only for an HTTP service. *)
       ; images_support : bool option option
         (** Whether it reads images. [Some None] takes the word out of the file,
             and [None] leaves it. Only for an HTTP service. *)

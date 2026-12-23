@@ -741,6 +741,12 @@ let redescribed ~path ~beside ~max_context ~tools_support ~efforts ~images_suppo
          path
          "its levels can be stated only where every account of this service calls an API that has \
           a field for each of them")
+  | Some (Some (_ :: _)), Some { Thinking.support = Refused; _ }
+    when Option.is_some now.thinks ->
+    Error (invalid path "remove the thinking-support declaration before stating levels")
+  | Some (Some (_ :: _)), Some { Thinking.support = Allowed; _ }
+    when now.thinks = Some false ->
+    Error (invalid path "remove the thinking-support declaration before stating levels")
   | Some (Some (_ :: _ as levels)), Some { Thinking.support; control } ->
     let is_unsaid = Option.is_none now.control || is_control No_thinking_control in
     Ok

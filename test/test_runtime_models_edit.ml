@@ -1856,7 +1856,7 @@ let test_a_model_of_the_catalog_is_given_its_levels () =
 
 (* Claude's API takes a level in a field of its own, as soon as the table lists
    it. A table that says a model nobody describes thinks has a step with a level
-   refused, so the save takes that out. *)
+   refused. The operator must remove that declaration explicitly. *)
 let test_a_level_goes_out_to_claude's_api () =
   Eio_main.run
   @@ fun _ ->
@@ -1871,36 +1871,40 @@ endpoint = "https://api.anthropic.com"
 |}
   in
   let but_off = List.filter (fun level -> not (Effort.equal level None_)) Effort.all in
-  List.iter
-    (fun (label, table) ->
-       with_file (text ^ table) (fun ~path ~write:_ ~read ->
-         let offered () = levels_of (read ()) (Http "claude") ~model in
-         check levels (label ^ ": nobody says which levels it takes") None (offered ());
-         let (_ : Runtime.models_edit) =
-           saved ~path ~read label (every_level_and_a_step "claude" model)
-         in
-         check
-           levels
-           (label ^ ": every level but the one that turns thinking off")
-           (Some (List.map Effort.to_string but_off))
-           (offered ());
-         check
-           (option string)
-           (label ^ ": the request asks for the level")
-           (Some "high")
-           (said_in_a_request
-              ~runtime:(Printf.sprintf "claude.%s-high" model)
-              [ "output_config"; "effort" ])))
-    [ "a model without a table", ""
-    ; ( "a model whose table says that it thinks"
-      , {|
+  with_file text (fun ~path ~write:_ ~read ->
+    check levels "nobody says which levels it takes" None (levels_of (read ()) (Http "claude") ~model);
+    let (_ : Runtime.models_edit) =
+      saved ~path ~read "every level" (every_level_and_a_step "claude" model)
+    in
+    check
+      levels
+      "every level but the one that turns thinking off"
+      (Some (List.map Effort.to_string but_off))
+      (levels_of (read ()) (Http "claude") ~model);
+    check
+      (option string)
+      "the request asks for the level"
+      (Some "high")
+      (said_in_a_request
+         ~runtime:(Printf.sprintf "claude.%s-high" model)
+         [ "output_config"; "effort" ]));
+  let declared =
+    text
+    ^ {|
 [runtime.services.claude.models.claude-unheard-of]
 max-context = 200000
 tools-support = true
 thinking-support = true
 |}
-      )
-    ]
+  in
+  with_file declared (fun ~path ~write:_ ~read ->
+    (match save ~path ~on:declared (every_level_and_a_step "claude" model) with
+     | Error (Runtime.Models_refused [ Edit.Invalid { message; _ } ]) ->
+       check string "explains how to proceed"
+         "remove the thinking-support declaration before stating levels" message
+     | Error reason -> failf "unexpected refusal: %s" (failure reason)
+     | Ok _ -> fail "overwrote an explicit thinking-support declaration");
+    check string "refusal preserves the source" declared (read ()))
 ;;
 
 let test_levels_nothing_carries_are_refused () =

@@ -409,6 +409,7 @@ let listed ~base_path account =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let thinking =
       Runtime_model_thinking.at_service
+        ~accounts:[ provider ]
         (Llm_provider.Catalog_snapshot.current ())
         config
         (Runtime_schema.service_of_provider provider)

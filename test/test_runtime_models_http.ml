@@ -795,21 +795,39 @@ let test_an_account_lists_its_models () =
         ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx)
         (Printf.sprintf {|{"account":"%s"}|} account)
     in
+    let address =
+      serve (fun path _ ->
+        match path with
+        | "/v1/models" ->
+          ( 200
+          , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"],"supports_image_input":true},{"id":"plain"}]}|}
+          )
+        | _ -> 404, "")
+    in
     write
-      (file_at
-         (serve (fun path _ ->
-            match path with
-            | "/v1/models" ->
-              ( 200
-              , {|{"data":[{"id":"tiny","context_length":32768,"supported_parameters":["tools"],"supports_image_input":true},{"id":"plain"}]}|}
-              )
-            | _ -> 404, "")));
+      (file_at address
+       ^ Printf.sprintf
+           {|
+[providers.own-native]
+protocol = "ollama-http"
+endpoint = %S
+catalog-provider = "own"
+
+[runtime.services.own.models.tiny]
+max-context = 32768
+thinking-support = true
+
+[runtime.services.own.models.tiny.capabilities]
+thinking-control-format = "reasoning-effort"
+accepted-reasoning-efforts = ["high"]
+|}
+           address);
     let status, answer = ask "own" in
     check int (Yojson.Safe.to_string answer) 200 status;
     check
       string
-      "under the version its address leaves out"
-      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true,"takes_images":true,"efforts":null,"thinking_switch":false},{"model":"plain","window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":false}]}|}
+      "under the version its address leaves out, with the queried account's levels"
+      {|{"models":[{"model":"tiny","window":32768,"takes_tools":true,"takes_images":true,"efforts":["high"],"thinking_switch":false},{"model":"plain","window":null,"takes_tools":null,"takes_images":null,"efforts":null,"thinking_switch":false}]}|}
       (Yojson.Safe.to_string answer);
     let status, answer = ask "first" in
     check int "an official client has no list" 400 status;

@@ -115,13 +115,9 @@ let failure_to_string = function
 ;;
 
 let error_to_string error =
-  let base = failure_to_string error.cause in
-  match error.reservation_release with
-  | None -> base
-  | Some outcome ->
-    base
-    ^ "; reservation_release="
-    ^ Keeper_lifecycle_reservation.release_outcome_to_string outcome
+  Keeper_lifecycle_reservation.failure_with_release
+    (failure_to_string error.cause)
+    error.reservation_release
 ;;
 
 let validate_request ~from_keeper ~to_keeper request =

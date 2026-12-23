@@ -51,13 +51,9 @@ let error_to_string = function
     "Keeper lifecycle reservation conflict: "
     ^ Keeper_lifecycle_reservation.snapshot_to_string owner
   | Failed { cause; reservation_release } ->
-    (match reservation_release with
-     | None -> failure_to_string cause
-     | Some release ->
-       Printf.sprintf
-         "%s; reservation_release=%s"
-         (failure_to_string cause)
-         (Keeper_lifecycle_reservation.release_outcome_to_string release))
+    Keeper_lifecycle_reservation.failure_with_release
+      (failure_to_string cause)
+      reservation_release
 ;;
 
 let cancellation_of_pending_request (request : pending_request) :

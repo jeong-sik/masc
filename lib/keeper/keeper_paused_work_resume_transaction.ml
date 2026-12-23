@@ -83,18 +83,9 @@ let failure_to_string = function
 ;;
 
 let error_to_string error =
-  let base = failure_to_string error.cause in
-  match error.reservation_release with
-  | None -> base
-  | Some release ->
-    let release =
-      match release with
-      | Keeper_lifecycle_reservation.Released -> "released"
-      | Keeper_lifecycle_reservation.Release_missing -> "release_missing"
-      | Keeper_lifecycle_reservation.Release_not_owner owner ->
-        "release_not_owner: " ^ Keeper_lifecycle_reservation.snapshot_to_string owner
-    in
-    base ^ "; reservation_release=" ^ release
+  Keeper_lifecycle_reservation.failure_with_release
+    (failure_to_string error.cause)
+    error.reservation_release
 ;;
 
 let validate_request request =

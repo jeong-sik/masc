@@ -1,4 +1,3 @@
-import * as alphaTab from '@coderline/alphatab'
 import { basename, extname } from 'node:path'
 import { importDawproject } from './dawproject.mjs'
 import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceInfo } from './midi-source.mjs'
@@ -19,15 +18,9 @@ export async function importBacking(name, original) {
     return { kind: 'midi', title: basename(name, extension) || name, bytes: original }
   }
   if (!['.gp', '.gp3', '.gp4', '.gp5', '.gpx'].includes(extension)) throw new Error('Choose a Guitar Pro, Standard MIDI or DAWproject file')
-  const settings = new alphaTab.Settings()
-  const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(original, settings)
-  const midi = new alphaTab.midi.MidiFile()
-  midi.format = alphaTab.midi.MidiFileFormat.MultiTrack
-  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi, true)
-  const generator = new alphaTab.midi.MidiFileGenerator(score, settings, handler)
-  generator.generate()
-  return { kind: 'gp', title: score.title || basename(name, extension), bytes: midi.toBinary(),
-    trackNames: score.tracks.map(track => track.name), bars: generator.tickLookup.masterBars.map(bar => ({
-      tick: bar.start, end: bar.end, index: bar.masterBar.index,
-    })) }
+  // Every Studio request loads this module, and only this one needs the score engine.
+  const { playScore } = await import('./score-midi.mjs')
+  const { score, midi, bars } = playScore(original)
+  return { kind: 'gp', title: score.title || basename(name, extension), bytes: exportMidiSource(midi),
+    trackNames: score.tracks.map(track => track.name), bars }
 }

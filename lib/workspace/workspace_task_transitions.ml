@@ -623,7 +623,7 @@ let perform_task_transition
                    ~to_status:new_status
                    ~action:action_s
                    ?assignee:(Masc_domain.task_assignee_of_status task.task_status)
-                   ?notes:(trim_opt (Some notes))
+                   ?notes:(String_util.option_trim (Some notes))
                    ?reason:stated_reason
                    ?handoff_context:backlog_update.persisted_handoff_context
                    ?replaced_unreadable_handoff:

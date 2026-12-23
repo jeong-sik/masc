@@ -22,4 +22,5 @@
   masc.agent_core.digest
   masc.patchbay_stage
   masc.patchbay_addon_chain_laws
-  masc.json_field))
+  masc.json_field
+  masc.string_util))

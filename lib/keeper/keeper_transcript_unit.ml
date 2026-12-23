@@ -76,20 +76,18 @@ let messages_of_closed_unit = function
   | Closed_tool_cycle messages -> messages
 ;;
 
-(* Blank classification must not normalize the provider-owned identity used
-   by cycle matching and persisted evidence. *)
-let tool_id_is_blank tool_use_id = String.trim tool_use_id = ""
-
+(* A blank id is refused, and every other id is kept as the provider wrote it:
+   cycle matching and persisted evidence compare it as is. *)
 let top_level_anchors ~message_index blocks =
   let rec collect block_index uses results = function
     | [] -> Ok (List.rev uses, List.rev results)
-    | T.ToolUse { id; _ } :: _ when tool_id_is_blank id ->
+    | T.ToolUse { id; _ } :: _ when String_util.is_blank id ->
       Error
         (Empty_tool_use_id
            { message_index; block_index; tool_use_id = id })
     | T.ToolUse { id; _ } :: rest ->
       collect (block_index + 1) (id :: uses) results rest
-    | T.ToolResult { tool_use_id; _ } :: _ when tool_id_is_blank tool_use_id ->
+    | T.ToolResult { tool_use_id; _ } :: _ when String_util.is_blank tool_use_id ->
       Error
         (Empty_tool_result_id
            { message_index; block_index; tool_use_id })

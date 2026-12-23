@@ -11,13 +11,12 @@ let publisher = "Developer ID Application: Docker Inc (9BNSXJN65R)"
 (* Explicit trust anchor measured from official Docker 4.90.0/238679 macOS ARM
    DMG. *)
 let requirement = "=anchor apple generic and identifier \"com.docker.docker\" and certificate leaf[subject.OU] = \"9BNSXJN65R\""
-let valid_sha value = String.length value = 64 && String.for_all (function '0'..'9'|'a'..'f' -> true | _ -> false) value
 let checksum body =
   let matches = String.split_on_char '\n' body |> List.filter_map (fun line ->
     match String.split_on_char ' ' (String.trim line) |> List.filter (fun field -> field <> "") with
     | [digest; ("*Docker.dmg" | "Docker.dmg")] -> Some digest
     | _ -> None) in
-  match matches with [digest] when valid_sha digest -> Ok digest | _ -> Error Invalid_checksum
+  match matches with [digest] when String_util.is_lowercase_sha256_hex digest -> Ok digest | _ -> Error Invalid_checksum
 let require_macos = function
   | Sandbox_readiness.Macos _ -> Ok ()
   | Linux _ | Unsupported -> Error Unsupported_host
@@ -124,7 +123,7 @@ let completion_to_json completion = `Assoc ["schema",`String "masc.docker_instal
     | Pending directory -> `Assoc ["state",`String "pending";"directory",`String directory]);
   "license",`String "not_accepted_by_masc";"sandbox_readiness",`String "not_checked"]
 let install_staged ~temp_dir ~run ~source ~sha256 ~size =
-  if not (valid_sha sha256) || size <= 0 then Error Invalid_checksum else
+  if not (String_util.is_lowercase_sha256_hex sha256) || size <= 0 then Error Invalid_checksum else
   try
     let directory = Filename.temp_dir ~temp_dir "masc-root-docker-" "" |> Unix.realpath in
     let path = Filename.concat directory "Docker.dmg" in

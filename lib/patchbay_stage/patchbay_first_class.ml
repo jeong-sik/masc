@@ -17,8 +17,6 @@ let has_whitespace s =
 
 let contains_char ch s = Option.is_some (String.index_opt s ch)
 
-let is_blank s = String.equal (String.trim s) ""
-
 let is_slug_alnum = function
   | 'a' .. 'z' | '0' .. '9' -> true
   | _ -> false
@@ -61,7 +59,7 @@ let validate_slug raw =
 let slug_to_string s = s
 
 let validate_plain_ident ~context ?(forbid_slash = false) raw =
-  if is_blank raw then
+  if String_util.is_blank raw then
     Error (Printf.sprintf "%s must not be blank" context)
   else if has_whitespace raw then
     Error (Printf.sprintf "%s '%s' must not contain whitespace" context raw)
@@ -98,7 +96,7 @@ let split_jack ~marker raw =
 (* A jack identifies a Keeper without checking its registration. The
    runtime separately checks the recipient's identity before delivery. *)
 let keeper_component name =
-  if is_blank name || has_whitespace name || contains_char '/' name
+  if String_util.is_blank name || has_whitespace name || contains_char '/' name
      || String.equal name "." || String.equal name ".."
   then Error "invalid Keeper name"
   else Ok name
@@ -149,7 +147,7 @@ let parse_schedule_component component =
     | Some ("", encoded) -> Uri.pct_decode encoded
     | Some _ | None -> component
   in
-  if is_blank id || not (String.is_valid_utf_8 id) then Error "invalid schedule id"
+  if String_util.is_blank id || not (String.is_valid_utf_8 id) then Error "invalid schedule id"
   else if not (String.equal (schedule_component id) component) then
     Error "noncanonical schedule address"
   else Ok (Mod_schedule id)
@@ -629,7 +627,7 @@ let parse_strict_positive_int raw =
       | None -> Error (Printf.sprintf "integer overflow in '%s'" raw)
 
 let parse_out_port_for_owner owner port_raw =
-  if is_blank port_raw then
+  if String_util.is_blank port_raw then
     Error "output port must not be blank"
   else if has_whitespace port_raw then
     Error (Printf.sprintf "output port '%s' must not contain whitespace" port_raw)
@@ -776,7 +774,7 @@ let parse_out_port_for_owner owner port_raw =
                  other))
 
 let parse_in_port_for_target target port_raw =
-  if is_blank port_raw then
+  if String_util.is_blank port_raw then
     Error "input port must not be blank"
   else if has_whitespace port_raw then
     Error (Printf.sprintf "input port '%s' must not contain whitespace" port_raw)
@@ -909,7 +907,7 @@ let jack_error_to_string = function
         detail
 
 let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
-  if is_blank raw then
+  if String_util.is_blank raw then
     [ Empty_identifier { context } ]
   else if has_whitespace raw then
     [
@@ -932,14 +930,14 @@ let validate_plain_ident_err ~context ?(forbid_slash = false) raw =
 let component_errors ~context check value =
   match check value with
   | Ok _ -> []
-  | Error _ when is_blank value -> [ Empty_identifier { context } ]
+  | Error _ when String_util.is_blank value -> [ Empty_identifier { context } ]
   | Error reason -> [ Invalid_identifier { context; value; reason } ]
 
 let validate_addr_idents = function
   | Mod_keeper name -> component_errors ~context:"keeper name" keeper_component name
   | Mod_goal (Specific_goal gid) -> component_errors ~context:"goal id" goal_component gid
   | Mod_schedule id ->
-      if is_blank id then [ Empty_identifier { context = "schedule id" } ]
+      if String_util.is_blank id then [ Empty_identifier { context = "schedule id" } ]
       else if not (String.is_valid_utf_8 id) then
         [ Invalid_identifier { context = "schedule id"; value = id; reason = "invalid UTF-8" } ]
       else []
@@ -2009,7 +2007,7 @@ type turnless_node =
 
 let turnless_node_label ~multi_patch = function
   | Turnless_utility { patch_id; utility_id } ->
-      if multi_patch && not (is_blank patch_id) then
+      if multi_patch && not (String_util.is_blank patch_id) then
         Printf.sprintf "utility:%s/%s" patch_id utility_id
       else
         "utility:" ^ utility_id
@@ -2017,7 +2015,7 @@ let turnless_node_label ~multi_patch = function
       Printf.sprintf "addon:%s/%s" run_id installation_id
   | Turnless_fusion id -> "fusion:" ^ id
   | Turnless_walk { patch_id; walk_id } ->
-      if multi_patch && not (is_blank patch_id) then
+      if multi_patch && not (String_util.is_blank patch_id) then
         Printf.sprintf "walk:%s/%s" patch_id walk_id
       else
         "walk:" ^ walk_id

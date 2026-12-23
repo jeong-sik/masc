@@ -365,10 +365,6 @@ type authorized =
   ; access : Lane_addon_sources.access
   }
 
-let non_blank text =
-  let trimmed = String.trim text in
-  if String.equal trimmed "" then None else Some trimmed
-
 let expect_assoc ~ctx = function
   | `Assoc fields -> Ok fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -1990,7 +1986,7 @@ let run_package_catalog ~config ~check_images =
     Ok (Lane_addon_catalog.record_images answers catalog)
 
 let run_package_preview ~config ~manifest_path =
-  match non_blank manifest_path with
+  match String_util.trim_nonempty manifest_path with
   | None -> Error "package preview requires a non-blank manifestPath"
   | Some path ->
       let resolve_and_load () =
@@ -2160,7 +2156,7 @@ let make_bundle ?(receipt_readers = fun _ ->
         | Error err -> Error err
         | Ok auth -> (
             match instance_id with
-            | Some raw when non_blank raw = None ->
+            | Some raw when String_util.trim_nonempty raw = None ->
                 Ok (addons_as_unavailable "instanceId must not be blank")
             | Some _ | None -> (
                 let scope =
@@ -2284,7 +2280,7 @@ let make_bundle ?(receipt_readers = fun _ ->
             let validate_opt_text name = function
               | None -> Ok []
               | Some raw -> (
-                  match non_blank raw with
+                  match String_util.trim_nonempty raw with
                   | None -> Error (name ^ " must not be blank")
                   | Some _ -> Ok [ (name, `String raw) ])
             in
@@ -2336,7 +2332,7 @@ let make_bundle ?(receipt_readers = fun _ ->
         with
         | Error err -> Error err
         | Ok auth -> (
-            match (non_blank instance_id, non_blank request_id) with
+            match (String_util.trim_nonempty instance_id, String_util.trim_nonempty request_id) with
             | None, _ | _, None ->
                 Ok
                   (action_as_unavailable

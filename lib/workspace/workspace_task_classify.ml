@@ -23,8 +23,6 @@ let task_actor_kind_to_string = function
   | System -> "system"
 ;;
 
-let trim_opt = Env_config_core.trim_opt
-
 (* Agents who currently hold a Claimed or InProgress task.
     Used by the Hebbian hook to strengthen only against agents who are
     actively working, not everyone who happens to be joined.
@@ -105,13 +103,13 @@ let merge_execution_links
       ()
   =
   { session_id =
-      (match trim_opt session_id with
+      (match String_util.option_trim session_id with
        | Some _ as value -> value
-       | None -> trim_opt existing.session_id)
+       | None -> String_util.option_trim existing.session_id)
   ; operation_id =
-      (match trim_opt operation_id with
+      (match String_util.option_trim operation_id with
        | Some _ as value -> value
-       | None -> trim_opt existing.operation_id)
+       | None -> String_util.option_trim existing.operation_id)
   }
 ;;
 

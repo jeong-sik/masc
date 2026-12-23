@@ -63,8 +63,4 @@ let latest_receipt_ts_of_keeper_rows rows =
          | _ -> acc)
        None
 
-let nonempty_string_opt value =
-  let trimmed = String.trim value in
-  if trimmed = "" then None else Some trimmed
-
 let decision_tail_max_bytes = 500_000

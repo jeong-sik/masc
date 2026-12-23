@@ -87,7 +87,8 @@
   masc.masc_process
   masc.otel_spans
   masc.otel_genai
-  tls-eio)
+  tls-eio
+  masc.string_util)
  (preprocess
   (pps ppx_deriving_yojson ppx_deriving.show ppx_deriving.eq ppx_enumerate)))
 

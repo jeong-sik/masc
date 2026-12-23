@@ -368,8 +368,8 @@ module Transport = struct
       chain and key. Neither set: a self-signed pair under
       [<base-path>/.masc/tls/] is used and generated when missing or near
       expiry. One without the other refuses boot ({!Server_tls_material}). *)
-  let tls_cert_file () = raw_value_opt "MASC_TLS_CERT_FILE" |> trim_opt
-  let tls_key_file () = raw_value_opt "MASC_TLS_KEY_FILE" |> trim_opt
+  let tls_cert_file () = raw_value_opt "MASC_TLS_CERT_FILE" |> String_util.option_trim
+  let tls_key_file () = raw_value_opt "MASC_TLS_KEY_FILE" |> String_util.option_trim
 
   (** Whether HTTP serving is isolated to a dedicated OCaml domain.
       Default: false. *)
@@ -574,13 +574,13 @@ module Tools = struct
     max 10 (min 1024 v)
 
   let web_search_provider_opt () =
-    raw_value_opt "MASC_WEB_SEARCH_PROVIDER" |> trim_opt
+    raw_value_opt "MASC_WEB_SEARCH_PROVIDER" |> String_util.option_trim
 
   let web_search_provider_order_opt () =
-    raw_value_opt "MASC_WEB_SEARCH_PROVIDER_ORDER" |> trim_opt
+    raw_value_opt "MASC_WEB_SEARCH_PROVIDER_ORDER" |> String_util.option_trim
 
   let web_search_fallbacks_opt () =
-    raw_value_opt "MASC_WEB_SEARCH_FALLBACKS" |> trim_opt
+    raw_value_opt "MASC_WEB_SEARCH_FALLBACKS" |> String_util.option_trim
 
   let web_search_timeout_env = "MASC_WEB_SEARCH_TIMEOUT_SEC"
   let web_search_timeout_toml_key = "web_search.timeout_sec"

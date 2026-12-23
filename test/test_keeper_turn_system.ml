@@ -659,7 +659,7 @@ let test_the_session_context_reads_back_what_was_written () =
     issue ~held:read_back ~lane:(agent_core System.Same_front) [ kept; written ]
   in
   Alcotest.(check string) "the read-back basis renders the first System" first.text next.text;
-  Agent_core.Context.set_scoped context Agent_core.Context.Session "keeper_turn_system"
+  Agent_core.Context.set_session context "keeper_turn_system"
     (`Assoc [ "issued", `Null ]);
   Alcotest.(check bool) "a malformed entry is an error" true
     (match System.read context with Error _ -> true | Ok (Some _ | None) -> false)

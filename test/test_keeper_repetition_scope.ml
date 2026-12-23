@@ -95,7 +95,7 @@ let test_invalid_snapshot_does_not_clear_target () =
   let source = Agent_core.Context.create_sync () in
   let target = Agent_core.Context.create_sync () in
   Runtime.save target valid;
-  Agent_core.Context.set_scoped source Agent_core.Context.Session "keeper_repetition_scopes"
+  Agent_core.Context.set_session source "keeper_repetition_scopes"
     (`Assoc [ "schema", `String "unsupported" ]);
   (match Runtime.restore ~source ~target with
    | Error (S.Invalid_snapshot _) -> ()
@@ -134,12 +134,12 @@ let test_restore_does_not_replace_runtime_evidence () =
   let same = Runtime.restore ~source ~target |> require "same checkpoint replay" in
   check int "identical restore is idempotent" 3 (count same a);
   let corrupt = `Assoc ["schema", `String "corrupt-target"] in
-  Agent_core.Context.set_scoped target Agent_core.Context.Session "keeper_repetition_scopes" corrupt;
+  Agent_core.Context.set_session target "keeper_repetition_scopes" corrupt;
   (match Runtime.restore ~source ~target with
    | Error (S.Invalid_snapshot _) -> ()
    | _ -> fail "corrupt target was overwritten");
   check bool "corrupt target evidence remains" true
-    (Agent_core.Context.get_scoped target Agent_core.Context.Session "keeper_repetition_scopes"
+    (Agent_core.Context.get_session target "keeper_repetition_scopes"
      = Some corrupt)
 
 let operation value =

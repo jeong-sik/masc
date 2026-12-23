@@ -632,8 +632,8 @@ let test_owned_clear_survives_owner_restart () =
   check bool "canonical and input name the same cleared bytes" true
     (Keeper_checkpoint_ref.equal after (Keeper_checkpoint_store.exact_snapshot_reference canonical));
   check bool "clear persists its new derived message count" true
-    (Agent_core.Context.get_scoped (Keeper_checkpoint_store.exact_snapshot_checkpoint canonical).context
-      Session "message_count" = Some (`Int 0));
+    (Agent_core.Context.get_session (Keeper_checkpoint_store.exact_snapshot_checkpoint canonical).context
+      "message_count" = Some (`Int 0));
   check_next_prepare ~config ~meta ~session load;
   restart ();
   check bool "input ownership survives actual Owner reinstall" true
@@ -754,7 +754,7 @@ let test_clear_refuses_inconsistent_derived_count () =
   @@ fun ~config ~meta ~saved:_ ~save:_ ~load ~clear ~official_session ~restart:_ ->
   let session,original = input_source ~config ~meta load in
   let context = Agent_core.Context.copy original.context in
-  Agent_core.Context.set_scoped context Session "message_count" (`Int (List.length original.messages + 1));
+  Agent_core.Context.set_session context "message_count" (`Int (List.length original.messages + 1));
   publish_input ~config ~meta ~session {original with Agent_core.Checkpoint.context};
   let before = observed_input ~config ~meta in
   check_refused (clear ());

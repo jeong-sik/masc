@@ -195,7 +195,7 @@ let snapshot_to_json { scope; pending } =
 
 let restore ~source ~target : (restored, error) result =
   let stored =
-    Agent_core.Context.get_scoped source Agent_core.Context.Session context_key
+    Agent_core.Context.get_session source context_key
   in
   let* snapshot =
     match stored with
@@ -207,9 +207,9 @@ let restore ~source ~target : (restored, error) result =
   in
   (match stored with
    | None ->
-     Agent_core.Context.delete_scoped target Agent_core.Context.Session context_key
+     Agent_core.Context.delete_session target context_key
    | Some json ->
-     Agent_core.Context.set_scoped target Agent_core.Context.Session context_key json);
+     Agent_core.Context.set_session target context_key json);
   Ok { context = target; snapshot }
 ;;
 
@@ -271,9 +271,8 @@ let equal_scope a b =
 ;;
 
 let store context snapshot =
-  Agent_core.Context.set_scoped
+  Agent_core.Context.set_session
     context
-    Agent_core.Context.Session
     context_key
     (snapshot_to_json snapshot)
 ;;

@@ -313,11 +313,11 @@ let held_of_json json =
 ;;
 
 let read context =
-  match Agent_core.Context.get_scoped context Agent_core.Context.Session context_key with
+  match Agent_core.Context.get_session context context_key with
   | None -> Ok None
   | Some json -> held_of_json json |> Result.map Option.some
 ;;
 
 let write context held =
-  Agent_core.Context.set_scoped context Agent_core.Context.Session context_key (held_to_json held)
+  Agent_core.Context.set_session context context_key (held_to_json held)
 ;;

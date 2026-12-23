@@ -14,13 +14,6 @@ type t =
   ; tbl : (string, Yojson.Safe.t) Hashtbl.t
   }
 
-type scope =
-  | App
-  | User
-  | Session
-  | Temp
-  | Custom of string
-
 type concurrency_backend =
   | Stdlib_mutex
   | Eio_mutex
@@ -58,34 +51,17 @@ let get (ctx : t) key = with_lock ctx (fun () -> Hashtbl.find_opt ctx.tbl key)
 let set (ctx : t) key value = with_lock ctx (fun () -> Hashtbl.replace ctx.tbl key value)
 let delete (ctx : t) key = with_lock ctx (fun () -> Hashtbl.remove ctx.tbl key)
 
-let keys (ctx : t) =
-  with_lock ctx (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) ctx.tbl [])
-;;
-
 let snapshot (ctx : t) =
   with_lock ctx (fun () ->
     Hashtbl.fold (fun k v acc -> (k, v) :: acc) ctx.tbl []
     |> List.sort (fun (a, _) (b, _) -> String.compare a b))
 ;;
 
-let scope_prefix = function
-  | App -> "app:"
-  | User -> "user:"
-  | Session -> "session:"
-  | Temp -> "temp:"
-  | Custom raw ->
-    let raw = String.trim raw in
-    if raw = ""
-    then "custom:"
-    else if String.ends_with ~suffix:":" raw
-    then raw
-    else raw ^ ":"
-;;
-
-let scoped_key scope key = scope_prefix scope ^ key
-let get_scoped (ctx : t) scope key = get ctx (scoped_key scope key)
-let set_scoped (ctx : t) scope key value = set ctx (scoped_key scope key) value
-let delete_scoped (ctx : t) scope key = delete ctx (scoped_key scope key)
+(* Durable checkpoint keys: a stored context holds them with this prefix. *)
+let session_key key = "session:" ^ key
+let get_session (ctx : t) key = get ctx (session_key key)
+let set_session (ctx : t) key value = set ctx (session_key key) value
+let delete_session (ctx : t) key = delete ctx (session_key key)
 
 let to_json (ctx : t) : Yojson.Safe.t =
   let pairs = snapshot ctx in

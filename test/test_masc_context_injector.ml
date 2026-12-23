@@ -109,7 +109,7 @@ let test_context_updates_overwrite_bounded_keys () =
     (list string)
     "context keys stay bounded"
     expected_keys
-    (Agent_core.Context.keys ctx |> List.sort String.compare);
+    (List.map fst (Agent_core.Context.snapshot ctx) |> List.sort String.compare);
   (match Agent_core.Context.get ctx MCI.key_tool_call_count with
    | Some (`Int 200) -> ()
    | other ->

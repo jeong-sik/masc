@@ -138,8 +138,8 @@ let bind_digest_surface context surface =
 
 let stored_load_snapshot context =
   match
-    Agent_core.Context.get_scoped
-      context Agent_core.Context.Session "keeper_tool_loads_within_compaction_epoch"
+    Agent_core.Context.get_session
+      context "keeper_tool_loads_within_compaction_epoch"
   with
   | Some snapshot -> snapshot
   | None -> fail "binding must persist its load scope"
@@ -233,8 +233,7 @@ let test_surface_digest_preserves_legacy_bytes () =
 
 let stored_load_context () =
   let context = Agent_core.Context.create_sync () in
-  Agent_core.Context.set_scoped context Agent_core.Context.Session
-    "keeper_tool_loads_within_compaction_epoch"
+  Agent_core.Context.set_session context "keeper_tool_loads_within_compaction_epoch"
     (`Assoc
       [ "trace_id", `String "digest-compat"; "task_id", `Null
       ; "surface_sha256", `String "60bb24bfdcb8814dec7cab1de724320708a887242a303f86f351178c77e6133b"
@@ -267,8 +266,7 @@ let test_stored_digest_keeps_outstanding_load () =
    not read: a Keeper with a load stored there asks for the tool again. *)
 let test_one_turn_key_is_not_read () =
   let context = Agent_core.Context.create_sync () in
-  Agent_core.Context.set_scoped context Agent_core.Context.Session
-    "keeper_outstanding_tool_loads"
+  Agent_core.Context.set_session context "keeper_outstanding_tool_loads"
     (`Assoc
       [ "trace_id", `String "digest-compat"; "task_id", `Null
       ; "surface_sha256", `String "60bb24bfdcb8814dec7cab1de724320708a887242a303f86f351178c77e6133b"
@@ -1547,9 +1545,8 @@ let test_scoped_dispatch_survives_loading_and_preparation_refusal_keeps_receipt 
 
 let test_invalid_restore_does_not_replace_live_state () =
   let source = Agent_core.Context.create_sync () in
-  Agent_core.Context.set_scoped
+  Agent_core.Context.set_session
     source
-    Agent_core.Context.Session
     "keeper_tool_loads_within_compaction_epoch"
     (`Assoc [ "pending", `List [] ]);
   let target = Agent_core.Context.create_sync () in

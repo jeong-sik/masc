@@ -38,14 +38,14 @@ let encode boundary = `Assoc
   ; "ledger_frontier", Index.frontier_to_json boundary.ledger_frontier ]
 
 let read_opt context =
-  match Agent_core.Context.get_scoped context Agent_core.Context.Session context_key with
+  match Agent_core.Context.get_session context context_key with
   | None -> Ok None
   | Some json -> Result.map Option.some (decode json)
 
 let read context = Result.map (Option.value ~default:empty) (read_opt context)
 
 let record context boundary =
-  Agent_core.Context.set_scoped context Agent_core.Context.Session context_key (encode boundary)
+  Agent_core.Context.set_session context context_key (encode boundary)
 
 let reset_history context =
   Result.map (fun boundary ->
@@ -62,7 +62,7 @@ let restore ~source ~target =
   | Ok _, (Error _ as error) -> error
   | Ok durable, Ok live ->
     let history =
-      match Agent_core.Context.get_scoped source Agent_core.Context.Session context_key with
+      match Agent_core.Context.get_session source context_key with
       | None -> live
       | Some _ when durable.history_generation = live.history_generation ->
         { durable with history_pairs = max durable.history_pairs live.history_pairs }
@@ -72,7 +72,7 @@ let restore ~source ~target =
       { history with
         ledger_frontier = Index.merge_frontiers durable.ledger_frontier live.ledger_frontier } in
     if boundary <> live
-       || Option.is_some (Agent_core.Context.get_scoped source Agent_core.Context.Session context_key)
+       || Option.is_some (Agent_core.Context.get_session source context_key)
     then record target boundary;
     Ok boundary
 ;;

@@ -185,6 +185,45 @@ let test_the_line_goes_before_the_session =
     (log_text config)
 ;;
 
+let test_session_removal_clears_retained_conversation =
+  with_workspace
+  @@ fun ~config ->
+  let module Turns = Keeper_canonical_turn_store in
+  let module Clients = Keeper_official_client_session_store in
+  let base_path = config.Workspace.base_path in
+  let keepers_dir = Workspace.keepers_runtime_dir config in
+  let require describe = function
+    | Ok value -> value
+    | Error error -> fail (describe error)
+  in
+  session_with_a_log config;
+  Keeper_session_record.append ~session_dir:(session_dir config) Keeper_session_record.Started
+  |> require Fun.id;
+  let writer = Outside_text_laws.Discord_account "D" in
+  Keeper_session_record.enter ~session_dir:(session_dir config) [ writer ] |> require Fun.id;
+  Turns.commit_turn ~keepers_dir ~keeper_id:keeper_name
+    ~turn_id:(Ids.Turn_id.of_string "old:turn") ~input_speaker:None
+    ~runtime_kind:Turns.Agent_core_http ~runtime_id:"test-runtime"
+    ~user_input:"prior request" ~tool_calls_json:(`List []) ~assistant_output:"prior reply"
+    ~usage_json:(`Assoc []) ~created_at:1. ()
+  |> require Turns.store_error_to_string |> ignore;
+  let tool_surface_sha256 =
+    Clients.tool_surface_sha256 ~native_posture:Runtime_native_tools.Native_none []
+  in
+  Clients.claim ~base_path ~keeper_name ~expected:None ~client_kind:Codex
+    ~owner_epoch:(Clients.process_epoch ()) ~runtime_id:"codex.default"
+    ~tool_surface_sha256 ~updated_at:1.
+  |> require Fun.id |> ignore;
+  remove config ~remove_session:true |> require Fun.id;
+  check bool "the session is gone" false (Sys.file_exists (session_dir config));
+  check bool "no binding can resume the removed conversation" true
+    (Clients.retained_bindings ~base_path ~keeper_name = Ok []);
+  match Turns.load_handoff_context ~keepers_dir ~keeper_id:keeper_name with
+  | Ok { anchor = None; turns_after_anchor = [] } -> ()
+  | Ok _ -> fail "retained conversation survived session removal"
+  | Error error -> fail (Turns.store_error_to_string error)
+;;
+
 let test_a_line_that_fails_keeps_the_session =
   with_workspace
   @@ fun ~config ->
@@ -216,6 +255,8 @@ let () =
   run "keeper_shutdown_session_turn_log"
     [ ( "session removal"
       , [ test_case "the line goes before the session" `Quick test_the_line_goes_before_the_session
+        ; test_case "session removal clears retained conversation" `Quick
+            test_session_removal_clears_retained_conversation
         ; test_case "a line that fails keeps the session" `Quick
             test_a_line_that_fails_keeps_the_session
         ; test_case "a stop that keeps the session writes nothing" `Quick

@@ -5,7 +5,7 @@
  *   on unsafe methods (POST/PUT/PATCH/DELETE), single automatic CSRF refresh & retry on 403.
  * - Epoch fence: captures `sessionEpoch` before dispatch; aborts automatically and drops
  *   stale responses (`kind: 'epoch_stale'`) if the Account or Workspace changed mid-flight.
- * - Typed wire envelope unwrappers matching live OCaml serializers (`V2Envelope`, `OkData`, Flat).
+ * - Typed wire envelope unwrappers matching live OCaml serializers (V2, `{ ok, data }`, flat).
  */
 
 import { OBSERVER_INSTANCE_HEADER } from '../lib/observer-protocol'
@@ -92,13 +92,6 @@ export interface ApiRequestOptions<T> {
   readonly envelope?: 'flat' | 'v2' | 'ok_data'
   /** Optional per-attempt total deadline (headers + body). Disabled (0) by default. */
   readonly timeoutMs?: number
-}
-
-export interface V2Envelope<T> {
-  readonly schema_version: number
-  readonly instance_id: string
-  readonly generated_at_unix: number
-  readonly data: T
 }
 
 const UNSAFE_METHODS: ReadonlySet<HttpMethod> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])

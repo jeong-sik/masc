@@ -1,34 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  idle, loading, loaded, failed,
-  isLoading,
-  getData, isAbortError, createAsyncResource, createManagedAsyncResource,
-} from './async-state'
-
-describe('async-state constructors', () => {
-  it('idle has status idle', () => { expect(idle).toEqual({ status: 'idle' }) })
-  it('loading has status loading', () => { expect(loading).toEqual({ status: 'loading' }) })
-  it('loaded wraps data', () => { expect(loaded(42)).toEqual({ status: 'loaded', data: 42 }) })
-  it('loaded wraps object', () => { expect(loaded({ name: 'test' })).toEqual({ status: 'loaded', data: { name: 'test' } }) })
-  it('failed wraps message', () => { expect(failed('oops')).toEqual({ status: 'error', message: 'oops' }) })
-})
-
-describe('isLoading', () => {
-  it('returns true for loading', () => { expect(isLoading(loading)).toBe(true) })
-  it('returns false for loaded', () => { expect(isLoading(loaded(1))).toBe(false) })
-})
-
-describe('getData', () => {
-  it('extracts data from loaded', () => { expect(getData(loaded('hello'))).toBe('hello') })
-  it('returns undefined for idle', () => { expect(getData(idle)).toBeUndefined() })
-  it('returns undefined for loading', () => { expect(getData(loading)).toBeUndefined() })
-  it('returns undefined for failed', () => { expect(getData(failed('err'))).toBeUndefined() })
-  it('preserves falsy values', () => {
-    expect(getData(loaded(0))).toBe(0)
-    expect(getData(loaded(''))).toBe('')
-    expect(getData(loaded(null))).toBeNull()
-  })
-})
+import { createManagedAsyncResource, isAbortError } from './async-state'
 
 describe('isAbortError', () => {
   it('detects AbortError', () => { expect(isAbortError(new DOMException('Aborted', 'AbortError'))).toBe(true) })
@@ -77,21 +48,6 @@ describe('managed read failure', () => {
       throw new DOMException('Upstream aborted', 'AbortError')
     })
     expect(resource.state.peek()).toEqual({ data: 'cached', loading: false, error: null })
-    expect(resource.readError()).toBeNull()
-  })
-})
-
-describe('plain read failure', () => {
-  it('retains the original failure for retry classification and clears it on reset', async () => {
-    const resource = createAsyncResource<string>()
-    const failure = Object.assign(new Error('denied'), { status: 403 })
-    await resource.load(async () => { throw failure })
-    expect(resource.state.peek()).toEqual(failed('denied'))
-    expect(resource.readError()).toBe(failure)
-    resource.reset()
-    expect(resource.readError()).toBeNull()
-    await resource.load(async () => 'new owner')
-    expect(resource.state.peek()).toEqual(loaded('new owner'))
     expect(resource.readError()).toBeNull()
   })
 })

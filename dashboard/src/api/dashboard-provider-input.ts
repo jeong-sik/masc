@@ -1,4 +1,3 @@
-import { get, type AbortableRequestOptions } from './core'
 import { isRecord } from '../components/common/normalize'
 
 export type ProviderInputWire = {
@@ -52,7 +51,7 @@ export type AutomaticWorldRecall = {
 }
 
 // The parts list carries no text. A part's text is read with
-// fetchKeeperProviderInputPart when a reader opens it.
+// fetchKeeperProviderInputPartApi when a reader opens it.
 export type ProviderInputSnapshot = {
   keeper: string
   traceId: string
@@ -442,37 +441,4 @@ export function keeperProviderInputManifestPath(keeper: string, turnRef: string)
 
 export function keeperProviderInputPartPath(keeper: string, turnRef: string, index: number, replyEvidence = false): string {
   return `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${index}${replyEvidence ? '&reply_evidence=1' : ''}`
-}
-
-export async function fetchKeeperProviderInput(
-  name: string,
-  turnRef: string,
-  opts?: AbortableRequestOptions,
-): Promise<ProviderInputSnapshot> {
-  return get<Record<string, unknown>>(
-    keeperProviderInputManifestPath(name, turnRef),
-    { signal: opts?.signal },
-  ).then((raw) => {
-    const decoded = decodeProviderInputSnapshot(raw)
-    if (decoded === null || decoded.keeper !== name || decoded.turnRef !== turnRef) {
-      throw new Error('유효하지 않은 keeper provider-input payload')
-    }
-    return decoded
-  })
-}
-
-export async function fetchKeeperProviderInputPart(
-  name: string,
-  turnRef: string,
-  part: ProviderInputPart,
-  opts?: AbortableRequestOptions,
-): Promise<string> {
-  return get<Record<string, unknown>>(
-    keeperProviderInputPartPath(name, turnRef, part.index),
-    { signal: opts?.signal },
-  ).then((raw) => {
-    const text = decodeProviderInputPart(raw, { keeper: name, turnRef, part })
-    if (text === null) throw new Error('유효하지 않은 keeper provider-input part payload')
-    return text
-  })
 }

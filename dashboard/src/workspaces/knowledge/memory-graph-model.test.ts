@@ -9,15 +9,14 @@ import {
   buildKeeperMergeVelocityData,
   buildWorldRelationGraphLayout,
   computeWorldFlowBucketSizeSec,
-  decodeWorldMemoryEdges,
   generateMemoryMermaid,
   matchesWorldFlowBrushRange,
   parseStructuredDiffEntry,
-  parseWorldEdgeKind,
   prepareWorldRelationGraph,
   type KeeperGraphEvent,
   type KeeperGraphFact,
   type MemoryGraphLayout,
+  type WorldMemoryEdge,
 } from './memory-graph-model'
 
 function observedLayout(layout: MemoryGraphLayout) {
@@ -83,6 +82,10 @@ const BASE_EVENTS: readonly KeeperGraphEvent[] = [
   },
 ]
 
+const edge = (
+  fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind'], createdSeq: number | null, reason = '',
+): WorldMemoryEdge => ({ fromFactId, toFactId, kind, reason, createdSeq, createdAt: null, actor: null })
+
 describe('memory-graph-model', () => {
   it('keeps dated ticks and undated identities separate', () => {
     const events = [
@@ -110,12 +113,6 @@ describe('memory-graph-model', () => {
       keeper: 'atlas', events, brushRange: { fromSec: times[0]!, toSec: times[0]! },
     })
     expect(graph.nodes.filter(node => node.kind === 'event')).toHaveLength(2)
-  })
-
-  it('strictly parses closed world edge kinds without silent defaults', () => {
-    expect(parseWorldEdgeKind('refines')).toBe('refines')
-    expect(parseWorldEdgeKind('contradicts')).toBe('contradicts')
-    expect(parseWorldEdgeKind('similarity_guess')).toBeNull()
   })
 
   it('builds multi-cluster Keeper category & provenance layout with prior/invalidated clusters and Mermaid', () => {
@@ -189,17 +186,8 @@ describe('memory-graph-model', () => {
     expect(dist.find((b) => b.category === 'constraint')?.derived).toBe(1)
   })
 
-  it('decodes MVCC world edges, builds the World relation/conflict graph, and structures diff entries', () => {
-    const edges = decodeWorldMemoryEdges({
-      data: {
-        edges: [
-          { from_fact_id: 'wf-2', to_fact_id: 'wf-1', kind: 'refines', reason: 'Narrowed' },
-          { from_fact_id: 'wf-2', to_fact_id: 'wf-3', kind: 'unknown_edge', reason: 'Ignored' },
-        ],
-      },
-    })
-    expect(edges).toHaveLength(1)
-    expect(edges[0]!.kind).toBe('refines')
+  it('builds the World relation/conflict graph, and structures diff entries', () => {
+    const edges = [edge('wf-2', 'wf-1', 'refines', null, 'Narrowed')]
 
     const worldLayout = buildWorldRelationGraphLayout({
       claims: [
@@ -277,12 +265,12 @@ describe('memory-graph-model', () => {
       hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
       provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
     }))
-    const edges = decodeWorldMemoryEdges({ edges: [
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'refines', created_seq: 22, reason: 'Later duplicate' },
-      { from_fact_id: quotedId, to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'refines', created_seq: 3, reason: 'Original reason' },
-      { from_fact_id: 'hidden', to_fact_id: 'a', kind: 'refines', created_seq: 4, reason: 'Outside scope' },
-    ] })
+    const edges = [
+      edge('b', 'a', 'refines', 22, 'Later duplicate'),
+      edge(quotedId, 'a', 'contradicts', 7, 'Recorded contradiction'),
+      edge('b', 'a', 'refines', 3, 'Original reason'),
+      edge('hidden', 'a', 'refines', 4, 'Outside scope'),
+    ]
     const activeConflicts = [
       { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
       { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },
@@ -322,13 +310,13 @@ describe('memory-graph-model', () => {
       hasSourceBound: true, scope: 'workspace', facets: [], revision: 1,
       provenance: { kind: 'proposed_by' as const, keeperId: 'atlas', sourceFactIds: [`source-${claimId}`] },
     }))
-    const edges = decodeWorldMemoryEdges({ edges: [
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'supersedes', created_seq: 22, reason: 'Later duplicate' },
-      { from_fact_id: quotedId, to_fact_id: 'a', kind: 'contradicts', created_seq: 7, reason: 'Recorded contradiction' },
-      { from_fact_id: 'b', to_fact_id: 'a', kind: 'supersedes', created_seq: 3, reason: 'Original reason' },
-      { from_fact_id: 'unknown', to_fact_id: 'b', kind: 'refines', created_seq: 4 },
-      { from_fact_id: 'other-two', to_fact_id: 'other-one', kind: 'refines', created_seq: 5 },
-    ] })
+    const edges = [
+      edge('b', 'a', 'supersedes', 22, 'Later duplicate'),
+      edge(quotedId, 'a', 'contradicts', 7, 'Recorded contradiction'),
+      edge('b', 'a', 'supersedes', 3, 'Original reason'),
+      edge('unknown', 'b', 'refines', 4),
+      edge('other-two', 'other-one', 'refines', 5),
+    ]
     const activeConflicts = [
       { conflictId: 'a:' + quotedId, description: 'Suppressed fallback', memberCount: 2, competingClaims: [] },
       { conflictId: 'b:' + quotedId, description: 'Legacy evidence', memberCount: 2, competingClaims: [] },

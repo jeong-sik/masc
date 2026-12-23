@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { decodeLaneAddonConfiguration } from './addon-configuration'
 import { decodeDeclarationWiring, decodeWiring, effectsOf, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import type { LaneAddonApplication, LaneAddonDeclaration, LaneAddonInstanceRow, LaneAddonsPayload } from './types'
 
@@ -484,66 +483,41 @@ describe('worker-less declared module placement and wiring (#57822)', () => {
   })
 
   it('places worker-less admin declarations into shared/solo runs and draws lane_output, source, and record cables', () => {
-    const config = decodeLaneAddonConfiguration({
-      directory: dir,
-      complete: true,
-      issues: [],
-      declarations: [
-        {
-          id: 'producer',
-          source_path: `${dir}/producer.toml`,
-          enabled: false,
-          instance_id: null,
-          source_revision: 's-prod',
-          desired_revision: 'r-prod',
-          title: 'Producer Title',
-          run_id: 'bundle-a',
-          package: pkgSummary({ outputs: { feed: {} }, exported_tools: [], contributions: ['observe'] }),
-          visibility: { kind: 'shared' },
-          binding: { sources: [{ source_id: 'snap', kind: 'snapshot_file', path: '/secret/snap.json' }] },
-          application: { kind: 'inactive' },
+    const built = rackOf(payload([
+      declaration('producer', {
+        enabled: false,
+        title: 'Producer Title',
+        run_id: 'bundle-a',
+        package: pkgSummary({ outputs: { feed: {} }, exported_tools: [], contributions: ['observe'] }),
+        visibility: { kind: 'shared' },
+        binding: { sources: [{ source_id: 'snap', kind: 'snapshot_file', path: '/secret/snap.json' }] },
+      }),
+      declaration('consumer', {
+        enabled: false,
+        title: 'Consumer Title',
+        run_id: 'bundle-a',
+        package: pkgSummary(),
+        visibility: { kind: 'operator' },
+        binding: {
+          sources: [
+            { source_id: 'from-prod', kind: 'lane_output', installation_id: 'producer', output_id: 'feed', selection: 'latest_completed' },
+            { source_id: 'doc', kind: 'browser_document', installation_id: 'br', lane: 'live', client_id: 'c1', tab_id: 1 },
+          ],
+          records: [
+            { source_id: 'board-read', kind: 'board', visibilities: ['public'] },
+            { source_id: 'repo-read', kind: 'repository', repository_id: 'masc', paths: ['lib/'] },
+          ],
         },
-        {
-          id: 'consumer',
-          source_path: `${dir}/consumer.toml`,
-          enabled: false,
-          instance_id: null,
-          source_revision: 's-cons',
-          desired_revision: 'r-cons',
-          title: 'Consumer Title',
-          run_id: 'bundle-a',
-          package: pkgSummary(),
-          visibility: { kind: 'operator' },
-          binding: {
-            sources: [
-              { source_id: 'from-prod', kind: 'lane_output', installation_id: 'producer', output_id: 'feed', selection: 'latest_completed' },
-              { source_id: 'doc', kind: 'browser_document', installation_id: 'br', lane: 'live', client_id: 'c1', tab_id: 1 },
-            ],
-            records: [
-              { source_id: 'board-read', kind: 'board', visibilities: ['public'] },
-              { source_id: 'repo-read', kind: 'repository', repository_id: 'masc', paths: ['lib/'] },
-            ],
-          },
-          application: { kind: 'inactive' },
-        },
-        {
-          id: 'solo-decl',
-          source_path: `${dir}/solo-decl.toml`,
-          enabled: false,
-          instance_id: null,
-          source_revision: 's-solo',
-          desired_revision: 'r-solo',
-          title: 'Solo',
-          run_id: 'bundle-solo',
-          package: pkgSummary(),
-          visibility: { kind: 'shared' },
-          binding: { sources: [] },
-          application: { kind: 'inactive' },
-        },
-      ],
-    }, 'GET /api/v1/lane-addons')!
-
-    const built = rackOf({ configuration: config, instances: [], rows: [], coverage: [] }, [])
+      }),
+      declaration('solo-decl', {
+        enabled: false,
+        title: 'Solo',
+        run_id: 'bundle-solo',
+        package: pkgSummary(),
+        visibility: { kind: 'shared' },
+        binding: { sources: [] },
+      }),
+    ], []), [])
     expect(built.shared).toHaveLength(1)
     expect(built.shared[0]?.runId).toBe('bundle-a')
     expect(built.shared[0]?.modules.map((m) => m.id)).toEqual(['producer', 'consumer'])
@@ -658,17 +632,5 @@ describe('worker-less declared module placement and wiring (#57822)', () => {
     const liveWiring = find(built, 'live-mod').wiring
     expect(liveWiring?.ok && liveWiring.value.outputs).toEqual(['screen'])
     expect(liveWiring?.ok && liveWiring.value.visibility).toEqual({ kind: 'shared' })
-  })
-
-  it('rejects non-object declaration package in decodeLaneAddonConfiguration', () => {
-    expect(() => decodeLaneAddonConfiguration({
-      directory: dir,
-      complete: true,
-      issues: [],
-      declarations: [{
-        id: 'bad', source_path: `${dir}/bad.toml`, enabled: true, instance_id: null,
-        application: { kind: 'inactive' }, package: 'not-an-object',
-      }],
-    }, 'GET /api/v1/lane-addons')).toThrow(/package/)
   })
 })

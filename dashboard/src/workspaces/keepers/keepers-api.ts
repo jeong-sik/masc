@@ -168,7 +168,6 @@ import type {
   KeeperCandleLedgerData,
   TurnActivity,
   KeeperCatalogItem,
-  KeeperDeclaration,
   KeeperItemsData,
   KeeperToolResultResponse,
   KeeperWaitingInventoryData,
@@ -202,14 +201,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function asStr(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
-}
-
-function recordedDisposition(raw: unknown): KeeperRosterItem['receipt_disposition'] {
-  if (raw === undefined) return undefined
-  if (!isRecord(raw)) return null
-  const kind = asStr(raw.kind)
-  const reason = asStr(raw.reason)
-  return kind && reason ? { kind, reason } : null
 }
 
 function asNum(v: unknown): number | null {
@@ -1220,7 +1211,6 @@ export function mapRelayKeeperRosterPage(
           attention: attRes.value,
           runtime_blocker_summary: asStr(row.runtimeBlockerSummary),
           runtime_blocker_signature: asStr(row.runtimeBlockerSignature),
-          runtime_blocker_class: null,
           runtime_path_rest: decodePathRest({
             status: restStatusRes.value,
             runtime_id: row.runtimePathRest.runtimeId,
@@ -1285,7 +1275,6 @@ export function mapRelayKeeperRosterPage(
           attention: attRes.value,
           runtime_blocker_summary: null,
           runtime_blocker_signature: null,
-          runtime_blocker_class: null,
           runtime_path_rest: null,
           operator_disposition: null,
           operator_disposition_reason: null,
@@ -1334,7 +1323,6 @@ export function mapRelayKeeperRosterPage(
           attention: issue !== null ? { state: 'blocked', summary: issue } : { state: 'clear' },
           runtime_blocker_summary: null,
           runtime_blocker_signature: null,
-          runtime_blocker_class: null,
           runtime_path_rest: null,
           operator_disposition: null,
           operator_disposition_reason: null,
@@ -1382,145 +1370,6 @@ export function mapRelayKeeperRosterPage(
 
 const OPERATOR_OWNERSHIP: KeeperOwnership = Object.freeze({ kind: 'operator' })
 const UNKNOWN_OWNERSHIP: KeeperOwnership = Object.freeze({ kind: 'unknown' })
-
-export function decodeKeeperOwnership(raw: Record<string, unknown>): KeeperOwnership {
-  const ownership = raw.ownership
-  if (ownership !== undefined) {
-    if (isRecord(ownership)) {
-      const kind = asStr(ownership.kind)
-      if (kind === 'operator') return OPERATOR_OWNERSHIP
-      if (kind === 'person') {
-        const ownerAccountId =
-          asStr(ownership.owner_account_id)
-          ?? asStr(ownership.owner_id)
-          ?? (ownership.owner_account_id === undefined && ownership.owner_id === undefined
-            ? asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
-            : null)
-        return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
-      }
-      return UNKNOWN_OWNERSHIP
-    }
-    const kind = asStr(ownership)
-    if (kind === 'operator') return OPERATOR_OWNERSHIP
-    if (kind === 'person') {
-      const ownerAccountId = asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
-      return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
-    }
-    return UNKNOWN_OWNERSHIP
-  }
-  const kind = asStr(raw.owner_kind)
-  if (kind === 'operator') return OPERATOR_OWNERSHIP
-  if (kind === 'person') {
-    const ownerAccountId = asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
-    return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
-  }
-  return UNKNOWN_OWNERSHIP
-}
-
-function decodePreparationRequirement(raw: unknown): KeeperPreparationRequirement {
-  switch (raw) {
-    case 'runtime_check_required':
-    case 'sandbox_check_required':
-    case 'declaration_invalid':
-      return raw
-    default:
-      throw new Error(`Unknown Keeper preparation requirement: ${JSON.stringify(raw)}`)
-  }
-}
-
-/** A row the server built for a Keeper declared in config that has never
- *  started (`Keeper_declared_roster.to_json`). `false` says the same thing as
- *  the key being absent. */
-function decodeKeeperDeclaration(raw: Record<string, unknown>): KeeperDeclaration | null {
-  const flag = raw.declaration_only
-  if (flag === undefined || flag === false) return null
-  if (flag !== true) throw new Error(`Keeper row declaration_only is not a boolean: ${JSON.stringify(flag)}`)
-  if (!Array.isArray(raw.preparation_requirements)) {
-    throw new Error('Keeper declaration row has no preparation_requirements list')
-  }
-  return { requirements: raw.preparation_requirements.map(decodePreparationRequirement) }
-}
-
-export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
-  const list = isRecord(gateRaw) && Array.isArray(gateRaw.keepers) ? gateRaw.keepers : []
-  const items: KeeperRosterItem[] = []
-  for (const raw of list) {
-    if (!isRecord(raw)) continue
-    const name = asStr(raw.name)
-    if (!name) continue
-    const meta = isRecord(raw.meta) ? raw.meta : null
-    const issue = isRecord(raw.effective_meta_error) ? asStr(raw.effective_meta_error.message) : null
-    const lf = isRecord(raw.last_failure) && asStr(raw.last_failure.cause)
-      ? { cause: asStr(raw.last_failure.cause)!, at_unix: asNum(raw.last_failure.at_unix) }
-      : null
-
-    const turnsBreakdown = decodeRecentTurns(raw.recent_turns)
-    const turns24h = turnsBreakdown === null
-      ? null
-      : turnsBreakdown.ok + turnsBreakdown.rested + turnsBreakdown.failed
-
-    let portraitEquipment: KeeperEquipment | null = null
-    if (isRecord(raw.portrait) && raw.portrait.state === 'ready' && isKeeperEquipment(raw.portrait.equipment)) {
-      portraitEquipment = raw.portrait.equipment
-    }
-
-    const candleVal = typeof raw.candle_balance_milli === 'string' || typeof raw.candle_balance_milli === 'number'
-      ? raw.candle_balance_milli
-      : null
-    const ctxProvRaw = asStr(raw.context_provenance)
-    const contextProvenance = ctxProvRaw === 'measured' || ctxProvRaw === 'estimated' || ctxProvRaw === 'unavailable'
-      ? ctxProvRaw
-      : null
-    const pathRest = decodePathRest(raw.runtime_path_rest)
-    const laneFailures = decodeLaneFailures(raw.runtime_lane_observation)
-    const ownership = decodeKeeperOwnership(raw)
-    const declaration = decodeKeeperDeclaration(raw)
-
-    items.push({
-      name,
-      declaration,
-      ownership,
-      status: asStr(raw.status) ?? 'unknown',
-      phase: asStr(raw.phase) ?? (issue ? 'error' : 'idle'),
-      health: asStr(raw.health) ?? (issue ? 'failing' : 'unknown'),
-      paused: raw.paused === true,
-      keepalive_running: raw.keepalive_running === true,
-      activation_mode: asStr(raw.activation_mode),
-      runtime_id: asStr(raw.runtime_id),
-      sandbox_profile: meta ? asStr(meta.sandbox_profile) : null,
-      group: raw.group === null || typeof raw.group === 'string' ? keeperGroupName(raw.group) : undefined,
-      context_ratio: asNum(raw.context_ratio),
-      context_tokens: asNum(raw.context_tokens),
-      context_max: asNum(raw.context_max),
-      context_provenance: contextProvenance,
-      estimated_context_ratio: asNum(raw.estimated_context_ratio),
-      context_unavailable_reason: asStr(raw.context_metrics_unavailable_reason),
-      attention: issue !== null ? { state: 'blocked', summary: issue } : decodeKeeperAttention(raw.attention),
-      runtime_blocker_summary: asStr(raw.runtime_blocker_summary),
-      runtime_blocker_signature: asStr(raw.runtime_blocker_signature),
-      runtime_blocker_class: asStr(raw.runtime_blocker_class),
-      runtime_path_rest: pathRest,
-      operator_disposition: asStr(raw.operator_disposition),
-      operator_disposition_reason: asStr(raw.operator_disposition_reason),
-      receipt_disposition: recordedDisposition(raw.receipt_disposition),
-      failing_since: asNum(raw.failing_since),
-      next_action: asStr(raw.next_action),
-      runtime_lane_failures: laneFailures,
-      last_terminal_failure: decodeKeeperTerminalFailure(raw.runtime_lane_observation),
-      last_failure: lf,
-      directory_issue: issue,
-      turns_24h: turns24h,
-      turns_24h_breakdown: turnsBreakdown,
-      candle_balance_milli: candleVal,
-      candle_account_revision: readCandleAccountRevision(raw.candle_account_revision),
-      portrait_equipment: portraitEquipment,
-      chat_control_token: null,
-      waiting_summary: null,
-      active_turn: null,
-    })
-  }
-  return items
-}
 
 export function needsRosterAttention(k: KeeperRosterItem): boolean {
   return k.attention.state === 'blocked'

@@ -123,7 +123,6 @@ const fileQuery = graphql`
 
 type Inventory = SharedStorageQuery$data
 export type SharedStorageSummary = KeeperSharedStorageSummaryQuery$data
-export type SharedStorageSummaryFolder = SharedStorageSummary['sharedStorage'][number]
 export type SharedStorageDirectoryListing = SharedStorageEntriesQuery$data['sharedStorageEntries']
 export type SharedStorageFileRead = SharedStorageFileQuery$data['sharedStorageFile']
 export type SharedFolder = Inventory['sharedStorage'][number]

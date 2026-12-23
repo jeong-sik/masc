@@ -47,19 +47,6 @@ export function expectRequiredArrayField<T>(
   return value as readonly T[]
 }
 
-export function expectOptionalRecordField(
-  record: Record<string, unknown>,
-  field: string,
-  context: string,
-): Record<string, unknown> {
-  const value = record[field]
-  if (value === undefined) return {}
-  if (!isJsonRecord(value)) {
-    throw new Error(`${context}: "${field}" 필드는 객체여야 합니다 (${describeWireType(value)} 수신).`)
-  }
-  return value
-}
-
 export function expectRequiredRecordField(
   record: Record<string, unknown>,
   field: string,
@@ -108,26 +95,6 @@ export function expectNullableStringField(
     throw new Error(`${context}: "${field}" 필드는 문자열이나 null 이어야 합니다 (${describeWireType(value)} 수신).`)
   }
   return value
-}
-
-/** `null` when the field is omitted. A field that is sent must be a string. */
-export function expectOptionalStringField(
-  record: Record<string, unknown>,
-  field: string,
-  context: string,
-): string | null {
-  if (record[field] === undefined) return null
-  return expectRequiredStringField(record, field, context)
-}
-
-/** `null` when the field is omitted. A field that is sent must be a finite number. */
-export function expectOptionalNumberField(
-  record: Record<string, unknown>,
-  field: string,
-  context: string,
-): number | null {
-  if (record[field] === undefined) return null
-  return expectRequiredNumberField(record, field, context)
 }
 
 export function expectRecordElements<T>(

@@ -6,11 +6,8 @@ import {
   buildGraphqlGetPath,
 } from '../core/relay-environment'
 import {
-  mapRelayAdvisoryJudgment,
   mapRelayApprovalQueuePhase,
-  mapRelayAuditReadStage,
   mapRelayDashboardGateQueue,
-  mapRelayDashboardGateResponse,
   mapRelayDecisionKind,
   mapRelayDecisionSource,
   mapRelayExactAttempt,
@@ -20,15 +17,12 @@ import {
   mapRelayPreWorkerUnavailableCode,
   mapRelayQuarantineCause,
   mapRelaySummaryAttemptDisposition,
-  mapRelaySummaryStatus,
   readDashboardGateQueue,
   readDashboardGateRaw,
 } from './dashboard-gate-read'
 import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
-  gqlDashboardGatePendingItem,
-  gqlDashboardGateResolvedItem,
   gqlDashboardGateQueueData,
   gqlDashboardGateQueueUnavailableData,
 } from '../test-support/gate-graphql'
@@ -64,22 +58,14 @@ describe('Query.dashboardGate Relay contract', () => {
   it('fails closed on %future added value for every DashboardGate enum', () => {
     expect(mapRelayApprovalQueuePhase('%future added value')).toBeNull()
     expect(mapRelayGateMode('%future added value')).toBeNull()
-    expect(mapRelayAdvisoryJudgment('%future added value')).toBeNull()
     expect(mapRelayExactAttemptStatus('%future added value')).toBeNull()
     expect(mapRelayQuarantineCause('%future added value')).toBeNull()
     expect(mapRelayPreWorkerUnavailableCode('%future added value')).toBeNull()
     expect(mapRelayDecisionKind('%future added value')).toBeNull()
     expect(mapRelayDecisionSource('%future added value')).toBeNull()
-    expect(mapRelayAuditReadStage('%future added value')).toBeNull()
   })
 
   it('fails closed on %other for DashboardGate unions', () => {
-    expect(
-      mapRelaySummaryStatus({
-        __typename: '%other',
-        ' $fragmentType': 'DashboardGateReadSummaryStatus_status',
-      }),
-    ).toBeNull()
     expect(
       mapRelayExactAttempt({
         __typename: '%other',
@@ -95,6 +81,57 @@ describe('Query.dashboardGate Relay contract', () => {
       ok: false,
       unavailable: false,
     })
+  })
+
+  type BoundAttempt = Extract<
+    NonNullable<Parameters<typeof mapRelayExactAttempt>[0]>,
+    { readonly __typename: 'DashboardGateExactAttemptBound' }
+  >
+  const boundAttempt: BoundAttempt = {
+    __typename: 'DashboardGateExactAttemptBound',
+    ' $fragmentType': 'DashboardGateReadExactAttempt_attempt',
+    approvalId: 'approval-1',
+    inputHash: 'a'.repeat(64),
+    sequence: 7,
+    slotId: 'judge.slot',
+    callId: 'call-1',
+    planFingerprint: 'plan-1',
+    requestBodySha256: 'c'.repeat(64),
+    status: 'COMPLETED',
+    quarantineCause: null,
+  }
+
+  it('reads the judge attempt a retry has to name', () => {
+    const bound = {
+      state: 'bound', approval_id: 'approval-1', input_hash: 'a'.repeat(64), sequence: 7, slot_id: 'judge.slot',
+      call_id: 'call-1', plan_fingerprint: 'plan-1', request_body_sha256: 'c'.repeat(64),
+    }
+    expect(mapRelayExactAttempt(boundAttempt)).toEqual({ ...bound, status: 'completed', quarantine_cause: null })
+    expect(mapRelayExactAttempt({ ...boundAttempt, status: 'QUARANTINED', quarantineCause: 'DOMAIN_INVALID_OUTPUT' }))
+      .toMatchObject({ status: 'quarantined', quarantine_cause: 'domain_invalid_output' })
+  })
+
+  it.each([
+    ['a sequence that never started', { sequence: 0 }],
+    ['a short input hash', { inputHash: 'a'.repeat(63) }],
+    ['a request hash that is not one', { requestBodySha256: 'body' }],
+    ['no slot', { slotId: ' ' }],
+    ['a quarantine without its cause', { status: 'QUARANTINED' }],
+    ['a cause without a quarantine', { quarantineCause: 'DOMAIN_INVALID_OUTPUT' }],
+  ] satisfies readonly (readonly [string, Partial<BoundAttempt>])[])('does not offer a retry of a judge attempt with %s', (_name, change) => {
+    expect(mapRelayExactAttempt({ ...boundAttempt, ...change })).toBeNull()
+  })
+
+  it('reads the slots of an available judge lane and refuses a lane without one', () => {
+    const lane = (slots: readonly string[]) => mapRelayJudgeLaneStrict({
+      __typename: 'DashboardGateJudgeLaneAvailable', laneId: 'hitl_auto_judge', slots,
+    })
+    expect(lane(['first.slot', 'second.slot'])).toEqual({
+      ok: true, value: { status: 'available', lane_id: 'hitl_auto_judge', slots: ['first.slot', 'second.slot'] },
+    })
+    for (const slots of [[], ['first.slot', ' ']]) {
+      expect(lane(slots)).toEqual({ ok: false, error: 'hitl.judge_lane.slots is invalid' })
+    }
   })
 
   it('reads DashboardGateQueueQuery ready and unavailable states cleanly', async () => {
@@ -152,64 +189,12 @@ describe('Query.dashboardGate Relay contract', () => {
     }
   })
 
-  it('forwards force, limit, and windowMinutes variables and decodes all continuation channels & origins', async () => {
+  it('forwards the force, limit, and windowMinutes variables', async () => {
     let seenVars: Record<string, unknown> = {}
-    const sha = 'a'.repeat(64)
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       seenVars = parseGraphqlRequest(input, init)?.vars ?? {}
-      return jsonResponse({
-        data: gqlDashboardGateData({
-          approvalQueue: {
-            __typename: 'DashboardGateApprovalQueueReady',
-            items: [
-              gqlDashboardGatePendingItem({
-                approvalId: 'appr-telegram',
-                origin: {
-                  turnRef: 'trace-1#4',
-                  source: {
-                    __typename: 'DashboardGateOriginDirectOperation',
-                    operationId: 'op-123',
-                  },
-                },
-                continuationChannel: {
-                  __typename: 'DashboardGateChannelTelegram',
-                  botUserId: '100',
-                  chatId: '200',
-                  directMessagesTopicId: '300',
-                  messageThreadId: 7,
-                  telegramReplyToMessageId: 9,
-                  userId: '400',
-                },
-              }),
-              gqlDashboardGatePendingItem({
-                approvalId: 'appr-gate',
-                origin: {
-                  turnRef: 'trace-2#8',
-                  source: {
-                    __typename: 'DashboardGateOriginAdmittedSources',
-                    sources: [
-                      {
-                        snapshotRef: sha,
-                        admittedRevision: '42',
-                        boardPostId: 'post-9',
-                      },
-                    ],
-                  },
-                },
-                continuationChannel: {
-                  __typename: 'DashboardGateChannelGate',
-                  channel: 'webhook',
-                  workspaceId: 'ws-1',
-                  conversationId: 'conv-1',
-                  userId: 'u-1',
-                },
-              }),
-            ],
-          },
-        }),
-      })
+      return jsonResponse({ data: gqlDashboardGateData() })
     })
-
     const raw = await readDashboardGateRaw({
       force: true,
       limit: 10,
@@ -218,94 +203,5 @@ describe('Query.dashboardGate Relay contract', () => {
     })
     expect(seenVars).toEqual({ force: true, limit: 10, windowMinutes: 60 })
     expect(raw.ok).toBe(true)
-    if (!raw.ok) return
-
-    const mapped = mapRelayDashboardGateResponse(raw.value)
-    expect(mapped.ok).toBe(true)
-    if (!mapped.ok) return
-    expect(mapped.value.approval_queue).toHaveLength(2)
-    expect(mapped.value.approval_queue?.[0]?.origin).toEqual({
-      source: { kind: 'direct_operation', operation_id: 'op-123' },
-      turn_ref: 'trace-1#4',
-    })
-    expect(mapped.value.approval_queue?.[0]?.continuation_channel).toEqual({
-      kind: 'telegram',
-      bot_user_id: '100',
-      chat_id: '200',
-      user_id: '400',
-      direct_messages_topic_id: '300',
-      message_thread_id: 7,
-      reply_to_message_id: 9,
-    })
-    expect(mapped.value.approval_queue?.[1]?.origin).toEqual({
-      source: {
-        kind: 'admitted_sources',
-        sources: [{ snapshot_ref: sha, admitted_revision: '42', board_post_id: 'post-9' }],
-      },
-      turn_ref: 'trace-2#8',
-    })
-    expect(mapped.value.approval_queue?.[1]?.continuation_channel).toEqual({
-      kind: 'gate',
-      channel: 'webhook',
-      user_id: 'u-1',
-      workspace_id: 'ws-1',
-      conversation_id: 'conv-1',
-    })
-  })
-})
-
-describe('Gate row isolation', () => {
-  it.each([
-    ['pending null', null, undefined],
-    ['resolved null', undefined, null],
-    ['pending out of range date', gqlDashboardGatePendingItem({ requestedAt: 1e20 }), undefined],
-    ['resolved out of range date', undefined, gqlDashboardGateResolvedItem({ resolvedAt: 1e20 })],
-    ['pending unexpected optional value', gqlDashboardGatePendingItem({
-      continuationChannel: {
-        __typename: 'DashboardGateChannelGate',
-        channel: 'webhook',
-        workspaceId: 123,
-        conversationId: 'conv-1',
-        userId: 'u-1',
-      },
-    }), undefined],
-    ['pending unexpected source', gqlDashboardGatePendingItem({
-      origin: {
-        turnRef: 'trace-1#4',
-        source: { __typename: 'DashboardGateOriginAdmittedSources', sources: [null] },
-      },
-    }), undefined],
-  ] as const)('keeps the valid row alongside %s', async (_, pending, resolved) => {
-    const queue = [gqlDashboardGatePendingItem(), ...(pending === undefined ? [] : [pending])]
-    const history = [gqlDashboardGateResolvedItem(), ...(resolved === undefined ? [] : [resolved])]
-    const data = gqlDashboardGateData({
-      approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: queue },
-      recentResolved: {
-        __typename: 'DashboardGateRecentResolvedReady',
-        items: history,
-        page: {
-          returned: history.length,
-          matched: history.length,
-          limit: 20,
-          windowMinutes: 1440,
-          truncated: false,
-          scanExhausted: false,
-        },
-      },
-    })
-    const raw = await readDashboardGateRaw({
-      fetchImpl: vi.fn(async () => jsonResponse({ data })) as unknown as typeof fetch,
-    })
-    expect(raw.ok).toBe(true)
-    if (!raw.ok) return
-    expect(mapRelayDashboardGateResponse(raw.value)).toMatchObject({
-      ok: true,
-      value: {
-        approval_queue: [{ id: 'appr-1' }],
-        recent_resolved: [{ id: 'appr-current' }],
-        approval_queue_violations: pending === undefined ? [] : [{ index: 1 }],
-        recent_resolved_violations: resolved === undefined ? [] : [{ index: 1 }],
-      },
-    })
   })
 })

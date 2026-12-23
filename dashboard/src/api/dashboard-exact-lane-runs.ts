@@ -2,7 +2,6 @@ import { graphql } from 'relay-runtime'
 import { exactFields, fail, number, parseUsage, type ExactLaneUsage } from './exact-lane-wire'
 export type { ExactLaneUsage } from './exact-lane-wire'
 import { isRecord } from '../components/common/normalize'
-import { ApiRequestError, type AbortableRequestOptions } from './core'
 import { fetchRelayQuery } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
@@ -280,19 +279,6 @@ export interface LaneRunsResponse<Run extends LaneRunSummary = LaneRunSummary> {
   generatedAt: string
 }
 
-// A page requested with run_kind=exact_output.
-export type DashboardExactLaneRunsResponse = LaneRunsResponse<ExactLaneRunSummary>
-
-const STATUSES: readonly string[] = [
-  'running',
-  'succeeded',
-  'cancelled',
-  'failed',
-  'completion_persistence_failed',
-  'completion_durability_unknown',
-]
-const INTENDED_STATUSES: readonly string[] = ['succeeded', 'cancelled', 'failed']
-
 // Records keyed by every label, so a label added to the type without a row
 // here fails to compile. Mirrors Verification_run_registry.outcome_label and
 // Goal_verification_run_registry.outcome_label plus "running".
@@ -332,53 +318,6 @@ function parseInput(raw: unknown, context: string): ExactLaneRunInput {
     return { kind, payload: raw.payload }
   }
   return fail(`${context}.kind has unknown value ${JSON.stringify(kind)}`)
-}
-
-function parsePayloadAvailability(raw: unknown, context: string): ExactLanePayloadAvailability {
-  if (!isRecord(raw)) fail(`${context} must be an object`)
-  if (raw.state === 'available' || raw.state === 'not_loaded') {
-    exactFields(raw, ['state'], [], context)
-    return { state: raw.state }
-  }
-  if (raw.state !== 'unavailable') fail(`${context}.state has an unknown value`)
-  exactFields(raw, ['state', 'error'], [], context)
-  const error = raw.error
-  if (!isRecord(error)) fail(`${context}.error must be an object`)
-  const message = string(error.message, `${context}.error.message`)
-  switch (error.code) {
-    case 'source_unavailable':
-    case 'missing_registration':
-    case 'missing_completion':
-    case 'invalid_payload':
-    case 'snapshot_changed':
-      exactFields(error, ['code', 'message'], [], `${context}.error`)
-      return { state: 'unavailable', error: { code: error.code, message } }
-    default:
-      return fail(`${context}.error.code has an unknown value`)
-  }
-}
-
-function parsePayloads(raw: Record<string, unknown>, status: string, context: string) {
-  const availability = raw.payload_availability
-  if (!isRecord(availability)) fail(`${context}.payload_availability must be an object`)
-  exactFields(availability, ['input', 'output'], [], `${context}.payload_availability`)
-  const input = parsePayloadAvailability(availability.input, `${context}.payload_availability.input`)
-  const output = availability.output === null
-    ? null
-    : parsePayloadAvailability(availability.output, `${context}.payload_availability.output`)
-  if ((status === 'running') !== (output === null)) {
-    fail(`${context}.payload_availability.output must be null exactly while running`)
-  }
-  const skills = raw.skill_evidence
-  if (!isRecord(skills)) fail(`${context}.skill_evidence must be an object`)
-  exactFields(skills, ['state'], [], `${context}.skill_evidence`)
-  if (skills.state !== 'no_keeper_skills') fail(`${context}.skill_evidence.state has an unknown value`)
-  return {
-    input: parseInput(raw.input, `${context}.input`),
-    output: output?.state === 'available' ? raw.output : undefined,
-    payloadAvailability: { input, output },
-    skillEvidence: { state: 'no_keeper_skills' as const },
-  }
 }
 
 function parseBoardAnswerSource(
@@ -426,104 +365,6 @@ function parseBoardAnswerSource(
   return fail(`${sourceContext}.kind has unknown value ${JSON.stringify(kind)}`)
 }
 
-function parseExactRun(
-  raw: Record<string, unknown>,
-  context: string,
-  withPayloads: boolean,
-): ExactLaneRunSummary | ExactLaneRunRecord {
-  const status = string(raw.status, `${context}.status`)
-  if (!STATUSES.includes(status)) fail(`${context}.status has unknown value ${JSON.stringify(status)}`)
-  const lane = string(raw.lane, `${context}.lane`)
-  const base = ['run_id', 'run_kind', 'lane', 'subject_id', 'actor', 'started_at', 'status']
-    .concat(withPayloads ? ['input', 'payload_availability', 'skill_evidence'] : [])
-  // `output` rides with the payloads; a summary never carries it.
-  const completion = withPayloads
-    ? ['elapsed_s', 'completion_origin', 'usage', 'output', 'selected_slot']
-    : ['elapsed_s', 'completion_origin', 'usage', 'selected_slot']
-  const persistenceFailure = status === 'completion_persistence_failed'
-    || status === 'completion_durability_unknown'
-  const intendedStatus = persistenceFailure
-    ? string(raw.intended_status, `${context}.intended_status`)
-    : undefined
-  if (intendedStatus !== undefined && !INTENDED_STATUSES.includes(intendedStatus)) {
-    fail(`${context}.intended_status has unknown value ${JSON.stringify(intendedStatus)}`)
-  }
-  const intendedFailure = intendedStatus === 'failed'
-  const required = status === 'running'
-    ? base
-    : persistenceFailure
-      ? [
-          ...base,
-          'intended_status',
-          ...completion,
-          'persistence_error',
-          'persistence_state',
-          ...(intendedFailure ? ['intended_code', 'intended_detail'] : []),
-        ]
-      : status === 'failed'
-        ? [...base, ...completion, 'code', 'detail']
-        : [...base, ...completion]
-  exactFields(raw, required, ['slot_observations'], context)
-  const persistenceState = persistenceFailure
-    ? string(raw.persistence_state, `${context}.persistence_state`)
-    : undefined
-  const expectedPersistenceState = status === 'completion_persistence_failed'
-    ? 'not_persisted'
-    : status === 'completion_durability_unknown'
-      ? 'durability_unknown'
-      : undefined
-  if (persistenceState !== expectedPersistenceState) {
-    fail(`${context}.persistence_state must be ${JSON.stringify(expectedPersistenceState)}`)
-  }
-  const selectedSlot = status === 'running'
-    ? undefined
-    : raw.selected_slot === null
-      ? null
-      : string(raw.selected_slot, `${context}.selected_slot`)
-  const completionOrigin = status === 'running' ? undefined : raw.completion_origin
-  if (completionOrigin !== undefined && completionOrigin !== 'producer' && completionOrigin !== 'restart_replay') {
-    fail(`${context}.completion_origin has an unknown value`)
-  }
-  if (completionOrigin === 'restart_replay' && (status !== 'failed' || raw.elapsed_s !== null || raw.selected_slot !== null || raw.usage !== null)) {
-    fail(`${context} restart observation must be a failed row without measured duration, slot or usage`)
-  }
-  if (persistenceFailure && completionOrigin !== 'producer') fail(`${context} pending completion must have producer origin`)
-  const payloads = withPayloads ? parsePayloads(raw, status, context) : undefined
-  const answerSource = withPayloads
-    && lane === 'board_attention_exact'
-    && (status === 'succeeded' || intendedStatus === 'succeeded')
-    && payloads?.payloadAvailability.output?.state === 'available'
-    ? parseBoardAnswerSource(payloads.output, selectedSlot, `${context}.output`)
-    : undefined
-  return {
-    runId: string(raw.run_id, `${context}.run_id`),
-    runKind: 'exact_output',
-    lane,
-    subjectId: raw.subject_id === null
-      ? null
-      : string(raw.subject_id, `${context}.subject_id`),
-    actor: string(raw.actor, `${context}.actor`),
-    startedAt: number(raw.started_at, `${context}.started_at`),
-    ...(payloads ?? {}),
-    status: status as ExactLaneRunStatus,
-    elapsedSeconds: status === 'running' || raw.elapsed_s === null ? undefined : number(raw.elapsed_s, `${context}.elapsed_s`),
-    completionOrigin,
-    usage: status === 'running' ? undefined : parseUsage(raw.usage, `${context}.usage`),
-    code: status === 'failed' ? string(raw.code, `${context}.code`) : undefined,
-    detail: status === 'failed' ? string(raw.detail, `${context}.detail`) : undefined,
-    intendedStatus: intendedStatus as ExactLaneIntendedStatus | undefined,
-    intendedCode: intendedFailure ? string(raw.intended_code, `${context}.intended_code`) : undefined,
-    intendedDetail: intendedFailure ? string(raw.intended_detail, `${context}.intended_detail`) : undefined,
-    persistenceError: persistenceFailure
-      ? string(raw.persistence_error, `${context}.persistence_error`)
-      : undefined,
-    persistenceState: persistenceState as ExactLanePersistenceState | undefined,
-    selectedSlot,
-    answerSource,
-    slotObservations: parseSlotObservations(raw.slot_observations),
-  }
-}
-
 function verifierStatus<Status extends string>(
   table: Record<Status, true>,
   value: unknown,
@@ -534,123 +375,6 @@ function verifierStatus<Status extends string>(
   return status as Status
 }
 
-// The fields both Verifier kinds share.
-// A running review has no elapsed_s or selected_slot; a completed one has both,
-// and its opened detail adds the registry record as `output`.
-function parseVerifierFields(
-  raw: Record<string, unknown>,
-  status: string,
-  context: string,
-  withPayloads: boolean,
-): VerifierLaneRunFields & Partial<LaneRunPayloads> {
-  const running = status === 'running'
-  const base = ['run_id', 'run_kind', 'lane', 'subject_id', 'actor', 'started_at', 'status']
-  const completion = running ? [] : ['elapsed_s', 'selected_slot']
-  const payloadFields = withPayloads
-    ? ['input', 'payload_availability', 'skill_evidence', ...(running ? [] : ['output'])]
-    : []
-  exactFields(raw, [...base, ...completion, ...payloadFields], [], context)
-  if (raw.lane !== 'verifier_exact') fail(`${context}.lane must be verifier_exact`)
-  let selectedSlot: string | null | undefined
-  if (!running) {
-    selectedSlot = raw.selected_slot === null ? null : string(raw.selected_slot, `${context}.selected_slot`)
-  }
-  return {
-    runId: string(raw.run_id, `${context}.run_id`),
-    lane: 'verifier_exact',
-    subjectId: string(raw.subject_id, `${context}.subject_id`),
-    actor: string(raw.actor, `${context}.actor`),
-    startedAt: number(raw.started_at, `${context}.started_at`),
-    elapsedSeconds: running ? undefined : number(raw.elapsed_s, `${context}.elapsed_s`),
-    selectedSlot,
-    ...(withPayloads ? parsePayloads(raw, status, context) : {}),
-  }
-}
-
-function runContext(index: number, withPayloads: boolean): string {
-  return withPayloads ? 'root.run' : `runs[${index}]`
-}
-
-function parseRun(raw: unknown, index: number, withPayloads: false): LaneRunSummary
-function parseRun(raw: unknown, index: number, withPayloads: true): LaneRunRecord
-function parseRun(raw: unknown, index: number, withPayloads: boolean): LaneRunSummary | LaneRunRecord {
-  const context = runContext(index, withPayloads)
-  if (!isRecord(raw)) fail(`${context} must be an object`)
-  switch (raw.run_kind) {
-    case 'exact_output':
-      return parseExactRun(raw, context, withPayloads)
-    case 'task_verification': {
-      const status = verifierStatus(TASK_VERIFICATION_STATUSES, raw.status, `${context}.status`)
-      return { ...parseVerifierFields(raw, status, context, withPayloads), runKind: 'task_verification', status }
-    }
-    case 'goal_verification': {
-      const status = verifierStatus(GOAL_VERIFICATION_STATUSES, raw.status, `${context}.status`)
-      return { ...parseVerifierFields(raw, status, context, withPayloads), runKind: 'goal_verification', status }
-    }
-    default:
-      return fail(`${context}.run_kind has unknown value ${JSON.stringify(raw.run_kind)}`)
-  }
-}
-
-// Every retained run kind the listing returns without a run_kind filter.
-export function parseLaneRunsResponse(raw: unknown): LaneRunsResponse {
-  if (!isRecord(raw)) fail('root must be an object')
-  exactFields(raw, ['runs', 'count', 'total', 'has_more', 'generated_at'], [], 'root')
-  if (!Array.isArray(raw.runs)) fail('root.runs must be an array')
-  if (!Number.isSafeInteger(raw.count) || (raw.count as number) < 0) {
-    fail('root.count must be a non-negative safe integer')
-  }
-  if (!Number.isSafeInteger(raw.total) || (raw.total as number) < 0) {
-    fail('root.total must be a non-negative safe integer')
-  }
-  if (typeof raw.has_more !== 'boolean') fail('root.has_more must be a boolean')
-  const runs = raw.runs.map((run, index) => parseRun(run, index, false))
-  if (raw.count !== runs.length) fail('root.count must match runs.length')
-  return {
-    runs,
-    count: raw.count as number,
-    total: raw.total as number,
-    hasMore: raw.has_more,
-    generatedAt: string(raw.generated_at, 'root.generated_at'),
-  }
-}
-
-export function parseLaneRunResponse(raw: unknown): LaneRunRecord {
-  if (!isRecord(raw)) fail('root must be an object')
-  exactFields(raw, ['run', 'generated_at'], [], 'root')
-  return parseRun(raw.run, 0, true)
-}
-
-// A page requested with run_kind=exact_output. A Verifier row here means the
-// server ignored the filter, so the page is refused rather than mixed in.
-export function parseExactLaneRunsResponse(raw: unknown): DashboardExactLaneRunsResponse {
-  const page = parseLaneRunsResponse(raw)
-  return {
-    ...page,
-    runs: page.runs.map((run, index) => {
-      if (run.runKind !== 'exact_output') fail(`runs[${index}].run_kind must be exact_output on an exact_output page`)
-      return run
-    }),
-  }
-}
-
-// A page requested with status=running. A server that does not know the
-// filter answers every retained run, and a finished one would be drawn as
-// open, so such a page is refused like a page that ignored run_kind.
-export function parseRunningLaneRunsResponse(raw: unknown): LaneRunsResponse {
-  const page = parseLaneRunsResponse(raw)
-  page.runs.forEach((run, index) => {
-    if (run.status !== 'running') fail(`runs[${index}].status must be running on a status=running page`)
-  })
-  return page
-}
-
-export function parseExactLaneRunResponse(raw: unknown): ExactLaneRunRecord {
-  const run = parseLaneRunResponse(raw)
-  if (run.runKind !== 'exact_output') fail('root.run.run_kind must be exact_output')
-  return run
-}
-
 export interface LaneRunsQuery {
   runKind?: LaneRunKind
   lane?: string
@@ -659,21 +383,6 @@ export interface LaneRunsQuery {
   status?: 'running'
   limit?: number
   before?: ExactLaneRunCursor
-}
-
-// The listing query string. The server applies run_kind, lane and status
-// before it pages, so another busy kind or lane cannot fill the page.
-export function laneRunsQuery(query: LaneRunsQuery): string {
-  const params = new URLSearchParams()
-  if (query.runKind != null) params.set('run_kind', query.runKind)
-  if (query.lane != null) params.set('lane', query.lane)
-  if (query.status != null) params.set('status', query.status)
-  if (query.limit != null) params.set('limit', String(query.limit))
-  if (query.before != null) {
-    params.set('before_started_at', String(query.before.startedAt))
-    params.set('before_run_id', query.before.runId)
-  }
-  return params.toString()
 }
 
 // The cursor is the caller's own last row, not server state: the server keeps
@@ -1155,25 +864,4 @@ export async function fetchLaneRunDetailGql(
   )
   if (!res.ok) return res
   return mapGqlLaneRunDetail(res.value.laneRun)
-}
-
-export async function fetchExactLaneRuns(
-  opts?: AbortableRequestOptions & { limit?: number; before?: ExactLaneRunCursor; lane?: string },
-): Promise<DashboardExactLaneRunsResponse> {
-  // This consumer reads native exact-output rows; Task and Goal verification
-  // have their own monitor sources. Keep the filter on every cursor request.
-  const res = await fetchLaneRunsPageGql(
-    { runKind: 'exact_output', lane: opts?.lane, limit: opts?.limit, before: opts?.before },
-    opts?.signal,
-  )
-  if (!res.ok) {
-    throw new ApiRequestError({
-      method: 'GET',
-      path: '/graphql',
-      status: res.error.status ?? undefined,
-      detail: res.error.message,
-      errorCode: res.error.code ?? undefined,
-    })
-  }
-  return res.value as DashboardExactLaneRunsResponse
 }

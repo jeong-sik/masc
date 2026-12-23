@@ -1,55 +1,7 @@
-// Async state management — eliminates the 3-signal pattern (data/loading/error)
-// scattered across 22+ dashboard components.
-//
-// Before: const data = signal<T | null>(null)
-//         const loading = signal(false)
-//         const error = signal<string | null>(null)
-//         let request: Promise<void> | null = null
-//
-// After:  const resource = createAsyncResource<T>()
+// One read's data, loading flag and error in a single signal, with the request
+// that is out.
 
 import { signal, type Signal } from '@preact/signals-react'
-
-// ── Discriminated union ──
-
-type Idle = { readonly status: 'idle' }
-type Loading = { readonly status: 'loading' }
-type Loaded<T> = { readonly status: 'loaded'; readonly data: T }
-type Failed = { readonly status: 'error'; readonly message: string }
-
-export type AsyncState<T> = Idle | Loading | Loaded<T> | Failed
-
-// ── Constructors ──
-
-export const idle: Idle = { status: 'idle' }
-export const loading: Loading = { status: 'loading' }
-export function loaded<T>(data: T): Loaded<T> { return { status: 'loaded', data } }
-export function failed(message: string): Failed { return { status: 'error', message } }
-
-// ── Type guards ──
-
-export function isLoading<T>(state: AsyncState<T>): state is Loading {
-  return state.status === 'loading'
-}
-
-// ── Data extraction (returns undefined for non-loaded states) ──
-
-export function getData<T>(state: AsyncState<T>): T | undefined {
-  return state.status === 'loaded' ? state.data : undefined
-}
-
-// ── Managed async resource ──
-//
-// Bundles a signal holding AsyncState<T> with request deduplication.
-// Replaces the manual `let request: Promise<void> | null` pattern.
-
-export interface AsyncResource<T> {
-  readonly state: Signal<AsyncState<T>>
-  readError(): unknown | null
-  load(fn: () => Promise<T>): Promise<void>
-  setLoaded(data: T): void
-  reset(): void
-}
 
 interface ManagedAsyncState<T> {
   readonly data: T | null
@@ -63,67 +15,6 @@ export interface ManagedAsyncResource<T> {
   load(fn: (signal: AbortSignal, previous: T | null) => Promise<T>): Promise<T | undefined>
   cancel(): void
   reset(nextData?: T | null): void
-}
-
-export function createAsyncResource<T>(): AsyncResource<T> {
-  const state = signal<AsyncState<T>>(idle)
-  let inflight: Promise<void> | null = null
-  let generation = 0
-  let readFailure: unknown | null = null
-
-  return {
-    state,
-    readError: () => readFailure,
-
-    load(fn: () => Promise<T>): Promise<void> {
-      if (inflight) return inflight
-
-      const gen = ++generation
-      readFailure = null
-      state.value = loading
-
-      let promise: Promise<T>
-      try {
-        promise = fn()
-      } catch (e) {
-        if (gen === generation) {
-          readFailure = e
-          state.value = failed(toErrorMessage(e))
-        }
-        return Promise.resolve()
-      }
-
-      inflight = promise
-        .then(data => {
-          if (gen === generation) state.value = loaded(data)
-        })
-        .catch(e => {
-          if (gen === generation) {
-            readFailure = e
-            state.value = failed(toErrorMessage(e))
-          }
-        })
-        .finally(() => {
-          if (gen === generation) inflight = null
-        })
-
-      return inflight
-    },
-
-    setLoaded(data: T): void {
-      ++generation
-      readFailure = null
-      state.value = loaded(data)
-      inflight = null
-    },
-
-    reset(): void {
-      ++generation
-      readFailure = null
-      state.value = idle
-      inflight = null
-    },
-  }
 }
 
 function toErrorMessage(error: unknown): string {

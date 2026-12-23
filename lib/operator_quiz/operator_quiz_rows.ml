@@ -35,24 +35,19 @@ let sources (sources : Source.t list) = `List (List.map Source.to_json sources)
 
 let session_row (session : Session.t) scope =
   let* states = attempt_states session in
-  let count wanted =
-    List.length (List.filter (fun (_, state) ->
-        match state, wanted with
-        | Verdict verdict, Verdict want -> Grading.equal_verdict verdict want
-        | Open, Open -> true
-        | Open, Verdict _ | Verdict _, Open -> false) states) in
-  let verdict_count verdict = count (Verdict verdict) in
-  let correct = verdict_count Grading.Correct in
-  let graded = List.length (List.filter (fun (_, state) ->
-      match state with Verdict verdict -> Grading.is_graded verdict | Open -> false) states) in
-  let counts = List.map (fun verdict -> Grading.verdict_name verdict, `Int (verdict_count verdict))
-      Grading.[ Correct; Incorrect; Skipped; Awaiting_judgment; Void ] @ [ "open", `Int (count Open) ] in
+  let still_open = List.length (List.filter (fun (_, state) ->
+      match state with Open -> true | Verdict _ -> false) states) in
+  let tally = Laws.tallied (List.filter_map (fun (_, state) ->
+      match state with Verdict verdict -> Some verdict | Open -> None) states) in
+  let counts = List.map (fun (verdict, count) -> Grading.verdict_name verdict, `Int count)
+      Grading.[ Correct, tally.right_ones; Incorrect, tally.wrong_ones; Skipped, tally.left_out_ones;
+                Awaiting_judgment, tally.waiting_ones; Void, tally.void_ones ] @ [ "open", `Int still_open ] in
   let answer = Session.answer session in
   let fields =
     [ "session_id", `String session.session_id; "action_request_id", `String session.action_request_id;
       "state", `String (Session.state_name session.state); "opened_at", `Float session.opened_at;
       "questions_requested", `Int session.questions; "posed", `Int (List.length session.posed);
-      "counts", `Assoc counts; "score", Row.fraction correct graded;
+      "counts", `Assoc counts; "score", Row.fraction tally.right_ones (Laws.in_the_score tally);
       "history_scope", text_or_null (Option.map History_scope.to_string scope);
       "rejected_drafts", `List (List.map (fun (rejected : Event.Draft_rejected.t) ->
           `Assoc [ "index", `Int rejected.index; "reason", `String rejected.reason ]) session.rejected);

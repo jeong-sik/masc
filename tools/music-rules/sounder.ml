@@ -1,0 +1,185 @@
+(* Puts the proved rules for a font, its notes and their stages together, and
+   writes what they decide as whole numbers for the arithmetic. It decides
+   nothing itself. *)
+
+module Font = Soundfont_reading_laws
+module Notes = Music_notes_laws
+module Stages = Music_stages_laws
+
+(* Which recordings a channel can play is found once for each preset. Their
+   numbers go on from preset to preset. *)
+type t = {
+  font : Font.font;
+  rate : int;
+  presets : (int * int, (int * Font.recording) list) Hashtbl.t;
+  recordings : (int, Font.recording) Hashtbl.t;
+  mutable state : Notes.state;
+}
+
+let make font rate =
+  {
+    font;
+    rate;
+    presets = Hashtbl.create 16;
+    recordings = Hashtbl.create 256;
+    state = Notes.silence;
+  }
+
+(* Where the eight settings of an envelope begin (SoundFont 2.04, 8.1.2). *)
+let tone_settings = 25
+let volume_settings = 33
+
+let shape (r : Font.recording) at =
+  match List.filteri (fun i _ -> i >= at && i < at + 8) r.values with
+  | [ delay; attack; hold; decay; loses; release; hold_by_key; decay_by_key ] ->
+      { Stages.delay; attack; hold; decay; loses; release; hold_by_key; decay_by_key }
+  | _ -> invalid_arg "a recording has all of its settings"
+
+let volume t key r = Stages.volume_lengths t.rate key (shape r volume_settings)
+let tone t key r = Stages.lengths_of t.rate key (shape r tone_settings)
+
+(* ---- The orders as whole numbers ----
+
+   Each is its kind, how many numbers follow, and those numbers. *)
+
+let order kind words = kind :: List.length words :: words
+
+let learn (which, (r : Font.recording)) =
+  let way, turn_from, turn_at =
+    match r.around with
+    | Font.Never -> (0, 0, 0)
+    | Always (a, b) -> (1, a, b)
+    | While_held (a, b) -> (2, a, b)
+  in
+  let mover (m : Font.mover) =
+    [ m.source; m.target; m.amount; m.scaled_by; m.transform ]
+  in
+  order 1
+    ([ which; r.first; r.last; way; turn_from; turn_at; r.rate; r.root_key; r.root_tuning ]
+    @ r.values
+    @ List.concat_map mover r.moves)
+
+let channels_of_a_port = 16
+let line (port, channel) = (port * channels_of_a_port) + channel
+
+(* A coarse and a fine half of seven bits each. *)
+let halves (coarse, fine) = (coarse * 128) + fine
+
+let moves l (c : Notes.channel) =
+  order 2
+    ([
+       line l;
+       c.pressure;
+       halves c.wheel;
+       fst c.reach;
+       snd c.reach;
+       halves c.fine;
+       c.coarse;
+     ]
+    @ List.concat_map (fun (which, value) -> [ which; value ]) c.controls)
+
+let lengths (l : Stages.lengths) =
+  [ l.waits; l.rises; l.holds; l.falls; l.lost; l.sinks; l.fades ]
+
+let words t = function
+  | Notes.Moves (l, c) -> moves l c
+  | Begin (n, l, struck, key, velocity, which) ->
+      let r = Hashtbl.find t.recordings which in
+      order 3
+        ([ n; line l; struck; key; velocity; which ]
+        @ lengths (volume t key r)
+        @ lengths (tone t key r))
+  | Let_go n -> order 4 [ n ]
+  | Cut_off n -> order 5 [ n; Stages.cut_blocks t.rate ]
+  | End n -> order 6 [ n ]
+
+(* ---- What is asked ---- *)
+
+(* The recordings of a preset, and the orders that teach them, the first time. *)
+let recordings_for t bank program =
+  match Hashtbl.find_opt t.presets (bank, program) with
+  | Some known -> (known, [])
+  | None ->
+      let found =
+        match Font.preset_for t.font bank program with
+        | None -> []
+        | Some preset ->
+            Font.numbered (Hashtbl.length t.recordings)
+              (Font.recordings t.font preset)
+      in
+      List.iter (fun (which, r) -> Hashtbl.replace t.recordings which r) found;
+      Hashtbl.replace t.presets (bank, program) found;
+      (found, List.concat_map learn found)
+
+let prepare t bank program = snd (recordings_for t bank program)
+
+let hear t port status first second =
+  let learned = ref [] in
+  let takes bank program key velocity =
+    let known, taught = recordings_for t bank program in
+    learned := taught;
+    List.map
+      (fun (which, (r : Font.recording)) ->
+        {
+          Notes.which;
+          its_class = r.ending;
+          its_fades = (volume t key r).fades * Stages.block;
+        })
+      (Font.struck known key velocity)
+  in
+  let instruments =
+    { Notes.takes; cut_fades = Stages.cut_blocks t.rate * Stages.block }
+  in
+  let orders, state =
+    Notes.hear instruments
+      (port, status mod channels_of_a_port)
+      (Notes.read (status / channels_of_a_port) first second)
+      t.state
+  in
+  t.state <- state;
+  !learned @ List.concat_map (words t) orders
+
+let told t (orders, state) =
+  t.state <- state;
+  List.concat_map (words t) orders
+
+let pass t frames = told t (Notes.pass frames t.state)
+let stop t = told t (Notes.stop_all t.state)
+
+(* Another moment of the song: what was heard before it, without a sound. *)
+let hear_silently state port status first second =
+  Notes.hear_silently
+    (port, status mod channels_of_a_port)
+    (Notes.read (status / channels_of_a_port) first second)
+    state
+
+let take_up t moment = told t (Notes.take_up moment t.state)
+
+(* ---- Fonts ---- *)
+
+let table = function
+  | Font.Sdta -> "sdta"
+  | Pdta -> "pdta"
+  | Smpl -> "smpl"
+  | Shdr -> "shdr"
+  | Inst -> "inst"
+  | Ibag -> "ibag"
+  | Igen -> "igen"
+  | Imod -> "imod"
+  | Phdr -> "phdr"
+  | Pbag -> "pbag"
+  | Pgen -> "pgen"
+  | Pmod -> "pmod"
+
+let reason = function
+  | Font.Not_a_font -> "not a SoundFont file"
+  | Too_large -> "too large"
+  | Cut_short -> "cut short"
+  | Lacks t -> "lacks " ^ table t
+  | Breaks t -> "broken " ^ table t
+  | Compressed -> "compressed"
+
+let read byte size =
+  match Font.read byte size with
+  | Font.Takes font -> Ok font
+  | Refuses why -> Error (reason why)

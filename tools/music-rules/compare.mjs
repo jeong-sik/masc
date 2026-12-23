@@ -35,4 +35,17 @@ for (const [asked, start, reason] of [
 ]) {
   assert.equal(musicRules.start(asked, start).refused, `${reason} is not a whole number in range`)
 }
+
+// A mistake of the page is a JavaScript error, and the song goes on after it.
+const song = musicRules.start(
+  { song: { time: [0, 5], end: 9 }, countIn: quiet, repeats: false, speed: 100 },
+  0,
+)
+const outOfRange = { name: 'RangeError', message: 'frames is not a whole number in range' }
+for (const frames of [NaN, -1, 0.5, 2 ** 20 + 1, 2 ** 32]) {
+  assert.throws(() => song.play(frames), outOfRange, `${frames} frames`)
+}
+assert.throws(() => musicRules.start({ repeats: false, speed: 100 }, 0), TypeError)
+assert.equal(musicRules.start({}, 0).refused, 'speed is not a whole number in range')
+assert.deepEqual(song.play(6), [[0, 1, 0, 1], [5, 1, 1, 2]])
 console.log(`${played} songs played, ${refused} refused, ${named} pieces: the same answers`)

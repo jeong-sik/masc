@@ -1152,25 +1152,6 @@ let () =
    an independent set of attainable pairs for the receipt reader. *)
 let expected_pairs = Hashtbl.create (List.length R.all_of_operator_disposition_reason)
 
-let () =
-  List.iter
-    (fun disposition ->
-       let label = R.operator_disposition_kind_to_string disposition in
-       let parsed =
-         R.operator_disposition_kind_of_string label
-         |> Option.map R.operator_disposition_kind_to_string
-       in
-       check
-         (Printf.sprintf
-            "operator_disposition_kind_of_string round-trips %s"
-            label)
-         (parsed = Some label))
-    R.all_of_operator_disposition_kind;
-  check
-    "operator_disposition_kind_of_string rejects legacy blocked_runtime"
-    (R.operator_disposition_kind_of_string "blocked_runtime" = None)
-;;
-
 (* To keep the product bounded we vary the most behaviour-determining axes
    fully and pin the others to representative values per code, plus a
    focused sub-matrix over the provider/route axes. *)

@@ -1,12 +1,10 @@
-(* Four modules are included here. [Capability_recovery_reconciler_model] is
+(* Three modules are included here. [Capability_recovery_reconciler_model] is
    the reconciliation vocabulary,
    [Capability_recovery_reconciler_observation] the filesystem observations,
-   [Capability_recovery_reconciler_text] the text form of a report, and
-   [Capability_recovery_reconciler_json] its JSON form. *)
+   and [Capability_recovery_reconciler_text] the text form of a report. *)
 include Capability_recovery_reconciler_model
 include Capability_recovery_reconciler_observation
 include Capability_recovery_reconciler_text
-include Capability_recovery_reconciler_json
 
 let sha256 raw = Agent_core_sha256.(digest_string raw |> to_hex)
 
@@ -592,8 +590,6 @@ let row_of_inventory ~fs ~store ~conflicts ~area_failures = function
     [ Corrupt_record_preserved
         { area = record_area_of_core corrupt.area
         ; operation_id = Core.operation_id_to_string corrupt.operation_id
-        ; raw_byte_count = String.length corrupt.raw
-        ; raw_sha256 = sha256 corrupt.raw
         ; validation_error = safe_validation_error corrupt.validation_error
         }
     ]

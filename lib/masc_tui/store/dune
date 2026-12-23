@@ -28,6 +28,7 @@
   masc.keeper_portrait
   masc.masc_tool_blob_store
   masc.keeper_chat_operations
+  masc.agent_core.llm_provider
   masc_tui_term
   masc_tui_ui
   masc.tui_studio

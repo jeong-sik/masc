@@ -1301,10 +1301,21 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                  Account_store.selected_provider_account
                    ~rows:(Operator_accounts.visible_rows m) m.account
                with
-               | Some { provider_account_id; integration_id; _ } ->
-                   Update_nav.open_inline_modal m
-                     (Nav.Ma_provider_verify_form
-                        { provider_account_id; integration_id })
+               | Some { provider_account_id; integration_id; _ } -> (
+                   let warn say =
+                     (Model.with_toast ~now ~level:Model.Toast_warning say m, [])
+                   in
+                   match Account_store.integration_by_id ~integration_id m.account with
+                   | Some { models = _ :: _; _ } ->
+                       Update_nav.open_inline_modal m
+                         (Nav.Ma_provider_verify_form
+                            { provider_account_id; integration_id })
+                   | Some { models = []; _ } -> warn Account_check_form.no_model
+                   | None ->
+                       warn
+                         (Say.make
+                            ~ko:"이 서비스의 모델을 아직 읽지 않았습니다 ([r] 새로고침)"
+                            ~en:"The models of this service are not read yet ([r] refresh)"))
                | None ->
                    ( Model.with_toast ~now ~level:Model.Toast_warning
                        (Say.make ~ko:"검증할 계정을 선택하세요"
@@ -3351,6 +3362,21 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                   , [] ))
                         | Some Discord_reply_store.Content | None -> None)
                     | Nav.Discord_reply_form _, None -> None
+                    | Nav.Ma_provider_verify_form { integration_id; _ }, Some { key; value; _ } ->
+                        let models =
+                          match Account_store.integration_by_id ~integration_id m.account with
+                          | Some { models; _ } -> models
+                          | None -> []
+                        in
+                        cycle_in
+                          (Account_check_form.choices ~models ~key modal)
+                          (String.trim value)
+                        |> Option.map (fun next ->
+                               let inline_modal =
+                                 Some (Account_check_form.choose ~models ~key next modal)
+                               in
+                               ({ m with inline_modal }, []))
+                    | Nav.Ma_provider_verify_form _, None -> None
                     | ( Nav.Ma_keeper_assign_form _
                       , Some { key = "ma_runtime_id"; value; _ } ) -> (
                         let runtimes =
@@ -3395,7 +3421,6 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         | Nav.Ma_provider_key_add_form
                         | Nav.Ma_provider_key_replace_form _
                         | Nav.Ma_provider_key_remove_confirm _
-                        | Nav.Ma_provider_verify_form _
                         | Nav.Ma_keeper_create_form
                         | Nav.Ma_keeper_turn_form _
                         | Nav.Board_comment _

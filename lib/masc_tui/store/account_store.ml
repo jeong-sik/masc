@@ -39,6 +39,8 @@ type operator_removal = { removal_scope_id : string; removal_phase : removal_pha
 type verification_request = {
   subject : Wire_account.provider_account;
   model : string;
+  effort : string option;
+  thinking : bool option;
   request_id : int;
 }
 
@@ -211,7 +213,7 @@ let integrations_list t =
   | Some snap -> snap.integrations
   | None -> []
 
-let begin_verification ~provider_account_id ~integration_id ~model t =
+let begin_verification ~provider_account_id ~integration_id ~model ~effort ~thinking t =
   let eligible (account : Wire_account.provider_account) =
     String.equal account.provider_account_id provider_account_id
     && String.equal account.integration_id integration_id
@@ -220,7 +222,7 @@ let begin_verification ~provider_account_id ~integration_id ~model t =
   List.find_opt eligible (accounts_list t)
   |> Option.map (fun subject ->
          let request_id = t.verification.latest + 1 in
-         let request = { subject; model; request_id } in
+         let request = { subject; model; effort; thinking; request_id } in
          let pending = Pending.add request_id request t.verification.pending in
          request, { t with verification = { latest = request_id; pending; displayed = None } })
 
@@ -362,6 +364,25 @@ let all_runtimes t =
   match Observed.to_option t.provider_accounts with
   | None -> []
   | Some snap -> snap.runtimes
+
+(* Two of one model can stand on an account, so an effort or a switch the person
+   chose is part of the name. *)
+let runtime_name (rt : Wire_account.provider_runtime) =
+  match (rt.effort, rt.thinking) with
+  | Some effort, _ ->
+      let name = rt.model ^ " " ^ effort in
+      Say.make ~ko:name ~en:name
+  | None, Some true -> Say.make ~ko:(rt.model ^ " 생각 켬") ~en:(rt.model ^ " thinking on")
+  | None, Some false -> Say.make ~ko:(rt.model ^ " 생각 끔") ~en:(rt.model ^ " thinking off")
+  | None, None -> Say.make ~ko:rt.model ~en:rt.model
+
+let unread_reason = function
+  | Wire_account.Unread_configuration_unavailable ->
+      Say.make ~ko:"설정을 읽지 못함" ~en:"settings not read"
+  | Wire_account.Unread_template_not_declared ->
+      Say.make ~ko:"서비스가 빠짐" ~en:"service removed"
+  | Wire_account.Unread_not_materialized ->
+      Say.make ~ko:"지금 부를 수 없음" ~en:"cannot be called now"
 
 let integration_by_id ~integration_id t =
   List.find_opt

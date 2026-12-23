@@ -2110,16 +2110,17 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Delete_ma_setup_account_key { provider_account_id };
                       };
                   ] )
-          | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
-              let model =
-                String.trim
-                  (Model.modal_field_value ~key:"ma_verify_model" modal)
+          | Nav.Ma_provider_verify_form { provider_account_id; integration_id } -> (
+              let models =
+                match Account_store.integration_by_id ~integration_id m.account with
+                | Some { models; _ } -> models
+                | None -> []
               in
-              if String.equal model "" then
-                set_modal_error "Model name is required"
-              else (
+              match Account_check_form.chosen ~models modal with
+              | Error reason -> set_modal_error (Say.resolve m.lang reason)
+              | Ok { model; effort; thinking } -> (
                 match Account_store.begin_verification
-                        ~provider_account_id ~integration_id ~model m.account with
+                        ~provider_account_id ~integration_id ~model ~effort ~thinking m.account with
                 | None -> set_modal_error "The account changed or is unavailable"
                 | Some (request, account) ->
                     ( close_with_inflight_toast
@@ -2135,7 +2136,7 @@ let submit_inline_modal ~now (m : Model.t) =
                     , [
                         Cmd.Http_post
                           { epoch = m.epoch; req = Cmd.Post_setup_account_verify request };
-                      ] ))
+                      ] )))
           | Nav.Ma_keeper_create_form -> (
               let raw_id = Model.modal_field_value ~key:"ma_keeper_id" modal in
               match Wire_personal_keepers.validate_keeper_id raw_id with

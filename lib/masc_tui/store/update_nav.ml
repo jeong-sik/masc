@@ -1524,31 +1524,23 @@ let open_inline_modal (m : Model.t) kind =
         in
         { modal with fields }
     | Nav.Ma_provider_verify_form { provider_account_id; integration_id } ->
-        let default_model =
-          let from_runtime =
-            Account_store.runtimes_for_account ~provider_account_id m.account
-            |> List.find_map (fun (r : Wire_account.provider_runtime) ->
-                   match r.model with
-                   | Wire_account.Runtime_model model -> Some model
-                   | Wire_account.Runtime_model_unread _ -> None)
-          in
-          match from_runtime with
-          | Some model -> model
-          | None -> (
-              match
-                Account_store.integration_by_id ~integration_id m.account
-              with
-              | Some { models = first :: _; _ } -> first
-              | Some { models = []; _ } | None -> "")
+        let models =
+          match Account_store.integration_by_id ~integration_id m.account with
+          | Some { models; _ } -> models
+          | None -> []
         in
-        let fields =
-          List.map
-            (fun (f : Model.modal_form_field) ->
-              if String.equal f.key "ma_verify_model" then
-                { f with value = default_model }
-              else f)
-            modal.fields
+        let offered = List.map (fun (entry : Wire_account.person_model) -> entry.model) models in
+        let checked =
+          Account_store.runtimes_for_account ~provider_account_id m.account
+          |> List.find_map (fun (r : Wire_account.provider_runtime) ->
+                 if List.mem r.model offered then Some r.model else None)
         in
+        let model =
+          match (checked, offered) with
+          | Some model, _ | None, model :: _ -> model
+          | None, [] -> ""
+        in
+        let fields = Account_check_form.fields ~models model in
         { modal with fields }
     | Nav.Ma_keeper_assign_form { keeper_id } ->
         let default_runtime =

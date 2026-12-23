@@ -49,6 +49,8 @@ type operator_removal = { removal_scope_id : string; removal_phase : removal_pha
 type verification_request = private {
   subject : Wire_account.provider_account;
   model : string;
+  effort : string option;
+  thinking : bool option;
   request_id : int;
 }
 
@@ -107,6 +109,7 @@ val mark_own_provider_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
 
 val begin_verification :
   provider_account_id:string -> integration_id:string -> model:string ->
+  effort:string option -> thinking:bool option ->
   t -> (verification_request * t) option
 (** Start only for the account on which the form opened. The request
     generation stays local and travels back with the HTTP reply. *)
@@ -148,6 +151,11 @@ val runtimes_for_account :
   provider_account_id:string -> t -> Wire_account.provider_runtime list
 
 val all_runtimes : t -> Wire_account.provider_runtime list
+
+val runtime_name : Wire_account.provider_runtime -> Say.t
+(** The model, with the effort or the switch the person chose. *)
+
+val unread_reason : Wire_account.runtime_unread_reason -> Say.t
 
 val integration_by_id :
   integration_id:string -> t -> Wire_account.person_integration option

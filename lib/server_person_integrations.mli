@@ -19,10 +19,21 @@ type calls =
   | Allowed
   | Refused of Runtime_account_access.native_refusal
 
+(** A model to offer, with what a check of it may ask for beside its name. *)
+type model =
+  { model : string
+  ; efforts : Llm_provider.Reasoning_effort.t list option
+      (** The efforts to offer. [Some \[\]] offers none. [None]: nobody says
+          which the model takes, and its client is handed any of them. *)
+  ; thinking_switch : bool
+      (** Whether thinking can be turned on and off
+          ({!Runtime_model_thinking.t}). *)
+  }
+
 type integration =
   { integration_id : string  (** The id the connect request names. *)
   ; display_name : string
-  ; models : string list
+  ; models : model list
       (** The models the service of the provider is known to have: those the
           catalog lists and those its table in runtime.toml describes
           ({!Runtime_model_offers.of_service}). One that calls no tool, or that
@@ -85,8 +96,8 @@ val start_lines : base_path:string -> string list
 val path : string
 
 (** The answer of [GET path] for a signed-in person:
-    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[...],"calls":"allowed"}]}],
-    where ["connect"] holds how a person connects it: ["login"] for official
+    [{"integrations":[{"integration_id":...,"display_name":...,"connect":[...],"models":[{"model":...,"efforts":[...],"thinking_switch":...}],"calls":"allowed"}]}],
+    where ["efforts"] is [null] when nobody says which efforts the model takes, ["connect"] holds how a person connects it: ["login"] for official
     clients, and ["key"] for one that takes an API key (RFC
     a-persons-api-key-is-their-own-provider-account 3.8 and 3.9),
     and ["calls":"refused","refusal":<code>] for a refused one, where the code

@@ -3166,7 +3166,7 @@ let inline_modal_for kind =
         [
           {
             key = "ma_verify_model";
-            label = Say.make ~ko:"검증할 모델" ~en:"Model to verify";
+            label = Say.make ~ko:"검증할 모델" ~en:"Model to check";
             value = "";
             required = true;
             secret = false;
@@ -4080,8 +4080,13 @@ let modal_field_help ~key =
   | "ma_verify_model" ->
       Some
         (Say.make
-           ~ko:"연동이 허용하는 모델 이름 (서버 검증 최대 120초 소요)"
-           ~en:"Allowed model name for this integration (verification may take up to 120s)")
+           ~ko:"[←→]로 고르세요 (검증은 최대 120초 걸립니다)"
+           ~en:"Choose with [←→] (the check can take up to 120s)")
+  | "ma_verify_effort" | "ma_verify_thinking" ->
+      Some
+        (Say.make
+           ~ko:"[←→]로 고르세요. 비워 두면 서비스가 정합니다"
+           ~en:"Choose with [←→]. Left empty, the service decides")
   | "ma_keeper_id" ->
       Some
         (Say.make

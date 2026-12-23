@@ -242,23 +242,14 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
               List.iter
                 (fun (r : Wire_account.provider_runtime) ->
                   if line_ok () then begin
-                    let desc =
-                      match r.model with
-                      | Wire_account.Runtime_model m ->
-                          Printf.sprintf "%s (%s)" r.runtime_id m
-                      | Wire_account.Runtime_model_unread u ->
-                          tr ~lang
-                            ~ko:
-                              (Printf.sprintf "%s (읽기 불가:%s)" r.runtime_id
-                                 (Wire_account.runtime_unread_reason_to_string u))
-                            ~en:
-                              (Printf.sprintf "%s (unread:%s)" r.runtime_id
-                                 (Wire_account.runtime_unread_reason_to_string u))
-                    in
-                    let st =
-                      match r.model with
-                      | Wire_account.Runtime_model _ -> ok_st
-                      | Wire_account.Runtime_model_unread _ -> warn_st
+                    let name = Say.resolve lang (Account_store.runtime_name r) in
+                    let st, desc =
+                      match r.unread with
+                      | None -> ok_st, Printf.sprintf "%s · %s" name r.runtime_id
+                      | Some reason ->
+                          ( warn_st
+                          , Printf.sprintf "%s · %s (%s)" name r.runtime_id
+                              (Say.resolve lang (Account_store.unread_reason reason)) )
                     in
                     ignore (put_clipped grid ~clip ~x:cx ~y:!y ~style:st desc);
                     next_line ()

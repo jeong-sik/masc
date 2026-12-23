@@ -290,8 +290,7 @@ let test_finalization_persists_context_only_progress () =
     { persisted with context = Agent_core.Context.copy persisted.context }
   in
   let observation = `Assoc [ "tool", `String "Execute"; "observed", `Bool true ] in
-  Agent_core.Context.set_scoped updated.context Agent_core.Context.Session
-    "tool_observation" observation;
+  Agent_core.Context.set_session updated.context "tool_observation" observation;
   with_temp_dir (fun session_dir ->
     let save checkpoint =
       match
@@ -322,11 +321,9 @@ let test_finalization_persists_context_only_progress () =
       |> expect_ok
     in
     Alcotest.(check bool) "context-only tool observation survives disk restore" true
-      (Agent_core.Context.get_scoped restored.context Agent_core.Context.Session
-         "tool_observation" = Some observation);
+      (Agent_core.Context.get_session restored.context "tool_observation" = Some observation);
     Alcotest.(check bool) "earlier checkpoint remains unchanged" true
-      (Agent_core.Context.get_scoped persisted.context Agent_core.Context.Session
-         "tool_observation" = None))
+      (Agent_core.Context.get_session persisted.context "tool_observation" = None))
 ;;
 
 (* The pipeline saves a turn's messages as open messages; the closing save at

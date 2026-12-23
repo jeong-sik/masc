@@ -30,8 +30,8 @@ let test_clone_fresh_context () =
   @@ fun env ->
   let agent = make_agent_with_context env in
   let clone = Agent.clone agent in
-  check (list string) "clone context is empty" [] (Context.keys (Agent.context clone));
-  let orig_keys = List.sort String.compare (Context.keys (Agent.context agent)) in
+  check (list string) "clone context is empty" [] (List.map fst (Context.snapshot (Agent.context clone)));
+  let orig_keys = List.sort String.compare (List.map fst (Context.snapshot (Agent.context agent))) in
   check (list string) "original unchanged" [ "key1"; "key2" ] orig_keys
 ;;
 

@@ -9,7 +9,7 @@ let check_backend label expected ctx =
 
 let test_create_empty () =
   let ctx = Context.create_sync () in
-  check (list string) "empty context has no keys" [] (Context.keys ctx)
+  check (list string) "empty context has no keys" [] (List.map fst (Context.snapshot ctx))
 ;;
 
 let test_set_get () =
@@ -44,24 +44,24 @@ let test_keys () =
   let ctx = Context.create_sync () in
   Context.set ctx "a" (`String "1");
   Context.set ctx "b" (`String "2");
-  let keys = List.sort String.compare (Context.keys ctx) in
+  let keys = List.sort String.compare (List.map fst (Context.snapshot ctx)) in
   check (list string) "keys" [ "a"; "b" ] keys
 ;;
 
-let test_scoped_helpers () =
+let test_session_keys () =
   let ctx = Context.create_sync () in
-  Context.set_scoped ctx Context.Session "trace_id" (`String "abc");
-  Context.set_scoped ctx Context.User "theme" (`String "dark");
+  Context.set_session ctx "trace_id" (`String "abc");
+  Context.set_session ctx "theme" (`String "dark");
   check
     bool
-    "scoped session get"
+    "first session key"
     true
-    (Context.get_scoped ctx Context.Session "trace_id" = Some (`String "abc"));
+    (Context.get_session ctx "trace_id" = Some (`String "abc"));
   check
     bool
-    "scoped user get"
+    "second session key"
     true
-    (Context.get_scoped ctx Context.User "theme" = Some (`String "dark"));
+    (Context.get_session ctx "theme" = Some (`String "dark"));
   check
     bool
     "a scope is a key prefix"
@@ -111,7 +111,7 @@ let test_of_json_eio_backend () =
 let test_copy_empty () =
   let ctx = Context.create_sync () in
   let copy = Context.copy ctx in
-  check (list string) "copy of empty is empty" [] (Context.keys copy)
+  check (list string) "copy of empty is empty" [] (List.map fst (Context.snapshot copy))
 ;;
 
 let test_copy_values () =
@@ -158,7 +158,7 @@ let () =
         ; test_case "snapshot sorted" `Quick test_snapshot_sorted
         ] )
     ; ( "scope"
-      , [ test_case "scoped helpers" `Quick test_scoped_helpers
+      , [ test_case "session keys" `Quick test_session_keys
         ] )
     ; ( "json"
       , [ test_case "to_json" `Quick test_to_json

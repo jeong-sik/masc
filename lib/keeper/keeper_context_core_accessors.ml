@@ -97,8 +97,7 @@ let append_many ctx = function
 let sync_agent_core_context (ctx : working_context) : working_context =
   let context = agent_core_context_of_context ctx in
   let message_count = message_count ctx in
-  Agent_core.Context.set_scoped context Agent_core.Context.Session
-    "message_count" (`Int message_count);
+  Agent_core.Context.set_session context "message_count" (`Int message_count);
   ctx
 
 let message_to_json = Message_json.message_to_json

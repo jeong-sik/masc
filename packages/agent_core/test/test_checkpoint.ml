@@ -1151,21 +1151,21 @@ let () =
               (Option.map Llm_provider.Reasoning_effort.to_string cp2.reasoning_effort))
         ; test_case "context roundtrip" `Quick (fun () ->
             let ctx = Context.create_sync () in
-            Context.set_scoped ctx Context.Session "trace_id" (`String "abc");
-            Context.set_scoped ctx Context.User "theme" (`String "dark");
+            Context.set_session ctx "trace_id" (`String "abc");
+            Context.set_session ctx "theme" (`String "dark");
             let cp = make_checkpoint ~context:ctx () in
             let cp2 = Result.get_ok (Checkpoint.of_json (Checkpoint.to_json cp)) in
             check
               bool
               "session state restored"
               true
-              (Context.get_scoped cp2.context Context.Session "trace_id"
+              (Context.get_session cp2.context "trace_id"
                = Some (`String "abc"));
             check
               bool
               "user state restored"
               true
-              (Context.get_scoped cp2.context Context.User "theme" = Some (`String "dark")))
+              (Context.get_session cp2.context "theme" = Some (`String "dark")))
         ] )
     ; ( "messages"
       , [ test_case "Text message roundtrip" `Quick (fun () ->

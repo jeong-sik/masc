@@ -123,13 +123,13 @@ let test_resume_restores_context () =
   with_net
   @@ fun net ->
   let ctx = Context.create_sync () in
-  Context.set_scoped ctx Context.User "theme" (`String "dark");
+  Context.set_session ctx "theme" (`String "dark");
   let cp = make_checkpoint ~context:ctx () in
   let agent = (Agent.resume ~media_store:(Agent_core.History.Memory_store.create ()) ~net ~checkpoint:cp () |> Result.get_ok) in
   Alcotest.(check bool)
     "context restored"
     true
-    (Context.get_scoped (Agent.context agent) Context.User "theme" = Some (`String "dark"))
+    (Context.get_session (Agent.context agent) "theme" = Some (`String "dark"))
 ;;
 
 let test_resume_restores_usage () =

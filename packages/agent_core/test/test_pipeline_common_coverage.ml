@@ -139,7 +139,7 @@ let test_agent_type_accessors_and_state_mutators () =
   check_bool
     "context initially empty"
     true
-    (Context.keys (Internal_agent.context agent) = []);
+    (List.map fst (Context.snapshot (Internal_agent.context agent)) = []);
   check_bool
     "provider config option"
     true
@@ -203,7 +203,7 @@ let test_agent_type_clone_variants () =
   let fresh = Internal_agent.clone agent in
   check_int "fresh state copied" 7 (Internal_agent.state fresh).turn_count;
   check_int "fresh messages copied" 1 (List.length (Internal_agent.state fresh).messages);
-  check_bool "fresh context empty" true (Context.keys (Internal_agent.context fresh) = []);
+  check_bool "fresh context empty" true (List.map fst (Context.snapshot (Internal_agent.context fresh)) = []);
   check_bool "tools shared" true (Tool_set.mem "echo" (Internal_agent.tools fresh));
   let copied = Internal_agent.clone ~copy_context:true agent in
   check_bool

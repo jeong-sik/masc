@@ -7,13 +7,6 @@
 
 type t
 
-type scope =
-  | App
-  | User
-  | Session
-  | Temp
-  | Custom of string
-
 type concurrency_backend =
   | Stdlib_mutex
   | Eio_mutex
@@ -41,11 +34,13 @@ val create_sync : unit -> t
 val get : t -> string -> Yojson.Safe.t option
 val set : t -> string -> Yojson.Safe.t -> unit
 val delete : t -> string -> unit
-val keys : t -> string list
 val snapshot : t -> (string * Yojson.Safe.t) list
-val get_scoped : t -> scope -> string -> Yojson.Safe.t option
-val set_scoped : t -> scope -> string -> Yojson.Safe.t -> unit
-val delete_scoped : t -> scope -> string -> unit
+
+(** {!get}, {!set} and {!delete} for a key stored as ["session:" ^ key]. *)
+val get_session : t -> string -> Yojson.Safe.t option
+
+val set_session : t -> string -> Yojson.Safe.t -> unit
+val delete_session : t -> string -> unit
 val to_json : t -> Yojson.Safe.t
 val concurrency_backend : t -> concurrency_backend
 

@@ -50,7 +50,7 @@ let test_sync_context_at_eio_agent_boundary () =
     Alcotest.(check bool) "all published values were readable" true
       (Atomic.get readbacks_match);
     Alcotest.(check int) "both fibers and the other domain retain all writes"
-      600 (List.length (Context.keys shared));
+      600 (List.length (List.map fst (Context.snapshot shared)));
     Context.set shared "reply" (`String "kept");
     let independent = Context.copy ~eio:true shared in
     Context.delete independent "reply";

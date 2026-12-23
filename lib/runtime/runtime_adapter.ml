@@ -66,12 +66,6 @@ let is_auth_header_key key =
   List.exists (String.equal normalized) auth_header_keys
 ;;
 
-let trim_trailing_slash path =
-  if String.length path > 1 && String.ends_with ~suffix:"/" path
-  then String.sub path 0 (String.length path - 1)
-  else path
-;;
-
 let is_digit c = c >= '0' && c <= '9'
 
 let is_version_segment s =
@@ -115,8 +109,8 @@ let normalize_openai_compat_request_path ~base_url ~request_path =
     | "" -> Llm_provider.Provider_kind.request_path_default Llm_provider.Provider_config.OpenAI_compat
     | path -> path
   in
-  let base_path = Uri.path (Uri.of_string base_url) |> trim_trailing_slash in
-  if base_path = "" || base_path = "/"
+  let base_path = Uri.path (Uri.of_string base_url) |> Host_address.trim_trailing_slashes in
+  if base_path = ""
   then request_path
   else (
     let duplicated_prefix = base_path ^ "/" in

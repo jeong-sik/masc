@@ -670,20 +670,8 @@ let dashboard_runtime_probe_timeout_sec_float =
   Float.of_int dashboard_runtime_probe_timeout_sec
 ;;
 
-let dashboard_runtime_trim_trailing_slashes raw =
-  let raw = String.trim raw in
-  let rec loop idx =
-    if idx < 0
-    then ""
-    else if Char.equal raw.[idx] '/'
-    then loop (idx - 1)
-    else String.sub raw 0 (idx + 1)
-  in
-  loop (String.length raw - 1)
-;;
-
 let dashboard_runtime_append_probe_path base ~suffix =
-  let base = dashboard_runtime_trim_trailing_slashes base in
+  let base = Host_address.trim_trailing_slashes (String.trim base) in
   if String.equal base "" || String.ends_with ~suffix base
   then base
   else base ^ suffix
@@ -710,7 +698,7 @@ let dashboard_runtime_probe_target (provider : Runtime_schema.provider) base_url
     | Runtime_schema.Gemini_api | Runtime_schema.Chat_completions_api ), Some healthcheck ->
     Probe_url (Runtime_schema.healthcheck_probe_url healthcheck ~endpoint:base_url)
   | Runtime_schema.Ollama_api, None ->
-    let base = dashboard_runtime_trim_trailing_slashes base_url in
+    let base = Host_address.trim_trailing_slashes (String.trim base_url) in
     Probe_url
       (if String.ends_with ~suffix:"/api/tags" base
        then base

@@ -12,13 +12,7 @@ type gemini_target =
   }
 
 let gemini_target ~(config : Provider_config.t) =
-  let base_url = config.base_url in
-  let rec end_of_base length =
-    if length > 0 && Char.equal base_url.[length - 1] '/'
-    then end_of_base (length - 1)
-    else length
-  in
-  let base_url = String.sub base_url 0 (end_of_base (String.length base_url)) in
+  let base_url = Agent_core_strings.trim_trailing_slashes config.base_url in
   let model_resource =
     if String.starts_with ~prefix:"models/" config.model_id
     then config.model_id

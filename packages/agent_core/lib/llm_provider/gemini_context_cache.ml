@@ -72,14 +72,6 @@ let explicit_cache_ttl_if_enabled ~(config : Provider_config.t) =
      | Capabilities.Kimi_prompt_cache_options -> None)
 ;;
 
-let strip_trailing_slashes url =
-  let len = ref (String.length url) in
-  while !len > 0 && url.[!len - 1] = '/' do
-    decr len
-  done;
-  String.sub url 0 !len
-;;
-
 let bare_model_id model_id =
   if String.starts_with ~prefix:"models/" model_id
   then String.sub model_id 7 (String.length model_id - 7)
@@ -87,7 +79,7 @@ let bare_model_id model_id =
 ;;
 
 let vertex_target_of_base_url ~base_url =
-  let trimmed = strip_trailing_slashes base_url in
+  let trimmed = Agent_core_strings.trim_trailing_slashes base_url in
   match Vertex_endpoint.parse_base_url trimmed with
   | Error _ -> None
   | Ok (project, location) ->
@@ -107,7 +99,7 @@ let cached_contents_url ~base_url =
       host
       project
       region
-  | None -> strip_trailing_slashes base_url ^ "/cachedContents"
+  | None -> Agent_core_strings.trim_trailing_slashes base_url ^ "/cachedContents"
 ;;
 
 let model_resource_name ?base_url model_id =
@@ -261,7 +253,7 @@ let credential_fingerprint ~(config : Provider_config.t) ~auth_headers =
     |> canonical_headers
     |> fun xs -> Yojson.Safe.to_string (`List xs)
   in
-  let endpoint_scope = strip_trailing_slashes config.base_url in
+  let endpoint_scope = Agent_core_strings.trim_trailing_slashes config.base_url in
   let identity = provider_identity_tag config in
   Agent_core_sha256.(
     digest_string
@@ -284,7 +276,7 @@ let prefix_key
   let key_fp = credential_fingerprint ~config ~auth_headers in
   let canonical =
     `Assoc
-      ([ "base_url", `String (strip_trailing_slashes config.base_url)
+      ([ "base_url", `String (Agent_core_strings.trim_trailing_slashes config.base_url)
        ; "key_fp", `String key_fp
        ; "model_id", `String (model_resource_name ~base_url:config.base_url config.model_id)
        ]

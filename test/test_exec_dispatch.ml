@@ -1087,11 +1087,9 @@ let () =
 ;;
 
 (* [shell_command_gate.mli] says the facade refuses a nested pipeline so
-   callers need no flatten policy of their own.  That was true of
-   [lower_typed_pipeline], whose input is a [simple list] and cannot nest, and
-   false of [gate_typed], which takes any [Shell_ir.t].  Measured 2026-08-24:
-   [Pipeline [Pipeline [a; b]; c]] handed to [Execute_shell_ir.dispatch] ran.
-   [Unsupported_nested_pipeline] existed, had a tag, and was produced nowhere. *)
+   callers need no flatten policy of their own.  [gate_typed] takes any
+   [Shell_ir.t], so [Pipeline [Pipeline [a; b]; c]] reaches it through
+   [Execute_shell_ir.dispatch] and has to be refused there. *)
 let () =
   with_eio @@ fun () ->
   let module Adapter = Keeper_tooling.Execute_shell_ir in
@@ -1201,7 +1199,7 @@ let () =
             refused (Exec_dispatch.dispatch
               (Sequence { head = Simple head; tail = [ Seq, Simple stage ] }));
             gate_refused (Gate.gate_typed ~ir:(Simple stage) ~syntax_policy ~sandbox:{ target = sandbox } ());
-            gate_refused (Gate.lower_typed_pipeline ~stages:[ head; stage ] ~sandbox:{ target = sandbox } ()))
+            gate_refused (Gate.gate_typed ~ir:(Pipeline [ Simple head; Simple stage ]) ~syntax_policy ~sandbox:{ target = sandbox } ()))
          [ simple sandbox [ variable ] []
          ; simple sandbox [ Concat [ Lit ("prefix", default_meta); variable ] ] []
          ; simple sandbox [] [ "FORWARDED", variable ] ])

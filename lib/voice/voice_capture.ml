@@ -638,7 +638,3 @@ let record_and_transcribe
                transcribe_audio ~account_request ~audio_file ?language_code ())
          else transcribe_audio ~account_request ~audio_file ?language_code ()))
 ;;
-
-module For_testing = struct
-  let with_timeout = Voice_speak.with_timeout
-end

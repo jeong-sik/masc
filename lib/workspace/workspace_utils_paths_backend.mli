@@ -109,8 +109,6 @@ val backend_subscribe :
   config -> channel:string -> callback:(string -> unit) ->
   (unit, Backend_types.error) result
 
-val backend_name : config -> string
-
 (** [true] iff the backend mirrors keys to local-filesystem
     directories (FileSystem backend). *)
 val backend_supports_local_dir : storage_backend -> bool

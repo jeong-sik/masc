@@ -54,23 +54,9 @@ val owned_reader_stat : owned_reader -> Eio.File.Stat.t
 
 val owned_reader_pread : owned_reader -> offset:int64 -> length:int -> string
 
-module Owned_reader_sync_stage : sig type t = Sync_file | Sync_parent end
-
 val sync_owned_reader :
   parent:Eio.Fs.dir_ty Eio.Path.t -> leaf:string -> owned_reader ->
   (unit, owned_regular_file_read_error) result
-
-module Owned_reader_for_testing :
-  sig
-    type sync_stage = Owned_reader_sync_stage.t = Sync_file | Sync_parent
-    val sync_owned_reader :
-      before_sync:(sync_stage -> 'a) ->
-      parent:[> Eio.Fs.dir_ty ] Eio.Path.t ->
-      leaf:string ->
-      owned_reader ->
-      (unit, owned_regular_file_read_error)
-      result
-  end
 
 val owned_inventory_entry_digest :
   owned_inventory_root ->

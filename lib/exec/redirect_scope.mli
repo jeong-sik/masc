@@ -40,5 +40,3 @@ val on_this_host : Path_scope.t -> string -> target
 
 val target_as_written : target -> Path_scope.t
 (** The path the caller wrote, whichever namespace it names. *)
-
-val pp : Format.formatter -> t -> unit

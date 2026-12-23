@@ -90,11 +90,6 @@ module Lazy_task_queue = struct
     | Complete
     | Pending of string list
 
-  let to_string = function
-    | Complete -> "complete"
-    | Pending tasks ->
-      Printf.sprintf "pending[%d]" (List.length tasks)
-
   type event =
     | Tasks_appear of string list
     | Task_finish of string

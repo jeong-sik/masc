@@ -458,8 +458,6 @@ let advance_record_events_with ~save ~store ~(expected : Record.t) ~events =
           ~scope:expected.scope ~request_id:expected.request_id (record_to_json next) with
         | Ok () -> Ok (Record_stored next)
         | Error detail -> Ok (Record_unconfirmed detail))
-let advance_record_events ~store ~expected ~events =
-  advance_record_events_with ~save:Lane_addon_store.save_tool_request_owner ~store ~expected ~events
 (* The same test [reload] makes: a record of the same ID naming the same
    digest names the body [original] already read and checked. *)
 let rebind (original : retained) (record : Record.t) =
@@ -488,8 +486,6 @@ let confirm_listed ~store (expected : Record.t) =
 module For_testing = struct
   let fold_all ~store ~(after_inventory : unit -> unit) ~init ~f =
     fold_all_with ~after_inventory ~store ~init ~f
-  let fold_all_records ~store ~(after_inventory : unit -> unit) ~init ~f =
-    fold_all_records_with ~after_inventory ~store ~init ~f
   let advance_events = advance_events_with
 end
 type settle_error = Settle_unavailable of string | Settle_changed

@@ -80,10 +80,7 @@ module Thread_id = Sequenced_id (struct
 end)
 
 (** Turn identifier - individual turn within a thread *)
-module Turn_id = struct
-  include String_id (struct let kind = "Turn_id" end)
-  let generate ~thread_id ~seq = Printf.sprintf "%s-turn-%04d" thread_id seq
-end
+module Turn_id = String_id (struct let kind = "Turn_id" end)
 
 (** Keeper identifier - deterministic UUIDv5 from namespace + name + path *)
 module Keeper_id = struct

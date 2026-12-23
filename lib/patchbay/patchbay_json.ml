@@ -32,12 +32,6 @@ let expect_json_string_opt ~ctx :
       Error
         (Printf.sprintf "%s: expected string or null, got %s" ctx (Shared_types.Json_kind.name v))
 
-let expect_json_int ~ctx : Yojson.Safe.t -> (int, string) result = function
-  | `Int n -> Ok n
-  | (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) as
-    v ->
-      Error (Printf.sprintf "%s: expected int, got %s" ctx (Shared_types.Json_kind.name v))
-
 let expect_json_float_opt ~ctx :
     Yojson.Safe.t -> (float option, string) result = function
   | `Null -> Ok None
@@ -96,10 +90,6 @@ let require_patch_id ~ctx fields key =
   match Patchbay_toml.validate_patch_id raw with
   | Ok id -> Ok id
   | Error msg -> Error (Printf.sprintf "%s.%s: %s" ctx key msg)
-
-let require_int ~ctx fields key =
-  let* v = require_field ~ctx fields key in
-  expect_json_int ~ctx:(ctx ^ "." ^ key) v
 
 let require_float_opt ~ctx fields key =
   let* v = require_field ~ctx fields key in

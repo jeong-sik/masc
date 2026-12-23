@@ -190,8 +190,3 @@ val require_field_string_list :
 
 val dedupe_keep_order : 'a list -> 'a list
 (** [dedupe_keep_order xs] removes duplicates while preserving order *)
-
-val normalize_string_list : string list -> string list
-(** [normalize_string_list items] trims each item, drops the ones that
-    are empty after trimming, and removes duplicates while preserving
-    the order of first occurrence. *)

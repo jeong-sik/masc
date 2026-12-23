@@ -50,9 +50,6 @@ module For_testing : sig
 
   val record_mcp_server_operation_duration :
     Tool_result.result -> duration_ms:int -> unit
-
-  val record_mcp_server_operation_duration_sample :
-    tool_name:string -> success:bool -> duration_seconds:float -> unit
 end
 
 (** {1 Runtime-MCP keeper trace context} *)

@@ -3,9 +3,9 @@
     {!Safe_ops} plus canonical error response helpers.
 
     All [tool_*.ml] files must use the canonical helpers
-    {!error_response} / {!error_response_typed} — either
+    {!error_response_with} / {!error_response_typed} / {!ok_assoc} — either
     via [open Tool_args] (unqualified calls) or via qualified references
-    (e.g. [Tool_args.error_response]). Defining local
+    (e.g. [Tool_args.ok_assoc]). Defining local
     [json_error] / [json_ok] wrappers is forbidden: those drift in
     error_code presence, status spelling, and field ordering.
 
@@ -86,14 +86,10 @@ val failure_class_of_error_code : error_code -> Tool_result.tool_failure_class
 
 (** [{"status":"error", <fields>}] as a [`Assoc] node.  Caller-supplied
     [status] fields are discarded so duplicate JSON keys cannot override
-    the canonical envelope status.  Counterpart to [ok_response] /
-    {!ok_result} on the success side, but returns the *unserialized*
-    [Yojson.Safe.t] for embedding in a larger response or returning via
+    the canonical envelope status.  Counterpart to {!ok_assoc} on the
+    success side, for embedding in a larger response or returning via
     [(Yojson.Safe.t, _) result]. *)
 val error_assoc : (string * Yojson.Safe.t) list -> Yojson.Safe.t
-
-(** [{"status":"error","message":"…"}] as a serialized JSON string. *)
-val error_response : string -> string
 
 (** [{"status":"error", <fields>}] as a serialized JSON string with
     caller-supplied fields.  Use when the payload needs more than just
@@ -107,9 +103,8 @@ val error_response_typed : code:error_code -> string -> string
 (** [{"status":"ok", <fields>}] as a [`Assoc] node (no serialization).
     Use when embedding the envelope in a larger composed response — HTTP
     body builders, [(Yojson.Safe.t, string) result] pipelines, etc.
-    Identical field-order semantics to [ok_response]: [status] is
-    prepended to the [`Assoc] head and caller-supplied [status] fields are
-    discarded. *)
+    [status] is prepended to the [`Assoc] head and caller-supplied [status]
+    fields are discarded. *)
 val ok_assoc : (string * Yojson.Safe.t) list -> Yojson.Safe.t
 
 (** {1 Tool_result.result Helpers}
@@ -128,9 +123,6 @@ val error_result_typed :
   string ->
   Tool_result.result
 (** Class: {!failure_class_of_error_code}[ code]. *)
-
-val ok_result :
-  ?tool_name:string -> start_time:Tool_timing.started -> (string * Yojson.Safe.t) list -> Tool_result.result
 
 (** {1 Structured field validation}
 
@@ -172,8 +164,7 @@ val validation_error_result :
 
 (** {1 Field validators}
 
-    Each returns [Ok value] or [Error field_error]. Use {!validate_all}
-    to collect multiple errors before returning. *)
+    Each returns [Ok value] or [Error field_error]. *)
 
 val validate_string_required :
   Yojson.Safe.t -> string -> (string, field_error) Result.t
@@ -185,7 +176,3 @@ val validate_int_range :
   max_v:int ->
   default:int ->
   (int, field_error) Result.t
-
-(** Collect any [Error]s from [results]; returns [Ok ()] when all pass. *)
-val validate_all :
-  (unit, field_error) Result.t list -> (unit, field_error list) Result.t

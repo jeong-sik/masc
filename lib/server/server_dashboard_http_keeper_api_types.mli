@@ -163,8 +163,6 @@ val execution_receipt_public_to_json :
 
 (** {1 Option list + string utilities} *)
 
-val first_string_opt : string option list -> string option
-
 (** Pure constant: JSON record returned when no matching claim was
     observed. *)
 

@@ -67,11 +67,6 @@ val create_store_with_deletion_io_for_testing :
   unit -> store
 (** Immutable decision-marker IO seam; constructor performs no IO. *)
 
-val require_persisted_snapshot_readable :
-  (unit, string) result -> (unit, board_error) result
-(** Reject a mutation whose full-snapshot source did not load completely.
-    The stored detail includes the authoritative path and malformed row. *)
-
 val require_model_reload_allowed : store -> path:string -> (unit, string * exn) result
 (** Pure loader precondition. A pending, observed, refused or uncertain
     decision cannot be cleared by model reload. Under persistence or at
@@ -96,21 +91,11 @@ val reset_sweep_schedule_for_test : store -> unit
 val sweep_schedule_timestamps_for_test : store -> float * float
 (** Snapshot sweep/flush schedule timestamps under the store mutex. Test-only. *)
 
-val board_base_path : unit -> string
-val board_masc_dir : unit -> string
 val workspace_masc_dir : store -> string
 val persist_path : store -> string
 val comments_path : store -> string
 val reactions_path : store -> string
 val sub_boards_path : store -> string
-val ensure_dir : string -> unit
-val ensure_masc_dir : where:string -> store -> (unit, board_error) result
-(** Workspace precondition inside a persistence-protected writer: check the
-    store's workspace binding, create the workspace directory and observe it
-    present. This does not load posts, clear a posts refusal or bootstrap
-    missing data.
-    [where] retains the requested operation in its one error/log diagnostic.
-    Reserved precondition failures use the existing deferred settlement carrier. *)
 
 (** {1 Rewrites that are due}
 

@@ -24,7 +24,6 @@ type t =
   | Revoked of { credential_id : Authz_types.Player_credential_id.t }
 
 val credential_id : t -> Authz_types.Player_credential_id.t
-val equal : t -> t -> bool
 
 (** The body of the record. *)
 val to_body : t -> (Authz_body.t, Authz_body.error) result

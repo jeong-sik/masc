@@ -38,9 +38,6 @@ val configure_connector : connector_state -> unit
 val unavailable_reason_of_state : connector_state -> string option
 (** Describe a captured state without reading the live toggle again. *)
 
-val unavailable_reason : unit -> string option
-(** Operator-facing configuration reason, without credential values. *)
-
 val configure_file_token : string option -> unit
 (** Install or clear the in-memory token loaded from the protected [0o600]
     Telegram credentials file. Blank strings are normalized to [None]. *)

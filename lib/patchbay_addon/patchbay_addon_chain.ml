@@ -504,18 +504,6 @@ let make_receipt
      }
      : chain_receipt)
 
-let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
-  String.equal a.request_id b.request_id
-  && String.equal a.patch_id b.patch_id
-  && String.equal a.cable_id b.cable_id
-  && String.equal a.run_id b.run_id
-  && String.equal a.installation_id b.installation_id
-  && String.equal a.instance_id b.instance_id
-  && String.equal a.action_id b.action_id
-  && String.equal a.subject_key b.subject_key
-  && String.equal a.input_revision_digest b.input_revision_digest
-  && equal_chain_phase a.phase b.phase
-
 let chain_receipt_to_yojson (r : chain_receipt) =
   `Assoc
     [ ("schema_version", `Int schema_version)

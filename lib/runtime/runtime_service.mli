@@ -29,4 +29,3 @@ val clients : t list
 
 val equal : t -> t -> bool
 val pp : Format.formatter -> t -> unit
-val show : t -> string

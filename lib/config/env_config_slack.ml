@@ -103,4 +103,3 @@ let context_max_entries () =
     ~default:(Shipped_runtime_toml.int context_max_entries_toml_key)
     context_max_entries_store_name
 ;;
-

@@ -73,13 +73,6 @@ let[@inline always] to_option = function
   | Wrong_shape _ -> None
 ;;
 
-let[@inline always] float_opt json key : float option =
-  match lookup json key with
-  | Some (`Float f) -> Some f
-  | Some (`Int i) -> Some (float_of_int i)
-  | _ -> None
-;;
-
 let log_wrong_shape ~label = function
   | Found v -> Some v
   | Field_absent -> None

@@ -51,8 +51,8 @@ val classify
   -> t
   -> finding
 (** Classify without logging and without running anything.  Uses
-    {!Masc_exec_command_gate.Shell_command_gate.decide_raw} rather than
-    [gate_raw] so a shadow classification does not emit a line that reads like a
+    {!Masc_exec_command_gate.Shell_command_gate.decide_raw}, which logs
+    nothing, so a shadow classification does not emit a line that reads like a
     real raw dispatch. *)
 
 val finding_tag : finding -> string

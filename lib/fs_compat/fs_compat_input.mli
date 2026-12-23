@@ -31,10 +31,6 @@ module For_testing : sig
     before_close:(in_channel -> unit) ->
     path:string -> open_input:(string -> in_channel) ->
     (in_channel -> 'a) -> 'a
-  val with_open_result :
-    before_close:(in_channel -> unit) ->
-    path:string -> open_input:(string -> (in_channel, 'error) result) ->
-    (in_channel -> ('a, 'error) result) -> ('a, 'error) result
   val path_mutex_available : string -> bool
   (** Nonblocking probe of the actual canonical path mutex. [before_close]
       runs inside that mutex; the real [close_in_noerr] follows even if the

@@ -4284,11 +4284,6 @@ let send_config_option ?on_result t ~session_id ~config_id ~value =
     ~decoder:{ decode = (fun json -> Ok (config_snapshot json)) }
 ;;
 
-let set_config_option t ~session_id ~config_id ~value =
-  send_config_option t ~session_id ~config_id ~value
-  |> Result.map (Option.value ~default:[])
-;;
-
 (* A close is best effort on a session the caller is leaving, so the caller
    bounds how long it waits for the agent to confirm. *)
 let close_session ~timeout_s t ~session_id =
@@ -5561,7 +5556,6 @@ module For_testing = struct
   let merge_tool_kind = merge_tool_kind
   let choose_permission_option = choose_permission_option
   let parse_config_options = parse_config_options
-  let parse_session_info = parse_session_info
   let resolve_model_option_value = resolve_model_option_value
   let resolve_effort_option_value = resolve_effort_option_value
   let parse_capabilities = parse_capabilities
@@ -5573,8 +5567,6 @@ module For_testing = struct
   let grok_agent_args = grok_agent_args
   let host_saved_image_path = host_saved_image_path
   let read_host_saved_image = read_host_saved_image
-  let parse_stop_reason = parse_stop_reason
-  let max_prompt_stream_bytes = max_prompt_stream_bytes
   let max_ndjson_line_bytes = max_ndjson_line_bytes
 
   type nonrec ndjson_read = ndjson_read =

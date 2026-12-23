@@ -31,5 +31,3 @@ val compare : t -> t -> int
 val equal : t -> t -> bool
 
 val to_json : t -> Yojson.Safe.t
-
-val of_json : Yojson.Safe.t -> (t, string) result

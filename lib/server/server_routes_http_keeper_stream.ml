@@ -2973,29 +2973,6 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       signal_stream_projection_done ();
       raise exn
 
-let process_single_turn ~batch_binding ~user_row_origin ~submission
-    ~state ~clock ~thread_id ~continuation_channel ~closed
-    ~client_disconnects
-    ~payload ~run_id ~message_id ~agent_name
-    ~events =
-  process_single_turn_with_outcome_ref
-    ~on_turn_ref:None
-    ~batch_binding
-    ~user_row_origin
-    ~submission
-    ~state
-    ~clock
-    ~thread_id
-    ~continuation_channel
-    ~closed
-    ~client_disconnects
-    ~payload
-    ~run_id
-    ~message_id
-    ~agent_name
-    ~events
-  |> fst
-
 (* Durable queue state owns the yield. A display/transcript failure after a
    committed deferral cannot fail_running a Queued row; a stale binding on a
    still-Running row cannot hide a terminal checkpoint-admission failure. *)
@@ -4515,6 +4492,5 @@ module For_testing = struct
   let on_queued_operation_cancelled = on_queued_operation_cancelled
   let publish_operation_live_event = publish_operation_live_event
   let publish_stream_events = publish_stream_events
-  let canonical_user_attachment_ids = canonical_user_attachment_ids
   let tool_result_attachment_ids = tool_result_attachment_ids
 end

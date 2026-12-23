@@ -8,7 +8,6 @@
 
 (** {1 Tunable Parameters} *)
 
-val max_path_length : unit -> int
 val max_message_length : unit -> int
 val max_pending_tasks : unit -> int
 val max_recent_messages : unit -> int

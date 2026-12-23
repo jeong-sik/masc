@@ -250,5 +250,4 @@ module For_testing = struct
       (Http.response, Http.failure) result;
   }
   let with_transport transport f = Eio.Fiber.with_binding transport_key transport f
-  let with_resolver resolve f = with_transport {transport with resolve} f
 end

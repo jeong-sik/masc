@@ -283,7 +283,6 @@ module Validated_preset = struct
   (* private 타입 deriving 의존을 피해 underlying [preset]에 위임 (Fusion_policy.t가
      derive할 때 Validated_preset.pp/equal을 참조한다). *)
   let pp fmt (t : t) = pp_preset fmt t
-  let show (t : t) = show_preset t
   let equal (a : t) (b : t) = equal_preset a b
 end
 

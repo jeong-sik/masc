@@ -54,9 +54,6 @@ val thumb_px_buckets : int list
     Requested [max_px] values snap upward to the nearest bucket and cap at
     [max_thumb_px] to bound [thumbs/] disk usage. *)
 
-val min_thumb_px : int
-(** Smallest quantized pixel bucket for [?max_px=] (160). *)
-
 val max_thumb_px : int
 (** Largest quantized pixel bucket for [?max_px=] (1280). *)
 

@@ -27,4 +27,3 @@ val read_quote : Yojson.Safe.t -> t * Discord_attachment.t list * string list
 
 (** Aliases of {!Discord_components} used when decoding messages. *)
 val components_v2 : int
-val text_display : int

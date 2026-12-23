@@ -97,5 +97,4 @@ let pp fmt t =
   Format.pp_print_list ~pp_sep:(fun fmt () -> Format.fprintf fmt ";@ ") pp_flaw fmt (to_list t)
 ;;
 
-let show t = Format.asprintf "[%a]" pp t
 let equal left right = List.equal equal_flaw (to_list left) (to_list right)

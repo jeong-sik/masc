@@ -38,8 +38,6 @@ type mention_receipt =
   ; request_id : string
   }
 
-val equal_mention_receipt : mention_receipt -> mention_receipt -> bool
-
 type command =
   | Comment of
       { anchor : anchor

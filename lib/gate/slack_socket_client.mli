@@ -185,14 +185,4 @@ module For_testing : sig
   val wss_url_of_response :
     status:int -> body:string -> (string, Slack_app.slack_call_error) result
   (** Reads an [apps.connections.open] answer. *)
-
-  val step_with_current_policy :
-    Slack_gateway_state.t ->
-    trigger_policy:(unit -> Slack_gateway_state.trigger_policy) ->
-    now_mono:float ->
-    Slack_gateway_state.input ->
-    Slack_gateway_state.t * Slack_gateway_state.gateway_effect list
-  (** The step the run loop takes: the current policy is applied to the state
-      immediately before the transition. Held by a test so the re-read cannot
-      be dropped without something going red. *)
 end

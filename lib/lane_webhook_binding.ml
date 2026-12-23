@@ -16,7 +16,6 @@ let deliver_when (x:inbound) = x.deliver_when
 let action_id x = x.action
 let destination x = x.url
 let identity_to_json = C.identity_to_json
-let signature_header = "X-MASC-Signature"
 
 type error = Configuration_unavailable | Binding_unavailable | Direction_mismatch
   | Operator_authority_required | Owner_mismatch | Identity_unavailable

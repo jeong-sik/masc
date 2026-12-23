@@ -645,9 +645,6 @@ let resolve_ref ~decode ~config ~owns (reference:F.payload_ref) =
       if F.equal_payload_ref expected reference && owns row then Result.map Option.some (evidence_json ~decode row body)
       else Error "the webhook receipt belongs to a different source or Add-on output"
 
-let read_ref ~decode ~config reference =
-  resolve_ref ~decode ~config ~owns:(fun _ -> true) reference
-
 let read_event_ref ~decode ~config ~event reference =
   match source_event_ids {event with refs=[reference]} with
   | [] -> Ok None

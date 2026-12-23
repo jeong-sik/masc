@@ -17,9 +17,6 @@
    Values come from Runtime_params via Runtime_settings. Call these
    as thunks to pick up runtime updates without restart. *)
 
-(** Maximum path length before truncation. *)
-let max_path_length () = Runtime_params.get Runtime_settings.dashboard_max_path_length
-
 (** Maximum message content length before truncation. *)
 let max_message_length () = Runtime_params.get Runtime_settings.dashboard_max_message_length
 

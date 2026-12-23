@@ -78,7 +78,3 @@ let list_keys t ~prefix =
         []
     in
     Ok keys)
-
-let clear t =
-  with_lock t (fun () ->
-    Hashtbl.clear t.data)

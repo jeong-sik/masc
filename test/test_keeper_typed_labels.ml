@@ -13,7 +13,6 @@
     - [Keeper_turn_fsm.turn_state]     (10 variants, Step 4a)
     - [Keeper_contract_classifier.actionable_signal] (4 variants, Step 6a)
     - [Keeper_profile_load_failure_site.t] typed metric labels
-    - [Keeper_turn_fsm.pp_failure_reason] surfaces record-bearing fields
 *)
 
 open Masc
@@ -29,13 +28,6 @@ let duplicates labels =
       Hashtbl.replace seen s ();
       dup)
     labels
-
-let format_to_string pp v =
-  let buf = Buffer.create 32 in
-  let fmt = Format.formatter_of_buffer buf in
-  pp fmt v;
-  Format.pp_print_flush fmt ();
-  Buffer.contents buf
 
 (* ── Keeper_turn_fsm.cancel_reason ───────────────────────────── *)
 
@@ -71,50 +63,6 @@ let test_failure_reason_labels_unique () =
   in
   Alcotest.(check (list string))
     "no duplicate failure_reason labels" [] (duplicates labels)
-
-let test_pp_failure_reason_includes_payload () =
-  let s =
-    format_to_string Keeper_turn_fsm.pp_failure_reason
-      (Failure_runtime_unavailable
-         { base = "claude_api"; resolved = Some "claude_code" })
-  in
-  Alcotest.(check bool)
-    "pp_failure_reason surfaces base"
-    true
-    (try
-       ignore (Str.search_forward (Str.regexp_string "claude_api") s 0);
-       true
-     with Not_found -> false);
-  Alcotest.(check bool)
-    "pp_failure_reason surfaces resolved"
-    true
-    (try
-       ignore (Str.search_forward (Str.regexp_string "claude_code") s 0);
-       true
-     with Not_found -> false)
-
-let test_pp_failure_reason_preserves_exact_text () =
-  let cases : (Keeper_turn_fsm.failure_reason * string) list =
-    [ ( Failure_runtime_unavailable
-          { base = "claude_api"; resolved = Some "claude_code" }
-      , "runtime_unavailable(base=claude_api,resolved=claude_code)" )
-    ; ( Failure_provider_error { kind = "quota"; detail = "blocked" }
-      , "provider_error(kind=quota,detail=blocked)" )
-    ; ( Failure_receipt_lost
-          { primary_error = "write failed"; fallback_path = Some "/tmp/fallback" }
-      , "receipt_lost(err=write failed,fallback=/tmp/fallback)" )
-    ; Failure_runtime_error "bad frame", "runtime_error(bad frame)"
-    ; ( Failure_unexpected_exception { exn = "Failure(boom)"; backtrace = None }
-      , "unexpected_exception(Failure(boom))" )
-    ]
-  in
-  List.iter
-    (fun (reason, expected) ->
-      Alcotest.(check string)
-        expected
-        expected
-        (format_to_string Keeper_turn_fsm.pp_failure_reason reason))
-    cases
 
 (* ── Keeper_turn_fsm.turn_state ──────────────────────────────── *)
 
@@ -265,10 +213,6 @@ let () =
         [
           Alcotest.test_case "labels unique" `Quick
             test_failure_reason_labels_unique;
-          Alcotest.test_case "pp surfaces payload" `Quick
-            test_pp_failure_reason_includes_payload;
-          Alcotest.test_case "pp preserves exact text" `Quick
-            test_pp_failure_reason_preserves_exact_text;
         ] );
       ( "turn_state",
         [

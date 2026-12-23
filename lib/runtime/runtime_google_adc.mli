@@ -22,10 +22,6 @@ val create_cache : ?ttl_s:float -> ?now:(unit -> float) -> unit -> cache
     fresh ADC access token. *)
 val invalidate_cache : cache -> unit
 
-(** Evict any cached token from the process-wide default ADC cache (e.g. after
-    HTTP 401 or credential rotation). *)
-val invalidate : unit -> unit
-
 (** Execute one uncached ADC token lookup via [run], validating that the
     trimmed stdout is a single non-empty token free of control characters. *)
 val refresh_with

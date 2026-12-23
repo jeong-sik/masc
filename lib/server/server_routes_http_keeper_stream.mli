@@ -369,32 +369,6 @@ type turn_submission =
               this judgment. *)
       }
 
-val process_single_turn :
-  batch_binding:(Keeper_chat_operation.Operation_id.t * Keeper_chat_operation.Operation_id.t) option ->
-  user_row_origin:Keeper_chat_store.user_row_origin ->
-  submission:turn_submission ->
-  state:Mcp_server.server_state ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  thread_id:string ->
-  continuation_channel:Keeper_continuation_channel.t ->
-  closed:bool ref ->
-  client_disconnects:(Eio.Switch.t * unit Eio.Stream.t) option ->
-  payload:keeper_chat_stream_request ->
-  run_id:string ->
-  message_id:string ->
-  agent_name:string ->
-  events:Keeper_chat_events.t ->
-  queued_turn_outcome option
-(** Execute one already-claimed Owner operation and publish its live turn
-    events. The operation owns transcript provenance, admission, cancellation,
-    and terminal settlement; this function never creates another durable
-    request identity. [closed] and [client_disconnects] affect only a live SSE
-    projection, never the accepted operation. [user_row_origin] decides whether
-    the operation appends the user row or observes an upstream append.
-
-    With no visible blocks, the operation records a typed terminal failure
-    rather than inventing assistant prose. *)
-
 val operation_runner :
   state:Mcp_server.server_state ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -659,7 +633,6 @@ module For_testing : sig
       {!Keeper_stream_text_redaction.Scoped} redactor released: translate each
       under its stream scope and publish the chat events in order. *)
 
-  val canonical_user_attachment_ids : keeper_chat_stream_request -> string list
   val tool_result_attachment_ids :
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->

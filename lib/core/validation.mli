@@ -32,10 +32,6 @@ module Id_shape : sig
       input boundary. *)
 
   val to_string : t -> string
-
-  val of_string_unsafe : string -> t
-  (** Bypasses validation. Internal use only — never call with
-      untrusted input. *)
 end
 
 (** {1 Task ID} *)
@@ -50,9 +46,6 @@ module Task_id : sig
       malformed values are rejected unchanged. *)
 
   val to_string : t -> string
-
-  val of_string_unsafe : string -> t
-  (** Internal use only. *)
 end
 
 (** {1 Filesystem paths} *)

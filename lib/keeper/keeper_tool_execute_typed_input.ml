@@ -353,8 +353,7 @@ let shell_simple ?(sandbox = Masc_exec.Sandbox_target.host ()) ?cwd argv =
 (* Through the gate, not around it. [Bash.parse_string] ownership sits inside
    the command-gate library on purpose -- its own interface says so, and a
    ratchet counts the caller files -- so the shell form crosses the same
-   boundary a shell frontend would. [gate_raw] has carried this entrypoint,
-   with tests, and had no production caller until now. *)
+   boundary a shell frontend would. *)
 (* [argv:["sh";"-c";S]] reaches the gate as one opaque program with two literal
    arguments, so whatever S contains is counted as nothing at all.  This walks
    the staged form, recognises the ones that are a script in an argv costume,

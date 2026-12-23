@@ -2,8 +2,6 @@
 
 module Http = Http_server_eio
 
-val operator_permission : Masc_domain.permission
-
 val route : string -> string option
 
 val handle_post :

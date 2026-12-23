@@ -12,7 +12,7 @@
       It is asked before the call of the account is taken, and again inside
       it. The runtime root of the person and the home of the account are
       made or looked at there too, as the store of the key does first
-      ({!Runtime_key_account_files.make_home}): under a root or a home that
+      ({!Runtime_key_account_files.make_home_for}): under a root or a home that
       is not reached no record is written. A folder that was made there
       stays, whatever the steps after it answer.
     + The record [key_replaced] of the next generation is written

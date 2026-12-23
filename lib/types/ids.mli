@@ -75,7 +75,6 @@ module Turn_id : sig
   val to_string : t -> string
   val equal : t -> t -> bool
   val pp : Format.formatter -> t -> unit
-  val generate : thread_id:string -> seq:int -> t
   val to_yojson : t -> Yojson.Safe.t
   val of_yojson : Yojson.Safe.t -> (t, string) result
 end

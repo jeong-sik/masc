@@ -77,6 +77,4 @@ module For_testing : sig
   val recover : t -> after_scan:(unit -> unit) -> (recovery, error) result
   (** [after_scan] runs after journal names are captured, before any journal is
       opened, so fixtures can exercise disappearance during restart recovery. *)
-  val pending_markers : t -> after_scan:(unit -> unit) -> (string list, error) result
-  val reconcile : t -> string -> (journal_reconciliation, error) result
 end

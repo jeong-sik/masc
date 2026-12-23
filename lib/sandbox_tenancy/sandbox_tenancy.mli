@@ -103,8 +103,3 @@ val select_sandbox_tier :
 
 val tier_to_string : tier -> string
 val isolation_floor_to_string : isolation_floor -> string
-val scope_to_yojson : scope -> Yojson.Safe.t
-val install_layout_to_yojson : install_layout -> Yojson.Safe.t
-val microvm_volume_plan_to_yojson : microvm_volume_plan -> Yojson.Safe.t
-val tier_availability_to_yojson : tier_availability -> Yojson.Safe.t
-val tier_selection_to_yojson : tier_selection -> Yojson.Safe.t

@@ -49,5 +49,4 @@ val flaw_to_yojson : flaw -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result
 val pp : Format.formatter -> t -> unit
-val show : t -> string
 val equal : t -> t -> bool

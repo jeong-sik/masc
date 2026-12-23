@@ -628,9 +628,6 @@ let execution_receipt_public_to_json (value : public_execution_receipt) =
         value.pr_extra_system_context_computed_size
     ]
 
-let first_string_opt values =
-  List.find_map (fun value -> value) values
-
 let runtime_manifest_public_json row =
   Keeper_runtime_manifest.public_to_json row
 

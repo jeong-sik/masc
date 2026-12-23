@@ -161,7 +161,6 @@ module Validated_preset : sig
       않는다. *)
 
   val pp : Format.formatter -> t -> unit
-  val show : t -> string
   val equal : t -> t -> bool
 end
 

@@ -38,5 +38,4 @@ let equal left right =
   | (Claude_code | Codex | Acp _ | Http _), _ -> false
 ;;
 
-let show = name
 let pp formatter service = Format.pp_print_string formatter (name service)

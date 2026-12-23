@@ -1138,13 +1138,6 @@ val set_model : t -> session_id:string -> model_id:string -> (unit, error) resul
 (** Invoke standard ACP [session/set_model] for drivers that advertise
     [models.availableModels] (e.g. Antigravity effort-qualified model IDs). *)
 
-val set_config_option
-  :  t
-  -> session_id:string
-  -> config_id:string
-  -> value:string
-  -> (config_option list, error) result
-
 val with_external_activity : t -> (unit -> 'a) -> 'a
 (** Bracket caller-owned work (such as executing a loopback MASC MCP tool call)
     so the client's activity trace records that the agent is waiting on MASC. *)
@@ -1263,7 +1256,6 @@ module For_testing : sig
   val merge_tool_kind : prior:tool_kind option -> incoming:tool_kind option -> tool_kind option
   val choose_permission_option : allow:bool -> Yojson.Safe.t list -> string option
   val parse_config_options : Yojson.Safe.t -> config_option list
-  val parse_session_info : Yojson.Safe.t -> (session_info, string) result
 
   val resolve_model_option_value
     :  driver:driver
@@ -1314,8 +1306,6 @@ module For_testing : sig
     -> string
     -> (media_output, string) result
 
-  val parse_stop_reason : string -> stop_reason
-  val max_prompt_stream_bytes : int
   val max_ndjson_line_bytes : int
 
   type ndjson_read =

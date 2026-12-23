@@ -89,8 +89,8 @@ val request_stream :
   on_chunk:(string -> unit) ->
   unit ->
   ('body Pool.stream_outcome, failure) result
-(** {!request} for a streamed body: {!post_stream} and {!get_stream} are this
-    call with [failure] turned into text. *)
+(** {!request} for a streamed body. {!get_stream} is this call for a GET whose
+    body is not kept, with [failure] turned into text. *)
 
 (** {1 Synchronous request helpers}
 
@@ -136,40 +136,6 @@ val post_response_sync :
     its connection is closed. The login transport passes it, as a login
     reads a few KiB from its provider. *)
 
-val put_sync :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  url:string ->
-  headers:(string * string) list ->
-  body:string ->
-  unit ->
-  ((int * string), string) result
-(** [put_sync ?clock ?timeout_sec ~url ~headers ~body ()] performs
-    a [PUT url].  Same error handling as {!post_sync}. *)
-
-val patch_sync :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  url:string ->
-  headers:(string * string) list ->
-  body:string ->
-  unit ->
-  ((int * string), string) result
-(** [patch_sync ?clock ?timeout_sec ~url ~headers ~body ()] performs
-    a [PATCH url].  Same error handling as {!post_sync}. *)
-
-val delete_sync :
-  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  ?timeout_sec:float ->
-  ?body:string ->
-  url:string ->
-  headers:(string * string) list ->
-  unit ->
-  ((int * string), string) result
-(** [delete_sync ?clock ?timeout_sec ?body ~url ~headers ()] performs
-    a [DELETE url], optionally with a request body for routes whose deletion
-    contract is a JSON document. *)
-
 val get_response_sync :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->
@@ -200,34 +166,6 @@ val get_sync :
     discarded — returns [Ok (status_code, body_string)] for callers
     that only care about status + body. *)
 
-val post_stream :
-  retention:'body Pool.body_retention ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  idle_timeout_sec:float ->
-  url:string ->
-  headers:(string * string) list ->
-  body:string ->
-  on_chunk:(string -> unit) ->
-  unit ->
-  ('body Pool.stream_outcome, string) result
-(** [post_stream ~retention ~clock ~idle_timeout_sec ~url ~headers ~body
-    ~on_chunk ()] POSTs and calls [on_chunk] with each response body chunk as
-    it arrives, for callers rendering a live view of a server-sent event
-    stream. [idle_timeout_sec = Float.infinity] leaves idle lifetime to the
-    request owner (for example, human-driven login). Disconnect/cancellation
-    still closes it.
-
-    [retention] says whether the [Streamed] branch also carries the whole
-    body: [Keep_body] for a caller that renders from the chunks and still runs
-    an authoritative whole-body decode at the end, [Discard_body] for one whose
-    [on_chunk] owns the protocol. On a non-success status the body comes back
-    as [Buffered] and [on_chunk] is never called — see {!Pool.stream_outcome}.
-
-    There is no wall-clock cap: one would cancel a stream that is still
-    delivering bytes. [idle_timeout_sec] bounds silence instead, and is
-    required because a tolerable silence depends on the protocol — a keeper
-    turn goes quiet for as long as the tool it is running takes. *)
-
 val get_stream :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   idle_timeout_sec:float ->
@@ -237,14 +175,15 @@ val get_stream :
   on_chunk:(string -> unit) ->
   unit ->
   (unit Pool.stream_outcome, string) result
-(** [get_stream ~clock ~idle_timeout_sec ~url ~headers ~on_chunk ()] is
-    {!post_stream} for a GET: one request whose body is a server-sent event
+(** [get_stream ~clock ~idle_timeout_sec ~url ~headers ~on_chunk ()] is one
+    GET whose body is a server-sent event
     stream the caller subscribes to and reads chunk by chunk for as long as it
     delivers. The observer feed at [GET /mcp?sse_kind=observer] is the case.
     [on_chunk] is the body's only reader and the body is not kept, because a
-    subscription stays open for hours. The same rules apply: no total cap,
-    silence bounded by [idle_timeout_sec], a non-success status comes back
-    [Buffered] with [on_chunk] never called. *)
+    subscription stays open for hours. There is no total cap:
+    [idle_timeout_sec] bounds silence, and [Float.infinity] leaves the idle
+    lifetime to the caller. A non-success status comes back [Buffered] with
+    [on_chunk] never called. *)
 
 (** {1 Typed pool surface}
 

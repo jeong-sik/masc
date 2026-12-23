@@ -525,7 +525,6 @@ module For_testing = struct
   let next_url = next_url
   let deliver = deliver
   let hand_over = hand_over
-  let step_with_current_policy = step_with_current_policy
   let wss_url_of_response = wss_url_of_response
   let input_to_step = input_to_step
 end

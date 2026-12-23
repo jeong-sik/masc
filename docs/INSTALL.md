@@ -229,7 +229,14 @@ choices; enter `1,3` to select multiple items, or `q` to cancel.
 | Without a terminal, no login or key, or several | Connects none and prints what it found; with `--wizard` the install ends in an error |
 | `--provider <service>` | Connects that service without a screen. In a workspace whose Keepers already call models, it is called after them |
 | `--no-wizard` | Leaves the models alone; cannot be combined with `--provider` |
-| Regular upgrade with existing configuration | Keepers go on calling the models they called; `--wizard` opens the setup screens |
+| Regular upgrade with existing configuration | Keeps the existing settings. A workspace with a model as its default needs the order migration below before setup. |
+
+For a workspace from v0.88.0 or earlier, check `[runtime].default` before using
+`--provider`, `--wizard`, or `masc setup`. If it names a model directly, write its
+steps under `[runtime.orders.<name>]` and point `default` to that order name. See
+the [runtime order example](RUNTIME-TOML-REFERENCE.md). Until then,
+setup leaves the model settings unchanged. Once the order is valid, `--provider`
+adds the service after the existing steps without replacing the default.
 
 ```bash
 bash /tmp/masc-install.sh --version "$TAG" \

@@ -153,7 +153,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
         if (canSave) saving.save(edit, onClose)
       }}>
         <header className="mdl-card-head">
-          <h2 id="mdl-replace-title">${say('모델 바꾸기', 'Replace a model')}</h2>
+          <h2 id="mdl-replace-title">${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</h2>
           <span className="mdl-gap" />
           <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${14} /></button>
         </header>

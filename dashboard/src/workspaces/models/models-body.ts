@@ -39,8 +39,8 @@ export function Body() {
       ${!isFirst && mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />
-          ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모델 바꾸기', 'Replace a model')}</button>`}
-          <button type="button" className="btn-ghost" data-focus-home autoFocus=${first === 'closed'} onClick=${() => openConnect()}>${say('계정 연결', 'Connect an account')}</button>
+          ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
+          <button type="button" className="btn-ghost" data-focus-home autoFocus=${first === 'closed'} onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
         </div>
       `}
     <//>

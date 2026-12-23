@@ -34,7 +34,7 @@ export function FirstConnect({ canConnect, onBegin, onClose }: {
   return html`
     <section className="mdl-first-connect" aria-labelledby="mdl-first-title" onClickCapture=${canConnect ? onBegin : undefined}>
       <header className="mdl-card-head">
-        <h2 id="mdl-first-title">${onClose ? say('계정 연결', 'Connect an account') : say('아직 연결한 계정이 없습니다', 'No account is connected yet')}</h2>
+        <h2 id="mdl-first-title">${onClose ? say('모델 계정 연결', 'Connect a model account') : say('아직 연결한 모델 계정이 없습니다', 'No model account is connected yet')}</h2>
         <span className="mdl-gap" />
         ${onClose && html`<button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${onClose}><${ShellIcon} name="x" size=${14} /></button>`}
       </header>

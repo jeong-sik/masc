@@ -39,7 +39,7 @@ function OpenWindow({ service, account }: Opening) {
   return html`
     <${DialogOverlay} labelledBy=${titleId} overlayClass="mdl-overlay" panelClass="mdl-dialog mdl-connect-window" initialFocusRef=${initialFocus} onClose=${closeConnect}>
       <header className="mdl-card-head">
-        <h2 id=${titleId}>${say('계정 연결', 'Connect an account')}</h2>
+        <h2 id=${titleId}>${say('모델 계정 연결', 'Connect a model account')}</h2>
         <span className="mdl-gap" />
         <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${closeConnect}><${ShellIcon} name="x" size=${14} /></button>
       </header>

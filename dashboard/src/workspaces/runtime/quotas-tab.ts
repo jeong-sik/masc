@@ -60,7 +60,8 @@ import {
 import { followReads } from '../../core/observer-notice'
 import { RefreshButton } from '../../components/primitives'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
-import { loadModelSettings, loginsOf, modelSettings } from './model-names'
+import { loginsOf } from './call-words'
+import { loadModelSettings, modelSettings } from './model-names'
 import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from './graphql-hive-status-read'
 import {
   canReadOperatorAccounts,
@@ -409,7 +410,7 @@ function accountsRead(
 ): OverviewRead<readonly EnrichedQuotaScope[]> {
   if (adminOnly) return { kind: 'admin_only' }
   if (accounts.kind === 'failed') return { kind: 'failed', message: `운영자 계정 조회 오류: ${accounts.error.message}` }
-  if (resolved.kind === 'failed') return { kind: 'failed', message: `런타임 할당량 조회 오류: ${resolved.error.message}` }
+  if (resolved.kind === 'failed') return { kind: 'failed', message: `모델 목록 조회 오류: ${resolved.error.message}` }
   if (accounts.kind === 'loading' || resolved.kind === 'loading') return { kind: 'loading' }
   if (accounts.kind !== 'value') return { kind: 'unread', text: formatObserved(accounts) }
   if (resolved.kind !== 'value') return { kind: 'unread', text: formatObserved(resolved) }
@@ -424,7 +425,7 @@ function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<Runti
       return { kind: 'loading' }
     case 'failed':
       // The tab's alert says why.
-      return { kind: 'unread', text: '런타임 목록을 읽지 못했습니다.' }
+      return { kind: 'unread', text: '모델 목록을 읽지 못했습니다.' }
     case 'absent':
     case 'unreported':
       return { kind: 'unread', text: formatObserved(obs) }
@@ -442,7 +443,7 @@ function metricsRead(
     case 'loading':
       return { kind: 'loading' }
     case 'failed':
-      return { kind: 'failed', message: `24시간 런타임 기록 조회 오류: ${obs.error.message}` }
+      return { kind: 'failed', message: `24시간 호출 기록 조회 오류: ${obs.error.message}` }
     case 'absent':
     case 'unreported':
       return { kind: 'unread', text: formatObserved(obs) }
@@ -716,7 +717,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     <div className="ov" data-testid="runtime-quotas-tab">
       <header className="ov-head">
         <div>
-          <h1>런타임 사용량 및 한도</h1>
+          <h1>사용량과 한도</h1>
           <p
             className=${freshness.kind === 'failed' ? 'ov-sub qo-note-failed' : 'ov-sub'}
             role=${headIsAlert ? 'alert' : undefined}

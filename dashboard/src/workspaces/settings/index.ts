@@ -1411,7 +1411,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
           : advancedSelected
             ? html`
-              <section className="set-card-b set-inspector set-advanced-panel" aria-label="고급 런타임 설정" data-testid="settings-advanced-panel">
+              <section className="set-card-b set-inspector set-advanced-panel" aria-label="고급 설정" data-testid="settings-advanced-panel">
                 <div className="wka-h set-inspector-head">
                   <h2>${advancedTab.label}</h2>
                 </div>

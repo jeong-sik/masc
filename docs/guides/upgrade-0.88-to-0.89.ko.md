@@ -1187,23 +1187,24 @@ Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로
 뒤에는 이어지지 않습니다. [멈추기-1]로 멈추고, 새 셸이라면 [준비-1]과 [준비-2]부터
 실행합니다.
 
-1. 옛 파일을 옆에 두고 기본 파일을 놓습니다. 마지막 줄은 옛 파일이 0.88.0의 기본 파일과
-   다른 곳을 표 이름과 함께 보여 줍니다. 0.88.0보다 먼저 만든 파일이면 그때의 기본값도
-   섞여 나옵니다. `ln`이 `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고,
-   `runtime.toml`은 바뀌지 않습니다. `runtime.toml`이 링크이면 보통 파일로 바뀌므로, `C`에
-   링크가 가리키는 파일의 폴더를 적고 실행합니다. 이 명령은 `v0.89.0` 태그가 나온 뒤부터
-   됩니다.
+1. 옛 파일을 `.before-orders`를 붙인 이름으로 옆에 두고 기본 파일을 놓습니다.
+   `runtime.toml`이 링크이면 링크가 가리키는 파일을 바꿉니다. 중간에 멈추면 원인을 풀고
+   그대로 다시 실행합니다. `.new`를 붙인 파일이 남았으면 지워도 됩니다. `ln`이
+   `File exists`로 끝나면 옛 파일을 이미 옆에 둔 것이고, 아무것도 바뀌지 않습니다.
+   파일을 바꾸고 나면 마지막 줄이 옛 파일과 0.88.0의 기본 파일이 다른 곳을 표 이름과 함께
+   보여 줍니다. 0.88.0보다 먼저 만든 파일이면 그때의 기본값도 섞여 나옵니다. 이 명령은
+   `v0.89.0` 태그가 나온 뒤부터 됩니다.
 
    ```sh
    # [새로-1]
-   C="$M/config"
    RAW=https://raw.githubusercontent.com/jeong-sik/masc
+   F="$(realpath "$M/config/runtime.toml")" &&
    curl -fsSL -o "$TOOLS/runtime-0.89.0.toml" "$RAW/v0.89.0/config/runtime.toml" &&
    curl -fsSL -o "$TOOLS/runtime-0.88.0.toml" "$RAW/v0.88.0/config/runtime.toml" &&
-   cp "$TOOLS/runtime-0.89.0.toml" "$C/runtime.toml.new" &&
-   ln "$C/runtime.toml" "$C/runtime.toml.before-orders" &&
-   mv -f "$C/runtime.toml.new" "$C/runtime.toml"
-   diff -U0 -F '^\[' "$TOOLS/runtime-0.88.0.toml" "$C/runtime.toml.before-orders"
+   { [ "$F" -ef "$F.before-orders" ] || ln "$F" "$F.before-orders"; } &&
+   cp "$TOOLS/runtime-0.89.0.toml" "$F.new" &&
+   mv -f "$F.new" "$F" &&
+   diff -U0 -F '^\[' "$TOOLS/runtime-0.88.0.toml" "$F.before-orders"
    ```
 
 2. `+`로 시작하는 줄이 쓰던 값입니다. 그 가운데 **모델과 상관없는 것**을 새 파일의 같은
@@ -1245,9 +1246,14 @@ Keeper는 쓰던 모델로 계속 답합니다. 사람들이 자기 계정으로
    Add-ons**에서 플러그인의 「모델 배정」을 열어 역할마다 **현재 경로로 팀 다시 배정**이나
    **현재 연결로 다시 고정**을 누르고, **변경 내용 확인**과 **배정 저장**을 누릅니다.
 
-되돌리려면 서버를 멈추고 `runtime.toml.before-orders`를 `runtime.toml`로 되돌려 놓은 뒤
-시작합니다. 그동안 새 파일에 한 설정은 사라지고, 6번에서 다시 배정한 플러그인은 한 번 더
-배정합니다.
+되돌리려면 서버를 멈추고 옛 파일을 제자리에 놓은 뒤 시작합니다. 그동안 새 파일에 한
+설정은 사라지고, 6번에서 다시 배정한 플러그인은 한 번 더 배정합니다.
+
+```sh
+# [새로-되돌리기]
+F="$(realpath "$M/config/runtime.toml")" &&
+mv -f "$F.before-orders" "$F"
+```
 
 ## 되돌아가야 한다면
 

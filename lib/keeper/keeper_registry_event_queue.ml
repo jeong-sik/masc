@@ -41,7 +41,6 @@ type accepted_transfer = Keeper_event_queue_persistence.accepted_transfer =
   }
 
 type source_terminal_receipt = Keeper_event_queue_persistence.source_terminal_receipt =
-  | Fusion_terminal of Keeper_event_queue.fusion_completion
   | Hitl_terminal of Keeper_event_queue.hitl_resolution
   | Turn_completed
 
@@ -933,7 +932,7 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
         (fun schedule_id -> String.equal wake.schedule_id schedule_id)
         schedule_ids
     | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
-    | Keeper_event_queue.Board_attention _ | Keeper_event_queue.Fusion_completed _
+    | Keeper_event_queue.Board_attention _
     | Keeper_event_queue.Connector_attention _ | Keeper_event_queue.Hitl_resolved _
     | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _

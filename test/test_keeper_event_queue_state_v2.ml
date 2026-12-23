@@ -353,12 +353,6 @@ let test_compact_terminal kind () =
   let source, receipt =
     match kind with
     | `Turn -> stimulus "completed" 1., State.Turn_completed
-    | `Fusion ->
-      let result : Queue.fusion_completion =
-        { run_id = "one"; terminal = Fusion_succeeded "done"; board_post_id = "post"; channel }
-      in
-      { (stimulus "fusion-run:one" 1.) with payload = Fusion_completed result },
-      State.Fusion_terminal result
     | `Hitl ->
       let result : Queue.hitl_resolution =
         { approval_id = "one"; decision = Hitl_approved; channel }
@@ -374,7 +368,7 @@ let test_compact_terminal kind () =
       | State.Turn_completed ->
         Keeper_event_queue_operation_id.turn ~admitted_revision:source_incarnation
           ~source_ref:(State.source_snapshot_ref source)
-      | Fusion_terminal _ | Hitl_terminal _ -> id
+      | Hitl_terminal _ -> id
     in
     let source_terminal : State.accepted_source_terminal =
       { source; source_incarnation; operator_operation_id; source_receipt }
@@ -413,7 +407,7 @@ let test_compact_terminal kind () =
   reject "transition_ref" (`String (String.make 64 'a'));
   match kind with
   | `Turn -> ()
-  | `Hitl | `Fusion ->
+  | `Hitl ->
     reject "disposition" (`Assoc [ "kind", `String "turn_completed" ])
 ;;
 
@@ -3275,7 +3269,6 @@ let () =
             `Quick
             test_changed_selected_snapshot_fails_closed
         ; Alcotest.test_case "compact completed turn" `Quick (test_compact_terminal `Turn)
-        ; Alcotest.test_case "compact Fusion result" `Quick (test_compact_terminal `Fusion)
         ; Alcotest.test_case "compact HITL resolution" `Quick (test_compact_terminal `Hitl)
         ; Alcotest.test_case
             "turn completed receipt preserves exact source"

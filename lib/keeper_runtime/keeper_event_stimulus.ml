@@ -68,10 +68,6 @@ type stimulus_payload =
   | Board_attention of board_attention
   | Bootstrap
   | Tool_result_ready of tool_result_ready
-  | Fusion_completed of fusion_completion
-      (* An async [masc_fusion] deliberation finished. Wakes the
-         calling keeper so the resolved answer arrives as actionable turn
-         input on its next cycle, instead of being discovered passively. *)
   | Schedule_due of scheduled_wake
       (* A scheduled automation request reached its due time and explicitly
          targets this keeper. The scheduler/consumer side owns timing,
@@ -86,9 +82,8 @@ type stimulus_payload =
          the keeper so it re-evaluates and proceeds on its next independent
          cycle instead of waiting for unrelated stimulus or no-progress
          recovery. Blocking approvals resume their resolver directly and do
-         not emit this duplicate wake. Mirrors
-         [Fusion_completed]: a HITL decision is an async completion the
-         waiting keeper must be notified of. *)
+         not emit this duplicate wake: a HITL decision is an async completion
+         the waiting keeper must be notified of. *)
   | Completion_authority_rejected of completion_authority_rejection
   (* Cancellation is the one terminal outcome with no Board projection. This
      carries the cancellation to the Task's author. *)
@@ -189,23 +184,6 @@ and board_attention = {
 and board_attention_admission =
   | Judged_relevant
   | Judgment_failed
-
-and fusion_completion = {
-  run_id : string;
-  terminal : fusion_terminal;
-  board_post_id : string;
-  (* correlates to the sink's board evidence post; "" if none was created. *)
-  channel : Keeper_continuation_channel.t;
-  (* The connector conversation the deliberation was started
-     from, captured at masc_fusion call time, so the woken keeper can deliver
-     the resolved answer back into the originating channel.  [Unrouted] when
-     the run was not started from a connector conversation. *)
-}
-
-and fusion_terminal =
-  | Fusion_succeeded of string
-  | Fusion_failed of string
-  | Fusion_cancelled
 
 and delegate_completion = {
   dc_operation_id : string;
@@ -343,8 +321,6 @@ and workspace_message = {
 let workspace_message_post_id (message : workspace_message) =
   "workspace-message:" ^ message.wmsg_request_id
 
-let fusion_completion_post_id (fc : fusion_completion) = "fusion-run:" ^ fc.run_id
-
 let delegate_completion_post_id (dc : delegate_completion) =
   "keeper-delegate:" ^ dc.dc_operation_id
 
@@ -406,7 +382,6 @@ let scheduled_wake (stimulus : stimulus) =
   | Board_routing_pending _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Hitl_resolved _
   | Ask_answered _
@@ -423,7 +398,7 @@ let fork_completion (stimulus : stimulus) =
   match stimulus.payload with
   | Fork_completed c -> Some c
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
-  | Fusion_completed _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
   | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _ | Patchbay_event _ -> None
@@ -449,7 +424,6 @@ let patchbay_event (stimulus : stimulus) =
   | Board_routing_pending _
   | Board_attention _
   | Bootstrap
-  | Fusion_completed _
   | Connector_attention _
   | Hitl_resolved _
   | Ask_answered _
@@ -467,7 +441,6 @@ let payload_kind_label = function
   | Board_routing_pending _ -> "board_routing_pending"
   | Board_attention _ -> "board_attention"
   | Bootstrap -> "bootstrap"
-  | Fusion_completed _ -> "fusion_completed"
   | Schedule_due _ -> "schedule_due"
   | Connector_attention _ -> "connector_attention"
   | Hitl_resolved _ -> "hitl_resolved"
@@ -495,7 +468,7 @@ let connector_attention_channel = function
      claimed the batch; an answer to a question this keeper asked is not
      ambient conversation traffic and must not wait behind one. *)
   | Ask_answered _
-  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Schedule_due _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
   | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Check_run_finished _
@@ -515,7 +488,6 @@ let urgency_of_string = function
   | value -> Error (Printf.sprintf "unknown urgency: %s" value)
 
 let continuation_channel_of_payload = function
-  | Fusion_completed completion -> Some completion.channel
   | Hitl_resolved resolution -> Some resolution.channel
   | Connector_attention attention -> Some attention.channel
   (* Where the question was asked. A keeper woken by an answer replies there

@@ -17,7 +17,7 @@ let clocks (event : Q.stimulus) =
   | Schedule_due wake -> [wake.due_at]
   | Board_signal signal | Board_routing_pending signal
   | Board_attention { signal; _ } -> board signal
-  | Bootstrap | Tool_result_ready _ | Fusion_completed _ | Connector_attention _
+  | Bootstrap | Tool_result_ready _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
   | Composition_completed _ | Owned_job_completed _ | Check_run_finished _ | Fork_completed _ | Task_outcome _

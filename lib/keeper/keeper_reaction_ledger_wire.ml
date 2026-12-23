@@ -4,7 +4,6 @@
 type stimulus_kind =
   | Board_signal
   | Bootstrap
-  | Fusion_completed  (* Async masc_fusion completion wake *)
   | Schedule_due  (* Scheduled automation due wake for a specific keeper *)
   | Connector_attention
       (* Ambient connector message wake *)
@@ -41,7 +40,6 @@ let schema = "keeper.reaction_ledger." ^ storage_generation
 let stimulus_kind_to_string = function
   | Board_signal -> "board_signal"
   | Bootstrap -> "bootstrap"
-  | Fusion_completed -> "fusion_completed"
   | Schedule_due -> "schedule_due"
   | Connector_attention -> "connector_attention"
   | Hitl_resolved -> "hitl_resolved"
@@ -539,7 +537,7 @@ let decode_current_row ~keeper_name row =
       | Board_signal, Some value when not (Float.is_finite value) ->
         Error Non_finite_board_updated_at
       | Board_signal, (Some _ | None)
-      | ( Bootstrap | Fusion_completed | Schedule_due
+      | ( Bootstrap | Schedule_due
         | Connector_attention | Hitl_resolved | Ask_answered
         | Completion_authority_rejected
         | Task_outcome

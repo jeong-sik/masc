@@ -6,7 +6,6 @@ let board_event_kind_label = function
   | Keeper_world_observation.Board_comment_added _ -> "comment_added"
   | Keeper_world_observation.Board_reaction_changed _ -> "reaction_changed"
   | Keeper_world_observation.Board_vote_cast _ -> "vote_cast"
-  | Keeper_world_observation.Fusion_completed -> "fusion_completed"
   | Keeper_world_observation.Schedule_due _ -> "schedule_due"
   | Keeper_world_observation.External_attention _ -> "external_attention"
   | Keeper_world_observation.Completion_authority_rejected _ ->
@@ -144,7 +143,6 @@ let board_event_note_fields = function
     @ (match observation.user_name with
        | None -> []
        | Some user_name -> [ "external_user_name", user_name ])
-  | Keeper_world_observation.Fusion_completed
   | Keeper_world_observation.Schedule_due _
   | Keeper_world_observation.Completion_authority_rejected _
   | Keeper_world_observation.Task_outcome _
@@ -341,7 +339,6 @@ let group_scheduled_wake_events events =
     | Keeper_world_observation.Board_comment_added _
     | Keeper_world_observation.Board_reaction_changed _
     | Keeper_world_observation.Board_vote_cast _
-    | Keeper_world_observation.Fusion_completed
     | Keeper_world_observation.External_attention _
     | Keeper_world_observation.Completion_authority_rejected _
     | Keeper_world_observation.Task_outcome _

@@ -5,7 +5,7 @@
 
    The wake that follows is a hint, not the delivery: it reaches only a
    [Running] Keeper, and a paused or unregistered one is left alone, exactly
-   as the Board and Fusion wakes do. Its failure is logged rather than raised
+   as the Board wake does. Its failure is logged rather than raised
    because the stimulus is already committed and the Keeper reads it on its
    next admitted turn. Eio structural cancellation is re-raised. *)
 let deliver ?not_before ~base_path ~asked_by ~operation_id ~delegate ~terminal () =

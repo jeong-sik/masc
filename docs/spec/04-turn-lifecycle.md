@@ -10,7 +10,7 @@ status: reference
 
 Each Keeper owns one durable FIFO lane. Board mentions, Task/Goal changes,
 Channel and Connector messages, Scheduler events, Job completions, Gate
-resolutions, Fusion results, and operator messages enter that lane as typed
+resolutions, Patchbay events, and operator messages enter that lane as typed
 stimuli with correlation and source-space identity.
 
 Direct operator/user chat has priority over autonomous observation turns when a
@@ -92,7 +92,7 @@ The Keeper remains free to perform unrelated work while a request is pending.
 
 ## 5. Long-running work
 
-Long-running Tool, Connector, Scheduler, and Fusion activity becomes a Job.
+Long-running Tool, Connector, and Scheduler activity becomes a Job.
 Keepers also own isolated Docker jobs (`keeper_job_start`, `keeper_job_status`,
 `keeper_job_result`, `keeper_job_cancel`) journaled under
 `.masc/keeper_msg_requests/owned_jobs/<job_id>`.

@@ -251,7 +251,7 @@ type effect_kind =
   | Hands_off         (* 다른 Keeper 에게 위임·메시지, Board 글, Task 만들기 *)
   | Persists          (* 기억, 헌장, 스킬, 위키, 목표, 예약, 작업 공간 파일처럼 다음 세션이 읽을 곳에 남김 *)
   | Writes_outside    (* 연결된 서비스(Jira 등), Add-on 동작, 브라우저 폼 제출 *)
-  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 브라우저 이동, 파일 올리기, Fusion 시작 *)
+  | Sends_to_network  (* 모델이 고른 주소·검색어로 요청: 웹 가져오기·검색, 브라우저 이동, 파일 올리기 *)
   | Runs_code         (* 샌드박스 명령, 언어 서버 질문 *)
 ```
 
@@ -311,7 +311,6 @@ type effect_kind =
 | 도구 결과 | 도구마다(§3.4 의 같은 `match`) |
 | 큐로 온 줄: 위임, Keeper 메시지, 위임 완료, 패치 배달, 예약 회차 | 그 줄에 실린 기록 |
 | 저장소에서 읽은 줄: Board 글, Task, 기억, 위키, 예약 메시지 | 그 줄에 실린 기록 |
-| Fusion 결과 | 심의가 읽은 글의 신원, 검색했으면 그 도메인 |
 | 기본 내장 도구가 켜진 런타임의 세션 | `{Unknown}`. 공식 클라이언트 턴이 자세(`Native_read`·`Native_full`)를 정한 뒤, 돌기 전에 기록에 더한다. 더하지 못하면 턴이 돌지 않는다 |
 | Claude Code 가 띄우는 Keeper 선언 MCP 서버(`[[keeper.tools.mcp_servers]]`) | `{Unknown}`. 자세와 상관없이 선언이 있으면 같은 때 더한다 |
 

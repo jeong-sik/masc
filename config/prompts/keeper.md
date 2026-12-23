@@ -337,18 +337,6 @@ cancelled
 ### world.current_task.attribution.none
 (unattributed)
 
-### world.event_rows.fusion_title_succeeded (vars: run_id)
-Fusion deliberation complete (run {{run_id}})
-
-### world.event_rows.fusion_title_failed (vars: run_id)
-Fusion deliberation failed (run {{run_id}})
-
-### world.event_rows.fusion_title_cancelled (vars: run_id)
-Fusion deliberation cancelled (run {{run_id}})
-
-### world.event_rows.fusion_cancelled_preview
-The asynchronous Fusion run was structurally cancelled before producing a result.
-
 ### world.event_rows.scheduled_wake_title
 Scheduled keeper wake due
 

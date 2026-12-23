@@ -66,7 +66,6 @@ type wake_producer =
   | Board_attention_judge
   | Keeper_owner_actor
   | Keeper_supervisor
-  | Fusion_sink
   | Connector_attention_hook
   | Hitl_resolution_hook
   | Keeper_ask_answer

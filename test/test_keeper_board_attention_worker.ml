@@ -233,7 +233,6 @@ let relevant_delivery_count ~base_path ~candidate_id =
           | Event_queue.Board_routing_pending _ | Event_queue.Board_attention _
           | Event_queue.Board_signal _
           | Event_queue.Bootstrap
-          | Event_queue.Fusion_completed _
           | Event_queue.Schedule_due _
           | Event_queue.Connector_attention _
           | Event_queue.Hitl_resolved _
@@ -282,7 +281,6 @@ let attention_events ~base_path ~keeper_name =
       Some (attention.candidate_id, attention.admission, stimulus.urgency)
     | Event_queue.Board_routing_pending _ | Event_queue.Board_signal _
     | Event_queue.Bootstrap
-    | Event_queue.Fusion_completed _
     | Event_queue.Schedule_due _
     | Event_queue.Connector_attention _
     | Event_queue.Hitl_resolved _

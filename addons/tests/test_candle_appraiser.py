@@ -135,10 +135,13 @@ class CandleWorker(unittest.TestCase):
             replies = self.framed(Path(directory), capacity, [
                 {"jsonrpc": "2.0", "id": rpc_id, "method": "unknown"},
                 {"jsonrpc": "2.0", "id": rpc_id, "method": []},
+                {"jsonrpc": "2.0", "id": rpc_id, **submit(request("too-narrow"))},
                 {"jsonrpc": "2.0", "id": 3, "method": "ping"},
             ])
             self.assertEqual(replies, [compact, {**compact, "error": {"code": -32600, "message": ""}},
+                                       {**compact, "error": {"code": -32603, "message": ""}},
                                        {"jsonrpc": "2.0", "id": 3, "result": {}}])
+            self.assertEqual(list((Path(directory) / "candle-appraiser").iterdir()), [])
 
     def run_worker(self, state: Path, operations):
         rpc = [{"method": "initialize", "params": {"capabilities": {}}}, *operations]

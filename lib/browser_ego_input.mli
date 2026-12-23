@@ -1,14 +1,14 @@
 (** Where the last input-holding command on one Ego connection stands. Answers
     report it as [inputReadiness]; the next input runs either way. *)
-type scope = Page_scope | Space_scope
-type pending = private {
+type scope = Browser_input_laws.reach = Page_scope | Space_scope
+type pending = Browser_input_laws.pending = private {
   generation : string;
   command_id : string;
   page_label : string;
   scope : scope;
 }
 (** One input-holding command, from just before its native effect. *)
-type readiness =
+type readiness = Browser_input_laws.readiness =
   | Command_settled
   | Release_uncertain of pending
       (** an earlier holding command ended without the SDK declaring its release *)
@@ -29,16 +29,17 @@ val begin_holding : t -> scope:scope -> page_label:string -> (pending, string) r
     this one never starts. Space_scope preserves the originating Page identity
     without claiming that later input in a multi-Page workflow stayed on it. *)
 
-val command_settled : t -> generation:string -> Browser_ego_release.proof -> (unit, string) result
+val settle : t -> generation:string -> Browser_ego_release.settled -> (unit, string) result
 (** Settle from the one Release judge, not a script flag, for the pending
-    generation only. Native-window evidence additionally requires this
-    Pending's command, generation, source Page label and this Space. A settled
-    command replaces any earlier uncertainty, because readiness describes the
-    latest holding command; {!not_started} instead restores what came before.
-    This module does not inspect or attest physical keys. *)
+    generation only. [Released]: native-window evidence additionally requires
+    this Pending's command, generation, source Page label and this Space, and a
+    settled command replaces any earlier uncertainty, because readiness describes
+    the latest holding command. [No_hold] restores what came before.
+    The rule is the extracted one of [proofs/browser_input]. This module does not
+    inspect or attest physical keys. *)
 
 val not_started : t -> generation:string -> (unit, string) result
-(** Restore the readiness before this pending generation. *)
+(** The command never ran: restore the readiness before this pending generation. *)
 
 val readiness_wire : t -> string
 (** The [inputReadiness] answer value: [command_settled] or [release_uncertain]. *)

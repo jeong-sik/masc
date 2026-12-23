@@ -68,6 +68,7 @@ the product.
 
 | Suite | Consumer or comparison |
 | --- | --- |
+| [`browser_input`](browser_input/) | Whether everything a browser command pressed was let go. "Settled" is said only when the last command that pressed something let all of it go. One step without a clean answer leaves the command in doubt, and no later answer undoes that. The script's own word is not enough, and an answer about another command settles nothing. Extracted to `lib/browser_input_laws/browser_input_laws.{ml,mli}`; [`browser_ego_release.ml`](../lib/browser_ego_release.ml) reads the SDK's JSON for it, and [`browser_ego_input.ml`](../lib/browser_ego_input.ml) keeps the state of one connection. |
 | [`connector`](connector/) | Slack registration, invitation admission, message routing, grant rechecks, Slack stop and feedback authority, Slack/Discord question controls, Discord document layout, link placement and ordered upload groups, stream pacing, retirement and public effect notices at operation settlement and recovery in `lib/auth`, `lib/gate`, `lib/keeper` and `lib/server`. |
 | [`goal_phase`](goal_phase/) | `lib/goal/goal_phase.ml` |
 | [`sandbox_profile`](sandbox_profile/) | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` |

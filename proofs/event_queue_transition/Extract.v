@@ -3,7 +3,7 @@
     constructor branches so the extracted module compiles without fragile-match
     warnings under MASC's [-w +4+32+69 -warn-error +a] policy. *)
 
-From Stdlib Require Import ExtrOcamlBasic.
+From Stdlib Require Import ExtrOcamlBasic ExtrOcamlNatInt.
 From MascEventQueueTransition Require Import EventQueueTransitionLaws.
 
 Unset Extraction Optimize.
@@ -39,4 +39,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   TransferAdmission.plan
   Restoration.decide
   Claim.claim
+  WakeBatch.admit WakeBatch.should_signal
   VerdictProducer.classify VerdictProducer.resolve VerdictProducer.admissible.

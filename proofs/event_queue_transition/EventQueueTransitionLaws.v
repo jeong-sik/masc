@@ -2114,3 +2114,131 @@ Proof.
 Qed.
 End Evidence.
 End Admission.
+
+(** * One ordered admission of unowned result hints
+
+    The queue and its transition outbox seed the index. It uses the
+    producer's admission identity, not the identity used to acknowledge
+    a specific queue entry. The caller commits the bounded prefix once.
+    A later discovery still sees each deferred receipt in its outbox. *)
+Module WakeBatch.
+Section Ordered.
+Context {A K Index : Type}.
+Variable key : A -> K.
+Variable mem : K -> Index -> bool.
+Variable add : K -> Index -> Index.
+
+(* [true] means there is a new item without a slot. An exact fit,
+   including any number of subsequent retries, succeeds. *)
+Fixpoint scan (room : nat) (seen : Index) (xs acc : list A) : list A * bool :=
+  match xs with
+  | [] => (acc, false)
+  | x :: rest =>
+      let k := key x in
+      if mem k seen then scan room seen rest acc
+      else match room with
+           | O => (acc, true)
+           | S n => scan n (add k seen) rest (x :: acc)
+           end
+  end.
+
+Definition admit room seen xs :=
+  let '(backwards, deferred) := scan room seen xs [] in
+  (rev_append backwards [], deferred).
+
+Inductive prefix : nat -> Index -> list A -> list A -> bool -> Prop :=
+| Empty n s : prefix n s [] [] false
+| Retry n s x xs ys b :
+    mem (key x) s = true -> prefix n s xs ys b ->
+    prefix n s (x :: xs) ys b
+| Full s x xs : mem (key x) s = false -> prefix 0 s (x :: xs) [] true
+| Admit n s x xs ys b :
+    mem (key x) s = false -> prefix n (add (key x) s) xs ys b ->
+    prefix (S n) s (x :: xs) (x :: ys) b.
+
+Lemma scan_prefix xs n s acc :
+  exists ys b, prefix n s xs ys b /\ scan n s xs acc = (rev ys ++ acc, b).
+Proof.
+  revert n s acc. induction xs as [|x xs IH]; intros n s acc.
+  - exists [], false. split; [constructor | reflexivity].
+  - cbn [scan]. destruct (mem (key x) s) eqn:Found.
+    + destruct (IH n s acc) as (ys & b & P & H).
+      exists ys, b. split; [now constructor | exact H].
+    + destruct n as [|n].
+      * exists [], true. split; [now constructor | reflexivity].
+      * destruct (IH n (add (key x) s) (x :: acc)) as (ys & b & P & H).
+        exists (x :: ys), b. split; [now constructor 4 |].
+        cbn [rev]. rewrite <- app_assoc. exact H.
+Qed.
+
+Theorem ordered xs n s ys b :
+  admit n s xs = (ys,b) -> prefix n s xs ys b.
+Proof.
+  unfold admit. destruct (scan_prefix xs n s []) as (zs & c & P & H).
+  rewrite H, app_nil_r, rev_append_rev, app_nil_r, rev_involutive.
+  intros E. inversion E; subst. exact P.
+Qed.
+
+Theorem capacity n s xs ys b : prefix n s xs ys b ->
+    length ys <= n /\ (b = true -> length ys = n).
+Proof.
+  intro P. induction P; cbn.
+  - split; [apply PeanoNat.Nat.le_0_l|discriminate].
+  - exact IHP.
+  - split; [constructor|reflexivity].
+  - destruct IHP as [bound exact]. split.
+    + now apply le_n_S.
+    + intro blocked. now rewrite (exact blocked).
+Qed.
+
+Hypothesis indexed : forall k k' s, mem k (add k' s) = true <->
+  k = k' \/ mem k s = true.
+
+Lemma unseen n s xs ys b (P : prefix n s xs ys b) :
+  forall k, In k (map key ys) -> mem k s = false.
+Proof.
+  induction P; simpl; try solve [intuition].
+  intros k [<-|InTail]; [assumption|].
+  specialize (IHP k InTail). destruct (mem k s) eqn:Old; [|reflexivity].
+  assert (mem k (add (key x) s) = true) by (apply indexed; auto).
+  congruence.
+Qed.
+
+Theorem unique n s xs ys b : prefix n s xs ys b -> NoDup (map key ys).
+Proof.
+  intro P. induction P; cbn; try constructor; try assumption.
+  intro InTail. pose proof (unseen _ _ _ _ _ P _ InTail) as absent.
+  assert (mem (key x) (add (key x) s) = true) by (apply indexed; auto).
+  congruence.
+Qed.
+
+Theorem complete n s xs ys b (P : prefix n s xs ys b) :
+  b = false -> forall x, In x xs -> mem (key x) s = true \/ In (key x) (map key ys).
+Proof.
+  induction P; intros done item present; simpl in *; try discriminate; try contradiction.
+  - destruct present as [<-|later]; [auto|now apply IHP].
+  - destruct present as [<-|later]; [auto|].
+    destruct (IHP done item later) as [seen|selected]; [apply indexed in seen|]; intuition congruence.
+Qed.
+
+(* Delivery and notification are independent. A duplicate can still
+   be in the runnable queue after a lost signal. Conversely, an outbox
+   entry already on its way to projection is no longer runnable.
+   Search all requested items, including beyond the capacity boundary. *)
+Definition should_signal (pending : Index) (inputs fresh : list A) :=
+  match fresh with
+  | _ :: _ => true
+  | [] => existsb (fun x => mem (key x) pending) inputs
+  end.
+
+Theorem signal_iff pending inputs fresh :
+  should_signal pending inputs fresh = true <->
+  fresh <> [] \/ exists x, In x inputs /\ mem (key x) pending = true.
+Proof.
+  destruct fresh; cbn [should_signal].
+  - rewrite existsb_exists. intuition.
+  - split; intro; [left; discriminate | reflexivity].
+Qed.
+
+End Ordered.
+End WakeBatch.

@@ -521,6 +521,10 @@ type stimulus_identity
 
 val stimulus_identity : stimulus -> stimulus_identity
 
+val admission_identity : stimulus -> stimulus_identity
+(** Producer index key for {!admission_identity_equal}. Never use it for
+    an acknowledgement or as the identity of a selected incarnation. *)
+
 module Stimulus_identity_set : Set.S with type elt = stimulus_identity
 module Stimulus_identity_map : Map.S with type key = stimulus_identity
 

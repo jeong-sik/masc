@@ -442,39 +442,92 @@ let transition_receipt_is_projected receipt state =
     (projected_dispositions state)
 ;;
 
-(* A wire snapshot can list different urgencies in any order. Regroup in
-   linear time, preserving the order and incarnation of every existing entry
-   within its lane. The new arrival goes last in its own lane. *)
-let insert_new_source ~admitted_revision ~first_admitted_at (source : Keeper_event_queue.stimulus) state =
-  if List.compare_length_with state.pending_entries max_pending_entries >= 0 then
-    Error (Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries)
-  else if Int64.equal state.next_arrival Int64.max_int then
-    Error "event queue arrival number exhausted"
+let capacity_error =
+  Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries
+;;
+
+(* A snapshot may list the lanes in any order. Preserve every old
+   incarnation and the order within each lane, then append new arrivals
+   to their own lanes. One transaction assigns one admission revision. *)
+let insert_new_sources ~admitted_revision ~first_admitted_at sources state =
+  let count = List.length sources in
+  if count = 0 then Ok state
+  else if count > max_pending_entries - List.length state.pending_entries
+  then Error capacity_error
+  else if Int64.compare state.next_arrival (Int64.sub Int64.max_int (Int64.of_int count)) > 0
+  then Error "event queue arrival number exhausted"
   else
-    let inserted =
-      { source; admitted_revision; arrival = state.next_arrival
-      ; checkpoint_retentions = 0; first_admitted_at }
+    let new_entries =
+      List.mapi (fun offset source ->
+        { source; admitted_revision
+        ; arrival = Int64.add state.next_arrival (Int64.of_int offset)
+        ; checkpoint_retentions = 0; first_admitted_at }) sources
     in
-    let ordered immediate normal low =
-      List.rev_append immediate (List.rev_append normal (List.rev low))
-    in
-    let rec collect immediate normal low = function
+    let rec collect immediate normal low entries more =
+      match entries with
       | [] ->
-        (match source.urgency with
-         | Immediate -> ordered (inserted :: immediate) normal low
-         | Normal -> ordered immediate (inserted :: normal) low
-         | Low -> ordered immediate normal (inserted :: low))
+        (match more with
+         | [] -> List.rev_append immediate (List.rev_append normal (List.rev low))
+         | _ :: _ -> collect immediate normal low more [])
       | (entry : pending_selection) :: rest ->
         (match entry.source.urgency with
-         | Immediate -> collect (entry :: immediate) normal low rest
-         | Normal -> collect immediate (entry :: normal) low rest
-         | Low -> collect immediate normal (entry :: low) rest)
+         | Immediate -> collect (entry :: immediate) normal low rest more
+         | Normal -> collect immediate (entry :: normal) low rest more
+         | Low -> collect immediate normal (entry :: low) rest more)
     in
     Ok
       { state with
-        pending_entries = collect [] [] [] state.pending_entries
-      ; next_arrival = Int64.succ state.next_arrival
+        pending_entries = collect [] [] [] state.pending_entries new_entries
+      ; next_arrival = Int64.add state.next_arrival (Int64.of_int count)
       }
+;;
+
+let insert_new_source ~admitted_revision ~first_admitted_at source state =
+  insert_new_sources ~admitted_revision ~first_admitted_at [source] state
+;;
+
+type result_wakes =
+  { wake_pending : bool
+  ; deferred : bool
+  }
+
+(* Only result hints take this path. A schedule needs its occurrence
+   checked and a fork has a separate durable history. Neither can enter
+   this interface. Producers and the single-source path share one key. *)
+let admit_tool_results ~arrived_at ~admitted_at results state =
+  let module Queue = Keeper_event_queue in
+  let module Index = Queue.Stimulus_identity_set in
+  let module Batch = Keeper_event_queue_transition_laws.WakeBatch in
+  let open Result.Syntax in
+  let rec stimuli acc = function
+    | [] -> Ok (List.rev acc)
+    | (result : Queue.tool_result_ready) :: rest ->
+      if not (String_util.is_lowercase_sha256_hex result.tr_receipt_id) then
+        Error "tool result receipt_id must be a lowercase SHA256"
+      else
+        let source =
+          { Queue.post_id = "keeper-tool-result:" ^ result.tr_receipt_id
+          ; urgency = Immediate; arrived_at; payload = Tool_result_ready result }
+        in
+        stimuli (source :: acc) rest
+  in
+  if not (Float.is_finite admitted_at && Float.is_finite arrived_at) then
+    Error "event queue admission time must be finite"
+  else
+    let* inputs = stimuli [] results in
+    let index set source = Index.add (Queue.admission_identity source) set in
+    let pending = List.fold_left (fun set (item : pending_selection) -> index set item.source)
+        Index.empty state.pending_entries in
+    let known = List.fold_left (fun set (item : outbox_entry) ->
+        List.fold_left index set item.stimuli) pending state.transition_outbox in
+    let available = max 0 (max_pending_entries - List.length state.pending_entries) in
+    let fresh, deferred = Batch.admit Queue.admission_identity Index.mem Index.add
+        available known inputs in
+    let+ next = insert_new_sources ~admitted_revision:state.revision
+        ~first_admitted_at:(Some admitted_at) fresh state in
+    let wake_pending = Batch.should_signal Queue.admission_identity Index.mem
+        pending inputs fresh in
+    next, { wake_pending; deferred }
 ;;
 
 type admission_identity =
@@ -761,10 +814,7 @@ let with_pending_at ~admitted_at pending state =
     let prev_len = List.length state.pending_entries in
     if next_len > max_pending_entries && next_len > prev_len
     then
-      Error
-        (Printf.sprintf
-           "event queue pending capacity reached (%d)"
-           max_pending_entries)
+      Error capacity_error
     else Ok next)
 ;;
 

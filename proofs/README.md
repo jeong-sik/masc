@@ -2160,6 +2160,20 @@ The adapter checks typed fields and post identity. Equality, normalization,
 clock observations and the route lookup are OCaml inputs. Exact transfer
 replay preserves a prior binding without attempting a new insertion.
 
+`WakeBatch` in [EventQueueTransitionLaws](event_queue_transition/EventQueueTransitionLaws.v)
+admits tool result hints in discovery order. Its extracted scan skips known
+identities and stops at the first unseen item beyond capacity. The selected
+identities are distinct, preserve order and fit the remaining room. A retry
+can repair a missed signal even when nothing fits. `signal_iff` uses the
+whole input and the original pending set for that decision. A result in
+the transition outbox alone cannot signal.
+
+The OCaml adapter indexes both pending and transitioning deliveries by
+their admission identity and supplies available capacity. The proofs
+assume faithful set membership and insertion. Persistence, owner locking,
+memory publication and client acknowledgement remain separate operations.
+The wake grants no authority to consume a receipt.
+
 `Verdict` in `event_queue_transition` folds all observations for one Keeper
 and one post. Only absence permits insertion. One exact pending source permits
 an ordinary retry with the original ACK identity. A terminal disposition

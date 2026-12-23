@@ -135,6 +135,42 @@ let test_wake_carries_the_receipt_origin () =
     check int "a second notify of the same receipt adds no row" 1
       (List.length (pending config)))
 
+let test_discovery_publishes_one_revision () =
+  with_workspace (fun config meta _ ->
+    let module State = Keeper_event_queue_state in
+    let base_path = config.Workspace.base_path in
+    Keeper_registry.For_testing.unregister ~base_path keeper_name;
+    let entry = Keeper_registry.For_testing.register ~base_path keeper_name meta in
+    Keeper_wake_flag.set entry.fiber_wakeup false;
+    let durable () =
+      match Keeper_event_queue_persistence.observe_state_result ~base_path ~keeper_name with
+      | Ok state -> state
+      | Error _ -> fail "failed to observe the committed result queue"
+    in
+    List.iter (fun id -> retain config (receipt id)) ["result-a"; "result-b"; "result-c"];
+    let ids = Keeper_client_tool_outbox.receipt_ids (snapshot config) in
+    let before = durable () in
+    Eio.Fiber.both (fun () -> notify config) (fun () -> notify config);
+    let live = Atomic.get entry.event_queue |> Keeper_event_queue.to_list in
+    check bool "signal only after publication" true (Keeper_wake_flag.get entry.fiber_wakeup);
+    let after = durable () in
+    check int64 "one durable publication across both sweeps"
+      (Int64.succ (State.revision before)) (State.revision after);
+    let selected = State.pending_selections after in
+    check (list string) "the committed order is the outbox order" ids
+      (List.filter_map Keeper_client_tool_outbox_wake.selected_result selected);
+    check bool "the live projection matches the same committed batch" true
+      (live = Keeper_event_queue.to_list (State.pending after));
+    Keeper_wake_flag.set entry.fiber_wakeup false;
+    pulse config;
+    check bool "a replay repairs a lost signal" true (Keeper_wake_flag.get entry.fiber_wakeup);
+    let replay = durable () in
+    check int64 "replay requires no new revision" (State.revision after) (State.revision replay);
+    check bool "every admission fence survives the replay" true
+      (State.pending_selections replay = selected);
+    check (list string) "publication is not a consumer ACK" ids
+      (Keeper_client_tool_outbox.receipt_ids (snapshot config)))
+
 let test_repeated_hint_keeps_operator_priority () =
   with_workspace (fun config _ _ ->
     retain config (receipt "prioritized");
@@ -890,6 +926,8 @@ let test_result_of_a_conversation_leaves_scheduled_work_for_its_own_turn () =
 let () =
   run "Keeper unread tool result recovery"
     ["durable continuation",[
+      test_case "discovery commits the ordered results together" `Quick
+        test_discovery_publishes_one_revision;
       test_case "closing tools respect the observed effect boundary" `Quick
         test_closing_tool_failure_stops_only_after_the_effect_boundary;
       test_case "mixed Agent Core and official fallback keeps original receipt actionable" `Quick

@@ -143,6 +143,12 @@ Print Assumptions VerdictProducer.exact_iff.
 Print Assumptions VerdictProducer.deliver_iff.
 Print Assumptions VerdictProducer.approval_iff.
 Print Assumptions VerdictProducer.approved_projection.
+Print Assumptions WakeBatch.ordered.
+Print Assumptions WakeBatch.capacity.
+Print Assumptions WakeBatch.unseen.
+Print Assumptions WakeBatch.unique.
+Print Assumptions WakeBatch.complete.
+Print Assumptions WakeBatch.signal_iff.
 Print Assumptions Composition.Approval.publication_iff.
 Print Assumptions Composition.Approval.finish_iff.
 Print Assumptions Composition.Approval.replacement_survives.

@@ -17,6 +17,15 @@ let snd = function
 
 
 
+(** val rev_append : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let rev_append l =
+  let rec rev_append0 l0 l' =
+    match l0 with
+    | [] -> l'
+    | a :: l1 -> rev_append0 l1 (a :: l')
+  in rev_append0 l
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -825,4 +834,41 @@ module Admission =
                  | Some _ -> Ok false
                  | None -> Ok true)
   | Error reason -> Error reason
+ end
+
+module WakeBatch =
+ struct
+  (** val scan :
+      ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int ->
+      'a3 -> 'a1 list -> 'a1 list -> 'a1 list * bool **)
+
+  let scan key mem add =
+    let rec scan0 room seen xs acc =
+      match xs with
+      | [] -> (acc, false)
+      | x :: rest ->
+        let k = key x in
+        if mem k seen
+        then scan0 room seen rest acc
+        else ((fun fO fS n -> if n=0 then fO () else fS (n-1))
+                (fun _ -> (acc, true))
+                (fun n -> scan0 n (add k seen) rest (x :: acc))
+                room)
+    in scan0
+
+  (** val admit :
+      ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> ('a2 -> 'a3 -> 'a3) -> int ->
+      'a3 -> 'a1 list -> 'a1 list * bool **)
+
+  let admit key mem add room seen xs =
+    let (backwards, deferred) = scan key mem add room seen xs [] in
+    ((rev_append backwards []), deferred)
+
+  (** val should_signal :
+      ('a1 -> 'a2) -> ('a2 -> 'a3 -> bool) -> 'a3 -> 'a1 list -> 'a1 list ->
+      bool **)
+
+  let should_signal key mem pending inputs = function
+  | [] -> existsb (fun x -> mem (key x) pending) inputs
+  | _ :: _ -> true
  end

@@ -1573,7 +1573,7 @@ let test_openai_wire_stop_reasons_align_admission_and_seal () =
     ]
 ;;
 
-let test_official_receipt_does_not_certify_sibling_or_corrupt_scope () =
+let test_official_receipt_certifies_only_its_own_call () =
   let t = A.create () in
   start_runtime_attempt t;
   A.on_event t (message_start "official");
@@ -1605,15 +1605,99 @@ let test_official_receipt_does_not_certify_sibling_or_corrupt_scope () =
            ~execution_id:(Ids.Execution_id.of_string "exec-official-fallback") with
    | Ok _ -> () | Error detail -> fail detail);
   check int "fallback may reuse block and provider id without aliasing receipt" 2
-    (List.length (A.to_tool_calls_for_failure t));
-  let corrupt = A.create () in
-  A.on_event corrupt (start ~index:1 ~tool_id:(Some "id") ~tool_name:(Some "Read"));
-  A.on_event corrupt (json_snapshot ~index:1 "{}");
-  (match A.record_official_execution_id corrupt ~block_index:1 ~tool_call_id:"id" ~execution_id with
+    (List.length (A.to_tool_calls_for_failure t))
+;;
+
+type stream_end =
+  | By_event of Agent_core.Types.sse_event
+  | By_another_attempt
+  | By_a_failed_turn
+
+let stop_by stop_reason =
+  Agent_core.Types.MessageDelta { stop_reason = Some stop_reason; usage = None }
+;;
+
+(* An official client runs its tools while its stream is open, so a call can
+   have its result before anything ends the stream. [ran] has one and
+   [waiting] has none. *)
+let test_a_call_that_ran_keeps_its_row_whatever_ends_its_stream () =
+  let module B = Masc.Keeper_chat_agent_core_stream_bridge in
+  let module E = Masc.Keeper_chat_events in
+  let execution_id = Ids.Execution_id.of_string "exec-ran" in
+  let args = {|{"file_path":"fixture.ml"}|} in
+  List.iter
+    (fun (label, ending) ->
+       let keeper = A.create () in
+       start_runtime_attempt keeper;
+       let bridge = ref (B.empty_state ()) in
+       let removed = ref [] in
+       let publish (translated : B.translated_event) =
+         bridge := translated.bridge_state;
+         List.iter
+           (function
+             | E.Agent_core_stream_protocol_error { quarantined_occurrence = Some occurrence; _ } ->
+               removed := occurrence.block_index :: !removed
+             | _ -> ())
+           translated.chat_events
+       in
+       let feed event =
+         A.on_event keeper event;
+         publish
+           (B.translate ~redact_text:Fun.id ~base_dir:(Filename.get_temp_dir_name ())
+              ~stream_scope:(A.current_stream_scope keeper) !bridge event)
+       in
+       let open_call index tool_id =
+         feed (start ~index ~tool_id:(Some tool_id) ~tool_name:(Some "Edit"));
+         feed (json_snapshot ~index args)
+       in
+       feed (message_start "official");
+       open_call 0 "ran";
+       (match A.record_official_execution_id keeper ~block_index:0 ~tool_call_id:"ran" ~execution_id with
+        | Ok occurrence -> bridge := B.record_tool_result !bridge occurrence
+        | Error detail -> fail detail);
+       feed (stop ~index:0);
+       open_call 1 "waiting";
+       feed (stop ~index:1);
+       (match ending with
+        | By_event event -> feed event
+        | By_another_attempt ->
+          let previous_scope = A.start_runtime_attempt keeper in
+          publish (B.start_runtime_attempt ~previous_scope !bridge)
+        | By_a_failed_turn -> ());
+       publish (B.fail_stream !bridge ~reason:"turn failed");
+       check (list tool_call) (label ^ ": saved rows")
+         [ { call_id = "ran"; execution_id = Some execution_id; call_name = "Edit"; args } ]
+         (A.to_tool_calls_for_failure keeper);
+       check (list int) (label ^ ": blocks whose row leaves the live view") [ 1 ]
+         (List.sort_uniq Int.compare !removed))
+    [ "a pause", By_event (stop_by Agent_core.Types.PauseTurn)
+    ; "the token limit", By_event (stop_by Agent_core.Types.MaxTokens)
+    ; "a cut stream", By_event (Agent_core.Types.StreamIncomplete { reason = "closed" })
+    ; "a timeout", By_event (Agent_core.Types.Timeout "no event")
+    ; ( "a conflict on the call itself"
+      , By_event (start ~index:0 ~tool_id:(Some "other") ~tool_name:(Some "Read")) )
+    ; "another attempt", By_another_attempt
+    ; "a failed turn", By_a_failed_turn
+    ]
+;;
+
+let test_a_paused_turn_that_succeeds_saves_the_calls_that_ran () =
+  let t = A.create () in
+  start_runtime_attempt t;
+  A.on_event t (message_start "official");
+  A.on_event t (start ~index:0 ~tool_id:(Some "ran") ~tool_name:(Some "Edit"));
+  A.on_event t (json_snapshot ~index:0 "{}");
+  let execution_id = Ids.Execution_id.of_string "exec-paused" in
+  (match A.record_official_execution_id t ~block_index:0 ~tool_call_id:"ran" ~execution_id with
    | Ok _ -> () | Error detail -> fail detail);
-  A.on_event corrupt (start ~index:1 ~tool_id:(Some "id") ~tool_name:(Some "Read"));
-  check (list tool_call) "receipt cannot excuse conflicting stream evidence" []
-    (A.to_tool_calls_for_failure corrupt)
+  A.on_event t (stop ~index:0);
+  A.on_event t (stop_by Agent_core.Types.PauseTurn);
+  A.on_event t Agent_core.Types.MessageStop;
+  (match A.close_turn_without_sources t ~turn:0 with
+   | Ok () -> () | Error detail -> fail detail);
+  check (list tool_call) "the finished turn saves the call"
+    [ { call_id = "ran"; execution_id = Some execution_id; call_name = "Edit"; args = "{}" } ]
+    (A.to_tool_calls t)
 ;;
 
 let recovered_source_map registered_names calls =
@@ -2076,8 +2160,12 @@ let () =
             test_admission_source_ordinal_survives_unknown_middle_call
         ; test_case "pre-admission inventory is exact" `Quick
             test_pre_admission_tool_inventory_is_exact
-        ; test_case "official receipt preserves only exact uncorrupted result" `Quick
-            test_official_receipt_does_not_certify_sibling_or_corrupt_scope
+        ; test_case "official receipt certifies only its own call" `Quick
+            test_official_receipt_certifies_only_its_own_call
+        ; test_case "a call that ran keeps its row whatever ends its stream" `Quick
+            test_a_call_that_ran_keeps_its_row_whatever_ends_its_stream
+        ; test_case "a paused turn that succeeds saves the calls that ran" `Quick
+            test_a_paused_turn_that_succeeds_saves_the_calls_that_ran
         ; test_case "official turn without sources stays delivery-only" `Quick
             test_official_turn_without_sources_stays_delivery_only
         ; test_case "official close validates stream integrity" `Quick

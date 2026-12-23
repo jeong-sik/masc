@@ -17,6 +17,9 @@ Extraction "tool_dispatch_laws.ml"
   sample_pre_hook_decisions
   all_response_stop_classes
   tool_execution_admitted
+  keeps_tool_row
+  rows_after
+  rows_owed
   select_handler
   run_pre_hook_chain
   execute_selected

@@ -358,6 +358,37 @@ let test_call_without_arguments_still_gets_a_row () =
     (Trail.render t)
 ;;
 
+(* Each run numbers its occurrences from the first, so the journal of a request
+   that ran twice holds one occurrence twice. *)
+let test_executed_calls_of_two_runs () =
+  let started run_id = Events.Run_started { run_id; thread_id = "keeper:trail" } in
+  let ran id execution_id =
+    Events.Tool_result_ready
+      { occurrence = occurrence id
+      ; tool_call_id = Some id
+      ; execution_id = Ids.Execution_id.of_string execution_id
+      ; is_error = None
+      }
+  in
+  let t =
+    trail_of
+      [ started "run-1"; tool_start "c1" "Read"; tool_args "c1" {|{"file_path":"lib/a.ml"}|}
+      ; tool_end "c1"; ran "c1" "exec-1"
+      ; started "run-2"; tool_start "c1" "Edit"; tool_args "c1" {|{"file_path":"lib/b.ml"}|}
+      ; tool_end "c1"; ran "c1" "exec-2"; tool_start "c2" "Execute"; tool_end "c2"
+      ]
+  in
+  Alcotest.(check (list (triple string string (option string))))
+    "the calls that ran, each with its own name and arguments"
+    [ "Read", {|{"file_path":"lib/a.ml"}|}, Some "exec-1"
+    ; "Edit", {|{"file_path":"lib/b.ml"}|}, Some "exec-2"
+    ]
+    (List.map
+       (fun (call : Masc.Keeper_chat_types.tool_call) ->
+          call.call_name, call.args, Option.map Ids.Execution_id.to_string call.execution_id)
+       (Trail.executed_calls t))
+;;
+
 (* --- result digest ------------------------------------------------------- *)
 
 let check_digest description ~result expected =
@@ -471,6 +502,7 @@ let () =
             test_admission_keeps_occurrence_correlation
         ; Alcotest.test_case "unknown id dropped" `Quick test_fragment_for_unknown_id_is_dropped
         ; Alcotest.test_case "repeated start" `Quick test_repeated_start_is_one_call
+        ; Alcotest.test_case "executed calls of two runs" `Quick test_executed_calls_of_two_runs
         ; Alcotest.test_case "order and branch" `Quick test_rows_keep_call_order_and_branch
         ; Alcotest.test_case "cap becomes a count" `Quick test_rows_past_the_cap_become_a_count
         ; Alcotest.test_case "no arguments" `Quick test_call_without_arguments_still_gets_a_row

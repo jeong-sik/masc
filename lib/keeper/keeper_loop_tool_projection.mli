@@ -3,8 +3,9 @@
     canonical approval inputs prepared for it. The binding proves preparation,
     not provider acceptance, checkpoint admission or effect permission.
 
-    Stream mapping and append failures remain optional observations: they
-    produce [Projection_dropped] without changing the principal turn result.
+    Stream mapping and append failures remain optional observations: neither
+    changes the principal turn result. A refused mapping is reported beside the
+    rows ([rejection]), a refused append is [Projection_dropped].
     Runtime attempt boundaries quarantine abandoned tool rows; the prepared
     input association stays frozen across those attempts. *)
 
@@ -24,15 +25,13 @@ val on_event : t -> Agent_core.Types.sse_event -> unit
 val on_tool_stream_observation :
   t -> Keeper_hooks_agent_core.tool_stream_observation -> unit
 (** An attempt boundary, a sealed turn mapping, or a sourceless close from
-    the run's hooks. A rejected mapping is kept as the reason the projection
-    is dropped. A new attempt clears a rejection kept from the attempt it
-    abandons: the collector quarantines that attempt's rows, so the rejection
-    no longer describes anything that would be persisted. *)
+    the run's hooks. A rejected mapping is kept for [persisted.rejection]. A
+    new attempt clears a rejection kept from the attempt it abandons: the
+    collector quarantines that attempt's unsealed calls without a recorded
+    result, so the rejection no longer describes anything that would be
+    persisted. *)
 
 type drop_reason =
-  | Mapping_rejected of string
-      (** the collector refused a turn mapping or a sourceless close; the
-          string is the collector's own sentence *)
   | Input_binding_unavailable of string
       (** the actual prepared input or turn association cannot be proved *)
   | Append_failed of string
@@ -56,6 +55,12 @@ type protocol_error =
 
 type persisted =
   { outcome : outcome
+  ; rejection : string option
+        (** the collector refused a turn mapping, a result or a sourceless
+            close, in its own sentence. A call of that turn has a row only if
+            an official client's result named it. Agent Core runs the calls of
+            a refused turn too, and nothing joins their results, so they have
+            none. Every other row is persisted as [outcome] says. *)
   ; committed_ownerships : (Keeper_chat_delivery_identity.delivery_key * Keeper_chat_store.tool_ownership) list
   ; quarantined : protocol_error list
         (** drained from the collector at persist time; the chat lane's live
@@ -72,12 +77,11 @@ val persist_continuation :
   turn_failed:bool ->
   persisted
 (** Append the turn's prepared input binding and finalized common tool rows
-    once under the actual [Autonomous_turn] identity. With [turn_failed] the
-    snapshot is the failure-safe one: an unsealed provider scope is
-    invalidated and only sealed evidence is kept. A rejected mapping is
-    {!Projection_dropped} whatever the rows, since a refused seal finalizes
-    nothing. A clean prepared turn without tools still records its internal input
-    binding. The provided owner must equal the preparer's actual turn ref.
-    A different input vector conflicts before any append. Common tools are
+    once under the actual [Autonomous_turn] identity. With [turn_failed] or a
+    rejected mapping the snapshot is the failure-safe one: an unsealed provider
+    scope is invalidated and only sealed calls and calls with a recorded result
+    are kept. A prepared turn without tool rows still records its internal
+    input binding. The provided owner must equal the preparer's actual turn
+    ref. A different input vector conflicts before any append. Common tools are
     neither copied under each approval nor assigned to a representative.
     Projection failures preserve the principal result and existing rows. *)

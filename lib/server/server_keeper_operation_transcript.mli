@@ -7,15 +7,36 @@ type settlement =
       { content : string
       ; failure_kind : Keeper_request_failure.Failure_kind.t option
       }
+
+(** Which run of its operation an attempt is. Every run numbers its tool calls
+    from zero, so a run that follows one with saved rows writes under a key of
+    its own. *)
+type run =
+  | First_run
+  | Reopened of Keeper_native_call.t
+      (** The native call that was still open when the process of an earlier run
+          died. That run saved no row, but a run before it can have rows. *)
+  | Resumed of Keeper_semantic_execution.gate_checkpoint
+  | Restarted of Keeper_semantic_execution.input_restart
+      (** The admitted input again after a stall. The stalled run can have rows
+          of calls that only read. *)
+
+val run_of_claim :
+  pending:Keeper_direct_gate_continuation.pending option ->
+  native_call:Keeper_native_call.state ->
+  run
+(** Which run a claimed operation starts, from what its Owner holds before the
+    run is dispatched. The run changes both answers. *)
+
 val tool_delivery_key :
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->
-  resumed_from:Keeper_semantic_execution.gate_checkpoint option ->
+  run:run ->
   (Keeper_chat_delivery_identity.delivery_key, string) result
 (** Same resolver for append ownership and post-append publication. *)
 
 val committed_tool_events :
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->
-  resumed_from:Keeper_semantic_execution.gate_checkpoint option ->
+  run:run ->
   Keeper_chat_store.tool_call list ->
   (Keeper_chat_events.keeper_chat_event list, string) result
 (** One commit event per call that has an execution identity, under the key
@@ -24,7 +45,7 @@ val committed_tool_events :
 
 val persist : base_dir:string -> keeper_name:string ->
   operation_id:Keeper_chat_delivery_identity.Request_id.t ->
-  resumed_from:Keeper_semantic_execution.gate_checkpoint option -> settlement:settlement ->
+  run:run -> settlement:settlement ->
   tool_calls:Keeper_chat_store.tool_call list ->
   ?surface:Surface_ref.t -> ?conversation_id:string ->
   ?blocks:Keeper_chat_store.chat_block list -> ?turn_ref:Ids.Turn_ref.t ->

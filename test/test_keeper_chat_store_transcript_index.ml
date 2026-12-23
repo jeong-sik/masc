@@ -979,7 +979,7 @@ let test_settling_writes_read_only_new_rows () =
              let failure =
                K.append_settled_failure_once ~base_dir ~keeper_name
                  ~delivery_key:(key keeper_name) ~content:"cancelled when the server stopped"
-                 ~route:(lazy K.Row_route.none) ()
+                 ~route:(lazy K.Row_route.none) ~tool_calls:(lazy []) ()
                |> answer
              in
              keeper_name, tools, failure)

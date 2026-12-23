@@ -91,9 +91,10 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
    execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok;
    sequence=0L; source; input=None; created_at=1.; state}
 
-let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) keeper_name operation_id =
+let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) ?(completed_at = 42.)
+    keeper_name operation_id =
   operation_record keeper_name operation_id
-    (Failed {completed_at=42.; failure={kind;detail="cancelled";issue=None;outcome_ref=None}})
+    (Failed {completed_at; failure={kind;detail="cancelled";issue=None;outcome_ref=None}})
 
 let op_id value = Keeper_chat_operation.Operation_id.of_string value |> Result.get_ok
 
@@ -791,8 +792,9 @@ let test_persist_all_projects_each_failure_once () =
     ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
     store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
-  let earlier = failed "op-persist-earlier" 10. in
-  let later = failed "op-persist-later" 20. in
+  let now = Unix.gettimeofday () in
+  let earlier = failed "op-persist-earlier" (now -. 20.) in
+  let later = failed "op-persist-later" (now -. 10.) in
   (match Projection.persist ~base_path ~keeper_name earlier with
    | Ok (Projection.Projected {transcript=Ok (); journal=Ok _}) -> ()
    | _ -> fail "the earlier failure was not projected");
@@ -800,7 +802,7 @@ let test_persist_all_projects_each_failure_once () =
     Projection.persist_all ~base_path ~keeper_name [earlier; later]
     |> List.map (fun ((operation : Keeper_chat_operation.t), outcome) ->
       match outcome with
-      | Ok (Projection.Projected {transcript=Ok (); journal=Ok _}) ->
+      | Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) ->
         Keeper_chat_operation.Operation_id.to_string operation.operation_id
       | Ok Projection.Not_failed -> fail "a Failed operation read as not failed"
       | Ok (Projection.Projected _) -> fail "a projection was refused"
@@ -841,8 +843,9 @@ let test_persist_all_records_journals_when_the_transcript_fails () =
     ignore (store_ok (Store.claim_next store ~now:(now +. 1.)));
     store_ok (Store.fail_running store ~now:(now +. 2.) ~operation_id:id
       ~kind:Keeper_chat_operation.Turn_cancelled ~detail:"owner shutdown" ~outcome_ref:None) in
-  let first = failed "op-blocked-first" 10. in
-  let second = failed "op-blocked-second" 20. in
+  let now = Unix.gettimeofday () in
+  let first = failed "op-blocked-first" (now -. 20.) in
+  let second = failed "op-blocked-second" (now -. 10.) in
   let transcript_path = Keeper_chat_store.chat_path ~base_dir:base_path ~keeper_name in
   (try Unix.mkdir (Filename.dirname transcript_path) 0o700 with
    | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
@@ -851,10 +854,170 @@ let test_persist_all_records_journals_when_the_transcript_fails () =
   |> List.iter (fun ((operation : Keeper_chat_operation.t), outcome) ->
     let operation_id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
     match outcome with
-    | Ok (Projection.Projected {transcript=Error (Projection.Transcript_unavailable _); journal=Ok _}) ->
+    | Ok (Projection.Projected
+        {transcript=Error (Projection.Transcript_unavailable _); journal=Some (Ok _)}) ->
       check int (operation_id ^ " keeps one journal terminal") 1
         (List.length (read_journal ~base_path ~keeper_name ~operation_id))
     | Ok _ | Error _ -> fail (operation_id ^ ": a failed transcript suppressed the journal"))
+
+(* The process died in the second run of a request, so that run wrote no row.
+   The start takes the calls that ran from the journal and writes each one that
+   has no row before the failure, under the execution of the batch. The other
+   member holds the same events in its own journal and adds only its failure. *)
+let test_a_restart_writes_the_rows_of_the_calls_that_ran () =
+  with_workspace @@ fun base_path ->
+  let module Projection = Keeper_chat_failure_projection in
+  let module Identity = Keeper_chat_delivery_identity in
+  let module Transcript = Keeper_chat_store in
+  let keeper_name = "restart-tool-rows" in
+  let read_args = {|{"path":"lib/a.ml"}|} and edit_args = {|{"path":"lib/b.ml"}|} in
+  let run run_id calls =
+    Events.Run_started { run_id; thread_id = "keeper:" ^ keeper_name }
+    :: List.concat
+         (List.mapi
+            (fun block_index (tool_call_name, snapshot, execution) ->
+              let occurrence : Events.tool_stream_occurrence =
+                { stream_scope = 0; provider_message_id = Some "msg_1"; block_index } in
+              let tool_call_id = Some ("call-" ^ tool_call_name) in
+              [ Events.Tool_call_start { occurrence; tool_call_id; tool_call_name }
+              ; Events.Tool_call_args_snapshot { occurrence; tool_call_id; snapshot }
+              ; Events.Tool_call_end { occurrence; tool_call_id }
+              ]
+              @ List.map (fun execution_id ->
+                  Events.Tool_result_ready { occurrence; tool_call_id; is_error = Some false
+                    ; execution_id = Ids.Execution_id.of_string execution_id })
+                  (Option.to_list execution))
+            calls)
+  in
+  let events =
+    run "run-1" [ "Read", read_args, Some "exec-read" ]
+    @ run "run-2" [ "Edit", edit_args, Some "exec-edit"; "Execute", "{}", None ]
+  in
+  let members = [ "op-cut-leader"; "op-cut-member" ] in
+  let leader = Identity.Operation (Identity.Request_id.of_string "op-cut-leader" |> Result.get_ok) in
+  List.iter (fun operation_id ->
+    let journal = Journal.open_journal ~base_dir:base_path ~keeper_name ~operation_id () in
+    List.iteri (fun seq event -> append_event journal ~seq ~ts:1. event) events) members;
+  (* The first run had saved its own row. *)
+  (match Transcript.append_tool_calls_once ~base_dir:base_path ~keeper_name ~delivery_key:leader
+      ~tool_calls:
+        [ { Transcript.call_id = "call-Read"; call_name = "Read"; args = read_args
+          ; execution_id = Some (Ids.Execution_id.of_string "exec-read") } ] () with
+   | Ok (Transcript.Appended _) -> ()
+   | Ok (Transcript.Already_present _) -> fail "the first run's row already existed"
+   | Error detail -> fail detail);
+  let start () =
+    List.map (fun operation_id ->
+      failed_operation ~kind:Interrupted_by_restart keeper_name (op_id operation_id)) members
+    |> Projection.persist_all ~base_path ~keeper_name
+    |> List.iter (function
+      | _, Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) -> ()
+      | _ -> fail "a member of the cut request was not settled") in
+  let rows () =
+    Transcript.load ~base_dir:base_path ~keeper_name
+    |> List.map (fun (row : Transcript.chat_message) ->
+      let owner = match row.delivery_provenance with
+        | Some { Identity.delivery_key; _ } ->
+          if Identity.delivery_key_equal delivery_key leader then "leader " else "member "
+        | None -> fail "the settlement wrote a row without a delivery" in
+      match row.role with
+      | Tool -> owner ^ Option.fold ~none:"no execution" ~some:Ids.Execution_id.to_string row.execution_id
+                ^ " " ^ row.content
+      | Request_failure -> owner ^ "failed"
+      | User | Assistant | System -> fail "the settlement wrote an unexpected row") in
+  let settled =
+    [ "leader exec-read " ^ read_args; "leader exec-edit " ^ edit_args; "leader failed"; "member failed" ] in
+  start ();
+  check (list string) "each call that ran has one row, before the failure" settled (rows ());
+  start ();
+  check (list string) "a later start adds nothing" settled (rows ())
+
+(* What the runs of one request leave in the conversation. Each saves one call
+   and its settlement. Every run numbers its calls from zero, so under one key
+   the store would refuse the later rows and the answer with them. *)
+let left_by_runs runs =
+  with_workspace @@ fun base_path ->
+  let module Transcript = Keeper_chat_store in
+  let keeper_name = "runs-again" in
+  let operation_id =
+    Keeper_chat_delivery_identity.Request_id.of_string "op-runs-again" |> Result.get_ok in
+  List.iter (fun (run, settlement, execution_id) ->
+    match Server_keeper_operation_transcript.persist ~base_dir:base_path ~keeper_name
+        ~operation_id ~run ~settlement
+        ~tool_calls:
+          [ { Transcript.call_id = "call-read"; call_name = "Read"; args = "{}"
+            ; execution_id = Some (Ids.Execution_id.of_string execution_id) } ] () with
+    | Ok () -> ()
+    | Error detail -> fail detail) runs;
+  Transcript.load ~base_dir:base_path ~keeper_name
+  |> List.map (fun (row : Transcript.chat_message) ->
+    Option.fold ~none:row.content ~some:Ids.Execution_id.to_string row.execution_id)
+
+(* A run that stalled after a call that only read keeps that call's row, and the
+   request runs again from its input. *)
+let test_a_request_that_runs_again_keeps_its_rows_and_answer () =
+  let module Runs = Server_keeper_operation_transcript in
+  let restarted attempt =
+    Runs.Restarted
+      (Keeper_semantic_execution.input_restart ~attempt ~earliest_start:1. |> Result.get_ok) in
+  check (list string) "every run keeps its row and the answer is saved"
+    [ "exec-first"; "exec-second"; "exec-third"; "the answer" ]
+    (left_by_runs
+       [ Runs.First_run, Runs.Runtime_deferred, "exec-first"
+       ; restarted 1, Runs.Runtime_deferred, "exec-second"
+       ; restarted 2, Runs.Reply "the answer", "exec-third" ])
+
+(* The first run saved its row and went back to the queue. The process died in
+   the second, which saved nothing and left its native call open. The third
+   opens that call again: its rows and its answer must not meet the row of the
+   first. *)
+let test_a_reopened_call_keeps_its_rows_and_answer () =
+  let module Runs = Server_keeper_operation_transcript in
+  let seed_checkpoint =
+    Keeper_checkpoint_ref.of_persisted
+      ~trace_id:(Keeper_id.Trace_id.of_string "reopened-call" |> Result.get_ok)
+      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "seed")
+    |> Result.get_ok in
+  let locator =
+    Agent_core.Agent.execution_locator_of_yojson
+      (`Assoc [ "version", `Int 1; "run_id", `String "execution-run-reopened-call" ])
+    |> Result.get_ok in
+  let call =
+    Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
+      ~runtime_id:"native.primary"
+      ~operation_digest:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "input")
+      ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
+    |> Result.get_ok in
+  let claimed native_call = Runs.run_of_claim ~pending:None ~native_call in
+  check (list string) "both runs keep their rows and the answer is saved"
+    [ "exec-first"; "exec-reopened"; "the answer" ]
+    (left_by_runs
+       [ claimed Keeper_native_call.No_native_call, Runs.Runtime_deferred, "exec-first"
+       ; claimed (Keeper_native_call.Active call), Runs.Reply "the answer", "exec-reopened" ])
+
+(* Retention removes the journal of an old failure. A start leaves it removed: a
+   new file with one error line would read as a request whose tool rows are
+   lost. A recent failure that has no journal still gets one. *)
+let test_a_start_leaves_a_pruned_journal_removed () =
+  with_workspace @@ fun base_path ->
+  let module Projection = Keeper_chat_failure_projection in
+  let keeper_name = "pruned-journal" in
+  let now = Unix.gettimeofday () in
+  let window = Masc_time_constants.days_to_seconds
+      (Env_config_runtime_services.Maintenance.jsonl_retention_days ()) in
+  let failed operation_id completed_at =
+    failed_operation ~completed_at keeper_name (op_id operation_id) in
+  (match Projection.persist_all ~base_path ~keeper_name
+      [ failed "op-pruned" (now -. window -. Masc_time_constants.hour)
+      ; failed "op-recent" (now -. Masc_time_constants.hour) ] with
+   | [ _, Ok (Projection.Projected {transcript=Ok (); journal=None})
+     ; _, Ok (Projection.Projected {transcript=Ok (); journal=Some (Ok _)}) ] -> ()
+   | _ -> fail "the start did not tell a pruned journal from one never written");
+  check bool "nothing is written for the pruned journal" false
+    (Sys.file_exists
+       (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:"op-pruned"));
+  check int "the recent failure has its terminal" 1
+    (List.length (read_journal ~base_path ~keeper_name ~operation_id:"op-recent"))
 
 (* Every settlement path without a live stream ends the journal through
    [record_terminal_error], so the helper itself carries the guarantees: one
@@ -1817,7 +1980,7 @@ let test_recover_classification_without_settlement () =
    | None -> fail "the durable failure needs a run end");
   let recover () =
     match Projection.persist_all ~base_path ~keeper_name operations with
-    | [ _, Ok (Projected { transcript = Ok (); journal = Ok receipt }) ] -> receipt
+    | [ _, Ok (Projected { transcript = Ok (); journal = Some (Ok receipt) }) ] -> receipt
     | _ -> fail "recovery failed to restore both projections" in
   (match recover () with
    | Journal.Recorded_terminal_error { seq = 1; _ } -> ()
@@ -2007,6 +2170,14 @@ let () =
             test_persist_all_projects_each_failure_once
         ; test_case "persist_all records journals when the transcript fails" `Quick
             test_persist_all_records_journals_when_the_transcript_fails
+        ; test_case "a restart writes the rows of the calls that ran" `Quick
+            test_a_restart_writes_the_rows_of_the_calls_that_ran
+        ; test_case "a request that runs again keeps its rows and its answer" `Quick
+            test_a_request_that_runs_again_keeps_its_rows_and_answer
+        ; test_case "a reopened call keeps its rows and its answer" `Quick
+            test_a_reopened_call_keeps_its_rows_and_answer
+        ; test_case "a start leaves a pruned journal removed" `Quick
+            test_a_start_leaves_a_pruned_journal_removed
         ; test_case "record_terminal_error writes once" `Quick
             test_record_terminal_error_writes_once
         ; test_case "record_terminal_error cuts a torn tail" `Quick

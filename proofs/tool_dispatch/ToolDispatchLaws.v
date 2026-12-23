@@ -8,6 +8,10 @@
       [execute_selected] and [execute_dispatch_core]
     - [response_stop_class], [all_response_stop_classes], and
       [tool_execution_admitted] for canonical response admission
+    - [scope_end], [keeps_tool_row] and [rows_after]: which tool rows stay
+      when a provider's stream ends
+    - [rows_owed]: which rows a request still lacks when it is settled from
+      its journal
 
     Proof-only models (not extracted):
     - Unbounded-hook mechanization of the pre-hook dispatch chain plus
@@ -22,9 +26,11 @@
     - Unbounded lane/channel/operation mechanization of continuation correlation
       plus correlation-drift and provenance-as-authorization refutations.
     - Unbounded-turn mechanization of the turn-evidence chain plus missing-leg
-      ([TerminalWithoutReceipt] / [TerminalWithoutCheckpoint]) refutations. *)
+      ([TerminalWithoutReceipt] / [TerminalWithoutCheckpoint]) refutations.
+    - [ToolRows]: a turn that opens calls, accepts results, and has its rows
+      ended any number of times, for any set of rows. *)
 
-From Stdlib Require Import Bool List Arith.
+From Stdlib Require Import Bool List Arith Sorting.Permutation.
 Import ListNotations.
 
 (** * 1. Core extracted types and functions *)
@@ -148,6 +154,43 @@ Definition tool_execution_admitted (s : response_stop_class) : bool :=
   | End_turn | Max_tokens | Stop_sequence | Refusal | Content_filter
   | Repetition_truncation | Pause_turn | Compaction | Context_window_exceeded
   | Unmatched_tool_calls | Unknown_stop => false
+  end.
+
+(** What ended the stream that a tool call was announced in. [Cut_off] is
+    every end without a provider's stop: a stream that broke or contradicted
+    itself, another attempt, a cancelled turn, a stopping server. *)
+Inductive scope_end : Type :=
+| Provider_stopped (reason : response_stop_class)
+| Cut_off.
+
+(** Whether a call keeps its row. [ran] is an accepted result. An official
+    client runs its tools while its stream is still open, so the end of a
+    stream does not say that its calls did not run. A call without a result
+    keeps its row only when the stop starts its execution. *)
+Definition keeps_tool_row (ran : bool) (how : scope_end) : bool :=
+  if ran then true
+  else match how with
+       | Provider_stopped reason => tool_execution_admitted reason
+       | Cut_off => false
+       end.
+
+(** The rows left after an end that concerns the rows [ended] names. *)
+Definition rows_after {row : Type} (ran ended : row -> bool) (how : scope_end)
+    (rows : list row) : list row :=
+  filter (fun one => if ended one then keeps_tool_row (ran one) how else true) rows.
+
+(** The rows a request still lacks. [calls] are the calls of its journal with
+    the execution each result names, [held] the executions that have a row.
+    A second row of one execution would refuse the delivery of both, so an
+    execution leaves the list as soon as one row is owed for it. *)
+Fixpoint rows_owed {call id : Type} (same : id -> id -> bool) (held : list id)
+    (calls : list (call * option id)) : list (call * id) :=
+  match calls with
+  | [] => []
+  | (_, None) :: rest => rows_owed same held rest
+  | (one, Some ran) :: rest =>
+    if existsb (same ran) held then rows_owed same held rest
+    else (one, ran) :: rows_owed same (ran :: held) rest
   end.
 
 Theorem selected_dispatch {A R H : Type}
@@ -1283,3 +1326,377 @@ Theorem non_tool_stop_cannot_execute :
 Proof.
   intros [] H; simpl; try reflexivity; contradiction.
 Qed.
+
+(** * Rows of tool calls *)
+
+(** An end takes exactly the rows it concerns whose call never ran, and only
+    when it does not start their execution. Every other row stays. *)
+Theorem only_a_call_that_never_ran_loses_its_row :
+  forall (row : Type) (ran ended : row -> bool) how rows one,
+    In one rows ->
+    (~ In one (rows_after ran ended how rows) <->
+     ended one = true /\ ran one = false /\ how <> Provider_stopped Stop_tool_use).
+Proof.
+  intros row ran ended how rows one Here. unfold rows_after. rewrite filter_In.
+  destruct (ended one), (ran one); simpl; split; intro H.
+  - exfalso. apply H. auto.
+  - destruct H as [_ [H _]]. discriminate.
+  - repeat split. intros ->. apply H. auto.
+  - destruct H as [_ [_ Other]]. intros [_ Kept].
+    destruct how as [reason|]; [|discriminate].
+    apply Other. simpl in Kept. apply tool_execution_admitted_iff_stop_tool_use in Kept.
+    now subst.
+  - exfalso. apply H. auto.
+  - destruct H as [H _]. discriminate.
+  - exfalso. apply H. auto.
+  - destruct H as [H _]. discriminate.
+Qed.
+
+Module ToolRows.
+Section Turn.
+Context {occ id : Type}.
+Variable same_occ : occ -> occ -> bool.
+Variable same_id : id -> id -> bool.
+Hypothesis same_occ_spec : forall a b, same_occ a b = true <-> a = b.
+Hypothesis same_id_spec : forall a b, same_id a b = true <-> a = b.
+
+(** [Opened] announces a call in the stream. [Result] offers a result for it:
+    the turn accepts it when the call is known, has none yet, and the
+    execution belongs to no other call. [Ended] ends any set of rows in any
+    way: a stop reason, a broken stream, a conflict on one call, another
+    attempt or a stop of the server. *)
+Inductive event : Type :=
+| Opened (one : occ)
+| Result (one : occ) (ran : id)
+| Ended (which : occ * option id -> bool) (how : scope_end).
+
+(** [rows] is the memory of the running turn. [journal] is written as the turn
+    goes on and no end takes anything out of it. [accepted] lists the results
+    the turn accepted, in the order they finished. *)
+Record turn : Type := Turn
+  { rows : list (occ * option id)
+  ; journal : list (occ * option id)
+  ; accepted : list (occ * id)
+  }.
+
+Definition started : turn := Turn [] [] [].
+
+Definition has_run (row : occ * option id) : bool :=
+  match snd row with Some _ => true | None => false end.
+
+Definition join (one : occ) (ran : id) (row : occ * option id) : occ * option id :=
+  if same_occ (fst row) one then (fst row, Some ran) else row.
+
+Definition known (one : occ) (table : list (occ * option id)) : bool :=
+  existsb (fun row => same_occ (fst row) one) table.
+
+Definition waits (one : occ) (table : list (occ * option id)) : bool :=
+  existsb (fun row => same_occ (fst row) one && negb (has_run row)) table.
+
+(** [ran] is what the turn tells [rows_after] about a row. *)
+Definition step (ran : occ * option id -> bool) (now : turn) (next : event) : turn :=
+  match next with
+  | Opened one =>
+    if known one (journal now) then now
+    else Turn (rows now ++ [(one, None)]) (journal now ++ [(one, None)]) (accepted now)
+  | Result one execution =>
+    if waits one (rows now)
+       && negb (existsb (fun row => same_id (snd row) execution) (accepted now))
+    then Turn (map (join one execution) (rows now)) (map (join one execution) (journal now))
+              (accepted now ++ [(one, execution)])
+    else now
+  | Ended which how => Turn (rows_after ran which how (rows now)) (journal now) (accepted now)
+  end.
+
+Definition run (ran : occ * option id -> bool) (events : list event) : turn :=
+  fold_left (step ran) events started.
+
+Definition executed (table : list (occ * option id)) : list (occ * id) :=
+  flat_map (fun row => match snd row with Some ran => [(fst row, ran)] | None => [] end) table.
+
+Lemma executed_app left right : executed (left ++ right) = executed left ++ executed right.
+Proof. apply flat_map_app. Qed.
+
+Lemma known_spec one table : known one table = true <-> In one (map fst table).
+Proof.
+  unfold known. rewrite existsb_exists, in_map_iff. split.
+  - intros [row [Here Same]]. apply same_occ_spec in Same. eauto.
+  - intros [row [Same Here]]. exists row. split; [assumption|]. now apply same_occ_spec.
+Qed.
+
+Lemma waits_spec one table : waits one table = true <-> In (one, None) table.
+Proof.
+  unfold waits. rewrite existsb_exists. split.
+  - intros [[other [ran|]] [Here Same]]; simpl in Same; rewrite ?andb_false_r in Same;
+      [discriminate|].
+    rewrite andb_true_r in Same. apply same_occ_spec in Same. now subst.
+  - intro Here. exists (one, None). split; [assumption|]. simpl.
+    rewrite andb_true_r. now apply same_occ_spec.
+Qed.
+
+Lemma join_keeps_calls one ran table : map fst (map (join one ran) table) = map fst table.
+Proof.
+  rewrite map_map. apply map_ext. intros [other execution]. unfold join. simpl.
+  destruct (same_occ other one); reflexivity.
+Qed.
+
+Lemma join_elsewhere one ran table :
+  ~ In one (map fst table) -> map (join one ran) table = table.
+Proof.
+  intro Absent. rewrite <- (map_id table) at 2. apply map_ext_in. intros [other execution] Here.
+  unfold join. simpl. destruct (same_occ other one) eqn:Same; [|reflexivity].
+  apply same_occ_spec in Same. subst. exfalso. apply Absent. apply in_map_iff.
+  exists (one, execution). auto.
+Qed.
+
+(** One accepted result adds its own row's execution and changes no other. *)
+Lemma join_adds_one one ran table :
+  NoDup (map fst table) -> In (one, None) table ->
+  Permutation (executed (map (join one ran) table)) ((one, ran) :: executed table).
+Proof.
+  induction table as [|[other execution] table IH]; simpl; intros Distinct Here; [contradiction|].
+  inversion Distinct as [|? ? Absent Rest]; subst.
+  destruct Here as [Same|Here].
+  - inversion Same; subst. rewrite join_elsewhere by assumption.
+    unfold join. simpl. replace (same_occ one one) with true by (symmetry; now apply same_occ_spec).
+    reflexivity.
+  - assert (Other : same_occ other one = false).
+    { destruct (same_occ other one) eqn:Same; [|reflexivity]. apply same_occ_spec in Same. subst.
+      exfalso. apply Absent. apply in_map_iff. exists (one, None). auto. }
+    assert (Stays : join one ran (other, execution) = (other, execution)).
+    { unfold join. simpl. now rewrite Other. }
+    rewrite Stays. destruct execution as [before|]; simpl; [|now apply IH].
+    rewrite (IH Rest Here). apply perm_swap.
+Qed.
+
+(** An end takes no row of a call that ran. *)
+Lemma an_end_keeps_what_ran which how table :
+  executed (rows_after has_run which how table) = executed table.
+Proof.
+  unfold rows_after. induction table as [|[one [ran|]] table IH]; simpl; [reflexivity| |].
+  - destruct (which (one, Some ran)); simpl; now rewrite IH.
+  - destruct (which (one, None)); simpl; [|exact IH].
+    destruct (match how with Provider_stopped reason => tool_execution_admitted reason
+                           | Cut_off => false end); simpl; exact IH.
+Qed.
+
+Lemma rows_after_part which how table row :
+  In row (rows_after has_run which how table) -> In row table.
+Proof. unfold rows_after. rewrite filter_In. tauto. Qed.
+
+Lemma filtered_calls_distinct (keep : occ * option id -> bool) table :
+  NoDup (map fst table) -> NoDup (map fst (filter keep table)).
+Proof.
+  induction table as [|row table IH]; simpl; intro Distinct; [constructor|].
+  inversion Distinct as [|? ? Absent Rest]; subst.
+  destruct (keep row); simpl; [|now apply IH].
+  constructor; [|now apply IH]. intro Here. apply Absent.
+  apply in_map_iff in Here as [other [Same Here]]. apply filter_In in Here as [Here _].
+  apply in_map_iff. eauto.
+Qed.
+
+Definition sound (now : turn) : Prop :=
+  NoDup (map fst (rows now)) /\
+  NoDup (map fst (journal now)) /\
+  (forall row, In row (rows now) -> In row (journal now)) /\
+  Permutation (executed (rows now)) (accepted now) /\
+  Permutation (executed (journal now)) (accepted now) /\
+  NoDup (map snd (accepted now)).
+
+Lemma step_sound now next : sound now -> sound (step has_run now next).
+Proof.
+  intros [Rows [Journal [Part [Kept [Written Once]]]]]. destruct next as [one|one ran|which how]; simpl.
+  - destruct (known one (journal now)) eqn:Known; [repeat split; assumption|].
+    assert (Fresh : ~ In one (map fst (journal now))).
+    { intro Here. apply known_spec in Here. congruence. }
+    assert (Absent : ~ In one (map fst (rows now))).
+    { intro Here. apply Fresh. apply in_map_iff in Here as [row [Same Here]].
+      apply in_map_iff. eauto. }
+    unfold sound. simpl. rewrite !map_app, !executed_app. simpl. rewrite !app_nil_r.
+    repeat split; try assumption.
+    + apply NoDup_app; [assumption|repeat constructor; simpl; tauto|].
+      intros other Here [->|[]]. contradiction.
+    + apply NoDup_app; [assumption|repeat constructor; simpl; tauto|].
+      intros other Here [->|[]]. contradiction.
+    + intros row Here. apply in_app_iff in Here as [Here|Here]; apply in_app_iff; auto.
+  - destruct (waits one (rows now)) eqn:Waits; [|repeat split; assumption].
+    destruct (existsb (fun row => same_id (snd row) ran) (accepted now)) eqn:Used;
+      [repeat split; assumption|].
+    apply waits_spec in Waits.
+    assert (Fresh : ~ In ran (map snd (accepted now))).
+    { intro Here. apply in_map_iff in Here as [row [Same Here]].
+      assert (existsb (fun row => same_id (snd row) ran) (accepted now) = true) as Found.
+      { apply existsb_exists. exists row. split; [assumption|]. now apply same_id_spec. }
+      congruence. }
+    unfold sound. simpl. rewrite !join_keeps_calls. repeat split; try assumption.
+    + intros row Here. apply in_map_iff in Here as [before [<- Here]].
+      apply in_map. auto.
+    + rewrite join_adds_one by assumption. rewrite Kept. apply Permutation_cons_append.
+    + rewrite join_adds_one by auto. rewrite Written. apply Permutation_cons_append.
+    + rewrite map_app. simpl. apply NoDup_app; [assumption|repeat constructor; simpl; tauto|].
+      intros other Here [->|[]]. contradiction.
+  - unfold sound. simpl. rewrite an_end_keeps_what_ran. repeat split; try assumption.
+    + now apply filtered_calls_distinct.
+    + intros row Here. apply Part. eauto using rows_after_part.
+Qed.
+
+Lemma run_sound events : sound (run has_run events).
+Proof.
+  unfold run. assert (Start : sound started).
+  { unfold sound, started. simpl. repeat split; try constructor. contradiction. }
+  revert Start. generalize started. induction events as [|next events IH]; simpl; intros now Now;
+    [assumption|]. apply IH. now apply step_sound.
+Qed.
+
+(** Whatever ends the stream, for whichever rows and however often, the calls
+    whose results were accepted are exactly the calls whose rows name an
+    execution, each once. The rows stand in the order the calls opened and the
+    results in the order they finished, so the two are compared as bags. *)
+Theorem an_executed_call_keeps_its_row events :
+  Permutation (executed (rows (run has_run events))) (accepted (run has_run events)).
+Proof. exact (proj1 (proj2 (proj2 (proj2 (run_sound events))))). Qed.
+End Turn.
+End ToolRows.
+
+(** ** The rows a settlement writes from a journal *)
+Section Owed.
+Context {call id : Type}.
+Variable same : id -> id -> bool.
+Hypothesis same_spec : forall a b, same a b = true <-> a = b.
+
+Lemma held_spec ran held : existsb (same ran) held = true <-> In ran held.
+Proof.
+  rewrite existsb_exists. split.
+  - intros [other [Here Same]]. apply same_spec in Same. now subst.
+  - intro Here. exists ran. split; [assumption|]. now apply same_spec.
+Qed.
+
+Lemma owed_ran held (calls : list (call * option id)) one ran :
+  In (one, ran) (rows_owed same held calls) -> In (one, Some ran) calls /\ ~ In ran held.
+Proof.
+  revert held. induction calls as [|[other [execution|]] calls IH]; simpl; intros held Here;
+    [contradiction| |].
+  - destruct (existsb (same execution) held) eqn:Held.
+    + destruct (IH held Here). auto.
+    + destruct Here as [Same|Here].
+      * inversion Same; subst. split; [auto|]. intro Has. apply held_spec in Has. congruence.
+      * destruct (IH _ Here) as [Ran Free]. split; [auto|]. intro Has. apply Free. now right.
+  - destruct (IH held Here). auto.
+Qed.
+
+Lemma owed_once held (calls : list (call * option id)) :
+  NoDup (map snd (rows_owed same held calls)).
+Proof.
+  revert held. induction calls as [|[one [ran|]] calls IH]; simpl; intro held; [constructor| |auto].
+  destruct (existsb (same ran) held); [auto|]. simpl. constructor; [|auto].
+  intro Here. apply in_map_iff in Here as [[other again] [Same Here]]. simpl in Same. subst.
+  apply owed_ran in Here as [_ Free]. apply Free. now left.
+Qed.
+
+Lemma owed_covers held (calls : list (call * option id)) one ran :
+  In (one, Some ran) calls -> In ran held \/ In ran (map snd (rows_owed same held calls)).
+Proof.
+  revert held. induction calls as [|[other [execution|]] calls IH]; simpl; intros held Here;
+    [contradiction| |].
+  - destruct (existsb (same execution) held) eqn:Held.
+    + destruct Here as [Same|Here]; [|now apply IH].
+      inversion Same; subst. left. now apply held_spec.
+    + simpl. destruct Here as [Same|Here]; [inversion Same; subst; auto|].
+      destruct (IH (execution :: held) Here) as [[->|Has]|Has]; auto.
+  - destruct Here as [Same|Here]; [discriminate|now apply IH].
+Qed.
+
+(** After a settlement every execution the journal names has exactly one row,
+    and a row that was there is not written again: [held] only grows. *)
+Theorem a_settlement_writes_each_run_call_once held (calls : list (call * option id)) :
+  NoDup held ->
+  let after := held ++ map snd (rows_owed same held calls) in
+  NoDup after /\
+  (forall one ran, In (one, Some ran) calls -> In ran after) /\
+  (forall one ran, In (one, ran) (rows_owed same held calls) ->
+     In (one, Some ran) calls /\ ~ In ran held).
+Proof.
+  intros Once after. unfold after. repeat split.
+  - apply NoDup_app; [assumption|apply owed_once|]. intros ran Has Owed.
+    apply in_map_iff in Owed as [[one again] [Same Owed]]. simpl in Same. subst.
+    now apply owed_ran in Owed.
+  - intros one ran Here. apply in_app_iff. eauto using owed_covers.
+  - now apply (owed_ran held calls one ran).
+  - now apply (owed_ran held calls one ran).
+Qed.
+
+(** Every start of the server settles every failed request again. *)
+Theorem a_second_settlement_adds_nothing held (calls : list (call * option id)) :
+  rows_owed same (held ++ map snd (rows_owed same held calls)) calls = [].
+Proof.
+  destruct (rows_owed same (held ++ map snd (rows_owed same held calls)) calls)
+    as [|[one ran] more] eqn:Again; [reflexivity|].
+  exfalso. assert (Here : In (one, ran)
+    (rows_owed same (held ++ map snd (rows_owed same held calls)) calls)).
+  { rewrite Again. now left. }
+  apply owed_ran in Here as [Ran Free]. apply Free. apply in_app_iff.
+  eauto using owed_covers.
+Qed.
+End Owed.
+
+(** A turn that ends saves its own rows. A turn whose process died left only
+    its journal, and the settlement at the next start writes the rows that the
+    journal owes. Both show the same tools. [ToolRows.step] writes the journal
+    in the step that accepts a result. The host accepts the result and then
+    queues its event, so the theorem does not cover a result whose event had
+    not reached the journal when the process died. *)
+Theorem a_crash_shows_the_tools_a_finished_turn_shows
+    {occ id : Type} (same_occ : occ -> occ -> bool) (same_id : id -> id -> bool)
+    (occ_spec : forall a b, same_occ a b = true <-> a = b)
+    (id_spec : forall a b, same_id a b = true <-> a = b) events :
+  let ended := ToolRows.run same_occ same_id ToolRows.has_run events in
+  Permutation (rows_owed same_id [] (ToolRows.journal ended))
+              (ToolRows.executed (ToolRows.rows ended)).
+Proof.
+  intro ended.
+  destruct (ToolRows.run_sound same_occ same_id occ_spec id_spec events)
+    as [_ [_ [_ [Kept [Written Once]]]]]. fold ended in Kept, Written, Once.
+  assert (All : rows_owed same_id [] (ToolRows.journal ended)
+                = ToolRows.executed (ToolRows.journal ended)).
+  { assert (Distinct : NoDup (map snd (ToolRows.executed (ToolRows.journal ended)))).
+    { apply (Permutation_NoDup (Permutation_sym (Permutation_map snd Written)) Once). }
+    assert (Free : forall ran, In ran (map snd (ToolRows.executed (ToolRows.journal ended))) ->
+                               ~ In ran (@nil id)) by (intros ran _ []).
+    clear Kept Written Once. revert Distinct Free. generalize (@nil id) as held.
+    generalize (ToolRows.journal ended) as calls.
+    induction calls as [|[one [ran|]] calls IH]; simpl; intros held Distinct Free; [reflexivity| |auto].
+    inversion Distinct as [|? ? Absent Rest]; subst.
+    destruct (existsb (same_id ran) held) eqn:Held.
+    - apply (held_spec same_id id_spec) in Held. exfalso. now apply (Free ran (or_introl eq_refl)).
+    - f_equal. apply IH; [assumption|]. intros other Here [->|Has]; [contradiction|].
+      exact (Free other (or_intror Here) Has). }
+  rewrite All, Written, Kept. reflexivity.
+Qed.
+
+(** Witnesses. Two calls open in one stream, the second finishes first, the
+    third never runs, and the client stops the stream with [Pause_turn]. *)
+Definition three_calls : list (@ToolRows.event nat nat) :=
+  [ ToolRows.Opened 1; ToolRows.Opened 2; ToolRows.Opened 3
+  ; ToolRows.Result 2 20; ToolRows.Result 1 10
+  ; ToolRows.Ended (fun _ => true) (Provider_stopped Pause_turn) ].
+
+Example the_two_calls_that_ran_stay :
+  ToolRows.rows (ToolRows.run Nat.eqb Nat.eqb ToolRows.has_run three_calls)
+  = [ (1, Some 10); (2, Some 20) ] /\
+  ToolRows.accepted (ToolRows.run Nat.eqb Nat.eqb ToolRows.has_run three_calls)
+  = [ (2, 20); (1, 10) ].
+Proof. split; reflexivity. Qed.
+
+(** Deciding from the end alone is telling [rows_after] that nothing ran. *)
+Example deciding_by_the_stop_alone_loses_the_tools_that_ran :
+  ToolRows.rows (ToolRows.run Nat.eqb Nat.eqb (fun _ => false) three_calls) = [] /\
+  ToolRows.accepted (ToolRows.run Nat.eqb Nat.eqb (fun _ => false) three_calls)
+  = [ (2, 20); (1, 10) ].
+Proof. split; reflexivity. Qed.
+
+(** The process died after the results: the request holds one row of an
+    earlier run, and its journal names three executions. *)
+Example a_settlement_after_a_crash :
+  rows_owed Nat.eqb [10] [(1, Some 10); (2, Some 20); (3, None); (4, Some 40)]
+  = [ (2, 20); (4, 40) ].
+Proof. reflexivity. Qed.

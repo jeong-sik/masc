@@ -521,10 +521,20 @@ val append_settled_failure_once :
   delivery_key:Keeper_chat_delivery_identity.delivery_key -> content:string ->
   ?failure_kind:Keeper_request_failure.Failure_kind.t ->
   ?turn_ref:Ids.Turn_ref.t ->
-  route:Row_route.t Lazy.t -> unit -> (append_once_result, string) result
+  route:Row_route.t Lazy.t -> tool_calls:tool_call list Lazy.t -> unit ->
+  (append_once_result, string) result
 (** Record the Owner's failure under [Settled_failure], or reuse an existing
     failed [Terminal_result] for the same delivery. An earlier assistant
-    result remains visible alongside its own settlement row. *)
+    result remains visible alongside its own settlement row.
+
+    [tool_calls] are the calls of the request, in the order they opened, as
+    its journal holds them. A turn whose process died wrote no tool rows, so
+    each call with an [execution_id] that no row names yet gets its row before
+    the failure row, in the same durable write
+    ({!Tool_dispatch_laws.rows_owed}). A call without an execution gets
+    none. [tool_calls] is forced as [route] is, only when the failure row is
+    written: an existing failure row was written with the tool rows of its
+    turn. *)
 
 module Settled_failure : sig
   type t =
@@ -535,6 +545,9 @@ module Settled_failure : sig
     ; route : Row_route.t Lazy.t
           (** Forced under the transcript lock in a systhread, so it must
               belong to this one append and never be forced concurrently. *)
+    ; tool_calls : tool_call list Lazy.t
+          (** Forced where [route] is. It may read a file, but not this
+              Keeper's transcript, and performs no Eio effect. *)
     }
 end
 
@@ -545,11 +558,12 @@ val append_settled_failures_once :
     read of the transcript under one lock, with every missing row appended in
     one durable write. Each failure is answered beside its caller's tag, so a
     quarantined key refuses only that failure. A key that appears twice answers
-    the second time with the row the first added. Each row takes its own
-    time, as the single append does. The outer [Error] is a transcript that
-    could not be read, indexed or written, or an exception while building a
-    row; then nothing was appended, unless rolling back a failed write also
-    failed. *)
+    the second time with the row the first added, and an execution that two
+    failures name gets its row with the first. Each failure takes its own
+    time, as the single append does, and its tool rows share it. The outer
+    [Error] is a transcript that could not be read, indexed or written, or an
+    exception while building a row; then nothing was appended, unless rolling
+    back a failed write also failed. *)
 
 (** Idempotently append the ordered tool-call rows for a durable request that
     has no assistant message. This is the only valid representation of a

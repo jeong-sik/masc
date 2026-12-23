@@ -525,6 +525,24 @@ let find_indexed_settled_failure index ~delivery_key =
      | Some Duplicate_provenance -> Error "duplicate Keeper chat delivery provenance rows")
 ;;
 
+let has_indexed_execution index execution_id =
+  Result.map Option.is_some (index.executions.find execution_id)
+;;
+
+let free_tool_ordinals index ~delivery_key calls =
+  let rec number ordinal = function
+    | [] -> Ok []
+    | call :: rest as calls ->
+      let* taken = index.tool_ordinals.find (delivery_key, ordinal) in
+      (match taken with
+       | Some (Unique_tool_ordinal _ | Duplicate_tool_ordinal) -> number (ordinal + 1) calls
+       | None ->
+         let+ rest = number (ordinal + 1) rest in
+         (call, ordinal) :: rest)
+  in
+  number 0 calls
+;;
+
 let find_indexed_user_row index ~row_id =
   let* user_row = index.user_rows.find row_id in
   match user_row with

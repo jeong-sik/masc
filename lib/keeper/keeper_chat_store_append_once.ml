@@ -170,11 +170,8 @@ let append_batch ?verify_rows ~current ~reuse ~reject_partial_after_result path 
           | [] -> Ok (found, List.rev additions)
           | ({ transcript_slot; row_id; line = _ } as candidate) :: rest ->
             let existing =
-              if Keeper_chat_delivery_identity.transcript_slot_equal transcript_slot Settled_failure
-              then find_indexed_settled_failure index ~delivery_key
-              else
-                find_indexed_provenance index
-                  ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
+              find_indexed_provenance index
+                ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
             in
             (match existing with
              | Error detail -> Error detail
@@ -281,9 +278,9 @@ let append_lines_once ?reject_partial_after_result path ~delivery_key ~result_sl
   |> Result.map fst
 ;;
 
-let tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key tool_calls =
+let tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key bindings =
   List.map
-    (fun (tc, transcript_slot) ->
+    (fun ((tc : tool_call), transcript_slot) ->
        let row_id = mint_message_id ~ts in
        { transcript_slot
        ; row_id
@@ -305,7 +302,7 @@ let tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key tool_calls =
                   { Keeper_chat_delivery_identity.delivery_key; transcript_slot }
                 ())
        })
-    (tool_transcript_bindings tool_calls)
+    bindings
 ;;
 
 let append_tool_calls_once
@@ -328,7 +325,10 @@ let append_tool_calls_once
       let path = chat_path ~base_dir ~keeper_name in
       let ts = Time_compat.now () in
       let route = Lazy.from_val { Row_route.surface; conversation_id } in
-      let lines = tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key tool_calls in
+      let lines =
+        tool_call_append_lines ~ts ~route ~turn_ref ~delivery_key
+          (tool_transcript_bindings tool_calls)
+      in
       let ordinal = List.length tool_calls - 1 in
       let result_slot = tool_transcript_slot ~ordinal (List.nth tool_calls ordinal) in
       append_lines_once path ~delivery_key ~result_slot lines
@@ -361,7 +361,8 @@ let append_autonomous_tool_calls_once ~base_dir ~keeper_name ~turn_ref
     let binding = { transcript_slot; row_id; line = lazy (encode_line
       ~role:Role.System ~content:"" ~ts ~message_id:row_id ~turn_ref
       ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot } ()) } in
-    let tools = tool_call_append_lines ~ts ~route ~turn_ref:(Some turn_ref) ~delivery_key tool_calls in
+    let tools = tool_call_append_lines ~ts ~route ~turn_ref:(Some turn_ref) ~delivery_key
+      (tool_transcript_bindings tool_calls) in
     let* result, added_slots = append_lines_once_with_added_slots path ~delivery_key
       ~result_slot:transcript_slot (binding :: tools) in
     let committed_ownerships = List.filter_map (function

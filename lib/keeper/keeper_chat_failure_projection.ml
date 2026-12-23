@@ -6,9 +6,11 @@ type error =
   | Transcript_unavailable of string
   | Journal_unavailable of string
 
-type outcome = Not_failed | Projected of
+type journaled = (Journal.terminal_error_receipt, error) result
+
+type 'journal outcome = Not_failed | Projected of
   { transcript : (unit, error) result
-  ; journal : (Journal.terminal_error_receipt, error) result }
+  ; journal : 'journal }
 
 let error_to_string = function
   | Invalid_identity detail -> "failed operation identity: " ^ detail
@@ -82,10 +84,55 @@ let prepare (operation : Operation.t) =
                     Keeper_request_failure.sanitize_person_text
                       ("Keeper request failed: " ^ message) }))
 
+(* The calls of the request that ran. A turn that ended wrote their rows
+   itself. A turn whose process died left them only in the journal, which holds
+   each result that reached it. The turn accepts a result and then queues its
+   event, so a process that dies in between leaves that result out. *)
+let ran_tool_calls ~base_path ~keeper_name (failed : failed) =
+  let unreadable detail =
+    Log.Keeper.error ~keeper_name
+      "failed operation %s: its journal cannot be read, so tool calls that have no row get none: %s"
+      failed.operation_id detail;
+    [] in
+  match Journal.read_journal_path_result
+      (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:failed.operation_id) with
+  | Ok entries ->
+    let trail = Keeper_chat_tool_trail.create () in
+    List.iter (fun (entry : Journal.journaled_event) ->
+      Keeper_chat_tool_trail.on_event trail entry.event) entries;
+    Keeper_chat_tool_trail.executed_calls trail
+  | Error Journal.Journal_missing -> []
+  | Error (Journal.Journal_unreadable detail | Journal.Journal_corrupt detail) -> unreadable detail
+  | Error (Journal.Journal_unsupported_version mismatch) ->
+    unreadable (Journal.version_mismatch_to_string mismatch)
+
+let record_terminal ~base_path ~keeper_name (failed : failed) =
+  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
+      ~operation_id:failed.operation_id () in
+  let settlement = { Journal.operation_id = failed.operation; completed_at = failed.completed_at } in
+  Journal.record_terminal_error ?issue:failed.issue
+    ~segment:(Journal.Operation_settlement settlement)
+    journal ~ts:failed.completed_at ~message:failed.message
+  |> Result.map_error (fun detail -> Journal_unavailable detail)
+
+(* Retention keeps a journal for its window and then removes it. A failure from
+   before the window that has no journal is one of those. *)
+let journal_was_pruned ~base_path ~keeper_name (failed : failed) =
+  let window = Masc_time_constants.days_to_seconds
+      (Env_config_runtime_services.Maintenance.jsonl_retention_days ()) in
+  failed.completed_at < Time_compat.now () -. window
+  && (match Journal.read_journal_rows_path
+        (Journal.journal_path ~base_dir:base_path ~keeper_name ~operation_id:failed.operation_id)
+      with
+      | Error Journal.Journal_missing -> true
+      | Ok _
+      | Error (Journal.Journal_unreadable _ | Journal.Journal_corrupt _
+              | Journal.Journal_unsupported_version _) -> false)
+
 (* The transcript answer is already in; the journal and any Keeper delegation
    failure wake are attempted either way so cancellations, exceptions, and
    restart-recovered failures always notify a waiting delegating Keeper. *)
-let finish ~base_path ~keeper_name (failed : failed) appended =
+let finish ~base_path ~keeper_name ~record_journal (failed : failed) appended =
   let source_decoded = Lazy.force failed.source in
   let transcript = appended
     |> Result.map_error (fun detail -> Transcript_unavailable detail)
@@ -128,14 +175,7 @@ let finish ~base_path ~keeper_name (failed : failed) appended =
            | Keeper_continuation_channel.Unrouted _ )
        ; _ }
    | Error _ -> ());
-  let journal = Journal.open_journal ~base_dir:base_path ~keeper_name
-      ~operation_id:failed.operation_id () in
-  let settlement = { Journal.operation_id = failed.operation; completed_at = failed.completed_at } in
-  let journal = Journal.record_terminal_error ?issue:failed.issue
-    ~segment:(Journal.Operation_settlement settlement)
-    journal ~ts:failed.completed_at ~message:failed.message
-  |> Result.map_error (fun detail -> Journal_unavailable detail) in
-  Projected {transcript; journal}
+  Projected {transcript; journal = record_journal failed}
 
 let persist ~base_path ~keeper_name (operation : Operation.t) =
   match prepare operation with
@@ -145,8 +185,10 @@ let persist ~base_path ~keeper_name (operation : Operation.t) =
     let appended = Keeper_chat_store.append_settled_failure_once
       ~base_dir:base_path ~keeper_name ~delivery_key:failed.delivery_key
       ~failure_kind:(request_failure_kind_of_operation_kind failed.failure_kind)
-      ?turn_ref:failed.turn_ref ~route:failed.route ~content:failed.content () in
-    Ok (finish ~base_path ~keeper_name failed appended)
+      ?turn_ref:failed.turn_ref ~route:failed.route ~content:failed.content
+      ~tool_calls:(lazy (ran_tool_calls ~base_path ~keeper_name failed)) () in
+    Ok (finish ~base_path ~keeper_name
+          ~record_journal:(record_terminal ~base_path ~keeper_name) failed appended)
 
 let persist_all ~base_path ~keeper_name (operations : Operation.t list) =
   let prepared = List.map (fun (operation : Operation.t) -> operation, prepare operation) operations in
@@ -162,11 +204,15 @@ let persist_all ~base_path ~keeper_name (operations : Operation.t list) =
             ; failure_kind =
                 Some (request_failure_kind_of_operation_kind failed.failure_kind)
             ; turn_ref = failed.turn_ref
-            ; route = failed.route })
+            ; route = failed.route
+            ; tool_calls = lazy (ran_tool_calls ~base_path ~keeper_name failed) })
     | Error _ | Ok None -> None) prepared in
   let answered = match Keeper_chat_store.append_settled_failures_once
       ~base_dir:base_path ~keeper_name pending with
     | Ok answers -> answers
     | Error detail -> List.map (fun (tag, _) -> tag, Error detail) pending in
+  let record_journal failed =
+    if journal_was_pruned ~base_path ~keeper_name failed then None
+    else Some (record_terminal ~base_path ~keeper_name failed) in
   others @ List.map (fun ((operation, failed), appended) ->
-    operation, Ok (finish ~base_path ~keeper_name failed appended)) answered
+    operation, Ok (finish ~base_path ~keeper_name ~record_journal failed appended)) answered

@@ -291,16 +291,41 @@ let has_any_tool_identity ~tool_id ~tool_name =
   | _ -> true
 ;;
 
-let protocol_error ?quarantined_occurrence ?index ?tool_call_id ?event_type ?reason
-    ?raw_bytes kind =
+let protocol_error ?index ?tool_call_id ?event_type ?reason ?raw_bytes kind =
   Keeper_chat_events.Agent_core_stream_protocol_error
     { kind
-    ; quarantined_occurrence
+    ; quarantined_occurrence = None
     ; index
     ; tool_call_id
     ; event_type
     ; reason
     ; raw_bytes
+    }
+
+(* Whether a broken stream takes the row of this call: only when the call has
+   no result. *)
+let loses_row state occurrence =
+  not
+    (Tool_dispatch_laws.keeps_tool_row
+       (List.exists (same_occurrence occurrence) state.committed_tools)
+       Tool_dispatch_laws.Cut_off)
+
+(* The one place that names a row in an error, which removes it for every
+   reader. An error on a call whose row stays is reported without its name. *)
+let tool_row_error state ?occurrence ~index ?tool_call_id ~reason kind =
+  let quarantined_occurrence =
+    match occurrence with
+    | Some occurrence when loses_row state occurrence -> Some occurrence
+    | Some _ | None -> None
+  in
+  Keeper_chat_events.Agent_core_stream_protocol_error
+    { kind
+    ; quarantined_occurrence
+    ; index = Some index
+    ; tool_call_id
+    ; event_type = None
+    ; reason = Some reason
+    ; raw_bytes = None
     }
 
 let message_start_equal
@@ -360,12 +385,12 @@ let model_content_event bridge_state ~stream_scope ~index ~channel state =
     }
 ;;
 
-let is_committed state (tool : tool_ref) =
-  List.exists
-    (fun (occurrence : Keeper_chat_events.tool_stream_occurrence) ->
-       occurrence.stream_scope = tool.occurrence.stream_scope
-       && occurrence.block_index = tool.occurrence.block_index)
-    state.committed_tools
+(* The tool occurrences of the current scope that will get no result: they have
+   none recorded and no failure has quarantined them. *)
+let tools_owed_a_result state =
+  List.filter
+    (fun (tool : tool_ref) -> loses_row state tool.occurrence)
+    (tools_in_current_scope state)
 ;;
 
 (* The ends of the model blocks the current scope observed and left open. *)
@@ -380,16 +405,15 @@ let open_content_ends state =
             ~channel Keeper_chat_events.Content_ended) else None)
 ;;
 
-let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~kind ~reason =
-  let retained (tool : tool_ref) = preserve_committed && is_committed state tool in
-  let tools = List.filter (fun tool -> not (retained tool)) (tools_in_current_scope state) in
+let poison_scope ?(retire_content = true) state ~kind ~reason =
+  let tools = tools_owed_a_result state in
   let chat_events =
     match tools with
     | [] -> [ protocol_error ~reason kind ]
     | tools ->
       List.map
         (fun (tool : tool_ref) ->
-           protocol_error ~quarantined_occurrence:tool.occurrence
+           tool_row_error state ~occurrence:tool.occurrence
              ~index:tool.occurrence.block_index
              ?tool_call_id:tool.tool_call_id ~reason kind)
         tools
@@ -398,14 +422,14 @@ let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~k
     List.map
       (fun (index, block) ->
          match block with
-         | Active_tool tool when retained tool -> index, block
-         | Active_tool tool ->
+         | Active_tool tool when loses_row state tool.occurrence ->
            ( index
            , Invalid_tool_block
                { failed_tool_call_id = tool.tool_call_id
                ; quarantined_occurrence = Some tool.occurrence
                ; quarantine_kind = Some kind
                } )
+         | Active_tool _
          | Occupied_non_tool_block _
          | Active_native_tool _
          | Ended_native_tool _
@@ -433,11 +457,11 @@ let poison_scope ?(preserve_committed = false) ?(retire_content = true) state ~k
 ;;
 
 let poison_scope_with state ~kind ~reason ~diagnostic extra_events =
-  let had_tools = tools_in_current_scope state <> [] in
+  let took_rows = tools_owed_a_result state <> [] in
   let poisoned = poison_scope state ~kind ~reason in
   { poisoned with
     chat_events =
-      (if had_tools then poisoned.chat_events
+      (if took_rows then poisoned.chat_events
        else match poisoned.chat_events with
          | _old_diagnostic :: activity_ends -> diagnostic :: activity_ends
          | [] -> [ diagnostic ]) @ extra_events
@@ -455,7 +479,7 @@ let cut_tool_scope state ~reason =
       ; message_open = state.message_open
       }
   ; chat_events =
-      if tools_in_current_scope state = [] then [] else quarantined.chat_events
+      if tools_owed_a_result state = [] then [] else quarantined.chat_events
   }
 ;;
 
@@ -471,12 +495,6 @@ let stream_is_unfinished state =
   | Some _, Keeper_stream_phase.(Accepting_content | Stop_reason_seen _) -> true
 ;;
 
-(* A tool occurrence of the current scope that will get no result: it has none
-   recorded and no failure has quarantined it. *)
-let owes_a_tool_result state =
-  List.exists (fun tool -> not (is_committed state tool)) (tools_in_current_scope state)
-;;
-
 (* What an attempt that is being replaced still owes the record. A tool
    occurrence without a result is superseded. With none of those, a stream
    that was open and never stopped is reported here: [fail_stream] reads only
@@ -484,9 +502,9 @@ let owes_a_tool_result state =
    boundary. An attempt that reported its own failure, cut or poisoned, has
    been diagnosed once. *)
 let abandon_previous_scope state =
-  if owes_a_tool_result state
+  if tools_owed_a_result state <> []
   then
-    poison_scope ~preserve_committed:true state
+    poison_scope state
       ~kind:Keeper_chat_events.Tool_attempt_superseded
       ~reason:"tool occurrence superseded by a new runtime attempt"
   else (
@@ -495,7 +513,7 @@ let abandon_previous_scope state =
     | Scope_live ->
       if stream_is_unfinished state
       then
-        poison_scope ~preserve_committed:true state
+        poison_scope state
           ~kind:Keeper_chat_events.Sse_stream_incomplete
           ~reason:"stream left unfinished when a new runtime attempt started"
       else { bridge_state = state; chat_events = [] })
@@ -527,9 +545,9 @@ let fail_stream state ~reason =
   match state.scope_disposition with
   | Scope_cut | Scope_poisoned -> { bridge_state = state; chat_events = [] }
   | Scope_live ->
-    if stream_is_unfinished state || owes_a_tool_result state
+    if stream_is_unfinished state || tools_owed_a_result state <> []
     then
-      poison_scope ~preserve_committed:true state ~kind:Keeper_chat_events.Sse_stream_incomplete ~reason
+      poison_scope state ~kind:Keeper_chat_events.Sse_stream_incomplete ~reason
     else { bridge_state = state; chat_events = [] }
 ;;
 
@@ -544,7 +562,7 @@ let reject_non_input_tool_delta ~stream_scope ~index ~delta_kind bridge_state =
             ~quarantine_kind:Keeper_chat_events.Tool_delta_invalid_kind
             bridge_state index ~failed_tool_call_id:tool_call_id
       ; chat_events =
-          [ protocol_error ~quarantined_occurrence:occurrence
+          [ tool_row_error bridge_state ~occurrence
               ~index ?tool_call_id ~reason
               Keeper_chat_events.Tool_delta_invalid_kind
           ]
@@ -563,7 +581,7 @@ let reject_non_input_tool_delta ~stream_scope ~index ~delta_kind bridge_state =
     Some
       { bridge_state
       ; chat_events =
-          [ protocol_error ?quarantined_occurrence ~index
+          [ tool_row_error bridge_state ?occurrence:quarantined_occurrence ~index
               ?tool_call_id:failed_tool_call_id ~reason
               Keeper_chat_events.Tool_delta_invalid_kind
           ]
@@ -757,7 +775,7 @@ let tool_args_event ~redact_text ~stream_scope ~snapshot bridge_state index args
       (Invalid_tool_block { failed_tool_call_id; quarantined_occurrence; _ }) ->
       { bridge_state;
         chat_events =
-          [ protocol_error ?quarantined_occurrence
+          [ tool_row_error bridge_state ?occurrence:quarantined_occurrence
               ?tool_call_id:failed_tool_call_id ~index
               ~reason:"tool argument event arrived after invalid tool block start"
               Tool_args_without_start ]
@@ -798,7 +816,7 @@ let tool_args_event ~redact_text ~stream_scope ~snapshot bridge_state index args
                ~quarantine_kind:Keeper_chat_events.Tool_args_without_start
                bridge_state index ~failed_tool_call_id:tool.tool_call_id
          ; chat_events =
-             [ protocol_error ~quarantined_occurrence:tool.occurrence
+             [ tool_row_error bridge_state ~occurrence:tool.occurrence
                  ~index ?tool_call_id:tool.tool_call_id
                  ~reason:"tool argument event arrived after tool block stop"
                  Tool_args_without_start
@@ -1067,15 +1085,16 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
        | Keeper_stream_phase.Stop_reason_unchanged ->
          { bridge_state; chat_events = [ message_delta ] }
        | Keeper_stream_phase.Stop_reason_first stop_reason ->
+         (* A call without a result keeps its row only when this stop starts it. *)
          let cut =
-           if Agent_core.Llm_provider.Stop_reason_wire.discard_tool_blocks_before_reconciliation
-                stop_reason
-           then
+           if Tool_dispatch_laws.keeps_tool_row false
+                (Agent_core.Llm_provider.Stop_reason_wire.scope_end_of_stop_reason stop_reason)
+           then { bridge_state; chat_events = [] }
+           else
              cut_tool_scope bridge_state
                ~reason:
                  ("provider_"
                   ^ Agent_core.Llm_provider.Types.stop_reason_to_metric_label stop_reason)
-           else { bridge_state; chat_events = [] }
          in
          let closed = close_open_content_blocks ~stream_scope ~redact_text ~base_dir cut.bridge_state in
          { bridge_state =
@@ -1259,7 +1278,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
           (Invalid_tool_block { failed_tool_call_id; quarantined_occurrence; _ }) ->
           { bridge_state;
             chat_events =
-              [ protocol_error ?quarantined_occurrence
+              [ tool_row_error bridge_state ?occurrence:quarantined_occurrence
                   ?tool_call_id:failed_tool_call_id ~index
                   ~reason:"media delta arrived for an invalid tool block"
                   Media_delta_invalid_block ]
@@ -1311,7 +1330,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
                  ~failed_tool_call_id:existing.tool_call_id;
              chat_events =
                [ block_start;
-                 protocol_error ~quarantined_occurrence:existing.occurrence
+                 tool_row_error bridge_state ~occurrence:existing.occurrence
                    ~index ?tool_call_id:existing.tool_call_id
                    ~reason:
                      (Printf.sprintf
@@ -1340,7 +1359,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
            { bridge_state;
              chat_events =
                [ block_start;
-                 protocol_error ?quarantined_occurrence
+                 tool_row_error bridge_state ?occurrence:quarantined_occurrence
                    ?tool_call_id:failed_tool_call_id ~index
                    ~reason:"tool-use block index already invalid"
                    Tool_start_duplicate_index ]
@@ -1376,8 +1395,8 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
                     ~failed_tool_call_id:finalized.tool_call_id
               ; chat_events =
                   [ block_start
-                  ; protocol_error
-                      ~quarantined_occurrence:finalized.occurrence
+                  ; tool_row_error bridge_state
+                      ~occurrence:finalized.occurrence
                       ~index ?tool_call_id:finalized.tool_call_id
                       ~reason:"tool-use block start arrived after block stop"
                       Tool_start_duplicate_index
@@ -1403,7 +1422,8 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
                   ~failed_tool_call_id:tool_call_id
             ; chat_events =
                 [ block_start
-                ; protocol_error ?quarantined_occurrence ~index ?tool_call_id
+                ; tool_row_error bridge_state ?occurrence:quarantined_occurrence
+                    ~index ?tool_call_id
                     ~reason:"tool-use block start missed tool id or name"
                     Tool_start_missing_identity
                 ]
@@ -1468,7 +1488,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
               bridge_state index ~failed_tool_call_id
         ; chat_events =
             [ block_start
-            ; protocol_error ?quarantined_occurrence ~index
+            ; tool_row_error bridge_state ?occurrence:quarantined_occurrence ~index
                 ?tool_call_id:failed_tool_call_id
                 ~reason:"non-tool content block carried tool id or name"
                 Tool_start_missing_identity
@@ -1483,8 +1503,8 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
               ~failed_tool_call_id:tool_call_id
         ; chat_events =
             [ block_start
-            ; protocol_error ?quarantined_occurrence ~index ?tool_call_id
-                ~reason Tool_start_duplicate_index
+            ; tool_row_error bridge_state ?occurrence:quarantined_occurrence
+                ~index ?tool_call_id ~reason Tool_start_duplicate_index
             ]
         }
       in
@@ -1574,7 +1594,7 @@ let translate ~redact_text ~base_dir ~stream_scope bridge_state
           { bridge_state
           ; chat_events =
               [ block_stop;
-                protocol_error ?quarantined_occurrence
+                tool_row_error bridge_state ?occurrence:quarantined_occurrence
                   ?tool_call_id:failed_tool_call_id ~index
                   ~reason:"content block stop arrived for invalid tool block"
                   Tool_stop_without_start ]

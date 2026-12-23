@@ -18,6 +18,7 @@ type call_view =
 
 type call =
   { mutable view : call_view
+  ; mutable execution_id : Ids.Execution_id.t option (* of the result it got *)
   ; provider_name : string
   ; provider_call_id : string option
   ; provider_message_id : string option
@@ -57,12 +58,16 @@ let args_text view =
 
 let on_event t (event : Keeper_chat_events.keeper_chat_event) =
   match event with
+  | Run_started _ ->
+    (* Each run numbers its occurrences from the first. The calls of the runs
+       before it stay in [rev_order]. *)
+    Occurrence_table.reset t.by_occurrence
   | Tool_call_start { occurrence; tool_call_name; tool_call_id } ->
     let key = occurrence_key occurrence in
     if not (Occurrence_table.mem t.by_occurrence key)
     then begin
       let call = { view = {name = tool_call_name; args_base = ""; args_rev = []};
-        provider_name = tool_call_name; provider_call_id = tool_call_id;
+        execution_id = None; provider_name = tool_call_name; provider_call_id = tool_call_id;
         provider_message_id = occurrence.provider_message_id } in
       Occurrence_table.replace t.by_occurrence key call;
       t.rev_order <- call :: t.rev_order
@@ -105,8 +110,12 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
        (match view.args_rev with
         | [] -> ()
         | _ -> call.view <- {view with args_base = args_text view; args_rev = []}))
+  | Tool_result_ready { occurrence; execution_id; _ } ->
+    (match Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence) with
+     | None -> ()
+     | Some call -> call.execution_id <- Some execution_id)
   | Keeper_chat_events.Text_message_end | Keeper_chat_events.Agent_core_stream_connected
-  | Keeper_chat_events.Agent_core_stream_ping | Keeper_chat_events.Run_started _
+  | Keeper_chat_events.Agent_core_stream_ping
   | Keeper_chat_events.Batch_bound _ | Keeper_chat_events.Text_message_start _
   | Keeper_chat_events.Text_delta _ | Keeper_chat_events.External_effect_completed _
   | Keeper_chat_events.Run_finished _ | Keeper_chat_events.Event_error _
@@ -124,7 +133,7 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
   | Keeper_chat_events.Agent_core_stream_protocol_error _
   | Keeper_chat_events.Native_tool_start _ | Keeper_chat_events.Native_tool_end (_, _)
   | Keeper_chat_events.Native_tool_progress (_, _) | Keeper_chat_events.Tool_approval_requested _
-  | Keeper_chat_events.Tool_approval_settled _ | Keeper_chat_events.Tool_result_ready _
+  | Keeper_chat_events.Tool_approval_settled _
   | Keeper_chat_events.Tool_transcript_committed _ | Keeper_chat_events.Link_block _
   | Keeper_chat_events.Attachment_emitted _ | Keeper_chat_events.Image_block _
   | Keeper_chat_events.Status_block _
@@ -136,6 +145,21 @@ let on_event t (event : Keeper_chat_events.keeper_chat_event) =
 
 let calls t = List.rev t.rev_order
 let call_count t = List.length t.rev_order
+
+let executed_calls t =
+  List.filter_map
+    (fun call ->
+       match call.execution_id with
+       | None -> None
+       | Some _ as execution_id ->
+         Some
+           { Keeper_chat_types.call_id = Option.value call.provider_call_id ~default:""
+           ; execution_id
+           ; call_name = call.view.name
+           ; args = args_text call.view
+           })
+    (calls t)
+;;
 
 (* --- Subject: the one argument a reader identifies a call by --------------- *)
 

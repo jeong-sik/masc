@@ -41,16 +41,18 @@ val start_runtime_attempt
   -> translated_event
 (** Reset unfinished text/thinking state at an exact resolved-runtime attempt
     boundary. When [previous_scope] is [Abandon_previous_scope], terminalize
-    every tool occurrence in that unsealed scope as superseded. The durable tool
-    accumulator computes this disposition before advancing, so a sealed or
-    result-ready occurrence remains intact on both live and persisted surfaces.
+    every tool occurrence without a result in that unsealed scope as superseded.
+    The durable tool accumulator computes this disposition before advancing, so
+    a sealed or result-ready occurrence remains intact on both live and
+    persisted surfaces.
     When the abandoned scope holds no occurrence to supersede, report an
     incomplete stream if one was open and the attempt had reported no failure
     of its own: {!fail_stream} reads only the last attempt of a turn. *)
 
 val record_tool_result : state -> Keeper_chat_events.tool_stream_occurrence -> state
-(** Preserve this committed result against outer cancellation/fallback, without
-    exempting it from actual block/delta protocol conflicts. *)
+(** The call at this occurrence ran. No later error of the stream names its
+    row, whether the stream stops, breaks, contradicts itself on this block or
+    is replaced by another attempt; the error itself is still reported. *)
 
 val progress_native_tool :
   redact_text:(string -> string) -> stream_scope:int -> block_index:int ->
@@ -66,15 +68,15 @@ val finish_native_tool :
     A native report never commits or updates a MASC execution receipt. *)
 
 val fail_stream : state -> reason:string -> translated_event
-(** Quarantine every tool occurrence in the current provider scope when the
-    outer transport/cancellation boundary fails after the typed stream reader
-    can no longer emit another event, and report an incomplete stream when one
-    was open: an event of the scope had arrived and its message had not
-    stopped. A turn that failed with no stream open adds no stream error: the
-    provider refused the request before streaming, or the failure came after
-    the last response had stopped. A no-op after an attempt reported its own
-    failure, whether it cut the stream (incomplete, repeating) or poisoned the
-    scope: that failure is diagnosed once. *)
+(** Quarantine every tool occurrence of the current provider scope that has no
+    result when the outer transport/cancellation boundary fails after the typed
+    stream reader can no longer emit another event, and report an incomplete
+    stream when one was open: an event of the scope had arrived and its message
+    had not stopped. A turn that failed with no stream open adds no stream
+    error: the provider refused the request before streaming, or the failure
+    came after the last response had stopped. A no-op after an attempt reported
+    its own failure, whether it cut the stream (incomplete, repeating) or
+    poisoned the scope: that failure is diagnosed once. *)
 (** Reads the generated-media wire cap once, so every decision in this stream
     is made against one number even if an operator edits the env var while it
     runs. *)

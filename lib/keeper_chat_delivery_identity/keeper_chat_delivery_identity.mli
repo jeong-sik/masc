@@ -30,6 +30,10 @@ type delivery_key =
   | Operation of Request_id.t
   | Operation_checkpoint of { operation_id : Request_id.t; checkpoint : Keeper_checkpoint_ref.t }
   | Operation_native of { operation_id : Request_id.t; continuation_id : Request_id.t }
+(** Tool rows of a later run that no Agent Core checkpoint names.
+    [continuation_id] is a digest of what names it: the native turn the run
+    resumes, the native call it reopens, or the restart from the input that
+    started it. *)
   | Workspace_message of Request_id.t
   | Connector_message of Request_id.t
   | Approval_lifecycle of Request_id.t

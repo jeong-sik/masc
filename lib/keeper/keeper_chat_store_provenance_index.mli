@@ -137,6 +137,17 @@ val find_indexed_settled_failure :
     failure. An assistant terminal row still needs its own settlement row.
     Uses the same quarantine and slot-owner checks as the exact lookup. *)
 
+val has_indexed_execution : provenance_index -> Ids.Execution_id.t -> (bool, string) result
+(** Whether a tool row of any delivery names this execution. *)
+
+val free_tool_ordinals :
+  provenance_index ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  'call list ->
+  (('call * int) list, string) result
+(** Each call, in order, with a tool ordinal that no row of [delivery_key]
+    has. *)
+
 val content_sha256 : string -> string
 (** Lowercase hex sha256, the digest a [user_row] keeps. *)
 

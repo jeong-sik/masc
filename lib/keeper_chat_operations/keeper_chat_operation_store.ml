@@ -210,10 +210,16 @@ let get store operation_id =
   | Some operation -> project_batch_with_db store.db operation |> Result.map Option.some
 ;;
 
+(* A requeue moves only the execution of a batch, so the other members keep
+   earlier sequences than it has. *)
 let list_failed store =
   let* () = ensure_open store in
   with_statement store.db ~operation:"read durable failed operations"
-    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'failed' ORDER BY sequence")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations \
+      LEFT JOIN operation_batch_members AS member ON member.operation_id = operations.operation_id \
+      LEFT JOIN operations AS leader ON leader.operation_id = member.execution_id \
+      WHERE operations.state = 'failed' \
+      ORDER BY COALESCE(leader.sequence, operations.sequence), member.position")
     (fun stmt ->
       let rec read acc =
         let rc = Sqlite3.step stmt in

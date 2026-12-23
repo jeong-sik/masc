@@ -425,7 +425,7 @@ let delivery_key_operation_id = function
 
 (* Tool rows belong to one turn execution: on a coalesced batch the execution
    leader owns them once under [Batch_bound.execution_id] rather than copying
-   them under every member's id, and on a resumed attempt
+   them under every member's id, and on a resumed, reopened or restarted attempt
    {!Server_keeper_operation_transcript.tool_delivery_key} writes them under
    [Operation_checkpoint] or [Operation_native] (or records the exact key in
    [Tool_transcript_committed]). Only tool rows are joined by these owners:

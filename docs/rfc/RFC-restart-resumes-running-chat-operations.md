@@ -397,8 +397,9 @@ Keeper 하나, Agent API 레인, 채팅 작업 하나의 틱이다.
 - **계정과 지출**: 끊긴 provider 호출은 provider 가 청구했어도 masc 가 사용량을 본 적이 없다. 이 RFC 는 그 사용량을 되살리지 않는다(#52359 §6 과 같다). 이어 하기는 그 호출 하나를 다시 낸다. 지금은 작업 전체를 잃고, 다시 보내면 모든 턴을 다시 낸다.
 - **provider 쪽에서 도는 Tool**: provider 가 요청 안에서 직접 돌리는 Tool(서버 쪽 검색 등)은 5.1 의 새 호출에서 다시 돈다. masc 는 그 실행을 기록하지 않으므로 막을 수 없다.
 - **위임**: 위임받은 Keeper 의 작업도 같은 규칙으로 이어 한다. 위임한 Keeper 의 Tool 호출이 끊겼으면 그쪽은 4.5 의 「결과 모름」을 받는다. 위임받은 작업의 상태는 `masc_keeper_delegate_status` 로 따로 읽을 수 있다.
-- **전달**: 최종 답은 `Operation operation_id` 키로 한 번만 쓴다(`lib/server/server_keeper_operation_transcript.ml:35-56`). 이어 해도 답이 두 번 쌓이지 않는다. 재기동이 실패 행을 먼저 쓰지 않으므로 답이 실패 행에 막히지도 않는다.
-  - 멈출 때 stream route 는 그때까지의 Tool 행을 `Operation` 키로 쓴다(`server_routes_http_keeper_stream.ml:2128`, 1695-1699). 쓰기는 (키, 칸)마다 한 번이다(`keeper_chat_store_append_once.ml:164-185`). 5.2 처럼 같은 호출을 이으면 `resumed_from` 이 없어 같은 칸의 나중 결과가 쓰이지 않을 수 있다. 시험으로 확인한다(§8).
+- **전달**: 최종 답은 `Operation operation_id` 키로 한 번만 쓴다(`Server_keeper_operation_transcript.persist`). 이어 해도 답이 두 번 쌓이지 않는다. 재기동이 실패 행을 먼저 쓰지 않으므로 답이 실패 행에 막히지도 않는다.
+  - 멈출 때 stream route 는 그때까지의 Tool 행을 그 실행의 키로 쓴다(`Server_keeper_operation_transcript.tool_delivery_key`). 쓰기는 (키, 칸)마다 한 번이고, 실행마다 칸을 0부터 센다. 5.2 처럼 같은 호출을 이으면 그 호출의 id 로 지은 키(`Reopened`)로 쓴다. 그래서 앞 실행이 남긴 행과 부딪히지 않고 행과 답이 함께 남는다.
+  - 이어 한 실행은 끊긴 턴의 Tool 을 모두 행으로 쓴다. 비정상 종료는 행을 남기지 않아 겹치지 않는다. L5 뒤에는 멈춘 실행이 이미 행을 남긴 Tool 이 한 번 더 쓰일 수 있다. L5 의 시험으로 확인한다(§8).
   - 재기동 때 끊긴 SSE 연결은 다시 붙지 않는다. 답은 transcript 에 남는다.
 
 ## 7. 하지 않는 것

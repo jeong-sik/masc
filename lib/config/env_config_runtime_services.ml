@@ -84,7 +84,8 @@ module Maintenance = struct
   (** Days of dated JSONL day files kept under [.masc]. The startup prune,
       the periodic prune, the orphan hygiene sweep and the tool metrics
       hydration all read this one reader, so no two of them can delete by
-      different windows. *)
+      different windows. The start replay of failed requests reads it too, and
+      does not write a journal again that this window removed. *)
   let jsonl_retention_days () =
     get_int
       ~default:(Shipped_runtime_toml.int jsonl_retention_days_toml_key)

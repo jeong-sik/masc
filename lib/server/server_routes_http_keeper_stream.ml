@@ -1878,25 +1878,25 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       Keeper_direct_gate_continuation.pending ~base_path ~keeper_name:payload.name ~operation_id
   in
   (* Capture this attempt's incoming identity before dispatch consumes it. *)
-  let resumed_from = pending_direct_continuation () |> Result.map (function
-      | Some (Keeper_direct_gate_continuation.Bound_checkpoint reference) ->
-        Some (Keeper_semantic_execution.Agent_core reference)
-      | Some (Keeper_direct_gate_continuation.Bound_official_client checkpoint) ->
-        Some (Keeper_semantic_execution.Official_client checkpoint)
-      | Some (Keeper_direct_gate_continuation.Input_wait _)
-      | Some (Keeper_direct_gate_continuation.Input_restart _)
-      | Some Keeper_direct_gate_continuation.Checkpoint_reconciliation | None -> None) in
+  let operation_run =
+    let open Result.Syntax in
+    let* pending = pending_direct_continuation () in
+    let+ native_call = match submission with
+      | Owner_operation {operation_id; _} ->
+        Keeper_owner_registry.direct_native_call ~base_path ~keeper_name:payload.name ~operation_id
+        |> Result.map_error Keeper_owner_registry.command_error_to_string in
+    Server_keeper_operation_transcript.run_of_claim ~pending ~native_call in
   let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
       ?reply_capture ?stream_lifecycle () =
     let open Result.Syntax in
-    let* resumed_from = resumed_from in
+    let* run = operation_run in
     let* operation_id = match submission with
       | Owner_operation {operation_id; _} ->
         Keeper_chat_delivery_identity.Request_id.of_string
           (Keeper_chat_operation.Operation_id.to_string operation_id) in
     let conversation_id, _, _ = operation_delivery_coordinates in
     Server_keeper_operation_transcript.persist ~base_dir:base_path
-      ~keeper_name:payload.name ~operation_id ~resumed_from ~settlement ~tool_calls
+      ~keeper_name:payload.name ~operation_id ~run ~settlement ~tool_calls
       ~surface:chat_surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
   in
   let append_queued_user_row_once () =
@@ -2133,10 +2133,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
      built. The row carries that text. *)
   let publish_tool_transcript_bindings tool_calls =
     let open Result.Syntax in
-    let* resumed_from = resumed_from in
+    let* run = operation_run in
     let* operation_id = queue_operation_id () in
     let* events =
-      Server_keeper_operation_transcript.committed_tool_events ~operation_id ~resumed_from tool_calls
+      Server_keeper_operation_transcript.committed_tool_events ~operation_id ~run tool_calls
     in
     List.iter (fun event -> push_worker_event (Stream_chat_event event)) events;
     Ok ()
@@ -2170,8 +2170,8 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
   (* A turn that the Owner stops, or that an operator interrupt or an
      exception ends, leaves [run_turn] without [persist_failure_reply]: the
      Owner writes its own failure row. The tools it already ran keep their
-     rows by the rule a failed turn uses: sealed calls stay, the unsealed
-     provider scope is quarantined. *)
+     rows by the rule a failed turn uses: sealed calls and calls that ran stay,
+     the rest of the unsealed provider scope is quarantined. *)
   let persist_ran_tool_calls () =
     let tool_calls =
       Keeper_stream_tool_accum.to_tool_calls_for_failure worker_tool_accum

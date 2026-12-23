@@ -50,9 +50,8 @@ let keeper_turn_record_source_health
    current about the window it did record and still be missing an hour.
 
    A gap the store has since caught up past is history, not a verdict. That
-   test is [source_ts >= gap_ts], and it is the rule
-   Dashboard_tool_source_freshness.active_coverage_gaps applies to the same
-   stores. It is here rather than left to callers because the two surfaces
+   test is [source_ts >= gap_ts], and Dashboard_tool_source_freshness applies
+   the same rule to the same stores. It is here rather than left to callers because the two surfaces
    disagreed while it was: an append that failed and recovered ten seconds
    later left /api/v1/keepers/:name/tool-calls reporting coverage_gap while
    the tool-quality aggregate over the same store reported ok, for as long

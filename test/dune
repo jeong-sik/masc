@@ -126,6 +126,11 @@
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
 
 (test
+ (name test_line_diff)
+ (modules test_line_diff)
+ (libraries masc_test_deps))
+
+(test
  (name test_settings_secrets)
  (modules test_settings_secrets)
  (libraries masc_test_deps))

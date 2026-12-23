@@ -5,50 +5,14 @@
    [masc://] reference, and the vision tool's dependencies would close a
    module cycle through it (measured 2026-09-02 on CI: chat_store ->
    vision_tool -> ... -> approval_queue -> chat_store). This module depends
-   on nothing, so both may use it.
+   on the header readers alone, so both may use it.
 
    [None] is a normal answer, not a failure: an unparseable or unhandled
    layout shows nothing rather than a guess. *)
 
-let be16 bytes offset =
-  (Char.code bytes.[offset] lsl 8) lor Char.code bytes.[offset + 1]
-
-let le16 bytes offset =
-  Char.code bytes.[offset] lor (Char.code bytes.[offset + 1] lsl 8)
-
 (* PNG: delegates to {!Rgb_png.header_dimensions} so signature, 13-byte IHDR
    chunk length, and positive-dimension checks stay in one SSOT. *)
 let png_dimensions bytes = Rgb_png.header_dimensions bytes
-
-(* JPEG: markers follow SOI in order, every non-standalone segment carries
-   its own length, and every SOF carries the frame size. The walk stops at
-   the first SOF it meets -- encoders emit one -- and at SOS, which means
-   the SOF was never coming. *)
-let sof_marker code =
-  code >= 0xc0 && code <= 0xcf && code <> 0xc4 && code <> 0xc8 && code <> 0xcc
-
-let rec jpeg_walk bytes offset =
-  let length = String.length bytes in
-  if offset + 4 > length || Char.code bytes.[offset] <> 0xff then None
-  else
-    let code = Char.code bytes.[offset + 1] in
-    if code = 0x01 || (code >= 0xd0 && code <= 0xd7) then jpeg_walk bytes (offset + 2)
-    else if sof_marker code then
-      if offset + 9 > length then None
-      else Some (be16 bytes (offset + 7), be16 bytes (offset + 5))
-    else if code = 0xda then None
-    else
-      let segment = be16 bytes (offset + 2) in
-      (* A segment shorter than its own length word is a broken stream;
-         stepping forward by it would loop on the same offset. *)
-      if segment <= 1 then None else jpeg_walk bytes (offset + 2 + segment)
-
-let jpeg_dimensions bytes = jpeg_walk bytes 2
-
-(* GIF: the logical screen size sits right after the 6-byte versioned
-   header, little-endian. *)
-let gif_dimensions bytes =
-  if String.length bytes >= 10 then Some (le16 bytes 6, le16 bytes 8) else None
 
 (* WebP: None. The container has three frame layouts (VP8, VP8L, VP8X) and
    each spells the canvas differently; a wrong table here would print a
@@ -56,7 +20,7 @@ let gif_dimensions bytes =
 let image_dimensions bytes =
   let starts prefix = String.starts_with ~prefix bytes in
   if starts Rgb_png.signature then png_dimensions bytes
-  else if starts "\xff\xd8\xff" then jpeg_dimensions bytes
-  else if starts "GIF8" then gif_dimensions bytes
+  else if starts "\xff\xd8\xff" then Raster_header.jpeg_dimensions bytes
+  else if starts "GIF8" then Raster_header.gif_dimensions bytes
   else None
 ;;

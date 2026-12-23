@@ -199,61 +199,13 @@ let metric_reason_of_failure = function
   | Scalers_exhausted _ | Scaler_exception _ -> Reason_downscale_failed
 ;;
 
-let le16 bytes offset =
-  Char.code bytes.[offset] lor (Char.code bytes.[offset + 1] lsl 8)
-;;
-
-let le24 bytes offset =
-  Char.code bytes.[offset]
-  lor (Char.code bytes.[offset + 1] lsl 8)
-  lor (Char.code bytes.[offset + 2] lsl 16)
-;;
-
-let le32 bytes offset =
-  Char.code bytes.[offset]
-  lor (Char.code bytes.[offset + 1] lsl 8)
-  lor (Char.code bytes.[offset + 2] lsl 16)
-  lor (Char.code bytes.[offset + 3] lsl 24)
-;;
-
-let webp_dimensions bytes =
-  let len = String.length bytes in
-  if len >= 20
-     && String.equal (String.sub bytes 0 4) "RIFF"
-     && String.equal (String.sub bytes 8 4) "WEBP"
-  then (
-    let fourcc = String.sub bytes 12 4 in
-    if String.equal fourcc "VP8 " then
-      if len >= 30
-         && Char.code bytes.[23] = 0x9d
-         && Char.code bytes.[24] = 0x01
-         && Char.code bytes.[25] = 0x2a
-      then
-        let w = le16 bytes 26 land 0x3fff in
-        let h = le16 bytes 28 land 0x3fff in
-        Some { width = w; height = h }
-      else None
-    else if String.equal fourcc "VP8L" then
-      if len >= 25 && Char.code bytes.[20] = 0x2f then
-        let b = le32 bytes 21 in
-        let w = 1 + (b land 0x3fff) in
-        let h = 1 + ((b lsr 14) land 0x3fff) in
-        Some { width = w; height = h }
-      else None
-    else if String.equal fourcc "VP8X" then
-      if len >= 30 then
-        let w = 1 + le24 bytes 24 in
-        let h = 1 + le24 bytes 27 in
-        Some { width = w; height = h }
-      else None
-    else None)
-  else None
-;;
-
 let detect_dimensions bytes =
-  match Keeper_image_dimensions.image_dimensions bytes with
-  | Some (w, h) -> Some { width = w; height = h }
-  | None -> webp_dimensions bytes
+  let size =
+    match Keeper_image_dimensions.image_dimensions bytes with
+    | Some _ as size -> size
+    | None -> Raster_header.webp_dimensions bytes
+  in
+  Option.map (fun (width, height) -> { width; height }) size
 ;;
 
 (* argv[0] is the bare program name: Process_eio's spawner resolves it on

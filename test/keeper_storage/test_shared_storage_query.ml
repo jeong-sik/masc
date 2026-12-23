@@ -592,6 +592,8 @@ let contains_substring ~needle haystack =
 
 let test_audit_logging ~base_path (_query : query) =
   let module Audit = Masc.Audit_log in
+  let module Rows = Masc_test_deps.Audit_rows in
+  Rows.with_events @@ fun audit_events ->
   let module S3_client = Masc.Keeper_s3_client in
   let config = Masc.Workspace.default_config base_path in
   let caller = Masc_test_deps.operator_caller () in
@@ -774,12 +776,9 @@ let test_audit_logging ~base_path (_query : query) =
   let _ =
     Masc.Lane_addon_storage.perform ~base_path ~lane ~fits:(Fun.const true) add_req
   in
-  let entries =
-    Audit.read_entries_matching
-      ~keep:(Audit.audit_entry_matches ~kind:"custom:shared_storage_")
-      config
-  in
-  let actions = List.map (fun (e : Audit.audit_entry) -> Audit.action_to_string e.action) entries in
+  let entries = Rows.read config in
+  let events = audit_events () in
+  let actions = List.map (fun (e : Rows.row) -> e.action) entries in
   List.iter (fun expected_action ->
     Alcotest.(check bool) ("audit contains " ^ expected_action) true
       (List.mem expected_action actions))
@@ -790,9 +789,7 @@ let test_audit_logging ~base_path (_query : query) =
     ; "custom:shared_storage_transfer"
     ];
   let serialized =
-    entries
-    |> List.map (fun e -> Yojson.Safe.to_string (Audit.audit_event_json e))
-    |> String.concat "\n"
+    List.map Yojson.Safe.to_string events |> String.concat "\n"
   in
   Alcotest.(check bool) "audit never leaks secret_access_key" false
     (contains_substring ~needle:secret_key serialized);
@@ -804,31 +801,32 @@ let test_audit_logging ~base_path (_query : query) =
     (contains_substring ~needle:"UNVALIDATED_BUCKET_SECRET_ECHO" serialized);
   Alcotest.(check bool) "audit records masked access_key_hint" true
     (contains_substring ~needle:"****0001" serialized);
-  let preset_entry =
-    List.find (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_register"
-      && Json.member "backend" e.details = `String "local") entries
+  let register_event ~backend ~severity =
+    List.find (fun event ->
+      Json.member "kind" event = `String "custom:shared_storage_register"
+      && Json.member "severity" event = `String severity
+      && Json.member "backend" (Json.member "payload" event) = `String backend) events
   in
-  let preset_event = Audit.audit_event_json preset_entry in
+  let preset_event = register_event ~backend:"local" ~severity:"info" in
   Alcotest.(check string) "preset registration audits actual registered storage name"
     "shared" (Json.member "target" preset_event |> Json.to_string);
   let register_entry =
-    List.find (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_register"
+    List.find (fun (e : Rows.row) ->
+      Rows.has_action (Audit.Custom "shared_storage_register") e
       && Json.member "backend" e.details = `String "s3"
       && e.outcome = Audit.Success) entries
   in
   Alcotest.(check string) "register actor matches authenticated principal"
     expected_actor register_entry.agent_id;
-  let reg_event = Audit.audit_event_json register_entry in
-  Alcotest.(check string) "audit_event_json populates target with storage name"
+  let reg_event = register_event ~backend:"s3" ~severity:"info" in
+  Alcotest.(check string) "the register event targets the storage name"
     "r2-audit" (Json.member "target" reg_event |> Json.to_string);
-  Alcotest.(check bool) "audit_event_json produces descriptive summary" true
+  Alcotest.(check bool) "the register event has a descriptive summary" true
     (contains_substring ~needle:"shared storage register (s3): r2-audit [connected]"
        (Json.member "summary" reg_event |> Json.to_string));
   let keeper_read =
-    List.find (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_transfer"
+    List.find (fun (e : Rows.row) ->
+      Rows.has_action (Audit.Custom "shared_storage_transfer") e
       && String.equal e.agent_id "audit-keeper"
       && e.outcome = Audit.Success) entries
   in
@@ -837,8 +835,8 @@ let test_audit_logging ~base_path (_query : query) =
      && Json.member "bytes" keeper_read.details = `Int (String.length file_secret)
      && Json.member "direction" keeper_read.details = `String "from_storage");
   let keeper_deferred =
-    List.exists (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_transfer"
+    List.exists (fun (e : Rows.row) ->
+      Rows.has_action (Audit.Custom "shared_storage_transfer") e
       && String.equal e.agent_id "audit-keeper"
       && Json.member "write_status" e.details = `String "deferred"
       && e.outcome = Audit.Failure "sandbox_write_deferred") entries
@@ -846,15 +844,15 @@ let test_audit_logging ~base_path (_query : query) =
   Alcotest.(check bool) "deferred sandbox write is audited as deferred failure, not Success" true
     keeper_deferred;
   let keeper_denied =
-    List.exists (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_transfer"
+    List.exists (fun (e : Rows.row) ->
+      Rows.has_action (Audit.Custom "shared_storage_transfer") e
       && String.equal e.agent_id "audit-keeper"
       && e.outcome = Audit.Failure "not_allowed") entries
   in
   Alcotest.(check bool) "denied keeper write is audited as Failure not_allowed" true keeper_denied;
   let lane_write =
-    List.exists (fun (e : Audit.audit_entry) ->
-      e.action = Audit.Custom "shared_storage_transfer"
+    List.exists (fun (e : Rows.row) ->
+      Rows.has_action (Audit.Custom "shared_storage_transfer") e
       && String.equal e.agent_id "lane:worker-1"
       && e.outcome = Audit.Success) entries
   in
@@ -862,9 +860,8 @@ let test_audit_logging ~base_path (_query : query) =
 ;;
 
 let test_shared_storage_browse ~base_path (_query : query) =
-  let module Audit = Masc.Audit_log in
+  Masc_test_deps.Audit_rows.with_events @@ fun audit_events ->
   let module S3_client = Masc.Keeper_s3_client in
-  let config = Masc.Workspace.default_config base_path in
   let host_dir = Filename.concat base_path "BrowseFolder" in
   let sub_dir = Filename.concat host_dir "reports" in
   Fs_compat.mkdir_p sub_dir;
@@ -960,17 +957,14 @@ let test_shared_storage_browse ~base_path (_query : query) =
 
   (* Verify operator preview is audited without leaking file body *)
   let preview_entries =
-    Audit.read_entries_matching
-      ~keep:(fun e ->
-        e.action = Audit.Custom "shared_storage_transfer"
-        && Json.member "direction" e.details = `String "operator_preview")
-      config
+    audit_events ()
+    |> List.filter (fun event ->
+      Json.member "kind" event = `String "custom:shared_storage_transfer"
+      && Json.member "direction" (Json.member "payload" event) = `String "operator_preview")
   in
   Alcotest.(check bool) "operator preview reads are audited" true (List.length preview_entries >= 2);
   let serialized =
-    preview_entries
-    |> List.map (fun e -> Yojson.Safe.to_string (Audit.audit_event_json e))
-    |> String.concat "\n"
+    List.map Yojson.Safe.to_string preview_entries |> String.concat "\n"
   in
   Alcotest.(check bool) "operator preview audit never leaks file content" false
     (contains_substring ~needle:"Hello shared storage" serialized);

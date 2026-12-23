@@ -1442,14 +1442,11 @@ let check_done_notes ~notes_fields ~expected_notes () =
         | tasks ->
           failf "expected exactly one persisted task, got %d"
             (List.length tasks));
-       let audit_entries = Masc.Audit_log.read_entries ~n:50 config in
        let submission =
          List.find_opt
-           (fun (entry : Masc.Audit_log.audit_entry) ->
-              match entry.action with
-              | Masc.Audit_log.Custom "task_submit_for_verification" -> true
-              | _ -> false)
-           audit_entries
+           (Masc_test_deps.Audit_rows.has_action
+              (Masc.Audit_log.Custom "task_submit_for_verification"))
+           (Masc_test_deps.Audit_rows.read config)
        in
        match submission with
        | None -> fail "no task submission audit entry"

@@ -4,17 +4,8 @@
     [<config.masc_dir>/audit/YYYY-MM/DD.jsonl] for security
     monitoring and post-incident analysis.
 
-    Public surface covers: typed events ({!action} / {!outcome} /
-    {!audit_entry}), wire-format converters, the per-event
-    [log_*] convenience wrappers (each one composes the right
-    [action] + [details] payload before delegating to {!log_action}),
-    plus reader helpers.
-
-    Internal helpers ([preview], [outcome_to_json]
-    decoders, the [audit_store_cache] and its mutex,
-    [get_audit_store], [collect_entries], [max_logged_errors],
-    [remove_assoc_keys]) are hidden — callers use the typed log
-    helpers and the read accessors only.
+    A person reads the day files; the product does not. Each write is also
+    published as [masc.audit_event] on the MASC event bus.
 
     Security basis:
       - Open Challenges in MAS Security (arxiv:2505.02077v1)
@@ -31,13 +22,10 @@ type outcome =
   | Failure of string
 
 type gate_audit_decision =
-  | Gate_allow
-  | Gate_require_confirmation
   | Gate_deny
   | Gate_confirm
   | Gate_expired
   | Gate_unauthorized
-  | Gate_other of string
 
 type action =
   | ClaimTask
@@ -46,113 +34,16 @@ type action =
   | CancelTask
   | ReleaseTask
   | Broadcast
-  | Suspend
   | ToolCall of string
-  | AuthSuccess
-  | AuthFailure
-  | CircuitOpen
-  | CircuitClose
-  | SearchRefinement
   | GateDecision of gate_audit_decision
   | RuntimeConfigWrite
   | Custom of string
-  | Unknown of string
-
-type audit_entry = {
-  timestamp : float;
-  agent_id : string;
-  action : action;
-  details : Yojson.Safe.t;
-  outcome : outcome;
-  trace_id : string option;
-}
-
-(** {1 Wire-format} *)
-
-(** The directory this store occupies under [.masc]. Readers of the same
-    store name it from here instead of spelling the literal. *)
-val store_dirname : string
 
 val action_to_string : action -> string
-(** Stable serialisation; round-tripped by {!string_to_action}. The
-    parametric variants ([ToolCall] / [GateDecision] /
-    [Custom]) are encoded as ["<tag>:<arg>"]. Unknown wire strings
-    round-trip through [Unknown] without being coerced to [Custom]. *)
-
-val string_to_action : string -> action
-(** Decode a wire-format action string. Unrecognised tags return
-    [Unknown] so callers can distinguish future action variants from
-    explicit [Custom] events. *)
-
-(** {1 Storage} *)
-
-val audit_entry_matches :
-  ?actor:string ->
-  ?kind:string ->
-  ?severity:string ->
-  ?since:float ->
-  ?until:float ->
-  audit_entry ->
-  bool
-(** The audit query filters as one predicate, so a reader and a
-    projection cannot disagree about what was asked for. *)
+(** The [action] text of a stored row. The parametric variants ([ToolCall] /
+    [GateDecision] / [Custom]) are encoded as ["<tag>:<arg>"]. *)
 
 val task_transition_action : Masc_domain.task_action -> action
-val find_task_transition_details :
-  config -> task_id:string -> transition:Masc_domain.task_action ->
-  accept:(Yojson.Safe.t -> bool) -> (Yojson.Safe.t option,string) result
-(** Search the actual dated audit writer for a successful Task observer record.
-    Only an accepted detail object is returned. A corrupt or inaccessible
-    source is distinguished from a complete scan without a match. *)
-
-val read_entries_matching :
-  ?n:int ->
-  ?since:float ->
-  ?until:float ->
-  keep:(audit_entry -> bool) ->
-  config ->
-  audit_entry list
-(** Most-recent [n] entries satisfying [keep]. [n] counts matches,
-    where {!read_entries} counts rows read: the store holds every
-    agent's actions, so a caller that filters afterwards has no
-    window size that means "the newest [n] of mine". Corrupt rows are
-    reported but do not consume the budget. [since]/[until] additionally bound
-    the day files opened; [keep] still decides exact timestamps on edge days. *)
-
-val read_entries : ?n:int -> config -> audit_entry list
-(** Most-recent [n] (default 10000) parsed entries from the
-    date-split store. Malformed lines are logged (capped) and
-    dropped. *)
-
-val settled_tail_stamp : n:int -> config -> string option
-(** Cheap, stat-validated cache key covering the audit root, visited month
-    directories, and exact newest day files needed to satisfy an unfiltered
-    tail read of [n] entries. Returns [None] when any visited directory or
-    file is missing, unsettled, not yet in the decoded day cache, oversized,
-    non-regular, or contains corrupt rows (so corrupt-row error reporting is
-    never bypassed by HTTP response caching). *)
-
-val append_entry : config -> audit_entry -> unit
-(** Atomic append to today's day-file; creates the directory and
-    file on first call. *)
-
-(** Dashboard severity for an audit entry: ["info"], ["warn"], or ["error"]. *)
-
-val audit_event_json : audit_entry -> Yojson.Safe.t
-(** Project an audit entry into the global audit ledger event shape used by
-    audit queries and live SSE audit events. *)
-
-val audit_events_response_json :
-  ?actor:string ->
-  ?kind:string ->
-  ?severity:string ->
-  ?since:float ->
-  ?until:float ->
-  limit:int ->
-  audit_entry list ->
-  Yojson.Safe.t
-(** Filter and page chronological audit entries, returning
-    [{entries, count}]. Filters are applied before pagination. *)
 
 (** {1 Logging — generic} *)
 
@@ -165,9 +56,9 @@ val log_action :
   outcome:outcome ->
   unit ->
   unit
-(** Build an {!audit_entry} stamped with the current time and
-    persist it via {!append_entry}. The [log_*] helpers below all
-    delegate to this. *)
+(** Append one row stamped with the current time to today's day file, then
+    publish it on the event bus. Raises when the append fails. The [log_*]
+    helpers below all delegate to this. *)
 
 (** {1 Logging — per-action helpers} *)
 

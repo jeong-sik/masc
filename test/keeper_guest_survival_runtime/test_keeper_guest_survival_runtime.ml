@@ -658,7 +658,7 @@ let process_step root operation =
             Unix.rename snapshot held;
             Fun.protect ~finally:(fun () -> Unix.rename held snapshot) maintenance)
           else if operation = "maintenance-intent-audit-unavailable" then (
-            let audit = Filename.concat (Workspace.masc_dir config) Audit_log.store_dirname in
+            let audit = Filename.concat (Workspace.masc_dir config) Masc_test_deps.Audit_rows.store_name in
             let held = Filename.concat (Workspace.masc_dir config) "maintenance-held-audit" in
             let existed = Sys.file_exists audit in
             if existed then Unix.rename audit held;
@@ -1316,7 +1316,7 @@ let fixture_claimants root = match json (Filename.concat root "work-volume-claim
   | `List rows -> List.map text rows
   | _ -> fail "invalid fixture claims"
 let maintenance_audit_entries root =
-  let directory = Filename.concat (Workspace.masc_dir (Workspace.default_config root)) Audit_log.store_dirname in
+  let directory = Filename.concat (Workspace.masc_dir (Workspace.default_config root)) Masc_test_deps.Audit_rows.store_name in
   let rec rows path =
     match (Unix.lstat path).st_kind with
     | Unix.S_DIR -> Sys.readdir path |> Array.to_list

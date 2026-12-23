@@ -67,6 +67,7 @@ export const modelsScreenQueryNode = graphql`
           enabled
           billing
           login
+          loginCommand
           sameLoginAs
           standing {
             state
@@ -88,6 +89,7 @@ export const modelsScreenQueryNode = graphql`
             observedAt
           }
           maxConcurrent
+          listsModels
         }
         offers {
           model

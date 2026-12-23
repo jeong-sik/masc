@@ -123,6 +123,27 @@ let sections content =
 
 let section_stays section = Option.fold ~none:false ~some:table_stays section.table
 
+(* A table of this server goes where the file has its own, and one the file
+   lacks goes last. The preview then shows the lines that change, not the same
+   lines in another order. *)
+let with_tables_of_this_server ~here incoming =
+  let stays = List.filter section_stays here in
+  let of_table table (section : section) = Option.equal String.equal section.table table in
+  let place placed (section : section) =
+    if not (section_stays section)
+    then placed, [ section ]
+    else if List.mem section.table placed
+    then placed, []
+    else section.table :: placed, List.filter (of_table section.table) stays
+  in
+  if List.filter section_stays incoming = stays
+  then incoming
+  else (
+    let placed, kept = List.fold_left_map place [] incoming in
+    List.concat kept
+    @ List.filter (fun (section : section) -> not (List.mem section.table placed)) stays)
+;;
+
 let top_level content =
   let* document = Otoml_strings.parse content in
   match document with
@@ -178,11 +199,11 @@ let runtime ~here ~key_file incoming =
   let here = Option.value here ~default:"" in
   let* incoming_sections = sections incoming in
   let* here_sections = sections here in
-  let travels = List.filter (fun section -> not (section_stays section)) incoming_sections in
-  let stays = List.filter section_stays here_sections in
   let text =
     Editor.join_lines
-      (List.concat_map (fun section -> section.lines) (travels @ stays))
+      (List.concat_map
+         (fun section -> section.lines)
+         (with_tables_of_this_server ~here:here_sections incoming_sections))
       ~trailing_newline:true
   in
   let* incoming_values = top_level incoming in

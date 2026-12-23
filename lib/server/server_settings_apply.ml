@@ -111,7 +111,8 @@ let write_runtime { config; _ } { here; text; name = _ } =
        Runtime.save_config_text_if_current
          ~runtime_config_path:path
          ~expected_source_path:path
-         ~expected_source_revision:(Plan.digest judged)
+         ~expected_source_revision:
+           Runtime.(config_source_revision_to_string (config_source_revision_of_text judged))
          text
      with
      | Error (Runtime.Config_source_conflict (_ : Runtime.config_observation)) -> Conflict

@@ -115,6 +115,31 @@ export function setAccount(account: ModelAccount, setting: AccountSetting): Edit
   }
 }
 
+/**
+ * Takes an account away. The server refuses while a step has nobody else to answer it, and names each one. `agreedOn` is
+ * the revision it named them on, once the person lets them go too: on newer settings others could go with them.
+ */
+export function disconnectAccount({ name, label }: ModelAccount, agreedOn: string | null): Edit {
+  return {
+    target: { kind: 'account', account: name, field: 'there' },
+    title: { ko: `「${label}」 계정 연결 끊기`, en: `Disconnect “${label}”` },
+    says: { ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` },
+    gone: { ko: '그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 확인하세요.', en: 'The settings changed meanwhile, so it was not disconnected. Look again.' },
+    held: { ko: `「${label}」 계정은 이미 연결이 끊겨 있습니다.`, en: `“${label}” was already disconnected.` },
+    isUndrawn: true,
+    draw: (settings) => {
+      const isIt = (account: ModelAccount): boolean => account.name === name
+      if (!settings.services.some(({ accounts }) => accounts.some(isIt))) return settings
+      if (agreedOn !== null && settings.revision !== agreedOn) return null
+      return {
+        ...settings,
+        services: settings.services.map((service) => ({ ...service, accounts: service.accounts.filter((account) => !isIt(account)) })),
+      }
+    },
+    changes: () => [{ change: 'disconnect_account', account: name, with_steps: agreedOn !== null }],
+  }
+}
+
 function accountSettingParts(account: ModelAccount, setting: AccountSetting): {
   readonly title: BilingualCopy
   readonly says: BilingualCopy

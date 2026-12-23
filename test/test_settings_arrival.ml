@@ -27,13 +27,16 @@ default = "calm"
 |}
 ;;
 
-let here = "[runtime]\ndefault = \"old\"\n\n[transport] # this machine\nport = 9000\n"
+let here = "[runtime]\ndefault = \"old\"\n\n[transport] # this machine\nport = 9000\n\n[discord]\nenabled = false\n"
 
 let test_runtime () =
   let arrival = arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some here) incoming) in
   Alcotest.(check string)
     "the port here stays, the first server's connector does not come, the rest is untouched"
     {|# Notes of the first server.
+[transport] # this machine
+port = 9000
+
 [providers.fixture] # the account
 protocol = "openai-compatible-http"
 notes = """
@@ -42,20 +45,29 @@ notes = """
 
 [voice]
 default = "calm"
-[transport] # this machine
-port = 9000
+[discord]
+enabled = false
 |}
     arrival.text;
   Alcotest.check
     changes
     "the replaced tables are named"
-    [ Arrival.Tables_of_this_server [ "slack"; "transport" ] ]
+    [ Arrival.Tables_of_this_server [ "discord"; "slack"; "transport" ] ]
     arrival.changes;
   Alcotest.check
     changes
     "the same file again changes nothing"
     []
     (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some arrival.text) arrival.text)).changes;
+  Alcotest.(check string)
+    "a file both servers have stays as it is"
+    incoming
+    (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some incoming) incoming)).text;
+  let scattered = "[transport]\nport = 1\n\n[voice]\ndefault = \"calm\"\n\n[transport.limits]\nstreams = 2\n" in
+  Alcotest.(check string)
+    "also where a table of the server is written in two places"
+    scattered
+    (arrived (Arrival.runtime ~key_file:(fun (_ : string) -> None) ~here:(Some scattered) scattered)).text;
   Alcotest.(check bool)
     "a table with no section of its own is refused, not guessed"
     true

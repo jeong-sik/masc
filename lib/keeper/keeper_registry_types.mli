@@ -338,6 +338,10 @@ type registry_entry = {
           and the [Keq_turn_dequeue] action. *)
   event_queue_owner : Keeper_event_queue_persistence.owner_identity;
       (** Durable owner resolved when the registry entry was admitted. *)
+  held_result_wakes : Set_util.StringSet.t Atomic.t;
+      (** Receipt IDs that cannot open another autonomous turn after an
+          attempted effect. This is per registration. A replacement lane
+          gets a fresh chance to consume every unread result. *)
   started_at : float;
   egress_proxy_port : int option Atomic.t;
       (** The port this keeper's egress proxy bound, once it has.

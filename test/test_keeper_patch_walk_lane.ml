@@ -5,9 +5,10 @@
     refused it. A review on a real lane (§3.7): a reviewer that records its
     verdict and closes its turn with nothing said passed the draft, and one
     that failed after its verdict is not followed by another candidate. A
-    reviewer whose lane is Claude Code starts that client with its verdict
-    tool. The providers are loopback HTTP fixtures. The official clients are
-    scripts that leave a mark when they start and then exit. *)
+    reviewer whose lane is Claude Code or Codex starts that client with its
+    verdict tool. The providers are loopback HTTP fixtures. The official
+    clients are scripts: Claude Code leaves a mark when it starts and exits,
+    Codex calls the verdict tool and closes its turn. *)
 
 open Alcotest
 open Masc
@@ -30,6 +31,49 @@ let verdict_call =
 (* Its next answer: the turn closed, with no content. *)
 let nothing_said =
   {|{"id":"nothing-said","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1}}|}
+;;
+
+(* A Codex that passes the draft it is given. It writes down what each
+   [thread/start] asked and whether a turn followed. [isolates] is whether it
+   knows how to hold a thread to the caller's tools: one that does not ignores
+   the request and answers as it always did. *)
+let codex_client ~asked ~isolates =
+  Printf.sprintf
+    {|#!/usr/bin/env -S python3 -B
+import json, os, sys
+if '--masc-warmup' in sys.argv:
+    sys.exit(0)
+def emit(value):
+    print(json.dumps(value), flush=True)
+def note(value):
+    with open(%S, 'a') as out:
+        out.write(json.dumps(value) + '\n')
+def in_turn(**params):
+    return {'threadId': 'review-thread', 'turnId': 'review-turn', **params}
+for line in sys.stdin:
+    message = json.loads(line)
+    method, ident = message.get('method'), message.get('id')
+    if method == 'initialize':
+        emit({'id': ident, 'result': {'userAgent': 'fixture/0.147.0', 'codexHome': '/tmp/codex', 'platformFamily': 'unix', 'platformOs': 'linux'}})
+    elif method == 'account/read':
+        emit({'id': ident, 'result': {'account': {'type': 'chatgpt', 'email': 'fixture@example.test', 'planType': 'pro'}, 'requiresOpenaiAuth': True}})
+    elif method == 'thread/start':
+        note({'home': os.path.realpath(os.environ['CODEX_HOME']), 'isolated': message['params'].get('isolatedDynamicTools', False)})
+        applied = {'isolatedDynamicTools': True} if %s else {}
+        emit({'id': ident, 'result': {'thread': {'id': 'review-thread'}, 'model': 'tool-fixture', **applied}})
+    elif method == 'thread/inject_items':
+        emit({'id': ident, 'result': {}})
+    elif method == 'turn/start':
+        note({'turn': True})
+        emit({'id': ident, 'result': {'turn': {'id': 'review-turn'}}})
+        emit({'id': 'verdict', 'method': 'item/tool/call', 'params': in_turn(callId='verdict', tool='patch_walk_verdict', namespace=None, arguments={'verdict': 'pass'})})
+    elif ident == 'verdict':
+        item = {'type': 'agentMessage', 'id': 'closing', 'text': 'passed', 'phase': 'final_answer'}
+        emit({'method': 'item/completed', 'params': in_turn(completedAtMs=1, item=item)})
+        emit({'method': 'turn/completed', 'params': {'threadId': 'review-thread', 'turn': {'id': 'review-turn', 'items': [item], 'status': 'completed'}}})
+|}
+    asked
+    (if isolates then "True" else "False")
 ;;
 
 let server_down = {|{"error":{"type":"server_error","message":"fixture is down"}}|}
@@ -103,23 +147,42 @@ streaming = false
     account
 ;;
 
-(* No order can call a client that takes no tools, so this lane is written as
-   the older tables are. *)
-let client_without_tools_toml =
+(* A client whose model takes no tools refuses a walk. No order can call it,
+   so its lanes are written as the older tables are. A lane calls runtimes an
+   order or a table made, so [busy] and [waiting] have an order each. An order
+   names a service, and both Codex are accounts of one, so the old one's lane
+   is written this way too. *)
+let lanes_that_refuse_toml =
   {|[models.no_tools]
 api-name = "tool-fixture"
 max-context = 200000
 tools-support = false
 [claude.no_tools]
-[runtime.lanes.client_without_tools]
+[runtime.lanes.refuses]
 candidates = ["claude.no_tools"]
+[runtime.lanes.refuses_then_answers]
+candidates = ["claude.no_tools", "good.tool-fixture"]
+[runtime.lanes.busy_then_refuses]
+candidates = ["busy.tool-fixture", "claude.no_tools"]
+[runtime.lanes.waits_and_refuses]
+candidates = ["waiting.tool-fixture", "claude.no_tools"]
+[models.old_client]
+api-name = "tool-fixture"
+max-context = 200000
+tools-support = true
+[old_codex.old_client]
+[runtime.lanes.old_codex_then_judge]
+candidates = ["old_codex.old_client", "judge.tool-fixture"]
 |}
 ;;
 
-let runtime_toml ~servers ~client =
+let runtime_toml ~servers ~codex ~old_codex ~claude =
   String.concat "" (List.map server_toml servers)
   ^ Printf.sprintf
       {|[providers.codex]
+protocol = "codex-app-server"
+command = %S
+[providers.old_codex]
 protocol = "codex-app-server"
 command = %S
 [providers.claude]
@@ -128,22 +191,7 @@ command = %S
 [runtime]
 default = "answers"
 [runtime.orders.answers]
-steps = [
-  { service = "codex", model = "tool-fixture" },
-  { service = "good", model = "tool-fixture" },
-]
-[runtime.orders.refuses]
-steps = [{ service = "codex", model = "tool-fixture" }]
-[runtime.orders.busy_then_refuses]
-steps = [
-  { service = "busy", model = "tool-fixture" },
-  { service = "codex", model = "tool-fixture" },
-]
-[runtime.orders.waits_and_refuses]
-steps = [
-  { service = "waiting", model = "tool-fixture" },
-  { service = "codex", model = "tool-fixture" },
-]
+steps = [{ service = "good", model = "tool-fixture" }]
 [runtime.orders.judges]
 steps = [{ service = "judge", model = "tool-fixture" }]
 [runtime.orders.cut_then_spare]
@@ -153,14 +201,23 @@ steps = [
 ]
 [runtime.orders.claude_judges]
 steps = [{ service = "claude-code", model = "tool-fixture" }]
+[runtime.orders.codex_judges]
+steps = [{ service = "codex", model = "tool-fixture" }]
+[runtime.services.codex]
+accounts = ["codex"]
 [runtime.services.codex.models.tool-fixture]
 max-context = 200000
 [runtime.services.claude-code.models.tool-fixture]
 max-context = 200000
+[runtime.orders.busy_alone]
+steps = [{ service = "busy", model = "tool-fixture" }]
+[runtime.orders.waiting_alone]
+steps = [{ service = "waiting", model = "tool-fixture" }]
 |}
-      client
-      client
-  ^ client_without_tools_toml
+      codex
+      old_codex
+      claude
+  ^ lanes_that_refuse_toml
 ;;
 
 let model_row provider =
@@ -180,7 +237,11 @@ type lanes =
   ; good : Fixture.test_server
   ; busy : Fixture.test_server
   ; waiting : Fixture.test_server
-  ; client_started : unit -> bool
+  ; client_started : unit -> bool  (** Claude Code's script ran. *)
+  ; codex_account : string  (** The home that holds Codex's login. *)
+  ; codex_asked : unit -> Yojson.Safe.t list
+      (** What each Codex was asked: a thread, with its home and whether it is
+          to be isolated, or a turn. *)
   }
 
 let with_lanes f =
@@ -198,6 +259,10 @@ let with_lanes f =
        (* Claude Code runs in a folder under the user's MASC config directory,
           and a test may not write under the real HOME. *)
        Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some (Filename.concat root "config"))
+       @@ fun () ->
+       let codex_account = Filename.concat root "codex-account" in
+       Unix.mkdir codex_account 0o700;
+       Masc_test_deps.with_process_env "CODEX_HOME" (Some codex_account)
        @@ fun () ->
        Eio_main.run (fun env ->
          Eio.Switch.run (fun sw ->
@@ -233,13 +298,24 @@ let with_lanes f =
                 let client = Filename.concat root "client" in
                 write client (Printf.sprintf "#!/bin/sh\ntouch %s\nexit 99\n" (Filename.quote mark));
                 Unix.chmod client 0o700;
+                let asked = Filename.concat root "codex-asked.jsonl" in
+                write asked "";
+                let codex_script name ~isolates =
+                  let path = Filename.concat root name in
+                  write path (codex_client ~asked ~isolates);
+                  Unix.chmod path 0o700;
+                  path
+                in
+                let codex = codex_script "codex" ~isolates:true in
+                let old_codex = codex_script "old-codex" ~isolates:false in
                 let models = Filename.concat root "models.toml" in
                 write models
                   (String.concat
                      ""
                      (List.map
                         model_row
-                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "codex"; "claude" ]));
+                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "codex"; "old_codex"
+                        ; "claude" ]));
                 (match Llm_provider.Model_catalog.load_file models with
                  | Error detail -> fail detail
                  | Ok loaded ->
@@ -247,7 +323,7 @@ let with_lanes f =
                      (Masc_test_deps.admit_catalogs ~models:(Some loaded) ~providers:None));
                 let config_path = Filename.concat root "runtime.toml" in
                 write config_path
-                  (runtime_toml ~client
+                  (runtime_toml ~codex ~old_codex ~claude:client
                      ~servers:
                        [ "good", good.base_url
                        ; "busy", busy.base_url
@@ -298,15 +374,21 @@ let with_lanes f =
                 f
                   { outcome_on; reviewed_on; spare; good; busy; waiting
                   ; client_started = (fun () -> Sys.file_exists mark)
+                  ; codex_account = Unix.realpath codex_account
+                  ; codex_asked =
+                      (fun () ->
+                        List.map Yojson.Safe.from_string
+                          (In_channel.with_open_bin asked In_channel.input_lines))
                   }))))
 ;;
 
-(* Codex cannot turn its own tools off, so it does not start. The provider
-   after it gets the search and nothing else, without the parameters that open
-   result pages. *)
+(* A client that cannot take the search does not start. The provider after it
+   gets the search and nothing else, without the parameters that open result
+   pages. *)
 let test_the_declared_search_reaches_the_model_that_answers () =
   with_lanes (fun lanes ->
-    check string "the second candidate answered" ("answered " ^ answer) (lanes.outcome_on "answers");
+    check string "the second candidate answered" ("answered " ^ answer)
+      (lanes.outcome_on "refuses_then_answers");
     check bool "the passed-over client did not start" false (lanes.client_started ());
     match Fixture.request_bodies lanes.good with
     | [ body ] ->
@@ -330,14 +412,8 @@ let test_the_declared_search_reaches_the_model_that_answers () =
 
 let test_a_lane_that_refuses_throughout_is_refused () =
   with_lanes (fun lanes ->
-    check string "every candidate refused" "failed runtime_refused" (lanes.outcome_on "refuses");
-    check bool "no client started" false (lanes.client_started ()))
-;;
-
-let test_a_client_whose_model_takes_no_tools_is_refused () =
-  with_lanes (fun lanes ->
-    check string "its model cannot take the search" "failed runtime_refused"
-      (lanes.outcome_on "client_without_tools");
+    check string "its one model cannot take the search" "failed runtime_refused"
+      (lanes.outcome_on "refuses");
     check bool "the client did not start" false (lanes.client_started ()))
 ;;
 
@@ -392,6 +468,35 @@ let test_a_claude_code_reviewer_starts_with_its_verdict_tool () =
     check bool "the client started" true (lanes.client_started ()))
 ;;
 
+let isolated_thread lanes =
+  `Assoc [ "home", `String lanes.codex_account; "isolated", `Bool true ]
+;;
+
+let asked_label = list (testable Yojson.Safe.pp Yojson.Safe.equal)
+
+(* Codex reviews in the account's own home, on a thread it is asked to hold to
+   MASC's tools. *)
+let test_a_codex_reviewer_passes_on_an_isolated_thread () =
+  load_shipped_prompts ();
+  with_lanes (fun lanes ->
+    check string "the draft was passed" ("answered_reviewed " ^ answer)
+      (lanes.reviewed_on "codex_judges");
+    check asked_label "one isolated thread and one turn"
+      [ isolated_thread lanes; `Assoc [ "turn", `Bool true ] ]
+      (lanes.codex_asked ()))
+;;
+
+(* A Codex that cannot hold the thread to MASC's tools gets no turn, and the
+   candidate after it reviews. *)
+let test_a_codex_that_keeps_its_own_tools_is_passed_over () =
+  load_shipped_prompts ();
+  with_lanes (fun lanes ->
+    check string "the next candidate passed the draft" ("answered_reviewed " ^ answer)
+      (lanes.reviewed_on "old_codex_then_judge");
+    check asked_label "a thread was asked for and no turn was sent" [ isolated_thread lanes ]
+      (lanes.codex_asked ()))
+;;
+
 let () =
   run "keeper_patch_walk_lane"
     [ ( "lane"
@@ -399,8 +504,6 @@ let () =
             test_the_declared_search_reaches_the_model_that_answers
         ; test_case "a lane that refuses throughout is refused" `Quick
             test_a_lane_that_refuses_throughout_is_refused
-        ; test_case "a client whose model takes no tools is refused" `Quick
-            test_a_client_whose_model_takes_no_tools_is_refused
         ; test_case "a busy or waiting candidate is not a refusal" `Quick
             test_a_busy_or_waiting_candidate_is_not_a_refusal
         ] )
@@ -411,6 +514,10 @@ let () =
             test_a_reviewer_that_failed_after_its_verdict_is_not_followed
         ; test_case "a Claude Code reviewer starts with its verdict tool" `Quick
             test_a_claude_code_reviewer_starts_with_its_verdict_tool
+        ; test_case "a Codex reviewer passes on an isolated thread" `Quick
+            test_a_codex_reviewer_passes_on_an_isolated_thread
+        ; test_case "a Codex that keeps its own tools is passed over" `Quick
+            test_a_codex_that_keeps_its_own_tools_is_passed_over
         ] )
     ]
 ;;

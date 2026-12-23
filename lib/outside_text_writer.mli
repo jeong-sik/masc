@@ -44,12 +44,26 @@ val account_fact :
     - No link and no grant, and ids no link or grant can hold: [No_grant].
     - No snapshot: [Not_read]. *)
 
+val managers : facts -> person Outside_text_laws.managers
+(** Who may order the Keeper the facts were read for ({!Keeper_access.check}).
+    The one source of whose words ask nothing, which approvals still hold and
+    who may answer them. The console manages only an installation that runs
+    without accounts. Records that could not be read name nobody. *)
+
 type writer =
   | Principal
+  | Manager
   | Standing of Outside_text_laws.standing
 
 val writer : facts -> principal -> identity -> writer
-(** [Principal] when the identity is the principal; its standing otherwise. *)
+(** [Principal] when the identity is the principal, [Manager] when it is
+    another person who may order this Keeper, its standing otherwise. A turn
+    the host opened has no principal, and its Keeper's owner is a [Manager]
+    there. *)
+
+val uncertain : facts -> bool
+(** The accounts could not be read just now. Whose words the session holds
+    cannot be told, so a question is neither put nor settled on these facts. *)
 
 val observation_current :
   facts -> keeper:string -> Keeper_continuation_channel.t -> bool
@@ -81,18 +95,24 @@ val slack_review_authority : facts -> keeper:string -> identity -> slack_review_
 type review_authority = Keeper_manager | Registered_slack_owner
 
 val review_status :
-  facts -> keeper:string -> authority:review_authority -> principal:principal ->
+  facts -> keeper:string -> authority:review_authority ->
   record:(person, string) Outside_text_laws.record_state -> identity ->
   Outside_text_laws.reviewer_status
-(** Check an authenticated human's current authority over this Keeper and
-    the session's writers on one snapshot. A pending verification keeps the
-    original decision intact. The identity comes from the authenticated
-    transport, never from a name inside a tool argument. *)
+(** Check an authenticated human's current authority over this Keeper on one
+    snapshot. [Keeper_manager] accepts whoever {!managers} names, their
+    own words in the session included, and nobody while the session's record
+    cannot be read. A pending verification keeps the original decision
+    intact. The identity comes from the authenticated transport, never from a
+    name inside a tool argument. *)
 
 val writer_label : writer -> string
-(** [principal], or the standing in snake case: [linked_person], [guest],
+(** [principal], [manager], or the standing in snake case: [linked_person], [guest],
     [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].
     The [writer] field of a read result carries it (§3.9). *)
+
+val identity_kind : identity -> string
+(** The [kind] of {!identity_to_json}: where the text came from, without whose
+    it is. *)
 
 val identity_to_json : identity -> Yojson.Safe.t
 (** The stored form of an identity: an object whose [kind] names the

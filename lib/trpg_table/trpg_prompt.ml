@@ -13,16 +13,23 @@ let find text ~from mark =
     else go (at + 1) in
   go from
 
+(* What no token opened must not close one: a brace that was lost would leave
+   the token to the model. *)
+let words text = match find text ~from:0 closed with
+  | None -> Ok (Words text)
+  | Some _ -> Trpg_json.refuse "the prompt closes a token that it did not open"
+
 let rec parts text from =
   match find text ~from opened with
-  | None -> Ok [ Words (String.sub text from (String.length text - from)) ]
+  | None -> Result.map (fun last -> [ last ]) (words (String.sub text from (String.length text - from)))
   | Some start ->
     let inside = start + String.length opened in
     (match find text ~from:inside closed with
      | None -> Trpg_json.refuse "a token of the prompt has no end"
      | Some stop ->
+       let* before = words (String.sub text from (start - from)) in
        let* rest = parts text (stop + String.length closed) in
-       Ok (Words (String.sub text from (start - from)) :: Token (String.sub text inside (stop - inside)) :: rest))
+       Ok (before :: Token (String.sub text inside (stop - inside)) :: rest))
 
 let read text names =
   let* parts = parts text 0 in

@@ -16,28 +16,17 @@ module Orphan_drops = Keeper_registry_orphan_drops
 module Error_tracking = Keeper_registry_error_tracking
 module Turn_failure_streak_store = Keeper_turn_failure_streak_store
 
-type state_change =
-  | Lifecycle_phase_changed
-  | Failure_reason_changed
-  | Membership_changed
-
-let state_change_observer : (base_path:string -> state_change -> unit) Atomic.t =
-  Atomic.make (fun ~base_path:_ _ -> ())
+let state_change_observer : (base_path:string -> unit) Atomic.t =
+  Atomic.make (fun ~base_path:_ -> ())
 let install_state_change_observer observer = Atomic.set state_change_observer observer
 
-let notify_state_change_observer ~base_path change =
+let notify_state_change_observer ~base_path =
   Cancel_safe.observe
     ~on_exn:(fun exn ->
       Log.Keeper.warn
         "registry state-change observer failed: %s"
         (Printexc.to_string exn))
-    (fun () -> (Atomic.get state_change_observer) ~base_path change)
-;;
-
-let failure_reason_changed (before : registry_entry) (after : registry_entry) =
-  before.last_failure_reason <> after.last_failure_reason
-  || before.turn_failure_streak <> after.turn_failure_streak
-  || before.heartbeat_failure <> after.heartbeat_failure
+    (fun () -> (Atomic.get state_change_observer) ~base_path)
 ;;
 
 (* What a roster row reads from an entry ([Keeper_tool_surface_ops.
@@ -256,8 +245,7 @@ let unsafe_put_entry ~base_path name entry =
     leaves the original entry untouched.  Only CAS conflicts retry. *)
 let update_entry_for_base_path ?lifecycle_token ~base_path:resolved_path name f =
   let base_path = Registry_base_path.to_string resolved_path in
-  let failure_reason_changed_after_commit = ref None in
-  let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path:resolved_path ~keeper_name:name (fun () ->
   match
     Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
@@ -308,17 +296,11 @@ let update_entry_for_base_path ?lifecycle_token ~base_path:resolved_path name f 
        | Ok () ->
          if swap_in ~current ~key new_entry
          then (
-           if failure_reason_changed entry new_entry then
-             failure_reason_changed_after_commit := Some entry.base_path;
            Orphan_drops.clear ~key;
            Ok ())
          else loop ())
   in
-  loop ()) in
-  Option.iter
-    (fun base_path -> notify_state_change_observer ~base_path Failure_reason_changed)
-    !failure_reason_changed_after_commit;
-  result
+  loop ())
 ;;
 
 let update_entry ~base_path name f =
@@ -333,8 +315,7 @@ type exact_update_result =
 let update_entry_exact_internal ?lifecycle_token (expected : registry_entry) f =
   let base_path = Registry_base_path.of_entry expected in
   let name = expected.name in
-  let failure_reason_changed_after_commit = ref None in
-  let result = Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
+  Keeper_lifecycle_reservation.with_key_lock_for_base_path ~base_path ~keeper_name:name (fun () ->
   match
     Keeper_lifecycle_reservation.authorize_for_base_path
       ?token:lifecycle_token
@@ -362,17 +343,11 @@ let update_entry_exact_internal ?lifecycle_token (expected : registry_entry) f =
        | Ok () ->
          if swap_in ~current ~key new_entry
          then (
-           if failure_reason_changed entry new_entry then
-             failure_reason_changed_after_commit := Some entry.base_path;
            Orphan_drops.clear ~key;
            Exact_updated)
          else loop ())
   in
-  loop ()) in
-  Option.iter
-    (fun base_path -> notify_state_change_observer ~base_path Failure_reason_changed)
-    !failure_reason_changed_after_commit;
-  result
+  loop ())
 ;;
 
 let update_entry_exact expected f = update_entry_exact_internal expected f
@@ -571,6 +546,7 @@ let register_with_state_result
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
+    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -702,7 +678,7 @@ let register_with_state_result
       "registry: keeper registered name=%s running_count=%d"
       name
       (Atomic.get running_count_atomic);
-    notify_state_change_observer ~base_path Membership_changed;
+    notify_state_change_observer ~base_path;
     Ok entry
 ;;
 
@@ -891,6 +867,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
+    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -970,7 +947,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
       name
       base_path
       (Keeper_state_machine.phase_to_string phase);
-    notify_state_change_observer ~base_path Membership_changed;
+    notify_state_change_observer ~base_path;
     Ok registered
 ;;
 
@@ -1041,16 +1018,16 @@ let remove_entry
    takes precedence over a non-cancellation cleanup error, which is logged. *)
 let finish_unregistration_cleanup ~base_path cleanup =
   match cleanup () with
-  | () -> notify_state_change_observer ~base_path Membership_changed
+  | () -> notify_state_change_observer ~base_path
   | exception (Eio.Cancel.Cancelled _ as cancelled) ->
     let backtrace = Printexc.get_raw_backtrace () in
-    (match notify_state_change_observer ~base_path Membership_changed with
+    (match notify_state_change_observer ~base_path with
      | () -> ()
      | exception Eio.Cancel.Cancelled _ -> ());
     Printexc.raise_with_backtrace cancelled backtrace
   | exception error ->
     let backtrace = Printexc.get_raw_backtrace () in
-    (match notify_state_change_observer ~base_path Membership_changed with
+    (match notify_state_change_observer ~base_path with
      | () -> ()
      | exception (Eio.Cancel.Cancelled _ as cancelled) ->
        let cancel_backtrace = Printexc.get_raw_backtrace () in
@@ -1173,7 +1150,7 @@ let restore_entry_if_absent_for_lifecycle token (entry : registry_entry) =
        loop ())) in
   (match result with
    | Entry_restored ->
-     notify_state_change_observer ~base_path:entry.base_path Membership_changed
+     notify_state_change_observer ~base_path:entry.base_path
    | Entry_restore_occupied _ | Entry_restore_invalid _
    | Entry_restore_lifecycle_reserved _ -> ());
   result

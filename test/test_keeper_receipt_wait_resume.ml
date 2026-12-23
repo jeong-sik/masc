@@ -239,6 +239,27 @@ let test_notify_resumes_the_waiting_task () =
     check int "the owned receipt got no stimulus" 0 (List.length (queued_receipt_hints config)))
 ;;
 
+let test_owned_delivery_survives_unreadable_automatic_wakes () =
+  with_workspace (fun ~sw ~clock config ->
+    let module Wake = Keeper_client_tool_outbox_wake in
+    let request_id = "kmsg-owner" in
+    let base_path = config.Workspace.base_path in
+    let task = start_waiting_task ~sw ~clock config ~request_ids:[ request_id ] in
+    List.iter (fun request_id ->
+      get (Outbox.retain ~origin:(Keeper_continuation_channel.unrouted "test receipt")
+             ~base_path ~keeper_name (receipt_for ~request_id)))
+      [ request_id; "unowned" ];
+    let directory = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    let path = Filename.concat directory Keeper_event_queue_persistence.snapshot_filename in
+    Fs_compat.save_file path "{broken";
+    check bool "the automatic notification reports its own failure" true
+      (Result.is_error (Wake.notify ~base_path ~keeper_name));
+    await ~clock task.finished;
+    check int "the owned conversation resumes once" 2 !(task.attempts);
+    check bool "the other result remains available" true
+      (outbox_has config ~viewer:Outbox.Unowned_only "unowned"))
+;;
+
 let test_arrived_is_safe_to_repeat () =
   with_workspace (fun ~sw ~clock config ->
     let request_id = "kmsg-repeated" in
@@ -808,6 +829,8 @@ let () =
     [ ( "arrival"
       , [ test_case "notify resumes the waiting task" `Quick
             test_notify_resumes_the_waiting_task
+        ; test_case "one broken automatic wake cannot block an owned receipt" `Quick
+            test_owned_delivery_survives_unreadable_automatic_wakes
         ; test_case "a repeated notice changes nothing" `Quick test_arrived_is_safe_to_repeat
         ; test_case "a task waits for every request it named" `Quick
             test_a_task_waits_for_every_request

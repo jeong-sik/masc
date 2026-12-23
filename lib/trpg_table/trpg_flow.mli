@@ -56,7 +56,9 @@ val ended_lines : t -> int -> (Trpg_log.line list, [> Addon_records.Log.error ])
 
 (** {1 Writing}
 
-    [Ok] holds the write and the table after it, and nothing is on disk yet. *)
+    [Ok] holds the write and the table after it, and nothing is on disk yet.
+    {!write} does not measure it again, so nothing else may be written in
+    between: the worker takes one call at a time. *)
 
 type ready = private { events : Trpg_event.t list; after : shown; writes : line }
 and line = private Plays | Designs of Trpg_design.line
@@ -76,7 +78,12 @@ and words =
   | Said of { premise : string; goal : string; ruleset : string }
   | From of Trpg_design.name  (** A proposal, whose words and ruleset it takes. *)
 
-val opens : t -> opening -> at:float -> (ready, [> error ]) result
+val opens : t -> opening -> seed:int -> at:float -> (ready, [> error ]) result
+(** [seed]: what the dice of the campaign come from. It has to be drawn, and
+    not worked out from the call: who plays knows the words that opened the
+    campaign, and would know every roll beforehand. It has to be long too:
+    the scores and the dice that come from it are shown. *)
+
 val declares : t -> seat:string -> ?round:int -> choice:int -> intent:string -> at:float -> unit -> (ready, [> error ]) result
 val closes : t -> ?round:int -> at:float -> unit -> (ready, [> error ]) result
 val sits : t -> Trpg_play.sitter -> at:float -> (ready, [> error ]) result

@@ -15,6 +15,7 @@ type t = {
   flow : Flow.t;
   max_reply_bytes : int;
   now : unit -> float;
+  seed : unit -> int;
   screen : unit -> Yojson.Safe.t;
   fsync : Unix.file_descr -> unit;
   mutable context : Yojson.Safe.t option;
@@ -72,12 +73,12 @@ let too_long package fits (shown : Flow.shown) ~receipt ~seconds =
     if List.for_all (fun caller -> fits (Reply.told (View.whole package shown ~tallies caller))) (unseated :: seats)
     then None else Some Tools.table
 
-let create ?(fsync = Unix.fsync) ~state (manifest : Manifest.t) ~now ~screen =
+let create ?(fsync = Unix.fsync) ~state (manifest : Manifest.t) ~now ~seed ~screen =
   let fits result = Lane_worker_reply.bytes result <= manifest.max_reply_bytes in
   let host = { Write.narrate = manifest.narrate; draw = manifest.draw;
                fits = (fun request -> fits (Reply.listing [ request ])) } in
   { package = manifest.package; flow = Flow.create state host (too_long manifest.package fits);
-    max_reply_bytes = manifest.max_reply_bytes; now; screen; fsync; context = None }
+    max_reply_bytes = manifest.max_reply_bytes; now; seed; screen; fsync; context = None }
 
 let rows worker (shown : Flow.shown) = Rows.rows shown ~tallies:(Rows.tallies shown) @ [ worker.screen () ]
 let fits ?id worker result = Lane_worker_reply.bytes ?id result <= worker.max_reply_bytes
@@ -145,7 +146,7 @@ let perform ?id worker writes request_id (action : Input.action) =
     let* () = Flow.write ~writes flow ready in
     Ok (receipt ready.after ready.events, output after) in
   match action with
-  | Open opening -> written (Flow.opens flow opening ~at)
+  | Open opening -> written (Flow.opens flow opening ~seed:(worker.seed ()) ~at)
   | Declare { seat; choice; intent } -> written (Flow.declares flow ~seat ~choice ~intent ~at ())
   | Close round -> written (Flow.closes flow ?round ~at ())
   | Sit sitter -> written (Flow.sits flow sitter ~at)
@@ -211,7 +212,7 @@ let keeper ?id worker value =
           Ok (View.whole worker.package shown ~tallies:(Rows.tallies shown) seat)
         | Turn { round; choice; intent } -> written seen (Flow.declares flow ~seat ~round ~choice ~intent ~at ())
         | Resolve round -> written seen (Flow.closes flow ~round ~at ())
-        | Open_campaign opening -> written seen (Flow.opens flow opening ~at)
+        | Open_campaign opening -> written seen (Flow.opens flow opening ~seed:(worker.seed ()) ~at)
         | Propose { premise; goal; ruleset; difficulty; reason } ->
           let* ready, name = Flow.proposes flow ~by:seat ~premise ~goal ~ruleset ~difficulty ~reason ~at in
           written (fun _ -> `Assoc [ "proposal", `String (Event.proposal_text name); "campaign", `Int name.for_campaign ])

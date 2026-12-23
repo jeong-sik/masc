@@ -117,8 +117,8 @@ let lane_event = function
 
 let recover_after ~(config : Workspace.config) ~actor (change : Keeper_gate_mode.change) =
   match change.current with
-  | Keeper_gate_mode.Manual | Keeper_gate_mode.Always_allow -> Recovery_not_requested
-  | Keeper_gate_mode.Auto_judge ->
+  | Keeper_gate_mode.Manual -> Recovery_not_requested
+  | Keeper_gate_mode.Auto_judge | Keeper_gate_mode.Always_allow ->
     (match Keeper_gate.request_operator_auto_judge_recovery ~base_path:config.base_path with
      | Ok report -> Recovery_completed report
      | Error detail ->

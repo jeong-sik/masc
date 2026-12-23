@@ -35,7 +35,7 @@ type review =
   ; target : Target.t
   ; writers : Writer.identity list
   ; facts : Writer.facts
-  ; policy : Law.verdict
+  ; answerer : Law.answerer
   }
 
 let read_facts ~keeper =
@@ -142,6 +142,28 @@ let classify turn ~identity_tool_index ~tool_name ~input () =
     | Unresolved -> Ok (Target.fixed Law.Writes_outside)
 ;;
 
+(* A guest's own turn is a person's to review even when the guest is also a
+   linked masc user, whose words would otherwise be the principal's. *)
+let judge_on turn =
+  match turn.sender with
+  | Guest _ | Refused | Unverified _ -> false
+  | Other_channel | Observation | Manager _ ->
+    Keeper_gate_auto_judge_queue.judge_reviews_outside_text
+      ~base_path:turn.config.base_path
+;;
+
+let rules turn =
+  Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root
+    ~keeper_name:turn.meta.name
+;;
+
+let account_fact facts team user = Writer.account_fact facts ~team ~user
+
+let answerer_of turn ~rules ~writers ~facts kind =
+  Law.answered_by Person.equal String.equal (Writer.managers facts) (judge_on turn)
+    turn.meta.name rules writers (account_fact facts) turn.principal kind
+;;
+
 type decision = Run | Reject of string | Ask of review
 
 let check ?before_review ?(approval_requested = false) turn ~identity_tool_index ~tool_name ~input =
@@ -153,9 +175,7 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
     | Refused | Unverified _ | Guest _ | Manager _ | Observation -> approval_requested
   in
   let keeper = turn.meta.name in
-  let rules =
-    Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root ~keeper_name:keeper
-  in
+  let rules = rules turn in
   let may_ask kind =
     Law.outward kind
     && match rules with
@@ -183,38 +203,46 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
         | Current turn, _ ->
           let writers = record turn in
           let facts = Lazy.force snapshot in
-          let fact team user = Writer.account_fact facts ~team ~user in
-          let policy =
-            Law.decide Person.equal String.equal keeper rules writers fact turn.principal kind
-          in
-          match policy with
-          | Law.Run when not bind_slack -> Run
-          | Law.Run | Law.Ask ->
+          let answerer = answerer_of turn ~rules ~writers ~facts kind in
+          match answerer with
+          | Law.No_question when not bind_slack -> Run
+          | Law.No_question | Law.Asks_judge | Law.Asks_person ->
             (match writers with
              | Law.Unrecorded ->
                Log.Keeper.warn ~keeper_name:keeper
                  "Outside action held. Restore this Keeper's writer record from backup \
                   or start an empty session under a new Keeper name. Existing history was preserved.";
                Reject "The session record is unavailable. The tool did not run."
-             | Recorded writers -> Ask { turn; tool_name; input; resolve; target; writers; facts; policy })
+             | Recorded _ when Writer.uncertain facts ->
+               Reject "The account records cannot be read right now. The tool did not run."
+             | Recorded writers ->
+               let writers =
+                 Law.asking_writers Person.equal (Writer.managers facts) (account_fact facts)
+                   turn.principal writers
+               in
+               Ask { turn; tool_name; input; resolve; target; writers; facts; answerer })
       in
       capture before_review
 ;;
 
+let answerer review = review.answerer
+
 let because review =
   let describe identity =
     match Writer.writer review.facts review.turn.principal identity with
-    | Writer.Principal -> None
+    | Writer.Principal | Writer.Manager -> None
     | Standing standing ->
       Some (Word.standing standing ^ " " ^ Yojson.Safe.to_string (Writer.identity_to_json identity))
   in
   let sources = String.concat ", " (List.filter_map describe review.writers) in
-  Printf.sprintf "Patchbay requires human approval for %s. Sources: %s"
+  Printf.sprintf "Patchbay requires approval for %s. Sources: %s"
     (Word.effect_name review.target.kind) sources
 ;;
 
 let approval_reason review ~ordinary =
-  match review.policy with Law.Ask -> because review | Law.Run -> ordinary
+  match review.answerer with
+  | Law.Asks_judge | Law.Asks_person -> because review
+  | Law.No_question -> ordinary
 ;;
 
 let slack_owner_registration review =
@@ -258,7 +286,9 @@ let scope review =
     ; "writers", writers
     ; "effect", `String (Word.effect_name review.target.kind)
     ; "route", Option.fold ~none:`Null ~some:Keeper_continuation_channel.to_yojson route
-    ] @ (match review.policy with Law.Ask -> [] | Law.Run -> ["ordinary_approval", `Bool true])
+    ] @ (match review.answerer with
+         | Law.Asks_judge | Law.Asks_person -> []
+         | Law.No_question -> ["ordinary_approval", `Bool true])
       @ (match turn.meta.current_task_id with
          | None -> []
          | Some task -> ["task", `String (Keeper_id.Task_id.to_string task)])
@@ -268,26 +298,45 @@ let scope review =
   `String (Keeper_approval_request_fingerprint.request_fingerprint private_scope)
 ;;
 
-let check_reviewer review reviewer =
+(* The parts of a question any answer must still find: the writers whose words
+   can ask, the sender and the destination. *)
+let still_asked review answered =
   let turn = review.turn in
   let grant = { Law.granted_record = review.writers; granted_principal = turn.principal } in
   let current = record turn in
   (* A revocation invalidates the question, even if the reviewer still manages this Keeper. *)
   let snapshot = lazy (facts turn) in
-  if not (Law.grant_applies Person.equal String.equal grant current turn.principal)
-  then Registry.Obsolete
-  else match sender_status turn snapshot with
+  match sender_status turn snapshot with
   | Pending why -> Registry.Verification_pending why
   | Changed -> Registry.Obsolete
   | Current turn ->
-    if not (Target.still_applies review.target (Result.to_option (review.resolve ())))
+    let facts = Lazy.force snapshot in
+    if Writer.uncertain facts
+    then Registry.Verification_pending Registry.Authority_snapshot
+    else if not
+              (Law.grant_applies Person.equal String.equal (Writer.managers facts)
+                 (account_fact facts) grant current turn.principal
+               && Target.still_applies review.target (Result.to_option (review.resolve ())))
     then Registry.Obsolete
-    else
-      Writer.review_status (Lazy.force snapshot) ~keeper:turn.meta.name
-        ~authority:(match turn.sender with
-          | Other_channel -> Keeper_manager
-          | Refused | Unverified _ | Guest _ | Manager _ | Observation -> Registered_slack_owner)
-        ~principal:turn.principal ~record:current reviewer
+    else answered turn ~record:current ~facts
+;;
+
+let check_reviewer review reviewer =
+  still_asked review (fun turn ~record ~facts ->
+    Writer.review_status facts ~keeper:turn.meta.name
+      ~authority:(match turn.sender with
+        | Other_channel -> Keeper_manager
+        | Refused | Unverified _ | Guest _ | Manager _ | Observation -> Registered_slack_owner)
+      ~record reviewer)
+;;
+
+(* The judge's answer holds only while the judge may still give it: a guest
+   who wrote since, or a mode now set to Manual, leaves the call to a person. *)
+let check_judge review =
+  still_asked review (fun turn ~record ~facts ->
+    match answerer_of turn ~rules:(rules turn) ~writers:record ~facts review.target.kind with
+    | Law.Asks_judge -> Registry.Authorized
+    | Law.Asks_person | Law.No_question -> Registry.Obsolete)
 ;;
 
 let accepts review reviewer = check_reviewer review reviewer = Registry.Authorized
@@ -304,11 +353,25 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
       [ "tool", `String review.tool_name
       ; "arguments", `String (redact (Yojson.Safe.to_string arguments))
       ; "fingerprint", `String (fingerprint review.input)
+      ; "effect", `String (Word.effect_name review.target.kind)
+        (* Where the text that can ask came from. A writer's standing can
+           change while an approval waits, and the queue matches on this
+           input, so which standing it is stays out of it. *)
+      ; ( "sources"
+        , `List
+            (List.map Writer.identity_kind review.writers
+             |> List.sort_uniq String.compare
+             |> List.map (fun kind -> `String kind)) )
       ; "scope", scope review
       ]
   in
   let request : Gate.request =
-    { keeper_name; base_path; operation = Gate.outside_text_gate_operation; input
+    { keeper_name; base_path; input
+    ; operation =
+        Gate.scoped_review_operation
+          (match review.answerer with
+           | Law.Asks_judge -> Judge_first
+           | Law.Asks_person | Law.No_question -> Person_only)
     ; call_summary = Some (redact (review.tool_name ^ " · " ^ because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id
@@ -316,20 +379,26 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
     ; sandbox_profile = None
     }
   in
-  let authorize ~reviewer ~approved_input =
-    if not (String.equal (fingerprint input) (fingerprint approved_input)) then Gate.Ineligible
-    else
-      match Person.of_string reviewer with
-      | Error _ -> Gate.Ineligible
-      | Ok person ->
-        match check_reviewer review (Law.Masc_person person) with
-        | Registry.Authorized -> Gate.Eligible
-        | Unauthorized | Obsolete -> Gate.Ineligible
-        | Verification_pending _ -> Gate.Unverified
+  let authorize ~answer ~approved_input =
+    let status =
+      if not (String.equal (fingerprint input) (fingerprint approved_input))
+      then Registry.Obsolete
+      else
+        match answer with
+        | Keeper_approval_queue_grant.Answered_by_judge -> check_judge review
+        | Keeper_approval_queue_grant.Answered_by_person reviewer ->
+          (match Person.of_string reviewer with
+           | Error _ -> Registry.Unauthorized
+           | Ok person -> check_reviewer review (Law.Masc_person person))
+    in
+    match status with
+    | Registry.Authorized -> Gate.Eligible
+    | Unauthorized | Obsolete -> Gate.Ineligible
+    | Verification_pending _ -> Gate.Unverified
   in
   let decide ?cycle_grant () =
     match sender_status turn (lazy (facts turn)) with
-    | Current _ -> Gate.decide_human ?cycle_grant ~authorize request
+    | Current _ -> Gate.decide_review ?cycle_grant ~authorize request
     | Changed -> Error Gate.Authority_changed
     | Pending _ -> Error Gate.Authority_unverified
   in
@@ -345,11 +414,11 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
   | Ok (Gate.Allow _) -> Agent_core.Hooks.Continue
   | Ok (Gate.Deferred { approval_id; _ }) ->
     on_deferred ~approval_id:(Some approval_id);
-    Agent_core.Hooks.Block "Waiting for human approval. The tool did not run."
+    Agent_core.Hooks.Block "Waiting for approval. The tool did not run."
   | Error Gate.Authority_unverified ->
     Agent_core.Hooks.Block "Reviewer records could not be verified. The tool did not run."
   | Ok (Gate.Unavailable _) | Error (Wrong_operation | Approval_not_applicable | Authority_changed) ->
-    Agent_core.Hooks.Block "Human approval could not be verified. The tool did not run."
+    Agent_core.Hooks.Block "The approval could not be verified. The tool did not run."
 ;;
 
 let before_call turn ~identity_tool_index ~on_review (event : Agent_core.Hooks.hook_event) =

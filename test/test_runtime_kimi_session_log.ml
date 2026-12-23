@@ -967,7 +967,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
         in
         Eio.Switch.run (fun sw ->
           let client =
-            match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg () with
+            match Runtime_acp_client.start ~sw ~proc_mgr ~clock ~config:cfg ~keeps_session:true () with
             | Ok c -> c
             | Error err -> failf "start failed: %s" (Runtime_acp_client.error_to_string err)
           in

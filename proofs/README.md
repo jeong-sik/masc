@@ -116,7 +116,7 @@ the product.
 | [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
 | [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
 | [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue.ml`, `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
-| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's |
+| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result |
 | [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
 | [`radio_clock`](radio_clock/) | With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare Python choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. The Python clock controls audio. |
 | [`shadow_comparison`](shadow_comparison/) | `Radio_clock_wire.assess_with_material` replays a recorded candidate before considering the observed choice or its explanations. A timed match also needs the material due in that occurrence. `addons/radio/clock-material.toml` classifies starts for the worker and report. |
@@ -130,6 +130,7 @@ the product.
 | [`machine_pad`](machine_pad/) | Who may move the shared DOS machine. Whoever moves a machine that nobody holds takes the pad, and nobody else's call takes it from a player who can still play. A fact that the host cannot read never frees a pad. Extracted to `lib/machine_pad_laws/machine_pad_laws.{ml,mli}`; [`machine_addon_host.ml`](../lib/machine_addon_host.ml) asks `check` with the facts that [`keeper_machine_controller_authority.ml`](../lib/keeper/keeper_machine_controller_authority.ml) reads, [`dos_addon_worker.ml`](../lib/dos_worker/dos_addon_worker.ml) asks `recheck` before the machine moves, [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) keeps the pad, and the play page ([`server_routes_http_routes_play_page.ml`](../lib/server/server_routes_http_routes_play_page.ml)) offers a key when `screen_for` says that it would work. |
 | [`machine_saves`](machine_saves/) | The saves of the DOS and the MSX machine. Nothing is deleted or restored without its name, and a call with a word that nobody knows does nothing. A new save stays under the limit, and deleting as many as the refusal says makes room for one. Reading the list to its last page shows every save once, when none is written in between. Extracted to `lib/machine_saves_laws/machine_saves_laws.{ml,mli}`; [`lib/machine_checkpoint/machine_checkpoint.ml`](../lib/machine_checkpoint/machine_checkpoint.ml) reads the call and the directory, and writes and removes the files. |
 | [`dos_saves`](dos_saves/) | What the shared DOS machine may write over, and what a restart brings back. A save leaves both autosave files only when the game that wrote it goes on, or when the caller who started another game agreed. This holds when any write fails and when the server goes down in the middle. A game that somebody ejected does not come back. Extracted to `lib/dos_save_laws/dos_save_laws.{ml,mli}`; [`dos_lane.ml`](../lib/dos_lane/dos_lane.ml) reads the files, carries out each plan and says how each deed went, and [`dos_machine_tools.ml`](../lib/dos_tools/dos_machine_tools.ml) asks which slots a caller may write. |
+| [`music_timeline`](music_timeline/) | Which events of a song sound in the next frames, and where the song is then. A pass through the song or through its repeated part sounds every event of it once, on its own frame, at any speed. Asking for the frames in parts gives the same as asking for all of them, and a change of speed loses nothing. Extracted to `lib/music_timeline_laws/music_timeline_laws.{ml,mli}`. [`tools/music-rules`](../tools/music-rules/) compiles it into a JavaScript module for the page's audio thread and compares the answers of the two. No page loads the module yet: it is stage 0 of [the player of our own](../docs/rfc/RFC-music-plays-through-a-player-of-our-own.md). |
 | [`lane_action`](lane_action/) | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` uses `worker_status` to report transfers and their results |
 | [`lane_host_progress`](lane_host_progress/) | [The installation loop](../lib/lane_addon/lane_addon_runtime.ml) uses `advance` for events, `take` for dispatch and `refresh_dependents` before reading. A streaming walk owes publication of accepted results until the owner takes them or retires. Only the last read triggers automatic downstream refresh. A worker that can sample batches reads. The [host cycle tests](../test/test_lane_addon_host_cycle.ml) check committed rows and the Patchbay callback with a blocked peer, including a sampling reader joining during a read. Worker acceptance, durable writes and fiber scheduling are outside the proof. |
 | [`msx_play`](msx_play/) | What the shared MSX machine does with keys and with the disk in its drive. The keys of a call all go down or none does, and none stays down. What a game wrote on a disk is there when that disk comes back. The disk is changed only after the game from before the change was written to the backup. The board hears of a game only when it was not in the machine. Extracted to `lib/msx_play_laws/msx_play_laws.{ml,mli}`; [`lib/msx_lane/msx_lane.ml`](../lib/msx_lane/msx_lane.ml) moves the machine, writes the files, and lets the keys up when a write fails. |
@@ -1252,47 +1253,6 @@ runs the host through a receipt that settles late and then through an edit.
 `test_a_patch_saved_while_a_result_goes_out` runs the host with `walk_exits`
 and saves the patch after the host has read it and before the result goes out.
 
-### Which runtime client runs a walk
-
-The Runtime part of `PatchWalkLaws.v` is for
-`docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md`. `walk_hook` and
-`admits_walk` are extracted, and what a client does with a call is a
-proof-only model. `Runtime_execution.own_tools_closed` calls `admits_walk`.
-No OCaml code calls `walk_hook` yet. A tool that a runtime client brings
-itself is in one of four states for a run: off, asked, session or unasked.
-A call is of a tool MASC supplies or of a tool of the client's own.
-`walk_hook` allows a supplied
-tool the stage holds and refuses every other call, a tool of the client's
-own without reading its name
-(`the_walk_hook_allows_exactly_what_the_stage_holds`). `admits_walk` admits
-a client that has no unasked tool.
-
-A client may ask its hook before a supplied tool too. On such a client a
-held tool runs while the hook answers
-(`a_held_tool_runs_while_the_hook_answers`), and with the hook down only
-session tools run
-(`with_the_hook_down_a_client_that_asks_runs_only_session_tools`).
-`an_admitted_client_runs_only_held_and_session_calls` holds with the hook
-up or down. `an_admitted_run_reaches_out_only_through_held_calls` restricts
-it to the calls that can reach outside the session. `admission_is_exact`
-gives the converse.
-
-Each bug model breaks one of those laws: a client that runs the call when
-its hook gives no answer, an admission that counts an unasked tool as
-closed, a hook that refuses every call, a hook that allows every supplied
-tool, and a hook that refuses by a list of names.
-
-The model takes each tool's state as given and speaks of calls only. These
-are outside the proof: reading the states from the client that runs, that
-the hook can tell a supplied tool's call from a call of the client's own,
-that a session tool stays inside its session, and what a client keeps or
-starts outside the calls of a run. `Runtime_execution` does not list a
-client's tools: it hands `admits_walk` one entry that stands for every
-tool of the client's own but its session tools, asked when it reads each
-of them as off or asked and unasked otherwise. The answer is the client's
-only when that reading is right. Which lane candidate runs a walk is
-decided in OCaml and is not modelled here.
-
 ### Failure progress
 
 A group check fails with the steps that failed. A Task rejection can list
@@ -2163,6 +2123,20 @@ The original producer need not be the recipient of an explicit transfer.
 The adapter checks typed fields and post identity. Equality, normalization,
 clock observations and the route lookup are OCaml inputs. Exact transfer
 replay preserves a prior binding without attempting a new insertion.
+
+`WakeBatch` in [EventQueueTransitionLaws](event_queue_transition/EventQueueTransitionLaws.v)
+admits tool result hints in discovery order. Its extracted scan skips known
+identities and stops at the first unseen item beyond capacity. The selected
+identities are distinct, preserve order and fit the remaining room. A retry
+can repair a missed signal even when nothing fits. `signal_iff` uses the
+whole input and the original pending set for that decision. A result in
+the transition outbox alone cannot signal.
+
+The OCaml adapter indexes both pending and transitioning deliveries by
+their admission identity and supplies available capacity. The proofs
+assume faithful set membership and insertion. Persistence, owner locking,
+memory publication and client acknowledgement remain separate operations.
+The wake grants no authority to consume a receipt.
 
 `Verdict` in `event_queue_transition` folds all observations for one Keeper
 and one post. Only absence permits insertion. One exact pending source permits

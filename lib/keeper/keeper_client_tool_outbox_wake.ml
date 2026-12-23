@@ -64,10 +64,118 @@ let notify_error_to_string = function
 
 let failed result = Result.map_error (fun detail -> Notify_failed detail) result
 
-(* The shutdown waits for admitted intake. Take the snapshot and publish
-   its channel pointers in that same intake, so no pointer can outlive a
-   purge and enter the next Keeper's queue. *)
-let enqueue_receipts ~base_path ~keeper_name intake_token =
+module Outbox = Keeper_client_tool_outbox
+module Ids = Set_util.StringSet
+
+(* The outbox owns delivery. A failed autonomous turn can retire only
+   the right of its particular inputs to start another turn on their own.
+   A new turn, including an Owner's turn, still carries the original bytes. *)
+type automatic_wakes = { unowned : Outbox.snapshot; held : Ids.t }
+
+let eligible view ~receipt_id =
+  not (Ids.mem receipt_id view.held)
+  && Outbox.contains_receipt view.unowned ~receipt_id
+;;
+
+let read_wakes ~base_path ~keeper_name ~prune =
+  let* unowned = Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Unowned_only in
+  let held =
+    match Keeper_registry.get ~base_path keeper_name with
+    | None -> Ids.empty
+    | Some entry ->
+      let cell = entry.held_result_wakes in
+      let held = Atomic.get cell in
+      if not prune || Ids.is_empty held then held
+      else (
+        (* Only discovery, under the wake lock, can retire a hold.
+           Consumed results and owned results have no automatic wake. *)
+        let pending = Ids.filter (fun receipt_id ->
+            Outbox.contains_receipt unowned ~receipt_id) held in
+        if pending != held then Atomic.set cell pending;
+        pending)
+  in
+  Ok { unowned; held }
+;;
+
+let automatic_wakes ~base_path ~keeper_name =
+  read_wakes ~base_path ~keeper_name ~prune:false
+;;
+
+(* A closing tool reaches a Terminal_effect case only for a post-effect
+   or unknown outcome. A proven pre-effect refusal is Contract_violation.
+   An unavailable attempt observation alone does not prove dispatch. *)
+let stops_automatic_replay : Keeper_runtime_failure_route.route -> bool = function
+  | Wait_for_stated_release _ | Retry_after_observed _ | Rotate_now _ -> false
+  | Exhausted_visible_alive { terminal } ->
+    match terminal with
+    | Provider_attempt_effect_fenced Fenced_effect_attempted
+    | Tool_correction_lost Fenced_effect_attempted
+    | Terminal_effect_dependency_unavailable | Terminal_effect_policy_rejection
+    | Terminal_effect_runtime_failure | Terminal_effect_workflow_rejection
+    | Terminal_effect_operator_cancelled -> true
+    | Provider_attempt_effect_fenced Fenced_observation_unavailable
+    | Tool_correction_lost Fenced_observation_unavailable
+    | Deterministic_request | Session_claim_refused | Transcript_refused
+    | Contract_violation | Protocol_error | Config_mismatch | Provider_integration
+    | Unmodeled_empty_completion | Internal_opaque -> false
+;;
+
+let selected_result (selection : Keeper_event_queue_state.pending_selection) =
+  match selection.source.payload with
+  | Tool_result_ready { tr_receipt_id; _ } -> Some tr_receipt_id
+  | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+  | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
+  | Delegate_completed _ | Composition_completed _ | Fork_completed _
+  | Check_run_finished _ | Task_outcome _ | Patchbay_event _ -> None
+;;
+
+(* Serialize a hold with discovery from its outbox read through enqueue.
+   There is no second store to commit on the failure path. The exact lane
+   that attempted the effect owns the set, even if a same-name Keeper has
+   already taken over. Discovery takes this lock inside its intake. A failed
+   turn takes only this lock, so it never waits for an intake to open. *)
+module Base = Keeper_registry_types.Registry_base_path
+
+let with_wake_lock ~owner ~keeper_name f =
+  let base_path = Base.to_string owner in
+  let* path = Keeper_official_client_paths.outbox_dir ~base_path ~keeper_name in
+  Ok (Keeper_receipt_admission.with_lock ~path f)
+;;
+
+let after_failure ~(entry : Keeper_registry.registry_entry) ~route ~selections =
+  if not (stops_automatic_replay route) then Ok ()
+  else
+    match List.filter_map selected_result selections with
+    | [] -> Ok ()
+    | ids ->
+      with_wake_lock ~owner:(Base.of_entry entry) ~keeper_name:entry.name (fun () ->
+        let held = entry.held_result_wakes in
+        Atomic.set held (List.fold_left (fun acc id -> Ids.add id acc) (Atomic.get held) ids))
+;;
+
+(* Every eligible receipt is committed in one queue transaction. *)
+let enqueue_unowned ~intake_token ~base_path ~keeper_name =
+  let* view = read_wakes ~base_path ~keeper_name ~prune:true in
+  let snapshot = view.unowned in
+  let rec collect acc = function
+    | [] -> Ok (List.rev acc)
+    | id :: rest when Ids.mem id view.held -> collect acc rest
+    | receipt_id :: rest ->
+      let* tr_channel = Outbox.receipt_origin snapshot ~receipt_id in
+      collect ({ Keeper_event_queue.tr_receipt_id = receipt_id; tr_channel } :: acc) rest
+  in
+  let* results = collect [] (Outbox.receipt_ids snapshot) in
+  match results with
+  | [] -> Ok { Keeper_event_queue_state.wake_pending = false; deferred = false }
+  | _ :: _ ->
+    Keeper_registry_event_queue.enqueue_tool_results ~intake_token ~base_path keeper_name results
+;;
+
+(* The shutdown waits for admitted intake. Read the stored name, take the
+   snapshot and publish its channel pointers in that same intake, so no
+   pointer can outlive a purge and enter the next Keeper's queue. *)
+let discover ~base_path ~keeper_name intake_token =
   let config = Workspace.default_config base_path in
   let* meta = Keeper_meta_store.read_effective_meta config keeper_name |> failed in
   match meta with
@@ -76,48 +184,40 @@ let enqueue_receipts ~base_path ~keeper_name intake_token =
     Error (Notify_failed "the stored Keeper name does not match the receipt queue")
   | Some meta when not (route_can_consume meta) -> Ok `No_route
   | Some _ ->
-    (* A stimulus asks any run to read the receipt, so it covers only the
-       receipts no execution owns. *)
-    let* snapshot =
-      Keeper_client_tool_outbox.load ~base_path ~keeper_name
-        ~viewer:Keeper_client_tool_outbox.Unowned_only |> failed in
-    let receipt_ids = Keeper_client_tool_outbox.receipt_ids snapshot in
-    let* () = List.fold_left (fun acc receipt_id ->
-      let* () = acc in
-      (* The channel is the receipt's own origin, so every notify of one
-         receipt builds the same payload and the queue keeps one row. *)
-      let* tr_channel =
-        Keeper_client_tool_outbox.receipt_origin snapshot ~receipt_id |> failed in
-      let stimulus : Keeper_event_queue.stimulus =
-        {post_id="keeper-tool-result:" ^ receipt_id;
-         urgency=Immediate;arrived_at=Time_compat.now ();
-         payload=Tool_result_ready {tr_receipt_id=receipt_id; tr_channel}} in
-      (* A queue turn-start is not receipt delivery. Unlike once-delivery,
-         pending/outbox dedup permits notification again after a refused or
-         failed model turn, until that client ACKs its actual snapshot. *)
-      match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-          ~intake_token ~base_path keeper_name stimulus with
-      | Keeper_registry_event_queue.Stimulus_enqueued | Stimulus_already_present -> Ok ()
-      (* The receipt stays in the outbox until its client ACKs it, so the
-         first pass after the shutdown releases the intake notifies it. *)
-      | Stimulus_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
-      | Stimulus_storage_error detail -> Error (Notify_failed detail))
-        (Ok ()) receipt_ids in
-    Ok (`Ready (not (List.is_empty receipt_ids)))
+    let queued =
+      with_wake_lock ~owner:(Base.of_input_exn base_path) ~keeper_name (fun () ->
+        enqueue_unowned ~intake_token ~base_path ~keeper_name)
+    in
+    Ok (`Ready (Result.join queued))
+;;
 
 let notify ~base_path ~keeper_name =
   match Keeper_shutdown_intake_fence.run_durable_intake_if_open ~base_path ~keeper_name
-          (enqueue_receipts ~base_path ~keeper_name) with
+          (discover ~base_path ~keeper_name) with
   | Intake_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
   | Intake_committed (Error error) -> Error error
   | Intake_committed (Ok `No_route) -> Ok ()
-  | Intake_committed (Ok (`Ready has_hints)) ->
+  | Intake_committed (Ok (`Ready queued)) ->
     (* The live hint and Owner command run after intake is released. *)
-    if has_hints then wake_hint ~base_path ~keeper_name;
+    let queued =
+      match queued with
+      | Error _ as error -> error
+      | Ok { Keeper_event_queue_state.wake_pending; deferred } ->
+        (* The signal can be lost after commit. Every replay repairs it
+           for matching pending rows, even when no new row fits. *)
+        if wake_pending then wake_hint ~base_path ~keeper_name;
+        if deferred then Error Keeper_event_queue_state.capacity_error else Ok ()
+    in
     (* A receipt an execution owns is not offered to any run, so it gets no
        stimulus. The Owner is told instead, and it starts the execution's
-       claim. *)
-    Keeper_receipt_wait_resolution.arrived ~base_path ~keeper_name |> failed
+       claim. A failure to queue the other receipts does not decide whether
+       that execution may resume its wait. *)
+    match queued, Keeper_receipt_wait_resolution.arrived ~base_path ~keeper_name with
+    | Ok (), informed -> failed informed
+    | Error detail, Ok () -> Error (Notify_failed detail)
+    | Error detail, Error other ->
+      Error (Notify_failed (detail ^ "; owner notice: " ^ other))
+;;
 
 type settle_lost_waits = base_path:string -> keeper_name:string -> (unit, string) result
 

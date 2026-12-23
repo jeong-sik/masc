@@ -8,8 +8,9 @@ type t
 
 val create :
   ?fsync:(Unix.file_descr -> unit) -> state:string -> Manifest.t -> now:(unit -> float) ->
-  screen:(unit -> Yojson.Safe.t) -> t
-(** [screen]: the row that says where the table's screen is. *)
+  seed:(unit -> int) -> screen:(unit -> Yojson.Safe.t) -> t
+(** [seed]: drawn anew for each campaign that opens.
+    [screen]: the row that says where the table's screen is. *)
 
 val flow : t -> Trpg_table.Flow.t
 

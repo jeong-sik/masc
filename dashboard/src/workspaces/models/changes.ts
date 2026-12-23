@@ -44,12 +44,15 @@ export type Change =
       readonly max_context: number | null
       readonly tools_support?: boolean
       readonly efforts?: readonly string[]
+      readonly images_support?: boolean
     }
   | { readonly change: 'set_account'; readonly account: string; readonly enabled?: boolean; readonly label?: string; readonly max_concurrent?: number }
   | { readonly change: 'set_context_cap'; readonly tokens: number | null }
   /** `steps: null` lets the job go by the default order, and `max_output_tokens: null` takes its limit away. */
   | { readonly change: 'set_job'; readonly job: string; readonly steps?: readonly StepBody[] | null; readonly enabled?: boolean; readonly max_output_tokens?: number | null }
   | { readonly change: 'set_media'; readonly seat: SeatName; readonly step: StepBody | null }
+  /** With `with_steps` the steps only this account answers go too. Without it each of them is a refusal. */
+  | { readonly change: 'disconnect_account'; readonly account: string; readonly with_steps: boolean }
 
 /** A step as a write sends it. The request values go back as they came, whether or not a person can edit them here. */
 export function stepBody(step: ModelStep): StepBody {

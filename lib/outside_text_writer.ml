@@ -17,6 +17,7 @@ let slack_writer ~team_id ~user_id ~bot_id : identity =
 ;;
 
 type facts =
+  | Accounts_off
   | Unread
   | Uncertain of Authz_zone.uncertain
   | Snapshot of
@@ -29,14 +30,15 @@ let state_of (trusted : Authz_zone.trusted) = (trusted :> Authz_zone.snapshot).A
 
 let read_facts environment ~keeper =
   match environment with
-  | Runtime_account_access.No_keeper_access | Runtime_account_access.Test_operator_access -> Unread
+  | Runtime_account_access.No_keeper_access -> Unread
+  | Runtime_account_access.Test_operator_access -> Accounts_off
   | Runtime_account_access.Multi_account_zone zone ->
     (match Authz_zone.read zone with
      | Error why -> Uncertain why
      | Ok trusted ->
        (match (state_of trusted).Authz_state.mode with
         | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
-          Unread
+          Accounts_off
         | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) ->
           Snapshot
             { trusted
@@ -86,35 +88,61 @@ let account_fact_for trusted ~keeper ~team ~user : person Laws.account_fact =
 
 let account_fact facts ~team ~user : person Laws.account_fact =
   match facts with
-  | Unread | Uncertain _ -> Laws.Not_read
+  | Accounts_off | Unread | Uncertain _ -> Laws.Not_read
   | Snapshot { installed; _ } when not (Lazy.force installed) -> Laws.Not_read
   | Snapshot { trusted; keeper; _ } ->
     account_fact_for trusted ~keeper ~team ~user
 ;;
 
+let manages state ~keeper person =
+  Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
+    ~scope:Keeper_access_scope.Private_mutate ~keeper
+;;
+
+(* Who may order the Keeper is read from the records, not from who opened the
+   turn. Records that could not be read name no manager, so the words keep
+   their standing. The console is the operator of an installation without
+   accounts; with accounts on, its old text names no person to look up. *)
+let managers facts : person Laws.managers =
+  match facts with
+  | Accounts_off ->
+    { Laws.person_manages = (fun (_ : person) -> false); console_manages = true }
+  | Snapshot { trusted; keeper = Some engine; installed = (_ : bool Lazy.t) } ->
+    { Laws.person_manages =
+        manages (state_of trusted) ~keeper:(Authz_types.Engine_name.to_string engine)
+    ; console_manages = false
+    }
+  | Snapshot { keeper = None; _ } | Unread | Uncertain _ ->
+    { Laws.person_manages = (fun (_ : person) -> false); console_manages = false }
+;;
+
 type writer =
   | Principal
+  | Manager
   | Standing of Laws.standing
 
 let writer facts principal identity =
-  match
-    Laws.standing_of Authz_types.User_id.equal
-      (fun team user -> account_fact facts ~team ~user)
-      principal identity
-  with
-  | None -> Principal
+  let same_person = Authz_types.User_id.equal in
+  let fact team user = account_fact facts ~team ~user in
+  match Laws.standing_of same_person (managers facts) fact principal identity with
   | Some standing -> Standing standing
+  | None -> if Laws.same_as same_person fact principal identity then Principal else Manager
+;;
+
+let uncertain = function
+  | Uncertain (_ : Authz_zone.uncertain) -> true
+  | Accounts_off | Unread | Snapshot _ -> false
 ;;
 
 let observation_current facts ~keeper route =
   match facts with
-  | Unread | Uncertain _ -> false
+  | Accounts_off | Unread | Uncertain _ -> false
   | Snapshot { trusted; _ } -> Slack_sender_access.observation_current trusted ~keeper route
 ;;
 
 let slack_admission facts ~keeper route =
   match facts with
-  | Unread -> Slack_sender_access.No_access_environment
+  | Accounts_off | Unread -> Slack_sender_access.No_access_environment
   | Uncertain why -> Slack_sender_access.Zone_uncertain why
   | Snapshot { trusted; _ } -> Slack_sender_access.judge_saved_route trusted ~keeper route
 ;;
@@ -123,7 +151,7 @@ let linked_sender facts ~sender_team_id ~sender_user_id =
   match facts, Slack_sender_access.account ~sender_team_id ~sender_user_id with
   | Snapshot { trusted; _ }, Some (team_id, slack_user_id) ->
     Result.to_option (Authz_slack_link.owner trusted ~team_id ~slack_user_id)
-  | (Unread | Uncertain _), _ | Snapshot _, None -> None
+  | (Accounts_off | Unread | Uncertain _), _ | Snapshot _, None -> None
 ;;
 
 type slack_review_authority =
@@ -131,11 +159,6 @@ type slack_review_authority =
   | Not_slack_owner
   | Slack_app_verifying
   | Authority_unavailable
-
-let manages state ~keeper person =
-  Keeper_access.check ~state ~caller:(Keeper_access.Slack_linked_person person)
-    ~scope:Keeper_access_scope.Private_mutate ~keeper
-;;
 
 let registered_owner facts ~keeper =
   match facts with
@@ -146,7 +169,7 @@ let registered_owner facts ~keeper =
      | Some (binding, owner) when manages state ~keeper owner.owner ->
        Some (Authz_record.Hash.to_hex binding.owner_link, owner.owner)
      | Some _ | None -> None)
-  | Snapshot _ | Unread | Uncertain _ -> None
+  | Snapshot _ | Accounts_off | Unread | Uncertain _ -> None
 ;;
 
 let slack_owner_registration facts ~keeper =
@@ -155,7 +178,7 @@ let slack_owner_registration facts ~keeper =
 
 let slack_review_authority facts ~keeper reviewer =
   match facts with
-  | Unread -> Not_slack_owner
+  | Accounts_off | Unread -> Not_slack_owner
   | Uncertain _ -> Authority_unavailable
   | Snapshot _ ->
     match registered_owner facts ~keeper with
@@ -176,7 +199,7 @@ let slack_review_authority facts ~keeper reviewer =
 
 type review_authority = Keeper_manager | Registered_slack_owner
 
-let review_status facts ~keeper ~authority ~principal ~record reviewer =
+let review_status facts ~keeper ~authority ~record reviewer =
   match authority, facts with
   | Registered_slack_owner, _ ->
     (match slack_review_authority facts ~keeper reviewer with
@@ -185,63 +208,47 @@ let review_status facts ~keeper ~authority ~principal ~record reviewer =
      | Slack_app_verifying -> Laws.Verification_pending Slack_verification
      | Authority_unavailable -> Laws.Verification_pending Authority_snapshot)
   | Keeper_manager, Uncertain _ -> Laws.Verification_pending Authority_snapshot
-  | Keeper_manager, Unread -> Laws.Unauthorized
-  | Keeper_manager, Snapshot { trusted; _ } ->
-    let state = state_of trusted in
-    let manages = manages state ~keeper in
-    let linked_users person =
-      Some
-        (Authz_state.slack_links_of state person
-         |> List.map (fun (_, (link : Authz_slack_link_state.link)) ->
-           Authz_types.Slack_user_id.to_string link.slack_user_id))
-    in
-    let person =
-      match reviewer with
-      | Laws.Masc_person person -> Some person
-      | Laws.Slack_account (Some team, user) ->
-        (match account_fact facts ~team ~user with
-         | Laws.Linked (person, true) -> Some person
-         | Laws.Linked (_, false) | Laws.Admitted_guest | Laws.No_grant | Laws.Not_read -> None)
-      | Laws.Slack_account (None, _) | Laws.Discord_account _ | Laws.Operator_console
-      | Laws.Bot_app _ | Laws.Web_domain _ | Laws.Addon_output _ | Laws.Workspace
-      | Laws.Unknown_writer -> None
-    in
-    (* Comparing an authenticated manager to old Slack authors needs their
-       personal links even without an open bot. *)
-    let authorship team user = account_fact_for trusted ~keeper:None ~team ~user in
-    match person with
-    | Some person when manages person ->
-      if Laws.answer_accepted Authz_types.User_id.equal String.equal manages authorship linked_users
-           principal record reviewer
-      then Laws.Authorized
-      else Laws.Unauthorized
-    | None | Some _ -> Laws.Unauthorized
+  | Keeper_manager, (Accounts_off | Unread | Snapshot _) ->
+    let fact team user = account_fact facts ~team ~user in
+    if Laws.answer_accepted (managers facts) fact record reviewer
+    then Laws.Authorized
+    else Laws.Unauthorized
 ;;
 
 let writer_label = function
   | Principal -> "principal"
+  | Manager -> "manager"
   | Standing standing -> Outside_text_vocabulary.standing standing
 ;;
 
-let identity_to_json : identity -> Yojson.Safe.t = function
-  | Laws.Slack_account (team, user) ->
-    let team = match team with Some team -> `String team | None -> `Null in
-    `Assoc [ "kind", `String "slack_account"; "team", team; "user", `String user ]
-  | Laws.Discord_account user ->
-    `Assoc [ "kind", `String "discord_account"; "user", `String user ]
-  | Laws.Masc_person person ->
-    `Assoc
-      [ "kind", `String "masc_person"
-      ; "person", `String (Authz_types.User_id.to_string person)
-      ]
-  | Laws.Operator_console -> `Assoc [ "kind", `String "operator_console" ]
-  | Laws.Bot_app app -> `Assoc [ "kind", `String "bot_app"; "app", `String app ]
-  | Laws.Web_domain domain -> `Assoc [ "kind", `String "web_domain"; "domain", `String domain ]
-  | Laws.Addon_output (package, output) ->
-    `Assoc
-      [ "kind", `String "addon_output"; "package", `String package; "output", `String output ]
-  | Laws.Workspace -> `Assoc [ "kind", `String "workspace" ]
-  | Laws.Unknown_writer -> `Assoc [ "kind", `String "unknown" ]
+let identity_kind : identity -> string = function
+  | Laws.Slack_account _ -> "slack_account"
+  | Laws.Discord_account _ -> "discord_account"
+  | Laws.Masc_person _ -> "masc_person"
+  | Laws.Operator_console -> "operator_console"
+  | Laws.Bot_app _ -> "bot_app"
+  | Laws.Web_domain _ -> "web_domain"
+  | Laws.Addon_output _ -> "addon_output"
+  | Laws.Workspace -> "workspace"
+  | Laws.Unknown_writer -> "unknown"
+;;
+
+let identity_to_json (identity : identity) : Yojson.Safe.t =
+  let fields : (string * Yojson.Safe.t) list =
+    match identity with
+    | Laws.Slack_account (team, user) ->
+      let team = match team with Some team -> `String team | None -> `Null in
+      [ "team", team; "user", `String user ]
+    | Laws.Discord_account user -> [ "user", `String user ]
+    | Laws.Masc_person person ->
+      [ "person", `String (Authz_types.User_id.to_string person) ]
+    | Laws.Bot_app app -> [ "app", `String app ]
+    | Laws.Web_domain domain -> [ "domain", `String domain ]
+    | Laws.Addon_output (package, output) ->
+      [ "package", `String package; "output", `String output ]
+    | Laws.Operator_console | Laws.Workspace | Laws.Unknown_writer -> []
+  in
+  `Assoc (("kind", `String (identity_kind identity)) :: fields)
 ;;
 
 let identity_of_json (json : Yojson.Safe.t) : (identity, string) result =

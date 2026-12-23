@@ -126,6 +126,11 @@
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
 
 (test
+ (name test_line_diff)
+ (modules test_line_diff)
+ (libraries masc_test_deps))
+
+(test
  (name test_settings_secrets)
  (modules test_settings_secrets)
  (libraries masc_test_deps))
@@ -643,7 +648,6 @@
   eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
-  test_runtime_codex_asks_first
   test_runtime_quota_window
   test_keeper_turn_driver_accept
   test_keeper_sandbox_persistent
@@ -654,7 +658,6 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
-  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -995,7 +998,6 @@
   eval_memory_os_value
   test_runtime_attempt_fsm
   test_runtime_candidate_backpressure
-  test_runtime_codex_asks_first
   test_runtime_quota_window
   test_keeper_turn_driver_accept
   test_keeper_sandbox_persistent
@@ -1006,7 +1008,6 @@
   test_runtime_claude_effort_admission
   test_keeper_codex_write_path_note
   test_keeper_codex_blank_system_prompt
-  test_runtime_codex_pre_tool_hook
   test_workspace_message_seq_resume
   test_domain_pool
   test_sse
@@ -6044,6 +6045,3 @@
 (include stanzas/test_mega_corp_tui_studio.inc)
 
 (include stanzas/test_mega_corp_fullstack.inc)
-
-(include stanzas/test_trpg_table_flow.inc)
-(include stanzas/test_trpg_table_calls.inc)

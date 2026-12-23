@@ -592,6 +592,16 @@ epic = 5000
 let skill_md text = "---\nname: mine\ndescription: Fixture\n---\n" ^ text ^ "\n"
 
 let test_a_preset_with_a_persons_words () =
+  let coming =
+    with_place (fun first ->
+      List.iter
+        (fun name ->
+          ok
+            "preset"
+            (Masc.Prompt_preset.save ~base_path:first.base { preset with name }))
+        [ "theirs"; "unstarted" ];
+      (captured first [ Item.Presets ]).bundle)
+  in
   with_place (fun place ->
     Masc_test_rbac_fixture.with_fixture
       ~base_path:place.base
@@ -627,7 +637,19 @@ let test_a_preset_with_a_persons_words () =
           names
           "the others are named"
           [ "presets/theirs"; "presets/unlisted" ]
-          (List.sort String.compare (left_out receipt Bundle.Persons_own))))
+          (List.sort String.compare (left_out receipt Bundle.Persons_own));
+        save { preset with name = "unstarted"; instructions = [ "beta", "Work.\n" ] };
+        Alcotest.check
+          named
+          "nor is a person's replaced here, and one of a Keeper not started yet is"
+          [ "theirs", "refused"; "unstarted", "change" ]
+          (Plan.plan
+             ~config:(Masc.Workspace.default_config place.base)
+             ~bundled_skills:[]
+             coming
+           |> List.map (fun (row : Plan.row) ->
+             Bundle.Document_name.to_string row.name, standing_word row)
+           |> List.sort compare)))
 ;;
 
 (* An import writes declarations and starts no Keeper. What counts at once waits
@@ -824,6 +846,13 @@ let test_apply_folders_and_rows () =
              ~actor:"operator"
              Masc.Keeper_gate_mode.Always_allow)
       in
+      let rows =
+        Capture.survey ~config:(Masc.Workspace.default_config first.base) ~bundled_skills:[]
+      in
+      Alcotest.(check (list bool))
+        "a Skill and a preset count once, whatever files they have"
+        [ true; true ]
+        (List.map (fun item -> List.assoc item rows = Ok 1) [ Item.Skills; Item.Presets ]);
       (captured
          first
          [ Item.Skills; Item.Lane_addons; Item.Repositories; Item.Presets; Item.Approval_modes ])
@@ -833,6 +862,16 @@ let test_apply_folders_and_rows () =
     let base_path = second.base in
     let config = Masc.Workspace.default_config base_path in
     put second.config_root "runtime.toml" runtime;
+    Alcotest.(check bool)
+      "an Add-on whose package is not here says so"
+      true
+      (Plan.plan ~config ~bundled_skills:[] bundle
+       |> List.exists (fun (row : Plan.row) ->
+         match row.standing with
+         | Plan.Refused reason ->
+           row.item = Item.Lane_addons
+           && String.starts_with ~prefix:"its package is not on this server: " reason
+         | Plan.Add | Plan.Same | Plan.Change _ -> false));
     put second.masc_root "package.toml" addon_package;
     put second.masc_root "skills/mine/SKILL.md" (skill_md "older");
     put second.masc_root "skills/mine/notes.md" "only here\n";
@@ -1364,6 +1403,32 @@ let test_secrets () =
                    | Plan.Starts_at_once
                    | Plan.Already_registered -> false)
                  row.notes));
+      let apply (row : Plan.row) =
+        Apply.apply
+          ~config
+          ~agent:"operator"
+          ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~bundled_skills:[]
+          bundle
+          [ { Apply.item = row.item
+            ; name = Bundle.Document_name.to_string row.name
+            ; seen = row.seen
+            }
+          ]
+        |> List.map outcome_word
+      in
+      let edited = runtime ^ "# edited here\n" in
+      put second.config_root "runtime.toml" edited;
+      Alcotest.check names "an edit after the preview is left alone" [ "conflict" ] (apply row);
+      Alcotest.(check string)
+        "with the edit in it"
+        edited
+        (read second.config_root "runtime.toml");
+      Alcotest.check names "runtime.toml is saved" [ "written" ] (apply (runtime_row ()));
+      Alcotest.(check string)
+        "and the same file again has nothing left to write"
+        "same"
+        (standing_word (runtime_row ()));
       let token = "fixture-discord-token" in
       put
         second.config_root

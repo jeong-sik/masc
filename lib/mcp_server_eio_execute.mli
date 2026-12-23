@@ -29,14 +29,6 @@ val browser_principal_for_caller :
     (audit wrappers, tool dispatchers, error formatters)
     that are local to its lexical scope. *)
 
-val resolve_bind_state :
-  workspace_initialized:bool ->
-  bind_required:bool ->
-  agent_name:string ->
-  check_join:(string -> bool) ->
-  bool
-(** Test hook for the bind-required guard's read decision. *)
-
 (** {1 [tools/call] inner dispatcher} *)
 
 val execute_tool_eio :

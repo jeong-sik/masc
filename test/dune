@@ -1675,11 +1675,6 @@
  (modules test_fusion_metrics)
  (libraries masc_test_deps masc.fusion_core))
 
-(test
- (name test_fusion_judge_role_kind)
- (modules test_fusion_judge_role_kind)
- (libraries alcotest masc.fusion_core))
-
 ; The per-slot CLI one-shot executor:
 ; schema sentence parity with Agent Core, strict JSON parse, ordered walk.
 
@@ -1949,7 +1944,6 @@
   test_mcp_server_eio
   test_mcp_auth_gate
   test_mcp_server_eio_call_tool
-  test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
   test_http_server_eio
   test_compression
@@ -2080,7 +2074,6 @@
   test_mcp_server_eio
   test_mcp_auth_gate
   test_mcp_server_eio_call_tool
-  test_mcp_server_eio_bind_state
   test_mcp_server_eio_tool_dispatch
   test_http_server_eio
   test_compression
@@ -3026,8 +3019,6 @@
 
 (include stanzas/test_http_pages_asset_read.inc)
 
-(include stanzas/test_bind_required_guard_counter.inc)
-
 (include stanzas/test_keeper_latched_reason_wiring.inc)
 
 (include stanzas/test_keeper_runtime_instructions.inc)
@@ -3598,9 +3589,8 @@
  (modules test_guarded_dispatch_telemetry)
  (libraries masc_test_deps))
 
-; RFC-0084 PR-4 — Tool_capability typed sum + Set tests. Verifies typed
-; round-trip, all_kinds cardinality, check ~required ~granted semantics,
-; and catalog metadata as the capability source.
+; A tool's required capability comes from its catalog row, at registration and at
+; dispatch alike.
 
 (test
  (name test_tool_capability_typed)

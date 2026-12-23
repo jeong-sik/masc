@@ -7,13 +7,6 @@
 
 let wait_for_message_eio = Mcp_server_eio_helpers.wait_for_message_eio
 
-let resolve_bind_state ~workspace_initialized ~bind_required ~agent_name ~check_join =
-  workspace_initialized
-  && bind_required
-  && not (String.equal agent_name "unknown")
-  && check_join agent_name
-;;
-
 (* The Lane authority of the caller [Auth_gate] admitted
    (RFC a-request-reads-its-bearer-once-at-the-door, D5): an Admin credential
    configures, and a Worker credential whose owner is a Keeper acts as that

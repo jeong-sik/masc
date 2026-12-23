@@ -7674,7 +7674,7 @@ let test_direct_pre_effect_and_readonly_failures_remain_correction_capable () =
    else in this executable names that module, so the linker drops it and those
    tools fail before emitting anything. Naming one value links it. *)
 let _links_workspace_dispatch_registration =
-  Masc.Mcp_server_eio_execute.resolve_bind_state
+  Masc.Mcp_server_eio_execute.lane_access_for_caller
 
 let test_lane_status_observation_per_profile () =
   let module Profile = Masc.Keeper_types_profile in

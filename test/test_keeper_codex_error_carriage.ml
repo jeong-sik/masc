@@ -304,7 +304,9 @@ let test_context_overflow_maps_to_input_rejected_recovery () =
    the same at every capacity and no fresh start may carry the continuation,
    so the Gate ends whether or not a tool effect came first. *)
 let test_gate_resume_overflow_is_session_full () =
-  let recovery = Map.session_failure_of_attempt in
+  let recovery ?(reading = Masc.Keeper_provider_attempt_effect.No_effect_observed)
+        ~thread_mode ~gate_continuation error =
+    Map.session_failure_of_attempt ~thread_mode ~gate_continuation ~reading error in
   let overflow tool_effect_attempted =
     Codex.Context_window_exceeded { message = "full"; tool_effect_attempted; response_emitted = false } in
   let resume = Codex.Resume { thread_id = "thread-1" } in
@@ -326,6 +328,12 @@ let test_gate_resume_overflow_is_session_full () =
   Alcotest.(check bool)
     "an ordinary resume after a tool effect stays effect-fenced"
     (recovery ~thread_mode:resume ~gate_continuation:false (overflow true)
+     = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
+    true;
+  Alcotest.(check bool)
+    "an ordinary resume after shown text never asked for the least input"
+    (recovery ~reading:Masc.Keeper_provider_attempt_effect.Observation_unavailable
+       ~thread_mode:resume ~gate_continuation:false (overflow false)
      = Masc.Keeper_official_client_session_store.(Recovery (Input_rejected Effect_fenced)))
     true
 ;;

@@ -21,6 +21,8 @@ open Result.Syntax
 let failure_to_json failure =
   match Keeper_internal_error.classify_masc_internal_error failure with
   | Some internal ->
+    (* Kept whole: after a restart too, a fence in it says whether the suffix is
+       a reason for a turn ([Keeper_turn_driver.deferred_lane_opens_a_turn]). *)
     `Assoc
       [ "kind", `String "masc_internal"
       ; "value", Keeper_internal_error.masc_internal_error_to_json internal

@@ -151,7 +151,8 @@ val owner_turn_rejection_cycle_status :
     a suffix only after attempting a candidate of the suffix it resumed, and
     that suffix names only the candidates of it the turn did not reach, so
     consecutive immediate cycles walk a shrinking candidate set and end when
-    it is empty.
+    it is empty. A suffix that opens no turn
+    ({!Keeper_turn_driver.deferred_lane_opens_a_turn}) gives no such cycle.
     [Wait_for_path_release] sleeps until [release_at]; [waiting_on] names the
     runtime or assignment whose release that is. A wakeup does not cut it
     short (#34653).
@@ -527,7 +528,10 @@ module For_testing : sig
   (** Scheduling authority chosen from the loop's exact state. A deferred
       runtime suffix takes precedence over cadence because it is unfinished
       input. It carries the periodic due fact through the decision and the
-      cadence transition so both duties are served in the same cycle. *)
+      cadence transition so both duties are served in the same cycle. A suffix
+      that opens no turn ({!Keeper_turn_driver.deferred_lane_opens_a_turn})
+      leaves the cadence as it is without a suffix, and the turn that something
+      else opens resumes it. *)
   val cycle_wake :
     periodic_due:bool ->
     deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option ->

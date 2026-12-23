@@ -1,0 +1,9 @@
+;; Pure Rocq-extracted rules for what a runtime attempt did outside, for
+;; sending its turn again and for the next step of a walk over a lane
+;; (proofs/runtime_walk/RuntimeWalkLaws.v).
+(include_subdirs no)
+
+(library
+ (name masc_runtime_walk_laws)
+ (public_name masc.runtime_walk_laws)
+ (wrapped false))

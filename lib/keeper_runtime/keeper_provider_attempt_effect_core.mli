@@ -1,6 +1,6 @@
 (** Leaf SSOT for provider-attempt tool-effect observations. *)
 
-type t =
+type t = Runtime_walk_laws.effect_reading =
   | No_effect_observed
   | Effect_attempted
   | Observation_unavailable

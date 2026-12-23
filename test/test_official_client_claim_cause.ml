@@ -17,6 +17,7 @@ let write_file path contents =
 let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
   let transmitted_count = ref 0 in
   let transmitted _ = incr transmitted_count in
+  let effect_cell = Keeper_official_client_attempt.Effect_cell.create () in
   match client_kind with
   | S.Codex ->
     let config : Runtime_execution.codex_app_server =
@@ -32,7 +33,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~tools:[] ~initial_messages:[] ~model_input_projection:None
         ~on_transmitted_model_input:transmitted ~hooks:None
         ~context_injector:None ~context:None ~event_bus:None
-        ~raw_trace:None ~on_event:None
+        ~raw_trace:None ~on_event:None ~effect_cell
         ~account:(Masc_test_deps.authorized_account config.account_home) ~config () in
     outcome, !transmitted_count
   | S.Claude_code ->
@@ -47,7 +48,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~tools:[] ~initial_messages:[] ~model_input_projection:None
         ~on_transmitted_model_input:transmitted ~hooks:None
         ~context_injector:None ~context:None ~event_bus:None
-        ~raw_trace:None ~on_event:None
+        ~raw_trace:None ~on_event:None ~effect_cell
         ~account:(Masc_test_deps.authorized_account config.account_home) ~config () in
     outcome, !transmitted_count
   | S.Antigravity ->
@@ -105,6 +106,7 @@ let run_adapter client_kind ~base_path ~keeper_name ~runtime_id ~cli_path =
         ~event_bus:None
         ~raw_trace:None
         ~on_event:None
+        ~effect_cell
         ~config
         ()
     in
@@ -209,7 +211,7 @@ let check_admission_after_input () =
       (Agent_core.Error.InvalidConfig {field="keeper.tools.native"; detail="fixture"}) in
   Eio_main.run @@ fun _ ->
   let outcome =
-    A.run ~event_bus:None ~keeper_name:"retry-probe"
+    A.run ~event_bus:None ~keeper_name:"retry-probe" ~effect_cell:(A.Effect_cell.create ())
       (fun ~result_scope:_ { A.on_input_never_sent; _ } ->
         let _ = A.before_input ~input_started:false ~on_input_never_sent (Ok ()) in
         A.before_input ~input_started:true ~on_input_never_sent (Error refusal))

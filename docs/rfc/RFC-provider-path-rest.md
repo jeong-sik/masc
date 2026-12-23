@@ -3,7 +3,7 @@ rfc: "provider-path-rest"
 title: "사용량 제한은 그 경로만 쉬게 하고, Keeper 는 다음에 보낼 경로의 쉼만 기다린다"
 status: Draft
 created: 2026-09-15
-updated: 2026-12-06
+updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
@@ -133,6 +133,7 @@ rate-limited failure route; backing off next cycle by 600s (cadence 600s, cap 90
 | 실패가 넘긴 것 | 다음 경로 상태 | 다음 사이클 |
 |---|---|---|
 | deferred suffix 있음 | 걷는 순서의 첫 경로가 쉬지 않음 | 기다리지 않는다. 남은 입력이 있으면 곧바로 그 suffix 로 턴을 잇는다 |
+| deferred suffix 있음, 끝난 턴이 바깥을 바꿨을 수 있음 | 걷는 순서의 첫 경로가 쉬지 않음 | 일반 실패 cadence를 유지한다. 같은 입력이 그 일을 또 할 수 있어서다. suffix 는 다음 턴이 누구부터 부를지만 정하고, 턴을 열 이유가 되지 않는다 |
 | deferred suffix 있음 | 첫 경로가 쉼 | 다음 턴의 첫 경로가 쉬지 않게 되는 가장 이른 시각까지 기다린다 (3.3 끝) |
 | suffix 없음, 여러 후보, route 가 `Rate_limited`·`Hard_quota` | 새 walk의 머리가 쉬지 않음 | 일반 실패 cadence를 유지한다. 마지막 후보의 quota로 다른 후보까지 쉬지 않는다 |
 | suffix 없음, 여러 후보, route 가 `Rate_limited`·`Hard_quota` | 새 walk의 머리가 쉼 | 새 walk의 관측된 release 시각까지 기다린다 |
@@ -329,6 +330,7 @@ heartbeat 처럼 곧바로 claim 한다.
 2. **이어가는 턴은 쉬는 경로에서 시작하지 않는다.** `Continue_on_deferred_lane` 은 걷는
    순서의 첫 경로가 쉬지 않을 때만 나온다. suffix 에는 실패한 경로가 들어 있지 않다.
    대기가 끝나는 시각에도 첫 경로는 쉬지 않는다(3.3 끝).
+   바깥을 바꿨을 수 있는 턴 뒤에는 `Continue_on_deferred_lane` 이 나오지 않는다(3.1).
 3. **이어가기는 끝이 있다.** 이어간 턴이 또 실패하면 드라이버는 그 경로를 뺀 더 짧은
    suffix 를 넘기거나 suffix 를 넘기지 않는다. 한 입력에 이어가기는 lane 후보 수를 넘지
    못한다. 누적 횟수를 세는 게이트는 없다. suffix 의 길이가 줄어드는 것이 끝을 만든다.
@@ -350,6 +352,8 @@ provider 가 주간 한도를 429 로 보내면(#34653 의 ollama cloud 108건) 
   3.1 의 첫 줄이 rest 실패와 non-rest 실패를 가리지 않고 이 경우를 덮는다.
 - 빼는 부분: suffix 가 없으면 cadence 를 유지한다. 그때 곧바로 다시 돌리면 방금 실패한
   경로에 같은 입력을 되풀이한다. 끝을 만드는 장치가 없다.
+- 끝난 턴이 바깥을 바꿨을 수 있으면 suffix 가 있어도 cadence 를 유지한다. 다른 경로도 같은
+  입력으로 같은 일을 또 할 수 있다.
 
 ## 6. Phase 2 (이번 범위 밖)
 
@@ -433,14 +437,14 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
   - 쉰 턴은 지금처럼 자극을 소비하지 않는다.
 - **K4.** masc 가 정한 쉼은 지금처럼 순서만 바꾼다. 시각 없는 고갈(`Observed_until`)과 Retry-After 없는 rate limit 이 여기에 든다(RFC-0433). `stated_until` 은 이 둘에 값을 주지 않는다.
 - **K5.** 다음 후보로 넘어가는 실패 뒤에 남은 후보가 모두 기다리면, 실패한 후보가 마지막 후보처럼 끝난다.
-  - 걸리는 갈래는 다시 시도가 허락되고 오류도 다시 시도할 수 있는 갈래(`retry_admitted && error_is_retryable`)뿐이다. 실패를 기록한 뒤에 `rest` 를 K1 으로 읽어 판정한다.
+  - 걸리는 갈래는 다시 시도가 허락되고 오류도 다시 시도할 수 있는 갈래뿐이다. 실패를 기록한 뒤에 `rest` 를 K1 으로 읽어 판정한다. 이 갈래와 아래 갈래는 `Runtime_walk_laws.next_step` 이 정한다.
   - 끝나는 모양은 지금의 마지막 후보와 같다. lane 을 대표하는 overflow 가 이기고, 같은 경로 이어가기(`defer_to_the_failed_path`)를 보고, 그 실패로 끝난다.
   - 그래서 턴의 결과는 부른 후보의 실패를 따른다(2026-11-28 에 적음). 전에는 walk 가 기다리는 후보까지 가서 시각 있는 한도 거절을 다시 듣고, 그 거절로 턴이 쉼(`Turn_rested`)이 됐다. 이제는 부른 후보의 실패가 walk 의 오류다. 그 실패가 시각 없는 rate limit 이면 턴은 실패로 세고, streak·실패 원인·Health 가 그 실패를 받는다. 다음 호출까지의 대기는 3.1 표가 정하니 그대로다.
     - 2026-11-21~27 서버 로그의 `keeper cycle rested` 157건은 모두 이 모양이었다. 앞 시도가 다른 이유로 실패했고 마지막 시도가 한도 거절이었다. 첫 시도는 rate limit 131건, 한도 거절 24건, 그 밖 2건이다. 같은 기간 `keeper cycle FAILED` 는 2,883건이다.
     - 이 157건의 쉼은 한도가 풀리는 시각까지가 아니었다. 모두 61초 이하였고(중앙값 50초), 기다린 후보는 모두 glm-coding 이었다. 한도 거절을 낸 후보를 기다린 것은 0건이다. 시각 없는 429 뒤에 masc 가 정한 대기(K4)가 마지막 거절 때문에 쉼으로 적혔다.
     - 기다리는 후보의 시각까지 쉬는 것은 호출이 없는 K3 뿐이다.
   - 지금 이 갈래는 `rest` 를 끝까지 걷는다. K1 이 남은 후보를 모두 건너뛰면 walk 가 `[]` 에 닿아 「exhausted all candidates」 문자열 오류로 끝난다. K5 는 그 끝을 막는다.
-  - `is_last`(`rest = []`)의 뜻은 바꾸지 않는다. 지금 갈래 순서는 다시 시도, `is_last`, suffix 넘기기다. `is_last` 를 넓히면 suffix 넘기기보다 먼저 걸린다.
+  - `is_last`(`rest = []`)의 뜻은 바꾸지 않는다. 넓히면 진행을 저장한 뒤의 실패가 suffix 를 넘기지 못하고 끝난다.
   - 다시 시도가 허락되지 않은 실패는 K5 에 걸리지 않는다. checkpoint 단계에 닿으면 `same_run_retry_allowed` 가 false 다. 이 실패는 지금처럼 suffix 갈래로 가서, 아직 부르지 않은 후보에게 입력을 넘긴다(`on_deferred`). 넘겨받은 후보가 기다리고 있어도 넘긴다. 얼마나 기다릴지는 3.1 표와 `deferred_lane_rest` 가 정한다. 채팅 작업은 `retry_start` 로 suffix 머리의 시각까지 미뤄지고, 저장한 진행을 잃지 않는다.
 
 새 저장 상태는 없다. 표는 프로세스 메모리에 있고 재시작하면 잊는다(exact lane 3.5). 지우는 규칙도 그대로다. 시각이 지나면 읽을 때 지운다. 성공은 말한 리셋을 지우지 않는다(`Runtime_quota_window.note_succeeded`). K1 은 `attempt_runtime_candidates` 를 지나는 walk 모두에 걸린다. heartbeat 턴, 채팅 턴, `One_shot_walk` 가 같다.

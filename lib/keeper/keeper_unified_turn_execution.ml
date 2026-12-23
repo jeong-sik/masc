@@ -439,7 +439,7 @@ let run (ctx : ctx)
         let retry = Keeper_error_classify.degraded_retry_of_deferred_lane hint in
         Log.Keeper.info
           ~keeper_name:meta.name
-          "%s: deferred frozen runtime lane suffix after checkpoint \
+          "%s: deferred frozen runtime lane suffix to the next turn \
            failed_runtime=%s next_runtime=%s remaining=%d reason=%s"
           meta.name
           hint.failed_runtime_id

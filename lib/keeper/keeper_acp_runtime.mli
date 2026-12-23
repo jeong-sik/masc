@@ -120,6 +120,9 @@ val run :
   event_bus:Agent_core.Event_bus.t option ->
   raw_trace:Agent_core.Raw_trace.t option ->
   on_event:(Agent_core.Types.sse_event -> unit) option ->
+  effect_cell:Keeper_official_client_attempt.Effect_cell.t ->
+  (* This attempt's reading, shared with a caller that shows the text of
+     [on_event] to a reader and reports that. *)
   config:Runtime_execution.acp_client ->
   unit ->
   Keeper_official_client_attempt.outcome

@@ -299,11 +299,8 @@ type mcp_server_qualifier =
 type host_session_tool =
   | Plan_list
   | Mcp_tool_search
-
-let host_session_tool_name = function
-  | Plan_list -> Runtime_grok_home.host_tool_name Runtime_grok_home.Todo_write
-  | Mcp_tool_search -> Runtime_grok_home.host_tool_name Runtime_grok_home.Search_tool
-;;
+  | Session_wait
+  | Context_compaction
 
 type tool_call_identity =
   | Mcp_tool of
@@ -314,7 +311,10 @@ type tool_call_identity =
       { mcp_server_name : string
       ; path : string
       }
-  | Host_session_tool of host_session_tool
+  | Host_session_tool of
+      { tool : host_session_tool
+      ; name : string option
+      }
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
@@ -991,6 +991,18 @@ let index_of_sub ~needle haystack =
     scan 0)
 ;;
 
+(* What Mistral Vibe says in [_meta.checkpoint_kind] of a tool call that stands
+   for a checkpoint of its session and not for a tool. *)
+type checkpoint =
+  | Compaction_checkpoint
+  | Other_checkpoint of string
+[@@deriving eq]
+
+let checkpoint_of_string = function
+  | "compaction" -> Compaction_checkpoint
+  | other -> Other_checkpoint other
+;;
+
 type tool_call_wire =
   { tool_call_id : string
   ; title : string option
@@ -998,6 +1010,7 @@ type tool_call_wire =
   ; kind : tool_kind option
   ; meta_server_name : string option
   ; meta_tool_name : string option
+  ; checkpoint : checkpoint option
   ; raw_input : Yojson.Safe.t option
   ; locations : string list
   }
@@ -1048,6 +1061,10 @@ let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
     | Some _ as named -> named
     | None -> Option.bind grok_tool_meta (first_non_empty_json_string [ "name" ])
   in
+  let checkpoint =
+    Option.bind meta (first_non_empty_json_string [ "checkpoint_kind" ])
+    |> Option.map checkpoint_of_string
+  in
   let raw_input =
     match json_field "rawInput" json with
     | Some _ as v -> v
@@ -1073,7 +1090,16 @@ let parse_tool_call_wire (json : Yojson.Safe.t) : tool_call_wire =
         (fun item -> trim_nonempty_opt (json_string_opt "path" item))
         entries
   in
-  { tool_call_id; title; name; kind; meta_server_name; meta_tool_name; raw_input; locations }
+  { tool_call_id
+  ; title
+  ; name
+  ; kind
+  ; meta_server_name
+  ; meta_tool_name
+  ; checkpoint
+  ; raw_input
+  ; locations
+  }
 ;;
 
 let is_non_empty_raw_input = function
@@ -1115,8 +1141,9 @@ let raw_input_conflicts prev inc =
    downgrade (e.g. Execute -> Read) nor an initial placeholder (e.g. Other ->
    Execute/Edit) can weaken policy enforcement. Missing fields may still be
    enriched and locations are unioned. Any conflicting non-empty structured
-   identity field ([name], [_meta.server_name], [_meta.tool_name], key-order-
-   insensitive [raw_input]), a [name] that differs from the other frame's
+   identity field ([name], [_meta.server_name], [_meta.tool_name],
+   [_meta.checkpoint_kind], key-order-insensitive [raw_input]), a [name] that
+   differs from the other frame's
    [_meta.tool_name] (either order), conflicting whitespace-free MCP identifier [title]
    (under any MCP- or wrapper-eligible kind including [Tool_execute] for
    Antigravity [mcp(<srv>/<tool>)], while preserving live ACP human-display
@@ -1157,6 +1184,11 @@ let merge_tool_call_wire ~(prior : tool_call_wire) ~(incoming : tool_call_wire) 
     string_opt_conflicts prior.name incoming.meta_tool_name
     || string_opt_conflicts prior.meta_tool_name incoming.name
   in
+  let checkpoint_conflict =
+    match prior.checkpoint, incoming.checkpoint with
+    | Some prior, Some incoming -> not (equal_checkpoint prior incoming)
+    | Some _, None | None, (Some _ | None) -> false
+  in
   (* Decides when two frames of one call disagree on
      which tool runs. A conflict sets [kind] to [Tool_unknown], so the call
      classifies as a native tool that only [Allow_all] admits. *)
@@ -1165,6 +1197,7 @@ let merge_tool_call_wire ~(prior : tool_call_wire) ~(incoming : tool_call_wire) 
     || string_opt_conflicts prior.meta_server_name incoming.meta_server_name
     || string_opt_conflicts prior.meta_tool_name incoming.meta_tool_name
     || cross_field_name_conflict
+    || checkpoint_conflict
     || raw_input_conflicts prior.raw_input incoming.raw_input
     || structured_name_introduced_conflict
     || ((not has_structured_tool_name)
@@ -1194,6 +1227,7 @@ let merge_tool_call_wire ~(prior : tool_call_wire) ~(incoming : tool_call_wire) 
   ; kind
   ; meta_server_name = keep_first prior.meta_server_name incoming.meta_server_name
   ; meta_tool_name = keep_first prior.meta_tool_name incoming.meta_tool_name
+  ; checkpoint = keep_first prior.checkpoint incoming.checkpoint
   ; raw_input
   ; locations
   }
@@ -1482,34 +1516,56 @@ let kind_admits_mcp_identifier ~kind = function
      | Some (Tool_unknown _) -> false)
 ;;
 
+(* Mistral Vibe's own names in [_meta.tool_name] for the tools that stay inside
+   its session (vibe 3.1.0, 2026-12-23). It names an MCP tool after its server,
+   and below [Native_full] the allowlist admits MASC's server alone
+   ({!vibe_enabled_tools}), so no other tool carries one of these names there. *)
+let vibe_session_tool_of_name = function
+  | "vibe.todo" -> Some Plan_list
+  | "search_tool_functions" -> Some Mcp_tool_search
+  | "self.sleep" | "self.wait" -> Some Session_wait
+  | _ -> None
+;;
+
 (* Grok Build asks before its plan list ([todo_write], kind think) and its
    MCP tool search ([search_tool], kind other) once an [ask] rule applies
    (Runtime_grok_home, grok 1.0.92, 2026-11-30). Neither reads a file, runs a
    command or reaches the network; [search_tool] reads the schemas of the MCP
-   servers the session has. Only the host's tool name in [_meta] counts
-   ([meta_tool_name]), and only with no kind, think or other: a kind that
-   reads, edits, runs or fetches, or the conflict mark [Tool_unknown],
-   leaves the call native. *)
+   servers the session has. Mistral Vibe reports the same tools with kind
+   other, and its own compaction as a checkpoint with kind think.
+   Only the host's structured name in [_meta] counts, and only with no kind,
+   think or other: a kind that reads, edits, runs or fetches, or the conflict
+   mark [Tool_unknown], leaves the call native. The kind alone says nothing:
+   Vibe's sub-agents are think too. Muse Code's compaction carries no such
+   name ({!report_muse_compactions}). *)
 let host_session_tool_of_wire ~driver (wire : tool_call_wire) =
-  match driver, wire.kind with
-  | Grok_build, (None | Some (Tool_think | Tool_other)) ->
-    (match Option.bind wire.meta_tool_name Runtime_grok_home.host_tool_of_name with
-     | Some Runtime_grok_home.Todo_write -> Some Plan_list
-     | Some Runtime_grok_home.Search_tool -> Some Mcp_tool_search
-     | Some Runtime_grok_home.(Use_tool | Read_file | Grep | Image_gen) | None -> None)
-  | ( Grok_build
-    , Some
-        ( Tool_read
-        | Tool_edit
-        | Tool_delete
-        | Tool_move
-        | Tool_search
-        | Tool_execute
-        | Tool_fetch
-        | Tool_switch_mode
-        | Tool_vendor_mcp
-        | Tool_unknown _ ) )
-  | (Antigravity | Kimi_code | Mistral_vibe | Muse_code), (Some _ | None) -> None
+  match wire.kind with
+  | None | Some (Tool_think | Tool_other) ->
+    (match driver with
+     | Grok_build ->
+       (match Option.bind wire.meta_tool_name Runtime_grok_home.host_tool_of_name with
+        | Some Runtime_grok_home.Todo_write -> Some Plan_list
+        | Some Runtime_grok_home.Search_tool -> Some Mcp_tool_search
+        | Some Runtime_grok_home.(Use_tool | Read_file | Grep | Image_gen) | None -> None)
+     | Mistral_vibe ->
+       (match wire.checkpoint, wire.meta_tool_name with
+        | Some Compaction_checkpoint, None when Option.is_none wire.name ->
+          Some Context_compaction
+        | None, Some tool_name -> vibe_session_tool_of_name tool_name
+        | Some (Compaction_checkpoint | Other_checkpoint _), (Some _ | None) | None, None ->
+          None)
+     | Antigravity | Kimi_code | Muse_code -> None)
+  | Some
+      ( Tool_read
+      | Tool_edit
+      | Tool_delete
+      | Tool_move
+      | Tool_search
+      | Tool_execute
+      | Tool_fetch
+      | Tool_switch_mode
+      | Tool_vendor_mcp
+      | Tool_unknown _ ) -> None
 ;;
 
 let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : tool_call_wire)
@@ -1550,11 +1606,10 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
         | Some name -> Runtime_grok_home.host_tool_of_name name = Some Runtime_grok_home.Use_tool
         | None -> false)
   in
-  (* -1. A host tool that touches only the host's own session: Grok Build's
-         plan list and its MCP tool search, named in [_meta."x.ai/tool"]
+  (* -1. A host tool that touches only the host's own session
          ({!host_session_tool_of_wire}). *)
   match host_session_tool_of_wire ~driver wire with
-  | Some tool -> Host_session_tool tool
+  | Some tool -> Host_session_tool { tool; name = wire.meta_tool_name }
   | None ->
   if is_grok_use_tool
   then (
@@ -1835,7 +1890,10 @@ let should_allow_tool_call
   (* A policy that admits MASC's MCP tools also admits
      the host's session tools, which a Grok turn needs before any MCP call. *)
   let is_host_session_tool = function
-    | Host_session_tool (Plan_list | Mcp_tool_search) -> true
+    | Host_session_tool
+        { tool = Plan_list | Mcp_tool_search | Session_wait | Context_compaction
+        ; name = _
+        } -> true
     | Mcp_tool _ | Managed_mcp_schema_read _ | Native_tool _ -> false
   in
   match policy with
@@ -1869,6 +1927,7 @@ let should_allow_permission ~driver ~policy ~title ~kind =
     ; kind
     ; meta_server_name = None
     ; meta_tool_name = None
+    ; checkpoint = None
     ; raw_input = None
     ; locations = []
     }
@@ -1883,6 +1942,7 @@ let tool_call_wire_has_identity_fields (w : tool_call_wire) =
   || Option.is_some w.kind
   || Option.is_some w.meta_server_name
   || Option.is_some w.meta_tool_name
+  || Option.is_some w.checkpoint
   || Option.is_some w.raw_input
   || w.locations <> []
 ;;
@@ -3263,6 +3323,14 @@ let rpc_err_of_object err_obj =
   Rpc_err (code, message, data)
 ;;
 
+(* A listener that fails does not end the turn it listens to. *)
+let tell_listener listener event =
+  try listener event with
+  | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn ->
+    raise exn
+  | _ -> ()
+;;
+
 let dispatch_incoming_message t msg =
   let has_method = json_string_opt "method" msg in
   let id_field = json_field "id" msg in
@@ -3380,18 +3448,10 @@ let dispatch_incoming_message t msg =
          | Mode_updated _ )
      | None -> ());
     (match session_observer, event_opt with
-     | Some obs_fn, Some event ->
-       (try obs_fn event with
-        | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn ->
-          raise exn
-        | _ -> ())
+     | Some obs_fn, Some event -> tell_listener obs_fn event
      | Some _, None | None, (Some _ | None) -> ());
     (match event_opt, active with
-     | Some event, Some turn when matches_active ->
-       (try turn.on_event event with
-        | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn ->
-          raise exn
-        | _ -> ())
+     | Some event, Some turn when matches_active -> tell_listener turn.on_event event
      | _ -> ())
   | Some "session/request_permission", Some id ->
     let params = Option.value (json_field "params" msg) ~default:(`Assoc []) in
@@ -5248,6 +5308,50 @@ let usage_of_answered_prompt ~journal_mark (acp_usage : usage) =
      | Error err -> unreadable err)
 ;;
 
+(* Muse Code reports its own compaction as a tool call that nothing but the
+   title explains, and writes that call's id in its journal. So the calls the
+   frames left unexplained are looked up there once the prompt is over, answered
+   or refused, and each one that was a compaction is told to the listener again
+   with what it was. A journal that cannot be read explains nothing, and the
+   calls stay unexplained. *)
+let report_muse_compactions ~journal_mark ~unexplained_calls ~on_event =
+  let compactions_since mark =
+    read_after_answer ~name:__FUNCTION__ (fun () ->
+      Runtime_muse_session_log.compaction_calls mark)
+  in
+  match journal_mark with
+  | Some marked when Hashtbl.length unexplained_calls > 0 ->
+    (match Result.bind marked compactions_since with
+     | Error err ->
+       Log.Runtime_agent.warn
+         "ACP Muse: the journal cannot say whether %d tool calls of this prompt were \
+          compactions: %s"
+         (Hashtbl.length unexplained_calls)
+         (Runtime_muse_session_log.error_to_string err)
+     | Ok calls ->
+       (* An answered prompt still returns when its caller stops the turn. *)
+       Eio.Cancel.protect (fun () ->
+         List.iter
+           (fun tool_call_id ->
+              if Hashtbl.mem unexplained_calls tool_call_id
+              then
+                tell_listener
+                  on_event
+                  (Tool_call_updated
+                     { tool_call_id
+                     ; title = None
+                     ; kind = None
+                     ; status = None
+                     ; raw_input = None
+                     ; raw_output = None
+                     ; identity =
+                         Some (Host_session_tool { tool = Context_compaction; name = None })
+                     ; media_outputs = []
+                     }))
+           calls))
+  | Some _ | None -> ()
+;;
+
 let prompt
       t
       ~session_id
@@ -5271,11 +5375,17 @@ let prompt
   let host_saved_by_key = Hashtbl.create 4 in
   let host_saved_order_rev = ref [] in
   let tool_calls = ref 0 in
+  let unexplained_calls = Hashtbl.create 4 in
   let last_context_used = ref None in
   let last_context_size = ref None in
   let context_readings = ref [] in
   let streamed_usage = ref empty_usage in
   let profile = profile_of_driver t.driver in
+  let note_call tool_call_id = function
+    | Some (Native_tool _) | None -> Hashtbl.replace unexplained_calls tool_call_id ()
+    | Some (Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _) ->
+      Hashtbl.remove unexplained_calls tool_call_id
+  in
   let append_bounded buf s =
     let remaining = max_prompt_stream_bytes - Buffer.length buf in
     if remaining > 0
@@ -5296,8 +5406,11 @@ let prompt
        append_bounded final_message_buf text
      | Media_output media -> agent_media_rev := media :: !agent_media_rev
      | Thought_delta s -> append_bounded thought_buf s
-     | Tool_call_started _ -> incr tool_calls
+     | Tool_call_started { tool_call_id; identity; _ } ->
+       incr tool_calls;
+       note_call tool_call_id (Some identity)
      | Tool_call_updated { tool_call_id; media_outputs; raw_output; identity; _ } ->
+       note_call tool_call_id identity;
        if media_outputs <> [] then (
          if String.trim tool_call_id = "" then
            List.iter (fun media -> agent_media_rev := media :: !agent_media_rev) media_outputs
@@ -5451,6 +5564,7 @@ let prompt
         Eio.Cancel.protect (fun () -> cancel t ~session_id);
         raise exn)
   in
+  report_muse_compactions ~journal_mark ~unexplained_calls ~on_event:handle_event;
   (* A host that keeps its own record of the session writes down how the
      prompt ended, after its answer. *)
   let host_record =

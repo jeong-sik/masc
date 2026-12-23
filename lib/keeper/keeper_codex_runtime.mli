@@ -93,6 +93,9 @@ val run :
   event_bus:Agent_core.Event_bus.t option ->
   raw_trace:Agent_core.Raw_trace.t option ->
   on_event:(Agent_core.Types.sse_event -> unit) option ->
+  effect_cell:Keeper_official_client_attempt.Effect_cell.t ->
+  (* This attempt's reading, shared with a caller that shows the text of
+     [on_event] to a reader and reports that. *)
   account:Runtime_codex_app_server.authorized_account ->
   (* The account the app-server starts on ({!Runtime_account_access.authorize}).
      The turn reads the account home, its environment and its quota window
@@ -173,10 +176,12 @@ module For_testing : sig
 
   (** A Gate continuation's resume that overflowed is [Vendor_session_full],
       [Activity_observed] when a tool effect came first and
-      [No_activity_observed] otherwise; everything else is
-      {!session_failure_of_client_error}. *)
+      [No_activity_observed] otherwise. Any other overflow is [Effect_fenced]
+      when [reading] forbids a second send, because the least input was then
+      never asked for. Everything else is {!session_failure_of_client_error}. *)
   val session_failure_of_attempt :
     thread_mode:Runtime_codex_app_server.thread_mode -> gate_continuation:bool ->
+    reading:Keeper_provider_attempt_effect.t ->
     Runtime_codex_app_server.error -> Keeper_official_client_session_store.failure
 
   val carried_projection

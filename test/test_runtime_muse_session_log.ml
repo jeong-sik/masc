@@ -528,6 +528,57 @@ let test_counts_the_compactions_of_the_prompts_runs () =
       (read_ok mark))
 ;;
 
+(* A [context_compaction_candidate] record as the host writes it for each
+   compaction it tries, here one that replaced nothing. The host reports the
+   compaction over ACP under [id]. *)
+let compaction_tried_after index ~id =
+  set_field
+    (set_field
+       fixture_lines.(index)
+       [ "payload"; "event" ]
+       (`Assoc
+           [ "kind", `String "context_compaction_candidate"; "status", `String "rejected" ]))
+    [ "id" ]
+    (`String id)
+;;
+
+(* The prompt was refused, so its run has no terminal record: the ids are read
+   all the same. *)
+let test_names_the_compactions_the_host_tried_since_the_mark () =
+  let calls_t = result (list string) error_t in
+  with_data_home (fun data_home ->
+    let path, mark = journal_before_run_2 data_home in
+    check calls_t "nothing yet" (Ok []) (Log.compaction_calls mark);
+    let before_mark = mark in
+    append_file path (text_of [ compaction_tried_after 56 ~id:"earlier" ]);
+    let mark = mark_ok (root_of data_home) ~id:session_id in
+    append_file
+      path
+      (text ~first:run_2_started ~last:run_2_first_request
+       ^ text_of
+           [ compaction_tried_after run_2_first_request ~id:"first"
+           ; compaction_installed_after run_2_first_request
+           ; compaction_tried_after run_2_first_request ~id:"second"
+           ]);
+    check calls_t "each one tried since the mark" (Ok [ "first"; "second" ])
+      (Log.compaction_calls mark);
+    check calls_t "from an earlier mark" (Ok [ "earlier"; "first"; "second" ])
+      (Log.compaction_calls before_mark);
+    append_file
+      path
+      (text_of
+         [ set_field
+             (compaction_tried_after run_2_first_request ~id:"third")
+             [ "payload_schema_version" ]
+             (`Int 2)
+         ]);
+    check calls_t "a version it was not checked against explains nothing"
+      (Error
+         (Log.Unsupported_schema
+            { record = "run/context_compaction_candidate"; found = 2; supported = 1 }))
+      (Log.compaction_calls mark))
+;;
+
 let test_reports_a_prompt_that_added_no_run () =
   with_data_home (fun data_home ->
     let path, mark = journal_before_run_2 data_home in
@@ -1259,6 +1310,10 @@ let () =
             "counts the compactions of the prompt's runs only"
             `Quick
             test_counts_the_compactions_of_the_prompts_runs
+        ; test_case
+            "names the compactions the host tried since the mark"
+            `Quick
+            test_names_the_compactions_the_host_tried_since_the_mark
         ; test_case
             "reports a prompt that added no run"
             `Quick

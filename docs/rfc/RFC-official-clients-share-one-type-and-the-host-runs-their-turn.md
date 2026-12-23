@@ -3,7 +3,7 @@ rfc: "official-clients-share-one-type-and-the-host-runs-their-turn"
 title: "공식 클라이언트는 type 하나로 부르고, 턴의 순서는 host 가 밟는다"
 status: Draft
 created: 2026-11-20
-updated: 2026-12-22
+updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
@@ -176,7 +176,7 @@ provider 종류 표는 이 RFC 밖이다. `Runtime_setup_spec.http_kind` 와 dis
 | D2 | 저장 철자 | 저장 철자를 protocol 글자(`claude-code`)로 합친다(Fresh state), 또는 철자 둘을 codec 모듈 안에 둔다 | session store 와 semantic execution 기록을 읽는 곳 전부 |
 | D3 | `Runtime_execution.t` 가 클라이언트별 설정을 담는 법 | 생성자 넷을 둔다, 또는 `Official of` 와 클라이언트로 색인한 GADT 를 쓴다 | `Runtime_execution` 을 match 하는 곳 전부, 다계정 판정(`Runtime_account_access`, #53668) |
 | D4 | 부분 집합 | 그 집합만 받는 함수가 있으면 닫힌 부분 type 과 `to_official` 하나를 둔다. 사본이면 지운다 | `Runtime_account_home_layout.client`, `Model_catalog.suggested_client`, `Runtime_account_access.host_client` 를 쓰는 곳 |
-| D5 | 효과 단계를 정하는 표 | host 가 칸과 합치기만 하고 사건의 뜻은 어댑터가 정한다, 또는 (posture, 사건) 표 하나를 host 가 쥔다 | Codex `observe_failed_dispatch`, Claude Code `recording_effect_attempt`·`observe_stream_effect`, ACP·Antigravity 가 `Native_full` 에서 부르는 `observe_effect_unavailable` |
+| D5 | 효과 단계를 정하는 표 | host 가 칸과 합치기만 하고 사건의 뜻은 어댑터가 정한다, 또는 (posture, 사건) 표 하나를 host 가 쥔다 | Codex `observe_failed_dispatch`, Claude Code `recording_effect_attempt`·`observe_stream_effect`, ACP·Antigravity 가 `Native_full` 에서 부르는 `Effect_cell.unobserved` |
 | D6 | 어댑터가 주는 것을 담는 방식 | `module type CLIENT` 와 functor, 함수 record, first-class module | 넷의 dispatch loop 와 stream projection. 클라이언트마다 error·usage·account type 이 다르다 |
 | D7 | `successful_tool_completion` | Codex 만 둔다, 또는 host 가 도구 결과를 보고 넷 모두에 둔다 | turn driver 의 Codex 갈래가 `successful_tool_completion` 을 읽는 자리. 넷 모두에 두면 셋의 도구만 있는 완료를 받는 동작이 바뀐다 |
 | D8 | Fusion | usage 변환만 합친다, 또는 panel 호출도 host 를 거친다 | `Fusion_official_client.run_with_images` |

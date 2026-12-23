@@ -100,6 +100,45 @@ let test_deferred_lane_remains_visible_with_reactive_input () =
     scheduling.verdict_reasons
 ;;
 
+(* [deferred_lane], left by a turn that may have changed something outside. It
+   says with whom the next turn starts and is no reason for one, so an empty
+   intake runs nothing. A ready tool result or the periodic clock opens the turn
+   as it does without a suffix. *)
+let test_a_suffix_after_a_possible_effect_opens_no_turn () =
+  let fenced_lane =
+    Keeper_turn_driver.For_testing.make_deferred_runtime_lane
+      ~assignment_id:"periodic"
+      ~failed_runtime_id:"lane-a"
+      ~next_runtime_id:"lane-b"
+      ~later_runtime_ids:[]
+      ~failure:
+        (Keeper_turn_driver.core_error_of_masc_internal_error
+           (Keeper_turn_driver.Provider_attempt_effect_fenced
+              { runtime_id = "lane-a"
+              ; effect_disposition = Keeper_provider_attempt_effect.Effect_attempted
+              ; cause =
+                  Keeper_turn_driver.Fenced_masc
+                    (Keeper_turn_driver.Internal_contract_rejected { reason = "test failure" })
+              }))
+  in
+  let decide ~periodic_due triggers =
+    decide
+      (Keeper_heartbeat_loop.For_testing.cycle_wake
+         ~periodic_due
+         ~deferred_runtime_lane:(Some fenced_lane))
+      triggers
+  in
+  check bool "the suffix alone opens no turn" false
+    (decide ~periodic_due:false []).should_run_turn;
+  check bool "the periodic clock opens it" true
+    (decide ~periodic_due:true []).should_run_turn;
+  let scheduling = decide ~periodic_due:false [ WO.Tool_result_ready_stimulus ] in
+  check bool "a ready tool result opens it" true scheduling.should_run_turn;
+  check (list string) "and the suffix is not among the reasons"
+    [ "tool_result_ready_pending" ]
+    scheduling.verdict_reasons
+;;
+
 let test_reaction_carries_exactly_its_due_work () =
   let obs = { base_obs with failed_task_count = 2 } in
   let reasons ~periodic_due ~deferred_runtime_lane =
@@ -262,6 +301,8 @@ let () =
     ; test_case "durable attention remains immediate" `Quick test_durable_attention_remains_immediate
     ; test_case "deferred lane authorizes empty intake" `Quick test_deferred_lane_authorizes_empty_intake
     ; test_case "deferred lane remains visible with reactive input" `Quick test_deferred_lane_remains_visible_with_reactive_input
+    ; test_case "a suffix after a possible effect opens no turn" `Quick
+        test_a_suffix_after_a_possible_effect_opens_no_turn
     ; test_case "a reaction carries exactly the due and deferred duties" `Quick test_reaction_carries_exactly_its_due_work
     ; test_case "deferred lane consumes a simultaneously due cadence" `Quick
         test_deferred_lane_consumes_a_simultaneously_due_cadence

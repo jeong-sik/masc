@@ -9,6 +9,7 @@ module Acp = Runtime_acp_client
 module Session = Keeper_acp_session
 module Start_list = Keeper_acp_start_list
 module Muse_log = Runtime_muse_session_log
+module Effect_cell = Keeper_official_client_attempt.Effect_cell
 
 let config_error = Host.config_error
 let internal_error = Host.internal_error
@@ -1242,9 +1243,16 @@ let should_fence_tool_call_started
          ~server_isolation
          ~policy:(Acp.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
          mcp_or_schema)
-  (* The host's plan list and MCP tool search leave nothing outside the
-     session, so a retry after them repeats no effect. *)
-  | Acp.Host_session_tool (Acp.Plan_list | Acp.Mcp_tool_search) -> false
+  (* These leave nothing outside the host's session, so a retry after them
+     repeats no effect. *)
+  | Acp.Host_session_tool
+      { tool =
+          ( Acp.Plan_list
+          | Acp.Mcp_tool_search
+          | Acp.Session_wait
+          | Acp.Context_compaction )
+      ; name = _
+      } -> false
   | Acp.Native_tool { kind; _ } ->
     (match native_posture with
      | Runtime_native_tools.Native_full -> true
@@ -1306,7 +1314,8 @@ let make_stream_projection
       ~native_posture
       ~allowed_tool_names
       ~receipts
-      ~observe_effect_attempted
+      ~observe_own_call
+      ~observe_session_work
       ~observe_activity
       ~on_session_meta_updated
       ~on_native_action
@@ -1617,6 +1626,33 @@ let make_stream_projection
     report_native_ends Runtime_native_tools.end_observed ended;
     drain_events_if_owner should_drain
   in
+  (* What one report of a call says about the attempt. A call that may have
+     reached outside holds the attempt until the host says it was work on its own
+     session, which Muse Code does only once the prompt is over; until then it
+     counts as activity too, through the attempt's effect. A compaction is not
+     activity: the host does it on its own, and the model may not have answered. *)
+  let observe_call ~tool_call_id identity =
+    match identity with
+    (* No frame says what this call is: it has no id, its start was never
+       reported, or the client no longer tracks it. *)
+    | None -> observe_own_call ~call_id:tool_call_id
+    | Some identity
+      when should_fence_tool_call_started
+             ~server_isolation
+             ~native_posture
+             ~mcp_server_name
+             ~allowed_tool_names
+             identity -> observe_own_call ~call_id:tool_call_id
+    | Some (Acp.Host_session_tool { tool = Acp.Context_compaction; name = _ }) ->
+      observe_session_work ~call_id:tool_call_id
+    | Some
+        (Acp.Host_session_tool
+           { tool = Acp.Plan_list | Acp.Mcp_tool_search | Acp.Session_wait; name = _ }) ->
+      observe_session_work ~call_id:tool_call_id;
+      observe_activity ()
+    | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ | Acp.Native_tool _) ->
+      observe_activity ()
+  in
   let on_acp_event = function
     | Acp.Text_delta { text = delta; message_id = _ } ->
       observe_activity ();
@@ -1731,24 +1767,11 @@ let make_stream_projection
               raw)
        | _ -> ())
     | Acp.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
-      observe_activity ();
-      if should_fence_tool_call_started
-           ~server_isolation
-           ~native_posture
-           ~mcp_server_name
-           ~allowed_tool_names
-           identity
-      then observe_effect_attempted ();
+      observe_call ~tool_call_id (Some identity);
       let anonymous_idx =
         match identity with
-        | Acp.Native_tool { name; _ } ->
+        | Acp.Native_tool { name; _ } | Acp.Host_session_tool { name; _ } ->
           record_native_tool_started ~tool_call_id ~title ~name ~raw_input
-        | Acp.Host_session_tool tool ->
-          record_native_tool_started
-            ~tool_call_id
-            ~title
-            ~name:(Some (Acp.host_session_tool_name tool))
-            ~raw_input
         | Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ -> None
       in
       (* A fast native tool can arrive in one piece: a single tool_call whose
@@ -1760,23 +1783,10 @@ let make_stream_projection
          finish_native_tool ?anonymous_idx ~tool_call_id completion)
     | Acp.Tool_call_updated
         { tool_call_id; title; kind = _; status; raw_input; raw_output = _; media_outputs; identity } ->
-      observe_activity ();
-      (match identity with
-       | Some id ->
-         if should_fence_tool_call_started
-              ~server_isolation
-              ~native_posture
-              ~mcp_server_name
-              ~allowed_tool_names
-              id
-         then observe_effect_attempted ()
-       | None ->
-         (* Uncorrelated update (missing toolCallId, unannounced call, or
-            tracking-table eviction) fails closed on the same-turn retry fence. *)
-         observe_effect_attempted ());
+      observe_call ~tool_call_id identity;
       let anonymous_idx =
         match identity with
-        | Some (Acp.Native_tool { name; _ }) ->
+        | Some (Acp.Native_tool { name; _ } | Acp.Host_session_tool { name; _ }) ->
           let fallback_title =
             match title, name with
             | Some t, _ when String.trim t <> "" -> t
@@ -1784,14 +1794,6 @@ let make_stream_projection
             | (Some _ | None), (Some _ | None) -> "tool_call"
           in
           record_native_tool_started ~tool_call_id ~title:fallback_title ~name ~raw_input
-        | Some (Acp.Host_session_tool tool) ->
-          let name = Acp.host_session_tool_name tool in
-          let title =
-            match title with
-            | Some t when String.trim t <> "" -> t
-            | Some _ | None -> name
-          in
-          record_native_tool_started ~tool_call_id ~title ~name:(Some name) ~raw_input
         | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) | None -> None
       in
       List.iter
@@ -2669,10 +2671,7 @@ let run_without_lifecycle
       ~event_bus
       ~raw_trace
       ~on_event
-      ~observe_effect_attempted
-      ~observe_effect_unavailable
-      ~observe_effect_quiet
-      ~has_effect_attempted
+      ~effect_cell
       ~(config : Runtime_execution.acp_client)
   : (Runtime_agent.run_result, Agent_core.Error.t) result
   =
@@ -3133,7 +3132,8 @@ let run_without_lifecycle
   in
   let dynamic_tools =
     List.map
-      (Keeper_official_client_attempt.fence_effect_capable_call ~observe_effect_attempted)
+      (Keeper_official_client_attempt.fence_effect_capable_call
+         ~observe_effect_attempted:(fun () -> Effect_cell.attempted effect_cell))
       dynamic_tools
   in
   let produced_results = ref None in
@@ -3181,6 +3181,9 @@ let run_without_lifecycle
             Acp.Image_block
               { mime_type = img.media_type; base64_data = img.base64_data })
          goal_images
+  in
+  let has_effect_attempted () =
+    Effect_cell.read effect_cell = Keeper_provider_attempt_effect.Effect_attempted
   in
   let reduce_previous () =
     if not local_fit.reduced
@@ -3518,7 +3521,8 @@ let run_without_lifecycle
           ~native_posture
           ~allowed_tool_names
           ~receipts
-          ~observe_effect_attempted
+          ~observe_own_call:(Effect_cell.own_call effect_cell)
+          ~observe_session_work:(Effect_cell.session_work effect_cell)
           ~observe_activity:(fun () -> Atomic.set response_or_tool_activity true)
           ~on_session_meta_updated:(Session.observe_metadata ~driver:config.driver session)
           ~on_native_action
@@ -3553,7 +3557,7 @@ let run_without_lifecycle
          MASC's host handlers before a crash or timeout, so fence same-turn
          retry immediately prior to dispatch. *)
       (match native_posture with
-       | Runtime_native_tools.Native_full -> observe_effect_unavailable ()
+       | Runtime_native_tools.Native_full -> Effect_cell.unobserved effect_cell
        | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
       Runtime_official_client_mcp_http.begin_turn entry.bridge;
       with_slot_lock entry.turn_slot_mutex (fun () ->
@@ -3774,7 +3778,7 @@ let run_without_lifecycle
         (match err with
          | Acp.Rpc_error { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
            when not activity_observed ->
-           observe_effect_quiet ()
+           Effect_cell.quiet effect_cell
          | Acp.Invalid_config _
          | Acp.Login_missing
          | Acp.Spawn_refused _
@@ -4328,6 +4332,7 @@ let run
       ~event_bus
       ~raw_trace
       ~on_event
+      ~effect_cell
       ~config
       ()
   =
@@ -4350,38 +4355,19 @@ let run
   Keeper_official_client_attempt.run
     ~event_bus
     ~keeper_name
+    ~effect_cell
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled
          ; on_results_ready
          ; response_clock
-         ; effect_cell
          ; on_input_never_sent
          ; _
          } ->
        (* Spans local-fit and provider capacity retries of this candidate. *)
        let input_started = ref false in
-       let observe_effect_attempted () =
-         Keeper_official_client_attempt.Effect_cell.attempted effect_cell
-       in
-       let observe_effect_unavailable () =
-         Keeper_official_client_attempt.Effect_cell.unobserved effect_cell
-       in
-       let observe_effect_quiet () =
-         Keeper_official_client_attempt.Effect_cell.quiet effect_cell
-       in
-       let has_effect_attempted () =
-         Keeper_official_client_attempt.Effect_cell.read effect_cell
-         = Keeper_provider_attempt_effect.Effect_attempted
-       in
        let same_run_retry_authorized () =
-           if Option.is_some official_client_continuation
-           then false
-           else (
-             match input_source with
-             | Keeper_request_source.Sessionless _ -> false
-             | Keeper_request_source.Keeper_history _ ->
-               Keeper_official_client_attempt.Effect_cell.read effect_cell
-               = Keeper_provider_attempt_effect.No_effect_observed)
+         Keeper_official_client_attempt.may_start_smaller
+           ~input_source ~official_client_continuation effect_cell
        in
        Keeper_context_overflow.retry
          ?on_memory_capacity_refusal
@@ -4486,10 +4472,7 @@ let run
              ~event_bus
              ~raw_trace
              ~on_event
-             ~observe_effect_attempted
-             ~observe_effect_unavailable
-             ~observe_effect_quiet
-             ~has_effect_attempted
+             ~effect_cell
              ~config
            in
            let reduce () =
@@ -4614,7 +4597,8 @@ module For_testing = struct
         ~native_posture
         ~allowed_tool_names
         ~receipts
-        ~observe_effect_attempted:(Option.value on_effect_attempted ~default:ignore)
+        ~observe_own_call:(fun ~call_id:_ -> Option.iter (fun f -> f ()) on_effect_attempted)
+        ~observe_session_work:(fun ~call_id:_ -> ())
         ~observe_activity:ignore
         ~on_session_meta_updated:ignore
         ~on_native_action

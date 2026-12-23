@@ -327,30 +327,35 @@ let stays_in_session_directory path =
   && not (List.mem Filename.parent_dir_name (String.split_on_char '/' path))
 ;;
 
-(* [None] for every record kind this module does not count. Only the five it
+let malformed ~byte_offset detail = Error (Malformed_record { byte_offset; detail })
+
+let check_schema ~byte_offset ~record ~payload_version json =
+  let version key =
+    match assoc_field key json with
+    | Some (`Int n) -> Ok n
+    | Some _ | None -> malformed ~byte_offset (key ^ " is missing or not an integer")
+  in
+  let* envelope = version "schema_version" in
+  let* payload = version "payload_schema_version" in
+  if envelope <> envelope_schema_version
+  then
+    Error
+      (Unsupported_schema
+         { record = record ^ " envelope"
+         ; found = envelope
+         ; supported = envelope_schema_version
+         })
+  else if payload <> payload_version
+  then Error (Unsupported_schema { record; found = payload; supported = payload_version })
+  else Ok ()
+;;
+
+(* [None] for every record kind this module does not count. Only the kinds it
    reads are held to a schema version. *)
 let decode_record ~byte_offset json =
-  let malformed detail = Error (Malformed_record { byte_offset; detail }) in
+  let malformed detail = malformed ~byte_offset detail in
   let check_schema ~record ~payload_version =
-    let version key =
-      match assoc_field key json with
-      | Some (`Int n) -> Ok n
-      | Some _ | None -> malformed (key ^ " is missing or not an integer")
-    in
-    let* envelope = version "schema_version" in
-    let* payload = version "payload_schema_version" in
-    if envelope <> envelope_schema_version
-    then
-      Error
-        (Unsupported_schema
-           { record = record ^ " envelope"
-           ; found = envelope
-           ; supported = envelope_schema_version
-           })
-    else if payload <> payload_version
-    then
-      Error (Unsupported_schema { record; found = payload; supported = payload_version })
-    else Ok ()
+    check_schema ~byte_offset ~record ~payload_version json
   in
   let run_id payload =
     match string_field "run_id" payload with
@@ -430,19 +435,42 @@ let decode_record ~byte_offset json =
   | Some _ | None -> Ok None
 ;;
 
-let decode_line ~byte_offset line =
+(* The id of a record that announces a compaction the host tries, and [None]
+   for every other record. The counts above do not need this record, so one
+   they could not read costs them nothing. *)
+let decode_compaction_call ~byte_offset json =
+  match assoc_field "payload" json with
+  | Some (`Assoc _ as payload) ->
+    let event = Option.value (assoc_field "event" payload) ~default:`Null in
+    (match string_field "kind" payload, string_field "kind" event with
+     | Some "run", Some "context_compaction_candidate" ->
+       let* () =
+         check_schema
+           ~byte_offset
+           ~record:"run/context_compaction_candidate"
+           ~payload_version:run_payload_schema_version
+           json
+       in
+       (match string_field "id" json with
+        | Some id when id <> "" -> Ok (Some id)
+        | Some _ | None -> malformed ~byte_offset "id is missing or empty")
+     | _ -> Ok None)
+  | Some _ | None -> Ok None
+;;
+
+let decode_line decode ~byte_offset line =
   if String.equal line "" then Ok None
   else
     match Yojson.Safe.from_string line with
-    | json -> decode_record ~byte_offset json
-    | exception Yojson.Json_error detail -> Error (Malformed_record { byte_offset; detail })
+    | json -> decode ~byte_offset json
+    | exception Yojson.Json_error detail -> malformed ~byte_offset detail
 ;;
 
-let decode_lines lines =
+let decode_lines decode lines =
   List.fold_left
     (fun records (byte_offset, line) ->
        let* records = records in
-       let* decoded = decode_line ~byte_offset line in
+       let* decoded = decode_line decode ~byte_offset line in
        Ok
          (match decoded with
           | Some record -> record :: records
@@ -596,9 +624,9 @@ let summarize records =
 
 (* ── The observers' own journals ──────────────────────────────────────────── *)
 
-let read_records m =
+let read_records decode m =
   let* start, slice = read_slice m in
-  decode_lines (complete_lines ~start ~offset:m.offset slice)
+  decode_lines decode (complete_lines ~start ~offset:m.offset slice)
 ;;
 
 type observer_state =
@@ -612,7 +640,7 @@ type observer_state =
    not from the parent's mark. A child whose run has not ended may still add
    requests, so none of its counts is taken. *)
 let read_observer path =
-  let* records = read_records { path; offset = 0 } in
+  let* records = read_records decode_record { path; offset = 0 } in
   match summarize records with
   | No_run | Unterminated _ -> Ok Observer_running
   | Summarized { turn; observer_journals = [] } ->
@@ -645,7 +673,7 @@ let read_observers ~session_directory journals =
 ;;
 
 let read_turn m =
-  let* records = read_records m in
+  let* records = read_records decode_record m in
   match summarize records with
   | No_run -> Error No_run_in_slice
   | Unterminated { run_id } -> Error (Run_not_terminated { run_id })
@@ -655,6 +683,8 @@ let read_turn m =
     in
     Ok { turn with observers }
 ;;
+
+let compaction_calls m = read_records decode_compaction_call m
 
 (* ── What the session held when it was left ──────────────────────────────── *)
 
@@ -675,7 +705,7 @@ let last_request_in_journal ~between_reads ~path ic =
       then Ok (String.sub block (start - block_start) bytes)
       else read ~start ~bytes
     in
-    let* record = decode_line ~byte_offset:start line in
+    let* record = decode_line decode_record ~byte_offset:start line in
     match record with
     | Some (Model_completed { counts; _ }) -> Ok (Some counts)
     | Some

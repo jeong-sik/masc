@@ -6301,7 +6301,7 @@ let test_grok_host_session_tools () =
       name kind name
   in
   let is_session_tool tool = function
-    | Runtime_acp_client.Host_session_tool t -> t = tool
+    | Runtime_acp_client.Host_session_tool { tool = t; name = _ } -> t = tool
     | Runtime_acp_client.Mcp_tool _
     | Runtime_acp_client.Managed_mcp_schema_read _
     | Runtime_acp_client.Native_tool _ -> false
@@ -6329,6 +6329,64 @@ let test_grok_host_session_tools () =
        check bool (label ^ " under read") true (allowed read_and_masc identity);
        check bool (label ^ " under deny all") false (allowed Runtime_acp_client.Deny_all identity))
     [ "todo_write", plan; "search_tool", search ]
+;;
+
+(* Mistral Vibe marks its own compaction and names its own tools in [_meta]
+   (vibe 3.1.0, 2026-12-23). The title and the kind decide nothing: its
+   sub-agents are of kind think as well. *)
+let test_vibe_host_session_tools () =
+  let session_work ?(driver = Runtime_acp_client.Mistral_vibe) ~kind meta =
+    match
+      Runtime_acp_client.For_testing.classify_tool_call_json
+        ~driver
+        (`Assoc
+            [ "toolCallId", `String "t"
+            ; "title", `String "Compacting context"
+            ; "kind", `String kind
+            ; "_meta", `Assoc (List.map (fun (key, value) -> key, `String value) meta)
+            ])
+    with
+    | Runtime_acp_client.Host_session_tool { tool; name } -> Some (tool, name)
+    | Runtime_acp_client.Mcp_tool _
+    | Runtime_acp_client.Managed_mcp_schema_read _
+    | Runtime_acp_client.Native_tool _ -> None
+  in
+  let named name = [ "tool_name", name; "effect_kind", "tool" ] in
+  let compaction = [ "checkpoint_kind", "compaction" ] in
+  List.iter
+    (fun (label, expected, found) -> check bool label true (found = expected))
+    Runtime_acp_client.
+      [ ( "its compaction"
+        , Some (Context_compaction, None)
+        , session_work ~kind:"think" compaction )
+      ; ( "its plan list"
+        , Some (Plan_list, Some "vibe.todo")
+        , session_work ~kind:"other" (named "vibe.todo") )
+      ; ( "its MCP tool search"
+        , Some (Mcp_tool_search, Some "search_tool_functions")
+        , session_work ~kind:"other" (named "search_tool_functions") )
+      ; ( "its wait for a time"
+        , Some (Session_wait, Some "self.sleep")
+        , session_work ~kind:"other" (named "self.sleep") )
+      ; ( "its wait for input"
+        , Some (Session_wait, Some "self.wait")
+        , session_work ~kind:"other" (named "self.wait") )
+      ; "a sub-agent", None, session_work ~kind:"think" (named "agent.run")
+      ; "a think call that says nothing", None, session_work ~kind:"think" []
+      ; ( "another checkpoint"
+        , None
+        , session_work ~kind:"think" [ "checkpoint_kind", "relocation" ] )
+      ; ( "a checkpoint that also names a tool"
+        , None
+        , session_work ~kind:"think" (named "bash" @ compaction) )
+      ; "a compaction that runs a command", None, session_work ~kind:"execute" compaction
+      ; ( "another driver's mark"
+        , None
+        , session_work ~driver:Muse_code ~kind:"think" compaction )
+      ; ( "another driver's tool name"
+        , None
+        , session_work ~driver:Kimi_code ~kind:"other" (named "vibe.todo") )
+      ]
 ;;
 
 (* #54680: a Muse host reads the operator's settings, plugins, skills and
@@ -7195,9 +7253,9 @@ let test_host_image_generation_policy () =
     (allowed
        (Mcp_tool { server = Runtime_acp_client.Explicit_server "masc"; tool_name = "image_gen" }));
   check bool "the host's plan list" false
-    (allowed (Host_session_tool Runtime_acp_client.Plan_list));
+    (allowed (Host_session_tool { tool = Runtime_acp_client.Plan_list; name = None }));
   check bool "the host's MCP tool search" false
-    (allowed (Host_session_tool Runtime_acp_client.Mcp_tool_search))
+    (allowed (Host_session_tool { tool = Runtime_acp_client.Mcp_tool_search; name = None }))
 ;;
 
 let test_image_update_keeps_distinct_media () =
@@ -10416,6 +10474,7 @@ let () =
         ; test_case "Grok Build unread use_tool" `Quick test_grok_unread_use_tool_stays_unknown
         ; test_case "Grok Build agent argv" `Quick test_grok_agent_args
         ; test_case "Grok Build host session tools" `Quick test_grok_host_session_tools
+        ; test_case "Mistral Vibe host session tools" `Quick test_vibe_host_session_tools
         ; test_case "Grok Build turn usage from _meta.usage" `Quick
             test_grok_prompt_usage_reads_the_turn_sum
         ; test_case "Grok Build use_tool permissions, own HOME and usage" `Quick

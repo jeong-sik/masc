@@ -1,12 +1,9 @@
-type t =
+type t = Runtime_walk_laws.effect_reading =
   | No_effect_observed
   | Effect_attempted
   | Observation_unavailable
 
-let allows_same_turn_retry = function
-  | No_effect_observed -> true
-  | Effect_attempted | Observation_unavailable -> false
-;;
+let allows_same_turn_retry = Runtime_walk_laws.nothing_to_repeat
 
 let to_string = function
   | No_effect_observed -> "no_effect_observed"

@@ -7969,6 +7969,7 @@ max-context = 400000
         ~tools:[tool] ~initial_messages:[] ~model_input_projection:None
         ~on_transmitted_model_input:on_transmitted ~hooks:None ~context_injector:None
         ~context:(Some (Agent_core.Context.create ())) ~event_bus:None ~raw_trace:None ~on_event:None
+        ~effect_cell:(Masc.Keeper_official_client_attempt.Effect_cell.create ())
         ~account:(Masc_test_deps.authorized_account native_config.account_home)
         ~config:native_config ()) in
   run, capture, executions

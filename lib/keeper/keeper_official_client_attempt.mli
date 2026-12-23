@@ -2,8 +2,8 @@
 
     The official-client adapters (Antigravity, Claude Code, Codex, ACP)
     return this one outcome and record into this one effect cell. What makes a
-    client's reading an effect stays in its adapter; how readings combine is
-    decided here. *)
+    client's reading an effect stays in its adapter; [Runtime_walk_laws]
+    decides how readings combine. *)
 
 type invocation
 (** Whether the official client's run callback was entered, and whether it
@@ -60,25 +60,53 @@ val dispatch_evidence :
 
 module Effect_cell : sig
   type t
-  (** The effect reading of one attempt. It starts at [No_effect_observed]. *)
+  (** The effect reading of one attempt. It starts at [No_effect_observed].
+      [Runtime_walk_laws.note] and [effect_of] fold the reports below, in the
+      order they come, into the reading. *)
 
   val create : unit -> t
 
   val attempted : t -> unit
-  (** An effect-capable handler was entered. This replaces any weaker
-      reading. *)
+  (** An effect-capable handler was entered. The reading is
+      [Effect_attempted] from then on. *)
+
+  val own_call : t -> call_id:string -> unit
+  (** The client reports a call it ran itself, under its own id, and the call
+      may have reached outside its session. The reading is
+      [Effect_attempted] until the client calls it {!session_work}. A call
+      without an id can never be told apart again, so it is {!attempted}. *)
+
+  val session_work : t -> call_id:string -> unit
+  (** The client says that this call of its own was work on its own session.
+      Only what {!own_call} said of the same id is taken back. *)
 
   val unobserved : t -> unit
-  (** Effects may have run out of MASC's sight. Only [No_effect_observed]
-      moves, to [Observation_unavailable]; [Effect_attempted] stays. *)
+  (** Effects may have run out of MASC's sight. A reading of
+      [No_effect_observed] becomes [Observation_unavailable];
+      [Effect_attempted] stays. *)
 
   val quiet : t -> unit
   (** The client's own durable record shows it did nothing outside its
-      session. Only [Observation_unavailable] moves, back to
-      [No_effect_observed]; [Effect_attempted] stays. *)
+      session. This takes back {!unobserved} and nothing else. *)
+
+  val text_shown : t -> unit
+  (** Somebody was shown text of this attempt. No later report takes that
+      back: an answer that starts over would be a second one. Without an
+      effect the reading is [Observation_unavailable]. *)
 
   val read : t -> Keeper_provider_attempt_effect.t
 end
+
+val may_start_smaller :
+  input_source:Keeper_request_source.t ->
+  official_client_continuation:'checkpoint option ->
+  Effect_cell.t ->
+  bool
+(** Whether this turn may go to the same client once more, as a new start with
+    less of the Keeper's history ([Runtime_walk_laws.may_resend]). It may not
+    when something of the attempt could happen twice, when the caller made the
+    input and nobody may cut it, or when the turn goes on in a session that the
+    client keeps. *)
 
 val fence_effect_capable_call :
   observe_effect_attempted:(unit -> unit) ->
@@ -104,7 +132,6 @@ type recorder =
   { on_session_settled : Keeper_official_client_session_store.t -> unit
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
-  ; effect_cell : Effect_cell.t
   ; response_clock : Response_clock.t
   ; on_input_never_sent : unit -> unit
       (** The attempt failed and no write of the turn input ever started, so
@@ -115,10 +142,12 @@ type recorder =
 val run :
   event_bus:Agent_core.Event_bus.t option ->
   keeper_name:string ->
+  effect_cell:Effect_cell.t ->
   (result_scope:Eio.Switch.t ->
    recorder ->
    (Runtime_agent.run_result, Agent_core.Error.t) result) ->
   outcome
 (** Runs one attempt in its own switch, inside
     {!Keeper_official_client_host.with_run_lifecycle_events}. The outcome keeps
-    the reported receipts only when the attempt returns [Ok]. *)
+    the reported receipts only when the attempt returns [Ok]. Its
+    [effect_disposition] is what [effect_cell] reads when the attempt ends. *)

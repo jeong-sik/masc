@@ -456,6 +456,7 @@ type try_provider_ctx =
   ; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
   ; (* Callbacks *)
     on_event : (Agent_core.Types.sse_event -> unit) option
+  ; effect_reading : unit -> Keeper_provider_attempt_effect.t
   ; on_yield : (unit -> unit) option
   ; on_resume : (unit -> unit) option
   ; agent_ref : Agent_core.Agent.t option ref option
@@ -5012,12 +5013,31 @@ let this_turn_start_resend_sequence
      | Front_kept -> failed)
 ;;
 
-let native_retry_allowed (ctx : try_provider_ctx) =
+(* What the binding's own store knows of the attempt. The answer can take a
+   read of the whole history. *)
+let binding_reading (ctx : try_provider_ctx) =
   match ctx.native_binding with
-  | None -> true
-  | Some binding ->
-    Keeper_direct_native_continuation.binding_effect_observation ~binding
-    |> Keeper_provider_attempt_effect.allows_same_turn_retry
+  | None -> Keeper_provider_attempt_effect.No_effect_observed
+  | Some binding -> Keeper_direct_native_continuation.binding_effect_observation ~binding
+;;
+
+(* The binding is asked last, and only when what the attempt reported permits
+   the resend. *)
+let may_resend (ctx : try_provider_ctx) what =
+  let permits reading =
+    Runtime_walk_laws.may_resend what
+      { Runtime_walk_laws.callers_own_input =
+          (match ctx.request_input with
+           | Sessionless _ -> true
+           | Keeper_history _ -> false)
+        (* No client keeps this conversation: every request carries it. *)
+      ; goes_on = false
+      ; step_saved =
+          not (Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress)
+      ; reading
+      }
+  in
+  permits (ctx.effect_reading ()) && permits (binding_reading ctx)
 ;;
 
 let memory_capacity_retry_sequence ~same_run_retry_authorized
@@ -5061,8 +5081,7 @@ let run_try_provider_with_history_recovery
   in
   let projection_failed = ref false in
   let same_run_retry_authorized () =
-    not !projection_failed
-    && Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx in
+    not !projection_failed && may_resend ctx Runtime_walk_laws.Smaller_request in
   let attempt () = memory_capacity_retry_sequence
     ~same_run_retry_authorized ~on_memory_capacity_refusal
     ~on_projection_failure:(fun () -> projection_failed := true)
@@ -5302,8 +5321,7 @@ let run_try_provider_with_truncation_recovery
     | Some { Runtime_instance.execution = Agent_core _; _ } ->
       connection_recovery_sequence
         ~same_run_retry_authorized:(fun () ->
-          not !answer_started
-          && Keeper_checkpoint_progress.same_run_retry_allowed ctx.checkpoint_progress && native_retry_allowed ctx)
+          not !answer_started && may_resend ctx Runtime_walk_laws.Same_request)
         ~on_reconnect:(fun kind ->
           emit_runtime_manifest ctx ~status:"provider_connection_reconnect"
             ~decision:(`Assoc
@@ -5333,7 +5351,8 @@ let run_try_provider_with_truncation_recovery
   with
   | Recovery_not_applicable -> first_result, checkpoint_after, success_sample
   (* Asked last: the answer can take a read of the whole history. *)
-  | (Retry_without_thinking _ | Drop_rejected_response _) when not (native_retry_allowed ctx) ->
+  | (Retry_without_thinking _ | Drop_rejected_response _)
+    when not (Keeper_provider_attempt_effect.allows_same_turn_retry (binding_reading ctx)) ->
     first_result, checkpoint_after, success_sample
   | Retry_without_thinking continuation_checkpoint ->
     let cut = match ctx.native_binding with

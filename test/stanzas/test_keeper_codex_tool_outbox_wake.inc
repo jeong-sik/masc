@@ -6,4 +6,4 @@
 (test
  (name test_keeper_tool_result_batch)
  (modules test_keeper_tool_result_batch)
- (libraries alcotest masc.keeper_runtime))
+ (libraries alcotest masc.keeper_runtime masc.keeper_registry))

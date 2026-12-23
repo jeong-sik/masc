@@ -21,21 +21,11 @@ let set_active supervisor kind value = match kind with
   | Goal_effects -> supervisor.goal_active <- value
   | Broadcast_mentions -> supervisor.broadcast_active <- value
 
-type phase = Reserved | Started | Settled | Interrupted | Raised
-
-let observe ~base_path ~kind ~reserved_ns phase =
-  let emit () =
-    try Log.Server.routine_lazy (fun () ->
-      let phase, identity = match phase with
-        | Reserved -> "reserved", Printf.sprintf " base_path=%S" base_path
-        | Started -> "started", "" | Settled -> "settled", ""
-        | Interrupted -> "interrupted", "" | Raised -> "raised", "" in
-      Printf.sprintf "maintenance_delivery kind=%s reserved_ns=%Ld phase=%s at_ns=%Ld%s"
-        (label kind) reserved_ns phase (Mtime_clock.elapsed_ns ()) identity)
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | _ -> () in
-  Eio.Cancel.protect emit
+let names =
+  { Server_reserved_worker.trace = "maintenance_delivery"
+  ; observer_failed = "maintenance delivery observer failed"
+  ; retained = "maintenance delivery retained"
+  }
 
 let log_settlement = function
   | Goal_settled (Ok ()) -> ()
@@ -60,37 +50,14 @@ let log_settlement = function
 
 let pulse ~sw ~config supervisor kind =
   Eio.Switch.check sw;
-  if not (active supervisor kind) then (
-    let reserved_ns = Mtime_clock.elapsed_ns () in
-    let observe = observe ~base_path:config.Workspace_utils.base_path ~kind ~reserved_ns in
-    set_active supervisor kind true;
-    let release () = set_active supervisor kind false in
-    try
-      observe Reserved;
-      Eio.Switch.check sw;
-      Eio.Fiber.fork ~sw (fun () ->
-        Fun.protect ~finally:release (fun () ->
-          try
-            Eio.Fiber.yield ();
-            observe Started;
-            let settlement = match kind with
-              | Goal_effects -> Goal_settled (Goal_store.flush_pending_events config)
-              | Broadcast_mentions -> Broadcast_settled (Workspace_broadcast.reconcile_pending_mentions config) in
-            observe Settled;
-            log_settlement settlement;
-            (try supervisor.on_settled ~base_path:config.Workspace_utils.base_path settlement with
-             | Eio.Cancel.Cancelled _ as exn -> raise exn
-             | exn -> Log.Server.warn "maintenance delivery observer failed kind=%s: %s"
-                 (label kind) (Printexc.to_string exn))
-          with
-          | Eio.Cancel.Cancelled _ as exn ->
-              observe Interrupted;
-              raise exn
-          | exn ->
-              observe Raised;
-              Log.Server.warn "maintenance delivery retained kind=%s: %s"
-                (label kind) (Printexc.to_string exn)))
-    with exn ->
-      let bt = Printexc.get_raw_backtrace () in
-      release ();
-      Printexc.raise_with_backtrace exn bt)
+  if not (active supervisor kind) then
+    let base_path = config.Workspace_utils.base_path in
+    Server_reserved_worker.start ~sw ~names ~subject:("kind=" ^ label kind) ~base_path
+      ~set_active:(set_active supervisor kind)
+      ~work:(fun () ->
+        match kind with
+        | Goal_effects -> Goal_settled (Goal_store.flush_pending_events config)
+        | Broadcast_mentions ->
+            Broadcast_settled (Workspace_broadcast.reconcile_pending_mentions config))
+      ~record:log_settlement
+      ~observer:(supervisor.on_settled ~base_path)

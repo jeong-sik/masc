@@ -14,8 +14,9 @@ let unread ~path detail =
 
 (* ── From the end back ─────────────────────────────────────────────────
    What a wake asks of a transcript lies at its end. On 2026-12-23 the row a
-   Keeper had last acknowledged was at most 0.8 MB back, in files of up to
-   80 MB, and each wake read and parsed such a file whole. *)
+   Keeper had last acknowledged was at most 0.8 MB back, in 41 files of up to
+   80 MB, and each wake read and parsed such a file whole. The largest of the
+   18 with no acknowledged row was 1.4 MB. *)
 
 type transcript =
   { path : string
@@ -52,7 +53,7 @@ let continues transcript ~earlier =
   && Keeper_secret_redaction.same_policy earlier.redaction transcript.redaction
 ;;
 
-let fold_back { path; first_row; rows_end; redaction } ~init ~f =
+let fold_back ?from { path; first_row; rows_end; redaction } ~init ~f =
   let decode ~at row =
     let redaction = Keeper_secret_redaction.copy_for_current_domain redaction in
     at, parse_transcript_row ~path ~redaction row
@@ -63,8 +64,8 @@ let fold_back { path; first_row; rows_end; redaction } ~init ~f =
     | Some message -> f acc ~at message
   in
   match
-    Private_jsonl_scan.fold_back_decoded path ~prefix:first_row ~row_end:rows_end ~rows_per_read
-      ~decode ~init ~f:step
+    Private_jsonl_scan.fold_back_decoded ?from path ~prefix:first_row ~row_end:rows_end
+      ~rows_per_read ~decode ~init ~f:step
   with
   | Ok folded -> Ok folded
   | Error error -> unread ~path (Private_jsonl_scan.error_to_string error)

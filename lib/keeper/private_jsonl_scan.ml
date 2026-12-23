@@ -173,17 +173,18 @@ let fold_from_decoded ?prefix ?(require_row = false) path ~from ~rows_per_read ~
     through (init, inline_chunk_bytes) ~from ~rows ~window_end ~rows_end
 ;;
 
-(* At most [rows_per_read] rows before [row_end], the last one first, each
-   with the offset it starts at, and where the earliest of them starts. The
+(* At most [rows_per_read] rows before [row_end] that end after [from], the
+   last one first, each with the offset it starts at, and where the earliest of
+   them starts. The
    window reader hands its predicate one row at a time and asks only whether
    to go on, so the rows are kept beside it. *)
-let rows_before ~prefix path ~row_end ~rows_per_read =
+let rows_before ~prefix path ~from ~row_end ~rows_per_read =
   let start = ref row_end and rows_rev = ref [] and taken = ref 0 in
   let enough row =
     start := !start - String.length row - 1;
     rows_rev := (!start, row) :: !rows_rev;
     incr taken;
-    Int.equal !taken rows_per_read
+    !start <= from || Int.equal !taken rows_per_read
   in
   match
     window ~previous_row_wanted:(Nearest_accepted enough) ~prefix:(Some prefix) path ~from:row_end
@@ -195,12 +196,12 @@ let rows_before ~prefix path ~row_end ~rows_per_read =
   | Ok (Window_present { from_starts_row = true; _ }) -> Ok (List.rev !rows_rev, !start)
 ;;
 
-let fold_back_decoded path ~prefix ~row_end ~rows_per_read ~decode ~init ~f =
+let fold_back_decoded ?(from = 0) path ~prefix ~row_end ~rows_per_read ~decode ~init ~f =
   let rec back state ~row_end =
-    if Int.equal row_end 0
+    if row_end <= from
     then Ok (Reached_end (fst state))
     else (
-      match rows_before ~prefix path ~row_end ~rows_per_read with
+      match rows_before ~prefix path ~from ~row_end ~rows_per_read with
       | Error error -> Error error
       | Ok (rows, start) ->
         (match fold_window_decoded ~decode ~f state rows with

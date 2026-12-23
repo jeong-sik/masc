@@ -160,8 +160,12 @@ val fleet_messages_of_messages
   -> fleet_message list
 
 (** Both layers of the Keeper's stored transcript, in one read from its last row
-    back. It goes to the acknowledged row, and past it only for a fleet row that
-    no earlier call found, so what it costs is not the length of the file.
+    back. The first call for a transcript goes to the acknowledged row, or to
+    the first row when none was acknowledged, and past it until it has
+    [fleet_limit] fleet rows. What it found is kept in memory, and a later call
+    reads only the rows added since, unless the question changed: other
+    targets, a larger [fleet_limit], another redaction policy, or an
+    acknowledged row that is neither the earlier one nor a line then owed.
 
     On a Keeper that a person owns, [fleet_limit] also bounds the mentions, and
     a mention or a fleet row comes in as one preview line: other people write
@@ -171,3 +175,8 @@ val collect_message_scope_and_fleet
   -> meta:keeper_meta
   -> fleet_limit:int
   -> pending_message list * fleet_message list
+
+val forget : string -> unit
+(** Drop from memory what was found in the transcript at this path
+    ({!Keeper_chat_store.chat_path}). For a purge: the lines are what people
+    wrote. *)

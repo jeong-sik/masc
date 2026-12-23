@@ -2622,7 +2622,7 @@ let () =
             test_own_name_left_out_of_the_targets_is_not_an_address
         ; test_case "indexed retry after exact ack does not wake" `Quick
             test_indexed_retry_after_ack
-        ; test_case "indexed retry keeps answers before ack" `Quick
+        ; test_case "indexed retry of an answered request is not owed" `Quick
             test_indexed_retry_of_answered_request
         ; test_case "indexed retry finds pending duplicate IDs after ack" `Quick
             test_indexed_retry_with_duplicate_ids

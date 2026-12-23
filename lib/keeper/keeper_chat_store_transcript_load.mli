@@ -38,6 +38,7 @@ val open_transcript :
 val continues : transcript -> earlier:transcript -> bool
 
 val fold_back :
+  ?from:int ->
   transcript ->
   init:'acc ->
   f:('acc -> at:int -> chat_message -> ('acc, 'stop) Private_jsonl_scan.step) ->

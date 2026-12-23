@@ -939,8 +939,9 @@ type written =
 (* What a wake reads of a transcript, from its last row back, is what the rows
    it was written from mean: the ones that ask for an answer after the
    acknowledged row and have none, and the newest fleet rows. The rows come at
-   random, a few before each wake, and the acknowledged row is any of them, one
-   that is not in the file, or none. *)
+   random, a few before each wake. The acknowledged row is mostly the one of the
+   wake before or the last line it showed, and otherwise any row, one that is
+   not in the file, or none. *)
 let test_a_wake_reads_back_what_the_rows_mean () =
   let base_path = Filename.temp_dir "mention-scope-back" "" in
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) @@ fun () ->
@@ -1010,12 +1011,14 @@ let test_a_wake_reads_back_what_the_rows_mean () =
     | None -> rows
     | Some index -> List.drop (index + 1) rows
   in
-  let wake rows =
+  let wake ~ack_id ~shown rows =
     let ack_id =
-      match Random.State.int random 4 with
+      match Random.State.int random 8 with
       | 0 -> None
       | 1 -> Some "not-in-the-file"
-      | _ -> Some (pick_from rows).id
+      | 2 -> Some (pick_from rows).id
+      | 3 | 4 | 5 -> if List.is_empty shown then ack_id else Some (List.nth shown (List.length shown - 1))
+      | _ -> ack_id
     in
     let meta = { meta with runtime = { meta.runtime with message_scope_ack_id = ack_id } } in
     let pending, fleet = MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit in
@@ -1040,9 +1043,10 @@ let test_a_wake_reads_back_what_the_rows_mean () =
     check bool ("the preview is the whole transcript's: " ^ place) true
       (direct
        = MS.recent_direct_conversation_of_messages ~limit:5
-           (Store.load_all ~base_dir:base_path ~keeper_name:name))
+           (Store.load_all ~base_dir:base_path ~keeper_name:name));
+    ack_id, owed
   in
-  let rec wakes count rows =
+  let rec wakes count ~ack_id ~shown rows =
     if count > 0
     then (
       let next = List.length rows in
@@ -1050,15 +1054,15 @@ let test_a_wake_reads_back_what_the_rows_mean () =
         List.fold_left (fun rows index -> rows @ [ write rows index ]) rows
           (List.init (1 + Random.State.int random 6) (fun offset -> next + offset))
       in
-      wake rows;
-      wakes (count - 1) rows)
+      let ack_id, shown = wake ~ack_id ~shown rows in
+      wakes (count - 1) ~ack_id ~shown rows)
   in
-  wakes 60 []
+  wakes 100 ~ack_id:None ~shown:[] []
 ;;
 
-(* The fleet rows a wake found are kept, so the next one does not go past its
-   acknowledged row for them. The first row of this file does not decode, and a
-   wake that reads it reports it. *)
+(* What a wake found is kept, so the next one reads the rows added since, also
+   when the Keeper has acknowledged nothing. The first row of this file does not
+   decode, and a wake that reads it reports it. *)
 let test_a_wake_does_not_read_again_what_one_looked_through () =
   let base_path = Filename.temp_dir "mention-scope-kept" "" in
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) @@ fun () ->
@@ -1071,11 +1075,13 @@ let test_a_wake_does_not_read_again_what_one_looked_through () =
   Masc.Keeper_fs.ensure_dir (Filename.dirname path) |> ignore;
   (* Rows are decoded a chunk at a time, so each of these fills one. *)
   let long = String.make Masc.Private_jsonl_scan.inline_chunk_bytes '.' in
-  let news id =
-    Masc.Keeper_chat_store_row_codec.encode_line ~role:Store.Role.User ~content:long ~ts:1.0
-      ~message_id:id ~surface:Masc.Surface_ref.Broadcast ?speaker:keeper_speaker ()
+  let from_peer content id =
+    Masc.Keeper_chat_store_row_codec.encode_line ~role:Store.Role.User ~content:(content ^ long)
+      ~ts:1.0 ~message_id:id ~surface:Masc.Surface_ref.Broadcast ?speaker:keeper_speaker
+      ~mentions:(Lane.mention_ids_of_content content) ()
     ^ "\n"
   in
+  let news = from_peer "" and ask = from_peer "@alice " in
   let write mode rows =
     Out_channel.with_open_gen [ mode; Open_wronly; Open_creat; Open_binary ] 0o600 path (fun output ->
       output_string output (String.concat "" rows))
@@ -1089,21 +1095,32 @@ let test_a_wake_does_not_read_again_what_one_looked_through () =
         (`Assoc [ "name", `String name; "trace_id", `String "trace-kept" ])
       |> Result.get_ok
     in
-    let meta = { meta with runtime = { meta.runtime with message_scope_ack_id = Some ack_id } } in
-    snd (MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit:4)
-    |> List.map (fun (message : MS.fleet_message) -> message.fleet_message_id)
+    let meta = { meta with runtime = { meta.runtime with message_scope_ack_id = ack_id } } in
+    let pending, fleet = MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit:4 in
+    ( List.map (fun (message : MS.pending_message) -> message.message_id) pending
+    , List.map (fun (message : MS.fleet_message) -> message.fleet_message_id) fleet )
   in
-  write Open_trunc [ "{broken\n"; news "one"; news "two" ];
+  let found = pair (list string) (list string) in
+  write Open_trunc [ "{broken\n"; ask "first"; news "one" ];
   let before = unread () in
-  check (list string) "the first wake looks for four rows and finds two" [ "one"; "two" ]
-    (wake "two");
+  check found "the first wake looks for four fleet rows and finds one" ([ "first" ], [ "one" ])
+    (wake None);
   check (float 0.) "it went to the first row" (before +. 1.) (unread ());
+  write Open_append [ news "two"; ask "second" ];
+  check found "the next one adds what came after" ([ "first"; "second" ], [ "one"; "two" ])
+    (wake None);
   write Open_append [ news "three" ];
-  check (list string) "the next one adds what came after" [ "one"; "two"; "three" ] (wake "two");
-  check (float 0.) "and read no further than it had to" (before +. 1.) (unread ());
-  write Open_trunc [ news "new file"; news "four"; news "five"; news "six" ];
-  check (list string) "another file in its place is read for itself"
-    [ "new file"; "four"; "five"; "six" ] (wake "six")
+  check found "a line it showed is acknowledged" ([ "second" ], [ "one"; "two"; "three" ])
+    (wake (Some "first"));
+  check (float 0.) "and none of them read the first row again" (before +. 1.) (unread ());
+  let same_start = news "new file" in
+  write Open_trunc [ same_start; news "four"; news "five"; ask "third" ];
+  check found "another file in its place is read for itself"
+    ([ "third" ], [ "new file"; "four"; "five" ]) (wake (Some "first"));
+  MS.forget path;
+  write Open_trunc [ same_start; ask "fourth"; news "six"; news "seven"; news "eight" ];
+  check found "and so is a file that starts alike, once the one before is forgotten"
+    ([ "fourth" ], [ "new file"; "six"; "seven"; "eight" ]) (wake (Some "first"))
 ;;
 
 let test_fleet_before_ack_and_changed_targets () =

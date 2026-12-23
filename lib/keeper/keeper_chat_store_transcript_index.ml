@@ -240,7 +240,10 @@ let read_index ~base_dir ~keeper_name find =
 ;;
 
 let delivered_row_id ~base_dir ~keeper_name provenance =
-  read_index ~base_dir ~keeper_name (fun index -> find_indexed_provenance index ~provenance)
+  (* Reading an index makes the transcript that is not there. *)
+  if Fs_compat.file_exists (Keeper_chat_store_paths.chat_path ~base_dir ~keeper_name)
+  then read_index ~base_dir ~keeper_name (fun index -> find_indexed_provenance index ~provenance)
+  else Ok None
 ;;
 
 let purge_indexed_transcript path ~remove =

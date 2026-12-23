@@ -76,7 +76,8 @@ val read_index :
   (Keeper_chat_store_provenance_index.provenance_index -> ('a, string) result) ->
   ('a, string) result
 (** An update of the Keeper's transcript that appends nothing and answers with
-    what the function read of the index. *)
+    what the function read of the index. Like any update, it makes the
+    transcript and the index file that are not there. *)
 
 val delivered_row_id :
   base_dir:string ->
@@ -85,7 +86,8 @@ val delivered_row_id :
   (string option, string) result
 (** The id of the row that a delivery left in one slot, or [None] when it left
     none. The index answers, so an absent row costs no look through the
-    transcript. *)
+    transcript. A Keeper with no transcript has no such row, and none is
+    made. *)
 
 val purge_indexed_transcript : string -> remove:(string -> 'a) -> 'a
 (** [purge_indexed_transcript path ~remove] runs [remove path] while no

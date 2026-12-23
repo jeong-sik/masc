@@ -502,7 +502,7 @@ let test_a_scan_ends_with_the_window_that_reaches_the_end () =
 ;;
 
 (* The scan back hands over what a forward scan does, the last row first,
-   from the end it is given and however many rows a locked read takes. *)
+   between the two ends it is given and however many rows a locked read takes. *)
 let test_a_scan_back_is_the_scan_reversed () =
   let lines = [ "a"; "bb"; ""; "dddd"; String.make 70_000 'e'; "f"; "gggggggg" ] in
   let path = rows_file lines in
@@ -513,31 +513,38 @@ let test_a_scan_back_is_the_scan_reversed () =
       lines
   in
   let rows = List.rev rows_rev in
-  let back ~row_end ~rows_per_read ~f =
+  let back ~from ~row_end ~rows_per_read ~f =
     match
-      Scan.fold_back_decoded path ~prefix:"a\n" ~row_end ~rows_per_read
+      Scan.fold_back_decoded ~from path ~prefix:"a\n" ~row_end ~rows_per_read
         ~decode:(fun ~at row -> at, row) ~init:[] ~f
     with
     | Ok folded -> folded
     | Error error -> failf "scan back: %s" (Scan.error_to_string error)
   in
+  let starts = List.map fst rows in
+  let inside_a_row = 1 + fst (List.find (fun (_, line) -> String.equal line "dddd") rows) in
   List.iter
     (fun rows_per_read ->
        List.iter
-         (fun row_end ->
+         (fun (from, row_end) ->
             match
-              back ~row_end ~rows_per_read ~f:(fun later row ->
+              back ~from ~row_end ~rows_per_read ~f:(fun later row ->
                 (Scan.Continue (row :: later) : (_, unit) Scan.step))
             with
             | Scan.Reached_end found ->
               check bool
-                (Printf.sprintf "every row before %d, %d a read" row_end rows_per_read)
+                (Printf.sprintf "every row from %d to %d, %d a read" from row_end rows_per_read)
                 true
-                (found = List.filter (fun (at, (_ : string)) -> at < row_end) rows)
+                (found
+                 = List.filter
+                     (fun (at, line) -> at < row_end && at + String.length line + 1 > from)
+                     rows)
             | Scan.Stopped () -> fail "nothing stopped the scan")
-         (row_end :: List.map fst rows);
+         (List.concat_map
+            (fun from -> List.map (fun row_end -> from, row_end) (row_end :: starts))
+            (inside_a_row :: starts));
        match
-         back ~row_end ~rows_per_read ~f:(fun later ((_, line) as row) ->
+         back ~from:0 ~row_end ~rows_per_read ~f:(fun later ((_, line) as row) ->
            if String.equal line "dddd" then Scan.Stop (row :: later) else Scan.Continue (row :: later))
        with
        | Scan.Stopped found ->

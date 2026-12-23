@@ -523,28 +523,35 @@ type look =
   ; fleet_wanted : int
   }
 
-(* One row further back. The look ends where neither question is open. The
-   rows before [fleet_known_before] were looked through for fleet rows. *)
-let look_further ?ack_id ~target_ids ~fleet_known_before look ~at (row : Keeper_chat_store.chat_message) =
-  let acknowledged = look.acknowledged || Option.equal String.equal ack_id (Some row.id) in
-  let fleet_open = look.fleet_wanted > 0 && at >= fleet_known_before in
-  if acknowledged && not fleet_open
+(* One row further back. A question is open while its answer may still be in
+   this row or before it, down to the place an earlier look answered it from.
+   The look ends where neither is. *)
+let look_further ?ack_id ~target_ids ~lines_from ~fleet_from look ~at
+      (row : Keeper_chat_store.chat_message) =
+  let lines_open = at >= lines_from && not look.acknowledged in
+  let acknowledged =
+    look.acknowledged || (lines_open && Option.equal String.equal ack_id (Some row.id))
+  in
+  let lines_open = lines_open && not acknowledged in
+  let fleet_open = at >= fleet_from && look.fleet_wanted > 0 in
+  let look = { look with acknowledged } in
+  if not (lines_open || fleet_open)
   then Private_jsonl_scan.Stop look
   else (
     match row.disposition with
     (* The transcript owns both rows of a fork exchange, a half-written one
        included. They ask nothing of the parent, answer none of its lines and
        are no news of the fleet. *)
-    | Keeper_chat_store.Fork_exchange -> Private_jsonl_scan.Continue { look with acknowledged }
+    | Keeper_chat_store.Fork_exchange -> Private_jsonl_scan.Continue look
     | Keeper_chat_store.Conversation | Keeper_chat_store.Passive_row
     | Keeper_chat_store.Reaction_row _ ->
-      let owed = if acknowledged then look.owed else owed_with_earlier ~target_ids look.owed row in
+      let owed = if lines_open then owed_with_earlier ~target_ids look.owed row else look.owed in
       let fleet, fleet_wanted =
         match if fleet_open then fleet_row row else None with
         | None -> look.fleet, look.fleet_wanted
         | Some message -> message :: look.fleet, look.fleet_wanted - 1
       in
-      Private_jsonl_scan.Continue { owed; acknowledged; fleet; fleet_wanted })
+      Private_jsonl_scan.Continue { look with owed; fleet; fleet_wanted })
 ;;
 
 let looked_at_nothing ~fleet_limit =
@@ -557,7 +564,7 @@ let look_over ?ack_id ~targets ~fleet_limit messages =
   let rec back look = function
     | [] -> look
     | row :: earlier ->
-      (match look_further ?ack_id ~target_ids ~fleet_known_before:0 look ~at:0 row with
+      (match look_further ?ack_id ~target_ids ~lines_from:0 ~fleet_from:0 look ~at:0 row with
        | Private_jsonl_scan.Continue look -> back look earlier
        | Private_jsonl_scan.Stop look -> look)
   in
@@ -572,62 +579,103 @@ let fleet_messages_of_messages ~limit messages =
   (look_over ~targets:[] ~fleet_limit:limit messages).fleet
 ;;
 
-(* The fleet rows an earlier look found, by transcript. Rows are only added at
-   the end, so they stay the newest ones of the rows that look covered, and the
-   next look goes back to where that one began. Without them a wake of a busy
-   Keeper reads far past its acknowledged row: on 2026-12-23 the ten newest
-   fleet rows of the six largest transcripts reached 9 to 13 MB back. *)
-type fleet_seen =
+(* What a look found of the rows up to [transcript.rows_end]. Rows are only
+   added after them, so it stays what those rows say, but for the lines that a
+   later row answers. The next look starts from it: a Keeper that has
+   acknowledged nothing would otherwise read its whole transcript on each wake,
+   and on 2026-12-23 the ten newest fleet rows of the six largest reached 9 to
+   13 MB back. *)
+type found =
   { transcript : Keeper_chat_store.transcript
-  ; limit : int
-  ; newest_first : fleet_message list
+  ; ack_id : string option
+  ; target_ids : string list
+  ; lines : (Keeper_chat_store.chat_message * pending_message) list
+      (** Owed after the row [ack_id] names. Oldest first. *)
+  ; fleet_limit : int
+  ; fleet : fleet_message list  (** Oldest first. *)
   }
+
+(* The lines behind the last one with this id. *)
+let rec behind id = function
+  | [] -> None
+  | ((row : Keeper_chat_store.chat_message), _) :: later ->
+    (match behind id later with
+     | Some _ as lines -> lines
+     | None -> if String.equal row.id id then Some later else None)
+;;
+
+(* The lines [found] has for a look that asks after [ack_id]. A wake
+   acknowledges the last line it was shown, so the row is the one asked after
+   then, or one of the lines. *)
+let lines_after found ~ack_id ~target_ids =
+  if not (List.equal String.equal found.target_ids target_ids)
+  then None
+  else if Option.equal String.equal found.ack_id ack_id
+  then Some found.lines
+  else Option.bind ack_id (fun id -> behind id found.lines)
+;;
 
 module Paths = Map.Make (String)
 
-let fleet_seen : fleet_seen Paths.t Atomic.t = Atomic.make Paths.empty
+let remembered : found Paths.t Atomic.t = Atomic.make Paths.empty
 
-let rec keep_fleet_seen seen =
-  let before = Atomic.get fleet_seen in
-  let after = Paths.add seen.transcript.path seen before in
-  if not (Atomic.compare_and_set fleet_seen before after) then keep_fleet_seen seen
+let rec update_remembered change =
+  let before = Atomic.get remembered in
+  if not (Atomic.compare_and_set remembered before (change before)) then update_remembered change
 ;;
 
-let fleet_seen_of (transcript : Keeper_chat_store.transcript) ~limit =
-  match Paths.find_opt transcript.path (Atomic.get fleet_seen) with
-  | Some seen
-    when seen.limit = limit
-         && Keeper_chat_store.continues transcript ~earlier:seen.transcript -> Some seen
-  | Some _ | None -> None
-;;
+let remember found = update_remembered (Paths.add found.transcript.path found)
+let forget path = update_remembered (Paths.remove path)
 
 let look_back ?ack_id ~targets ~fleet_limit ~base_dir ~keeper_name () =
   let open Result.Syntax in
   let* transcript = Keeper_chat_store.open_transcript ~base_dir ~keeper_name in
   match transcript with
-  | None -> Ok ([], [])
+  | None -> Ok None
   | Some transcript ->
-    let seen = fleet_seen_of transcript ~limit:fleet_limit in
+    let target_ids = Keeper_lane_mentions.target_ids_of targets in
+    let earlier =
+      match Paths.find_opt transcript.path (Atomic.get remembered) with
+      | Some found when Keeper_chat_store.continues transcript ~earlier:found.transcript ->
+        Some found
+      | Some _ | None -> None
+    in
+    let earlier_lines = Option.bind earlier (lines_after ~ack_id ~target_ids) in
+    let earlier_fleet =
+      Option.bind earlier (fun found ->
+        if fleet_limit <= found.fleet_limit then Some found.fleet else None)
+    in
+    let looked_through =
+      Option.fold ~none:0 ~some:(fun found -> found.transcript.rows_end) earlier
+    in
+    let after known = if Option.is_some known then looked_through else 0 in
+    let lines_from = after earlier_lines and fleet_from = after earlier_fleet in
     let+ look =
       Keeper_chat_store.fold_back transcript
+        ~from:(Int.min lines_from fleet_from)
         ~init:(looked_at_nothing ~fleet_limit)
-        ~f:
-          (look_further ?ack_id
-             ~target_ids:(Keeper_lane_mentions.target_ids_of targets)
-             ~fleet_known_before:
-               (Option.fold ~none:0 ~some:(fun seen -> seen.transcript.rows_end) seen))
+        ~f:(look_further ?ack_id ~target_ids ~lines_from ~fleet_from)
     in
-    let look =
+    let look : look =
       match look with
       | Private_jsonl_scan.Reached_end look | Private_jsonl_scan.Stopped look -> look
     in
-    let newest_first =
-      List.rev_append look.fleet
-        (Option.fold ~none:[] ~some:(fun seen -> seen.newest_first) seen)
-      |> List.take fleet_limit
+    let still_owed =
+      if look.acknowledged
+      then []
+      else
+        Option.value ~default:[] earlier_lines
+        |> List.filter (fun (row, _) -> not (was_answered look.owed row))
     in
-    if fleet_limit > 0 then keep_fleet_seen { transcript; limit = fleet_limit; newest_first };
-    look.owed.lines, List.rev newest_first
+    let fleet = Option.value ~default:[] earlier_fleet @ look.fleet in
+    Some
+      { transcript
+      ; ack_id
+      ; target_ids
+      ; lines = still_owed @ look.owed.lines
+      ; fleet_limit
+      ; fleet = List.drop (Int.max 0 (List.length fleet - fleet_limit)) fleet
+      }
 ;;
 
 let owes ~base_dir ~(meta : keeper_meta) ~message_id =
@@ -638,8 +686,9 @@ let owes ~base_dir ~(meta : keeper_meta) ~message_id =
     ~base_dir
     ~keeper_name:meta.name
     ()
-  |> Result.map (fun (lines, _) ->
-    List.exists (fun (_, message) -> String.equal message.message_id message_id) lines)
+  |> Result.map (fun found ->
+    Option.fold ~none:[] ~some:(fun found -> found.lines) found
+    |> List.exists (fun (_, message) -> String.equal message.message_id message_id))
 ;;
 
 (* Nobody else's message opens a turn on a person's Runtime
@@ -685,7 +734,10 @@ let collect_message_scope_and_fleet
         ~keeper_name:meta.name
         ()
     with
-    | Ok found -> found
+    | Ok None -> [], []
+    | Ok (Some found) ->
+      remember found;
+      found.lines, found.fleet
     (* The dropped read is reported, and the wake goes on with what else it
        sees. Nothing was acknowledged, so the next one reads the lines. *)
     | Error (_ : string) -> [], []

@@ -263,6 +263,13 @@ def codex_rate_limits(identity):
                       "resetsAt": now + 4 * 86400}}
 
 
+def is_message(item):
+    """One line of a conversation, in the shape Codex keeps it in: what the model said is output, the rest is input."""
+    kind = {"user": "input_text", "developer": "input_text", "assistant": "output_text"}.get(item.get("role"))
+    return item.get("type") == "message" and bool(item.get("content")) and all(
+        part.get("type") == kind and isinstance(part.get("text"), str) for part in item["content"])
+
+
 def codex_server(args, home, identity):
     signed_in = identity["says"] != "signed_out"
     thread = {"id": f"stand-in-thread-{os.getpid()}", "model": None, "tools": []}
@@ -340,6 +347,10 @@ def codex_server(args, home, identity):
             # A check and a job ask for a thread without the tools of Codex itself, and send nothing until this says it is one.
             isolated = {"isolatedDynamicTools": True} if params.get("isolatedDynamicTools") else {}
             return {"thread": {"id": thread["id"]}, "model": thread["model"], **isolated}
+        # What was said before goes into a new thread ahead of its first turn. The answer says nothing of it.
+        if method == "thread/inject_items" and params.get("threadId") == thread["id"] \
+                and all(map(is_message, params["items"])):
+            return {}
         if method in ("thread/delete", "thread/unsubscribe", "turn/interrupt"):
             return {}
         return None
@@ -354,7 +365,7 @@ def codex_server(args, home, identity):
         result = answer(method, request.get("params") or {})
         if result is None:
             note(program="codex", asked="unknown", home=str(home), method=method)
-            emit({"id": request["id"], "error": {"code": -32601, "message": f"no {method} here"}})
+            emit({"id": request["id"], "error": {"code": -32601, "message": f"the stand-in does not take this {method}"}})
         else:
             emit({"id": request["id"], "result": result})
     return 0

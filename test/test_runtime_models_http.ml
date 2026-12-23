@@ -549,7 +549,7 @@ let test_a_login_nothing_uses_is_removed () =
           (fun ({ source; _ } : Models_connect_view.found) ->
              match source with
              | Kept_login id -> Some id
-             | Own_login | Environment _ | Local_server _ -> None)
+             | Own_login _ | Environment _ | Local_server _ -> None)
           found
     in
     check (list string) "it is found on the computer" [ "one" ] (kept ());

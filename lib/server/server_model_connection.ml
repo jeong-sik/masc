@@ -208,6 +208,7 @@ let name_of_target = function
 type refusal =
   | Login_not_finished
   | Not_on_this_computer of string
+  | Variable_unset of string
   | Not_a_key
   | Key_refused
   | Not_a_model_server of string
@@ -291,7 +292,7 @@ let entry ~base_path ~actor (row : Services.t) way_in key =
   | Key _, Variable name ->
     Runtime_credential_selection.resolve_explicit (Env name)
     |> Result.map (fun _ -> New_account.Key_variable name)
-    |> Result.map_error (fun _ -> Not_on_this_computer name)
+    |> Result.map_error (fun _ -> Variable_unset name)
   | Key _, Pasted_key _ ->
     Option.map (fun pending -> New_account.Key_file (Keys.reference_path pending)) key
     |> Option.to_result ~none:Not_a_key

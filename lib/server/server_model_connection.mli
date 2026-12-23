@@ -60,7 +60,8 @@ val accounts_and_changes : wanted -> account list * Runtime_models_edit.change l
 type refusal =
   | Login_not_finished
   | Not_on_this_computer of string
-    (** What is not there: a client, a variable or a login folder. *)
+    (** What is not there: a client or a login folder. *)
+  | Variable_unset of string  (** In the environment masc runs in. *)
   | Not_a_key
   | Key_refused  (** The address answered that it wants a key, or another. *)
   | Not_a_model_server of string  (** What the address answered. *)

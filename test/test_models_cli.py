@@ -216,6 +216,17 @@ steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
         self.assertEqual([by_step[step]['account'] for step in range(3)],
                          ['own-server', 'claude-code', None])
 
+    def test_a_client_that_runs_on_a_key_is_here(self):
+        # It answers, and its login says nobody's name.
+        self.env['ANTHROPIC_API_KEY'] = KEY
+        signed_in_client(self.root / 'bin/codex', self.root / 'home')
+        (self.root / 'home/.codex/auth.json').write_text(
+            json.dumps({'auth_mode': 'apikey', 'OPENAI_API_KEY': KEY, 'tokens': None}))
+        here = {row['service']: row for row in self.found()['found']}
+        self.assertEqual(
+            [[here[client][key] for key in ('source', 'login', 'variable')] for client in ('claude-code', 'codex')],
+            [['OWN_LOGIN', None, 'ANTHROPIC_API_KEY'], ['OWN_LOGIN', None, None]])
+
     def test_a_refused_request_keeps_neither_the_settings_nor_the_key(self):
         refused = self.connect(
             [dict(service='deepseek', **{'with': dict(key=KEY)}),

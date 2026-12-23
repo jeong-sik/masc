@@ -140,13 +140,17 @@ let not_connected : Connection.failure -> Refusal.t = function
     let because ?(fields = []) code message =
       settings_refused [ `Assoc (("code", `String code) :: fields) ] message
     in
+    let absent what = because "not_on_this_computer" ~fields:[ "missing", `String what ] in
     (match refusal with
      | Login_not_finished -> because "login_not_finished" "the login has not signed anybody in"
      | Not_on_this_computer what ->
-       because
-         "not_on_this_computer"
-         ~fields:[ "missing", `String what ]
-         (Printf.sprintf "%s is not on this computer" what)
+       absent what (Printf.sprintf "%s is not on this computer" what)
+     | Variable_unset name ->
+       absent
+         name
+         (Printf.sprintf
+            "%s is not set where MASC runs; a server has the environment it was started with"
+            name)
      | Not_a_key -> because "not_a_key" "a key is one line of text"
      | Key_refused -> because "key_refused" "the server asks for a key, or does not take this one"
      | Not_a_model_server detail ->

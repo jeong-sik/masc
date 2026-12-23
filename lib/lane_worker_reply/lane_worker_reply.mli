@@ -1,5 +1,10 @@
 (** MCP reply limits shared by the Lane host and stdio workers. *)
 
+val text :
+  ?structured:Yojson.Safe.t -> ?meta:Yojson.Safe.t -> is_error:bool -> string ->
+  Mcp_protocol.Mcp_types.tool_result
+(** A result whose content is this one text. *)
+
 val widest_host_id : int
 (** An integer whose JSON representation reserves the largest id the
     host's OCaml client can issue. *)

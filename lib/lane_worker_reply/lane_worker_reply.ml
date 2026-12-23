@@ -1,5 +1,9 @@
 module S = Mcp_protocol.Mcp_types
 
+let text ?structured ?meta ~is_error text : S.tool_result =
+  { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
+    is_error = Some is_error; structured_content = structured; _meta = meta }
+
 (* Generic_client issues integer ids. The sign makes min_int the widest.
    Stdio_transport writes compact JSON followed by a newline. *)
 let widest_host_id = min_int

@@ -1,9 +1,8 @@
 module P = Machine_observation_packet
 module S = Mcp_protocol.Mcp_types
 
-let json_response data : S.tool_result =
-  { content = [S.TextContent {type_ = "text"; text = Yojson.Safe.to_string data; annotations = None}];
-    is_error = Some false; structured_content = Some data; _meta = None }
+let json_response data =
+  Lane_worker_reply.text ~structured:data ~is_error:false (Yojson.Safe.to_string data)
 
 (* The packet carries the same base64 string in both representations.
    Each padded group occupies four unescaped bytes in each and holds up

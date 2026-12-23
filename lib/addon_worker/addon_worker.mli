@@ -123,6 +123,22 @@ val acting_server :
     given. None of them asks the host's model. Refusals and exceptions go
     back as error results, as in {!server}. *)
 
+type host_port = {
+  source_id : string;  (** The source its coverage names. *)
+  observed_by_host : string;
+      (** Why the coverage is incomplete: the host holds the evidence. *)
+  no_binding : string;  (** Refuses an observation that binds a source. *)
+  no_grant : string;
+      (** Refuses a direct call. A Patchbay cable makes the host deliver. *)
+}
+
+val host_port_server :
+  name:string -> version:string -> description:string -> port:string -> host_port -> server
+(** A server for a package whose input and output the host itself carries. It
+    reads no source, and its act port [send], described by [port], refuses
+    every call before any effect: the answer names the request and the reason,
+    never the action's contents. *)
+
 val run : server -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
 (** Serve over stdio until the host closes it. Each line from the host is
     read whole: the host bounds what it sends (sources and model answers

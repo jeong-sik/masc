@@ -204,10 +204,6 @@ let action_input_schema action =
 type observe =
   Mcp_protocol_eio.Handler.context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
 
-let text_result ?structured ~is_error text : S.tool_result =
-  { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
-    is_error = Some is_error; structured_content = structured; _meta = None }
-
 let non_finite = "JSON data must contain only finite numbers"
 
 (* Every refusal goes back as an error result whose text is the reason. An
@@ -215,7 +211,7 @@ let non_finite = "JSON data must contain only finite numbers"
 let answer ?summary arguments read =
   match arguments with
   | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
-    text_result ~is_error:true "arguments must be an object"
+    Lane_worker_reply.text ~is_error:true "arguments must be an object"
   | Some (`Assoc fields as arguments) ->
     let answer =
       if not (finite arguments) then Error non_finite
@@ -224,9 +220,9 @@ let answer ?summary arguments read =
         if finite output then Ok output else Error non_finite in
     match answer with
     | Ok output ->
-      text_result ~structured:output ~is_error:false
+      Lane_worker_reply.text ~structured:output ~is_error:false
         (match summary with Some summary -> summary | None -> Yojson.Safe.to_string output)
-    | Error reason -> text_result ~is_error:true reason
+    | Error reason -> Lane_worker_reply.text ~is_error:true reason
 
 (* An exception becomes an error result that names it, so the worker keeps
    serving; cancellation still unwinds. *)
@@ -234,7 +230,7 @@ let contained ?summary ~tool read arguments =
   match answer ?summary arguments read with
   | result -> Ok result
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn -> Ok (text_result ~is_error:true (tool ^ " raised " ^ Printexc.to_string exn))
+  | exception exn -> Ok (Lane_worker_reply.text ~is_error:true (tool ^ " raised " ^ Printexc.to_string exn))
 
 let observe_tool ~description ~input_schema ~samples : S.tool =
   { name = "lane_observe"; description = Some description; input_schema;
@@ -355,6 +351,35 @@ type server = Stdio_server.t
    No clock: with one, the server gives every request to the host, a
    sampling call included, 60 seconds. The host owns cancellation and keeps
    the outcome of a model call it finished, so the worker waits for it. *)
+type host_port = {
+  source_id : string;
+  observed_by_host : string;
+  no_binding : string;
+  no_grant : string;
+}
+
+let host_port_server ~name ~version ~description ~port host_port =
+  (* The declaration binds no source, so the host sends none. Input that comes
+     any other way did not pass the host's authenticated ingress. *)
+  let observe (context : context) ~binding sources =
+    match binding, sources with
+    | [ "sources", `List [] ], [] ->
+      Ok (`Assoc [
+        "rows", `List [];
+        "coverage", `List [ `Assoc [
+          "source_id", `String host_port.source_id; "incarnation", `String context.incarnation;
+          "cursor", `Null; "complete", `Bool false; "detail", `String host_port.observed_by_host ] ] ])
+    | _, _ -> Error host_port.no_binding in
+  let send _context ~request_id _action =
+    Ok { transfer = Lane_action_wire.Not_attempted;
+         result = Error (`Assoc [ "request_id", `String request_id; "reason", `String host_port.no_grant ]);
+         rows = []; coverage = [] } in
+  acting_server ~name ~version ~description observe
+    { tool = "send"; description = port;
+      input_schema =
+        `Assoc [ "type", `String "object"; "properties", `Assoc []; "additionalProperties", `Bool false ];
+      act = send }
+
 let run server ~stdin ~stdout =
   Stdio_server.run server
     ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin ~stdout ~max_size:max_int ()) ()

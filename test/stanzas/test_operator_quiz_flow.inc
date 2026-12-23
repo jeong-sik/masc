@@ -30,6 +30,7 @@
   eio
   eio_main
   masc.addon_records
+  masc.lane_worker_reply
   masc.operator_quiz
   masc.operator_quiz_worker
   mcp_protocol

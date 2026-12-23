@@ -1,6 +1,6 @@
-(** What the Models screen shows: the orders, the accounts and where each
-    Keeper is answered (RFC models-are-accounts-and-orders D9, D10).
-    {!Wire_models_read} reads it.
+(** What the Models screen shows: the orders, the accounts, the jobs MASC runs
+    itself and where each Keeper is answered (RFC
+    models-are-accounts-and-orders D9, D10). {!Wire_models_read} reads it.
 
     The server decides who answers now and who was passed over. Nothing here
     works that out again. *)
@@ -133,6 +133,8 @@ type offer = {
           say. *)
   thinking_switch : bool;
   takes_tools : bool;
+  takes_images : bool option;
+  makes_images : bool option;
   described : bool;  (** Written in the file, not known to the catalog. *)
 }
 
@@ -200,6 +202,43 @@ type file =
       (** Why it does not run the file, in its own words. It runs nothing until a save
           corrects that. *)
 
+type job_steps =
+  | Own of step list  (** What the settings say for the job. *)
+  | Followed of step list
+      (** The settings say nothing for it, so it follows the default order. These
+          are the steps of that order. An account among their calls that cannot do
+          the job is not called for it. *)
+  | No_steps
+
+type job_lack =
+  | Output_limit
+      (** The length of its answers. Once that is set it follows the default
+          order. *)
+  | Model  (** It has none, and there is no default order to follow. *)
+  | Able_account  (** Nobody its steps call can do the job. *)
+
+type job = {
+  name : string;
+  required : bool;
+  enabled : bool;
+  max_output_tokens : int option;
+  steps : job_steps;
+  lacks : job_lack option;
+      (** Why it does not run although it is on. A person has to change
+          something: waiting does not help. *)
+  answers_now : position option;
+  resumes_at : float option;
+}
+
+type media_seat =
+  | Reads_images
+  | Makes_images
+
+type media = {
+  seat : media_seat;
+  step : step option;  (** [None] leaves the choice to MASC. *)
+}
+
 type t = {
   revision : string;  (** Sent back with every write. *)
   file : file;
@@ -209,6 +248,8 @@ type t = {
   orders : order list;
   services : service list;
   keepers : keeper list;
+  jobs : job list;
+  media : media list;
 }
 
 val unread : t -> string option

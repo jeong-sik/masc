@@ -158,3 +158,6 @@ let steps view columns owner ~(answers_now : position option) ~is_awaited steps 
          let row = Models_rows.Step { owner; step = index; was = step.spec } in
          step_line view columns row ~number ~turn step)
        steps)
+
+let alone view columns row step =
+  step_line view columns row ~number:(T.gap number_width) ~turn:Waits step

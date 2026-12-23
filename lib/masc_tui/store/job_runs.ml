@@ -4,7 +4,7 @@ open Wire_runtime
 
 let name (run : exact_lane_run) =
   match run.status with
-  | Exact_output _ -> Models_words.job run.lane
+  | Exact_output _ -> (Models_words.job run.lane).name
   | Task_verification _ -> Say.make ~ko:"일 검증" ~en:"Checking work"
   | Goal_verification _ -> Say.make ~ko:"목표 검증" ~en:"Checking a goal"
 

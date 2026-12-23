@@ -4,7 +4,7 @@
  * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
- * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens and Model Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Access Changes
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
  * - `unavailable`: explicit error & retry bootstrap
  */

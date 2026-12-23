@@ -4196,6 +4196,63 @@ let slice m ~access args =
   let complete = outputs <> [] && List.for_all (fun (c : coverage) -> c.complete) coverage in
   Ok (`Assoc (("complete", `Bool complete) :: output_fields { rows; coverage }))
 
+type retained_image_error =
+  | Image_instance_unavailable
+  | Image_observation_uncommitted of { committed : int }
+  | Image_not_in_observation
+  | Image_missing
+  | Image_too_large
+  | Image_unreadable of string
+(* One retained picture for a caller that can read its instance. The reader is
+   judged by the visibility [slice] judges and, where accounts share a server,
+   by the caller's own account as well, so this opens nothing a slice hides. *)
+let read_retained_image ?keeper_caller ~config ~access ~instance_id ~seq ~max_bytes
+    (reference : evidence) = Eio_context.run_on_owner_domain (fun () ->
+  let unreadable result = Result.map_error (fun detail -> Image_unreadable detail) result in
+  let m = manager config in
+  let* reading = unreadable (read_retained_binding m ~instance_id) in
+  let readable (binding : retained_binding) =
+    let json = `Assoc binding.binding_fields in
+    can_read access binding.read_visibility
+    && Result.is_ok (authorize_retained_read ?keeper_caller ~bindings:[json] ~access json) in
+  let named (binding : retained_binding) =
+    List.assoc_opt "instance_id" binding.binding_fields = Some (`String instance_id) in
+  let* fields = match List.filter named reading.readable with
+    | [binding] when readable binding -> Ok binding.binding_fields
+    | [] | [_] | _ :: _ :: _ -> Error Image_instance_unavailable in
+  let* committed = match List.assoc_opt "observation_seq" fields with
+    | Some (`Int value) when value >= 0 -> Ok value
+    | Some _ | None -> Error (Image_unreadable "missing retained sequence") in
+  let* () = if seq > 0 && seq <= committed then Ok ()
+    else Error (Image_observation_uncommitted { committed }) in
+  let nested key fields = match List.assoc_opt key fields with
+    | Some json -> object_ json | None -> Error ("missing retained " ^ key) in
+  let* reply_bytes = unreadable
+    (let* package = nested "package" fields in
+     let* resources = nested "resources" package in
+     match List.assoc_opt "max_reply_bytes" resources with
+     | Some (`Int value) when value > 0 -> Ok value
+     | Some _ | None -> Error "missing retained query byte envelope") in
+  (* The store's detail carries server paths: the log keeps it, and the caller
+     reads what [Slice] answers for the same file. *)
+  let* output = offload (fun () ->
+    Lane_addon_store.read_observation ~instance_id ~seq ~max_bytes:reply_bytes m.store)
+    |> Result.map_error (fun detail ->
+      Log.Misc.warn "Lane retained picture read failed instance=%s seq=%d: %s" instance_id seq detail;
+      Image_unreadable "a retained observation is unreadable") in
+  (* A URI names its bytes by digest. The row is what ties them to this
+     instance: a digest alone opens no picture of another one. *)
+  let* () = if List.exists (fun (row : row) ->
+      List.exists (fun (declared : evidence) -> String.equal declared.uri reference.uri) row.evidence)
+      output.rows then Ok ()
+    else Error Image_not_in_observation in
+  offload (fun () -> Lane_addon_store.read_blob_bounded
+    ~budget:(Lane_addon_store.read_budget ~max_bytes) m.store reference)
+  |> Result.map_error (function
+    | Lane_addon_store.Read_missing _ -> Image_missing
+    | Lane_addon_store.Read_limit_exceeded -> Image_too_large
+    | Lane_addon_store.Read_failed detail -> Image_unreadable detail))
+
 let validate_connection m ~run_id ~configuration_id ~binding =
   let* input_installations = Lane_addon_sources.dependencies binding in
   let graph = entries m |> List.filter_map (fun e -> match e.configuration with

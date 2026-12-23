@@ -350,7 +350,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(seeds[0]).toMatchObject({
       id: 'runtime:open:inst-1:account:scope-a\u0000assignment:lane-a',
       kind: 'runtime',
-      title: '모델 알림 2건',
+      title: '런타임 알림 2건',
     })
     expect(read(differ, 'inst-1', [account, assignment])).toEqual([])
   })
@@ -366,14 +366,14 @@ describe('NotificationDiffer · runtime alerts', () => {
     read(differ, 'inst-1', [account])
     const raised = read(differ, 'inst-1', [account, assignment], OBSERVED + 1)
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
-      [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/models'],
+      [`runtime:raised:inst-1:assignment:lane-a:${OBSERVED + 1}`, '/observability/model-lanes'],
     ])
     expect(raised[0]!.body).toContain('alpha, beta')
     const moved: RuntimeAlertRow = { ...assignment, releaseAt: assignment.releaseAt + 60_000, keepers: ['alpha'] }
     const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
     expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
     expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([
-      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/models'],
+      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/observability/quotas'],
     ])
   })
 
@@ -400,7 +400,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     })
     const raised = read(differ, 'inst-1', alerts, OBSERVED + 1)
     expect(raised.map((seed) => [seed.id, seed.href])).toEqual([
-      [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/models'],
+      [`runtime:raised:inst-1:mac_login:${OBSERVED + 1}`, '/observability/quotas'],
     ])
     expect(raised[0]!.body).toContain('claude_a.model')
     const more: RuntimeAlertRow = { kind: 'outside_mac_login', runtimeIds: ['claude_a.model', 'claude_b.model'] }
@@ -432,11 +432,11 @@ describe('NotificationDiffer · runtime alerts', () => {
     expect(raised).toHaveLength(1)
     expect(raised[0]).toMatchObject({
       id: `runtime:raised:inst-1:verifier_lane:verifier_exact:${OBSERVED + 1}`,
-      title: '내부 작업 막힘 · 일 검증',
-      href: '/models',
+      title: '판정 레인 막힘 · verifier_exact',
+      href: '/observability/model-lanes',
     })
     expect(raised[0]!.body).toContain('claude.a, openai.b')
-    expect(raised[0]!.body).toContain('계정의 로그인과 한도, 모델의 도구 지원 설정, 공식 클라이언트의 업데이트를 확인하세요')
+    expect(raised[0]!.body).toContain('자격·한도')
     const withRelease: RuntimeAlertRow = {
       ...blocked,
       releaseAt: Date.parse('2026-12-22T09:00:00Z'),
@@ -444,8 +444,8 @@ describe('NotificationDiffer · runtime alerts', () => {
     }
     expect(read(differ, 'inst-1', [withRelease], OBSERVED + 2)).toEqual([])
     const openWithRelease = read(differ, 'inst-2', [withRelease], OBSERVED + 3)
-    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 모델: claude.a')
+    expect(openWithRelease[0]!.body).toContain('먼저 풀리는 후보: claude.a')
     const cleared = read(differ, 'inst-2', [], OBSERVED + 4)
-    expect(cleared.map((seed) => seed.title)).toEqual(['내부 작업 알림 풀림 · 일 검증'])
+    expect(cleared.map((seed) => seed.title)).toEqual(['판정 레인 알림 풀림 · verifier_exact'])
   })
 })

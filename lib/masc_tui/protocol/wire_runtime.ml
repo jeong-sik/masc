@@ -6229,6 +6229,18 @@ type presets_listing = {
   unreadable : preset_unreadable list;
 }
 
+type preset_job_lack = Preset_detail_graphql_t.preset_job_lack =
+  | Lacks_output_limit
+  | Lacks_model
+  | Lacks_able_account
+
+type preset_job_back_to_default =
+      Preset_detail_graphql_t.preset_job_back_to_default = {
+  job : string;
+  on_now : bool;
+  lacks : preset_job_lack option;
+}
+
 type preset_detail = {
   name : string;
   description : string;
@@ -6242,15 +6254,29 @@ type preset_detail = {
   keeper_files : string list;
   assignments : (string * string) list;
   lane_ids : string list;
+  jobs_back_to_default : preset_job_back_to_default list option;
 }
+
+type preset_runtime_warning =
+  | Preset_disk_unconfirmed of string
+  | Preset_commit_warning of { code : string; detail : string }
+  | Preset_jobs_kept of string
+  | Preset_jobs_idle of string
+
+type preset_runtime_outcome =
+  | Preset_runtime_unchanged
+  | Preset_runtime_committed of {
+      comments_lost : bool;
+      warnings : preset_runtime_warning list;
+    }
 
 type preset_restore_report = {
   restored : string;
   autosave : string;
-  runtime_status : string;
+  runtime_outcome : preset_runtime_outcome;
   overrides_applied_count : int;
   instructions_applied_count : int;
-  skipped_count : int;
+  skipped : (string * string) list;
 }
 
 let encode_preset_save ~name ~description =
@@ -6409,6 +6435,7 @@ let decode_preset_detail_read json =
              keeper_files;
              assignments;
              lane_ids;
+             jobs_back_to_default = found.jobs_back_to_default;
            })
 
 let decode_preset_detail json =
@@ -6419,6 +6446,61 @@ let decode_preset_detail json =
       Error (Printf.sprintf "preset %S not found" name)
   | Preset_detail_unavailable { name; reason } ->
       Error (Printf.sprintf "preset %S unavailable: %s" name reason)
+
+let preset_commit_warnings runtime =
+  let* commit = required_object_field runtime "commit" in
+  let* durability = required_nonblank_string commit "durability" in
+  let* unconfirmed =
+    match durability with
+    | "durable" -> Ok []
+    | "unconfirmed" ->
+        let* detail = required_nonblank_string commit "durability_detail" in
+        Ok [ Preset_disk_unconfirmed detail ]
+    | other -> Error (Printf.sprintf "commit.durability: unknown value %S" other)
+  in
+  let* rows = required_list_field commit "warnings" in
+  let* warned =
+    decode_list "commit.warnings"
+      (fun row ->
+        let* code = required_nonblank_string row "code" in
+        let* detail = required_nonblank_string row "detail" in
+        Ok (Preset_commit_warning { code; detail }))
+      rows
+  in
+  Ok (unconfirmed @ warned)
+
+let preset_jobs_warnings runtime =
+  let* registry = required_object_field runtime "exact_output_registry" in
+  let* status = required_nonblank_string registry "status" in
+  match status with
+  | "applied" -> Ok []
+  | "kept" ->
+      let* reason = required_nonblank_string registry "reason" in
+      Ok [ Preset_jobs_kept reason ]
+  | "unpublished" ->
+      (* A file without internal jobs has nothing to say. *)
+      let* reason = optional_string_field registry "reason" in
+      Ok (List.map (fun reason -> Preset_jobs_idle reason) (Option.to_list reason))
+  | other ->
+      Error (Printf.sprintf "exact_output_registry.status: unknown value %S" other)
+
+let preset_runtime_outcome rep =
+  let* runtime = required_object_field rep "runtime" in
+  let* status = required_nonblank_string runtime "status" in
+  match status with
+  | "unchanged" -> Ok Preset_runtime_unchanged
+  | "committed" ->
+      let* comments_lost = required_bool_field runtime "comments_lost" in
+      let* of_commit = preset_commit_warnings runtime in
+      let* of_jobs = preset_jobs_warnings runtime in
+      Ok (Preset_runtime_committed { comments_lost; warnings = of_commit @ of_jobs })
+  | other ->
+      Error (Printf.sprintf "runtime.status: a restore does not end in %S" other)
+
+let preset_restore_skip json =
+  let* key = required_nonblank_string json "key" in
+  let* reason = required_nonblank_string json "reason" in
+  Ok (key, reason)
 
 let decode_preset_restore_report json =
   let* _, body = unwrap_v2_or_raw json in
@@ -6434,50 +6516,28 @@ let decode_preset_restore_report json =
     | Ok (Some s) -> s
     | Ok None | Error _ -> "_autosave"
   in
-  let runtime_status =
-    match optional_object_field rep "runtime" with
-    | Ok (Some rt) -> (
-        match optional_nonblank_string rt "status" with
-        | Ok (Some s) -> s
-        | Ok None | Error _ -> "unknown")
-    | Ok None | Error _ -> "unknown"
+  let* runtime_outcome = preset_runtime_outcome rep in
+  let part name =
+    let* part = required_object_field rep name in
+    let* applied = required_list_field part "applied" in
+    let* skipped = required_list_field part "skipped" in
+    let* skipped =
+      decode_list (name ^ ".skipped") preset_restore_skip skipped
+    in
+    Ok (List.length applied, skipped)
   in
-  let part_counts key =
-    match optional_object_field rep key with
-    | Ok (Some obj) ->
-        let app =
-          match optional_list_field obj "applied" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        let skp =
-          match optional_list_field obj "skipped" with
-          | Ok xs -> List.length xs
-          | Error _ -> 0
-        in
-        (app, skp)
-    | Ok None | Error _ -> (0, 0)
-  in
-  let ov_app, ov_skp = part_counts "prompt_overrides" in
-  let in_app, in_skp = part_counts "instructions" in
-  let sk_lanes =
-    match optional_list_field rep "skipped_lanes" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
-  in
-  let sk_asgn =
-    match optional_list_field rep "skipped_assignments" with
-    | Ok xs -> List.length xs
-    | Error _ -> 0
+  let* overrides_applied_count, overrides_skipped = part "prompt_overrides" in
+  let* instructions_applied_count, instructions_skipped =
+    part "instructions"
   in
   Ok
     {
       restored;
       autosave;
-      runtime_status;
-      overrides_applied_count = ov_app;
-      instructions_applied_count = in_app;
-      skipped_count = ov_skp + in_skp + sk_lanes + sk_asgn;
+      runtime_outcome;
+      overrides_applied_count;
+      instructions_applied_count;
+      skipped = overrides_skipped @ instructions_skipped;
     }
 
 type runtime_param_item = {

@@ -165,8 +165,8 @@ describe('Shared folder inventory', () => {
     fireEvent.click(nav.getByRole('button', { name: /Keeper/ }))
     await waitFor(() => expect(currentRoute.value.query).toEqual({ section: 'keepers' }))
     expect(view.queryByText(studio.path)).toBeNull()
-    fireEvent.click(nav.getByRole('button', { name: /샌드박스|Sandbox/ }))
-    expect(currentRoute.value.query).toEqual({ section: 'sandbox' })
+    fireEvent.click(nav.getByRole('button', { name: /라우팅|Routing/ }))
+    expect(currentRoute.value.query).toEqual({ section: 'routing' })
     // The settings address without a section opens the summary.
     navigate(ROUTE.settings)
     await waitFor(() => expect(nav.getByRole('button', { name: '요약' }).getAttribute('aria-current')).toBe('page'))

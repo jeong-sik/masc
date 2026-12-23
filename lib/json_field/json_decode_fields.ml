@@ -228,61 +228,16 @@ let required_nonempty_string_field json key =
   then Error (Printf.sprintf "field '%s' must be a non-empty string" key)
   else Ok value
 
-(* Name the fields that disagree. The check is strict on purpose -- a dashboard
-   payload whose shape has drifted is refused rather than read around -- but the
-   refusal used to say only "unknown, duplicate, or missing fields" for a
-   nine-kilobyte object, leaving the operator to diff the payload against the
-   decoder by hand. The three lists that settle the verdict are the three lists
-   worth printing, so the verdict is made from them instead of from a pair of
-   length and set comparisons that then get thrown away.
-
-   The wording follows the copy of this check in [Llm_provider.Types], which
-   has printed all three groups since it was written: same keys, same
-   brackets, so one reader learns one shape.
-
-   Empty groups are left out rather than drawn as "[]" -- this message goes on
-   a terminal row, where the surface cuts it. *)
-let require_exact_object_fields context expected = function
-  | `Assoc fields ->
-    let actual = List.map fst fields in
-    let seen = List.sort_uniq String.compare actual in
-    let unknown = List.filter (fun f -> not (List.mem f expected)) seen in
-    let missing =
-      List.filter (fun f -> not (List.mem f seen))
-        (List.sort_uniq String.compare expected)
-    in
-    let duplicate =
-      List.filter
-        (fun f -> List.length (List.filter (String.equal f) actual) > 1)
-        seen
-    in
-    (match (unknown, missing, duplicate) with
-     | [], [], [] -> Ok ()
-     | _ ->
-         let group label = function
-           | [] -> None
-           | names ->
-               Some (Printf.sprintf "%s=[%s]" label (String.concat ", " names))
-         in
-         let groups =
-           List.filter_map
-             (fun part -> part)
-             [ group "missing" missing
-             ; group "unknown" unknown
-             ; group "duplicates" duplicate
-             ]
-         in
-         Error
-           (Printf.sprintf "%s fields mismatch (%s)" context
-              (String.concat ", " groups)))
-  | _ -> Error (context ^ " must be an object")
-
 type decode_error =
   | Invalid_json_syntax of { detail : string }
   | Expected_object of { context : string option; actual : string }
   | Missing_field of { field : string }
-  | Duplicate_fields of { context : string; fields : string list }
-  | Unknown_fields of { context : string; fields : string list }
+  | Object_mismatch of
+      { context : string
+      ; unknown : string list
+      ; repeated : string list
+      ; missing : string list
+      }
   | Field_type_mismatch of { field : string; expected : string; actual : string }
   | Invalid_field_value of { field : string; reason : string }
   | Element_error of { context : string; index : int; cause : decode_error }
@@ -296,12 +251,21 @@ let rec decode_error_to_string = function
       Printf.sprintf "expected JSON object (received %s)" actual
   | Missing_field { field } ->
       Printf.sprintf "missing required field '%s'" field
-  | Duplicate_fields { context; fields } ->
-      Printf.sprintf "%s has duplicate field(s): [%s]" context
-        (String.concat ", " fields)
-  | Unknown_fields { context; fields } ->
-      Printf.sprintf "%s has unknown field(s): [%s]" context
-        (String.concat ", " fields)
+  | Object_mismatch { context; unknown; repeated; missing } ->
+      (* Empty groups are left out: this message goes on a terminal row, where
+         the surface cuts it. *)
+      let group label = function
+        | [] -> None
+        | names -> Some (Printf.sprintf "%s=[%s]" label (String.concat ", " names))
+      in
+      let groups =
+        List.filter_map Fun.id
+          [ group "missing" missing
+          ; group "unknown" unknown
+          ; group "repeated" repeated
+          ]
+      in
+      Printf.sprintf "%s fields mismatch (%s)" context (String.concat ", " groups)
   | Field_type_mismatch { field; expected; actual } ->
       Printf.sprintf "field '%s' must be %s (received %s)" field expected actual
   | Invalid_field_value { field; reason } ->
@@ -322,37 +286,23 @@ module Typed = struct
         actual ->
         Error (Expected_object { context = None; actual = kind_name actual })
 
-  let exact_object_fields ~context ~allowed = function
-    | `Assoc fields -> (
-        let actual = List.map fst fields in
-        let seen = List.sort_uniq String.compare actual in
-        let duplicates =
-          List.filter
-            (fun f -> List.length (List.filter (String.equal f) actual) > 1)
-            seen
-        in
-        let unknown = List.filter (fun f -> not (List.mem f allowed)) seen in
-        match duplicates with
-        | _ :: _ -> Error (Duplicate_fields { context; fields = duplicates })
-        | [] -> (
-            match unknown with
-            | _ :: _ -> Error (Unknown_fields { context; fields = unknown })
-            | [] -> Ok fields))
+  let object_members ~context ~required ?(optional = []) members =
+    match
+      Object_fields_laws.check String.equal required optional
+        (List.map fst members)
+    with
+    | Object_fields_laws.Exact -> Ok ()
+    | Object_fields_laws.Mismatch (unknown, repeated, missing) ->
+        Error (Object_mismatch { context; unknown; repeated; missing })
+
+  let object_fields ~context ~required ?optional = function
+    | `Assoc members ->
+        let+ () = object_members ~context ~required ?optional members in
+        members
     | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as
         actual ->
         Error
           (Expected_object { context = Some context; actual = kind_name actual })
-
-  let require_exact_object_fields ~context ~expected json =
-    let* fields = exact_object_fields ~context ~allowed:expected json in
-    let missing =
-      List.filter
-        (fun f -> not (List.exists (fun (k, _) -> String.equal k f) fields))
-        expected
-    in
-    match missing with
-    | [] -> Ok fields
-    | field :: _ -> Error (Missing_field { field })
 
   let required_member json key =
     let* fields = require_assoc json in
@@ -490,3 +440,11 @@ module Typed = struct
     in
     loop 0 [] items
 end
+
+let object_fields ~context ~required ?optional json =
+  Typed.object_fields ~context ~required ?optional json
+  |> Result.map_error decode_error_to_string
+
+let object_members ~context ~required ?optional members =
+  Typed.object_members ~context ~required ?optional members
+  |> Result.map_error decode_error_to_string

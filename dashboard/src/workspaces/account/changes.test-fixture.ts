@@ -1,6 +1,6 @@
 /**
  * Hand-made bodies of `GET /api/v1/auth/changes` (lib/auth/login_change_routes.mli), shared by the tests of the
- * decoder, the words and the Activity Log tab. There is no live server behind them, so each shape is the one the
+ * decoder, the words and the 접근 변경 tab. There is no live server behind them, so each shape is the one the
  * route writes in `change_json`.
  */
 

@@ -46,24 +46,24 @@ const SCHEMA = {
       }],
     },
     {
-      id: 'sandbox_infra',
-      title: 'Sandbox',
+      id: 'runtime_providers',
+      title: 'Providers & Models',
       field_count: 1,
       fields: [{
-        table: 'sandbox',
-        key: 'image',
-        full_key: 'sandbox.image',
-        label: 'Image',
+        table: 'providers.openai',
+        key: 'model',
+        full_key: 'providers.openai.model',
+        label: 'Model',
         type: 'string',
-        current_value: 'example/image:2',
-        default_value: 'example/image:1',
+        current_value: 'gpt-5.5',
+        default_value: 'gpt-5',
         provenance: 'project',
         value_state: 'written_unlike_shipped',
-        shipped_value: 'example/image:1',
+        shipped_value: 'gpt-5',
         reload_scope: 'next_turn',
         secret: false,
         writable: true,
-        description: '기본 이미지',
+        description: '기본 모델',
       }],
     },
   ],
@@ -128,22 +128,22 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
       expect(container.querySelector('[data-testid="settings-field-table"]')).not.toBeNull()
     })
 
-    // Type /sandbox in search box -> opens SlashCommandMenu and Enter jumps to the sandbox category
+    // Type /providers in search box -> opens SlashCommandMenu and Enter jumps to providers category
     const searchInput = container.querySelector<HTMLInputElement>('input[aria-label="설정 키 검색"]')!
-    searchInput.value = '/sand'
+    searchInput.value = '/prov'
     fireEvent.input(searchInput)
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="settings-slash-menu"]')).not.toBeNull()
     })
     fireEvent.keyDown(searchInput, { key: 'Enter' })
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-field-key="sandbox.image"]')).not.toBeNull()
+      expect(container.querySelector('[data-field-key="providers.openai.model"]')).not.toBeNull()
     })
 
-    // The mobile selector reaches each schema category and the shared folders.
+    // The mobile selector reaches each schema category and the host inventory.
     onNavigate.mockClear()
     const picker = container.querySelector<HTMLSelectElement>('[data-testid="settings-mobile-nav"]')!
-    expect(picker.value).toBe('sandbox')
+    expect(picker.value).toBe('providers')
     for (const option of [...picker.options]) fireEvent.change(picker, { target: { value: option.value } })
     for (const { id } of CANONICAL_SETTINGS_CATEGORIES) {
       expect(onNavigate).toHaveBeenCalledWith(`${ROUTE.settings}?section=${id}`)
@@ -189,7 +189,7 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     fireEvent.input(port, { target: { value: '' } })
     fireEvent.click(view.getByTestId('settings-view-table'))
     const category = view.getByTestId('settings-mobile-nav')
-    fireEvent.change(category, { target: { value: 'sandbox' } })
+    fireEvent.change(category, { target: { value: 'providers' } })
     expect(view.queryByRole('spinbutton', { name: /server\.port/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: /server\.port.*수정/ }))
     const restored = await view.findByRole('spinbutton', { name: /Port.*server\.port/ })

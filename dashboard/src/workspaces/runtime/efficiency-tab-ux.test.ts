@@ -16,8 +16,7 @@ import {
 } from '../../core'
 import { keeperPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { isProviderUsageHistoryGqlUrl, providerUsageHistoryFromLegacy } from '../../test-support/runtime-accounts-graphql'
-import { modelWindow, toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
+import { modelWindow } from '../../test-support/tool-series-graphql'
 import { EfficiencyTab, humanCacheEntryStateLabel } from './efficiency-tab'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -107,15 +106,6 @@ function mockEfficiencyResponses(overrides?: {
         },
       })
     }
-    if (operation === 'RuntimeToolSeriesQuery') {
-      return jsonResponse(toolSeriesGqlBody(relay?.vars))
-    }
-    if (isProviderUsageHistoryGqlUrl(url)) {
-      return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
-    }
-    if (url.startsWith('/api/v1/exact-lane/runs')) {
-      return jsonResponse({ runs: [] })
-    }
     if (operation === 'EfficiencyTabKeeperCostsQuery') {
       return jsonResponse({
         data: {
@@ -124,7 +114,7 @@ function mockEfficiencyResponses(overrides?: {
             windowMinutes: 1440,
             keepers: [
               {
-                keeperName: 'alpha-spend-err',
+                keeperName: 'alpha-spend',
                 sampleCount: 4,
                 totalTokens: 4200,
                 totalCostUsd: 0.42,
@@ -136,7 +126,7 @@ function mockEfficiencyResponses(overrides?: {
                 p95LatencyMs: 800,
               },
               {
-                keeperName: 'beta-free-clean',
+                keeperName: 'beta-free',
                 sampleCount: 2,
                 totalTokens: 1500,
                 totalCostUsd: 0,
@@ -148,7 +138,7 @@ function mockEfficiencyResponses(overrides?: {
                 p95LatencyMs: 500,
               },
               {
-                keeperName: 'gamma-unreported-err',
+                keeperName: 'gamma-unreported',
                 sampleCount: 3,
                 totalTokens: 2100,
                 totalCostUsd: null,
@@ -168,66 +158,21 @@ function mockEfficiencyResponses(overrides?: {
       return jsonResponse({
         data: {
           keeperEfficiency: {
-            month: '2026-12',
-            generatedAt: 1_700_003_600,
-            daysCovered: 12,
-            fleet: {
-              turnsTotal: 15,
-              callsPerTurn: 2,
-              toolSPerTurn: 1,
-              outputTokensPerTurn: 200,
-              inputTokensPerTurn: 800,
-              costUsdPerTurn: 0.03,
-              costComplete: false,
-            },
             keepers: [
               {
-                keeper: 'alpha-spend-err',
+                keeper: 'alpha-spend',
                 turns: 6,
-                inputTokens: 3200,
-                outputTokens: 1000,
-                cacheReadTokens: 2400,
-                cachePairedReadTokens: 2400,
-                cachePairedInputTokens: 3200,
                 cacheHitPct: 75,
-                costUsd: 0.42,
-                costComplete: true,
-                calls: 12,
-                failed: 2,
-                deferred: 0,
-                toolMs: 1200,
               },
               {
-                keeper: 'beta-free-clean',
+                keeper: 'beta-free',
                 turns: 4,
-                inputTokens: 1200,
-                outputTokens: 300,
-                cacheReadTokens: 600,
-                cachePairedReadTokens: 600,
-                cachePairedInputTokens: 1200,
                 cacheHitPct: 50,
-                costUsd: 0,
-                costComplete: true,
-                calls: 4,
-                failed: 0,
-                deferred: 0,
-                toolMs: 400,
               },
               {
-                keeper: 'gamma-unreported-err',
+                keeper: 'gamma-unreported',
                 turns: 5,
-                inputTokens: 1800,
-                outputTokens: 300,
-                cacheReadTokens: 900,
-                cachePairedReadTokens: 900,
-                cachePairedInputTokens: 1800,
                 cacheHitPct: 50,
-                costUsd: 0,
-                costComplete: false,
-                calls: 8,
-                failed: 1,
-                deferred: 0,
-                toolMs: 900,
               },
             ],
           },
@@ -318,7 +263,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     vi.restoreAllMocks()
   })
 
-  it('humanizes cache entry states with raw title, Korean-first panel headings, cache filter, empty row, and Escape clear', async () => {
+  it('humanizes cache entry states with raw title, screen headings, cache filter, empty row, and Escape clear', async () => {
     expect(humanCacheEntryStateLabel('fresh')).toBe('신선')
     expect(humanCacheEntryStateLabel('stale')).toBe('유예 (stale)')
     expect(humanCacheEntryStateLabel('expired')).toBe('만료')
@@ -331,13 +276,14 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(container.querySelectorAll('[data-testid="efficiency-cache-entry-row"]')).toHaveLength(4)
     })
 
-    // Bilingual Korean-first chart titles
-    const headings = Array.from(container.querySelectorAll('.uplot-grid-2x2 h2')).map((h) => h.textContent?.trim())
+    // The screen shows cost and cache, and nothing that Tools or 한도 · 실행 shows.
+    const headings = Array.from(container.querySelectorAll('h1, h2')).map((h) => h.textContent?.trim())
     expect(headings).toEqual([
-      '1. 프롬프트 캐시 적중률 & 대시보드 캐시 (Cache Hit %)',
-      '2. 토큰 속도 vs 비용 (Velocity vs Spend)',
-      '3. 429 / 쿼터 쿨다운 압력 (Cooldown Pressure)',
-      '4. 도구 오류율 & 호출량 (Tool Error Rate)',
+      '비용 · 캐시',
+      '비용과 요청 수',
+      '프롬프트 캐시 적중률',
+      'Keeper별 비용',
+      '대시보드 응답 캐시',
     ])
 
     // Summary uses 유예 instead of raw stale while preserving 88.0% and counts
@@ -436,9 +382,9 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     render(html`<${EfficiencyTab} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
 
     await waitFor(() => {
-      expect(container.textContent).toContain('alpha-spend-err')
-      expect(container.textContent).toContain('beta-free-clean')
-      expect(container.textContent).toContain('gamma-unreported-err')
+      expect(container.textContent).toContain('alpha-spend')
+      expect(container.textContent).toContain('beta-free')
+      expect(container.textContent).toContain('gamma-unreported')
     })
 
     const searchInput = container.querySelector('input[data-shortcut-search="true"][aria-label="Keeper 비용·효율 검색"]') as HTMLInputElement
@@ -452,30 +398,18 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     const buttons = Array.from(filterGroup.querySelectorAll('button'))
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       '전체 (3)',
-      '도구 실패 있음 (2)',
       '비용 발생 (1)',
     ])
     expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true')
     expect(buttons[1]?.getAttribute('aria-pressed')).toBe('false')
-    expect(buttons[2]?.getAttribute('aria-pressed')).toBe('false')
 
-    // Filter: 도구 실패 있음
+    // Filter: 비용 발생
     fireEvent.click(buttons[1]!)
     await waitFor(() => {
       expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true')
-      expect(container.textContent).toContain('alpha-spend-err')
-      expect(container.textContent).toContain('gamma-unreported-err')
-      expect(container.textContent).not.toContain('beta-free-clean')
-      expect(container.textContent).toContain('2 / 3')
-    })
-
-    // Filter: 비용 발생
-    fireEvent.click(buttons[2]!)
-    await waitFor(() => {
-      expect(buttons[2]?.getAttribute('aria-pressed')).toBe('true')
-      expect(container.textContent).toContain('alpha-spend-err')
-      expect(container.textContent).not.toContain('beta-free-clean')
-      expect(container.textContent).not.toContain('gamma-unreported-err')
+      expect(container.textContent).toContain('alpha-spend')
+      expect(container.textContent).not.toContain('beta-free')
+      expect(container.textContent).not.toContain('gamma-unreported')
       expect(container.textContent).toContain('1 / 3')
     })
 
@@ -490,7 +424,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     fireEvent.keyDown(searchInput, { key: 'Escape' })
     await waitFor(() => {
       expect(searchInput.value).toBe('')
-      expect(container.textContent).toContain('alpha-spend-err')
+      expect(container.textContent).toContain('alpha-spend')
       expect(container.textContent).toContain('1 / 3')
     })
   })
@@ -547,7 +481,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     // Enter navigates once to the selected keeper's chat tab
     fireEvent.keyDown(keeperRows()[0]!, { key: 'Enter' })
     expect(onNavigate).toHaveBeenCalledTimes(1)
-    expect(onNavigate).toHaveBeenCalledWith(keeperPath('alpha-spend-err', 'chat'))
+    expect(onNavigate).toHaveBeenCalledWith(keeperPath('alpha-spend', 'chat'))
 
     // Filtering out the selected row clears stale selection
     fireEvent.keyDown(window, { key: 'j' })
@@ -563,7 +497,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     // Clicking a row navigates to that keeper's chat tab
     fireEvent.click(keeperRows()[0]!)
     expect(onNavigate).toHaveBeenCalledTimes(2)
-    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend-err', 'chat'))
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend', 'chat'))
   })
 
   it('follows column sort order for j/k/ArrowDown/ArrowUp and Enter navigation', async () => {
@@ -583,15 +517,15 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
     })
 
     const sortBySpend = findSortButton('비용 (24h USD)')
-    const sortByErrors = findSortButton('월간 도구 실패')
+    const sortByLatency = findSortButton('p95 지연 (24h)')
     expect(sortBySpend).not.toBeNull()
-    expect(sortByErrors).not.toBeNull()
+    expect(sortByLatency).not.toBeNull()
 
     const initialOrder = rowNames()
     expect(initialOrder).toHaveLength(3)
 
     const spendHeader = sortBySpend!.closest('th')!
-    const errorsHeader = sortByErrors!.closest('th')!
+    const latencyHeader = sortByLatency!.closest('th')!
 
     // Sort by 비용 (24h USD) — verify both descending and ascending visual orders
     fireEvent.click(sortBySpend!)
@@ -599,9 +533,9 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(spendHeader.getAttribute('aria-sort')).toBe('descending')
     })
     const spendDescOrder = rowNames()
-    expect(spendDescOrder[0]).toContain('alpha-spend-err')
-    expect(spendDescOrder[1]).toContain('beta-free-clean')
-    expect(spendDescOrder[2]).toContain('gamma-unreported-err')
+    expect(spendDescOrder[0]).toContain('alpha-spend')
+    expect(spendDescOrder[1]).toContain('beta-free')
+    expect(spendDescOrder[2]).toContain('gamma-unreported')
 
     fireEvent.keyDown(window, { key: 'j' })
     await waitFor(() => {
@@ -624,7 +558,7 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(selectedIndex()).toBe(0)
     })
     fireEvent.keyDown(window, { key: 'Enter' })
-    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend-err', 'chat'))
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('alpha-spend', 'chat'))
 
     // Toggle 비용 (24h USD) to ascending
     fireEvent.click(sortBySpend!)
@@ -632,11 +566,11 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(spendHeader.getAttribute('aria-sort')).toBe('ascending')
     })
     const spendAscOrder = rowNames()
-    expect(spendAscOrder[0]).toContain('gamma-unreported-err')
-    expect(spendAscOrder[1]).toContain('beta-free-clean')
-    expect(spendAscOrder[2]).toContain('alpha-spend-err')
+    expect(spendAscOrder[0]).toContain('gamma-unreported')
+    expect(spendAscOrder[1]).toContain('beta-free')
+    expect(spendAscOrder[2]).toContain('alpha-spend')
 
-    // Selected keeper 'alpha-spend-err' moved from index 0 to index 2 after sort toggle
+    // Selected keeper 'alpha-spend' moved from index 0 to index 2 after sort toggle
     fireEvent.keyDown(window, { key: 'k' })
     await waitFor(() => {
       expect(selectedIndex()).toBe(1)
@@ -646,19 +580,19 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(selectedIndex()).toBe(0)
     })
     fireEvent.keyDown(window, { key: 'Enter' })
-    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported-err', 'chat'))
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported', 'chat'))
 
-    // Sort by 월간 도구 실패 — descending (2, 1, 0)
-    fireEvent.click(sortByErrors!)
+    // Sort by p95 지연 (24h) — descending (800, 650, 500)
+    fireEvent.click(sortByLatency!)
     await waitFor(() => {
-      expect(errorsHeader.getAttribute('aria-sort')).toBe('descending')
+      expect(latencyHeader.getAttribute('aria-sort')).toBe('descending')
     })
-    const errorsDescOrder = rowNames()
-    expect(errorsDescOrder[0]).toContain('alpha-spend-err')
-    expect(errorsDescOrder[1]).toContain('gamma-unreported-err')
-    expect(errorsDescOrder[2]).toContain('beta-free-clean')
+    const latencyDescOrder = rowNames()
+    expect(latencyDescOrder[0]).toContain('alpha-spend')
+    expect(latencyDescOrder[1]).toContain('gamma-unreported')
+    expect(latencyDescOrder[2]).toContain('beta-free')
 
-    // Selected keeper 'gamma-unreported-err' is now at index 1
+    // Selected keeper 'gamma-unreported' is now at index 1
     fireEvent.keyDown(window, { key: 'j' })
     await waitFor(() => {
       expect(selectedIndex()).toBe(2)
@@ -672,17 +606,17 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(selectedIndex()).toBe(2)
     })
     fireEvent.keyDown(window, { key: 'Enter' })
-    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('beta-free-clean', 'chat'))
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('beta-free', 'chat'))
 
-    // Toggle 월간 도구 실패 to ascending (0, 1, 2)
-    fireEvent.click(sortByErrors!)
+    // Toggle p95 지연 (24h) to ascending (500, 650, 800)
+    fireEvent.click(sortByLatency!)
     await waitFor(() => {
-      expect(errorsHeader.getAttribute('aria-sort')).toBe('ascending')
+      expect(latencyHeader.getAttribute('aria-sort')).toBe('ascending')
     })
-    const errorsAscOrder = rowNames()
-    expect(errorsAscOrder[0]).toContain('beta-free-clean')
-    expect(errorsAscOrder[1]).toContain('gamma-unreported-err')
-    expect(errorsAscOrder[2]).toContain('alpha-spend-err')
+    const latencyAscOrder = rowNames()
+    expect(latencyAscOrder[0]).toContain('beta-free')
+    expect(latencyAscOrder[1]).toContain('gamma-unreported')
+    expect(latencyAscOrder[2]).toContain('alpha-spend')
 
     fireEvent.keyDown(window, { key: 'ArrowDown' })
     await waitFor(() => {
@@ -697,6 +631,6 @@ describe('EfficiencyTab UX & keyboard navigation', () => {
       expect(selectedIndex()).toBe(1)
     })
     fireEvent.keyDown(window, { key: 'Enter' })
-    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported-err', 'chat'))
+    expect(onNavigate).toHaveBeenLastCalledWith(keeperPath('gamma-unreported', 'chat'))
   })
 })

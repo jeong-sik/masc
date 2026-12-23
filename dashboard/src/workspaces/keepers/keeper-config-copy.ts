@@ -5,7 +5,7 @@ import { currentUiLang, resolveCopy } from '../../lib/copy'
 // settings. Name the narrower choices here without changing those groups.
 export function keeperCategoryTitle(category: ConfigCategorySpec): string {
   switch (category.id) {
-    case 'runtime_providers': return resolveCopy({ ko: '컨텍스트', en: 'Context' })
+    case 'runtime_providers': return resolveCopy({ ko: '런타임 · 레인', en: 'Runtime & lanes' })
     case 'keepers_autonomy': return resolveCopy({ ko: '기본 동작', en: 'Behavior' })
     case 'sandbox_infra': return resolveCopy({ ko: '샌드박스 · 도구', en: 'Sandbox & tools' })
     case 'economy_connectors': return resolveCopy({ ko: '음성 승인', en: 'Voice approval' })
@@ -20,9 +20,13 @@ interface FieldCopy {
 }
 
 const keeperFields = new Map<string, FieldCopy>([
+  ['runtime.assignments.runtime', {
+    label: '런타임 또는 페일오버 레인',
+    description: '레인은 실패 시 다음 런타임을 시도합니다. 선택은 runtime.toml에 저장됩니다.',
+  }],
   ['keeper.max_context_override', {
     label: '컨텍스트 크기 (토큰)',
-    description: '비우면 모델 설정을 따릅니다.',
+    description: '비우면 런타임 설정을 따릅니다.',
   }],
   ['keeper.name', { label: 'Keeper 이름', description: '설정 파일의 식별자입니다.' }],
   ['keeper.group', { label: '그룹', description: '기존 그룹 ID를 입력하세요. 비우면 그룹에서 나옵니다.' }],

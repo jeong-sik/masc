@@ -1,4 +1,3 @@
-import { createTwoFilesPatch } from 'diff'
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
@@ -8,18 +7,23 @@ import {
   RuntimeTomlSaveRejected,
   saveRuntimeTomlConfig,
   type RuntimeConfigPreview,
+  type RuntimeTomlCurrentSource,
 } from '../../api/dashboard-runtime'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { navigate } from '../../routes/router'
+import { navigate, type ResolvedRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import { buildLaneUnifiedDiff } from './lane-toml-editor'
 import { idleJobsNotice } from './runtime-info-format'
 import { RuntimeParamsPanel } from './runtime-params-panel'
-import { isUnsaved, runtimeTomlDraft, type RuntimeSource } from './runtime-toml-draft'
-import { ROUTE, RUNTIME_TOML_PATH } from '../../routes/paths'
+import { ROUTE } from '../../routes/paths'
+
+interface RuntimeSource extends RuntimeTomlCurrentSource {
+  generation: number
+}
 
 type Operation = 'read' | 'preview' | 'save'
 type Feedback = { kind: 'error' | 'status'; lines: string[] }
@@ -28,35 +32,47 @@ function canEditRuntime() {
   return canAccessAdmin(authSession.peek())
 }
 
-function textDiff(before: string, after: string, file: string): string {
-  return createTwoFilesPatch(`a/${file}`, `b/${file}`, before, after, 'current', 'proposed', { context: 3 })
+/** `route` is the address the workspace is drawn for. */
+export function RuntimeConfigTab({ route }: { readonly route: ResolvedRoute }) {
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  return canAccessAdmin(session)
+    ? html`<${RuntimeConfiguration} key=${epoch} route=${route} epoch=${epoch} />`
+    : html`<p className="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
 }
 
 type ConfigSection = 'toml' | 'params'
 
-/** `section` is the one the address names. */
-export function RuntimeConfigTab({ section }: { readonly section: ConfigSection }) {
-  const session = authSession.value
-  const epoch = sessionEpoch.value
-  return canAccessAdmin(session)
-    ? html`<${RuntimeConfiguration} key=${epoch} section=${section} epoch=${epoch} />`
-    : html`<p className="ap-muted">워크스페이스 관리자만 설정 원문을 열 수 있습니다.</p>`
-}
-
-function RuntimeConfiguration({ section, epoch }: { readonly section: ConfigSection; readonly epoch: number }) {
-  // A section stays mounted once opened, so a look at the other one keeps its unsaved text.
-  const [opened, setOpened] = useState({ toml: section === 'toml', params: section === 'params' })
+function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute; readonly epoch: number }) {
+  const inObservabilityConfig = route.workspace === 'observability' && route.subroute === 'config'
+  const inSettings = route.workspace === 'settings'
+    && (route.query.section === 'toml' || route.query.section === 'params')
+  const configIsActive = inObservabilityConfig || inSettings
+  const openParams = configIsActive && route.query.section === 'params'
+  const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')
+  const [opened, setOpened] = useState({ toml: !openParams, params: openParams })
   useEffect(() => {
-    setOpened((previous) => previous[section] ? previous : { ...previous, [section]: true })
-  }, [section])
+    if (!configIsActive) return
+    const next = openParams ? 'params' : 'toml'
+    setSection(next)
+    setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
+  }, [configIsActive, openParams])
 
   return html`
     <div className="px-4 pt-4 sm:px-6">
       <${SegmentedControl}
-        ariaLabel="고급 설정"
+        ariaLabel="런타임 설정"
         value=${section}
         options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: '실시간 파라미터' }]}
-        onChange=${(next: ConfigSection) => navigate(next === 'params' ? `${ROUTE.settings}?section=params` : RUNTIME_TOML_PATH)} />
+        onChange=${(next: ConfigSection) => {
+          setSection(next)
+          setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
+          if (inSettings) {
+            navigate(next === 'params' ? `${ROUTE.settings}?section=params` : `${ROUTE.settings}?section=toml`)
+          } else if (inObservabilityConfig) {
+            navigate(next === 'params' ? `${ROUTE.runtimeConfig}?section=params` : ROUTE.runtimeConfig)
+          }
+        }} />
     </div>
     ${opened.toml && html`
       <div hidden=${section !== 'toml'}><${RuntimeTomlEditor} epoch=${epoch} /></div>
@@ -72,14 +88,13 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   const lifetime = useRef<AbortController | null>(null)
   const operation = useRef<Operation | null>(null)
   const [busy, setBusy] = useState<Operation | null>(null)
+  const [base, setBase] = useState<RuntimeSource | null>(null)
   const [incoming, setIncoming] = useState<RuntimeSource | null>(null)
+  const [draft, setDraft] = useState('')
   const [preview, setPreview] = useState<RuntimeConfigPreview | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
-  const held = runtimeTomlDraft.value
-  const base = held?.base ?? null
-  const draft = held?.text ?? ''
   const fresh = base !== null && base.generation === generation
-  const dirty = isUnsaved(held)
+  const dirty = base !== null && base.source_text !== draft
 
   const run = async (kind: Operation, work: (signal: AbortSignal) => Promise<void>) => {
     const signal = lifetime.current?.signal
@@ -104,7 +119,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       throw new Error('편집을 연 워크스페이스와 권한을 다시 확인하세요.')
     }
     if (expectedGeneration !== runtimeTomlSourceGeneration.peek()) {
-      throw new Error('설정이 그사이 바뀌었습니다. 최신 원문을 읽으세요.')
+      throw new Error('런타임 설정이 갱신됐습니다. 최신 원문을 읽으세요.')
     }
   }
 
@@ -113,18 +128,16 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
     const check = () => assertCurrent(signal, readGeneration)
     const source = await fetchRuntimeTomlConfig({ signal, beforeDispatch: check })
     check()
-    if (!source.ok || !source.path) throw new Error('설정 파일의 경로를 읽지 못했습니다.')
+    if (!source.ok || !source.path) throw new Error('런타임 설정 경로를 읽지 못했습니다.')
     const read = { source_path: source.path, source_revision: source.source_revision,
       source_text: source.source_text, generation: readGeneration }
     setPreview(null)
-    const now = runtimeTomlDraft.peek()
-    // The file can hold the text already: it was saved while the editor was away, and the answer is not here yet.
-    const unsaved = isUnsaved(now) && now?.text !== read.source_text ? now : null
-    if (unsaved && (read.source_path !== unsaved.base.source_path || read.source_revision !== unsaved.base.source_revision)) {
+    if (dirty && base && (read.source_path !== base.source_path || read.source_revision !== base.source_revision)) {
       setIncoming(read)
     } else {
       setIncoming(null)
-      runtimeTomlDraft.value = { base: read, text: unsaved?.text ?? read.source_text }
+      setBase(read)
+      if (!dirty) setDraft(read.source_text)
     }
   })
 
@@ -176,21 +189,17 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         if (exactOutput.status === 'kept') warnings.push(exactOutput.reason)
         const idleJobs = idleJobsNotice(exactOutput)
         if (idleJobs !== null) warnings.push(idleJobs)
-        if (result.application.routing.requires_restart) warnings.push('모델 순서 변경은 서버를 다시 시작해야 적용됩니다.')
-        // The editor may have been left meanwhile, and opened and written in again.
-        const now = runtimeTomlDraft.peek()
-        if (now !== null) {
-          runtimeTomlDraft.value = {
-            base: { source_path: result.path, source_revision: result.source_revision,
-              source_text: result.source_text, generation: savedGeneration },
-            text: now.text === draft ? result.source_text : now.text,
-          }
+        if (result.application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용됩니다.')
+        if (!signal.aborted) {
+          setBase({ source_path: result.path, source_revision: result.source_revision,
+            source_text: result.source_text, generation: savedGeneration })
+          setDraft(result.source_text)
         }
-        report('status', ['설정을 저장했습니다.', ...warnings])
+        report('status', ['런타임 설정을 저장했습니다.', ...warnings])
       } catch (error) {
         if (!dispatched) throw error
         if (error instanceof RuntimeTomlSaveRejected) {
-          report('error', [signal.aborted ? '설정 저장이 거절됐습니다.' : error.message])
+          report('error', [signal.aborted ? '런타임 설정 저장이 거절됐습니다.' : error.message])
           return
         }
         if (!isEpochCurrent(epoch)) return
@@ -205,15 +214,15 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   }
 
   const adoptSource = (source: RuntimeSource) => {
-    runtimeTomlDraft.value = { base: source, text: draft }
+    setBase(source)
     setIncoming(null)
     setPreview(null)
   }
 
   return html`
     <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
-      <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml 원문 편집</h2>
-      <p className="ap-muted">서버 설정 전체를 글로 고칩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
+      <h2 className="text-base font-semibold" id="runtime-config-title">런타임 추가 · 편집</h2>
+      <p className="ap-muted">runtime.toml에서 프로바이더와 모델을 선언하고 모델을 프로바이더에 연결합니다.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기
@@ -226,7 +235,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
           <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
-          <${UnifiedDiffView} diffText=${textDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
+          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
           <button type="button" className="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
             onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
         </section>
@@ -235,12 +244,12 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         <label htmlFor="runtime-config-source">runtime.toml 원문</label>
         <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
           value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
-            runtimeTomlDraft.value = { base, text: (event.currentTarget as HTMLTextAreaElement).value }
+            setDraft((event.currentTarget as HTMLTextAreaElement).value)
             setPreview(null)
           }} />
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
-          <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>설정 저장</button>
+          <button type="button" className="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>런타임 설정 저장</button>
         </div>
       `}
       ${base && fresh && preview && html`
@@ -248,7 +257,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
           ${preview.runtime_validation && html`<p role="alert">${preview.runtime_validation}</p>`}
           ${preview.validation.issues.map((issue, index) => html`<p key=${index}><code>${issue.key}</code> ${issue.detail}</p>`)}
           ${preview.exact_output_warnings.map((warning, index) => html`<p key=${index}>${warning}</p>`)}
-          <${UnifiedDiffView} diffText=${textDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
+          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
         </section>
       `}
     </section>

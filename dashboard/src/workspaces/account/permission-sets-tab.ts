@@ -55,8 +55,8 @@ const EFFECT_WORDS: Readonly<Record<string, string>> = Object.freeze({
   manage_operator_keeper: '운영자 Keeper 관리',
   manage_own_grant: '내 grant 관리',
   manage_own_keeper: '내 Keeper 관리',
-  manage_own_provider: '내 제공자 계정 관리',
-  manage_own_runtime: '내 모델 관리',
+  manage_own_provider: '내 프로바이더 관리',
+  manage_own_runtime: '내 Runtime 관리',
   read_audit_metadata: '감사 메타데이터 읽기',
   read_state: '상태 읽기',
   use_tool: '도구 사용',
@@ -285,7 +285,7 @@ export function PermissionSetsTab(): ReactElement {
     record.id,
     ...record.permissions,
     ...record.permissions.map(permissionWords),
-    ...(record.scope.runtimes === 'all' ? ['모든 모델', 'all'] : record.scope.runtimes),
+    ...(record.scope.runtimes === 'all' ? ['모든 Runtime', 'all'] : record.scope.runtimes),
     ...(record.scope.allowedEffects === 'all'
       ? ['모든 Effect', 'all']
       : record.scope.allowedEffects.flatMap((effect) => [effect, EFFECT_WORDS[effect] ?? effect])),
@@ -311,7 +311,7 @@ export function PermissionSetsTab(): ReactElement {
         <div>
           <h2 className="ap-card-title">권한 묶음 (${sets.length})</h2>
           <p className="ap-card-sub">
-            구성원(Member)의 권한과 모델·Effect 범위를 역할 내에서 제한합니다. 관리자에는 적용되지 않으며, 구성원 화면에서 연결합니다.
+            구성원(Member)의 권한과 Runtime·Effect 범위를 역할 내에서 제한합니다. 관리자에는 적용되지 않으며, 구성원 화면에서 연결합니다.
           </p>
         </div>
         <div className="ap-acct-actions">
@@ -409,7 +409,7 @@ export function PermissionSetsTab(): ReactElement {
         </fieldset>
 
         <fieldset style=${{ border: 'none', padding: 0, margin: 0 }}>
-          <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>모델 범위</legend>
+          <legend style=${{ fontWeight: 500, marginBottom: 'var(--sp-1)' }}>Runtime 범위</legend>
           <div style=${{ display: 'flex', gap: 'var(--sp-3)', marginBottom: 'var(--sp-1)' }}>
             <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
               <input
@@ -419,7 +419,7 @@ export function PermissionSetsTab(): ReactElement {
                 checked=${editor.runtimeMode === 'all'}
                 onChange=${() => setEditor((prev) => ({ ...prev, runtimeMode: 'all' }))}
               />
-              <span>모든 모델</span>
+              <span>모든 Runtime</span>
             </label>
             <label className="ap-touch-label" style=${{ gap: 'var(--sp-1)' }}>
               <input
@@ -429,7 +429,7 @@ export function PermissionSetsTab(): ReactElement {
                 checked=${editor.runtimeMode === 'only'}
                 onChange=${() => setEditor((prev) => ({ ...prev, runtimeMode: 'only' }))}
               />
-              <span>지정한 모델 ID만</span>
+              <span>지정한 Runtime ID만</span>
             </label>
           </div>
           ${editor.runtimeMode === 'only' && html`
@@ -554,7 +554,7 @@ export function PermissionSetsTab(): ReactElement {
                               : record.permissions.map((p) => `${permissionWords(p)}(${p})`).join(', ')}
                           </div>
                           <div className="ap-muted mono">
-                            모델: ${formatReach(record.scope.runtimes, '모든 모델')} ·
+                            Runtime: ${formatReach(record.scope.runtimes, '모든 Runtime')} ·
                             Effect: ${formatReach(record.scope.allowedEffects, '모든 Effect')}
                           </div>
                           ${heldCount > 0 && html`

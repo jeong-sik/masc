@@ -220,12 +220,6 @@ let severity_of_fork_result = function
   | Some ("failed" | "uncertain") -> Mal_warn
   | Some _ | None -> Mal_info
 
-let severity_of_log_level = function
-  | Log.Debug -> Mal_debug
-  | Log.Info -> Mal_info
-  | Log.Warn -> Mal_warn
-  | Log.Error -> Mal_error
-
 let activity_entry_of_json json : entry option =
   match (opt_string "id" json, opt_float "ts" json) with
   | Some id, Some ts when ts > 0. ->
@@ -243,8 +237,8 @@ let activity_entry_of_json json : entry option =
         if is_webhook then
           match installation with
           | Some inst ->
-              Printf.sprintf "웹훅 · %s (%s/%s)" inst kind state
-          | None -> Printf.sprintf "웹훅 (%s/%s)" kind state
+              Printf.sprintf "%s (%s/%s)" inst kind state
+          | None -> Printf.sprintf "%s/%s" kind state
         else
           match label with
           | Some room -> Printf.sprintf "%s · %s (%s/%s)" service room kind state
@@ -291,7 +285,6 @@ let settlement_entry_of_json json : entry option =
       let outcome = Option.value ~default:"settled" (opt_string "outcome" json) in
       let approval_id = opt_string "approval_id" json in
       let asked_at = opt_float "asked_at" json in
-      let mae_title = Printf.sprintf "승인 정산 · %s (%s)" tool outcome in
       let fields =
         `Assoc
           (List.filter_map Fun.id
@@ -306,7 +299,7 @@ let settlement_entry_of_json json : entry option =
         ; mae_severity = severity_of_settlement outcome
         ; mae_observed_at = ts
         ; mae_keeper = keeper
-        ; mae_title
+        ; mae_title = tool
         ; mae_detail_code = Some outcome
         ; mae_correlation_id = approval_id
         ; mae_route_href = Some "#/work/inbox"
@@ -345,12 +338,7 @@ let fork_entry_of_row ~keeper (row : fork_row_view) : entry =
     | None, Some settled -> settled
     | None, None -> row.kfr_created_at
   in
-  let mae_title =
-    match row.kfr_result with
-    | Some res ->
-        Printf.sprintf "Fork·Walk · %s (%s → %s)" row.kfr_kind row.kfr_phase res
-    | None -> Printf.sprintf "Fork·Walk · %s (%s)" row.kfr_kind row.kfr_phase
-  in
+  let mae_title = Printf.sprintf "%s (%s)" row.kfr_kind row.kfr_phase in
   let fields =
     `Assoc
       (List.filter_map Fun.id
@@ -375,39 +363,6 @@ let fork_entry_of_row ~keeper (row : fork_row_view) : entry =
   ; mae_route_href = Some ("#/keepers/" ^ Uri.pct_encode keeper)
   ; mae_fields_json = Yojson.Safe.to_string fields
   }
-
-let log_entry_of_ring (e : Log.Ring.entry) : entry option =
-  match Masc_domain.parse_iso8601_opt e.ts with
-  | None -> None
-  | Some observed_at ->
-      let fields =
-        `Assoc
-          (List.filter_map Fun.id
-             [ Some ("seq", `Int e.seq)
-             ; Some ("module", `String e.module_name)
-             ; Some ("level", `String (Log.level_to_string e.level))
-             ; Some ("source", `String (Log.source_to_string e.source))
-             ; Option.map (fun v -> ("keeper_name", `String v)) e.keeper_name
-             ; Option.map (fun v -> ("turn_id", `Int v)) e.turn_id
-             ; Some ("details", e.details)
-             ])
-      in
-      let mae_title =
-        if String.equal e.module_name "" then e.message
-        else Printf.sprintf "[%s] %s" e.module_name e.message
-      in
-      Some
-        { mae_identity = Log_sequence e.seq
-        ; mae_severity = severity_of_log_level e.level
-        ; mae_observed_at = observed_at
-        ; mae_keeper = e.keeper_name
-        ; mae_title
-        ; mae_detail_code = None
-        ; mae_correlation_id = None
-        ; mae_route_href =
-            Option.map (fun k -> "#/keepers/" ^ Uri.pct_encode k) e.keeper_name
-        ; mae_fields_json = Yojson.Safe.to_string fields
-        }
 
 (* ------------------------------------------------------------------------- *)
 (* Readers                                                                   *)
@@ -670,17 +625,6 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
                       |> add_entries)
                 allowed_names;
               if !fork_truncated then add_degraded "fork_walk:window_truncated");
-        if wants Mas_system_log then
-          if can_admin auth.caller then
-            let rows = Log.Ring.recent ~limit:201 () in
-            let window =
-              if List.length rows > 200 then (
-                add_degraded "system_log:window_truncated";
-                List.take 200 rows)
-              else rows
-            in
-            window |> List.filter_map log_entry_of_ring |> add_entries
-          else add_degraded "system_log:admin_required";
         let filtered =
           !entries
           |> List.filter (matches_filters ~keeper_filter ~search_filter)

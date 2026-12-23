@@ -100,17 +100,17 @@ describe('keeper turn context', () => {
       waiting_heads: [head({ source: 'runtime_quota_spent' })],
     }
     const current = decodeWaitingSummary(raw)!
-    expect(waitingCounts(current)).toBe('모델 제한 1 · 대기 2 · 예약 4')
+    expect(waitingCounts(current)).toBe('경로 제한 1 · 대기 2 · 예약 4')
     expect(waitingCounts({ ...current, heads: [] })).toBe(waitingCounts(current))
     const legacy = decodeWaitingSummary({ ...raw, sources: undefined })!
-    expect(waitingCounts(legacy)).toBe('모델 제한 · 예약 4')
+    expect(waitingCounts(legacy)).toBe('경로 제한 · 예약 4')
     const inconsistent = decodeWaitingSummary({ ...raw, sources: { runtime_quota_spent: 4, schedule_waiting: 3 } })!
-    expect(waitingCounts(inconsistent)).toBe('모델 제한 · 목록 7건')
+    expect(waitingCounts(inconsistent)).toBe('경로 제한 · 목록 7건')
     const blocked = decodeWaitingSummary({
       state: 'waiting', waiting_count: 1, state_holding_count: 1,
       sources: { runtime_quota_spent: 1 }, waiting_heads: [],
     })!
-    expect(waitingCounts(blocked)).toBe('모델 제한 1')
+    expect(waitingCounts(blocked)).toBe('경로 제한 1')
     expect(waitingRowDetailLines({ candidates: [
       { runtime_id: 'a', cause: 'payment_refused', resets_at: null },
       { runtime_id: 'b', cause: 'provider_quota_refused', resets_at: null },

@@ -1440,7 +1440,16 @@ SHA-256 of the image bytes (or `att_<sha256>`): the value a Keeper
 image/screenshot tool returned, or the SHA-256 that an image handle in the
 conversation names. The tool looks for the bytes in this Keeper's image store
 first, then in the history media store, where the conversation keeps its
-images. A digest neither store holds reads nothing. The tool uses
+images. A digest neither store holds reads nothing.
+
+A lane row can name a picture as `lane-png:<sha256>` evidence that neither store
+holds. Read it with `instance_id`, `seq` (the number in the row id
+`<instance_id>/<seq>/<row>`) and `evidence_uri` together. The instance must be
+one this Keeper can already read with `masc_lane_slice`, and that observation
+must name the picture. A successful read keeps the picture as an attachment
+that any Keeper knowing its SHA-256 can read.
+
+The tool uses
 the same path boundary as `Read`, verifies stored hashes and applies the existing
 image size and media-type limits. A successful read retains a rotating browser
 frame so its handle remains readable.

@@ -72,9 +72,8 @@ export function decisionSourceBadge(source: GateDecisionSource | null) {
   }
 }
 
-/** The model that judges first, and how many stand behind it. */
-export function judgeModelText(lane: GateJudgeLane): string {
+export function judgeLaneText(lane: GateJudgeLane): string {
   return lane.status === 'available'
-    ? `${lane.slots[0]}${lane.slots.length > 1 ? ` 외 ${lane.slots.length - 1}개` : ''}`
-    : `읽지 못했습니다: ${lane.reason}`
+    ? `판정 모델 ${lane.slots[0]}${lane.slots.length > 1 ? ` (+${lane.slots.length - 1} failover)` : ''}`
+    : `판정 lane ${lane.lane_id} 확인 불가: ${lane.reason}`
 }

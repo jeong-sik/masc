@@ -6,21 +6,6 @@ import type {
   ExactLanePersistenceState,
   LaneRunSummary,
 } from '../../api/dashboard-exact-lane-runs'
-import type { BilingualCopy } from '../../lib/copy'
-
-export type LaneRunPassReading = 'running' | 'passed' | 'not_passed'
-
-/** Whether a finished run counts toward the Efficiency pass rate. Each run
- *  kind has its own pass label: an exact run that succeeded, a Task review
- *  that approved, a Goal review that committed. */
-export function laneRunPassReading(run: LaneRunSummary): LaneRunPassReading {
-  if (run.status === 'running') return 'running'
-  switch (run.runKind) {
-    case 'exact_output': return run.status === 'succeeded' ? 'passed' : 'not_passed'
-    case 'task_verification': return run.status === 'approved' ? 'passed' : 'not_passed'
-    case 'goal_verification': return run.status === 'committed' ? 'passed' : 'not_passed'
-  }
-}
 
 /** An exact run whose producer finished but whose completion record did not
  *  reach the registry (lib/exact_lane_run_registry.ml pending completion).
@@ -48,9 +33,9 @@ export function laneRunCompletionGap(run: LaneRunSummary): LaneRunCompletionGap 
   }
 }
 
-export function persistenceStateWords(state: ExactLanePersistenceState): BilingualCopy {
+export function persistenceStateLabel(state: ExactLanePersistenceState): string {
   switch (state) {
-    case 'not_persisted': return { ko: '완료 기록을 저장하지 못함', en: 'The result was not saved' }
-    case 'durability_unknown': return { ko: '완료 기록이 저장됐는지 모름', en: 'Unknown if the result was saved' }
+    case 'not_persisted': return '완료 기록을 저장하지 못함'
+    case 'durability_unknown': return '완료 기록이 저장됐는지 모름'
   }
 }

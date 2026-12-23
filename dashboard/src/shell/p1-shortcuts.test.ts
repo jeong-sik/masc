@@ -404,8 +404,8 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(getAccessibleText(search)).toContain('/')
 
     const trunksText = getAccessibleText(trunks)
-    expect(trunksText).toContain('1 – 6')
-    expect(trunksText).not.toContain('1 + – + 6')
+    expect(trunksText).toContain('1 – 5')
+    expect(trunksText).not.toContain('1 + – + 5')
   })
 
   it('keeps ShortcutHelpModal as sole modal on Cmd/Ctrl+K in App and restores focus on Escape', async () => {
@@ -483,13 +483,13 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
   })
 
   it('cycles unlocked L1 subtabs (skipping admin-locked Account tab for worker) and all 5 Keeper L1 groups', () => {
-    // Admin on Observability cycles through 4 grouped tabs: pulse -> quotas -> tools -> sandboxes -> pulse
+    // Admin on Observability cycles through 4 grouped tabs: pulse -> quotas -> model-lanes -> sandboxes -> pulse
     authSession.value = makeSignedInSession({ role: 'admin', workspaceId: activeWorkspaceId.peek() })
     resetRouterForTests('/observability/pulse')
     expect(cycleWorkspaceSubtab(1)).toBe(true)
     expect(currentRoute.peek().path).toBe('/observability/quotas')
     expect(cycleWorkspaceSubtab(1)).toBe(true)
-    expect(currentRoute.peek().path).toBe('/observability/tools')
+    expect(currentRoute.peek().path).toBe('/observability/model-lanes')
     expect(cycleWorkspaceSubtab(1)).toBe(true)
     expect(currentRoute.peek().path).toBe('/observability/sandboxes')
     expect(cycleWorkspaceSubtab(1)).toBe(true)

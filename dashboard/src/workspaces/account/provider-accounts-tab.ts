@@ -10,7 +10,7 @@
  * - POST /api/v1/setup/accounts/verify ({@link CheckRequest}) checks an account;
  *   DELETE /api/v1/setup/accounts/key/<ref> removes a key.
  *
- * The accounts every Keeper shares are an Admin's, on the Models screen.
+ * The host's provider keys are an Admin's, in Settings → Providers & Models.
  */
 
 import { resolveCopy } from '../../lib/copy'
@@ -26,7 +26,7 @@ import {
   refreshSessionCsrf,
   sessionEpoch,
 } from '../../core'
-import { ROUTE } from '../../routes/paths'
+import { settingsSectionPath } from '../../routes/paths'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
 import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
@@ -161,6 +161,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   }
 
   const login = useProviderLogin({
+    scope: 'personal',
     allowed: canAccessMemberWorkspace,
     onFailure: setBanner,
     onClearFailure: () => setBanner(null),
@@ -324,10 +325,10 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
               <button
                 type="button"
                 className="btn-ghost"
-                data-testid="goto-models"
-                onClick=${() => props.onNavigate?.(ROUTE.models)}
+                data-testid="goto-host-providers-settings"
+                onClick=${() => props.onNavigate?.(settingsSectionPath('providers'))}
               >
-                함께 쓰는 계정과 모델 →
+                호스트 프로바이더 · 모델 설정 →
               </button>
             `}
             <button

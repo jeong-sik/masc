@@ -1,12 +1,11 @@
 /**
- * What the Keeper chat stream says beside the reply text: which model's
+ * What the Keeper chat stream says beside the reply text: which runtime
  * attempt is streaming, a provider retry in progress, a broken stream, a
  * continuation checkpoint, an interrupt that did not land. The TUI shows the
  * same facts (lib/masc_tui/store/fleet_store.ml, keeper_dive.ml).
  */
 
 import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'
-import { callWords, type CallNames } from '../runtime/call-words'
 import type {
   ChatDeliveryState,
   ChatProviderRetry,
@@ -47,14 +46,14 @@ export function chatProviderRetry(retry: KeeperProviderRetry): ChatProviderRetry
   }
 }
 
-/** "공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · opus high · Claude Code 「a」" */
-export function providerRetryLabel(retry: ChatProviderRetry, names: CallNames | null): string {
+/** "공급자 재시도 2/5 · HTTP 529 · 4초 뒤 · <runtime>" */
+export function providerRetryLabel(retry: ChatProviderRetry): string {
   const seconds = Math.max(1, Math.round(retry.delayMs / 1000))
   return [
     `공급자 재시도 ${retry.attempt}/${retry.maxRetries}`,
     retry.errorStatus === null ? '' : `HTTP ${retry.errorStatus}`,
     `${seconds}초 뒤`,
-    callWords(names, retry.runtimeId),
+    retry.runtimeId,
   ]
     .filter((part) => part !== '')
     .join(' · ')
@@ -62,11 +61,10 @@ export function providerRetryLabel(retry: ChatProviderRetry, names: CallNames | 
 
 /** The pill for the runtime streaming the reply. A later attempt says so:
  *  what it streamed replaced the earlier attempt's text. */
-export function runtimeAttemptLabel(attempt: ChatRuntimeAttempt, names: CallNames | null): string | null {
+export function runtimeAttemptLabel(attempt: ChatRuntimeAttempt): string | null {
   const retried = attempt.attemptIndex !== null && attempt.attemptIndex > 1
   if (attempt.runtimeId === null) return retried ? `다시 시도 #${attempt.attemptIndex}` : null
-  const call = callWords(names, attempt.runtimeId)
-  return retried ? `${call} · 다시 시도 #${attempt.attemptIndex}` : call
+  return retried ? `${attempt.runtimeId} · 다시 시도 #${attempt.attemptIndex}` : attempt.runtimeId
 }
 
 /** Adds a notice unless the same one is already the last one. */

@@ -1,17 +1,12 @@
 /**
- * Runtime L1 Tab 2: Efficiency & Cache
+ * Usage > 비용 · 캐시: what the models cost and how much of each prompt came
+ * from the cache, per hour and per Keeper. Tool failures are on Tools > 호출
+ * and account limits on 한도 · 실행.
  *
- * - 4-Panel Synchronized UPlotChart Feedback-Loop Suite (shared `masc-telemetry` crosshair,
- *   synced to global `timeWindow` 24h | 7d | 30d):
- *   1. Prompt Cache Hit % & Savings (GraphQL Query.cacheStats + Query.modelsMetrics via Relay)
- *   2. Token Velocity vs Spend (dual series; live SSE via acquireViewStream('runtime-efficiency')
- *      ONLY when timeWindow === '24h'; snapshot on 7d | 30d per #26 SRE #3!)
- *   3. 429 / Quota Cooldown Pressure (debounced ResourceCache snapshot invalidated by Observer SSE —
- *      NEVER opens a 2nd concurrent view-scoped SSE!). The operator accounts' usage history is
- *      an Admin read (operator-accounts-read.ts); other sessions see one line in the panel.
- *   4. Tool Error Rate & Call Volume (linked 1-click to the Tools tab)
- * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (GraphQL Query.keeperCosts
- *   joined with GraphQL Query.keeperEfficiency).
+ * On 24h the charts follow /api/v1/models/metrics/stream; on 7d and 30d they
+ * are the last read. The per-Keeper table joins Query.keeperCosts (24 hours)
+ * with Query.keeperEfficiency (this month). The last section is this server's
+ * own response cache, not a prompt cache.
  */
 
 import { html } from '../../lib/html'
@@ -54,9 +49,7 @@ import type {
   EfficiencyTabKeeperCostsQuery,
   EfficiencyTabKeeperCostsQuery$data,
 } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
-import { toolFailurePercent } from '../../lib/tool-series'
 import { useMetricStream } from './use-metric-stream'
-import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
@@ -66,13 +59,11 @@ import { err, ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import {
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
   extractObserverTopics,
   formatObserved,
   isEpochCurrent,
   markViewSynced,
-  observedAbsent,
   observedFailed,
   observedLoading,
   observedUnreported,
@@ -85,27 +76,17 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
   timeWindow,
-  timeWindowProviderDays,
   type Observed,
   type TimeWindow,
 } from '../../core'
 import { DataTable, RefreshButton, UPlotChart, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { buildUsageHistoryChartData } from './quotas-usage-view'
-import {
-  canReadOperatorAccounts,
-  loadProviderUsageHistory,
-  OPERATOR_ACCOUNTS_ADMIN_ONLY,
-  readProviderUsageHistory,
-} from './operator-accounts-read'
 import {
   decodeModelsMetricsPayload,
   formatCompactNumber,
   formatMs,
   formatPercent,
   formatUsd,
-  loadLaneRunsPage,
-  localUtcOffsetMin,
   snapshotUnavailableReason,
   toObservedNumber,
   type KeeperCostsPayload,
@@ -113,10 +94,8 @@ import {
   type ModelsMetricsPayload,
   type WorkspaceViewProps,
 } from './types'
-import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
-import { laneRunPassReading } from './lane-run-view'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
-import { keeperPath, ROUTE } from '../../routes/paths'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './efficiency-model'
+import { keeperPath } from '../../routes/paths'
 import { CACHE_STATS_CHANGE_TOPICS, cacheStatsRead, readCacheStatsAfterChange } from './cache-stats-reads'
 
 const efficiencyTabCacheStatsQuery = graphql`
@@ -171,13 +150,6 @@ const efficiencyTabCacheEntryRowFragment = graphql`
   }
 `
 
-interface CacheStatsHeaderSummary {
-  readonly hitRatio: number
-  readonly entries: number
-  readonly maxEntries: number
-  readonly fresh: number
-}
-
 export type CacheEntryState = 'fresh' | 'stale' | 'expired' | 'computing'
 
 export function humanCacheEntryStateLabel(state: CacheEntryState): string {
@@ -193,7 +165,7 @@ export function humanCacheEntryStateLabel(state: CacheEntryState): string {
   }
 }
 
-type KeeperQuickFilter = 'all' | 'errors' | 'spend'
+type KeeperQuickFilter = 'all' | 'spend'
 
 function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
   const action = sharedListNavDelta(event)
@@ -280,7 +252,6 @@ function EfficiencyTabCacheStatsBody(props: {
   readonly refreshError: string | null
   readonly refreshing: boolean
   readonly onRefresh: () => void
-  readonly onSummary: (summary: CacheStatsHeaderSummary) => void
 }) {
   const stats = useFragment(efficiencyTabCacheStatsFragment, props.statsRef)
   const [cacheQuery, setCacheQuery] = useState('')
@@ -321,21 +292,11 @@ function EfficiencyTabCacheStatsBody(props: {
     })
   }, [keyedEntries, normalizedCacheQuery, entryStates])
 
-  const { onSummary } = props
-  useLayoutEffect(() => {
-    onSummary({
-      hitRatio: stats.hitRatio,
-      entries: stats.entries,
-      maxEntries: stats.maxEntries,
-      fresh: stats.fresh,
-    })
-  }, [onSummary, stats.hitRatio, stats.entries, stats.maxEntries, stats.fresh])
-
   return html`
     <section className="wka-card" data-testid="efficiency-cache-stats" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
         <span className="mono tnum" data-testid="efficiency-cache-stats-summary" style=${{ fontSize: 'var(--fs-12)' }}>
-          API 캐시 적중 ${(stats.hitRatio * 100).toFixed(1)}% · 항목 ${stats.entries}/${stats.maxEntries}
+          적중 ${(stats.hitRatio * 100).toFixed(1)}% · 항목 ${stats.entries}/${stats.maxEntries}
           (신선 ${stats.fresh} · 유예 ${stats.stale} · 만료 ${stats.expired} · 계산 중 ${stats.computing})
           · 적중 ${stats.hitsTotal} / 미스 ${stats.missesTotal}
         </span>
@@ -426,7 +387,6 @@ function EfficiencyTabCacheStatsReader(props: {
   readonly refreshError: string | null
   readonly refreshing: boolean
   readonly onRefresh: () => void
-  readonly onSummary: (summary: CacheStatsHeaderSummary) => void
 }) {
   const data = usePreloadedQuery<EfficiencyTabCacheStatsQuery>(
     efficiencyTabCacheStatsQuery,
@@ -438,7 +398,6 @@ function EfficiencyTabCacheStatsReader(props: {
       refreshError=${props.refreshError}
       refreshing=${props.refreshing}
       onRefresh=${props.onRefresh}
-      onSummary=${props.onSummary}
     />
   `
 }
@@ -463,16 +422,14 @@ function unansweredDetail(read: UnansweredRead): string {
   }
 }
 
-function EfficiencyCacheStatsSection(props: {
-  readonly onSummary: (summary: CacheStatsHeaderSummary | null) => void
-}) {
+function EfficiencyCacheStatsSection() {
   const opening = useStoreRead(cacheStatsRead)
-  const { onSummary } = props
   const readAgain = () => {
     void cacheStatsRead.refresh('manual')
   }
   const frame = (children: ReactNode) => html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
+      <div className="wka-h"><h2>대시보드 응답 캐시</h2></div>
       ${children}
     </div>
   `
@@ -507,7 +464,6 @@ function EfficiencyCacheStatsSection(props: {
             <${StoreReadBoundary}
               read=${cacheStatsRead}
               unnamed=${CACHE_STATS_UNNAMED_FAILURE}
-              onError=${() => onSummary(null)}
               fallback=${failure}
             >
               <${Suspense} fallback=${html`<${EfficiencyCacheStatsLoadingFallback} />`}>
@@ -516,7 +472,6 @@ function EfficiencyCacheStatsSection(props: {
                   refreshError=${opening.refreshError}
                   refreshing=${opening.refreshing}
                   onRefresh=${readAgain}
-                  onSummary=${onSummary}
                 />
               <//>
             <//>
@@ -578,33 +533,10 @@ const efficiencyTabModelsMetricsQuery = graphql`
 const efficiencyTabKeeperEfficiencyQuery = graphql`
   query EfficiencyTabKeeperEfficiencyQuery {
     keeperEfficiency {
-      month
-      generatedAt
-      daysCovered
-      fleet {
-        turnsTotal
-        callsPerTurn
-        toolSPerTurn
-        outputTokensPerTurn
-        inputTokensPerTurn
-        costUsdPerTurn
-        costComplete
-      }
       keepers {
         keeper
         turns
-        inputTokens
-        outputTokens
-        cacheReadTokens
-        cachePairedReadTokens
-        cachePairedInputTokens
         cacheHitPct
-        costUsd
-        costComplete
-        calls
-        failed
-        deferred
-        toolMs
       }
     }
   }
@@ -681,7 +613,7 @@ function mapModelsMetricsData(
 function mapKeeperEfficiencyData(
   data: EfficiencyTabKeeperEfficiencyQuery$data['keeperEfficiency'] | null | undefined,
 ): Result<KeeperEfficiencyPayload, ApiError> {
-  if (!data || !data.fleet || !Array.isArray(data.keepers)) {
+  if (!data || !Array.isArray(data.keepers)) {
     return err({
       kind: 'decode',
       status: 200,
@@ -691,33 +623,10 @@ function mapKeeperEfficiencyData(
     })
   }
   return ok({
-    month: data.month,
-    generated_at: data.generatedAt,
-    days_covered: data.daysCovered,
-    fleet: {
-      turns_total: data.fleet.turnsTotal,
-      calls_per_turn: data.fleet.callsPerTurn,
-      tool_s_per_turn: data.fleet.toolSPerTurn,
-      output_tokens_per_turn: data.fleet.outputTokensPerTurn,
-      input_tokens_per_turn: data.fleet.inputTokensPerTurn,
-      cost_usd_per_turn: data.fleet.costUsdPerTurn,
-      cost_complete: data.fleet.costComplete,
-    },
     keepers: data.keepers.map((k) => ({
       keeper: k.keeper,
       turns: k.turns,
-      input_tokens: k.inputTokens,
-      output_tokens: k.outputTokens,
-      cache_read_tokens: k.cacheReadTokens ?? null,
-      cache_paired_read_tokens: k.cachePairedReadTokens,
-      cache_paired_input_tokens: k.cachePairedInputTokens,
       cache_hit_pct: k.cacheHitPct ?? null,
-      cost_usd: k.costUsd,
-      cost_complete: k.costComplete,
-      calls: k.calls,
-      failed: k.failed,
-      deferred: k.deferred,
-      tool_ms: k.toolMs,
     })),
   })
 }
@@ -796,19 +705,9 @@ const CACHE_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '프롬프트 캐시 적중률 (%)', colorToken: '--ok-fg', width: 2, fillAlpha: 0.16, unit: '%' },
 ]
 
-const VELOCITY_SPEND_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: '처리량 (요청/버킷)', colorToken: '--info-fg', width: 2, fillAlpha: 0.12 },
-  { label: '보고 비용 ($ × 100 센트)', colorToken: '--brass-1', width: 2, unit: '¢' },
-]
-
-const COOLDOWN_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: '피크 할당량 사용률 (%)', colorToken: '--warn-fg', width: 2, fillAlpha: 0.14, unit: '%' },
-  { label: '429 / 소진 카운트', colorToken: '--err-fg', width: 1.75, dash: [4, 3] },
-]
-
-const TOOL_EXACT_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: '도구 오류율 (%)', colorToken: '--err-fg', width: 2, fillAlpha: 0.12, unit: '%' },
-  { label: '도구 호출량 (÷10)', colorToken: '--info-fg', width: 1.5, dash: [3, 3] },
+const SPEND_SERIES: readonly UPlotSeriesSpec[] = [
+  { label: '보고된 비용 (¢)', colorToken: '--brass-1', width: 2, fillAlpha: 0.12, unit: '¢' },
+  { label: '요청 수', colorToken: '--info-fg', width: 2 },
 ]
 
 interface JoinedKeeperSpendRow {
@@ -817,8 +716,6 @@ interface JoinedKeeperSpendRow {
   readonly totalTokens: Observed<number>
   readonly cacheHitPct: Observed<number>
   readonly spendUsd: Observed<number>
-  readonly toolCalls: Observed<number>
-  readonly toolErrors: Observed<number>
   readonly p95LatencyMs: Observed<number>
 }
 
@@ -827,11 +724,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
-  const adminLocked = !canAccessAdmin(session)
   const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
   const params = windowToModelsParams(win)
-  const providerDays = timeWindowProviderDays(win)
 
   const rootRef = useRef<HTMLDivElement>(null)
   useShortcutSearchTarget(rootRef)
@@ -845,24 +740,13 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const [keeperFilter, setKeeperFilter] = useState<KeeperQuickFilter>('all')
   const [selectedKeeper, setSelectedKeeper] = useState<string | null>(null)
 
-  const [cacheSummaryState, setCacheSummaryState] = useState<{
-    readonly epoch: number
-    readonly summary: CacheStatsHeaderSummary | null
-  }>(() => ({ epoch, summary: null }))
-  const cacheSummary = canReadMember && cacheSummaryState.epoch === epoch ? cacheSummaryState.summary : null
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const series = runtimeToolSeries(win, localUtcOffsetMin())
 
   const modelsKey = `runtime:models-metrics:${win}`
-  const exactRunsKey = 'runtime:exact-runs-snap'
   const costsKey = 'runtime:keeper-costs:24h'
   const effKey = 'runtime:keeper-efficiency'
 
   const modelsObs = resourceCache.observe<ModelsMetricsPayload>(modelsKey).value
-  const historyObs = readProviderUsageHistory(providerDays)
-  const historyAdminOnly = !canReadOperatorAccounts(session)
-  const toolSeriesObs = series.current.value
-  const exactObs = resourceCache.observe<LaneRunsResponse>(exactRunsKey).value
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value
   const effObs = resourceCache.observe<KeeperEfficiencyPayload>(effKey).value
 
@@ -888,7 +772,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         },
         { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
       ),
-      series.load(reason),
       // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440)
       resourceCache.fetch<KeeperCostsPayload>(
         costsKey,
@@ -927,16 +810,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     ) {
       jobs.push(readCacheStatsAfterChange())
     }
-    if (canAccessAdmin(curSession)) {
-      jobs.push(
-        loadProviderUsageHistory(providerDays, reason),
-        resourceCache.fetch<LaneRunsResponse>(
-          exactRunsKey,
-          (signal) => loadLaneRunsPage({ limit: 50 }, signal),
-          { ttlMs: 20_000, topics: ['exact_lane_runs', 'verification_requests'], reason },
-        ),
-      )
-    }
     return Promise.all(jobs).then(() => {
       if (isEpochCurrent(startEpoch)) markViewSynced()
     })
@@ -945,7 +818,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   // Initial + window-change snapshots
   useEffect(() => {
     void loadSnapshots('mount')
-  }, [series.key, epoch, session.kind, canReadMember, adminLocked])
+  }, [win, epoch, session.kind, canReadMember])
 
   const stream = useMetricStream({
     view: 'runtime-efficiency',
@@ -956,13 +829,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     cacheKey: modelsKey,
   })
 
-  // Observer SSE debounced invalidation for secondary bands (Panel 3 & Panel 4) — ZERO 2nd view SSE
+  // Changes the metric stream does not carry: costs, efficiency and the response cache.
   useEffect(() => {
     const watchedTopics = new Set([
       'cache_stats',
-      'provider_usage',
-      'tool_metrics',
-      'exact_lane_runs',
       'model_metrics',
       'telemetry',
       'runtime_resolved',
@@ -994,18 +864,17 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       unsubResync()
       if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current)
     }
-  }, [series.key, epoch, session.kind, canReadMember, adminLocked])
+  }, [win, epoch, session.kind, canReadMember])
 
   const effectiveModels = canReadMember && modelsObs.kind === 'value' ? modelsObs.data : null
   const live = !!stream?.live && stream.value === effectiveModels
   const snapshotError = canReadMember && !effectiveModels ? snapshotUnavailableReason(modelsObs) : null
-  const modelsWindowLabel = win === '30d' ? '7d 상한' : win
-  const seriesSource = !canReadMember ? '○ MEMBER ONLY'
-    : live ? '● LIVE SSE (models/metrics/stream)'
-    : snapshotError ? '○ UNAVAILABLE'
-    : modelsObs.kind === 'loading' && !effectiveModels ? '◐ LOADING'
-    : `○ SNAPSHOT (${modelsWindowLabel})`
-
+  const modelsWindowLabel = win === '30d' ? '최근 7일' : win
+  const seriesSource = !canReadMember ? '○ 구성원만 볼 수 있음'
+    : live ? '● 실시간'
+    : snapshotError ? '○ 읽지 못함'
+    : modelsObs.kind === 'loading' && !effectiveModels ? '◐ 불러오는 중'
+    : `○ 마지막으로 읽은 값 (${modelsWindowLabel})`
 
   const buckets = useMemo(() => aggregateModelBuckets(effectiveModels), [effectiveModels])
   const cacheBucketCoverage = useMemo(() => cacheBucketCoverageLabel(buckets), [buckets])
@@ -1018,39 +887,19 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     ]
   }, [buckets])
 
-  const velocitySpendChartData = useMemo<uPlot.AlignedData>(() => {
+  const spendChartData = useMemo<uPlot.AlignedData>(() => {
     if (buckets.length === 0) return [[], [], []]
     return [
       buckets.map((b) => b.ts),
-      buckets.map((b) => b.entries),
       buckets.map((b) => b.costUsd === null ? null : Number((b.costUsd * 100).toFixed(2))),
+      buckets.map((b) => b.entries),
     ]
   }, [buckets])
-
-  const cooldownChartData = useMemo<uPlot.AlignedData>(() => {
-    if (historyObs.kind !== 'value' || historyObs.data.state === 'unavailable') return [[], [], []]
-    const full = buildUsageHistoryChartData(historyObs.data.points)
-    return [full[0], full[2] ?? [], full[3] ?? []]
-  }, [historyObs])
-
-  const toolChartData = useMemo<uPlot.AlignedData>(() => {
-    if (toolSeriesObs.kind !== 'value') return [[], [], []]
-    const ts: number[] = []
-    const errRate: (number | null)[] = []
-    const callsScaled: number[] = []
-    for (const b of toolSeriesObs.data.buckets) {
-      ts.push(b.start)
-      const rate = toolFailurePercent(b)
-      errRate.push(rate === null ? null : Number(rate.toFixed(1)))
-      callsScaled.push(Number((b.call_count / 10).toFixed(1)))
-    }
-    return [ts, errRate, callsScaled]
-  }, [toolSeriesObs])
 
   // KPI calculations (honest Observed<T>)
   const kpis = useMemo(() => {
     const cacheCoverage = pairedCacheCoverage(effectiveModels?.models ?? [])
-    const costCoverage = modelCostCoverage(effectiveModels?.models ?? [])
+    const cost = reportedCost(buckets)
     const cacheHitObs: Observed<number> = cacheCoverage.hitPct !== null
       ? observedValue(cacheCoverage.hitPct)
       : !effectiveModels && modelsObs.kind === 'failed'
@@ -1058,40 +907,16 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         : !effectiveModels && modelsObs.kind === 'loading'
           ? observedLoading()
           : observedUnreported()
-    const spendObs: Observed<number> = costCoverage.hasReported
-      ? observedValue(costCoverage.reportedUsd)
+    const spendObs: Observed<number> = cost.usd !== null
+      ? observedValue(cost.usd)
       : !effectiveModels && modelsObs.kind === 'failed'
         ? observedFailed(modelsObs.error)
         : !effectiveModels && modelsObs.kind === 'loading'
           ? observedLoading()
           : observedUnreported()
 
-    const exactRuns = !adminLocked && exactObs.kind === 'value' ? (exactObs.data.runs ?? []) : []
-    const readings = exactRuns.map(laneRunPassReading)
-    const terminalExact = readings.filter((reading) => reading !== 'running')
-    const passedExact = terminalExact.filter((reading) => reading === 'passed')
-    const exactPassObs: Observed<number> = terminalExact.length > 0
-      ? observedValue((passedExact.length / terminalExact.length) * 100)
-      : !adminLocked && exactObs.kind === 'failed'
-        ? observedFailed(exactObs.error)
-        : !adminLocked && exactObs.kind === 'loading'
-          ? observedLoading()
-          : observedAbsent()
-
-    const toolTotal = toolSeriesObs.kind === 'value' ? toolSeriesObs.data.total : null
-    const rate = toolTotal && toolFailurePercent(toolTotal)
-    const toolErrObs: Observed<number> = rate !== null
-      ? observedValue(rate)
-      : toolSeriesObs.kind === 'failed'
-        ? observedFailed(toolSeriesObs.error)
-        : toolSeriesObs.kind === 'loading'
-          ? observedLoading()
-          : toolTotal
-            ? observedUnreported()
-            : observedAbsent()
-
-    return { cacheHitObs, spendObs, exactPassObs, toolErrObs, cacheCoverage, costCoverage }
-  }, [effectiveModels, modelsObs, exactObs, toolSeriesObs, adminLocked])
+    return { cacheHitObs, spendObs, cacheCoverage, shortBuckets: cost.shortBuckets }
+  }, [effectiveModels, modelsObs, buckets])
 
   const joinedKeepers = useMemo<readonly JoinedKeeperSpendRow[]>(() => {
     const map = new Map<string, JoinedKeeperSpendRow>()
@@ -1100,21 +925,11 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       for (const row of effObs.data.keepers ?? []) effByName.set(row.keeper, row)
     }
 
-    const resolveEffCacheHitPct = (
+    const cacheHitPct = (
       eff: KeeperEfficiencyPayload['keepers'][number] | undefined,
-    ): Observed<number> => {
-      if (!eff) return observedUnreported()
-      if (typeof eff.cache_hit_pct === 'number' && Number.isFinite(eff.cache_hit_pct)) {
-        return observedValue(Math.min(100, Math.max(0, eff.cache_hit_pct)))
-      }
-      if (eff.cache_hit_pct === null) {
-        return observedUnreported()
-      }
-      if (typeof eff.cache_read_tokens === 'number' && eff.input_tokens > 0) {
-        return observedValue(Math.min(100, (eff.cache_read_tokens / eff.input_tokens) * 100))
-      }
-      return observedUnreported()
-    }
+    ): Observed<number> => eff === undefined || eff.cache_hit_pct === null
+      ? observedUnreported()
+      : observedValue(eff.cache_hit_pct)
 
     if (costsObs.kind === 'value') {
       for (const c of costsObs.data.keepers ?? []) {
@@ -1125,12 +940,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           totalTokens: c.tokens_reported_samples > 0 && c.total_tokens !== null
             ? observedValue(c.total_tokens)
             : observedUnreported(),
-          cacheHitPct: resolveEffCacheHitPct(eff),
+          cacheHitPct: cacheHitPct(eff),
           spendUsd: c.cost_reported_samples > 0 && c.total_cost_usd !== null
             ? observedValue(c.total_cost_usd)
             : observedUnreported(),
-          toolCalls: eff ? observedValue(eff.calls) : observedUnreported(),
-          toolErrors: eff ? observedValue(eff.failed) : observedUnreported(),
           p95LatencyMs: toObservedNumber(c.p95_latency_ms, true),
         })
       }
@@ -1145,10 +958,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           keeper: eff.keeper,
           turns: observedValue(eff.turns),
           totalTokens: observedUnreported(),
-          cacheHitPct: resolveEffCacheHitPct(eff),
+          cacheHitPct: cacheHitPct(eff),
           spendUsd: observedUnreported(),
-          toolCalls: observedValue(eff.calls),
-          toolErrors: observedValue(eff.failed),
           p95LatencyMs: observedUnreported(),
         })
       }
@@ -1157,10 +968,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     return [...map.values()]
   }, [costsObs, effObs])
 
-  const errorKeepersCount = useMemo(
-    () => joinedKeepers.filter((r) => r.toolErrors.kind === 'value' && r.toolErrors.data > 0).length,
-    [joinedKeepers],
-  )
   const spendKeepersCount = useMemo(
     () => joinedKeepers.filter((r) => r.spendUsd.kind === 'value' && r.spendUsd.data > 0).length,
     [joinedKeepers],
@@ -1169,9 +976,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const keeperFilterActive = normalizedKeeperQuery !== '' || keeperFilter !== 'all'
   const filteredKeepers = useMemo(() => {
     return joinedKeepers.filter((r) => {
-      if (keeperFilter === 'errors' && !(r.toolErrors.kind === 'value' && r.toolErrors.data > 0)) {
-        return false
-      }
       if (keeperFilter === 'spend' && !(r.spendUsd.kind === 'value' && r.spendUsd.data > 0)) {
         return false
       }
@@ -1256,13 +1060,13 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       cell: (r) => html`<${KeeperBadge} id=${r.keeper} />`,
     },
     {
-      id: 'turns',
-      header: '월간 턴',
-      width: '4.5rem',
+      id: 'spend',
+      header: '비용 (24h USD)',
+      width: '7.75rem',
       numeric: true,
       sortable: true,
-      observed: (r) => r.turns,
-      formatValue: (v) => formatCompactNumber(Number(v)),
+      observed: (r) => r.spendUsd,
+      formatValue: (v) => formatUsd(Number(v)),
     },
     {
       id: 'tokens',
@@ -1274,6 +1078,15 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       formatValue: (v) => formatCompactNumber(Number(v)),
     },
     {
+      id: 'p95',
+      header: 'p95 지연 (24h)',
+      width: '7.75rem',
+      numeric: true,
+      sortable: true,
+      observed: (r) => r.p95LatencyMs,
+      formatValue: (v) => formatMs(Number(v)),
+    },
+    {
       id: 'cacheHit',
       header: '월간 캐시 %',
       width: '6rem',
@@ -1283,202 +1096,81 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       formatValue: (v) => formatPercent(Number(v)),
     },
     {
-      id: 'spend',
-      header: '비용 (24h USD)',
-      width: '7.75rem',
+      id: 'turns',
+      header: '월간 턴',
+      width: '4.5rem',
       numeric: true,
       sortable: true,
-      observed: (r) => r.spendUsd,
-      formatValue: (v) => formatUsd(Number(v)),
-    },
-    {
-      id: 'tools',
-      header: '월간 도구 호출',
-      width: '6.75rem',
-      numeric: true,
-      sortable: true,
-      observed: (r) => r.toolCalls,
+      observed: (r) => r.turns,
       formatValue: (v) => formatCompactNumber(Number(v)),
-    },
-    {
-      id: 'errors',
-      header: '월간 도구 실패',
-      width: '6.75rem',
-      numeric: true,
-      sortable: true,
-      observed: (r) => r.toolErrors,
-      formatValue: (v) => formatCompactNumber(Number(v)),
-    },
-    {
-      id: 'p95',
-      header: 'p95 지연 (24h)',
-      width: '7.75rem',
-      numeric: true,
-      sortable: true,
-      observed: (r) => r.p95LatencyMs,
-      formatValue: (v) => formatMs(Number(v)),
     },
   ], [])
-
-  const handleCacheSummary = useCallback((summary: CacheStatsHeaderSummary | null) => {
-    setCacheSummaryState((prev) => {
-      if (prev.epoch === epoch && prev.summary === summary) return prev
-      if (
-        prev.epoch === epoch
-        && prev.summary !== null
-        && summary !== null
-        && prev.summary.hitRatio === summary.hitRatio
-        && prev.summary.entries === summary.entries
-        && prev.summary.maxEntries === summary.maxEntries
-        && prev.summary.fresh === summary.fresh
-      ) {
-        return prev
-      }
-      return { epoch, summary }
-    })
-  }, [epoch])
 
   return html`
     <div ref=${rootRef} className="ov" data-testid="runtime-efficiency-tab">
       <header className="ov-head">
         <div>
-          <h1>모델 비용과 효율</h1>
+          <h1>비용 · 캐시</h1>
         </div>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />
         </div>
       </header>
 
-      ${canReadMember && toolSeriesObs.kind === 'value' && toolSeriesObs.refreshError && html`
-        <div role="status" className="ap-error">
-          도구 시계열 · ${RETAINED_VALUE_NOTE} · ${toolSeriesObs.refreshError.message}
-        </div>
-      `}
       ${stream?.error && html`
         <div className="ap-error" role="alert">실시간 모델 지표 오류: ${stream?.error}</div>
       `}
 
-      <section className="ov-kpis" aria-label="효율성 핵심 지표">
+      <section className="ov-kpis" aria-label="비용과 캐시 합계">
         <div className="ov-kpi">
-          <div className="ov-kpi-k">프롬프트 캐시 적중률 (대응 표본)</div>
-          <div className="ov-kpi-v ok">${formatObserved(kpis.cacheHitObs, (v) => formatPercent(v))}</div>
-          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div className="ov-sub" data-testid="efficiency-cache-coverage">적중률 보고 ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples} 샘플</div>`}
-        </div>
-        <div className="ov-kpi">
-          <div className="ov-kpi-k">보고된 비용 합계 (${modelsWindowLabel})</div>
+          <div className="ov-kpi-k">보고된 비용 (${modelsWindowLabel})</div>
           <div className="ov-kpi-v volt">${formatObserved(kpis.spendObs, (v) => formatUsd(v))}</div>
-          ${(kpis.costCoverage.successModels + kpis.costCoverage.unknownSuccessModels) > 0 && html`<div className="ov-sub" data-testid="efficiency-cost-coverage">성공 기록 기준 · 비용 보고 ${kpis.costCoverage.reportedSuccessModels}/${kpis.costCoverage.successModels} 성공 모델${kpis.costCoverage.unknownSuccessModels > 0 ? ` · 성공 수 미확인 ${kpis.costCoverage.unknownSuccessModels}개 모델` : ''} · 전체 여부 미확인</div>`}
+          ${kpis.shortBuckets > 0 && html`<div className="ov-sub" data-testid="efficiency-cost-short">일부 모델의 비용이 빠진 구간 ${kpis.shortBuckets}/${buckets.length}</div>`}
         </div>
         <div className="ov-kpi">
-          <div className="ov-kpi-k">도구 오류율</div>
-          <div className=${`ov-kpi-v ${kpis.toolErrObs.kind === 'value' && kpis.toolErrObs.data > 5 ? 'bad' : ''}`}>
-            ${formatObserved(kpis.toolErrObs, (v) => formatPercent(v))}
-          </div>
-        </div>
-        <div className="ov-kpi">
-          <div className="ov-kpi-k">내부 작업 통과율</div>
-          <div className=${`ov-kpi-v ${adminLocked ? '' : 'ok'}`} data-testid="efficiency-exact-pass-kpi">
-            ${adminLocked ? '관리자 전용' : formatObserved(kpis.exactPassObs, (v) => formatPercent(v))}
-          </div>
+          <div className="ov-kpi-k">프롬프트 캐시 적중률 (${modelsWindowLabel})</div>
+          <div className="ov-kpi-v ok">${formatObserved(kpis.cacheHitObs, (v) => formatPercent(v))}</div>
+          ${kpis.cacheCoverage.expectedSamples > 0 && html`<div className="ov-sub" data-testid="efficiency-cache-coverage">적중률을 보고한 샘플 ${kpis.cacheCoverage.reportedSamples}/${kpis.cacheCoverage.expectedSamples}</div>`}
         </div>
       </section>
 
-      <!-- 4-Panel Synchronized uPlot Suite (balanced 2x2 on >=1024px) -->
-      <section
-        className="uplot-grid-2x2"
-        aria-label="4패널 동기화 텔레메트리 차트"
-      >
-        <!-- Panel 1: Prompt Cache Hit % & Savings -->
+      <section className="uplot-grid-2x2" aria-label="시간별 비용과 캐시">
         <${UPlotChart}
           heading="h2"
-          id="eff-panel-1-cache"
-          title="1. 프롬프트 캐시 적중률 & 대시보드 캐시 (Cache Hit %)"
-          subtitle=${cacheSummary
-            ? html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                ${cacheBucketCoverage} · API 캐시 적중 ${(cacheSummary.hitRatio * 100).toFixed(1)}% · 항목 ${cacheSummary.entries}/${cacheSummary.maxEntries} (신선 ${cacheSummary.fresh})
-              </span>`
-            : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${cacheBucketCoverage} · 스냅샷</span>`}
+          id="efficiency-spend-chart"
+          title="비용과 요청 수"
+          subtitle=${html`<span
+            className="mono"
+            data-testid="efficiency-stream-badge"
+            style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
+          >${seriesSource}</span>`}
+          data=${spendChartData}
+          series=${SPEND_SERIES}
+          height=${190}
+          syncCrosshair=${true}
+          emptyLabel=${snapshotError ? `모델 지표 조회 실패: ${snapshotError}`
+            : modelsObs.kind === 'loading' ? '모델 지표 불러오는 중…'
+            : '비용 기록이 없습니다.'}
+        />
+
+        <${UPlotChart}
+          heading="h2"
+          id="efficiency-cache-chart"
+          title="프롬프트 캐시 적중률"
+          subtitle=${html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${cacheBucketCoverage}</span>`}
           data=${cacheChartData}
           series=${CACHE_SERIES}
           height=${190}
           syncCrosshair=${true}
           emptyLabel=${snapshotError ? `모델 지표 조회 실패: ${snapshotError}`
             : modelsObs.kind === 'loading' ? '모델 지표 불러오는 중…'
-            : '캐시 적중률 버킷 없음'}
-        />
-
-        <!-- Panel 2: Token Velocity vs Spend -->
-        <${UPlotChart}
-          heading="h2"
-          id="eff-panel-2-velocity"
-          title="2. 토큰 속도 vs 비용 (Velocity vs Spend)"
-          subtitle=${html`<span
-            className="mono"
-            data-testid="efficiency-stream-badge"
-            style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
-          >${seriesSource}</span><span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            · 구간 기록 기준 보고 비용 · 전체 여부 미확인 (미보고 버킷은 공백)
-          </span>`}
-          data=${velocitySpendChartData}
-          series=${VELOCITY_SPEND_SERIES}
-          height=${190}
-          syncCrosshair=${true}
-          emptyLabel=${snapshotError ? `모델 지표 조회 실패: ${snapshotError}`
-            : modelsObs.kind === 'loading' ? '모델 지표 불러오는 중…'
-            : '토큰 속도/비용 버킷 없음'}
-        />
-
-        <!-- Panel 3: 429 / Quota Cooldown Pressure -->
-        <${UPlotChart}
-          heading="h2"
-          id="eff-panel-3-cooldown"
-          title="3. 429 / 쿼터 쿨다운 압력 (Cooldown Pressure)"
-          subtitle=${html`<button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeQuotas)}>
-            Quotas →
-          </button>`}
-          data=${cooldownChartData}
-          series=${COOLDOWN_SERIES}
-          height=${190}
-          syncCrosshair=${true}
-          emptyLabel=${historyAdminOnly
-            ? OPERATOR_ACCOUNTS_ADMIN_ONLY
-            : historyObs.kind === 'failed'
-              ? `사용량 이력 조회 실패: ${historyObs.error.message}`
-              : historyObs.kind === 'loading'
-                ? '사용량 이력 불러오는 중…'
-                : historyObs.kind === 'value' && historyObs.data.state === 'unavailable'
-                  ? `사용량 이력 불가: ${historyObs.data.reason}`
-                  : '일시 중지 이력 없음'}
-        />
-
-        <!-- Panel 4: Tool Error Rate & Call Volume -->
-        <${UPlotChart}
-          heading="h2"
-          id="eff-panel-4-tools-exact"
-          title="4. 도구 오류율 & 호출량 (Tool Error Rate)"
-          subtitle=${html`
-            <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => props.onNavigate(ROUTE.runtimeTools)}>
-              Tools →
-            </button>
-          `}
-          data=${toolChartData}
-          series=${TOOL_EXACT_SERIES}
-          height=${190}
-          syncCrosshair=${true}
-          emptyLabel=${toolSeriesObs.kind === 'failed'
-            ? `도구 시계열 조회 실패: ${toolSeriesObs.error.message}`
-            : '도구 오류 시계열 없음'}
+            : '캐시 기록이 없습니다.'}
         />
       </section>
 
-      ${canReadMember && html`
-        <${EfficiencyCacheStatsSection} onSummary=${handleCacheSummary} />
-      `}
-
-      <!-- Virtualized Keeper Spend & Prompt Cache Outcomes Table -->
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
         <div className="wka-h">
-          <h2>Keeper별 24시간 비용과 월간 캐시 효율 (${joinedKeepers.length})</h2>
+          <h2>Keeper별 비용</h2>
           <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
             구독 비용을 알 수 없으면 ‘미보고’로 표시합니다.
           </span>
@@ -1525,14 +1217,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             <button
               type="button"
               className="btn-ghost btn-compact"
-              aria-pressed=${keeperFilter === 'errors'}
-              onClick=${() => setKeeperFilter('errors')}
-            >
-              도구 실패 있음 (${errorKeepersCount})
-            </button>
-            <button
-              type="button"
-              className="btn-ghost btn-compact"
               aria-pressed=${keeperFilter === 'spend'}
               onClick=${() => setKeeperFilter('spend')}
             >
@@ -1566,6 +1250,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           />
         </div>
       </section>
+
+      ${canReadMember && html`<${EfficiencyCacheStatsSection} />`}
     </div>
   `
 }

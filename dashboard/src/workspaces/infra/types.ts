@@ -4,12 +4,6 @@ export type { WorkspaceInspectPayload, WorkspaceViewProps } from '../types'
 
 export type InfraSubroute = 'sandboxes' | 'repos' | 'logs'
 
-export const INFRA_TABS: readonly { readonly id: InfraSubroute; readonly label: string }[] = [
-  { id: 'sandboxes', label: 'Sandboxes' },
-  { id: 'repos', label: 'Repos & 24h Changes' },
-  { id: 'logs', label: 'Activity & Logs' },
-]
-
 export function normalizeInfraSubroute(raw: string): InfraSubroute {
   const cleaned = raw.trim().toLowerCase()
   if (cleaned === 'repos' || cleaned === 'logs') return cleaned
@@ -63,6 +57,8 @@ export interface TimelineEntry {
   readonly source: string
   readonly module: string
   readonly keeper: string | null
+  /** The Keeper turn the line was written in; null outside a turn. */
+  readonly turnId: number | null
   readonly message: string
   readonly details: Readonly<Record<string, unknown>>
 }

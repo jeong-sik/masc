@@ -3,7 +3,7 @@ rfc: "mega-corporation-decision-farm"
 title: "MASC 를 멀티·메가 코퍼레이션 에이전트 의사결정 Farm 으로 격상한다"
 status: Draft
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-24
 author: vincent
 related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 ---
@@ -17,7 +17,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 - **적용 차원**: `Horizon {N, N+1, N+2, N+3, ..., N+M} x K Keepers x Q Priority-Coalesced Queues x P Proactive Loops`
 - **표기 규약**: **[사실]** 은 저장소 코드와 라이브 런타임 텔레메트리에서 직접 채증한 수치이며, **[제안]** 은 이 RFC 와 동반 구현 스택이 도입하는 결정론적 설계다.
 
-> **구현 범위** — Horizon N 기반은 §6에 기록한다. Horizon N+1은 테넌트 설치 경로, 체크포인트 헤더, 통합 신호 라이브러리와 bootstrap 옵션을 포함한다. RemoteSSH 런타임은 endpoint에 테넌트가 설정되면 해당 shim과 작업 루트를 사용한다. 체크포인트 저장 경로와 프로바이더 신호 배선은 후속 작업이다.
+> **구현 범위** — Horizon N 기반은 §6에 기록한다. Horizon N+1은 테넌트 설치 경로, 체크포인트 헤더와 bootstrap 옵션을 포함한다. RemoteSSH 런타임은 endpoint에 테넌트가 설정되면 해당 shim과 작업 루트를 사용한다. 체크포인트 저장 경로는 후속 작업이다.
 
 `[exec.ssh.endpoints.<name>]`에 `tenant_id`와 `tenant_remote_home`을 함께 선언한다. `tenant_corporation`은 선택값이다. `remote_root`는 공통 기준 경로이며, 테넌트의 framed 요청은 그 아래 `tenants/<tenant_id>`를 루트로 사용한다. Keeper 경로는 그 아래 `keepers/<keeper>` 또는 `corps/<tenant_corporation>/keepers/<keeper>`다. Bootstrap은 선언한 홈이 원격 계정의 홈과 일치하는지 확인하고, 설치된 테넌트 shim으로 framed preflight를 통과한 뒤 Keeper 경로를 만든다. 테넌트 선언이 없으면 기존 전역 shim과 작업 경로를 사용한다. 같은 Unix 계정에서 이 경로들은 사용자 공간에서 분리되며, 계정 단위 권한 격리는 별도 Unix 계정이나 MicroVM에서 제공한다. Horizon N+2~N+3과 §5의 헌법 개정도 후속 계획이다.
 
@@ -53,22 +53,18 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 ## 3. 25대 요구사항 전수 해결 아키텍처
 
-### 3.1 [요구사항 1, 4, 19] 정적 잠금 계층(GADT) + SQLite WAL + 무손실 주의력 큐
+### 3.1 [요구사항 1, 4, 19] SQLite WAL + 무손실 주의력 큐
 
-1. **스코프 안의 잠금 순서 검사 (`lib/attention_scheduler/lock_hierarchy.mli`)**:
-   - 잠금 계층을 4단계 유령 타입으로 고정한다: `L1_intake` (큐 수락) `<` `L2_lifecycle` (Keeper 오너/Turn FSM) `<` `L3_storage_wal` (SQLite WAL / CAS 원장 커밋) `<` `L4_cell_atomic` (원자적 상태 셀).
-   - GADT 증거 `('held, 'target) can_acquire`는 주어진 토큰의 rank가 증가하는 전이만 허용한다. `run_unheld`로 연 하나의 순차 스코프에서 `with_lock`은 가장 안쪽의 활성 토큰만 받는다. 자식 콜백 동안 부모 토큰을 정지시키고, 정상 반환이나 예외 뒤에는 자식을 만료시키고 부모를 복구한다. 만료되거나 정지된 토큰 사용은 실행 중 거절한다.
-   - 이 API는 실제 잠금을 획득하지 않는다. 호출자는 잠금이 없는 상태에서 스코프를 시작하고 한 도메인의 순차 흐름 안에서 토큰을 사용한다. 별도 스코프 사이의 순서는 검사하지 않는다.
-2. **파일 I/O 병목 타파 (JSONL 재스캔 -> SQLite WAL + CAS Content-Addressed Blobs)**:
+1. **파일 I/O 병목 타파 (JSONL 재스캔 -> SQLite WAL + CAS Content-Addressed Blobs)**:
    - [SQLite 원자적 커밋 및 WAL 모드](https://www.sqlite.org/atomiccommit.html)를 핫 인덱스 계층의 단일 표준으로 삼는다(`lib/sqlite_file` 확장).
    - `task-1651` 의 `83 MB` 체크포인트 전체 읽기 병목은 **체크포인트 헤더 프로젝션 테이블(`turn_head_summary`, `< 4 KB`)** 로 분리해 TUI 와 스케줄러가 본문 블롭을 열지 않고 상수 시간에 다음 턴 토큰 예측치를 읽게 한다.
    - `task-1650` 의 `23.9 GB/day` Codex 이력 직렬화 누수는 증분 델타 커서(`last_synced_turn_seq`)로 차단한다.
-3. **일시정지 Keeper 격리 (`Paused_quarantine`)**:
+2. **일시정지 Keeper 격리 (`Paused_quarantine`)**:
    - 헌법 `no_wall_clock_death` 를 지키기 위해 오래된 자극을 시계로 삭제하지 않는다. 대신 오너가 `Paused` 상태인 Keeper 의 큐 항목은 즉시 `Paused_quarantine` 뷰로 투영하여 활성 주의력 지표(`actionable_waiting`)를 왜곡하지 않게 하고, 재개(`Resume`) 또는 다른 Keeper 로의 명시적 위임 이관(`Transfer`) 시 무손실 복원한다.
 
 ### 3.2 [요구사항 3, 8, 9, 10] 코어 통합 신호 프로토콜, 플러그형 Lane, Hooks x Exact 판정, System 1/2
 
-1. **Unified Signal Envelope (`Core_signal.t`)**:
+1. **Unified Signal Envelope**:
    - 모든 프로바이더 어댑터가 코어와 대화할 때 문자열이나 벤더별 JSON 조각 대신 닫힌 대수적 신호(`Turn_started | Thinking_delta | Tool_call_requested | Media_emitted | Rate_limited_until of Ptime.t | Terminal_verdict`)만 교환한다.
    - `task-1656` 의 `"runtime"` 상수 오염을 막기 위해 `resolved_model_identity = { vendor; model_id; account_slot }` 레코드를 모든 종단 신호의 필수 필드로 강제한다.
 2. **무재컴파일 플러그형 Multi Add-on Lane**:
@@ -119,7 +115,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 | 단계 | Keeper 토폴로지 (K) | 다중 큐 아키텍처 (Q) | 능동성 루프 (P) | 핵심 달성 마일스톤 및 산출물 |
 |---|---|---|---|---|
-| **Horizon N (기반 정립 — 본 브랜치 구현)** | 법인 내 역할 분화 Keeper (`Executive`, `Builder`, `Auditor`, `Curator`) | **5-Lane 살리언스 응집 큐** (`Q0_interrupt` .. `Q4_dream`) + `Paused_quarantine` | 결정론적 틱 격자 + 토픽 무손실 다이제스트 응집 | `masc.attention_scheduler`(정적 잠금 GADT + 5-큐 응집 스케줄러), `masc.candle_exchange`(복식부기 + 법인 설립 + CDA 주식 호가창 + 배당), `masc.farm_charter`(외부 TOML 정관 로더) 구현 완료. |
+| **Horizon N (기반 정립 — 본 브랜치 구현)** | 법인 내 역할 분화 Keeper (`Executive`, `Builder`, `Auditor`, `Curator`) | **5-Lane 살리언스 응집 큐** (`Q0_interrupt` .. `Q4_dream`) + `Paused_quarantine` | 결정론적 틱 격자 + 토픽 무손실 다이제스트 응집 | `masc.candle_exchange`(복식부기 + 법인 설립 + CDA 주식 호가창 + 배당) 구현 완료. |
 | **Horizon N+1 (I/O 혁신 & 샌드박스 격리)** | 10~50 Keepers (다중 운영자 원격 협업) | SQLite WAL 영속 큐 + 증분 체크포인트 헤더(상수 시간 예측) | 콘텐츠 해시 게이트형 반응(`unchanged -> 0 wake`) + 지수 백오프 펄스 | 멀티테넌트 사용자 공간 RemoteSSH, `task-1650`/`1651`/`1664`/`1667` 근절, Docker Add-on 네이티브 전환. |
 | **Horizon N+2 (유니버설 도구 & 그래프 기억)** | 복수 전문 코퍼레이션 (3~10 Corps, 법인별 이사회 보유) | 법인 간 SLA 계약 큐(`Q1`) + 백그라운드 기억 컴파일 큐(`Q4`) | `P2` Karpathy Wiki 자율 반성(`raw -> wiki -> schema`) + 모순 탐지 깨움 | 양시성 지식 그래프, 5대 `*-as-a-Tool` 모피즘, 멀티모달 외부 위임, `masc-tui` 모듈 분해 + `Studio`(DAW/MIDI/`alphaTex`) 통합. |
 | **Horizon N+3 (자본 시장 & 세계관 이식)** | 메가 코퍼레이션 지주사 + 자회사 생태계 (100+ Keepers) | 주문집행·배당 결제 전용 원자적 채널 + 크로스-법인 청산 큐 | `P3` 시장 신호(주가·현상금 스프레드·예산 예측) 기반 자율 사업 재편 | `Candle_exchange` 실시간 TUI/대시보드 호가창 연결, RBAC 프로젝션 대시보드 완비, `.masc-world.tar.zst` 세계관 완전 Export/Import. |
@@ -135,8 +131,5 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 ## 6. Phase N 즉시 구현 범위 (본 워크트리 수록 모듈)
 
-1. **`lib/attention_scheduler/lock_hierarchy.{mli,ml}`**: 4계층(`L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic`) GADT rank 전이, 토큰 유효 구간 검사 및 감사 기록.
-2. **`lib/attention_scheduler/salience_queue.{mli,ml}`**: 5-Lane(`Q0`..`Q4`) x `Wake_now | Wake_at_tick | Carry_only` x `Paused_quarantine` x 토픽별 무손실 다이제스트 응집(`occurrence_count`, 전체 `evidence_ids` 보존) x 턴 주의력 예산 슬라이서.
-3. **`lib/candle_exchange/candle_exchange.{mli,ml}`**: `Zarith` 완전 정수 복식부기 원장, 코퍼레이션 설립(`incorporate`), 가격-시간 우선 지정가 주식 호가창(`place_limit_order`, 에스크로 원자성 및 매수 차액 즉시 환급 포함), `Largest_remainder` 주주 배당(`distribute_dividend`), 지분율 정족수 의결(`check_governance_quorum`).
-4. **`lib/farm_charter/farm_charter.{mli,ml}` & `docs/examples/corporation-farm/corporation_farm.toml`**: 코드 내 매직 넘버와 하드코딩 프롬프트 문자열을 배제한 엄격한(`strict_parse_no_default`) TOML 법인 농장 설정 파서.
-5. **`test/test_mega_corp_foundation.ml`**: 위 모듈들의 대수적 불변식, 61건 중복 신호 응집, 복식부기 대차평형, 호가 매칭 및 배당 정합성을 검증하는 단위 시험 스위트.
+1. **`lib/candle_exchange/candle_exchange.{mli,ml}`**: `Zarith` 완전 정수 복식부기 원장, 코퍼레이션 설립(`incorporate`), 가격-시간 우선 지정가 주식 호가창(`place_limit_order`, 에스크로 원자성 및 매수 차액 즉시 환급 포함), `Largest_remainder` 주주 배당(`distribute_dividend`), 지분율 정족수 의결(`check_governance_quorum`).
+2. **`test/test_candle_exchange_book.ml`**: 복식부기 대차평형, 호가 매칭과 배당 정합성을 검증한다.

@@ -10150,16 +10150,26 @@ let test_wave4_layer3_wire_codecs () =
                     "lanes": [{ "laneId": "verifier_exact" }]
                   },
                   "directory": "/tmp/.masc/presets/baseline",
-                  "savedSettings": { "status": "MATCHES", "reason": null },
+                  "savedSettings": { "status": "DIFFERS", "reason": null },
+                  "jobsBackToDefault": [
+                    { "job": "librarian_exact", "onNow": false, "lacks": null },
+                    { "job": "verifier_exact", "onNow": true, "lacks": "ABLE_ACCOUNT" }
+                  ],
                   "defaultPrompts": { "status": "MATCHES", "changes": [] }
                 }
               }
             }|}))
   in
-  Alcotest.(check string) "preset detail saved_settings" "matches"
+  Alcotest.(check string) "preset detail saved_settings" "differs"
     pdet.saved_settings_status;
   Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
     pdet.lane_ids;
+  Alcotest.(check bool) "a job a restore turns on again and one it stops" true
+    (pdet.jobs_back_to_default
+    = Some
+        [ { Wire_runtime.job = "librarian_exact"; on_now = false; lacks = None }
+        ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
+        ]);
   let prep =
     expect_ok "decode_preset_restore_report"
       (Wire_runtime.decode_preset_restore_report
@@ -10170,15 +10180,38 @@ let test_wave4_layer3_wire_codecs () =
                 "restored": "baseline",
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
-                "instructions": { "applied": ["alpha"], "skipped": [] },
-                "runtime": { "status": "committed" },
-                "skipped_lanes": [],
-                "skipped_assignments": []
+                "instructions": {
+                  "applied": ["alpha"],
+                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
+                },
+                "runtime": {
+                  "status": "committed",
+                  "commit": {
+                    "durability": "unconfirmed",
+                    "durability_detail": "fsync: EIO",
+                    "warnings": [{ "code": "lock", "detail": "not released" }]
+                  },
+                  "exact_output_registry": { "status": "kept", "reason": "busy" },
+                  "comments_lost": true
+                }
               }
             }|}))
   in
-  Alcotest.(check string) "preset restore runtime_status" "committed"
-    prep.runtime_status;
+  Alcotest.(check bool) "preset restore says what is not as it should be" true
+    (prep.runtime_outcome
+    = Wire_runtime.Preset_runtime_committed
+        {
+          comments_lost = true;
+          warnings =
+            [
+              Preset_disk_unconfirmed "fsync: EIO";
+              Preset_commit_warning { code = "lock"; detail = "not released" };
+              Preset_jobs_kept "busy";
+            ];
+        });
+  Alcotest.(check (list (pair string string))) "and what it skipped"
+    [ ("beta", "no keeper TOML") ]
+    prep.skipped;
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"

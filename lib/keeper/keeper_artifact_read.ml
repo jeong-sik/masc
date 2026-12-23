@@ -561,7 +561,8 @@ let artifact_missing_message =
    artifact. If this sha256 is a lane observation's receipt.output_sha256, it \
    digests the whole observation, not the media it carried: read that media \
    with keeper_image_read, passing the attachment_id that a screen tool result \
-   named as stored media."
+   named as stored media, or the lane-png URI of a row's evidence with its \
+   instance_id and seq."
 
 type stored_page_error =
   | Absent

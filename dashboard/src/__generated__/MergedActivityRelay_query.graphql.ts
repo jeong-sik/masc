@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<71dc703d45fd8d1773fb05a417d1f915>>
+ * @generated SignedSource<<8ec69cd134882a288f15fda63c7ae937>>
  * @lightSyntaxTransform
  */
 
@@ -8,8 +8,8 @@
 // @ts-nocheck
 
 import { ReaderFragment } from 'relay-runtime';
-export type MergedActivitySeverity = "DEBUG" | "ERROR" | "INFO" | "WARN" | "%future added value";
-export type MergedActivitySource = "CONNECTOR" | "FORK_WALK" | "HITL" | "PATCHBAY_ADDON" | "SYSTEM_LOG" | "%future added value";
+export type MergedActivitySeverity = "INFO" | "WARN" | "%future added value";
+export type MergedActivitySource = "CONNECTOR" | "FORK_WALK" | "HITL" | "PATCHBAY_ADDON" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type MergedActivityRelay_query$data = {
   readonly mergedActivityConnection: {

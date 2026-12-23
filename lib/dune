@@ -411,7 +411,6 @@
   masc.shared_types
   masc.multimodal
   masc.repo_manager
-  masc.parse_outcome
   masc.embedded_config
   masc.embedded_browser_addon
   masc.embedded_carried_addons

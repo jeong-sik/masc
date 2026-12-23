@@ -135,9 +135,10 @@ let classifies ~identity_tool_index ~tool_name =
      | Unknown -> false)
 ;;
 
-let question_for ~tool_name ~input =
+let question_for ~redact_text ~tool_name ~input =
   let subject =
     Keeper_chat_tool_trail.tool_subject
+      ~redact_text
       ~name:tool_name
       ~args:(Yojson.Safe.to_string input)
   in

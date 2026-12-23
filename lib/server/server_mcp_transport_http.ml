@@ -612,7 +612,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                 (match !inline_sse with
                                 | Some response ->
                                     stream_post_sse_json ~session_id response
-                                      (error_body ~code:Mcp_error_code.Internal_error ?id:response_id
+                                      (Mcp_error_code.error_body ~code:Mcp_error_code.Internal_error ?id:response_id
                                          "Internal server error");
                                     stream_post_sse_finish response
                                 | None ->

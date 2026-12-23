@@ -17,8 +17,15 @@ val classifies
   -> tool_name:string
   -> bool
 
+val redact_input :
+  redact_text:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
+(** The input of a call as an operator may read it. [redact_text] sees each
+    string as the call holds it, before JSON quotes it once more; the value of a
+    sensitive key goes whole, and in a command so does the value a secret flag
+    or variable is given ({!Command_secret_mask}). *)
+
 val question_for :
   redact_text:(string -> string) -> tool_name:string -> input:Yojson.Safe.t -> string
 (** The question an operator is asked about a call. It names the call by one
-    argument, shortened, and [redact_text] is applied before the shortening
-    ({!Keeper_chat_tool_trail.tool_subject}). *)
+    argument of {!redact_input}, shortened, and [redact_text] is applied before the
+    shortening ({!Keeper_chat_tool_trail.tool_subject}). *)

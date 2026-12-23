@@ -51,6 +51,7 @@ proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_act
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	18
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	24
 proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	lib/trpg_rules_laws	31
+proofs/trpg_scenes	MascTrpgScenes	TrpgSceneLaws.v	trpg_scene_laws	lib/trpg_scene_laws	8
 proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_replay_laws	lib/reasoning_replay_laws	28
 proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	lib/trpg_campaigns_laws	19
 proofs/trpg_turns	MascTrpgTurns	TrpgTurnLaws.v	trpg_turn_laws	lib/trpg_turn_laws	8

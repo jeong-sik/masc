@@ -776,32 +776,15 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
        since [write_msg 2500], without opening any message file via
        [Fs_compat.load_file]. *)
     Workspace.clear_message_dir_cache ();
-    let measure_rival_ticks f =
-      let done_flag = Atomic.make false in
-      let rival_ticks = ref 0 in
-      Eio.Fiber.both
-        (fun () -> Fun.protect ~finally:(fun () -> Atomic.set done_flag true) f)
-        (fun () ->
-           while not (Atomic.get done_flag) do
-             incr rival_ticks;
-             Eio.Fiber.yield ()
-           done);
-      !rival_ticks
-    in
-    (* The rival also runs while the measured fiber waits for a file, for as
-       many ticks as the disk is slow. Without the Eio filesystem the
-       initialization check stats the file directly and never waits, so the
-       ticks count the scan's own yields and nothing else. *)
-    let without_file_waits f =
-      let fs = Fs_compat.get_fs_opt () in
-      Fs_compat.clear_fs ();
-      Fun.protect ~finally:(fun () -> Option.iter Fs_compat.set_fs fs) f
-    in
     let empty_ref = ref [] in
-    let scan_ticks =
-      without_file_waits (fun () ->
-        measure_rival_ticks (fun () ->
-          empty_ref := Workspace.get_messages_raw config ~since_seq:2500 ~limit:1))
+    (* Count the yields the scan itself performs, via the testing-only
+       cumulative counter over full message-directory scans. This depends
+       only on how many steps the scan takes, not on elapsed time, file
+       waits, or a rival fiber's turns under load. *)
+    let yields_before = Workspace.message_scan_yield_count_for_testing () in
+    empty_ref := Workspace.get_messages_raw config ~since_seq:2500 ~limit:1;
+    let scan_yields =
+      Workspace.message_scan_yield_count_for_testing () - yields_before
     in
     Alcotest.(check int)
       "since_seq at head returns empty without reading files"
@@ -810,11 +793,11 @@ let test_get_messages_raw_large_directory_metered_yields_and_order () =
     Alcotest.(check bool)
       "metered yield still cooperates on 2500-file scan"
       true
-      (scan_ticks >= 2);
+      (scan_yields >= 1);
     Alcotest.(check bool)
       "metered yield avoids per-file yield storm"
       true
-      (scan_ticks <= 20))
+      (scan_yields <= 20))
 
 let write_fixture_message ~template ~msgs_dir ~filename ~seq ~from_agent ~content =
   let msg =

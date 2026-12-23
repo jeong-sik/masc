@@ -28,7 +28,8 @@ let test_no_op_outside_eio () =
   (* 2000 ticks — crosses the default interval twice, no Eio runtime *)
   for _ = 1 to 2000 do
     EG.yield_step m
-  done
+  done;
+  check int "yield_count after 2000 default-interval steps" 2 (EG.yield_count m)
 
 let test_default_interval_contract () =
   check int "P0 fair-yield interval" 1000 EG.default_fair_yield_interval
@@ -40,7 +41,8 @@ let test_custom_interval_outside_eio () =
   let m = EG.create_yield_meter ~interval:7 () in
   for _ = 1 to 21 do     (* 3 full batches of 7 *)
     EG.yield_step m
-  done
+  done;
+  check int "yield_count after 3 batches of 7" 3 (EG.yield_count m)
 
 (* ── 2. no exception inside Eio runtime ── *)
 

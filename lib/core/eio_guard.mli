@@ -99,3 +99,7 @@ val create_yield_meter : ?interval:int -> unit -> yield_meter
 (** Count one CPU work unit and call {!yield_if_ready} whenever the
     configured interval is reached. *)
 val yield_step : yield_meter -> unit
+
+(** Number of times this meter has actually yielded. Counts yield points
+    reached, regardless of whether an Eio scheduler is running. *)
+val yield_count : yield_meter -> int

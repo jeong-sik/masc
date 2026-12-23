@@ -32,6 +32,12 @@ use setting::*;
 /// Fonts were made for a chip that made sounds quieter by 0.4 of what they
 /// say. Every player that wants to sound right does the same.
 const ATTENUATION_AS_HEARD: f32 = 0.4;
+/// As far as a font can lift or lower the volume with the wave (8.1.3).
+const MOST_TREMOLO: f32 = 960.;
+/// Twenty octaves from how it was recorded nothing is left of a sound. A broken
+/// font can ask for more than a number can hold, and what is not a number would
+/// stay in the reverb for ever.
+const FARTHEST: f32 = 24000.;
 /// 100 dB under full scale. A note that fell this far cannot be heard.
 const INAUDIBLE: f32 = 1e-5;
 
@@ -218,7 +224,8 @@ impl Voice {
         self.lfo.step(by);
         self.vibrato.step(by);
         let g = &recording.settings;
-        let tremolo = 10f32.powf(self.lfo.value() * g[LFO_TO_VOLUME] / 200.);
+        let tremolo = g[LFO_TO_VOLUME].clamp(-MOST_TREMOLO, MOST_TREMOLO);
+        let tremolo = 10f32.powf(self.lfo.value() * tremolo / 200.);
         let amplitude = self.set.loudness * tremolo * self.volume.loudness();
         let cents = self.set.pitch
             + self.lfo.value() * g[LFO_TO_PITCH]
@@ -232,7 +239,8 @@ impl Voice {
             start: recording.first,
             end: around.map_or(recording.last, |a| a.1),
             around,
-            step: (cents / 1200.).exp2() as f64 * (recording.rate / rate) as f64,
+            step: (cents.clamp(-FARTHEST, FARTHEST) / 1200.).exp2() as f64
+                * (recording.rate / rate) as f64,
         };
         let part = |from: f32, to: f32| (to - from) / frames as f32;
         let [mut left, mut right] = self.sides;

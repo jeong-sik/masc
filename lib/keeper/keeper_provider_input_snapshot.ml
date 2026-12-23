@@ -3,23 +3,18 @@
    field to the last record that declared it, so every unannotated access was
    resolving against whichever record happened to be defined last. That cost
    twelve build repairs in one merge burst (#32298) and two more after it. *)
-type artifact =
-  { art_bytes : int
-  ; art_content_ref : string
-  }
-
 type message =
   { msg_index : int
   ; msg_role : Agent_core.Types.role
   ; msg_origin : Agent_core.Types.message_origin option
-  ; msg_artifact : artifact
+  ; msg_artifact : Keeper_capture_row.artifact
   ; msg_media : (string * Agent_core.History.stored) list
   }
 
 type tool_schema =
   { ts_index : int
   ; ts_name : string
-  ; ts_artifact : artifact
+  ; ts_artifact : Keeper_capture_row.artifact
   }
 
 type pending_ordinary_digest =
@@ -108,7 +103,7 @@ type t =
   ; reply_capture_id : Keeper_reply_capture.id option
   ; automatic_memory_digest : ordinary_digest option
   ; automatic_world_recall : automatic_world_recall option
-  ; system_prompt : artifact option
+  ; system_prompt : Keeper_capture_row.artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
   }
@@ -148,32 +143,14 @@ type read_error =
   | Store_read_failed of Dated_jsonl.read_error
   | Malformed_snapshot of string
   | Snapshot_not_found of Ids.Turn_ref.t
-  | Invalid_artifact_reference of string
-  | Artifact_read_failed of string
-  | Artifact_missing of string
-  | Artifact_length_mismatch of
-      { sha256 : string
-      ; expected : int
-      ; actual : int
-      }
+  | Artifact_unreadable of Keeper_capture_row.artifact_error
   | Part_not_found of
       { turn_ref : Ids.Turn_ref.t
       ; index : int
       }
 
 open Result.Syntax
-
-module Artifact_key = struct
-  type t = string * string
-
-  let compare (left_sha, left_mime) (right_sha, right_mime) =
-    match String.compare left_sha right_sha with
-    | 0 -> String.compare left_mime right_mime
-    | order -> order
-  ;;
-end
-
-module Artifact_map = Map.Make (Artifact_key)
+open Keeper_capture_row
 
 let read_error_to_string = function
   | Unknown_keeper keeper -> Printf.sprintf "invalid keeper name: %s" keeper
@@ -183,16 +160,8 @@ let read_error_to_string = function
     Printf.sprintf
       "no provider-input snapshot for %s"
       (Ids.Turn_ref.to_string turn_ref)
-  | Invalid_artifact_reference detail ->
-    "provider-input artifact reference is invalid: " ^ detail
-  | Artifact_read_failed detail -> "provider-input artifact read failed: " ^ detail
-  | Artifact_missing sha256 -> "provider-input artifact is absent: " ^ sha256
-  | Artifact_length_mismatch { sha256; expected; actual } ->
-    Printf.sprintf
-      "provider-input artifact length mismatch sha256=%s expected=%d actual=%d"
-      sha256
-      expected
-      actual
+  | Artifact_unreadable error ->
+    Keeper_capture_row.artifact_error_to_string ~store:"provider-input" error
   | Part_not_found { turn_ref; index } ->
     Printf.sprintf
       "provider-input for %s has no part %d"
@@ -203,13 +172,6 @@ let read_error_to_string = function
 (* The JSON keys keep their old spelling: the prefixes name fields in OCaml,
    not the persisted schema, and renaming those would strand every row already
    on disk. *)
-let artifact_to_json artifact =
-  `Assoc
-    [ "bytes", `Int artifact.art_bytes
-    ; "content_ref", `String artifact.art_content_ref
-    ]
-;;
-
 let message_origin_fields = function
   | None -> []
   | Some origin -> [ "origin", `String (Agent_core.Types.message_origin_to_string origin) ]
@@ -358,41 +320,6 @@ let to_json snapshot =
     ; "tool_schemas", `List (List.map tool_schema_to_json snapshot.tool_schemas)
      ]
      @ automatic)
-;;
-
-let exact_fields expected fields =
-  (* Each schema below lists distinct keys. Equal cardinality plus membership
-     of every key also excludes unknown and duplicate fields, without building
-     a filtered list for each key in every retained message and tool schema. *)
-  List.length expected = List.length fields
-  && List.for_all (fun name -> List.mem_assoc name fields) expected
-;;
-
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error ("missing field " ^ name)
-;;
-
-let nonempty_string name = function
-  | `String value when not (String.equal value "") -> Ok value
-  | _ -> Error (name ^ " must be a non-empty string")
-;;
-
-let nonnegative_int name = function
-  | `Int value when value >= 0 -> Ok value
-  | _ -> Error (name ^ " must be a non-negative integer")
-;;
-
-let artifact_of_json = function
-  | `Assoc fields when exact_fields [ "bytes"; "content_ref" ] fields ->
-    let* bytes_json = field "bytes" fields in
-    let* bytes = nonnegative_int "artifact.bytes" bytes_json in
-    let* content_ref_json = field "content_ref" fields in
-    let* content_ref = nonempty_string "artifact.content_ref" content_ref_json in
-    Ok { art_bytes = bytes; art_content_ref = content_ref }
-  | `Assoc _ -> Error "artifact fields are not exact"
-  | _ -> Error "artifact must be an object"
 ;;
 
 let indexed_list ~name decode values =
@@ -744,30 +671,10 @@ let of_json = function
   | _ -> Error "snapshot must be an object"
 ;;
 
-let reusable_artifacts snapshot =
-  let add reusable artifact =
-    match Tool_output.decode_from_agent_core artifact.art_content_ref with
-    | Tool_output.Decoded reference when reference.bytes = artifact.art_bytes ->
-      Artifact_map.add (reference.sha256, reference.mime) artifact reusable
-    | Tool_output.Decoded _
-    | Tool_output.Not_marker
-    | Tool_output.Invalid_marker _ -> reusable
-  in
-  let reusable =
-    match snapshot.system_prompt with
-    | Some artifact -> add Artifact_map.empty artifact
-    | None -> Artifact_map.empty
-  in
-  let reusable =
-    List.fold_left
-      (fun reusable message -> add reusable message.msg_artifact)
-      reusable
-      snapshot.messages
-  in
-  List.fold_left
-    (fun reusable tool -> add reusable tool.ts_artifact)
-    reusable
-    snapshot.tool_schemas
+let artifacts_of_snapshot snapshot =
+  Option.to_list snapshot.system_prompt
+  @ List.map (fun message -> message.msg_artifact) snapshot.messages
+  @ List.map (fun tool -> tool.ts_artifact) snapshot.tool_schemas
 ;;
 
 let snapshot_of_recent_entry = function
@@ -819,26 +726,6 @@ let tool_schema_payload (tool : Agent_core.Tool.t) =
   |> payload_of_string
 ;;
 
-let store_artifact store ~reusable ~mime payload =
-  let bytes_length = String.length (payload_bytes payload) in
-  let sha256 = payload_sha256 payload in
-  match Artifact_map.find_opt (sha256, mime) reusable with
-  | Some artifact when artifact.art_bytes = bytes_length -> artifact, reusable
-  | Some _ | None ->
-    let reference =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Tool_blob_store.put_prepared_durable_reuse store ~payload ~mime)
-    in
-    let reference = Tool_output.with_preview reference "" in
-    let artifact =
-      { art_bytes = bytes_length
-      ; art_content_ref =
-          Tool_output.encode_for_agent_core (Tool_output.Stored reference)
-      }
-    in
-    artifact, Artifact_map.add (sha256, mime) artifact reusable
-;;
-
 let write_best_effort
       ~(config : Workspace.config)
       ~keeper
@@ -886,15 +773,16 @@ let write_best_effort
     let blob_store = Tool_blob_store.create ~base_path:config.base_path in
     let reusable =
       let store = Keeper_types_support.keeper_provider_input_store config keeper in
-      match latest_snapshot_for_reuse store with
-      | Ok (Some snapshot) -> reusable_artifacts snapshot
-      | Ok None -> Artifact_map.empty
-      | Error error ->
-        Log.Keeper.warn
-          ~keeper_name:keeper
-          "provider-input artifact reuse unavailable: %s"
-          (read_error_to_string error);
-        Artifact_map.empty
+      reusable
+        (match latest_snapshot_for_reuse store with
+         | Ok (Some snapshot) -> artifacts_of_snapshot snapshot
+         | Ok None -> []
+         | Error error ->
+           Log.Keeper.warn
+             ~keeper_name:keeper
+             "provider-input artifact reuse unavailable: %s"
+             (read_error_to_string error);
+           [])
     in
     let system_prompt, reusable =
       match system_payload with
@@ -1038,38 +926,12 @@ let find_snapshot ?id ~config ~keeper turn_ref =
 ;;
 
 let artifact_reference artifact =
-  match Tool_output.decode_from_agent_core artifact.art_content_ref with
-  | Tool_output.Decoded reference when reference.bytes = artifact.art_bytes ->
-    Ok reference
-  | Tool_output.Decoded reference ->
-    Error
-      (Invalid_artifact_reference
-         (Printf.sprintf
-            "declared bytes %d do not match marker bytes %d"
-            artifact.art_bytes
-            reference.bytes))
-  | Tool_output.Not_marker ->
-    Error (Invalid_artifact_reference "value is not an artifact marker")
-  | Tool_output.Invalid_marker { detail } ->
-    Error (Invalid_artifact_reference detail)
+  Keeper_capture_row.artifact_reference artifact |> Result.map_error (fun error -> Artifact_unreadable error)
 ;;
 
 let fetch_artifact store artifact =
-  let* reference = artifact_reference artifact in
-  match Tool_blob_store.fetch store ~sha256:reference.sha256 with
-  | Error error ->
-    Error
-      (Artifact_read_failed (Tool_blob_store.fetch_error_to_string error))
-  | Ok None -> Error (Artifact_missing reference.sha256)
-  | Ok (Some content) when String.length content = artifact.art_bytes ->
-    Ok (reference.sha256, content)
-  | Ok (Some content) ->
-    Error
-      (Artifact_length_mismatch
-         { sha256 = reference.sha256
-         ; expected = artifact.art_bytes
-         ; actual = String.length content
-         })
+  Keeper_capture_row.fetch_artifact store artifact
+  |> Result.map_error (fun error -> Artifact_unreadable error)
 ;;
 
 let part_artifacts snapshot =

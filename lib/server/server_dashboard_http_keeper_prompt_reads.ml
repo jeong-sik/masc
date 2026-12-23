@@ -234,10 +234,7 @@ let snapshot_error_status = function
   | Keeper_provider_input_snapshot.Unknown_keeper _
   | Keeper_provider_input_snapshot.Store_read_failed _
   | Keeper_provider_input_snapshot.Malformed_snapshot _
-  | Keeper_provider_input_snapshot.Invalid_artifact_reference _
-  | Keeper_provider_input_snapshot.Artifact_read_failed _
-  | Keeper_provider_input_snapshot.Artifact_missing _
-  | Keeper_provider_input_snapshot.Artifact_length_mismatch _ -> `Service_unavailable
+  | Keeper_provider_input_snapshot.Artifact_unreadable _ -> `Service_unavailable
 ;;
 
 (* The provider-input doors: the parts of one turn's request, one of those
@@ -260,10 +257,7 @@ let prompt_capture_error_status = function
   | Keeper_prompt_capture.Turn_not_captured _ -> `Not_found
   | Keeper_prompt_capture.Store_read_failed _
   | Keeper_prompt_capture.Malformed _
-  | Keeper_prompt_capture.Invalid_artifact_reference _
-  | Keeper_prompt_capture.Artifact_read_failed _
-  | Keeper_prompt_capture.Artifact_missing _
-  | Keeper_prompt_capture.Artifact_length_mismatch _ -> `Service_unavailable
+  | Keeper_prompt_capture.Artifact_unreadable _ -> `Service_unavailable
 ;;
 
 let with_dashboard_surface surface = function
@@ -595,8 +589,7 @@ let read_reply_evidence_part { include_message_origin; _ } ~config ~keeper (repl
              ~turn_ref:(Some turn_ref) [ "content", content ])
      | Error (Snapshot.Part_not_found _) -> Error Unknown_reply_part
      | Error (Snapshot.Unknown_keeper _ | Store_read_failed _ | Snapshot_not_found _ | Malformed_snapshot _
-             | Invalid_artifact_reference _ | Artifact_read_failed _
-             | Artifact_missing _ | Artifact_length_mismatch _) -> Error Reply_evidence_unavailable)
+             | Artifact_unreadable _) -> Error Reply_evidence_unavailable)
 ;;
 
 let reply_representation (req : Httpun.Request.t) =

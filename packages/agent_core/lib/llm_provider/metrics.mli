@@ -145,7 +145,7 @@ val get_global : unit -> t
 (* ── Per-provider aggregating backend ───────────── *)
 
 (** Immutable snapshot of accumulated counters for a single provider/model
-    pair. Suitable for OTLP/Prometheus export or structured logging.
+    pair.
     [latency_ms_sum] and [latency_ms_count] include measured latency samples
     only. Non-finite and negative intervals do not enter the totals.
     A measured zero contributes one sample. Sums and counts saturate at
@@ -169,21 +169,6 @@ type provider_snapshot =
   ; inter_chunk_ms_count : int
   }
 
-(** Convert one provider snapshot to structured JSON.
-
-    @since 0.193.11 *)
-val provider_snapshot_to_yojson : provider_snapshot -> Yojson.Safe.t
-
-(** Convert provider snapshots to a stable JSON payload suitable for
-    durable periodic flushes. The payload includes a [schema_version] field
-    so downstream readers can evolve without guessing the shape.
-
-    @since 0.193.11 *)
-val provider_snapshots_to_yojson : provider_snapshot list -> Yojson.Safe.t
-
-(** Mutable counters for a single aggregation key. *)
-type aggregate_state
-
 (** Alias for the hooks record {!t}, exposed so the {!Aggregating}
     submodule can reference it without name collision with its own [t]. *)
 type hooks = t
@@ -192,18 +177,14 @@ type hooks = t
 
     Accumulates per-provider counters in a hash table guarded by a Stdlib
     mutex. The guarded sections are pure counter updates, so this stays safe
-    for Eio callback paths while preserving the public snapshot/export API for
-    non-Eio exporters and tests. Wrap an existing [Metrics.t] via
-    {!Aggregating.create} to layer counting on top of any other metrics sink.
+    for Eio callback paths and for callers outside Eio. Wrap an existing
+    [Metrics.t] via {!Aggregating.create} to layer counting on top of any other
+    metrics sink.
     Call {!Aggregating.snapshot} to read all counters as an immutable list.
 
     @since 0.188.0 *)
 module Aggregating : sig
   type t
-
-  (** Provider and model names can each contain a slash. Keep the labels
-      separate through lookup, snapshot and export. *)
-  val key : provider:string -> model_id:string -> string * string
 
   (** Create a new aggregator. [~inner] is the underlying metrics sink
       that receives callbacks before the aggregator increments its own
@@ -216,15 +197,4 @@ module Aggregating : sig
 
   (** Read all accumulated counters as an immutable snapshot list. *)
   val snapshot : t -> provider_snapshot list
-
-  (** Read all accumulated counters and encode them as stable JSON. *)
-  val snapshot_to_yojson : t -> Yojson.Safe.t
-
-  (** Atomically persist the current snapshot as pretty JSON. Creates parent
-      directories before writing with a writer-unique temporary file and
-      rename. *)
-  val save_snapshot_json : t -> path:string -> (unit, string) result
-
-  (** Reset all counters to zero. *)
-  val reset : t -> unit
 end

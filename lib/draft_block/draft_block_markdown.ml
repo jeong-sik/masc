@@ -481,9 +481,9 @@ let render_body (body : Draft_block.body) =
     ":::toggle " ^ render_inline_text summary ^ "\n:::"
   | Draft_block.Media { attachment; caption } ->
     Printf.sprintf
-      "![%s](/api/v1/attachments/%s)"
+      "![%s](%s)"
       (escape_md_alt (render_inline_text caption))
-      (Draft_block.Attachment_id.to_string attachment)
+      (Attachment_store.url_of_id (Draft_block.Attachment_id.to_string attachment))
   | Draft_block.Youtube { id; start_sec } ->
     let base_url =
       "https://www.youtube.com/watch?v=" ^ Draft_block.Youtube_id.to_string id

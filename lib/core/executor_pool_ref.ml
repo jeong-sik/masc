@@ -44,16 +44,7 @@ let read_pool : Eio.Executor_pool.t option Atomic.t = Atomic.make None
 
 let set_read p = Atomic.set read_pool (Some p)
 
-(* The pool a submission from this fiber goes to. Without a read pool a read
-   uses the shared pool, so tests and one-pool tools keep a single pool. *)
-let selected () =
-  match Pool_lane.current () with
-  | Pool_lane.Background -> Atomic.get pool
-  | Pool_lane.Read ->
-    (match Atomic.get read_pool with
-     | Some _ as read -> read
-     | None -> Atomic.get pool)
-;;
+let selected () = Pool_lane.pool ~shared:pool ~read:read_pool
 
 module For_testing = struct
   let with_pool_option pool_option f =

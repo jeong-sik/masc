@@ -33,4 +33,9 @@ val with_background : (unit -> 'a) -> 'a
     on: a refresh started after the request was already answered. Fibers
     forked inside inherit it. *)
 
+val pool : shared:'pool option Atomic.t -> read:'pool option Atomic.t -> 'pool option
+(** The pool a submission from this fiber goes to: [read] for a read, [shared]
+    for everything else. Without a read pool a read uses [shared], so tests
+    and one-pool tools keep a single pool. *)
+
 val to_string : lane -> string

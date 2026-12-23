@@ -33,6 +33,15 @@ let with_background f =
   | Eio_guard.Eio_fiber -> Eio.Fiber.without_binding key f
 ;;
 
+let pool ~shared ~read =
+  match current () with
+  | Background -> Atomic.get shared
+  | Read ->
+    (match Atomic.get read with
+     | Some _ as installed -> installed
+     | None -> Atomic.get shared)
+;;
+
 let to_string = function
   | Read -> "read"
   | Background -> "background"

@@ -2887,6 +2887,145 @@ max-concurrent = 3
 |});
   Alcotest.(check bool) "moving the bindings changes the editing target" false (matches ())
 
+let test_runtime_resolved_review_model_catalog () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore saved) @@ fun () ->
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_raw config_path
+    {|[runtime]
+default = "main"
+
+[providers.agy_rev]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+
+[providers.agy_low]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+effort = "low"
+
+[providers.http_missing]
+protocol = "messages-http"
+kind = "anthropic"
+endpoint = "https://api.anthropic.com"
+credentials = { type = "env", key = "MASC_TEST_MISSING_REVIEW_KEY_XYZ" }
+
+[runtime.orders.main]
+steps = [
+  { service = "antigravity", model = "gemini-4-neon-high", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-hydrogen-xhigh", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-argon-high", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-carbon-xhigh", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-other", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "default", accounts = ["agy_rev"] },
+  { service = "antigravity", model = "gemini-4-neon", accounts = ["agy_low"] },
+  { service = "antigravity", model = "gemini-4-carbon-high", accounts = ["agy_low"] },
+]
+
+[runtime.services.antigravity.models.gemini-4-neon-high]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-hydrogen-xhigh]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-argon-high]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-carbon-xhigh]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-other]
+max-context = 1048576
+
+[runtime.services.antigravity.models.default]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-neon]
+max-context = 1048576
+
+[runtime.services.antigravity.models.gemini-4-carbon-high]
+max-context = 1048576
+
+[models.opus]
+api-name = "claude-opus-5-6"
+max-context = 1000000
+
+[http_missing.opus]
+|};
+  ok_or_fail "load review catalog fixture" (Runtime.init_default ~config_path);
+  let open Yojson.Safe.Util in
+  let resolved =
+    exec_ok ~config
+      {|{
+          runtimeResolved {
+            runtimes {
+              runtimeId
+              credentialReady
+              reviewModel {
+                modelIdentity
+                displayLabel
+                effectiveEffort
+                isAntigravity
+                status
+              }
+            }
+            reviewModelCatalog {
+              families { modelIdentity variantModelIds }
+              unspecifiedModels
+            }
+          }
+        }|}
+    |> member "data"
+    |> member "runtimeResolved"
+  in
+  let runtimes = resolved |> member "runtimes" |> to_list in
+  let row id = List.find (fun r -> member "runtimeId" r |> to_string = id) runtimes in
+  let check_rm id ~ready ~identity ~label ~effort ~agy ~status =
+    let r = row id in
+    Alcotest.(check bool) (id ^ " credentialReady") ready (r |> member "credentialReady" |> to_bool);
+    let rm = member "reviewModel" r in
+    Alcotest.(check string) (id ^ " modelIdentity") identity (rm |> member "modelIdentity" |> to_string);
+    Alcotest.(check string) (id ^ " displayLabel") label (rm |> member "displayLabel" |> to_string);
+    Alcotest.(check (option string)) (id ^ " effectiveEffort") effort (rm |> member "effectiveEffort" |> to_string_option);
+    Alcotest.(check bool) (id ^ " isAntigravity") agy (rm |> member "isAntigravity" |> to_bool);
+    Alcotest.(check string) (id ^ " status") status (rm |> member "status" |> to_string)
+  in
+  check_rm "agy_rev.gemini-4-neon-high" ~ready:true ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-hydrogen-xhigh" ~ready:true ~identity:"gemini-4-hydrogen"
+    ~label:"gemini-4-hydrogen xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-argon-high" ~ready:true ~identity:"gemini-4-argon"
+    ~label:"gemini-4-argon high" ~effort:(Some "high") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_rev.gemini-4-carbon-xhigh" ~ready:true ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon xhigh" ~effort:(Some "xhigh") ~agy:true ~status:"EFFORT_INVALID";
+  check_rm "agy_rev.gemini-4-other" ~ready:true ~identity:"gemini-4-other"
+    ~label:"gemini-4-other" ~effort:None ~agy:true ~status:"MODEL_UNSUPPORTED";
+  check_rm "agy_rev.default" ~ready:true ~identity:"default"
+    ~label:"default" ~effort:None ~agy:true ~status:"MODEL_UNSPECIFIED";
+  check_rm "agy_low.gemini-4-neon" ~ready:true ~identity:"gemini-4-neon"
+    ~label:"gemini-4-neon low" ~effort:(Some "low") ~agy:true ~status:"ELIGIBLE";
+  check_rm "agy_low.gemini-4-carbon-high" ~ready:true ~identity:"gemini-4-carbon"
+    ~label:"gemini-4-carbon high" ~effort:(Some "high") ~agy:true ~status:"EFFORT_INVALID";
+  check_rm "http_missing.opus" ~ready:false ~identity:"claude-opus-5-6"
+    ~label:"claude-opus-5-6" ~effort:None ~agy:false ~status:"ELIGIBLE";
+  let catalog = member "reviewModelCatalog" resolved in
+  let family_ids =
+    catalog |> member "families" |> to_list
+    |> List.map (fun f -> member "modelIdentity" f |> to_string)
+  in
+  List.iter
+    (fun expected ->
+       Alcotest.(check bool) ("catalog family includes " ^ expected) true
+         (List.mem expected family_ids))
+    [ "gemini-4-neon"; "gemini-4-carbon"; "gemini-4-hydrogen"; "gemini-4-argon" ];
+  let unspecified =
+    catalog |> member "unspecifiedModels" |> to_list |> List.map to_string
+  in
+  Alcotest.(check (list string)) "unspecifiedModels" [ "default"; "auto" ] unspecified
+
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
@@ -2944,6 +3083,14 @@ let test_runtime_resolved_query () =
                 exactBodyDeadlineMissing
                 isLocal
                 credentialState
+                credentialReady
+                reviewModel {
+                  modelIdentity
+                  displayLabel
+                  effectiveEffort
+                  isAntigravity
+                  status
+                }
                 supportsImageInput
                 supportsImageOutput
                 standing { state cause until { at by } }
@@ -2959,6 +3106,10 @@ let test_runtime_resolved_query () =
               }
               lanes { laneId runtimeIds declared order }
               media { visionReader imageGenerator }
+              reviewModelCatalog {
+                families { modelIdentity variantModelIds }
+                unspecifiedModels
+              }
               exactLanes {
                 __typename
                 ... on RuntimeExactLanesRead {
@@ -3022,6 +3173,12 @@ let test_runtime_resolved_query () =
           Alcotest.(check string) (r.runtime_id ^ " credentialState")
             (String.uppercase_ascii (Runtime_credential_state.to_wire r.credential_state))
             (row |> member "credentialState" |> to_string);
+          Alcotest.(check bool) (r.runtime_id ^ " credentialReady")
+            r.credential_ready
+            (row |> member "credentialReady" |> to_bool);
+          Alcotest.(check string) (r.runtime_id ^ " reviewModel.modelIdentity")
+            r.review_model.model_identity
+            (row |> member "reviewModel" |> member "modelIdentity" |> to_string);
           Alcotest.(check bool) (r.runtime_id ^ " has no API admission") true
             (member "admission" row = `Null);
           Alcotest.(check int) (r.runtime_id ^ " effectiveMaxContext")
@@ -13737,6 +13894,8 @@ let () =
             `Quick test_runtime_raw_matches_loaded_config
         ; test_case "model tables and editable binding tables have separate identities"
             `Quick test_runtime_binding_tables
+        ; test_case "review model identity, labels, effort eligibility and readiness come from server catalog SSOT"
+            `Quick test_runtime_resolved_review_model_catalog
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"

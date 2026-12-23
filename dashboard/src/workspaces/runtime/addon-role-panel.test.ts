@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { ok } from '../../lib/result'
 import { defaultPatchbayTransport } from '../lanes/patchbay-relay'
@@ -9,11 +10,17 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { modulesOf, rackOf } from './addon-rack'
 import { AddonRolePatch } from './addon-role-panel'
 import { installed, roles, Studio } from './addon-role-panel.test-fixture'
+import { loadOutputLabels, roleTarget } from './addon-role-store'
 import { readRoles } from './addon-role-toml'
+import { RUNTIME_RESOLVED_KEY, type RuntimeResolvedPayload } from './types'
 
-beforeEach(() => { authSession.value = makeSignedInSession() })
+beforeEach(() => {
+  resourceCache.clearAll()
+  authSession.value = makeSignedInSession()
+})
 afterEach(() => {
   cleanup()
+  resourceCache.clearAll()
   resetAuthStateForTests()
   resetRelayEnvironmentForTest()
   vi.unstubAllGlobals()
@@ -46,8 +53,8 @@ async function select(title: string, pattern: RegExp) {
 async function team() {
   const role = await screen.findByRole('group', { name: '설계 검수 판정 방식' })
   fireEvent.click(within(role).getByRole('button', { name: '3개 합의' }))
-  await select('설계 검수 2 모델', /Neon High/)
-  await select('설계 검수 3 모델', /Carbon High/)
+  await select('설계 검수 2 모델', /gemini-4-neon high/)
+  await select('설계 검수 3 모델', /gemini-4-carbon high/)
 }
 const verify = () => fireEvent.click(screen.getByRole('button', { name: '변경 내용 확인' }))
 const save = async () => fireEvent.click(await screen.findByRole('button', { name: '배정 저장' }))
@@ -74,7 +81,7 @@ it('assigns a CLI produced by an order using its provider limit, with no new mod
   const studio = withOrder()
   const before = studio.source
   mount(studio)
-  await select('설계 검수 모델', /Opus 5.6 High · CLI/)
+  await select('설계 검수 모델', /claude-opus-5-6 high · CLI/)
   verify()
   const confirmation = await screen.findByRole('region', { name: '배정 변경 확인' })
   expect(confirmation.textContent).not.toContain('동시 실행 한도')
@@ -91,7 +98,7 @@ it('does not insert a conflicting limit into a declared client when the provider
     .replace('[providers.agy]', '[providers.agy]\nmax-concurrent = 2')
   const before = studio.source
   mount(studio)
-  await select('설계 검수 모델', /Neon High/)
+  await select('설계 검수 모델', /gemini-4-neon high/)
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -104,7 +111,7 @@ it('shows which account needs a limit before offering a binding with no declared
   const before = studio.source
   mount(studio)
   const options = await screen.findByRole('combobox', { name: '설계 검수 모델' })
-  expect(within(options).queryAllByRole('option', { name: /Neon|Carbon/ })).toHaveLength(0)
+  expect(within(options).queryAllByRole('option', { name: /gemini-4-neon|gemini-4-carbon/ })).toHaveLength(0)
   expect(screen.getByText('[providers.agy]')).toBeTruthy()
   expect(studio.source).toBe(before)
   expect(studio.wrote).toEqual([])
@@ -113,7 +120,7 @@ it('shows which account needs a limit before offering a binding with no declared
 it('explains why an order-only CLI cannot take a job until its account declares a limit', async () => {
   const { studio } = mount(withOrder(null))
   const select = await screen.findByRole('combobox', { name: '설계 검수 모델' })
-  expect(within(select).queryByRole('option', { name: /Opus 5.6 High · CLI/ })).toBeNull()
+  expect(within(select).queryByRole('option', { name: /claude-opus-5-6 high · CLI/ })).toBeNull()
   expect(screen.getByText('[providers.licensed]')).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
@@ -127,12 +134,12 @@ it.each(['steps', 'default'] as const)('shows the admitted %s route read-only an
   const before = studio.source
   mount(studio)
   const role = await screen.findByRole('region', { name: /설계 검수.*읽기 전용/ })
-  expect(within(role).getByText('Opus 5.6 High · CLI')).toBeTruthy()
+  expect(within(role).getByText('claude-opus-5-6 high · CLI')).toBeTruthy()
   expect(within(role).getByText(orderClient)).toBeTruthy()
   expect(within(role).queryByRole('combobox')).toBeNull()
   expect(within(role).queryByRole('button')).toBeNull()
   expect(screen.queryByLabelText('모든 역할의 첫 모델')).toBeNull()
-  await select('그림 판독 모델', /Sonnet/)
+  await select('그림 판독 모델', /claude-sonnet-5-6/)
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -187,7 +194,7 @@ it.each(['[]', '["missing.primary"]'])('keeps a requested pin visible while repl
   fireEvent.click(pin)
   expect(pin.getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByRole('button', { name: '변경 내용 확인' })).toHaveProperty('disabled', true)
-  await select('설계 검수 모델', /Sonnet/)
+  await select('설계 검수 모델', /claude-sonnet-5-6/)
   expect(pin.getAttribute('aria-pressed')).toBe('true')
   verify()
   const confirm = await screen.findByRole('region', { name: '배정 변경 확인' })
@@ -214,7 +221,7 @@ it('withdraws permission to adopt a drifted route when a pin is released and res
   fireEvent.click(pin)
   expect(screen.getByRole('button', approve).getAttribute('aria-pressed')).toBe('false')
   expect(screen.queryByRole('button', { name: '변경 내용 확인' })).toBeNull()
-  await select('그림 판독 모델', /Sonnet/)
+  await select('그림 판독 모델', /claude-sonnet-5-6/)
   verify()
   const confirm = within(await screen.findByRole('region', { name: '배정 변경 확인' }))
   expect(confirm.queryByText(/설계 검수/)).toBeNull()
@@ -273,12 +280,12 @@ it('keeps image roles with unknown message shape on HTTP and counts only one vot
   mount()
   await team()
   const text = within(screen.getByLabelText('설계 검수 3 모델'))
-  expect(text.getByRole('option', { name: /Opus 5.6 High/ })).toHaveProperty('disabled', true)
-  expect(text.getByRole('option', { name: /Neon Medium/ })).toHaveProperty('disabled', true)
+  expect(text.getByRole('option', { name: /claude-opus-5-6 high/ })).toHaveProperty('disabled', true)
+  expect(text.getByRole('option', { name: /gemini-4-neon medium/ })).toHaveProperty('disabled', true)
   expect(text.queryByRole('option', { name: /gemini-4-other/ })).toBeNull()
   const image = within(screen.getByLabelText('그림 판독 모델'))
   expect(image.queryByRole('option', { name: /AGY|text-judge|no-deadline|no-access|small/ })).toBeNull()
-  expect(image.getByRole('option', { name: /Sonnet 5.6 High/ })).toBeTruthy()
+  expect(image.getByRole('option', { name: /claude-sonnet-5-6 high/ })).toBeTruthy()
 })
 
 it('saves CLI picture routes only after confirming a single-message team and reading it back', async () => {
@@ -288,12 +295,12 @@ it('saves CLI picture routes only after confirming a single-message team and rea
   studio.catalog = [...studio.catalog, { ...studio.catalog[0]!, id: 'client.opus', provider_id: 'client',
     binding_table_key: 'opus', exact_slot_kind: 'cli', credential_state: 'client_managed', exact_body_deadline_missing: true }]
   mount(studio)
-  await select('모든 역할의 첫 모델', /Opus 5.6 Max · CLI/)
+  await select('모든 역할의 첫 모델', /claude-opus-5-6 max · CLI/)
   const image = within(screen.getByRole('group', { name: '그림 판독 교차 검수 추가' }))
   fireEvent.click(image.getByRole('button', { name: '＋ 둘 다' }))
   const third = within(screen.getByLabelText('그림 판독 3 모델'))
-  expect(third.getByRole('option', { name: /Neon Medium/ })).toHaveProperty('disabled', true)
-  expect(third.getByRole('option', { name: /Opus 5.6 Max · API/ })).toHaveProperty('disabled', true)
+  expect(third.getByRole('option', { name: /gemini-4-neon medium/ })).toHaveProperty('disabled', true)
+  expect(third.getByRole('option', { name: /claude-opus-5-6 max · API/ })).toHaveProperty('disabled', true)
   verify()
   await screen.findByRole('region', { name: '배정 변경 확인' })
   expect(studio.wrote).toEqual([])
@@ -316,13 +323,13 @@ it('filters unsupported CLI seats from the picture picker, shared choice and AGY
   mount(studio)
   for (const label of ['그림 판독 모델', '사실 대조 모델', '모든 역할의 첫 모델']) {
     const choices = within(await screen.findByLabelText(label))
-    expect(choices.queryByRole('option', { name: /Neon|text-judge|no-deadline|no-access|small/ })).toBeNull()
-    expect(choices.getByRole('option', { name: /Carbon High/ })).toBeTruthy()
+    expect(choices.queryByRole('option', { name: /gemini-4-neon|text-judge|no-deadline|no-access|small/ })).toBeNull()
+    expect(choices.getByRole('option', { name: /gemini-4-carbon high/ })).toBeTruthy()
   }
   const quick = within(screen.getByRole('group', { name: '그림 판독 교차 검수 추가' }))
-  expect(quick.queryByRole('button', { name: /둘 다|Neon/ })).toBeNull()
-  expect(quick.getByRole('button', { name: /Carbon/ })).toBeTruthy()
-  expect(within(screen.getByLabelText('설계 검수 모델')).getByRole('option', { name: /Neon High/ })).toBeTruthy()
+  expect(quick.queryByRole('button', { name: /둘 다|gemini-4-neon/ })).toBeNull()
+  expect(quick.getByRole('button', { name: /gemini-4-carbon/ })).toBeTruthy()
+  expect(within(screen.getByLabelText('설계 검수 모델')).getByRole('option', { name: /gemini-4-neon high/ })).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 
@@ -330,7 +337,7 @@ it.each(['message shape', 'image support'] as const)('rechecks CLI %s before wri
   const studio = new Studio()
   studio.singleMessageImages = true
   mount(studio)
-  await select('사실 대조 모델', /Neon High/)
+  await select('사실 대조 모델', /gemini-4-neon high/)
   verify()
   await screen.findByRole('button', { name: '배정 저장' })
   if (change === 'message shape') studio.singleMessageImages = false
@@ -344,7 +351,7 @@ it('keeps manual outputs with no role information on picture-capable HTTP', asyn
   mount(Object.assign(new Studio(), { legacy: true }))
   const choices = within(await screen.findByLabelText('image 모델'))
   expect(choices.queryByRole('option', { name: /CLI|text-judge/ })).toBeNull()
-  expect(choices.getByRole('option', { name: /Sonnet/ })).toBeTruthy()
+  expect(choices.getByRole('option', { name: /claude-sonnet-5-6/ })).toBeTruthy()
 })
 
 it('offers only reachable team sizes and counts alternate accounts and strengths once', async () => {
@@ -354,19 +361,19 @@ it('offers only reachable team sizes and counts alternate accounts and strengths
   expect(images.getByRole('button', { name: '3개 합의' })).toHaveProperty('disabled', true)
   const text = within(screen.getByRole('group', { name: '설계 검수 판정 방식' }))
   expect(text.getByRole('button', { name: '3개 합의' })).toHaveProperty('disabled', false)
-  await select('설계 검수 모델', /Neon High/)
-  expect(screen.queryByRole('button', { name: '＋ Neon High' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '＋ Carbon High' }))
+  await select('설계 검수 모델', /gemini-4-neon high/)
+  expect(screen.queryByRole('button', { name: '＋ gemini-4-neon high' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '＋ gemini-4-carbon high' }))
   verify()
   const review = within(await screen.findByRole('region', { name: '배정 변경 확인' }))
-  expect(review.getByText(/기존 · Opus 5.6 Max · API/)).toBeTruthy()
-  expect(review.getByText('AGY · Neon High · CLI')).toBeTruthy()
-  expect(review.getByText('AGY · Carbon High · CLI')).toBeTruthy()
+  expect(review.getByText(/기존 · claude-opus-5-6 max · API/)).toBeTruthy()
+  expect(review.getByText('AGY · gemini-4-neon high · CLI')).toBeTruthy()
+  expect(review.getByText('AGY · gemini-4-carbon high · CLI')).toBeTruthy()
 })
 
 it('can change one visual role alone, preserving all other voters and the ordered reserve list', async () => {
   const { studio } = mount()
-  await select('사실 대조 모델', /Sonnet/)
+  await select('사실 대조 모델', /claude-sonnet-5-6/)
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -378,7 +385,9 @@ it('can change one visual role alone, preserving all other voters and the ordere
 it.each([
   ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh']],
   ['gemini-4-carbon', ['low', 'medium', 'high']],
-] as const)('offers only configured levels of %s and keeps the exact model on save', async (family, levels) => {
+  ['gemini-4-hydrogen', ['low', 'medium', 'high', 'xhigh']],
+  ['gemini-4-argon', ['low', 'medium', 'high']],
+] as const)('offers only configured levels of %s from server catalog SSOT and keeps the exact model on save', async (family, levels) => {
   const studio = new Studio()
   const source = studio.catalog.find(rt => rt.id === 'agy.neon')!
   const variants = ['', '-low', '-medium', '-high', '-xhigh', '-turbo', '-high-alt']
@@ -390,7 +399,7 @@ it.each([
   const pick = await screen.findByRole('combobox', { name: '설계 검수 모델' })
   const options = within(pick).getAllByRole('option', { name: /AGY/ }) as HTMLOptionElement[]
   expect(options.map(o => JSON.parse(o.value)[0]).sort()).toEqual([family, ...levels.map(l => family + '-' + l)].sort())
-  fireEvent.click(screen.getByRole('button', { name: /＋ (Neon|Carbon) High/ }))
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`＋ ${family} high`) }))
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -404,9 +413,9 @@ it.each(['low', 'high'])('applies AGY provider effort %s only for a client with 
     : rt.id === 'agy.medium' ? { ...rt, declared_reasoning_effort: 'medium' } : rt)
   mount(studio)
   const options = within(await screen.findByRole('combobox', { name: '설계 검수 모델' }))
-  expect(options.getByRole('option', { name: /Neon Medium/ })).toBeTruthy()
-  expect(options.getByRole('option', { name: effort === 'low' ? /Neon Low/ : /Neon High/ })).toBeTruthy()
-  expect(!!options.queryByRole('option', { name: /Carbon High/ })).toBe(effort === 'high')
+  expect(options.getByRole('option', { name: /gemini-4-neon medium/ })).toBeTruthy()
+  expect(options.getByRole('option', { name: effort === 'low' ? /gemini-4-neon low/ : /gemini-4-neon high/ })).toBeTruthy()
+  expect(!!options.queryByRole('option', { name: /gemini-4-carbon high/ })).toBe(effort === 'high')
   expect(!!screen.queryByRole('button', { name: '＋ 둘 다' })).toBe(effort === 'high')
   expect(studio.wrote).toEqual([])
 })
@@ -416,13 +425,13 @@ it('filters available models without losing a selection and stages both AGY vote
   const input = await screen.findByLabelText('모델 검색')
   fireEvent.change(input, { target: { value: 'neon high' } })
   const options = within(screen.getByLabelText('설계 검수 모델'))
-  expect(options.getByRole('option', { name: /Opus 5.6 Max/ })).toHaveProperty('selected', true)
-  expect(options.queryByRole('option', { name: /Carbon/ })).toBeNull()
-  expect(options.getByRole('option', { name: /Neon High/ })).toBeTruthy()
+  expect(options.getByRole('option', { name: /claude-opus-5-6 max/ })).toHaveProperty('selected', true)
+  expect(options.queryByRole('option', { name: /gemini-4-carbon/ })).toBeNull()
+  expect(options.getByRole('option', { name: /gemini-4-neon high/ })).toBeTruthy()
   fireEvent.change(input, { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: '＋ 둘 다' }))
-  expect(within(screen.getByLabelText('설계 검수 2 모델')).getByRole('option', { name: /Neon High/ })).toHaveProperty('selected', true)
-  expect(within(screen.getByLabelText('설계 검수 3 모델')).getByRole('option', { name: /Carbon High/ })).toHaveProperty('selected', true)
+  expect(within(screen.getByLabelText('설계 검수 2 모델')).getByRole('option', { name: /gemini-4-neon high/ })).toHaveProperty('selected', true)
+  expect(within(screen.getByLabelText('설계 검수 3 모델')).getByRole('option', { name: /gemini-4-carbon high/ })).toHaveProperty('selected', true)
   verify()
   await screen.findByText(/동시 실행 한도 1건/)
   expect(studio.wrote).toEqual([])
@@ -498,7 +507,7 @@ it('recovers a same-size panel after a partial write without publishing the runt
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
-  await select('설계 검수 2 모델', /Neon Medium/)
+  await select('설계 검수 2 모델', /gemini-4-neon medium/)
   studio.rejectTeam = true
   verify()
   await save()
@@ -510,8 +519,8 @@ it('recovers a same-size panel after a partial write without publishing the runt
   fireEvent.click(fix)
   verify()
   const review = within(await screen.findByRole('region', { name: '배정 변경 확인' }))
-  expect(review.getByText(/기존 팀.*Neon High · CLI/)).toBeTruthy()
-  expect(review.getByText(/Neon Medium/)).toBeTruthy()
+  expect(review.getByText(/기존 팀.*gemini-4-neon high · CLI/)).toBeTruthy()
+  expect(review.getByText(/gemini-4-neon medium/)).toBeTruthy()
   expect(review.getByText(/gemini-4-neon-high · agy.neon/)).toBeTruthy()
   studio.rejectTeam = false
   await save()
@@ -526,10 +535,10 @@ it('leaves another role out of a repair and clears the opt-in after editing its 
   const previous = structuredClone(studio.plan)
   const fix = await screen.findByRole('button', { name: recover })
   fireEvent.click(fix)
-  await select('설계 검수 2 모델', /Carbon High/)
-  await select('설계 검수 2 모델', /Sonnet/)
+  await select('설계 검수 2 모델', /gemini-4-carbon high/)
+  await select('설계 검수 2 모델', /claude-sonnet-5-6/)
   expect(screen.queryByRole('button', { name: '변경 내용 확인' })).toBeNull()
-  await select('사실 대조 모델', /Sonnet/)
+  await select('사실 대조 모델', /claude-sonnet-5-6/)
   verify()
   const review = within(await screen.findByRole('region', { name: '배정 변경 확인' }))
   expect(review.queryByText(/설계 검수/)).toBeNull()
@@ -568,7 +577,9 @@ it('reads signal names when only connections are expanded, without reading raw r
   const { calls } = mount(new Studio(), false)
   fireEvent.click(screen.getByRole('button', { name: /담당자 연결/ }))
   await screen.findByRole('option', { name: /제작 시작/ })
-  expect(calls).toEqual(['/api/v1/lane-addons/operator', '/api/v1/lane-addons/operator'])
+  expect(calls).not.toContain('dashboardRuntimeConfigRawQuery')
+  expect(calls.filter(c => c === '/api/v1/lane-addons/operator')).toHaveLength(2)
+  expect(calls).toContain('RuntimeResolvedQuery')
 })
 
 it('explains a primary-only installation and never creates unapproved peer seats', async () => {
@@ -612,7 +623,7 @@ it('keeps the second reviewer available when just the third route is disabled', 
   expect(modes.getByRole('button', { name: '2개 합의' })).toHaveProperty('disabled', false)
   expect(modes.getByRole('button', { name: '3개 합의' })).toHaveProperty('disabled', true)
   expect(screen.queryByRole('button', { name: '＋ 둘 다' })).toBeNull()
-  expect(screen.getByRole('button', { name: '＋ Neon High' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: '＋ gemini-4-neon high' })).toBeTruthy()
 })
 
 it('allows a reduction past a disabled seat without reactivating, replacing or reapproving it', async () => {
@@ -640,7 +651,7 @@ it('keeps the original route for manual editing if its fallbacks cannot be one v
   mount(studio)
   await screen.findByLabelText('설계 검수 모델')
   expect(screen.queryByRole('button', { name: '＋ 둘 다' })).toBeNull()
-  await select('설계 검수 모델', /^Opus 5\.6 Max · API$/)
+  await select('설계 검수 모델', /^claude-opus-5-6 max · API$/)
   expect(screen.getByRole('button', { name: '＋ 둘 다' })).toBeTruthy()
 })
 
@@ -652,7 +663,7 @@ it('retains an over-grant team when editing another team and requires an explici
   expect(screen.queryByLabelText('모든 역할의 첫 모델')).toBeNull()
   expect(screen.queryByRole('button', { name: '변경 내용 확인' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '2개 합의' }))
-  await select('그림 판독 2 모델', /Sonnet/)
+  await select('그림 판독 2 모델', /claude-sonnet-5-6/)
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -663,7 +674,7 @@ it('retains an over-grant team when editing another team and requires an explici
   verify()
   const review = within(await screen.findByRole('region', { name: '배정 변경 확인' }))
   expect(review.getByText(/설계 검수 · 2개 전원 합의/)).toBeTruthy()
-  expect(review.getByText(/기존 팀.*Carbon High/)).toBeTruthy()
+  expect(review.getByText(/기존 팀.*gemini-4-carbon high/)).toBeTruthy()
   await save()
   await screen.findByText(/배정을 저장하고/)
   expect(studio.wrote).toEqual(['runtime', 'panel', 'panel'])
@@ -692,7 +703,7 @@ it('keeps a team with no primary port locked while allowing unrelated roles to b
   await screen.findByText(/기존 3개 모델 중 0개만/)
   expect(screen.queryByRole('group', { name: '설계 검수 인원 조정' })).toBeNull()
   expect(screen.queryByRole('button', { name: recover })).toBeNull()
-  await select('그림 판독 모델', /Sonnet/)
+  await select('그림 판독 모델', /claude-sonnet-5-6/)
   verify()
   await save()
   await screen.findByText(/배정을 저장하고/)
@@ -714,4 +725,75 @@ it('does not fetch configuration for a read-only session', () => {
   const { calls } = mount()
   expect(calls).toEqual([])
   expect(screen.queryByRole('button', { name: /모델 배정/ })).toBeNull()
+})
+
+it('fails closed in loadRoles when review_model_catalog is absent instead of accepting pinned default or duplicate effort variants', async () => {
+  for (const plan of [
+    { outline: [{ output: 'outline', model: 'default', slots: ['agy.neon'], pinned: true }] },
+    {
+      outline: [
+        { output: 'outline', model: 'gemini-4-neon-high', slots: ['agy.neon'] },
+        { output: 'outline_peer', model: 'gemini-4-neon-medium', slots: ['agy.medium'] },
+      ],
+    },
+  ]) {
+    cleanup()
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    const studio = Object.assign(new Studio(), { supportsPin: true, omitReviewCatalog: true, plan })
+    mount(studio)
+    await screen.findByRole('alert')
+    expect(screen.queryByLabelText('설계 검수 모델')).toBeNull()
+  }
+})
+
+it('fails closed in loadOutputLabels when review_model_catalog is missing or when panel violates catalog rules', async () => {
+  const module = modulesOf(rackOf(installed, []))[0]!
+  const target = roleTarget(module)!
+  const session = { target, epoch: sessionEpoch.peek(), signal: new AbortController().signal }
+
+  // 1. Cached RuntimeResolvedPayload lacking review_model_catalog fails closed.
+  const withoutCatalog: RuntimeResolvedPayload = {
+    generated_at_iso: '2026-12-24T00:00:00Z',
+    config_path: 'config/runtime.toml',
+    default_route: null,
+    spare_lane: null,
+    default_runtime: null,
+    runtimes: [],
+    lanes: [],
+    exact_lanes: { state: 'read', lanes: [] },
+    assignments: [],
+  }
+  await resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, async () => ok(withoutCatalog))
+  const missingCatStudio = Object.assign(new Studio(), {
+    supportsPin: true,
+    plan: { outline: [{ output: 'outline', model: 'default', slots: ['agy.neon'], pinned: true }] },
+  })
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const url = new URL(input, location.href)
+    const operation = url.searchParams.get('operationName') ?? ''
+    return Response.json(missingCatStudio.deliver(url.pathname, operation, JSON.parse(String(init?.body ?? '{}'))))
+  }))
+  await expect(loadOutputLabels(session)).rejects.toThrow()
+
+  // 2. With valid server catalog via RuntimeResolvedQuery, pinned default and duplicate effort variants are rejected.
+  for (const plan of [
+    { outline: [{ output: 'outline', model: 'default', slots: ['agy.neon'], pinned: true }] },
+    {
+      outline: [
+        { output: 'outline', model: 'gemini-4-neon-high', slots: ['agy.neon'] },
+        { output: 'outline_peer', model: 'gemini-4-neon-medium', slots: ['agy.medium'] },
+      ],
+    },
+  ]) {
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    const badStudio = Object.assign(new Studio(), { supportsPin: true, plan })
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, location.href)
+      const operation = url.searchParams.get('operationName') ?? ''
+      return Response.json(badStudio.deliver(url.pathname, operation, JSON.parse(String(init?.body ?? '{}'))))
+    }))
+    await expect(loadOutputLabels(session)).rejects.toThrow()
+  }
 })

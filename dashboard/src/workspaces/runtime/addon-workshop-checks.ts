@@ -1,20 +1,33 @@
 import { useId, useLayoutEffect, useState } from 'react'
 import { authSession, canManageWorkspaceContent } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { isJsonRecord } from '../../lib/wire-decode'
 import { callOperator, currentAdmin } from './addon-operator'
+import {
+  buildModelIdentityIndex, buildModelLabelIndex, type ModelIdentityIndex, type ModelLabelIndex,
+} from './addon-role-plan'
 import { readFrame, type ReadFrame } from './addon-workshop-frames'
 import { DraftComparison } from './addon-workshop-comparison'
 import { decodeEvidence, type CheckPointer, type Evidence } from './addon-workshop-evidence'
 import type { QuestionTarget } from './addon-workshop-request'
 import { ModelVotes } from './addon-workshop-votes'
-import { isServingWorker } from './types'
+import {
+  isServingWorker, loadRuntimeResolved, RUNTIME_RESOLVED_KEY, RUNTIME_RESOLVED_NOTICES,
+  RUNTIME_RESOLVED_TTL_MS, type RuntimeResolvedPayload,
+} from './types'
 import './addon-workshop-checks.css'
 
 interface Props {
   readonly target: QuestionTarget
   readonly run: string
   readonly checks: CheckPointer
+}
+
+interface LoadedEvidence {
+  readonly evidence: Evidence
+  readonly identities: ModelIdentityIndex
+  readonly labels: ModelLabelIndex
 }
 
 type Failure = 'stale' | 'invalid' | 'large' | 'unavailable'
@@ -25,19 +38,34 @@ const messages: Record<Failure, string> = {
   unavailable: '상세 기록을 불러오지 못했습니다. 플러그인 연결과 관리자 권한을 확인하세요.',
 }
 
-async function load({ target, run, checks }: Props, signal: AbortSignal): Promise<Evidence | Failure> {
+async function load(
+  { target, run, checks }: Props,
+  signal: AbortSignal,
+  reason: 'mount' | 'manual',
+): Promise<LoadedEvidence | Failure> {
   const { instance, epoch } = target
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
-  const response = await callOperator(epoch, signal, address, { mode: 'invoke', arguments: {
-    tool: 'workshop_checks_v1', arguments: { operation: 'inspect', run, expected_revision: checks.revision },
-  } })
+  const [response, resolved] = await Promise.all([
+    callOperator(epoch, signal, address, { mode: 'invoke', arguments: {
+      tool: 'workshop_checks_v1', arguments: { operation: 'inspect', run, expected_revision: checks.revision },
+    } }),
+    resourceCache.fetch<RuntimeResolvedPayload>(RUNTIME_RESOLVED_KEY, loadRuntimeResolved, {
+      ttlMs: RUNTIME_RESOLVED_TTL_MS,
+      topics: RUNTIME_RESOLVED_NOTICES,
+      reason,
+    }),
+  ])
   if (!response || !isJsonRecord(response.result)) return 'unavailable'
   if (response.status === 'failed_before_effect') {
     if (response.result.code === 'stale_checks') return 'stale'
     if (response.result.code === 'checks_too_large') return 'large'
   }
   if (response.status !== 'confirmed') return 'unavailable'
-  return decodeEvidence(response.result, run, checks) ?? 'invalid'
+  if (resolved.kind !== 'value' || !resolved.data.review_model_catalog) return 'unavailable'
+  const identities = buildModelIdentityIndex(resolved.data.review_model_catalog.families, resolved.data.runtimes)
+  const labels = buildModelLabelIndex(resolved.data.runtimes)
+  const evidence = decodeEvidence(response.result, run, checks, identities)
+  return evidence ? { evidence, identities, labels } : 'invalid'
 }
 
 type Page = 'draft' | 'models'
@@ -48,9 +76,10 @@ function useSelections() {
 }
 type Selections = ReturnType<typeof useSelections>
 
-export function WorkshopResults({ result, page, choose, selections, frames }: {
+export function WorkshopResults({ result, page, choose, selections, frames, identities, labels }: {
   frames?: ReadFrame
   result: Evidence; page: Page; choose: (p: Page) => void; selections?: Selections
+  identities?: ModelIdentityIndex; labels?: ModelLabelIndex
 }) {
   const local = useSelections()
   const { scene, selectScene, panel, selectPanel } = selections ?? local
@@ -67,23 +96,23 @@ export function WorkshopResults({ result, page, choose, selections, frames }: {
       </div>`}
       ${showingDraft
         ? html`<${DraftComparison} frames=${frames} result=${result} selected=${scene} select=${selectScene} />`
-        : html`<${ModelVotes} result=${result} selected=${panel} select=${selectPanel} />`}
+        : html`<${ModelVotes} result=${result} selected=${panel} select=${selectPanel} identities=${identities} labels=${labels} />`}
     </div>
   `
 }
 
 function Read(props: Props & { page: Page; choose: (p: Page) => void; selections: Selections }) {
-  const [result, setResult] = useState<Evidence | Failure | null>(null)
+  const [result, setResult] = useState<LoadedEvidence | Failure | null>(null)
   const [retry, setRetry] = useState(0)
   const { epoch } = props.target
   // The parent key includes the complete target and evidence version. A slow
   // response can never replace a newer inspection or another account's view.
   useLayoutEffect(() => {
     const controller = new AbortController()
-    const finish = (value: Evidence | Failure) => {
+    const finish = (value: LoadedEvidence | Failure) => {
       if (!controller.signal.aborted && currentAdmin(epoch)) setResult(value)
     }
-    void load(props, controller.signal).then(finish, () => finish('unavailable'))
+    void load(props, controller.signal, retry > 0 ? 'manual' : 'mount').then(finish, () => finish('unavailable'))
     return () => controller.abort()
   }, [epoch, retry])
   if (!result) return html`<p role="status">검사 기록을 읽고 있어요…</p>`
@@ -96,8 +125,8 @@ function Read(props: Props & { page: Page; choose: (p: Page) => void; selections
       setRetry(n => n + 1)
     }}>다시 읽기</button>
   </div>`
-  return html`<${WorkshopResults} result=${result} page=${props.page} choose=${props.choose} selections=${props.selections}
-    frames=${readFrame(props.target, props.run, props.checks)} />`
+  return html`<${WorkshopResults} result=${result.evidence} page=${props.page} choose=${props.choose} selections=${props.selections}
+    frames=${readFrame(props.target, props.run, props.checks)} identities=${result.identities} labels=${result.labels} />`
 }
 
 function Disclosure(props: Props) {

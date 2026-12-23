@@ -1,5 +1,5 @@
 import { isJsonRecord } from '../../lib/wire-decode'
-import { modelIdentity } from './addon-role-plan'
+import { modelIdentity, type ModelIdentityIndex } from './addon-role-plan'
 
 const schema = 'masc.lane.workshop-checks.v1'
 export interface CheckPointer {
@@ -171,11 +171,11 @@ const seat = (v: Pick<Vote, 'plate' | 'width' | 'model' | 'role'>) =>
 
 // Derive coverage from the worker's frozen order, independent of the returned
 // rows. A whole width, plate, role or reviewer can otherwise vanish unnoticed.
-export function matchesOrder(required: unknown, votes: readonly Vote[]) {
+export function matchesOrder(required: unknown, votes: readonly Vote[], identities?: ModelIdentityIndex) {
   if (!votes.length || !Array.isArray(required) || required.length !== votes.length) return false
   // One model gets one vote per role and view, even at different efforts.
   // Still require the exact model ID when matching each vote to its order.
-  const distinct = new Set(votes.map(v => seat({ ...v, model: v.model && modelIdentity(v.model) })))
+  const distinct = new Set(votes.map(v => seat({ ...v, model: v.model && modelIdentity(v.model, identities) })))
   if (distinct.size !== votes.length) return false
   // Each named voter owns disjoint connections within its own role. A
   // fallback may change between views, but a slot cannot change reviewer.
@@ -203,17 +203,17 @@ export function matchesOrder(required: unknown, votes: readonly Vote[]) {
 
 // Compare only an explicit feedback link whose two original orders are
 // available. Never match by delivery order or an inferred model name.
-export function previousVotes(panel: Review, history: readonly Review[]): ReadonlyMap<Vote, Vote> {
+export function previousVotes(panel: Review, history: readonly Review[], identities?: ModelIdentityIndex): ReadonlyMap<Vote, Vote> {
   const result = new Map<Vote, Vote>()
   if (!digest(panel.revises) || panel.archived || panel.revision === panel.revises
-    || !matchesOrder(panel.required, panel.votes)) return result
+    || !matchesOrder(panel.required, panel.votes, identities)) return result
   const previous = history.filter(r => r.revision === panel.revises)
   const prior = previous[0]
   if (!prior || previous.length !== 1 || prior.archived || prior.stage !== panel.stage
     || history.filter(r => r.revision === panel.revision).length !== 1
     || history.indexOf(prior) >= history.indexOf(panel)
     || !(prior.decision === 'revise' || prior.keeper === 'revise' || prior.keeper === 'missing')
-    || !matchesOrder(prior.required, prior.votes)) return result
+    || !matchesOrder(prior.required, prior.votes, identities)) return result
   const confirmed = (v: Vote) => v.model && v.slot && v.verdict !== 'pending' && v.verdict !== 'blocked'
   const earlier = new Map(prior.votes.filter(confirmed).map(v => [seat(v), v]))
   for (const v of panel.votes) {
@@ -246,7 +246,7 @@ function completePage(votes: readonly Vote[]) {
   return votes.every(v => v.verdict === 'accept' || (v.role === 'reader' ? readers : editors).size === 1)
 }
 
-function review(x: unknown): x is Review {
+function review(x: unknown, identities?: ModelIdentityIndex): x is Review {
   if (!isJsonRecord(x) || !digest(x.revision) || !one(x.stage, ['design', 'storyboard', 'page'])
     || !one(x.decision, ['accept', 'revise', 'cross_check', 'pending', 'blocked'])
     || (x.keeper !== null && !one(x.keeper, ['accept', 'revise', 'missing']))
@@ -256,7 +256,7 @@ function review(x: unknown): x is Review {
   if (x.keeper !== null && !resolved) return false
   if (x.keeper === 'accept' && x.archived) return false
   if (x.keeper === 'missing' && x.decision !== 'cross_check') return false
-  if (resolved && (x.stage === 'page' || x.required !== undefined) && !matchesOrder(x.required, x.votes)) return false
+  if (resolved && (x.stage === 'page' || x.required !== undefined) && !matchesOrder(x.required, x.votes, identities)) return false
   if (x.stage === 'page' && resolved && !completePage(x.votes)) return false
   if (x.decision === 'cross_check' && !x.votes.some(v => v.verdict !== 'accept')) return false
   if (x.decision === 'accept' && (!x.votes.length || x.votes.some(v => v.verdict !== 'accept'))) return false
@@ -277,12 +277,12 @@ export interface Evidence {
 }
 
 /** One bad count or stale run must not turn a missing check into an approval. */
-export function decodeEvidence(x: unknown, run: string, expected: CheckPointer): Evidence | null {
+export function decodeEvidence(x: unknown, run: string, expected: CheckPointer, identities?: ModelIdentityIndex): Evidence | null {
   const actual = checkPointer(x)
   if (!actual || actual.revision !== expected.revision || actual.draft !== expected.draft || actual.models !== expected.models
     || !isJsonRecord(x) || x.run !== run || !one(x.phase, phases)
     || !count(x.omitted)
-    || typeof x.panels_unavailable !== 'boolean' || !Array.isArray(x.panels) || !x.panels.every(review)) return null
+    || typeof x.panels_unavailable !== 'boolean' || !Array.isArray(x.panels) || !x.panels.every(item => review(item, identities))) return null
   const report = comparison(x.scan)
   if ((x.scan !== null && !report) || expected.draft !== (!!report || x.phase !== 'history') ||
     expected.models !== (!!x.panels.length || x.panels_unavailable) || (x.panels_unavailable && x.panels.length)

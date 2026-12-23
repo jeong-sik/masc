@@ -14,6 +14,7 @@ import type {
   RuntimeQuotaRest,
   RuntimeResolution,
   RuntimeResolvedPayload,
+  RuntimeReviewModelStatus,
   RuntimeStanding,
 } from './types'
 import type {
@@ -42,6 +43,14 @@ const runtimeResolvedRuntimeFragment = graphql`
     isLocal
     isDefault
     credentialState
+    credentialReady
+    reviewModel {
+      modelIdentity
+      displayLabel
+      effectiveEffort
+      isAntigravity
+      status
+    }
     supportsImageInput
     supportsImageOutput
     lastAnsweredAt
@@ -132,6 +141,13 @@ const runtimeResolvedQuery = graphql`
       media {
         visionReader
         imageGenerator
+      }
+      reviewModelCatalog {
+        families {
+          modelIdentity
+          variantModelIds
+        }
+        unspecifiedModels
       }
     }
   }
@@ -384,6 +400,25 @@ function mapExactSlotKind(kind: RelayRuntimeResolvedRuntime['exactSlotKind']): E
   }
 }
 
+function mapReviewModelStatus(
+  status: RelayRuntimeResolvedRuntime['reviewModel']['status'],
+): RuntimeReviewModelStatus {
+  switch (status) {
+    case 'ELIGIBLE':
+      return 'eligible'
+    case 'MODEL_UNSPECIFIED':
+      return 'model_unspecified'
+    case 'MODEL_UNSUPPORTED':
+      return 'model_unsupported'
+    case 'EFFORT_INVALID':
+      return 'effort_invalid'
+    default: {
+      const _: '%future added value' = status
+      throw new Error(`Query.runtimeResolved: unknown RuntimeReviewModelStatus: ${String(_)}`)
+    }
+  }
+}
+
 function mapRuntimeResolution(
   raw: RelayRuntimeResolvedRuntime,
 ): {
@@ -410,6 +445,14 @@ function mapRuntimeResolution(
     is_local: raw.isLocal,
     is_default: raw.isDefault,
     credential_state: mapCredentialState(raw.credentialState),
+    credential_ready: raw.credentialReady,
+    review_model: {
+      model_identity: raw.reviewModel.modelIdentity,
+      display_label: raw.reviewModel.displayLabel,
+      effective_effort: raw.reviewModel.effectiveEffort ?? null,
+      is_antigravity: raw.reviewModel.isAntigravity,
+      status: mapReviewModelStatus(raw.reviewModel.status),
+    },
     quota_rest: mapQuotaRest(raw.quotaRest),
     capabilities: {
       supports_image_input: raw.supportsImageInput,
@@ -541,6 +584,7 @@ export interface RelayRuntimeResolvedInput {
   readonly exactLanes: RuntimeResolvedQuery$data['runtimeResolved']['exactLanes']
   readonly assignments: RuntimeResolvedQuery$data['runtimeResolved']['assignments']
   readonly media: RuntimeResolvedQuery$data['runtimeResolved']['media']
+  readonly reviewModelCatalog: RuntimeResolvedQuery$data['runtimeResolved']['reviewModelCatalog']
 }
 
 export function mapRelayRuntimeResolved(
@@ -570,6 +614,13 @@ export function mapRelayRuntimeResolved(
     }))
     const exact_lanes = mapExactLanes(raw.exactLanes)
     const assignments = raw.assignments.map(mapAssignment)
+    const review_model_catalog = {
+      families: raw.reviewModelCatalog.families.map((family) => ({
+        model_identity: family.modelIdentity,
+        variant_model_ids: [...family.variantModelIds],
+      })),
+      unspecified_models: [...raw.reviewModelCatalog.unspecifiedModels],
+    }
     return ok({
       generated_at_iso: raw.generatedAt,
       config_path: raw.configPath ?? null,
@@ -580,6 +631,7 @@ export function mapRelayRuntimeResolved(
       lanes,
       exact_lanes,
       assignments,
+      review_model_catalog,
       media: {
         vision_reader: raw.media?.visionReader ?? null,
         image_generator: raw.media?.imageGenerator ?? null,
@@ -627,5 +679,6 @@ export async function fetchRuntimeResolvedRelay(
     exactLanes: payload.exactLanes,
     assignments: payload.assignments,
     media: payload.media,
+    reviewModelCatalog: payload.reviewModelCatalog,
   })
 }

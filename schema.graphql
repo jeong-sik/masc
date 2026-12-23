@@ -7667,6 +7667,7 @@ type RuntimeResolved {
   media: RuntimeMediaOverrides!
   exactLanes: RuntimeExactLanesResult!
   assignments: [RuntimeKeeperAssignment!]!
+  reviewModelCatalog: RuntimeReviewModelCatalog!
 }
 
 type RuntimeResolvedLane {
@@ -7689,6 +7690,8 @@ type RuntimeResolvedRuntime {
   exactBodyDeadlineMissing: Boolean!
   isLocal: Boolean!
   credentialState: RuntimeCredentialState!
+  credentialReady: Boolean!
+  reviewModel: RuntimeReviewModel!
   supportsImageInput: Boolean!
   supportsImageOutput: Boolean!
   standing: RuntimeStanding!
@@ -7701,6 +7704,31 @@ type RuntimeResolvedRuntime {
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt
+}
+
+type RuntimeReviewModel {
+  modelIdentity: String!
+  displayLabel: String!
+  effectiveEffort: String
+  isAntigravity: Boolean!
+  status: RuntimeReviewModelStatus!
+}
+
+type RuntimeReviewModelCatalog {
+  families: [RuntimeReviewModelFamily!]!
+  unspecifiedModels: [String!]!
+}
+
+type RuntimeReviewModelFamily {
+  modelIdentity: String!
+  variantModelIds: [String!]!
+}
+
+enum RuntimeReviewModelStatus {
+  ELIGIBLE
+  MODEL_UNSPECIFIED
+  MODEL_UNSUPPORTED
+  EFFORT_INVALID
 }
 
 type RuntimeStanding {

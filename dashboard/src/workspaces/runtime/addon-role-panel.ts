@@ -4,7 +4,7 @@ import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-gener
 import { AddonPatchTargets } from './addon-patch-targets'
 import type { RackModule } from './addon-rack'
 import { chooseGroup, RoleFields, seatLabel } from './addon-role-fields'
-import { assignment, distribution, modelChoices, modelIdentity, type Distribution } from './addon-role-plan'
+import { assignment, distribution, modelChoices, runtimeModelIdentity, type Distribution } from './addon-role-plan'
 import {
   currentAdmin, loadOutputLabels, loadRoles, previewRoles, RoleError, roleTarget, saveRoles,
   type RolePreview, type RoleSnapshot, type RoleTarget, type Session,
@@ -210,10 +210,10 @@ function SharedChoice({ base, draft, update }: DraftProps & { update: (next: Dis
       || role.seats.slice(0, seats.length).some(key => base.routes.get(key)?.enabled === false || base.routes.get(key)?.order)) return []
     const peers = new Set(seats.slice(1).flatMap(slots => {
       const rt = base.catalog.find(candidate => candidate.id === slots[0])
-      return rt ? [modelIdentity(rt.model)] : []
+      return rt ? [runtimeModelIdentity(rt)] : []
     }))
     return modelChoices(base.catalog, role, base.routes.get(role.id)?.budget)
-      .filter(g => !peers.has(modelIdentity(g.runtime.model)))
+      .filter(g => !peers.has(runtimeModelIdentity(g.runtime)))
   })
   const common = (choices[0] ?? []).filter(g => choices.every(list => list.some(c => c.id === g.id)))
   if (!common.length) return null

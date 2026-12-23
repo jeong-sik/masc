@@ -1,6 +1,6 @@
 import { useId, type ChangeEvent } from 'react'
 import { html } from '../../lib/html'
-import { agyReviewModel, blockedReason, connectionLabel, modelChoices, modelIdentity, modelLabel, type ModelChoice, type ReviewRole } from './addon-role-plan'
+import { blockedReason, connectionLabel, modelChoices, runtimeModelIdentity, shortModelLabel, type ModelChoice, type ReviewRole } from './addon-role-plan'
 import type { RoleSnapshot } from './addon-role-store'
 import { sameSlots } from './addon-role-toml'
 
@@ -49,7 +49,7 @@ function Voter({ role, base, seats, onChange, index, search }: Props & { readonl
   const current = groups.find(group => slots.length && slots.every(id => group.alternatives.some(rt => rt.id === id)))
   const taken = new Set(seats.flatMap((list, i) => {
     const head = i === index ? undefined : base.catalog.find(rt => list[0] === rt.id)
-    return head ? [modelIdentity(head.model)] : []
+    return head ? [runtimeModelIdentity(head)] : []
   }))
   const select = (value: Slots) => onChange(seats.map((s, i) => i === index ? value : s))
   const pick = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -62,15 +62,15 @@ function Voter({ role, base, seats, onChange, index, search }: Props & { readonl
   const status = visible[0]?.standing.state
   const move = (i: number) => select([slots[i]!, ...slots.filter((_, j) => i !== j)])
   const choice = (g: ModelChoice) => html`
-    <option key=${g.id} value=${g.id} disabled=${taken.has(modelIdentity(g.runtime.model))}>${g.label}</option>`
+    <option key=${g.id} value=${g.id} disabled=${taken.has(runtimeModelIdentity(g.runtime))}>${g.label}</option>`
   const terms = search.trim().toLowerCase().split(/\s+/)
   const matches = groups.filter(g => {
     const text = (g.label + ' ' + g.runtime.model).toLowerCase()
     return terms.every(word => text.includes(word))
   })
   const options = groups.filter(g => matches.includes(g) || g === current)
-  const agy = options.filter(g => g.runtime.agy)
-  const rest = options.filter(g => !g.runtime.agy)
+  const agy = options.filter(g => g.runtime.review_model.is_antigravity)
+  const rest = options.filter(g => !g.runtime.review_model.is_antigravity)
   return html`
     <div className="arp-seat">
       <label>
@@ -166,7 +166,7 @@ export function RoleFields(props: Props) {
   // with the most restrictive seats so an account alias never adds a vote.
   const reserve = (key: string) => base.routes.get(key)?.budget ?? base.routes.get(role.id)?.budget
   const capacity = role.seats.slice(0, enabledCount).map(key => new Set(base.catalog
-    .filter(rt => !blockedReason(rt, role, reserve(key))).map(rt => modelIdentity(rt.model))).size)
+    .filter(rt => !blockedReason(rt, role, reserve(key))).map(rt => runtimeModelIdentity(rt))).size)
   const possible = (size: number) => size <= enabledCount
     && capacity.slice(0, size).sort((a, b) => a - b).every((count, i) => count > i)
   const available = capacity.filter((_, i) => possible(i + 1)).length
@@ -174,17 +174,41 @@ export function RoleFields(props: Props) {
     const rt = base.catalog.find(item => item.id === slot)
     return !!rt && rt.model === main.model && !blockedReason(rt, role, reserve(role.id))
   })
-  const extra = (index: number, name: string) => {
-    const output = role.seats[index]
-    if (!output || seats.length !== 1 || !main || !quickReady || !possible(index + 1)) return
-    return modelChoices(base.catalog, role, reserve(output)).find(({ runtime }) => {
-      const agy = runtime.agy && agyReviewModel(runtime)
-      return agy && agy.family === name && agy.level === 'high' && modelIdentity(runtime.model) !== modelIdentity(main.model)
-    })
-  }
-  const neon = extra(1, 'neon')
-  const quick = [neon, extra(1, 'carbon')].filter((g): g is ModelChoice => !!g)
-  const third = extra(2, 'carbon')
+  const familyOrder = new Map(base.reviewModelFamilies.map((f, i) => [f.model_identity, i]))
+  const quick = (() => {
+    const output = role.seats[1]
+    if (!output || seats.length !== 1 || !main || !quickReady || !possible(2)) return []
+    const mainIdentity = runtimeModelIdentity(main)
+    const eligible = modelChoices(base.catalog, role, reserve(output))
+      .filter(({ runtime }) =>
+        runtime.review_model.is_antigravity
+        && runtime.review_model.effective_effort === 'high'
+        && runtimeModelIdentity(runtime) !== mainIdentity)
+      .sort((a, b) => {
+        const orderA = familyOrder.get(runtimeModelIdentity(a.runtime)) ?? Number.MAX_SAFE_INTEGER
+        const orderB = familyOrder.get(runtimeModelIdentity(b.runtime)) ?? Number.MAX_SAFE_INTEGER
+        return orderA !== orderB ? orderA - orderB : a.label.localeCompare(b.label, 'ko')
+      })
+    const picked: ModelChoice[] = []
+    const seen = new Set<string>()
+    for (const group of eligible) {
+      const identity = runtimeModelIdentity(group.runtime)
+      if (seen.has(identity)) continue
+      seen.add(identity)
+      picked.push(group)
+      if (picked.length === 2) break
+    }
+    return picked
+  })()
+  const third = (() => {
+    const output = role.seats[2]
+    if (!output || quick.length < 2 || !possible(3)) return undefined
+    const targetIdentity = runtimeModelIdentity(quick[1]!.runtime)
+    return modelChoices(base.catalog, role, reserve(output)).find(({ runtime }) =>
+      runtime.review_model.is_antigravity
+      && runtime.review_model.effective_effort === 'high'
+      && runtimeModelIdentity(runtime) === targetIdentity)
+  })()
   const add = (options: readonly ModelChoice[]) => {
     onChange([seats[0]!, ...options.map((group, i) => chooseGroup(group, base.routes.get(role.seats[i + 1]!)?.slots ?? []))])
   }
@@ -232,8 +256,8 @@ export function RoleFields(props: Props) {
         <div className="arp-quick" role="group" aria-label=${role.title + ' 교차 검수 추가'}>
           <span>교차 검수</span>
           ${quick.map(group => html`<button type="button" key=${group.id}
-            onClick=${() => add([group])}>＋ ${modelLabel(group.runtime).replace('AGY · ', '')}</button>`)}
-          ${neon && third && html`<button type="button" onClick=${() => add([neon, third])}>＋ 둘 다</button>`}
+            onClick=${() => add([group])}>＋ ${shortModelLabel(group.runtime)}</button>`)}
+          ${quick[0] && third && html`<button type="button" onClick=${() => add([quick[0]!, third])}>＋ 둘 다</button>`}
         </div>`}
       ${seats.length > 1 && html`<small className="arp-rule">같은 자료를 각자 검토해요. ${seats.length}개 모델 모두 통과해야 다음 단계로 넘어갑니다.</small>`}
     </section>`

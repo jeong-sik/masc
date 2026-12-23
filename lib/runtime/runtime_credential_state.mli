@@ -26,6 +26,11 @@ val best : t list -> t
 val key_missing : t -> bool
 (** No key, or no credential declared at all (RFC quotas D4, order 1). *)
 
+val is_operator_ready : t -> bool
+(** Whether an operator lane can call a runtime with this credential state
+    without a person's per-turn credential: {!Configured}, {!Not_required}, or
+    {!Client_managed}. *)
+
 val for_standing : t -> Runtime_instance.t list -> Runtime_standing.declared_credential
 (** The state as the standing of the account of these runtimes takes it. An
     account whose home cannot be used is [Client_managed] here and has

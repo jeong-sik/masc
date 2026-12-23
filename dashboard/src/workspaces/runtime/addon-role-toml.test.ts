@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'smol-toml'
-import { antigravityClients, clientsNeedingAccountLimit, missingLimits, readRoles, RoleError, writeRoles } from './addon-role-toml'
+import { clientsNeedingAccountLimit, missingLimits, readRoles, RoleError, writeRoles } from './addon-role-toml'
 
 const allowed = ['edit', 'edit_peer', 'edit_third']
 const old = `[runtime]
@@ -27,7 +27,6 @@ const peer = { ...edit, output: 'edit_peer', slots: ['peer.a', 'peer.b'] }
 describe('installed add-on route edits', () => {
   it('changes only the chosen installation and inherits the output reserve for a new voter', () => {
     expect(readRoles(old, 'a.b', allowed).get('edit')?.slots).toEqual(['a.x', 'b.]#'])
-    expect(antigravityClients(old)).toEqual(new Map([['eligible', null]]))
     const next = writeRoles(old, 'a.b', allowed, [edit, peer])
     const rows = readRoles(next, 'a.b', allowed)
     expect(rows.get('edit_peer')).toMatchObject({ budget: 32768, slots: peer.slots })
@@ -60,7 +59,13 @@ describe('installed add-on route edits', () => {
     const next = writeRoles(text, 'a.b', allowed, [peer], limits)
     expect(next).toContain('[peer.a]\nmax-concurrent = 3\n# untouched\n[peer.b]\nmax-concurrent = 3')
     expect(() => writeRoles(text, 'a.b', allowed, [edit], limits)).toThrow()
-    expect(() => missingLimits(text, [{ ...slot, id: 'unknown.model' }])).toThrow()
+    // Ownership is resolved from structured provider_id + binding_table_key, not an id prefix.
+    const opaqueCatalog = [{ ...slot, id: 'opaque-slot-id' }, { ...slot, id: 'peer.b', binding_table_key: 'b' }]
+    expect(missingLimits(text, [opaqueCatalog[0]!], opaqueCatalog)).toEqual([
+      { provider: 'peer', binding: 'a', limit: 3, id: 'opaque-slot-id' },
+    ])
+    expect(() => missingLimits(text, [{ ...slot, provider_id: '' }])).toThrow()
+    expect(() => missingLimits(text, [{ ...slot, provider_id: 'unknown' }])).toThrow(RoleError)
     const withoutLimit = text.replace('max-concurrent = 3', '')
     expect(clientsNeedingAccountLimit(withoutLimit, [slot])).toEqual(new Set([slot.id]))
     expect(() => missingLimits(withoutLimit, [slot])).toThrow(RoleError)

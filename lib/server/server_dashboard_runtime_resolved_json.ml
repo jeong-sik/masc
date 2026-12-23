@@ -46,6 +46,31 @@ let runtime_failed_attempt_json : Runtime_candidate_backpressure.failed_attempt 
   | None -> `Null
 ;;
 
+let review_model_json (rm : View.review_model) : Yojson.Safe.t =
+  `Assoc
+    [ "model_identity", `String rm.model_identity
+    ; "display_label", `String rm.display_label
+    ; "effective_effort", string_opt_json rm.effective_effort
+    ; "is_antigravity", `Bool rm.is_antigravity
+    ; "status", `String (View.review_model_status_to_wire rm.status)
+    ]
+;;
+
+let review_model_catalog_json (cat : View.review_model_catalog) : Yojson.Safe.t =
+  `Assoc
+    [ ( "families"
+      , `List
+          (List.map
+             (fun (f : View.review_model_family) ->
+                `Assoc
+                  [ "model_identity", `String f.family_model_identity
+                  ; "variant_model_ids", Json_util.json_string_list f.family_variant_model_ids
+                  ])
+             cat.families) )
+    ; "unspecified_models", Json_util.json_string_list cat.unspecified_models
+    ]
+;;
+
 let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
   let exact_slot_kind = Runtime_schema.exact_slot_kind_key view.exact_slot_kind in
   (* Life state: the quota window says whether the
@@ -141,6 +166,8 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
     ; "is_default", `Bool view.is_default
     ; ( "credential_state"
       , `String (Runtime_credential_state.to_wire view.credential_state) )
+    ; "credential_ready", `Bool view.credential_ready
+    ; "review_model", review_model_json view.review_model
     ; "quota_rest", quota_rest
     ; "rate_limited", `Bool rate_limited
     ; ( "rate_limit_resets_at"
@@ -320,6 +347,7 @@ let projection_json ~purpose ~generated_at_iso ~additional (view : _ View.projec
            ] )
      ; "lanes", `List (List.map lane_json view.lanes)
      ; "assignments", `List (List.map assignment_json view.assignments)
+     ; "review_model_catalog", review_model_catalog_json view.review_model_catalog
      ] @ additional)
 ;;
 

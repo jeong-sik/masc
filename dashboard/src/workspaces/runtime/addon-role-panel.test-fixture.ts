@@ -70,6 +70,99 @@ export const machines = [
   { ...make('x.small', 'small'), max_output_tokens: 4096 },
 ]
 
+const KNOWN_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+// Mirrors packages/agent_core/models.toml + config/model-services.toml for the
+// test harness simulating server-side Runtime_resolved_view projection.
+const SERVER_AGY_CATALOG: ReadonlyArray<{ readonly baseId: string; readonly accepted: readonly string[] }> = [
+  { baseId: 'gemini-4-neon', accepted: ['low', 'medium', 'high', 'xhigh'] },
+  { baseId: 'gemini-4-carbon', accepted: ['low', 'medium', 'high'] },
+  { baseId: 'gemini-4-argon', accepted: ['low', 'medium', 'high'] },
+  { baseId: 'gemini-4-hydrogen', accepted: ['low', 'medium', 'high', 'xhigh'] },
+]
+const SERVER_REVIEW_CATALOG = {
+  families: SERVER_AGY_CATALOG.map(({ baseId }) => ({
+    modelIdentity: baseId,
+    variantModelIds: KNOWN_EFFORTS.map(e => `${baseId}-${e}`),
+  })),
+  unspecifiedModels: ['default', 'auto'],
+}
+
+function projectServerReviewModel(
+  rt: Record<string, unknown>,
+  agyProviders: ReadonlyMap<string, string | null>,
+) {
+  if (rt.review_model || rt.reviewModel) return rt
+  const providerId = String(rt.provider_id ?? '')
+  const model = String(rt.model ?? '').trim()
+  const lower = model.toLowerCase()
+  const isAntigravity = agyProviders.has(providerId)
+  const declaredEffort = (rt.declared_reasoning_effort as string | null | undefined)
+    ?? (isAntigravity ? agyProviders.get(providerId) ?? null : null)
+  if (!model || lower === 'default' || lower === 'auto') {
+    return {
+      ...rt,
+      review_model: {
+        model_identity: lower,
+        display_label: declaredEffort ? `${model} ${declaredEffort}` : model,
+        effective_effort: declaredEffort,
+        is_antigravity: isAntigravity,
+        status: 'model_unspecified',
+      },
+    }
+  }
+  if (isAntigravity) {
+    let matched: { baseId: string; accepted: readonly string[]; suffixEffort: string | null } | null = null
+    for (const entry of SERVER_AGY_CATALOG) {
+      if (lower === entry.baseId) {
+        matched = { ...entry, suffixEffort: null }
+        break
+      }
+      for (const eff of KNOWN_EFFORTS) {
+        if (lower === `${entry.baseId}-${eff}`) {
+          matched = { ...entry, suffixEffort: eff }
+          break
+        }
+      }
+      if (matched) break
+    }
+    if (!matched) {
+      return {
+        ...rt,
+        review_model: {
+          model_identity: lower,
+          display_label: declaredEffort ? `${model} ${declaredEffort}` : model,
+          effective_effort: declaredEffort,
+          is_antigravity: true,
+          status: 'model_unsupported',
+        },
+      }
+    }
+    const effective = matched.suffixEffort ?? declaredEffort
+    const conflict = matched.suffixEffort !== null && declaredEffort !== null && matched.suffixEffort !== declaredEffort
+    const accepted = effective === null || matched.accepted.includes(effective.toLowerCase())
+    return {
+      ...rt,
+      review_model: {
+        model_identity: matched.baseId,
+        display_label: effective ? `${matched.baseId} ${effective}` : matched.baseId,
+        effective_effort: effective,
+        is_antigravity: true,
+        status: conflict || !accepted ? 'effort_invalid' : 'eligible',
+      },
+    }
+  }
+  return {
+    ...rt,
+    review_model: {
+      model_identity: lower,
+      display_label: declaredEffort ? `${model} ${declaredEffort}` : model,
+      effective_effort: declaredEffort,
+      is_antigravity: false,
+      status: 'eligible',
+    },
+  }
+}
+
 export class Studio {
   source = demoSource
   revision = 'b'.repeat(64)
@@ -86,16 +179,35 @@ export class Studio {
   orderRuntimeIds: Record<string, string[]> = {}
   worker = installed
   legacy = false
+  omitReviewCatalog = false
   deliver(pathname: string, operation: string, body: Record<string, unknown>) {
     if (operation === 'dashboardRuntimeConfigRawQuery') {
       return { data: { runtimeConfigRaw: { path, sourceRevision: this.revision, sourceText: this.source, matchesLoadedConfig: this.loaded } } }
     }
     if (operation === 'RuntimeResolvedQuery') {
       const doc = parse(this.unavailable ? demoSource : this.source) as unknown as {
+        providers?: Record<string, { protocol?: string; driver?: string; effort?: string }>
         runtime: {addon_exact_lanes: {atlas: Record<string, { slots?: string[]; enabled?: boolean }>}}}
+      const agyProviders = new Map<string, string | null>()
+      for (const [id, p] of Object.entries(doc.providers ?? {})) {
+        if (p?.protocol === 'acp' && p?.driver === 'antigravity') {
+          agyProviders.set(id, typeof p.effort === 'string' ? p.effort : null)
+        }
+      }
       const lanes = Object.entries(doc.runtime.addon_exact_lanes.atlas).filter(([, value]) => value.enabled !== false).map(([key, value]) =>
         ({ id: 'atlas/' + key, runtime_ids: value.slots?.length ? value.slots : this.orderRuntimeIds[key] ?? [] }))
-      return runtimeResolvedGqlBody({ config_path: path, exact_lanes: { state: 'read', lanes }, runtimes: this.catalog })
+      const runtimes = this.catalog.map(rt => projectServerReviewModel(rt as Record<string, unknown>, agyProviders))
+      const gql = runtimeResolvedGqlBody({
+        config_path: path,
+        exact_lanes: { state: 'read', lanes },
+        runtimes,
+        reviewModelCatalog: SERVER_REVIEW_CATALOG,
+      })
+      if (this.omitReviewCatalog) {
+        const { reviewModelCatalog: _omitted, ...withoutCatalog } = gql.data.runtimeResolved
+        return { data: { runtimeResolved: withoutCatalog } }
+      }
+      return gql
     }
     if (operation === 'LaneAddonsRelayQuery') return laneAddonsRelayData(this.worker)
     if (pathname === '/api/v1/lane-addons/operator') {

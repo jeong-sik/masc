@@ -24,6 +24,10 @@ val parse_approval_lifecycle :
   Yojson.Safe.t ->
   approval_lifecycle option
 
+val nonblank_string_of_json : Yojson.Safe.t option -> string option
+(** The text of a field that is present, is a string and is not only
+    whitespace. The text is returned as stored. *)
+
 val mint_message_id : ts:float -> string
 
 val validate_row_fields : (string * 'a) list -> (unit, string) result

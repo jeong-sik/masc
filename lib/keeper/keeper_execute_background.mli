@@ -46,10 +46,11 @@ val defer
 
     Nothing starts, and the result is a failure, when the Keeper's runtime route
     cannot receive tool-result receipts, when the server-lifetime switch is not
-    available, or when the request is not accepted. When acceptance is
-    uncertain ([Reconciliation_required]) the command may start, and the result
-    says so. A copy of [args] with credential patterns masked is kept in the
-    request record and copied into receipts; [run] has [args] unchanged.
+    available, when the Keeper has no stable UID, or when the request is
+    refused. If acceptance is uncertain ([Reconciliation_required]) the
+    command may start, and the result says so. The request and receipts
+    keep a copy of [args] with credential patterns masked. The [run]
+    callback receives [args] unchanged.
 
     [continuation_channel] is the channel of the turn that made the call. It
     is kept in the request record and written as the [origin] of every receipt
@@ -60,40 +61,52 @@ val defer
 val deliver_unfinished_runs : base_path:string -> unit
 (** Startup, before {!Keeper_msg_async.recover_lost_disk_records}. Every
     non-terminal request of this producer left by an earlier server process
-    gets an [unfinished] receipt, and its Keeper is woken. Recovery then
+    gets an [unfinished] receipt if the Keeper's saved UID still matches.
+    A removed Keeper or a successor with the same name receives no receipt
+    and no wake. A request with no valid UID cannot be routed. Recovery then
     settles the record as lost, so a request is visited once; a second visit
     after a crash between the two writes the same receipt bytes. A failed write
     is logged and recovery settles the record anyway, so that run gets no
     receipt. *)
 
 type request =
-  { arguments : Yojson.Safe.t
+  { keeper_id : Keeper_id.Uid.t
+  ; arguments : Yojson.Safe.t
   ; origin : Keeper_continuation_channel.t
   }
 
 val request : Keeper_msg_async.entry -> request option
-(** The masked arguments and the origin a background run keeps in its request
-    record. [None] when the request is not a background Execute run. A record
+(** The recipient, masked arguments and origin of a background run.
+    [None] for other producers or a missing or invalid recipient. A record
     that names no origin, or one that does not decode, gives an [unrouted]
     origin that says which. *)
+
+val belongs_to : Keeper_meta_contract.keeper_meta -> request -> bool
 
 val retain_source_lost_receipt
   :  base_path:string
   -> keeper_name:string
-  -> origin:Keeper_continuation_channel.t
   -> request_id:string
-  -> arguments:Keeper_client_tool_outbox.arguments
+  -> request:request option
   -> (unit, string) result
-(** Writes one [unfinished] receipt, echoing [arguments], for a run that has
-    no worker and no receipt, so a conversation that waits for it receives an
-    answer. [arguments] are [Known] ones its request record kept
-    ({!request_arguments}), or [Unknown] when it kept none; the receipt says so
-    in its message and in its [arguments]. Writes
-    nothing when the outbox already holds a receipt for the request. It does not
-    wake the Keeper. *)
+(** Called by the Owner while resolving a pending wait. Writes one
+    [unfinished] receipt if none is held. Arguments and origin are included
+    only for a run of this Keeper. Otherwise the receipt says [Unknown] and
+    has no route. A missing Keeper returns an error without writing a file.
+    This function does not wake the Keeper. *)
 
-(** Pure parts, exposed for tests. *)
 module For_testing : sig
+  val request_context : request -> (string * Yojson.Safe.t) list
+  val recover : base_path:string -> Keeper_msg_async.entry -> unit
+
+  val deliver
+    :  base_path:string
+    -> keeper_name:string
+    -> request_id:string
+    -> request:request
+    -> Keeper_tool_execution.t
+    -> (unit, string) result
+
   val receipt_of_unfinished
     :  request_id:string
     -> arguments:Yojson.Safe.t

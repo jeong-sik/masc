@@ -326,7 +326,7 @@ let test_person_side_table () =
               true
               (Sys.file_exists expected_home && Sys.is_directory expected_home);
             (* Entrypoint 3: resolve_assignment resolves the person runtime, and an
-               operator runtime as a host assignment (#55931). A person Keeper's
+               operator's order as a host assignment (#55931). A person Keeper's
                own lookup never reaches it; see resolve_assignment_for_keeper below. *)
             (match Runtime.resolve_assignment runtime_id_str with
              | `Lane lane ->
@@ -336,14 +336,14 @@ let test_person_side_table () =
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
-            (match Runtime.resolve_assignment "operator_cli.first" with
+            (match Runtime.resolve_assignment "main" with
              | `Lane lane ->
                Alcotest.(check (list string))
-                 "operator runtime resolves as a host assignment"
+                 "an operator's order resolves as a host assignment"
                  [ "operator_cli.first" ]
                  (Runtime_lane.ordered_candidates lane)
              | `Unavailable _ | `Missing ->
-               Alcotest.fail "operator runtime must resolve as a host assignment");
+               Alcotest.fail "an operator's order must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt1.candidate_backpressure

@@ -64,14 +64,18 @@ let notify_error_to_string = function
 
 let failed result = Result.map_error (fun detail -> Notify_failed detail) result
 
-let notify ~base_path ~keeper_name =
+(* The shutdown waits for admitted intake. Take the snapshot and publish
+   its channel pointers in that same intake, so no pointer can outlive a
+   purge and enter the next Keeper's queue. *)
+let enqueue_receipts ~base_path ~keeper_name intake_token =
   let config = Workspace.default_config base_path in
   let* meta = Keeper_meta_store.read_effective_meta config keeper_name |> failed in
   match meta with
-  | None -> Ok ()
-  | Some meta when not (route_can_consume meta) -> Ok ()
-  | Some meta ->
-    let keeper_name = meta.Keeper_meta_contract.name in
+  | None -> Ok `No_route
+  | Some meta when not (String.equal meta.name keeper_name) ->
+    Error (Notify_failed "the stored Keeper name does not match the receipt queue")
+  | Some meta when not (route_can_consume meta) -> Ok `No_route
+  | Some _ ->
     (* A stimulus asks any run to read the receipt, so it covers only the
        receipts no execution owns. *)
     let* snapshot =
@@ -92,16 +96,24 @@ let notify ~base_path ~keeper_name =
          pending/outbox dedup permits notification again after a refused or
          failed model turn, until that client ACKs its actual snapshot. *)
       match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-          ~base_path keeper_name stimulus with
+          ~intake_token ~base_path keeper_name stimulus with
       | Keeper_registry_event_queue.Stimulus_enqueued | Stimulus_already_present -> Ok ()
       (* The receipt stays in the outbox until its client ACKs it, so the
          first pass after the shutdown releases the intake notifies it. *)
       | Stimulus_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
       | Stimulus_storage_error detail -> Error (Notify_failed detail))
         (Ok ()) receipt_ids in
-    (* Retry a lost hint for the same still-pending queue row. Receipt ACK is
-       the stopping condition, not a count of hints or model turn starts. *)
-    (match receipt_ids with [] -> () | _ :: _ -> wake_hint ~base_path ~keeper_name);
+    Ok (`Ready (not (List.is_empty receipt_ids)))
+
+let notify ~base_path ~keeper_name =
+  match Keeper_shutdown_intake_fence.run_durable_intake_if_open ~base_path ~keeper_name
+          (enqueue_receipts ~base_path ~keeper_name) with
+  | Intake_shutdown_reserved operation_id -> Error (Intake_shutdown_reserved operation_id)
+  | Intake_committed (Error error) -> Error error
+  | Intake_committed (Ok `No_route) -> Ok ()
+  | Intake_committed (Ok (`Ready has_hints)) ->
+    (* The live hint and Owner command run after intake is released. *)
+    if has_hints then wake_hint ~base_path ~keeper_name;
     (* A receipt an execution owns is not offered to any run, so it gets no
        stimulus. The Owner is told instead, and it starts the execution's
        claim. *)

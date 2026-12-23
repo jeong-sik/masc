@@ -225,6 +225,20 @@ let test_unreadable_result_is_not_consumed () =
     let receipt_path = Filename.concat (Filename.concat (Filename.dirname session_path)
       "undelivered-tools") (receipt_id ^ ".json") in
     Fs_compat.save_file receipt_path "{unreadable";
+    (* Intake must cover the snapshot itself. Nothing may read an old
+       route and carry it across removal into a newly opened queue. *)
+    let module Fence = Keeper_shutdown_intake_fence in
+    let base_path = config.Workspace.base_path in
+    let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+    (match Fence.begin_shutdown ~base_path ~keeper_name ~operation_id with
+     | Fence.Reserved _ -> ()
+     | Already_reserved _ -> fail "fixture intake is already held");
+    Fun.protect
+      ~finally:(fun () -> ignore (Fence.rollback_shutdown ~base_path ~keeper_name ~operation_id))
+      (fun () ->
+        match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
+        | Error (Intake_shutdown_reserved _) -> ()
+        | Error (Notify_failed _) | Ok () -> fail "receipt was read while intake was closed");
     (match Keeper_client_tool_outbox_wake.notify
        ~base_path:config.Workspace.base_path ~keeper_name with
      | Error (Keeper_client_tool_outbox_wake.Notify_failed _) -> ()

@@ -152,10 +152,10 @@ steps = [
   { service = "spare", model = "tool-fixture" },
 ]
 [runtime.orders.claude_judges]
-steps = [{ service = "claude", model = "tool-fixture" }]
+steps = [{ service = "claude-code", model = "tool-fixture" }]
 [runtime.services.codex.models.tool-fixture]
 max-context = 200000
-[runtime.services.claude.models.tool-fixture]
+[runtime.services.claude-code.models.tool-fixture]
 max-context = 200000
 |}
       client
@@ -195,6 +195,10 @@ let with_lanes f =
       Llm_provider.Catalog_snapshot.publish catalog;
       Fs_compat.remove_tree root)
     (fun () ->
+       (* Claude Code runs in a folder under the user's MASC config directory,
+          and a test may not write under the real HOME. *)
+       Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some (Filename.concat root "config"))
+       @@ fun () ->
        Eio_main.run (fun env ->
          Eio.Switch.run (fun sw ->
            Masc_test_deps.init_eio_clock ~sw env;

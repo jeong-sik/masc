@@ -1212,6 +1212,21 @@ let log_detached ~(configuration : configuration_owner option) ~package_id ~run_
         | Some owner -> " for installation " ^ owner.id
         | None -> " attached by manual Attach"))
 
+(* Attach has already logged this instance as attached, so a start that fails
+   needs its own line, in the module where that one is read. *)
+let log_not_started (e : entry) failure =
+  let reason = Lifecycle.failure_to_string failure in
+  Log.LaneAddon.emit Log.Warn
+    ~details:(`Assoc [
+      "event", `String "start";
+      "outcome", `String "failed";
+      "installation_id", installation_field e.configuration;
+      "instance_id", `String e.instance_id;
+      "package_id", `String e.package.id;
+      "run_id", `String e.run_id;
+      "reason", `String reason ])
+    (Printf.sprintf "%s instance %s did not start: %s" e.package.id e.instance_id reason)
+
 let log_cleanup_failure instance_id package_id resource failure =
   Log.Misc.warn "Lane Add-on cleanup was not confirmed for instance %s (package %s, resource %s): %s"
     instance_id package_id (Option.fold ~none:"none" ~some:Lifecycle.resource_to_string resource) (Lifecycle.failure_to_string failure)
@@ -1994,7 +2009,9 @@ let run ~sw ~read_browser_document backend m e =
             if e.stopping then (
               match e.connection with None -> e.state <- fail_state e failure
               | Some _ -> stop_entry ~sw ~backend m e)
-            else failed m e failure
+            else (
+              log_not_started e failure;
+              failed m e failure)
         | Ok c ->
             let export_owner =
               match e.configuration, e.visibility, e.source_access with

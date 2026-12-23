@@ -89,8 +89,20 @@ let both ?(files=false) t what ~fresh ~was =
     let status_new = New.input_status t.fresh and status_old = Old.input_status t.was in
     let show_status s = match s with
       | Masc.Browser_ego_input.Ready Command_settled -> "settled"
-      | Ready (Release_uncertain p) -> "uncertain " ^ p.generation ^ p.command_id ^ p.page_label
-      | Uncertain p -> "pending " ^ p.generation ^ p.command_id ^ p.page_label in
+      | Ready (Release_uncertain p) -> String.concat " / " ["uncertain"; p.generation; p.command_id; p.page_label]
+      | Uncertain p -> String.concat " / " ["pending"; p.generation; p.command_id; p.page_label] in
+    (* Each peer draws its own number for an input. The first time they meet they
+       are taken as a pair; from then on the pair must hold. *)
+    let drawn s = match s with
+      | Masc.Browser_ego_input.Ready Command_settled -> None
+      | Ready (Release_uncertain p) | Uncertain p -> Some p.generation in
+    (match drawn status_new, drawn status_old with
+     | Some a, Some b when not (Hashtbl.mem tape.names a) ->
+       if Hashtbl.fold (fun _ known found -> found || known = b) tape.names false then
+         Alcotest.failf "DIFFERENT input state: %s is another input" b;
+       Hashtbl.replace tape.names a b
+     | (Some _ | None), (Some _ | None) -> ());
+    count (match status_old with Ready Command_settled -> "input: settled" | Ready (Release_uncertain _) -> "input: uncertain" | Uncertain _ -> "input: pending");
     let a = match first with Ok v -> translate tape (what v) | Error e -> "raised " ^ Printexc.to_string e
     and b = match second with Ok v -> what v | Error e -> "raised " ^ Printexc.to_string e in
     if files then (count (if a = b then "COMPARED with files" else "not compared: a file was taken"); give ())

@@ -81,6 +81,7 @@ class AirPlayoutMixin(StationTiming):
         for retired in self._active_slot_state.keys() - enabled_ids:
             self._reset_host_wait(retired)
             self._active_slot_state.pop(retired)
+        self.quiet.keep(enabled_ids)
         # Sweep expired standby offers across ALL channels (including disabled/removed ones)
         self.store.expire_all_stale_standby_offers(ts)
         # Cancel lingering open standby offers / panel asks on disabled or removed channels
@@ -100,6 +101,7 @@ class AirPlayoutMixin(StationTiming):
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
             pending_action = ("stop", None)
         if self.store.mode() != PlaybackMode.LIVE:
+            self.quiet.clear()
             self._programme_tick_at.clear()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
@@ -109,6 +111,7 @@ class AirPlayoutMixin(StationTiming):
                 continue
             with self.shadow.observing(self, ch.id, ts) if self.shadow is not None else nullcontext():
                 ch_action = await self._tick_channel(ch, st, ts)
+            self._observe_quiet(ch, ts)
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
@@ -116,6 +119,13 @@ class AirPlayoutMixin(StationTiming):
         # time actually evaluated, even when a tick straddles the hour.
         self._programme_tick_at = dict.fromkeys(enabled_ids, ts)
         return pending_action
+
+    def _observe_quiet(self, ch: ChannelConfig, now: float) -> None:
+        if ch.id not in self._programme_keys:
+            self.quiet.forget(ch.id)
+            return
+        staged = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
+        self.quiet.observe(ch.id, now, on_air=staged or playing_at(self.store.current_segment(ch.id), now))
 
     def _panel_blocks_programming(self, channel: str) -> bool:
         cue = self.dialogue_chime

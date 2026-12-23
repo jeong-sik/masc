@@ -165,6 +165,7 @@ elif action == "start":
     if mode == "stderr":
         sys.stderr.write("container stderr line\r\n")
         sys.stderr.write("x" * 5000 + "\n\n")
+        sys.stderr.write("<3>an error\n<4>a warning\n<6>information\n<8>not a priority\nERROR in words only\n")
         sys.stderr.write("last line without newline")
         sys.stderr.flush()
     for line in sys.stdin:
@@ -550,20 +551,28 @@ let test_container_stderr_is_kept_per_installation () = with_fixture (fun env sw
   let worker = unwrap (start ~installation_id:"stderr-installation" ~instance_id:"stderr-instance"
     env sw dir docker "stderr") in
   let clock = Eio.Stdenv.clock env in
-  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:2 in
-  check int "a line still open while the worker runs is not logged yet" 2 (List.length running);
+  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:7 in
+  check int "a line still open while the worker runs is not logged yet" 7 (List.length running);
   unwrap (Worker.stop worker);
   ignore (Worker.await_exit worker : Eio.Process.exit_status);
-  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:3 in
+  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:8 in
   let detail name (entry : Log.Ring.entry) =
     Yojson.Safe.Util.(member name entry.details) in
   check (list string) "each stderr line is one entry, after its installation"
     ["stderr-installation: container stderr line";
      "stderr-installation: " ^ String.make Masc.Lane_addon_worker_output.max_line_bytes 'x';
+     "stderr-installation: an error";
+     "stderr-installation: a warning";
+     "stderr-installation: information";
+     "stderr-installation: <8>not a priority";
+     "stderr-installation: ERROR in words only";
      "stderr-installation: last line without newline"]
     (List.map (fun (entry : Log.Ring.entry) -> entry.message) logged);
+  check (list string) "a line's level is the priority it names, never its wording"
+    ["INFO"; "INFO"; "ERROR"; "WARN"; "INFO"; "INFO"; "INFO"; "INFO"]
+    (List.map (fun (entry : Log.Ring.entry) -> Log.level_to_string entry.level) logged);
   check (list int) "bytes past the line bound are counted, not kept"
-    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0]
+    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0; 0; 0; 0; 0; 0]
     (List.map (fun entry -> Yojson.Safe.Util.to_int (detail "dropped_bytes" entry)) logged);
   check bool "every entry names the instance, the engine and the stream" true
     (List.for_all (fun entry ->

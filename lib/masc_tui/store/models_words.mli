@@ -21,8 +21,15 @@ val model : spec -> Say.t
 val values : (string * Yojson.Safe.t) list -> string
 (** What a step sends along: [temperature 0.2, top_p 0.9]. *)
 
-val job : string -> Say.t
+type named = {
+  name : Say.t;
+  about : Say.t option;
+}
+
+val job : string -> named
 (** An internal job by its id. An Add-on's job is shown by its own name. *)
+
+val seat : media_seat -> named
 
 val owner : Wire_models_write.owner -> Say.t
 (** A list of steps, as a sentence names it. *)
@@ -40,6 +47,9 @@ val service : Wire_models.t -> string -> string
 val account : Wire_models.t -> string -> string
 (** The label a person knows a service or an account by. The id when the
     settings no longer hold it. *)
+
+val account_named : Wire_models.t -> string -> (service * account) option
+(** An account by its id, and the service it is of. *)
 
 val joined : string list -> string
 (** Quoted and next to each other. *)

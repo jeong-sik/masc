@@ -90,7 +90,7 @@ let handle_file_write_content_with_outcome
   let visible_path = docker_path_of_confined ~keeper_name:meta.name in
   let after_gate ~confined ~target ~input continue =
     Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_write_authorization_key);
-    if confined_write_is_keeper_playground ~config ~meta confined
+    if Keeper_tool_filesystem_remote_write.confined_is_keeper_playground ~config ~meta confined
     then (
       Log.Keeper.info
         ~keeper_name:meta.name

@@ -1056,14 +1056,8 @@ let same_origin (host_a, port_a) (host_b, port_b) =
   String.equal host_a host_b && Int.equal port_a port_b
 ;;
 
-let rec trim_trailing_slashes path =
-  if String.ends_with ~suffix:"/" path
-  then trim_trailing_slashes (String.sub path 0 (String.length path - 1))
-  else path
-;;
-
 let base_url_path base_url =
-  match trim_trailing_slashes (Uri.path (Uri.of_string (String.trim base_url))) with
+  match Host_address.trim_trailing_slashes (Uri.path (Uri.of_string (String.trim base_url))) with
   | "" -> None
   | path -> Some path
 ;;

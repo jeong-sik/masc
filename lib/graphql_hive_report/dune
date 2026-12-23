@@ -12,6 +12,7 @@
   (:standard -w +4))
  (libraries
   eio
+  masc.config
   masc.http_client
   masc.string_util
   masc.graphql_hive_settings

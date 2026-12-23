@@ -82,14 +82,6 @@ let resolve_default_endpoint ?(getenv = fun name -> Cli_common_env.get name) () 
 
 let ollama_endpoint = default_ollama_endpoint
 
-let strip_trailing_slashes s =
-  let len = ref (String.length s) in
-  while !len > 0 && s.[!len - 1] = '/' do
-    decr len
-  done;
-  String.sub s 0 !len
-;;
-
 let default_ollama_port = 11434
 
 let has_scheme_separator s =
@@ -106,7 +98,7 @@ let has_scheme_separator s =
 
 let parse_port_only raw =
   let port_str =
-    strip_trailing_slashes (String.sub raw 1 (String.length raw - 1))
+    Agent_core_strings.trim_trailing_slashes (String.sub raw 1 (String.length raw - 1))
   in
   match int_of_string_opt port_str with
   | Some port
@@ -131,7 +123,7 @@ let normalize_ollama_host_value raw =
       String.starts_with ~prefix:"http://" lower
       || String.starts_with ~prefix:"https://" lower
     in
-    let bare = strip_trailing_slashes trimmed in
+    let bare = Agent_core_strings.trim_trailing_slashes trimmed in
     let is_bare_ipv6 =
       (not has_http_scheme)
       && (not (has_scheme_separator trimmed))
@@ -180,7 +172,7 @@ let normalize_ollama_host_value raw =
             then uri
             else Uri.with_host uri (Some dial_host)
           in
-          Some (strip_trailing_slashes (Uri.to_string uri)))))
+          Some (Agent_core_strings.trim_trailing_slashes (Uri.to_string uri)))))
 ;;
 
 let resolve_ollama_endpoint ?(getenv = fun name -> Cli_common_env.get name) () =

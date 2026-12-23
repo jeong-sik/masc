@@ -228,18 +228,12 @@ let healthcheck_url url =
       "healthcheck.url must be an absolute https:// URL with no whitespace"
 ;;
 
-let rec without_trailing_slashes path =
-  if String.ends_with ~suffix:"/" path
-  then without_trailing_slashes (String.sub path 0 (String.length path - 1))
-  else path
-;;
-
 let healthcheck_probe_url healthcheck ~endpoint =
   match healthcheck with
   | Healthcheck_url url -> url
   | Healthcheck_path path ->
     let uri = Uri.of_string (String.trim endpoint) in
-    let prefix = without_trailing_slashes (String.trim (Uri.path uri)) in
+    let prefix = Host_address.trim_trailing_slashes (String.trim (Uri.path uri)) in
     Uri.with_path uri (prefix ^ path) |> Uri.to_string
 ;;
 

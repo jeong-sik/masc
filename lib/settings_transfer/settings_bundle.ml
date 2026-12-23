@@ -104,14 +104,6 @@ let error_to_string = function
     Printf.sprintf "%s/%s: the content does not match its digest" (Item.to_string item) name
 ;;
 
-let map_result f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* value = f item in
-      loop (value :: acc) rest
-  in
-  loop [] items
 ;;
 
 let document ~item ~name ~content ~sha256 =
@@ -151,10 +143,10 @@ let assemble ~origin ~left_out sections =
 
 let make ~origin ~left_out sections =
   let* sections =
-    map_result
+    Masc_result_list.map
       (fun (item, documents) ->
         let* documents =
-          map_result
+          Masc_result_list.map
             (fun (name, content) -> document ~item ~name ~content ~sha256:(Agent_core_sha256.hex content))
             documents
         in
@@ -254,7 +246,7 @@ let section_of_yojson json =
   | None -> Error (Unknown_item name)
   | Some item ->
     let* rows = list_field ~where:name fields "documents" in
-    let* documents = map_result (document_of_yojson item) rows in
+    let* documents = Masc_result_list.map (document_of_yojson item) rows in
     section item documents
 ;;
 
@@ -297,9 +289,9 @@ let of_yojson json =
   let* base_path = string_field ~where:"origin" origin "base_path" in
   let* config_root = string_field ~where:"origin" origin "config_root" in
   let* rows = list_field ~where fields "items" in
-  let* sections = map_result section_of_yojson rows in
+  let* sections = Masc_result_list.map section_of_yojson rows in
   let* left_out = list_field ~where fields "left_out" in
-  let* left_out = map_result left_out_of_yojson left_out in
+  let* left_out = Masc_result_list.map left_out_of_yojson left_out in
   assemble ~origin:{ masc_version; base_path; config_root } ~left_out sections
 ;;
 

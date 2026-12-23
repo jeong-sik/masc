@@ -80,14 +80,6 @@ let reading_of_found found =
        found)
 ;;
 
-let map_result f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* value = f item in
-      loop (value :: acc) rest
-  in
-  loop [] items
 ;;
 
 let refused item name detail = Refused_document { item; name; detail }
@@ -154,7 +146,7 @@ let read_toml_folder
   let shown name = Filename.basename directory ^ "/" ^ name in
   let* names = names_in ~root directory in
   let* found =
-    map_result
+    Masc_result_list.map
       (fun name ->
         if Fs_compat.is_lock_name name
         then Ok Bookkeeping
@@ -181,7 +173,7 @@ let read_toml_folder
 let rec read_tree ~root ~prefix ~check directory =
   let* names = names_in ~root directory in
   let* files =
-    map_result
+    Masc_result_list.map
       (fun name ->
         let path = Filename.concat directory name in
         let shown = prefix ^ "/" ^ name in
@@ -212,7 +204,7 @@ let below ~prefix path =
 let read_packages ~root ~read_package directory =
   let* names = names_in ~root directory in
   let* found =
-    map_result
+    Masc_result_list.map
       (fun name ->
         let path = Filename.concat directory name in
         match Fs_compat.exact_path_kind ~follow:false path with
@@ -232,7 +224,7 @@ let any_file ~name:(_ : string) (_ : Fs_compat.owned_regular_file_contents) = Ok
    id can hold words of the person who made it. *)
 let reading_of_rows item rows =
   let* judged =
-    map_result
+    Masc_result_list.map
       (fun (keeper, name, content) ->
         match keeper with
         | None -> Ok (Operators, (name, content))
@@ -700,7 +692,7 @@ let read_schedules ~config =
     state.schedules
     |> List.filter (fun (request : Schedule_domain.schedule_request) ->
       not (Schedule_domain.is_terminal request.status))
-    |> map_result (fun (request : Schedule_domain.schedule_request) ->
+    |> Masc_result_list.map (fun (request : Schedule_domain.schedule_request) ->
       let* keeper =
         schedule_keeper ~config request
         |> Result.map_error (refused item request.schedule_id)
@@ -836,7 +828,7 @@ let capture ~config ~masc_version ~bundled_skills items =
   let* place = place ~config ~bundled_skills in
   let { base_path; config_root; keepers_dir; _ } = place in
   let read items =
-    map_result
+    Masc_result_list.map
       (fun item ->
         let* reading = read_item place item in
         Ok (item, reading))

@@ -49,7 +49,7 @@ let scan_signal_page
       let signal_scan_truncated =
         (not exhausted) && kept_len < needed && scan_limit >= effective_cap
       in
-      { paged = kept |> drop offset |> take limit
+      { paged = kept |> List.drop offset |> List.take limit
       ; filtered_out_count = max 0 (raw_len - kept_len)
       ; has_more = kept_len > offset + limit
       ; signal_scan_truncated
@@ -142,7 +142,7 @@ let payload ?config ~reader ~reaction_actor request
                ~exclude_system ~exclude_automation
                ?author_filter ~limit:probe_fetch ()
            in
-           { paged = raw |> drop offset |> take limit
+           { paged = raw |> List.drop offset |> List.take limit
            ; filtered_out_count = 0
            ; has_more = List.length raw > offset + limit
            ; signal_scan_truncated = false

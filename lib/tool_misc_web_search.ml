@@ -352,14 +352,6 @@ let validate_query query =
   else
     Ok normalized
 
-let take_results limit hits =
-  let rec loop remaining acc = function
-    | _ when remaining <= 0 -> List.rev acc
-    | [] -> List.rev acc
-    | hit :: rest -> loop (remaining - 1) (hit :: acc) rest
-  in
-  loop limit [] hits
-
 (* A snippet is the preview a caller picks results by. An [Engine_text] is
    read as the snippet too. The bound sits above the longest snippet an
    engine writes itself, so those pass whole and only engine text is cut.
@@ -507,7 +499,7 @@ let settle_provider_response ~on_ok = function
    normalised under the provider's label. *)
 let response_of_parsed provider ~search_url ~limit parsed =
   let engine = provider_to_string provider in
-  let hits = parsed |> take_results limit |> normalize_hits ~source:engine in
+  let hits = parsed |> List.take limit |> normalize_hits ~source:engine in
   Ok { engine; search_url; hits }
 
 (* One path from a Brave 200 body to a response, shared by [fetch_brave] and
@@ -747,7 +739,7 @@ let search_via_zai ~post ~url ~api_key ~query ~limit =
            in
            let* parsed = parse_zai_search_text text in
            let hits =
-             parsed |> take_results limit
+             parsed |> List.take limit
              |> normalize_hits ~source:(provider_to_string Zai)
            in
            Ok { engine = provider_to_string Zai; search_url; hits })
@@ -794,7 +786,7 @@ let fetch_provider ~host ~query ~limit provider =
       | Ok (search_url, payload) ->
           let* parsed = parse_searxng_json payload in
           let hits =
-            parsed |> take_results limit
+            parsed |> List.take limit
             |> normalize_hits ~source:(provider_to_string Searxng)
           in
           Ok (Hits { engine = provider_to_string Searxng; search_url; hits }))
@@ -1028,7 +1020,7 @@ let simulated_search_impl ~outcomes ~host:_ ~query:_ ~limit =
       Hits
         { engine = provider_name
         ; search_url = "test://" ^ provider_name
-        ; hits = rows |> take_results limit |> normalize_hits ~source:provider_name
+        ; hits = rows |> List.take limit |> normalize_hits ~source:provider_name
         }
     in
     let parsed_body response_of_body body =

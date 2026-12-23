@@ -279,7 +279,7 @@ let search_durable_facts
   let matches = List.rev reversed in
   Ok
     { facts
-    ; matches = (match limit with None -> matches | Some limit -> take limit matches)
+    ; matches = (match limit with None -> matches | Some limit -> List.take limit matches)
     ; total = total_candidates
     ; coverage = Query_match.combine ordinary.coverage source_selection.coverage
     ; verification =
@@ -387,13 +387,13 @@ let answering_absorbed ~answered_by ~query ~limit absorbed =
   let rows =
     Query_match.items selection
     |> List.filter (fun (absorbed : Keeper_memory_left.absorbed) -> not (StringSet.mem absorbed.into answered_by))
-    |> take limit in
+    |> List.take limit in
   rows, selection.coverage
 ;;
 
 let answering_dropped ~query ~limit dropped =
   let selection = Query_match.search ~claim_of:dropped_claim ~query dropped in
-  take limit (Query_match.items selection), selection.coverage
+  List.take limit (Query_match.items selection), selection.coverage
 ;;
 
 let left_guidance =
@@ -487,13 +487,13 @@ let search_history ~config ~(meta : keeper_meta) ~(ctx_work : working_context) ~
     let rec read_traces remaining exact_seen fragment_seen exact_matches
         fragment_matches unreadable_rows unavailable_traces = function
       | [] ->
-        { matches = exact_matches @ take remaining fragment_matches
+        { matches = exact_matches @ List.take remaining fragment_matches
         ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
         }
       | _ when remaining = 0 ->
-        { matches = exact_matches @ take remaining fragment_matches
+        { matches = exact_matches @ List.take remaining fragment_matches
         ; saved_history_unread
         ; unreadable_rows
         ; unavailable_traces = List.rev unavailable_traces
@@ -815,7 +815,7 @@ let keeper_memory_search_with_outcome
         (match current_page_offset ~revision ~count:(List.length matches) ~verification cursor with
          | Error _ as error -> error
          | Ok offset ->
-           let fact_matches = take limit (List.drop offset matches) in
+           let fact_matches = List.take limit (List.drop offset matches) in
            let facts, observations = List.map emitted_fact fact_matches |> List.split in
            let next_offset = offset + List.length fact_matches in
            let truncated = next_offset < List.length matches in
@@ -904,7 +904,7 @@ let keeper_memory_search_with_outcome
              Query_match.search ~file_path_of:all_search_match_file_path
                ~claim_of:all_search_match_text ~query candidates
            in
-           let selected = take limit (Query_match.items selection) in
+           let selected = List.take limit (Query_match.items selection) in
            let facts, observations = List.map emitted_all_match selected |> List.split in
            let coverage = Query_match.combine current_coverage (Query_match.combine left_coverage selection.coverage) in
            let verification_report = report verification in

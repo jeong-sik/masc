@@ -45,6 +45,7 @@
   masc.time_codec
   unix
   yojson
-  masc.json_encode)
+  masc.json_encode
+  masc.result_list)
  (preprocess
   (pps ppx_enumerate)))

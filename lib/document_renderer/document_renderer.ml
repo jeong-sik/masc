@@ -342,17 +342,6 @@ let pages_to_json = function
       ]
 ;;
 
-let decode_list f xs =
-  let* rev =
-    List.fold_left
-      (fun acc item ->
-         let* acc = acc in
-         let* v = f item in
-         Ok (v :: acc))
-      (Ok [])
-      xs
-  in
-  Ok (List.rev rev)
 ;;
 
 let pages_of_json json =
@@ -361,12 +350,12 @@ let pages_of_json json =
   match kind with
   | "from_pdf" ->
     let* raw_boxes = assoc_field fields "boxes" >>= expect_list "boxes" in
-    let* boxes = decode_list page_box_of_json raw_boxes in
+    let* boxes = Masc_result_list.map page_box_of_json raw_boxes in
     let* first = assoc_field fields "first" >>= page_image_of_json in
     Ok (From_pdf { boxes; first })
   | "prerendered" ->
     let* raw_images = assoc_field fields "images" >>= expect_list "images" in
-    let* images = decode_list page_image_of_json raw_images in
+    let* images = Masc_result_list.map page_image_of_json raw_images in
     Ok (Prerendered { images })
   | other -> Error ("unknown pages kind: " ^ other)
 ;;
@@ -802,7 +791,7 @@ let validate_render_tar ~source_sha256 ~renderer ~format archive =
           |> Result.map_error (fun m -> Output_invalid m)
         in
         let* boxes =
-          decode_list page_box_of_json raw_boxes
+          Masc_result_list.map page_box_of_json raw_boxes
           |> Result.map_error (fun m -> Output_invalid m)
         in
         let* first_bytes =

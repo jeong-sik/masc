@@ -947,13 +947,6 @@ let compare_search_hit (a : search_hit) (b : search_hit) =
   | c -> c
 ;;
 
-let take_prefix n xs =
-  let rec loop k acc = function
-    | [] -> List.rev acc
-    | _ when k <= 0 -> List.rev acc
-    | x :: rest -> loop (k - 1) (x :: acc) rest
-  in
-  loop n [] xs
 ;;
 
 let max_search_query_bytes = 2_048
@@ -1048,7 +1041,7 @@ let search_fts ~base_path ~query ~limit =
                      then loop acc
                      else loop ({ entry_type; target_id; title; body; score } :: acc))
                    else if rc = Sqlite3.Rc.DONE
-                   then Ok (List.rev acc |> take_prefix limit)
+                   then Ok (List.rev acc |> List.take limit)
                    else Error (sqlite_err db "search world_memory_fts")
                  in
                  loop [])
@@ -1117,7 +1110,7 @@ let search_fts ~base_path ~query ~limit =
                          :: acc)
                     else loop acc))
                 else if rc = Sqlite3.Rc.DONE
-                then Ok (List.sort compare_search_hit acc |> take_prefix limit)
+                then Ok (List.sort compare_search_hit acc |> List.take limit)
                 else Error (sqlite_err db "search world_memory_fts short")
               in
               loop [])
@@ -1198,7 +1191,7 @@ let search_fts ~base_path ~query ~limit =
                       loop ({ entry_type; target_id; title; body; score } :: acc))
                     else loop acc))
                 else if rc = Sqlite3.Rc.DONE
-                then Ok (List.sort compare_search_hit acc |> take_prefix limit)
+                then Ok (List.sort compare_search_hit acc |> List.take limit)
                 else Error (sqlite_err db "search world_memory_fts mixed")
               in
               loop []))
@@ -2345,7 +2338,7 @@ let compile_digest_content ~facts ~entries =
     sorted_entries
     |> List.concat_map (fun (e : index_entry) -> e.facets)
     |> List.sort_uniq String.compare
-    |> take_prefix 12
+    |> List.take 12
   in
   let resource_summary =
     let facet_note =
@@ -2616,7 +2609,7 @@ let union_facets_preserving_existing ~existing ~incoming =
     incoming
     |> List.filter (fun f -> not (Set_util.StringSet.mem f existing_set))
     |> List.sort_uniq String.compare
-    |> take_prefix remaining
+    |> List.take remaining
   in
   List.sort_uniq String.compare (existing_sorted @ extras)
 ;;

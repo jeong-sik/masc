@@ -187,7 +187,7 @@ let attempts ~store ~verification_id ~installation_id ~package_id =
   else
     let* records =
       as_load_error (Owner.load_chain ~store ~scope ~request_id_at:(attempt_key ~verification_id)) in
-    as_corrupt (Lane_addon_json.traverse (retained_of_record ~installation_id ~package_id) records)
+    as_corrupt (Masc_result_list.map (retained_of_record ~installation_id ~package_id) records)
 
 let advance_events_with ~publish ~store retained events =
   match publish ~store ~expected:retained.record ~events with
@@ -596,7 +596,7 @@ let keep_pending ~terminal_pending attempts =
       | Subdividing _ | Subdivided _ -> Ok false in
     if pending then Some retained else None
   in
-  as_corrupt (Lane_addon_json.traverse keep attempts) |> Result.map (List.filter_map Fun.id)
+  as_corrupt (Masc_result_list.map keep attempts) |> Result.map (List.filter_map Fun.id)
 
 type recovery = { pending : retained list; unreadable : (string * load_error) list }
 

@@ -50,9 +50,6 @@ let visible_change = function
   | Shared_edge _ | Shared_index | Shared_digest -> true
 ;;
 
-let rec take n = function
-  | x :: rest when n > 0 -> x :: take (n - 1) rest
-  | _ :: _ | [] -> []
 ;;
 
 let log_of_events snapshot events max_seq =
@@ -61,7 +58,7 @@ let log_of_events snapshot events max_seq =
   let recent =
     visible
     |> List.rev
-    |> take recent_limit
+    |> List.take recent_limit
     |> List.map (fun (ev : World_memory_types.change_event) ->
       { seq = ev.seq
       ; kind = ev.kind

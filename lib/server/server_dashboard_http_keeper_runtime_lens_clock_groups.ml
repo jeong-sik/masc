@@ -190,10 +190,8 @@ let clock_group_jsons scan =
   | `List groups -> groups
   | _ -> []
 
-let take_n = List.take
-
 let preview_values values =
-  let first = take_n 4 values in
+  let first = List.take 4 values in
   let suffix = if List.length values > List.length first then [ "..." ] else [] in
   String.concat ", " (first @ suffix)
 

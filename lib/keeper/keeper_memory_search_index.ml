@@ -140,13 +140,6 @@ let compare_hit (oa, sa) (ob, sb) =
   | c -> c
 ;;
 
-let take_prefix limit items =
-  let rec loop acc left = function
-    | [] -> List.rev acc
-    | _ when left <= 0 -> List.rev acc
-    | x :: rest -> loop (x :: acc) (left - 1) rest
-  in
-  loop [] limit items
 ;;
 
 let column_opt_double statement col =
@@ -304,7 +297,7 @@ let search db ~(memo : short_term_rows) ~filter compiled =
     Ok
       (match filter with
        | All_rows -> sorted
-       | Excluding { owner = (_ : string); limit } -> take_prefix limit sorted)
+       | Excluding { owner = (_ : string); limit } -> List.take limit sorted)
 ;;
 
 let create_table db texts =
@@ -798,7 +791,7 @@ let query_persistent_db db ~query ~limit =
                    | c -> c)
                 acc
             in
-            Ok (take_prefix limit sorted))
+            Ok (List.take limit sorted))
         else Error (sqlite_error db "search persistent memory")
       in
       collect [])

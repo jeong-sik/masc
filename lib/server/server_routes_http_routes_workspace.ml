@@ -1407,10 +1407,6 @@ let utf8_lossy_prefix ~max_bytes text =
   go 0;
   Buffer.contents out
 
-let rec take_first count = function
-  | item :: rest when count > 0 -> item :: take_first (count - 1) rest
-  | _ :: _ | [] -> []
-
 let workspace_search ~base ~path ~query ~ignore_case =
   let open Result.Syntax in
   if not (search_query_is_valid query) then Error Search_invalid_query
@@ -1460,7 +1456,7 @@ let workspace_search ~base ~path ~query ~ignore_case =
             in
             Ok
               { search_root = rel_under base root
-              ; search_matches = take_first search_result_matches readable
+              ; search_matches = List.take search_result_matches readable
               ; search_truncated =
                   found.gr_truncated || List.length readable > search_result_matches
               }
@@ -1586,7 +1582,7 @@ let sandbox_search_answer ~base (found : Keeper_sandbox_tree_search.found) =
     in
     Ok
       { search_root = String.concat "/" found.checkout
-      ; search_matches = take_first search_result_matches readable
+      ; search_matches = List.take search_result_matches readable
       ; search_truncated =
           found.result.gr_truncated || List.length readable > search_result_matches
       }

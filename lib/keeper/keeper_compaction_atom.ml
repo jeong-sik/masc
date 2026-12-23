@@ -85,14 +85,6 @@ let nonnegative_of_json ~field = function
   | _ -> Error (Printf.sprintf "%s must be a non-negative integer" field)
 ;;
 
-let decode_list decode items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* decoded = decode item in
-      loop (decoded :: acc) rest
-  in
-  loop [] items
 ;;
 
 let name_to_json = function
@@ -166,7 +158,7 @@ let coverage_of_json = function
          | `Null -> Ok None
          | json -> Result.map Option.some (through_of_json json)
        in
-       let* beyond = decode_list name_of_json beyond in
+       let* beyond = Masc_result_list.map name_of_json beyond in
        Ok { through; beyond }
      | _ -> Error "expected beyond and through")
   | _ -> Error "expected a JSON object for coverage"

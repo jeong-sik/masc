@@ -2,6 +2,26 @@
     Queue admission and wake hints do not acknowledge the result and never
     execute tools. Only a completed consumer owns the exact ACK. *)
 
+type automatic_wakes
+
+val automatic_wakes :
+  base_path:string -> keeper_name:string -> (automatic_wakes, string) result
+(** One intake view of unowned results and their wake eligibility. *)
+
+val eligible : automatic_wakes -> receipt_id:string -> bool
+
+val selected_result : Keeper_event_queue_state.pending_selection -> string option
+(** The result ID of a tool-result hint, if this selection is one. *)
+
+val after_failure :
+  entry:Keeper_registry.registry_entry ->
+  route:Keeper_runtime_failure_route.route ->
+  selections:Keeper_event_queue_state.pending_selection list ->
+  (unit, string) result
+(** For an attempted effect, stop only this lane's selected tool results
+    from opening another turn by themselves. The delivery authority stays
+    with the outbox. New input and a fresh lane can still read it. *)
+
 (** Why [notify] did not finish. *)
 type notify_error =
   | Intake_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
@@ -15,16 +35,19 @@ val notify_error_to_string : notify_error -> string
 val notify : base_path:string -> keeper_name:string -> (unit, notify_error) result
 (** Read the authoritative outbox, durably enqueue pointer-only notifications
     with pending/outbox deduplication, then hint the existing live owner.
-    Failed provider turns may be notified again while receipts remain unread.
+    An unread receipt may be notified again unless an attempted effect in
+    its turn put that particular wake on hold for review.
     An absent/paused owner is never started or unpaused. Recovery currently
     requires a nonempty resolved route: every reachable candidate must
     deliver original result context. Unavailable and unknown routes
     retain receipts without initiating model turns that cannot consume them.
     A receipt that an unsettled execution owns gets no stimulus; the Owner is
-    told it arrived ({!Keeper_receipt_wait_resolution.arrived}). One durable intake covers
-    the snapshot and all queue writes. A shutdown hold refuses that intake
-    before reading the receipts. The live hint and Owner notification run
-    after releasing the intake. *)
+    told it arrived ({!Keeper_receipt_wait_resolution.arrived}). One durable
+    intake covers the stored name, the snapshot and all queue writes. A
+    shutdown hold refuses that intake before reading the receipts, and then
+    neither the live hint nor the Owner's notice follows. Both run after the
+    intake is released. A failed queue write does not hold back the Owner's
+    notice. *)
 
 type receipt_route =
   | Route_ready

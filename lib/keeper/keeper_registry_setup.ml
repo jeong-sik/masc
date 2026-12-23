@@ -571,6 +571,7 @@ let register_with_state_result
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
+    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None
@@ -891,6 +892,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
+    ; held_result_wakes = Atomic.make Set_util.StringSet.empty
     ; started_at = Time_compat.now ()
     ; egress_proxy_port = Atomic.make None
     ; egress_proxy_auth = Atomic.make None

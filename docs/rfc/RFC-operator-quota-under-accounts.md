@@ -49,7 +49,7 @@ related: ["a-restarted-server-reads-the-stored-usage-reports", "#53911", "#56432
 
 ### 2.1 다계정이 모든 서버의 모양이 됐다
 
-`server_accounts.ml:660` 이 서버 시작 때 `Runtime_account_access.Multi_account` 를 publish 한다. #56530 뒤로 서버에는 다른 모양이 없다. `Host_tool` 은 CLI 도구(`bin/masc_cli_antigravity.ml`, `bin/fusion_run.ml` 등)만 publish 한다. 그래서 서버 프로세스에서 `is_multi_account ()` 는 늘 참이다.
+`server_accounts.ml:660` 이 서버 시작 때 `Runtime_account_access.Multi_account` 를 publish 한다. #56530 뒤로 서버에는 다른 모양이 없다. `Host_tool` 은 CLI 도구(`bin/masc_cli_antigravity.ml` 등)만 publish 한다. 그래서 서버 프로세스에서 `is_multi_account ()` 는 늘 참이다.
 
 ### 2.2 세 자리가 운영자 계정도 사람 계정처럼 다룬다
 

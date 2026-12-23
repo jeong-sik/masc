@@ -96,8 +96,7 @@ let compute_input ~base_dir ~sw ~net ~policy ~topology ~producer ~run_id ~prompt
     Compute_denied reason
   | Ok () ->
     (* 요청의 명단을 얹은 preset 을 이 실행의 모든 자리(panel, judge, 1차 judge)가
-       쓴다. masc_fusion 도구는 제출할 때 같은 함수로 검사하고, bin/fusion_run 처럼
-       이 함수를 바로 부르는 쪽은 여기서 처음 검사받는다. *)
+       쓴다. *)
     (match
        Fusion_policy.effective_preset ~policy ~preset:requested_preset
          ~roster:roster

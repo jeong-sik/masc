@@ -346,12 +346,6 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
   - 셸 출력(`/api/v1/dashboard/execute-output/:keeper`, `lib/server/server_routes_http_routes_dashboard.ml:146`).
 - 도구 결과에 비밀값이 섞이면 풀 전체가 본다. 설정 주석, 사람 Keeper 스위치 설명, changelog 에 이것을 적는다.
 - Keeper composite 의 `secret_projection` 도 같은 판정을 따른다. 이 칸은 비밀값 없이 env 이름과 비밀 폴더·파일 mount 경로를 싣는다(`lib/keeper/keeper_secret_projection.ml:420`). 운영자가 정했다(2026-12-04).
-- fusion run 목록과 상세(`/api/v1/dashboard/fusion-runs`)도 같은 판정을 따른다. 운영자가 정했다(2026-12-04).
-  - 부른 사람이 `Private_read` 로 읽지 못하는 Keeper 의 run 은 목록에 없다.
-  - 그런 run 의 상세는 registry 에 없는 run 과 같은 404 로 답한다. 보드 기록은 붙이지 않는다(`lib/server/server_dashboard_fusion_run_projection.ml`).
-  - 목록도 registry 에 남은 run 의 보드 기록을 지난 기록으로 싣지 않는다. 그래서 목록과 상세가 같은 답을 한다.
-  - registry 에 없는 지난 run 의 보드 기록은 보드 규칙을 따른다.
-  - 목록의 replay 수(읽은 줄, 깨진 줄, 버린 run)는 모든 Keeper 를 합친 수다. Keeper 의 내용이 없어서 모두에게 그대로 보인다.
 
 #### 운영자 Keeper — 설치 설정
 
@@ -503,14 +497,13 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | `Resolves_keeper` | 실행할 행동마다. 메시지는 `Private_mutate`, 진단은 `Private_read` 다. 복구는 Keeper 를 내렸다 다시 켜므로 `masc_keeper_up` 처럼 `Operator_admin` 이다 | `masc_operator_confirm` |
 | `Resolves_keeper` | 사람 Keeper 한 명만 읽는 인스턴스면 그 Keeper 에 판정한다(D6). 읽는 도구는 `Private_read`, 움직이는 도구는 `Private_mutate` 다 | 읽기: `masc_lane_observe`, `masc_lane_action_status`, `masc_lane_updates`. 움직이기: `masc_lane_attach`, `masc_lane_detach`, `masc_lane_act`, `masc_schedule_lane_act_create`, `masc_schedule_lane_act_update` |
 | `Carries_keepers` | 못 읽는 Keeper 의 행을 뺀다(`Private_read`) | `masc_keeper_waiting_inventory`, `masc_schedule_list`, `masc_lane_inspect`·`masc_lane_slice` 의 인스턴스 행, world memory 의 claims·facts·log resource |
-| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다. `masc://events` 의 fusion 결정 `reason` |
+| `Carries_keepers` | 행은 남기고 원문 칸을 뺀다(`Private_read`) | `masc_keeper_status`: 도는지, 언제 돌았는지, 어떻게 맞췄는지만 답하고 뺀 칸의 이름을 `withheld` 로 알린다. 원문이 실리는 칸이 여럿이고 늘어나서, 뺄 칸이 아니라 남길 칸을 적는다. `/api/v1/gate/keeper-status`·`/api/v1/gate/keeper-sandbox-status` 도 같은 답이다 |
 | `Carries_keepers` | 행은 남기고 설정·호스트 경로 칸을 뺀다(`Sandbox_or_stop`) | `masc_keeper_audit`, `masc_keeper_status` 의 `sandbox_live`·`execution_context`·`history_internal`·`evidence_dir` |
 | `Carries_keepers` | 선물은 막지 않는다. 받는 Keeper 를 못 읽으면 답에서 그 잔액(`to_balance_milli`)을 뺀다(`Private_read`) | `keeper_candle_gift` |
 
 - `masc_keeper_waiting_inventory` 의 운영자 확인 행은 `CanAdmin` 을 가진 자격만 싣는다. 확인 도구가 `CanAdmin` 이라서다.
 - `masc_keeper_status`·`masc_keeper_audit` 의 `name`(·`names`)은 고르는 인자가 아니라 거르는 인자다. executor 는 이 이름으로 부름 전체를 거절하지 않는다.
 - `masc_keeper_delegate_*` 는 지금도 맡긴 사람만 자기 일을 본다. D7 의 판정은 그 위에 더한다.
-- `masc://events` 의 fusion 결정은 fusion run 목록과 같은 규칙을 따른다(D6).
 
 #### 운영자 Keeper 를 다루는 PAT 효과
 
@@ -668,7 +661,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 2 | 보내는 곳이 모두 주제를 단다. 옛 보내기 함수와 옛 훅 타입을 지운다. 데이터셋 사건이 주제를 고른다 | `Sse.broadcast*` 를 부르는 41개 파일과 훅을 부르는 곳 | `test/test_server_login_http.ml` 의 Observer·Presence 세션 시험 |
 | 3 | 브리지가 주제로 거른다. 이름 목록, `event_keeper_name_of`, `Account_observers` 를 지운다 | `lib/sse.{ml,mli}`, 브리지, 사람 Keeper 미리보기 턴 | `check_sse` 표 |
 | 4 | 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣는다. 실행 화면 행은 싣지 않는다(D5) | `lib/operator/operator_view_private_fields.{ml,mli}`(새 파일), `lib/operator/operator_control_snapshot.ml`, `lib/operator/operator_control_snapshot_tool_audit.{ml,mli}`, `lib/dashboard/dashboard_execution_builders.ml` | `test/test_server_dashboard_operator_snapshot_flow.ml`(Admin 의 `/api/v1/operator` 와 SSE 로 내는 요약), `test/test_dashboard_continuity_briefs.ml`(실행 화면 행) |
-| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. fusion run 목록과 상세도 run 의 Keeper 로 거른다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값), `lib/server/server_dashboard_fusion_run_projection.ml` | `test/test_dashboard_fusion_run_projection.ml`(fusion run) |
+| 5 | 공유 풀 판정과 운영자 Keeper 설정. `check_keeper_access` 가 범위마다 풀을 본다. `[keeper_readers] operator_keepers` 를 runtime 설정과 같이 싣고 저장할 때 검사한다(D6) | `lib/server/server_auth_context.{ml,mli}`, `lib/auth_gate.mli`(`holds` 내보내기), `config/runtime.toml`, 설정 모듈 `lib/runtime/runtime_keeper_readers.{ml,mli}`, `lib/runtime/runtime_toml.ml`(읽기와 저장 검사), `lib/runtime/runtime.ml`(실린 값) | — |
 | 6 | 사람 Keeper 스위치. Keeper 기록의 `readers`, `Readers_set` 사건, 주인이 쓰는 HTTP·MCP·대시보드 길, 주인 상태 판정(D6) | `lib/auth/authz_keeper_event.{ml,mli}`, `lib/auth/authz_keeper_state.{ml,mli}`, `lib/auth/authz_keeper.{ml,mli}`, `lib/server/server_auth_context.ml`, `lib/auth_preview_keeper.ml`, `lib/server/server_person_mcp.ml`, 대시보드 개인 Keeper 화면 | `test/test_authz_state.ml`(주인만 쓴다), `test/test_server_login_http.ml`(MCP 도구와 HTTP 길), `test/test_dashboard_execute_output.ml`(주인이 빼면 셸 출력 스트림이 닫힌다) |
 | 7 | PAT 효과 `Manage_operator_keeper`. 판정은 범위가 이 효과를 이름으로 적었을 때만 센다. PAT 를 만드는 길은 Admin 세션에만 이 효과를 준다. `check_keeper_access` 가 운영자 Keeper 에서 이 효과를 Admin 세션처럼 본다. `masc mcp-config` 가 이 효과를 넣는다. 대시보드 토큰 목록이 새 라벨을 읽는다(D7) | `lib/auth/authz_types.{ml,mli}`, `lib/auth/authz_scope_body.ml`, `lib/auth/login_pat_routes.ml`, `lib/auth/authz_local_operator.{ml,mli}`, `lib/server/server_auth_context.ml`, `dashboard/src/accounts/tokens-wire.ts` | PAT 발급(Admin 세션만 이 효과), `all` PAT 에는 효과가 없다, 효과를 든 PAT 와 효과 없는 PAT 의 판정, 주인을 Member 로 내린 뒤의 판정, `Manage_own_keeper` 가 없는 PAT 의 턴을 chat/stream 과 AG-UI 가 거절한다 |
 | 8a | 범위 타입은 도구 목록 아래의 작은 라이브러리 `masc.keeper_access_scope` 에, 부른 쪽 값 넷과 판정은 `masc` 의 `Keeper_access` 에 둔다. `Auth_gate.role_of` 를 내보낸다. HTTP 길은 그대로 `Server_auth_context` 로 묻는다(D7) | `lib/keeper_access_scope/`, `lib/keeper_access.{ml,mli}`, `lib/auth_gate.mli`, `lib/dune`, `lib/server/server_auth_context.{ml,mli}`, `lib/server/server_auth_gate_wrappers.ml` | 없음 |

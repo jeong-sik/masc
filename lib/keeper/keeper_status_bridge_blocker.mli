@@ -19,6 +19,7 @@ type runtime_blocker_class =
   | Blocked_by_turn_failures
   | Blocked_by_runtime_exhaustion
   | Blocked_by_provider_runtime_error
+  | Blocked_by_effect_review
   | Blocked_by_turn_configuration_error
   | Blocked_by_unresolved_fiber
   | Blocked_by_exception
@@ -28,26 +29,33 @@ type runtime_blocker_class =
 val runtime_blocker_class_to_string : runtime_blocker_class -> string
 (** The [runtime_blocker_class] label the status JSON carries. Readers in
     this process take the variant from {!Keeper_status_bridge.runtime_blocker_surface_opt}
-    instead of parsing this label back. {!all_of_runtime_blocker_class} is
-    checked against [dashboard/src/api/fixtures/runtime-blocker-classes.json]
-    (in [test_runtime_blocker_classification.ml]), so a label added, renamed or
-    removed here fails a test until the fixture changes with it. *)
+    instead of parsing this label back. *)
 
 val all_of_runtime_blocker_class : runtime_blocker_class list
 (** Every class, in declaration order. *)
 
-(** [summary] is lazy: the [turn_failures] summary reads the receipt store,
-    and callers that only need [blocker_class] never force it.
-    [signature] is the machine-readable wire the summary replaced, when the
-    summary is a human sentence written for one known arm (the fenced empty
-    assistant turn): the wire kind and cause text a log search keys on. It
-    is [None] wherever the summary already leads with the machine wire, so
-    a reader never has to choose between the two fields. *)
+type diagnostic =
+  | Provider_signature of string
+  | Effect_review of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : string
+      ; detail : string option
+      }
+
+(** Only forcing [summary] can read the durable receipt store. *)
 type runtime_blocker_surface = {
   blocker_class : runtime_blocker_class;
   summary : string Lazy.t;
-  signature : string option;
+  diagnostic : diagnostic option;
 }
+
+val runtime_blocker_signature : runtime_blocker_surface -> string option
+(** The original log signature when a sentence replaced the diagnostic. *)
+
+val effect_review_blocker :
+  reason:Keeper_terminal_reason.effect_review_reason ->
+  code:string -> detail:string option -> runtime_id:string option -> runtime_blocker_surface
+(** The current review keeps the typed cause and the original diagnostic code. *)
 
 (** [latest_receipt] is read only for [Turn_consecutive_failures], whose
     count carries no cause; the summary then names the newest receipt's
@@ -90,6 +98,9 @@ val owner_of_class : runtime_blocker_class -> fault_owner
 val reason_spends_the_runtime :
   Keeper_execution_receipt.operator_disposition_reason -> bool
 
+val receipt_waits_on_person : Keeper_execution_receipt.operator_disposition option -> bool
+(** A verified decision requires operator intervention or has exhausted its runtime. *)
+
 (** [disposition] is the newest receipt's disposition kind and reason, when
     the receipt names them. A kind only a person resolves, or a reason that
     says the runtime is spent, turns a fault the next attempt would clear
@@ -109,6 +120,7 @@ val attention_of_blocker :
     [{"state":"blocked","summary":…}]: the [attention] field of a Keeper
     row. Forces the summary only for [Attention_blocked]. *)
 val attention_to_yojson : attention -> Yojson.Safe.t
+
 (** The blocker a Keeper shows while its execution lane did not deliver the
     last probe or request. [endpoint] and [detail] are what
     {!Keeper_sandbox_remote.Lane_failed} carries. *)

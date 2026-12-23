@@ -2661,6 +2661,54 @@ let register_restart ~base_path name meta =
   | Error (_ : Masc.Keeper_registry.register_restarting_error) -> Refused_otherwise
 ;;
 
+let test_registered_queue_publishes_committed_priority () =
+  Eio_main.run @@ fun _ ->
+  with_temp_dir "keeper-commit-priority" (fun base_path ->
+    let base_path = Unix.realpath base_path in
+    let keeper_name = "commit-priority" in
+    let require = function Ok value -> value | Error detail -> Alcotest.fail detail in
+    (match register_offline ~base_path keeper_name (registration_meta keeper_name) with
+     | Registered -> ()
+     | Refused_queue_unavailable | Refused_otherwise -> Alcotest.fail "registration refused");
+    let enqueue source =
+      require (Registry_event_queue.enqueue_durable_result ~base_path keeper_name source)
+    in
+    let resolution : Queue.hitl_resolution =
+      { approval_id = "approved"; decision = Hitl_approved
+      ; channel = Keeper_continuation_channel.unrouted "priority test" }
+    in
+    let urgent : Queue.stimulus =
+      { post_id = Queue.hitl_resolution_post_id resolution
+      ; urgency = Immediate; arrived_at = 2.; payload = Hitl_resolved resolution }
+    in
+    enqueue (stimulus "older" 1.);
+    enqueue urgent;
+    let check_published () =
+      let durable = require (Persistence.load_result ~base_path ~keeper_name) in
+      let registered = require (Registry_event_queue.snapshot_result ~base_path keeper_name) in
+      Alcotest.(check (list string)) "resolution precedes older normal work"
+        [ urgent.post_id; "older" ] (post_ids durable);
+      Alcotest.(check (list string)) "the live queue follows the committed order"
+        (post_ids durable) (post_ids registered);
+      List.iter
+        (fun queue ->
+           match Queue.peek queue with
+           | Some source when Queue.stimulus_identity_equal source urgent -> ()
+           | Some _ | None -> Alcotest.fail "the original decision was replaced")
+        [ durable; registered ]
+    in
+    check_published ();
+    enqueue urgent;
+    check_published ();
+    let conflict =
+      { urgent with payload = Hitl_resolved { resolution with decision = Hitl_rejected "later" } }
+    in
+    Alcotest.(check bool) "reject a different decision with the same id" true
+      (Result.is_error
+         (Registry_event_queue.enqueue_durable_result ~base_path keeper_name conflict));
+    check_published ())
+;;
+
 let check_registration_sees_a_commit_before_its_install ~label ~with_prior register =
   Eio_main.run @@ fun env ->
   with_temp_dir ("keeper-registration-race-" ^ label) (fun base_path ->
@@ -3287,6 +3335,8 @@ let () =
     [ ( "registration"
       , [ Alcotest.test_case "a commit before the install reaches the entry" `Quick
             test_registration_sees_a_commit_before_its_install
+        ; Alcotest.test_case "publish committed urgency on delivery and replay" `Quick
+            test_registered_queue_publishes_committed_priority
         ; Alcotest.test_case "a commit before a restart install reaches the entry" `Quick
             test_restart_registration_sees_a_commit_before_its_install
         ] )

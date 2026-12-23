@@ -158,8 +158,7 @@ type roster_ready_row =
   ; rr_attention : attention
   ; rr_runtime_lane_observation_json : string option
   ; rr_runtime_path_rest : path_rest
-  ; rr_operator_disposition : string option
-  ; rr_operator_disposition_reason : string option
+  ; rr_actions : Keeper_execution_receipt.operator_actions
   ; rr_failing_since : float option
   ; rr_turn_failure_streak : turn_failure_streak option
   ; rr_recent_turns : recent_turns option
@@ -585,15 +584,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
                   (Keeper_execution_receipt.runtime_lane_observation_to_yojson observation))
               ready.runtime_lane
         ; rr_runtime_path_rest = path_rest_of_reading ready.path_rest
-        ; rr_operator_disposition =
-            Option.map
-              (fun (kind, _) -> Keeper_execution_receipt.operator_disposition_kind_to_string kind)
-              ready.disposition
-        ; rr_operator_disposition_reason =
-            Option.map
-              (fun (_, reason) ->
-                Keeper_execution_receipt.operator_disposition_reason_to_string reason)
-              ready.disposition
+        ; rr_actions = ready.actions
         ; rr_failing_since = Option.map finite ready.failing_since
         ; rr_turn_failure_streak =
             Option.map
@@ -1020,6 +1011,29 @@ let keeper_typ types = types.keeper_typ
 let keeper_as_node types = types.keeper_as_node
 
 let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snapshot_typ () =
+  let module Receipt = Keeper_execution_receipt in
+  let receipt_enum name wire values =
+    Schema.enum name
+      ~values:(List.map (fun value ->
+        Schema.enum_value (String.uppercase_ascii (wire value)) ~value) values)
+  in
+  let receipt_kind =
+    receipt_enum "KeeperReceiptDispositionKind"
+      Receipt.operator_disposition_kind_to_string Receipt.all_of_operator_disposition_kind
+  in
+  let receipt_reason =
+    receipt_enum "KeeperReceiptDispositionReason"
+      Receipt.operator_disposition_reason_to_string Receipt.all_of_operator_disposition_reason
+  in
+  let receipt_disposition =
+    Schema.obj "KeeperReceiptDisposition"
+      ~fields:
+        [ Schema.field "kind" ~typ:(Schema.non_null receipt_kind) ~args:Arg.[]
+            ~resolve:(fun _ (kind, _) -> kind)
+        ; Schema.field "reason" ~typ:(Schema.non_null receipt_reason) ~args:Arg.[]
+            ~resolve:(fun _ (_, reason) -> reason)
+        ]
+  in
   let ownership_kind_enum =
     Schema.enum "KeeperOwnershipKind"
       ~values:
@@ -1512,12 +1526,19 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
         ; Schema.field "operatorDisposition"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_operator_disposition)
+            ~resolve:(fun _ (r : roster_ready_row) ->
+              Option.map (fun (kind, _) -> Receipt.operator_disposition_kind_to_string kind)
+                r.rr_actions.effective)
         ; Schema.field "operatorDispositionReason"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
-              r.rr_operator_disposition_reason)
+              Option.map (fun (_, reason) -> Receipt.operator_disposition_reason_to_string reason)
+                r.rr_actions.effective)
+        ; Schema.field "receiptDisposition"
+            ~typ:receipt_disposition
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_actions.recorded)
         ; Schema.field "failingSince"
             ~typ:Schema.float
             ~args:Arg.[]

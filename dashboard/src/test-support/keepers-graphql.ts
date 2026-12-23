@@ -209,6 +209,11 @@ function toGqlKeeperRosterRow(raw: unknown): Record<string, unknown> {
     runtimePathRest: toPathRest(r.runtime_path_rest),
     operatorDisposition: typeof r.operator_disposition === 'string' ? r.operator_disposition : null,
     operatorDispositionReason: typeof r.operator_disposition_reason === 'string' ? r.operator_disposition_reason : null,
+    receiptDisposition: isRecord(r.receipt_disposition)
+      && typeof r.receipt_disposition.kind === 'string'
+      && typeof r.receipt_disposition.reason === 'string'
+      ? { kind: r.receipt_disposition.kind.toUpperCase(), reason: r.receipt_disposition.reason.toUpperCase() }
+      : null,
     failingSince: typeof r.failing_since === 'number' ? r.failing_since : null,
     nextAction: typeof r.next_action === 'string' ? r.next_action : null,
     turnFailureStreak: streak,

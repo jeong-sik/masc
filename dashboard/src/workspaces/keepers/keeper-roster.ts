@@ -41,7 +41,7 @@ import {
   needsRosterAttention,
   observeRosterContextPct,
 } from './keepers-api'
-import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
+import { KEEPER_RETRYING_LABEL, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { withObservedTurn, type FleetTurnPreviews } from './fleet-turn-previews'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBrief } from './turn-doing'
 import { otherCallsLabel } from './turn-open-work'
@@ -484,10 +484,6 @@ export function KeeperRoster(props: KeeperRosterProps) {
                         live=${!turnsObservation.stale}
                       />${' · '}</span>`
                     : null
-                  const actionableDisposition =
-                    k.operator_disposition && k.operator_disposition !== 'pass'
-                      ? k.operator_disposition
-                      : null
                   const channels = channelsOf(channelBindings, k.name)
                   const services = identityConnectionsOf(identityConnections, k.name)
                   const addons = addonMarksOf(addonSubscriptions, k.name, addonDeclarations)
@@ -500,7 +496,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                             ? `${k.turns_24h}턴`
                             : '없음')
                       : mode === 'attention' && failing
-                        ? `⚠ ${actionableDisposition ?? keeperHealthLabel(k.health)}`
+                        ? `⚠ ${keeperOperatorAction(k)?.label ?? keeperHealthLabel(k.health)}`
                         : mode === 'attention' && resting
                           ? '⏸ 휴식'
                           : k.group === null

@@ -1,6 +1,6 @@
 (** Keeper lifecycle phase variant + bijection helpers. *)
 
-type phase =
+type phase = Keeper_state_machine_laws.phase =
   | Offline
   | Running
   | Draining

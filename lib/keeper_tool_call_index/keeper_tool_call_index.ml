@@ -1286,17 +1286,21 @@ let collect_locations store stmt =
   loop []
 ;;
 
+let select_with_stmt store stmt ~keeper_name ~n =
+  let* () =
+    match keeper_name with
+    | Some name ->
+      let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
+      bind_int store.db ~operation:"bind select" stmt 2 n
+    | None -> bind_int store.db ~operation:"bind select" stmt 1 n
+  in
+  collect_locations store stmt
+;;
+
 let select_locations store ~keeper_name ~n =
   let filtered = Option.is_some keeper_name in
   with_stmt store.db ~operation:"select rows" (select_sql ~filtered) (fun stmt ->
-    let* () =
-      match keeper_name with
-      | Some name ->
-        let* () = bind_text store.db ~operation:"bind select" stmt 1 name in
-        bind_int store.db ~operation:"bind select" stmt 2 n
-      | None -> bind_int store.db ~operation:"bind select" stmt 1 n
-    in
-    collect_locations store stmt)
+    select_with_stmt store stmt ~keeper_name ~n)
 ;;
 
 (* The oldest row the index still holds, across every Keeper: retention
@@ -1387,6 +1391,18 @@ let select_identity_locations ~sql store ~keeper_name ~identities =
 (* Each row is read, checked and handed to [f] before the next one is read,
    so a caller that keeps only a small projection never holds the parsed
    bodies of the whole selection at once. *)
+(* An exception in a caller's projection says nothing about ledger
+   integrity. Keep it out of the storage retry and index rebuild path. *)
+exception Projection_raised of exn * Printexc.raw_backtrace
+
+let project_row f location json =
+  match f location json with
+  | value -> value
+  | exception ((Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _) as exn) ->
+    let trace = Printexc.get_raw_backtrace () in
+    raise_notrace (Projection_raised (exn, trace))
+;;
+
 let map_locations ~files ~f locations =
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
@@ -1406,7 +1422,7 @@ let map_locations ~files ~f locations =
       if String.length line = length
          && keeper_of_row json = Some keeper && ts_of_row json = Some ts
          && execution_id_of_row json = execution_id
-      then loop (match f location json with Some value -> value :: acc | None -> acc) rest
+      then loop (match project_row f location json with Some value -> value :: acc | None -> acc) rest
       else Error ("indexed ledger row no longer matches its identity: " ^ path)
   in
   loop [] locations
@@ -1496,10 +1512,34 @@ let with_index_opt ~on_scan ~store:ledger ~read =
         match attempt () with
         | Ok _ as result -> result
         | Error detail as error -> discard ~because:detail; error
-    with Continuity_unavailable detail -> Error detail)
+    with
+    | Continuity_unavailable detail -> Error detail
+    | Projection_raised (exn, trace) -> Printexc.raise_with_backtrace exn trace)
 ;;
 
 let with_index ~store ~read = with_index_opt ~on_scan:None ~store ~read
+
+let latest_by_keeper ~store ~keeper_names ~project =
+  match List.sort_uniq String.compare keeper_names with
+  | [] -> Ok (fun ~keeper_name:_ -> None)
+  | names ->
+    with_index ~store ~read:(fun ~files index ->
+      with_stmt index.db ~operation:"select latest calls" (select_sql ~filtered:true)
+        (fun stmt ->
+          let rec collect rows = function
+            | [] -> Ok (fun ~keeper_name -> String_map.find_opt keeper_name rows)
+            | name :: rest ->
+              reset_stmt stmt;
+              let* locations = select_with_stmt index stmt ~keeper_name:(Some name) ~n:1 in
+              let* values = map_locations ~files ~f:(fun _ row -> Some (project row)) locations in
+              let rows = match values with
+                | [] -> rows
+                | value :: _ -> String_map.add name value rows
+              in
+              collect rows rest
+          in
+          collect String_map.empty names))
+;;
 
 let recent_rows_with ~on_scan ~store ?keeper_name ~n () =
   if n <= 0 then Ok []

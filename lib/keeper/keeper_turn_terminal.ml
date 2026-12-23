@@ -59,44 +59,34 @@ let of_disposition ?source ?summary ?next_action disposition =
 ;;
 
 let success () = make ~source:"turn_result" "success"
-let of_failure ~raw_error err =
-  match Keeper_turn_driver.classify_masc_internal_error err with
-    | Some (Keeper_turn_driver.Runtime_exhausted _) ->
-      of_disposition
-        ~source:"typed_error"
-        Keeper_turn_disposition.Runtime_attempts_exhausted
-    | Some
-        ( Keeper_turn_driver.Resumable_cli_session _
-        | Keeper_turn_driver.Accept_rejected _
-        | Keeper_turn_driver.Internal_unhandled_exception _
-        | Keeper_turn_driver.Internal_bridge_exception _
-        | Keeper_turn_driver.Internal_contract_rejected _
-        | Keeper_turn_driver.Incomplete_tool_transcript _
-        | Keeper_turn_driver.Terminal_effect_failed _
-        | Keeper_turn_driver.Provider_attempt_effect_fenced _
-        | Keeper_turn_driver.Tool_correction_lost _
-        | Keeper_turn_driver.Host_stopped_turn _
-        | Keeper_turn_driver.Runtime_connection_closed _
-        | Keeper_turn_driver.Receipt_persistence_failed _
-        | Keeper_turn_driver.Gate_replay_repair_required _
-        | Keeper_turn_driver.Provider_paths_waiting _ ) ->
-      of_disposition
-        ~source:"typed_error"
-        (Keeper_turn_disposition.Provider_error
-           (Keeper_agent_error.terminal_reason_code_of_core_error_typed err))
-    | None ->
-      let account = Keeper_account_refusal.of_core_error err in
-      let next_action =
-        if Option.exists Keeper_account_refusal.candidate_local account
-        then Some "inspect_runtime_attempts"
-        else None
-      in
-      of_disposition
-        ~source:"typed_error"
-        ?summary:(Option.map Keeper_account_refusal.to_string account)
-        ?next_action
-        (Keeper_turn_disposition.Provider_error
-           (Keeper_agent_error.terminal_reason_code_of_core_error_typed err))
+let of_failure ~raw_error:_ err =
+  let source = "typed_error" in
+  let code () = Keeper_agent_error.terminal_reason_code_of_core_error_typed err in
+  let provider ?summary ?next_action () =
+    of_disposition ~source ?summary ?next_action (Keeper_turn_disposition.Provider_error (code ()))
+  in
+  match Keeper_terminal_reason.failure_class err with
+  | Keeper_terminal_reason.Effect_review_required reason ->
+    of_disposition ~source
+      (Keeper_turn_disposition.Effect_review_required
+         { reason; code = Keeper_terminal_reason.code_of_core_error err })
+  | Keeper_terminal_reason.Runtime_exhausted ->
+    of_disposition ~source Keeper_turn_disposition.Runtime_attempts_exhausted
+  | Keeper_terminal_reason.Config_invalid
+  | Keeper_terminal_reason.Authorization_refused
+  | Keeper_terminal_reason.Provider_runtime_failure _
+  | Keeper_terminal_reason.Transcript_corruption
+  | Keeper_terminal_reason.Official_client_session_refused _
+  | Keeper_terminal_reason.Accept_rejected
+  | Keeper_terminal_reason.Internal_error
+  | Keeper_terminal_reason.No_failure_policy ->
+    let account = Keeper_account_refusal.of_core_error err in
+    let next_action =
+      if Option.exists Keeper_account_refusal.candidate_local account
+      then Some "inspect_runtime_attempts"
+      else None
+    in
+    provider ?summary:(Option.map Keeper_account_refusal.to_string account) ?next_action ()
 ;;
 
 let of_code ?source ?summary ?next_action code =
@@ -109,14 +99,21 @@ let of_code ?source ?summary ?next_action code =
 ;;
 
 let to_json reason =
+  let extra =
+    match reason.disposition with
+    | Effect_review_required { reason; _ } ->
+      [ "effect_review_reason", `String (Keeper_terminal_reason.effect_review_reason_to_wire reason) ]
+    | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted
+    | Provider_error _ | Unknown _ -> []
+  in
   `Assoc
-    [ "code", `String (code reason)
+    ([ "code", `String (code reason)
     ; "disposition", `String (Keeper_turn_disposition.to_wire reason.disposition)
     ; "source", `String reason.source
     ; "severity", `String (severity_to_string reason.severity)
     ; "summary", `String reason.summary
     ; ( "next_action", Json_util.string_opt_to_json reason.next_action )
-    ]
+    ] @ extra)
 ;;
 
 let string_member key = function
@@ -127,16 +124,51 @@ let string_member key = function
   | _ -> None
 ;;
 
+(* Diagnostic text may be opaque, including tool IDs on terminal failures.
+   Validate known contradictions without interpreting free-form detail. *)
+let compatible_diagnostic reason wire =
+  match Keeper_turn_disposition.of_wire wire with
+  | Success | Checkpoint | External_cancel | Input_required | Runtime_attempts_exhausted -> false
+  | Effect_review_required _ | Provider_error _ | Unknown _ ->
+    String.trim wire <> ""
+    && Option.fold ~none:true ~some:(( = ) reason)
+         (Keeper_terminal_reason.effect_review_reason_of_wire wire)
+;;
+
 let of_json json =
   let source = string_member "source" json |> Option.value ~default:"decision_log" in
   let summary = string_member "summary" json in
   let next_action = string_member "next_action" json in
-  match string_member "disposition" json with
-  | Some wire ->
-    let disposition = Keeper_turn_disposition.of_wire wire in
-    Some (of_disposition ~source ?summary ?next_action disposition)
-  | None ->
-    (match string_member "code" json with
-     | Some code -> Some (of_code ~source ?summary ?next_action code)
-     | None -> None)
+  let values key =
+    match json with
+    | `Assoc fields ->
+      List.filter_map (fun (k, value) -> if String.equal key k then Some value else None) fields
+    | _ -> []
+  in
+  match values "effect_review_reason" with
+  | [ `String name ] ->
+    (match Keeper_terminal_reason.effect_review_reason_of_wire name,
+           values "code", values "disposition" with
+     | Some reason, [ `String wire ], [ `String disposition ]
+       when String.equal wire disposition
+            && compatible_diagnostic reason wire ->
+       let code = wire in
+       Some (of_disposition ~source ?summary
+               (Keeper_turn_disposition.Effect_review_required { reason; code }))
+     | _ -> None)
+  | _ :: _ -> None
+  | [] ->
+    (* The two single-field shapes are legacy entries. Both fields are
+       emitted together now. An action label cannot grant review authority. *)
+    let ordinary wire =
+      if String.trim wire = ""
+         || next_action = Some Keeper_turn_disposition.effect_review_action
+      then None
+      else Some (of_code ~source ?summary ?next_action wire)
+    in
+    match values "code", values "disposition" with
+    | [ `String wire ], [] | [], [ `String wire ] -> ordinary wire
+    | [ `String wire ], [ `String disposition ] when String.equal wire disposition ->
+      ordinary wire
+    | _ -> None
 ;;

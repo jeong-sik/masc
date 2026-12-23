@@ -7,7 +7,7 @@ import type { KeeperGroupName } from '../../lib/keeper-group'
  */
 
 import type uPlot from 'uplot'
-import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
+import { formatMilliCandleObserved, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import {
   observedAbsent,
   observedFailed,
@@ -406,10 +406,7 @@ export function buildAttentionQueue(params: {
     if (k.attention.state === 'blocked') {
       const streak = failingStreakLabel(k)
       const failSummary = k.attention.summary
-      const actionableDisposition =
-        k.operator_disposition && k.operator_disposition !== 'pass'
-          ? k.operator_disposition
-          : null
+      const actionableDisposition = keeperOperatorAction(k)?.label
       const cause = streak === null ? failSummary : `${streak} · ${failSummary}`
       const detail = actionableDisposition
         ? `${cause} · 조치: ${actionableDisposition}`

@@ -153,6 +153,20 @@ let test_a_row_that_is_not_an_object_is_not_kept () =
     check string "and keeps that" "kept: turn 1" (kept config))
 ;;
 
+let test_after_side_events () =
+  with_workspace (fun config ->
+    append config (row 1);
+    check string "first decision" "turn 1" (shown config);
+    let side = `Assoc [ "event", `String "tool_exec"; "keeper_turn_id", `Int 2 ] in
+    append config side;
+    check string "an auxiliary row cannot take the decision cell" "nothing kept" (kept config);
+    check string "the decision remains in the window" "turn 1" (shown config);
+    for _ = 2 to Keeper_row_facts.decision_window_lines do append config side done;
+    check string "the old decision left the window" "no row" (shown config);
+    append config (`Assoc [ "event", `String "turn"; "turn_id", `Int 3 ]);
+    check string "turn records still advance the cell" "kept: turn 3" (kept config))
+;;
+
 let test_decision_rejects_split_row () =
   with_workspace (fun config ->
     append config (row 1);
@@ -565,6 +579,7 @@ let () =
             "a row that is not an object is not kept"
             `Quick
             test_a_row_that_is_not_an_object_is_not_kept
+        ; test_case "only decisions advance the cell" `Quick test_after_side_events
         ; test_case "split decision" `Quick test_decision_rejects_split_row
         ; test_case "how long a kept row can be" `Quick test_how_long_a_kept_row_can_be
         ; test_case

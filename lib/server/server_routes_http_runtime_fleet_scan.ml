@@ -510,6 +510,7 @@ let keeper_phase_snapshot ?base_path () =
                   | Keeper_registry.Operator_interrupt
                   | Keeper_registry.Turn_consecutive_failures _
                   | Keeper_registry.Provider_runtime_error _
+                  | Keeper_registry.Turn_effect_review _
                   | Keeper_registry.Fiber_unresolved _
                   | Keeper_registry.Exception _ ) )
             | Fleet_health_failing, None

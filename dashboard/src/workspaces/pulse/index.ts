@@ -17,7 +17,7 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
 import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
-import { contextSeverityTone } from '../../api/keeper-diagnostics'
+import { contextSeverityTone, EFFECT_REVIEW, EFFECT_REVIEW_STEP, keeperOperatorAction } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
 import {
@@ -162,7 +162,9 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasIssue = row.directory_issue != null
   const hasLane = laneFailures.length > 0
   const hasLast = row.last_failure != null
-  const hasAction = (row.operator_disposition && row.operator_disposition !== 'pass') || row.next_action != null
+  const action = keeperOperatorAction(row)
+  const next = action?.kind === EFFECT_REVIEW ? EFFECT_REVIEW_STEP : row.next_action
+  const hasAction = action !== null || next != null
   const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast || hasAction
   const hasRawDiag =
     row.runtime_blocker_signature != null
@@ -207,10 +209,10 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${hasAction && html`
               <div className="pulse-keeper-error-row pulse-keeper-error-next">
-                ${(row.operator_disposition && row.operator_disposition !== 'pass')
-                  ? html`<span><strong>조치</strong>: ${row.operator_disposition}${row.operator_disposition_reason ? ` (${row.operator_disposition_reason})` : ''}</span>`
+                ${action
+                  ? html`<span><strong>조치</strong> ${action.label}${action.reason ? ` (${action.reason})` : ''}</span>`
                   : null}
-                ${row.next_action ? html`<span><strong>다음 단계</strong>: ${row.next_action}</span>` : null}
+                ${next ? html`<span><strong>다음 단계</strong> ${next}</span>` : null}
               </div>
             `}
             ${row.runtime_path_rest && html`

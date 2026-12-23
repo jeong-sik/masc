@@ -10180,7 +10180,10 @@ let test_wave4_layer3_wire_codecs () =
                 "restored": "baseline",
                 "autosave": "_autosave",
                 "prompt_overrides": { "applied": ["a"], "skipped": [] },
-                "instructions": { "applied": ["alpha"], "skipped": [] },
+                "instructions": {
+                  "applied": ["alpha"],
+                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
+                },
                 "runtime": { "status": "committed", "comments_lost": true }
               }
             }|}))
@@ -10188,6 +10191,9 @@ let test_wave4_layer3_wire_codecs () =
   Alcotest.(check bool) "preset restore says that comments went" true
     (prep.runtime_outcome
     = Wire_runtime.Preset_runtime_committed { comments_lost = true });
+  Alcotest.(check (list (pair string string))) "and what it skipped"
+    [ ("beta", "no keeper TOML") ]
+    prep.skipped;
   (* 6. Runtime params *)
   let params =
     expect_ok "decode_runtime_params"

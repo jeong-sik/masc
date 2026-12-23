@@ -736,6 +736,10 @@ val personal_memory_confirming : t -> bool
 val detail_pane_focused : detail_index:int -> t -> bool
 (** [body_has_focus m] when zoomed into the active detail surface, otherwise
     {!pane_focused} [m detail_index]. *)
+val asks_to_restore_preset : t -> bool
+(** Keys go to the detail of a preset, and it asks whether to restore it. After a
+    step nothing is asked unless this holds, so the question is on the screen
+    whenever the next [a] would restore. *)
 val active_focus_label : t -> Say.t
 (** Concise human-readable indicator of the currently focused surface/pane for
     the footer focus pill (e.g. ["1/2 Fleet"], ["COMPOSER"], ["FILTER"]). *)

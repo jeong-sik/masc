@@ -89,8 +89,9 @@ let configured_keeper_ids ~keepers_dir =
 
 let health_keeper_ids ~keepers_dir =
   configured_keeper_ids ~keepers_dir
-  @ Keeper_memory_os_current.list_keeper_ids_for_keepers_dir ~keepers_dir
-  @ Keeper_memory_source_current.list_keeper_ids_for_keepers_dir ~keepers_dir
+  @ List.concat_map
+      (fun suffix -> Keeper_memory_os_current.list_present_keeper_ids ~keepers_dir ~suffix)
+      [ Keeper_memory_os_current.suffix; Keeper_memory_source_current.suffix ]
   |> List.sort_uniq String.compare
 ;;
 

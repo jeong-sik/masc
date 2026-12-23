@@ -143,12 +143,6 @@ val keeper_id_of_filename : string -> string option
     another filename kind; [Some id] is the exact stem, which may still require
     keeper-name validation by the discovery owner. *)
 
-val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
-(** Every keeper id this store holds a file for, sorted. Read by the deploy
-    preflight: this module's decoder refuses a row carrying an unknown field,
-    so a deploy that changes the shape has to be told before it switches
-    over, and nothing else reads the whole store. *)
-
 (** Snapshot timestamps ([updated_at], fact [first_seen], and invalidation
     [invalidated_at]) must be non-negative and renderable as RFC 3339 UTC
     seconds. A dangling symlink or invalid snapshot is returned as [Error],

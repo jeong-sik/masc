@@ -7,6 +7,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { lookAgain, modelsLine, modelsRead } from './models-read'
+import { setContextCap } from './order-edits'
 import { isUnheard } from './save-line'
 import { useAsDefault } from './who-uses-edits'
 
@@ -35,7 +36,7 @@ it('sends a change again on what a newer read brings, when that one took the pla
       const { expected_revision: revision } = JSON.parse(String(init.body))
       sentOn.push(revision)
       return Promise.resolve(revision === 'r2'
-        ? answer({ ok: true, revision: 'r3', undo: [], keys_left: ['work'], warnings: [] })
+        ? answer({ ok: true, revision: 'r3', undo: null, keys_left: ['work'], warnings: [] })
         : answer({ ok: false, error: 'moved', code: 'revision_conflict' }, 409))
     }
     if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
@@ -56,6 +57,27 @@ it('sends a change again on what a newer read brings, when that one took the pla
   expect(sentOn).toEqual(['r1', 'r2'])
   // What the server says it left behind is told in both languages.
   expect(modelsLine.undo.value?.warnings.map(({ ko, en }) => [ko, en].map((words) => words.includes('work')))).toEqual([[true, true]])
+})
+
+it.each<[string, unknown, unknown]>([
+  ['stays when the next save changed nothing', [], [{ change: 'set_default', order: 'main' }]],
+  ['goes with the next save when that one cannot be taken back', null, [{ change: 'set_context_cap', tokens: 1 }]],
+])('has a way back that %s', async (_, undo, lastSent) => {
+  const undos = [[{ change: 'set_default', order: 'main' }], undo]
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      sent.push(JSON.parse(String(init.body)).changes)
+      return Promise.resolve(answer({ ok: true, revision: 'r2', undo: undos.shift() ?? null, keys_left: [], warnings: [] }))
+    }
+    if (!String(url).includes('modelsScreenQuery')) return Promise.resolve(answer({}))
+    return Promise.resolve(answer({ data: { modelSettings: sent.length === 0 ? settings('r1') : { ...settings('r2'), defaultOrder: 'quick' } } }))
+  }))
+  await modelsRead.refresh('mount')
+  await modelsLine.save(useAsDefault(settings('r1'), 'quick'))
+  await modelsLine.save(setContextCap(1))
+  await modelsLine.takeBack()
+  expect(sent.at(-1)).toEqual(lastSent)
 })
 
 it('does not say that a change was not saved when the reads after it hang and fail', async () => {

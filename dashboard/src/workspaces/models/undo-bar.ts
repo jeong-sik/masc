@@ -177,7 +177,7 @@ export function UndoBar({ hasWayBack = false }: { readonly hasWayBack?: boolean 
       ${out !== null && out.kind !== 'take_back'
         ? html`<div className="mdl-undo mdl-undo--late">${lateWords(out)}${isUnheard(out) && html`<${ReadAgain} />`}</div>`
         : undo?.isShown ? html`<${Line} key=${undo.id} undo=${undo} out=${out} />`
-        : already && html`<${Closing} key=${already.id} ms=${OFFERED_MS}><div><p>${resolveCopy(already.words)}</p></div><//>`}
+        : already && html`<${Closing} key=${already.id} ms=${OFFERED_MS}><div><p>${already.words.map((words) => resolveCopy(words)).join(' ')}</p></div><//>`}
     </div>
   `
 }

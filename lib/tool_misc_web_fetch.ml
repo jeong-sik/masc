@@ -888,9 +888,9 @@ let pinned_resolution url =
                     (Some
                        { Tool_local_runtime_http.host
                        ; port = Outbound_address.port_of_uri uri
-                       ; first_address = Outbound_address.ipaddr_of_eio first
+                       ; first_address = Public_address.of_eio first
                        ; other_addresses =
-                           List.map Outbound_address.ipaddr_of_eio rest
+                           List.map Public_address.of_eio rest
                        }))))
 
 let default_http_fetch ~timeout_sec ~headers ~max_response_bytes url =

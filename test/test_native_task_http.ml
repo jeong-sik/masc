@@ -333,7 +333,7 @@ let test_child_authenticated_routes () =
       check bool (name ^ " read-only Child cold paths do not create storage") false
         (Sys.file_exists (Filename.concat (Common.masc_dir_from_base_path ~base_path) "child-content-journals"));
       check bool "exact Child records route" true
-        (Child_api.route (prefix ^ "records")=Some (Child_api.Records "alpha"))) protocols)
+        (Child_api.route (prefix ^ "records")=Some (Server_keeper_journal_route.Records "alpha"))) protocols)
 
 let () = run "native task authenticated read" ["registered routes",[
   test_case "H1/H2 auth, strict scope and failed storage" `Quick test_authenticated_routes;

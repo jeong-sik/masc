@@ -17,12 +17,6 @@ val connect : config:Workspace.config -> access:Lane_addon_sources.access ->
     calls that reach it. The refusal for no serving service names the
     browser installations that cannot serve now, then what
     {!Lane_addon_browser_service.browser_unapplied_reading} lists for [access]. *)
-val call : t -> backend:Browser_lane.Backend.t -> arguments:Yojson.Safe.t ->
-  (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result
-(** Calls the service of [backend] through the ordinary exported-tool path,
-    including installation-selected middleware and host mediation. The
-    original result and failure metadata are returned without rewriting or
-    promoting a partial effect. *)
 val error_result : start_time:Tool_timing.started -> Lane_addon_exports.tool_call_error -> Tool_result.result
 val snapshot : t -> backend:Browser_lane.Backend.t -> (Yojson.Safe.t, Browser_addon_client.error) result
 (** Read-only observation on the service of [backend]. This is not a tool

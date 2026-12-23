@@ -643,9 +643,6 @@ let envelope_revision_digest (env : trigger_envelope) =
   | [ single ] -> single
   | many -> String.concat "|" many
 
-let cable_edge (cable : cable) : Patchbay_bay_layout.cable_edge =
-  { id = cable.id; from_jack = cable.from_jack; to_jack = cable.to_jack }
-
 let patch_edges ~patch_id (cables : cable list) : FC.patch_edges =
   {
     patch_id;

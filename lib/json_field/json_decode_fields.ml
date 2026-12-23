@@ -16,15 +16,6 @@ let required_member json key =
   | Some value -> Ok value
   | None -> Error (Printf.sprintf "missing required field '%s'" key)
 
-let optional_string json key =
-  match member key json with
-  | `Null -> Ok None
-  | `String s -> Ok (Some s)
-  | other ->
-      Error
-        (Printf.sprintf "field '%s' must be a string (received %s)" key
-           (kind_name other))
-
 let required_nullable_int_field json key =
   match assoc_member_opt key json with
   | None -> Error (Printf.sprintf "missing required field '%s'" key)

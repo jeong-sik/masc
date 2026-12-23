@@ -194,8 +194,4 @@ module For_testing : sig
     Yojson.Safe.t
   (** Pure [chat.startStream] JSON payload builder, exposed for unit tests. *)
 
-  val build_rename_session_body :
-    channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
-  (** Pure [agents.sessions.rename] JSON payload builder, exposed for unit
-      tests. *)
 end

@@ -22,7 +22,6 @@ val outbound_connection : outbound -> connection
 val action_id : outbound -> string
 val destination : outbound -> string
 val identity_to_json : identity -> Yojson.Safe.t
-val signature_header : string
 
 type error = Configuration_unavailable | Binding_unavailable | Direction_mismatch
   | Operator_authority_required | Owner_mismatch | Identity_unavailable

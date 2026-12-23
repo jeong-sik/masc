@@ -175,9 +175,6 @@ let agent_global =
 let check_agent_global ~key =
   check (Eio.Lazy.force agent_global) ~key
 
-let remaining_agent_global ~key =
-  remaining (Eio.Lazy.force agent_global) ~key
-
 (** {1 Automatic Cleanup Loop} *)
 
 (** Start a background fiber that periodically cleans up stale rate limit buckets.
@@ -281,9 +278,6 @@ module For_testing = struct
       match StringMap.find_opt key !(limiter.buckets) with
       | Some (b : bucket) -> Some { tokens = b.tokens; last_update = b.last_update }
       | None -> None)
-
-  let stored_agent_global_bucket ~key =
-    stored_bucket (Eio.Lazy.force agent_global) ~key
 
   let global () = Eio.Lazy.force global
   let agent_global () = Eio.Lazy.force agent_global

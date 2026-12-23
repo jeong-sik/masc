@@ -24,5 +24,3 @@ let kind_to_wire = function
 let to_metric_labels t =
   [ "event_family", family_to_wire t; "event_kind", kind_to_wire t ]
 ;;
-
-let pp fmt t = Format.fprintf fmt "%s/%s" (family_to_wire t) (kind_to_wire t)

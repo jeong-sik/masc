@@ -265,6 +265,4 @@ module For_testing = struct
     `Assoc
       (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
 
-  let build_rename_session_body ~channel_id ~thread_ts ~title =
-    `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
 end

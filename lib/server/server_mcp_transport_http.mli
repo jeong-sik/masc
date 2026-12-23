@@ -212,9 +212,3 @@ val handle_ag_ui_events :
   deps:deps -> may_read:(Sse.About.t -> bool) -> Httpun.Request.t -> Http_reqd.t -> unit
 val handle_presence_events :
   deps:deps -> may_read:(Sse.About.t -> bool) -> Httpun.Request.t -> Http_reqd.t -> unit
-
-module For_testing : sig
-  val with_disconnect_hook :
-    (Server_mcp_transport_http_conn.sse_conn_info option -> unit) ->
-    (unit -> 'a) -> 'a
-end

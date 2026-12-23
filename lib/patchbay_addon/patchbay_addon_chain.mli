@@ -156,7 +156,6 @@ type chain_receipt = private
   ; phase : chain_phase
   }
 
-val equal_chain_receipt : chain_receipt -> chain_receipt -> bool
 val chain_receipt_to_yojson : chain_receipt -> Yojson.Safe.t
 val chain_receipt_of_yojson : Yojson.Safe.t -> (chain_receipt, string) result
 

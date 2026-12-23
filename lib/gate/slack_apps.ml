@@ -660,8 +660,6 @@ let await_verified_app ~keeper_name ~clock ~timeout_sec =
 
 let keeper_app_problems () = problems_of_table (Atomic.get table)
 
-let workspace_id_for ~keeper_name = (entry_in (Atomic.get table).apps keeper_name).workspace_id
-
 (* A Keeper app's entry follows its connection: a failed connection closes
    it, and an open app is [connected] only while the socket is. [Closed] is
    never overwritten. *)

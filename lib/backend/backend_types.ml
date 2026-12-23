@@ -53,11 +53,6 @@ let generate_node_id () =
   Printf.sprintf "%s-%d-%s" hostname pid (Random_id.hex ~bytes:node_id_suffix_bytes)
 ;;
 
-let default_config () = {
-  base_path = Common.masc_dirname;
-  node_id = generate_node_id ();
-}
-
 (* ============================================ *)
 (* In-Memory Pub/Sub (shared by Memory + FS)    *)
 (* ============================================ *)

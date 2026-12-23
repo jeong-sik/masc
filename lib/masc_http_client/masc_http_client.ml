@@ -191,19 +191,6 @@ let post_response_sync ?clock ?timeout_sec ?max_body_bytes ~url ~headers ~body (
   request ?clock ?timeout_sec ?max_body_bytes ~method_:`POST ~url ~headers ~body ()
   |> Result.map_error failure_to_string
 
-(** PATCH with structured error handling. *)
-let put_sync ?clock ?timeout_sec ~url ~headers ~body () =
-  request ?clock ?timeout_sec ~method_:`PUT ~url ~headers ~body ()
-  |> status_and_body
-
-let patch_sync ?clock ?timeout_sec ~url ~headers ~body () =
-  request ?clock ?timeout_sec ~method_:`PATCH ~url ~headers ~body ()
-  |> status_and_body
-
-let delete_sync ?clock ?timeout_sec ?body ~url ~headers () =
-  request ?clock ?timeout_sec ~method_:`DELETE ~url ?body ~headers ()
-  |> status_and_body
-
 (** GET with structured error handling. *)
 let get_response_sync ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ~url ~headers () =
   request ?clock ?timeout_sec ?max_body_bytes ?resolved_addresses ~method_:`GET ~url
@@ -216,26 +203,10 @@ let get_sync ?clock ?timeout_sec ?max_body_bytes ~url ~headers () =
   | Ok response -> Ok (response.status, response.body)
   | Error _ as error -> error
 
-(** POST that hands each response body chunk to [on_chunk] as it arrives.
-
-    No wall-clock window: it would cancel a stream that is still delivering
-    bytes, which is the case this exists to serve.
-    The bound is [idle_timeout_sec], enforced per chunk inside the pool.
-
-    [idle_timeout_sec] is required rather than defaulted. A tolerable silence
-    depends on the protocol being streamed — a keeper turn goes quiet for as
-    long as the tool it is running takes — and this module cannot know it.
-    [retention] is required for the same reason: only the caller knows
-    whether it decodes the whole body once the stream ends. *)
-let post_stream ~retention ~clock ~idle_timeout_sec ~url ~headers ~body ~on_chunk () =
-  request_stream ~retention ~clock ~idle_timeout_sec ~method_:`POST ~url ~headers
-    ~body ~on_chunk ()
-  |> Result.map_error failure_to_string
-
 (** GET that hands each response body chunk to [on_chunk] as it arrives,
     for a server-sent event stream a client subscribes to rather than
-    requests: the observer feed at [GET /mcp?sse_kind=observer]. Same
-    contract as {!post_stream}: no wall-clock cap, [idle_timeout_sec] bounds
+    requests: the observer feed at [GET /mcp?sse_kind=observer].
+    There is no wall-clock cap, [idle_timeout_sec] bounds
     silence, and the caller chooses that bound because only it knows how
     long the stream it is reading is allowed to go quiet. The body is not
     kept: a subscription stays open for hours and [on_chunk] is its only

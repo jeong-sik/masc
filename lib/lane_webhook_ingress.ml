@@ -131,17 +131,7 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
           then Ok (Slack_acknowledged receipt)
           else Ok (Event_retained receipt)
 
-let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
-  match accept_resolved_http ~allow_challenge:false ~resolve ~after_commit ~config ~now ~headers ~body with
-  | Ok (Event_retained receipt | Slack_acknowledged receipt) -> Ok receipt
-  | Ok (Challenge_response _ | Slack_ssl_check) -> Error (Invalid_payload "unexpected challenge response")
-  | Error _ as err -> err
-
 let offer ~config _row = Patchbay_kept_sources.offer_webhook_sources ~config
-
-let accept ~config ~installation_id ~binding_id ~headers ~body =
-  let resolve () = B.resolve_inbound ~config ~installation_id ~binding_id in
-  accept_resolved ~resolve ~after_commit:(offer ~config) ~config ~now:(Time_compat.now ()) ~headers ~body
 
 let accept_http ~config ~installation_id ~binding_id ~headers ~body =
   let resolve () = B.resolve_inbound ~config ~installation_id ~binding_id in
@@ -233,5 +223,3 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id
   |> Result.map (Option.map snd)
-
-module For_testing = struct let accept = accept_resolved end

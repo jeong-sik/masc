@@ -28,8 +28,6 @@ type export_record =
   ; at : string
   }
 
-val equal_export_record : export_record -> export_record -> bool
-
 type t = private
   { target : target
   ; base_publication : int

@@ -54,8 +54,6 @@ let body_jsonrpc_method = Server_mcp_transport_http_headers.body_jsonrpc_method
 
 let sse_prime_event = Server_mcp_transport_http_headers.sse_prime_event
 
-let disconnect_test_hook = ref (fun _ -> ())
-
 let body_jsonrpc_id = Mcp_request_body.field "id"
 
 (* Extract [params.name] from a [tools/call] body for
@@ -812,7 +810,6 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~caller ~may_read request reqd =
           let on_disconnect removal =
             Eio.Cancel.protect (fun () ->
               Atomic.set disconnected true;
-              !disconnect_test_hook (Atomic.get owned_info);
               Fun.protect
                 ~finally:(fun () ->
                   disconnect_play ();
@@ -1203,10 +1200,3 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
           in
           let response = Httpun.Response.create ~headers `Bad_request in
           Http_reqd.respond_with_string reqd response body)
-
-module For_testing = struct
-  let with_disconnect_hook replacement fn =
-    let previous = !disconnect_test_hook in
-    disconnect_test_hook := replacement;
-    Fun.protect ~finally:(fun () -> disconnect_test_hook := previous) fn
-end

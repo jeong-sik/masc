@@ -67,9 +67,6 @@ let call_served t (served:served) ~arguments = match served.export with
   | Some export -> Machine_addon_host.call ~principal:t.principal
       ~config:t.config ~access:t.access ~reserved:t.reserved ~export ~arguments
   | None -> Error (Lane_addon_exports.Unavailable "the browser Add-on serving this browser advertises no browser command")
-let call t ~backend ~arguments = match for_backend t backend with
-  | Ok served -> call_served t served ~arguments
-  | Error failure -> Error (Lane_addon_exports.Unavailable (backend_failure_message failure))
 let error_result ~start_time error =
   let class_,effect_disposition,detail=match error with
     | Lane_addon_exports.Unavailable detail -> Tool_result.Dependency_unavailable,Tool_result.Proven_pre_effect,detail

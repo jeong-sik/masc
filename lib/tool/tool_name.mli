@@ -23,7 +23,6 @@ module Task_name : sig
 
   val to_string : t -> string
   val of_string : string -> t option
-  val pp : Stdlib.Format.formatter -> t -> unit
 end
 
 module Board_name : sig
@@ -60,7 +59,6 @@ module Board_name : sig
   val is_resource_write : t -> bool
   val is_destructive : t -> bool
   (** Irreversible deletes that require confirmation before execution. *)
-  val pp : Stdlib.Format.formatter -> t -> unit
 end
 
 module Goal_name : sig
@@ -75,7 +73,6 @@ module Goal_name : sig
 
   val to_string : t -> string
   val of_string : string -> t option
-  val pp : Stdlib.Format.formatter -> t -> unit
 end
 
 module Operator_name : sig
@@ -91,7 +88,6 @@ module Operator_name : sig
 
   val to_string : t -> string
   val of_string : string -> t option
-  val pp : Stdlib.Format.formatter -> t -> unit
 end
 
 module File_name : sig
@@ -103,5 +99,4 @@ module File_name : sig
 
   val to_string : t -> string
   val of_string : string -> t option
-  val pp : Stdlib.Format.formatter -> t -> unit
 end

@@ -318,7 +318,6 @@ module For_testing : sig
       {!Keeper_stream_text_redaction.Scoped} redactor released: translate each
       under its stream scope and publish the chat events in order. *)
 
-  val canonical_user_attachment_ids : Server_keeper_chat_request.keeper_chat_stream_request -> string list
   val tool_result_attachment_ids :
     dated_store_root:Dated_jsonl.Store.root ->
     keeper_name:string ->

@@ -81,8 +81,6 @@ let to_string = function
 
 let equal left right = left = right
 
-let pp fmt status = Format.pp_print_string fmt (to_string status)
-
 let rank = function
   | Blocked | Error | Timeout | Unrecognized _ -> 3
   | Degraded | Stale | Warning | Unavailable | Unknown -> 2
@@ -94,4 +92,3 @@ let max left right = if rank left >= rank right then left else right
 let max_string left right = max (of_string left) (of_string right) |> to_string
 
 let requires_operator_action status = rank status >= 3
-

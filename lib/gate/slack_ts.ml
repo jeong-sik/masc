@@ -29,6 +29,4 @@ let of_string text =
 ;;
 
 let to_string ts = ts.text
-let microseconds ts = ts.microseconds
 let compare left right = Int64.compare left.microseconds right.microseconds
-let equal left right = compare left right = 0

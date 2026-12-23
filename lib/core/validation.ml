@@ -64,7 +64,6 @@ module Id_shape : sig
   val parse : string -> (t, string) result
   val validate : string -> (t, string) result
   val to_string : t -> string
-  val of_string_unsafe : string -> t  (* For internal use only *)
 end = struct
   type t = string
 
@@ -117,7 +116,6 @@ end = struct
       Error reason
 
   let to_string t = t
-  let of_string_unsafe s = s
 end
 
 (** Task ID validation *)
@@ -125,7 +123,6 @@ module Task_id : sig
   type t
   val validate : string -> (t, string) result
   val to_string : t -> string
-  val of_string_unsafe : string -> t  (* For internal use only *)
 end = struct
   type t = string
 
@@ -154,7 +151,6 @@ end = struct
       Error reason
 
   let to_string t = t
-  let of_string_unsafe s = s
 end
 
 (** File path validation (for user-provided paths) *)

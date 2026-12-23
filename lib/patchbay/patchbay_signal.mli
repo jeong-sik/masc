@@ -293,9 +293,6 @@ val envelope_revision_digest : trigger_envelope -> string
     referenced by an envelope (collision-free across [':'], ['@'], and ['|']).
     It names the revision an Add-on action or a Fusion request was made for. *)
 
-val cable_edge : cable -> Patchbay_bay_layout.cable_edge
-(** The cable as the layout and the turnless-cycle check read it. *)
-
 val patch_edges :
   patch_id:string -> cable list -> Patchbay_first_class.patch_edges
 (** One [(owner, target)] edge per cable, for

@@ -10,19 +10,10 @@
     matching the majority tool convention ([when not (String.equal s "")] guard).
 
     {b Error response format}:
-    [error_response] and [ok_response] are serialized boundary helpers only.
-    New tool handlers returning [Tool_result.result] must use
-    [error_result_typed] or [ok_result] so typed payloads never depend on
-    parsing the human-readable message.
-
-    TODO(M-2): Unify the existing error response formats across tool modules:
-    1. [error_response] below — [\{"status":"error","message":...\}]
-    2. Plain string returns — some tools return bare error strings
-    3. [isError: true] — MCP protocol-level error flag (correct for transport)
-    4. [Printf.sprintf] ad-hoc JSON — hand-built JSON strings
-    5. [Yojson.Safe.to_string] inline — direct JSON construction without helper
-    Preferred format: [\{"status":"error","message":"..."\}] via [error_response].
-*)
+    [error_response_with] and [error_response_typed] are serialized boundary
+    helpers only. New tool handlers returning [Tool_result.result] must use
+    [error_result_typed] so typed payloads never depend on parsing the
+    human-readable message. *)
 
 let get_string args key default = Safe_ops.json_string ~default key args
 let get_int args key default = Safe_ops.json_int ~default key args
@@ -89,8 +80,7 @@ let failure_class_of_error_code : error_code -> Tool_result.tool_failure_class =
     [Tool_result.result] messages. *)
 
 (** Build a JSON error envelope as a [Yojson.Safe.t] node (unserialized).
-    Counterpart to {!ok_response} / {!ok_result} on the success side,
-    but returning the unserialized [Yojson.Safe.t] node so it can be
+    Counterpart to {!ok_assoc} on the success side: the node can be
     composed into a larger structure or returned as
     [(Yojson.Safe.t, _) result]. *)
 let without_status_field fields =
@@ -98,10 +88,6 @@ let without_status_field fields =
 
 let error_assoc fields : Yojson.Safe.t =
   `Assoc (("status", `String "error") :: without_status_field fields)
-
-(** Build a JSON error response string: [\{"status":"error","message":"..."\}] *)
-let error_response message =
-  Yojson.Safe.to_string (error_assoc [ ("message", `String message) ])
 
 (** Build a JSON error response string with caller-supplied fields.
     Use when the error payload needs more than just [message] (e.g.
@@ -125,8 +111,8 @@ let error_response_typed ~code message =
     when the caller needs the envelope as part of a larger composed
     response — for example HTTP body builders that wrap multiple
     sub-payloads, or [(Yojson.Safe.t, string) result] pipelines that
-    serialize at a later stage.  Same field-order guarantee as
-    [ok_response]: status is prepended to the head of the [`Assoc]. *)
+    serialize at a later stage.  [status] is prepended to the head of the
+    [`Assoc]. *)
 let ok_assoc fields : Yojson.Safe.t =
   `Assoc (("status", `String "ok") :: without_status_field fields)
 
@@ -158,11 +144,6 @@ let error_result_typed
     ~start_time
     ~data
     (Yojson.Safe.to_string data)
-
-(** [Tool_result.result] success with additional JSON fields. *)
-let ok_result ?tool_name ~start_time fields =
-  let tool_name = Option.value ~default:"" tool_name in
-  Tool_result.make_ok ~tool_name ~start_time ~data:(ok_assoc fields) ()
 
 (** {1 Structured Field Validation}
 
@@ -238,8 +219,7 @@ let validation_error_result ?tool_name ~start_time errors =
 
 (** {2 Field Validators}
 
-    Each validator returns [Ok value] or [Error field_error].
-    Use [validate_all] to collect multiple errors before returning. *)
+    Each validator returns [Ok value] or [Error field_error]. *)
 
 (** Validate that a string field is present and non-empty. *)
 let validate_string_required args field : (string, field_error) Result.t =
@@ -271,10 +251,3 @@ let validate_int_range args field ~min_v ~max_v ~default : (int, field_error) Re
             expected = Some (Printf.sprintf "<= %d" max_v);
             received = Some (Int.to_string v) }
   else Ok v
-
-(** Collect all field errors from a list of validation results.
-    Returns [Ok values] if all pass, [Error field_errors] otherwise. *)
-let validate_all (results : (unit, field_error) Result.t list) : (unit, field_error list) Result.t =
-  let errors = List.filter_map (function Error e -> Some e | Ok () -> None) results in
-  if Stdlib.List.length errors = 0 then Ok ()
-  else Error errors

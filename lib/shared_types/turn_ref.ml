@@ -17,7 +17,6 @@ let trace_id t = t.trace_id
 let absolute_turn t = t.absolute_turn
 let equal a b =
   String.equal a.trace_id b.trace_id && a.absolute_turn = b.absolute_turn
-let pp fmt t = Format.fprintf fmt "%s" (to_string t)
 let to_yojson t = `String (to_string t)
 let of_yojson = function
   | `String s -> (

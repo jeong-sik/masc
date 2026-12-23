@@ -120,5 +120,3 @@ val render_ascii_tab :
   string list
 
 val render_sequencer_grid : state -> string list
-
-val state_to_yojson : state -> Yojson.Safe.t

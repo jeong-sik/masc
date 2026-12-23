@@ -70,7 +70,6 @@ let outcome = function
   | Blocked reason -> L.Blocked reason
   | Failed failure -> L.Failed failure
 
-let port result = L.outcome_port (outcome result)
 let answer_of result = L.outcome_draft (outcome result)
 let statuses recipients = List.map (fun r -> r.status) recipients
 

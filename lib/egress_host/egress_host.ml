@@ -216,8 +216,6 @@ let equal_rule left right =
   Int.equal left.port right.port && equal_rule_host left.rule_host right.rule_host
 ;;
 
-let pp_rule formatter rule = Format.pp_print_string formatter (rule_to_string rule)
-
 (* Suffix comparison on labels, not on the string. [notexample.com] shares no
    label boundary with [example.com], so it cannot be admitted here the way
    an [endsWith] check would admit it. *)

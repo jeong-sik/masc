@@ -34,7 +34,6 @@ module Draft_request_id = struct
   let of_field key s = Result.map_error (fun reason -> key ^ ": " ^ reason) (of_string s)
 
   let to_string s = s
-  let equal = String.equal
   let compare = String.compare
 end
 
@@ -56,7 +55,6 @@ module Attachment_id = struct
   ;;
 
   let equal = String.equal
-  let compare = String.compare
 end
 
 module Youtube_id = struct
@@ -75,7 +73,6 @@ module Youtube_id = struct
 
   let to_string s = s
   let equal = String.equal
-  let compare = String.compare
 end
 
 type youtube_embed =

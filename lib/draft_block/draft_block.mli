@@ -31,7 +31,6 @@ module Draft_request_id : sig
       name, so a caller that sent several ids knows which one was refused. *)
 
   val to_string : t -> string
-  val equal : t -> t -> bool
   val compare : t -> t -> int
 end
 
@@ -43,7 +42,6 @@ module Attachment_id : sig
   val to_string : t -> string
   val sha256 : t -> string
   val equal : t -> t -> bool
-  val compare : t -> t -> int
 end
 
 module Youtube_id : sig
@@ -53,7 +51,6 @@ module Youtube_id : sig
   val of_string : string -> (t, string) result
   val to_string : t -> string
   val equal : t -> t -> bool
-  val compare : t -> t -> int
 end
 
 type youtube_embed = private

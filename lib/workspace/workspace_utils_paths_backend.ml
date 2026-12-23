@@ -174,11 +174,6 @@ let backend_subscribe config ~channel ~callback =
   | Memory _ | FileSystem _ ->
       Backend_types.Pubsub_mem.subscribe (shared_pubsub) ~channel ~callback
 
-let backend_name config =
-  match config.backend with
-  | Memory _ -> "memory"
-  | FileSystem _ -> "filesystem"
-
 let backend_supports_local_dir = function
   | FileSystem _ -> true
   | Memory _ -> false

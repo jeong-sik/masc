@@ -5,7 +5,6 @@ type t = string list
 let empty = []
 let is_empty = function [] -> true | _ :: _ -> false
 let components_v2 = Discord_components.components_v2
-let text_display = Discord_components.display_type
 let items key node = Option.value (Wire.items key node) ~default:[]
 let text key node = Option.to_list (Wire.string key node)
 let sub key f node = Option.fold ~none:[] ~some:f (Wire.field key node)

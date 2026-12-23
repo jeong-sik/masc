@@ -209,16 +209,6 @@ let refusal_class_to_string = function
   | Transport -> "transport"
 ;;
 
-type refusal_owner =
-  | Destination_state
-  | This_request
-
-let refusal_owner = function
-  | Payment_required | Credential_refused | Rate_limited | Server_error | Transport ->
-    Destination_state
-  | Request_refused | Response_unusable -> This_request
-;;
-
 type destination_outcome =
   | Answered of { at : float }
   | Refusing of
@@ -264,7 +254,6 @@ let note_refusal key ~at refusal =
 ;;
 
 let destination_outcomes () = Outcomes.bindings (Atomic.get outcomes)
-let destination_outcome destination = Outcomes.find_opt destination (Atomic.get outcomes)
 
 (* Every refusal moves the walk on, whatever it says. The destinations share
    the state and the questions but not the body: each is asked for its own

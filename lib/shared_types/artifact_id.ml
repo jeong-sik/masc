@@ -13,7 +13,3 @@ let compare = String.compare
 let equal = String.equal
 
 let to_json t = `String t
-
-let of_json = function
-  | `String s -> of_string s
-  | _ -> Error "Artifact_id.of_json: expected string"

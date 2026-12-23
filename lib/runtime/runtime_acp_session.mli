@@ -91,12 +91,6 @@ val set_model :
 (** Invoke standard ACP [session/set_model] for drivers that advertise
     [models.availableModels] (e.g. Antigravity effort-qualified model IDs). *)
 
-val set_config_option
-  :  Runtime_acp_connection.t
-  -> session_id:string
-  -> config_id:string
-  -> value:string
-  -> (Runtime_acp_protocol.config_option list, Runtime_acp_error.error) result
 
 val session_after_event :
   driver:Runtime_acp_driver.driver -> Runtime_acp_protocol.session_info ->

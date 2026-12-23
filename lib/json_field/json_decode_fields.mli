@@ -13,7 +13,6 @@ val required_member : Yojson.Safe.t -> string -> (Yojson.Safe.t, string) result
 val missing_field : string -> ('a, string) result
 val field_type_error : string -> string -> Yojson.Safe.t -> ('a, string) result
 
-val optional_string : Yojson.Safe.t -> string -> (string option, string) result
 val required_nullable_int_field : Yojson.Safe.t -> string -> (int option, string) result
 val required_nullable_float_field : Yojson.Safe.t -> string -> (float option, string) result
 val required_nullable_string_field : Yojson.Safe.t -> string -> (string option, string) result

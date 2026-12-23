@@ -1495,25 +1495,3 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
       signal_stream_projection_done ();
       raise exn
 
-let process_single_turn ~batch_binding ~user_row_origin ~submission
-    ~state ~clock ~thread_id ~continuation_channel ~closed
-    ~client_disconnects
-    ~payload ~run_id ~message_id ~agent_name
-    ~events =
-  process_single_turn_with_outcome_ref
-    ~on_turn_ref:None
-    ~batch_binding
-    ~user_row_origin
-    ~submission
-    ~state
-    ~clock
-    ~thread_id
-    ~continuation_channel
-    ~closed
-    ~client_disconnects
-    ~payload
-    ~run_id
-    ~message_id
-    ~agent_name
-    ~events
-  |> fst

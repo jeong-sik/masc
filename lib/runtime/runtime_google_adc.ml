@@ -45,8 +45,6 @@ let invalidate_cache (cache : cache) =
     cache.generation <- cache.generation + 1)
 ;;
 
-let invalidate () = invalidate_cache default_cache
-
 let lookup_live (cache : cache) =
   let now_s = cache.now () in
   Stdlib.Mutex.protect cache.state_mu (fun () ->

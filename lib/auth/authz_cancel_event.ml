@@ -9,8 +9,6 @@ type t =
   ; subject : Subject.t
   }
 
-let equal a b = Authz_record.Hash.equal a.aborted b.aborted && Subject.equal a.subject b.subject
-
 let to_body { aborted; subject } =
   let* aborted = Authz_body.string (Authz_record.Hash.to_hex aborted) in
   let* subject = Authz_subject_body.to_body subject in

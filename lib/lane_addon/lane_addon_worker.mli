@@ -123,7 +123,6 @@ val call_operator : t -> admit:(unit -> (unit, Lane_addon_worker_protocol.operat
 val act : t -> arguments:Yojson.Safe.t -> (Lane_addon_action.package_result, error) result
 
 val container_id : t -> string
-val container_name : t -> string
 val error_to_string : error -> string
 
 val start_failure : error -> Lane_addon_lifecycle.failure

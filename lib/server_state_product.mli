@@ -43,8 +43,6 @@ module Lazy_task_queue : sig
     | Complete      (** All lazy tasks finished *)
     | Pending of string list  (** Tasks still pending *)
 
-  val to_string : t -> string
-
   type event =
     | Tasks_appear of string list
     | Task_finish of string

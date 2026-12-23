@@ -26,11 +26,6 @@ val persist_error_count : unit -> int
 (** Record and log a board persistence failure. *)
 val record_persist_error : where:string -> string -> unit
 
-val require_persisted_snapshot_readable :
-  (unit, string) result -> (unit, board_error) result
-(** Reject a mutation whose full-snapshot source did not load completely.
-    The stored result carries the source path and load failure. *)
-
 (** {1 Configuration} *)
 
 (** Re-export of [Env_config.Board.flush_interval_sec].  How
@@ -123,9 +118,6 @@ val sweep : store -> int * int
 
 (** {1 Persistence paths} *)
 
-(** Resolves the configured base path. Store persistence uses its captured
-    directory instead of consulting this configuration helper. *)
-val board_base_path : unit -> string
 val workspace_masc_dir : store -> string
 
 (** Path to the posts JSONL log in the store's captured workspace. *)
@@ -136,9 +128,6 @@ val comments_path : store -> string
 
 (** Path to the reactions snapshot in the store's captured workspace. *)
 val reactions_path : store -> string
-
-(** Checked directory preparation inside a persistence-protected writer. *)
-val ensure_masc_dir : where:string -> store -> (unit, board_error) result
 
 (** {1 Append-only persistence} *)
 

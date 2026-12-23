@@ -1149,7 +1149,6 @@ module For_testing = struct
     | Superseded
     | Deferred of deferral
 
-  let deferral_gate = deferral_gate
   let deferral_detail = deferral_detail
 
   type nonrec scan_failure = scan_failure = Scan_skipped of Goal_store.unavailable

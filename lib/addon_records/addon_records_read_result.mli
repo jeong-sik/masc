@@ -32,9 +32,6 @@ type piece = { offset : int; next_offset : int; eof : bool }
 (** What one delivered result is. *)
 type t = Answer of answer | Retained of retained | Piece of piece
 
-val answer_sha256 : answer -> string option
-(** The digest of a page or file; [None] for a refusal. *)
-
 val parse :
   Addon_records_request.t ->
   Yojson.Safe.t ->

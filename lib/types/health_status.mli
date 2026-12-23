@@ -28,7 +28,6 @@ val of_string : string -> t
     never [Unknown], which is reserved for the explicit ["unknown"]. *)
 val to_string : t -> string
 val equal : t -> t -> bool
-val pp : Format.formatter -> t -> unit
 val rank : t -> int
 val max : t -> t -> t
 val max_string : string -> string -> string

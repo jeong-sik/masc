@@ -86,8 +86,6 @@ let make_home_for ~home ~runtime_root ~account_id =
        | exception Sys_error detail -> Error detail))
 ;;
 
-let make_home ~runtime_root ~account_id = make_home_for ~home:Claude_home ~runtime_root ~account_id
-
 let make_for ~home ~runtime_root ~account_id ~generation key =
   match make_home_for ~home ~runtime_root ~account_id with
   | Error detail -> Error (Home_not_made detail)

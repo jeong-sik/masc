@@ -11,4 +11,3 @@ let of_string raw =
 let to_string t = t.name
 let pp fmt t = Format.pp_print_string fmt t.name
 let equal a b = String.equal a.name b.name
-let to_yojson t = `String t.name

@@ -24,7 +24,6 @@ type hunk =
   | Same of string list
   | Changed of { base : string list; ours : string list; theirs : string list }
 
-val equal_hunk : hunk -> hunk -> bool
 val hunk_to_json : hunk -> Yojson.Safe.t
 
 type block_merge_result =

@@ -76,9 +76,6 @@ val answered : Patch_walk_answer_store.answer -> walk_result
 val outcome :
   walk_result -> Patch_walk_answer_store.answer_ref Patch_walk_laws.outcome
 
-(** The output jack the result goes out on: [Patch_walk_laws.outcome_port]. *)
-val port : walk_result -> Patch_walk_laws.walk_out
-
 (** The answer the result carries: [Patch_walk_laws.outcome_draft]. [Blocked]
     and [Failed] carry none. *)
 val answer_of : walk_result -> Patch_walk_answer_store.answer_ref option

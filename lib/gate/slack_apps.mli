@@ -238,9 +238,6 @@ val keeper_app_problems : unit -> string list
     start or whose app closed, by Keeper name (RFC
     a-keeper-has-its-own-slack-app §3.3). No token is in them. *)
 
-val workspace_id_for : keeper_name:string -> string option
-(** The workspace of the Keeper's own app. *)
-
 val closed_by_other : keeper_name:string -> Slack_app.identity_rejection option
 (** [Some reason] when another app's [hello] closed this Keeper app. The
     socket loop asks before each input it takes (RFC §3.3 step 6). *)

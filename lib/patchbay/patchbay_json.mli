@@ -16,8 +16,6 @@ val expect_json_string : ctx:string -> Yojson.Safe.t -> (string, string) result
 val expect_json_string_opt :
   ctx:string -> Yojson.Safe.t -> (string option, string) result
 
-val expect_json_int : ctx:string -> Yojson.Safe.t -> (int, string) result
-
 val expect_json_float_opt :
   ctx:string -> Yojson.Safe.t -> (float option, string) result
 (** [null], a finite float or an int. *)
@@ -45,9 +43,6 @@ val require_non_blank_string_opt :
 val require_patch_id :
   ctx:string -> (string * Yojson.Safe.t) list -> string -> (string, string) result
 (** A string {!Patchbay_toml.validate_patch_id} takes. *)
-
-val require_int :
-  ctx:string -> (string * Yojson.Safe.t) list -> string -> (int, string) result
 
 val require_float_opt :
   ctx:string ->

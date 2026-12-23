@@ -211,7 +211,7 @@ let state : machine option ref = ref None
 let lock = Mutex.create ()
 let locked f = Mutex.protect lock f
 
-type change_mark = { count : int; incarnation : string }
+type change_mark = Machine_live_publication.change_mark = { count : int; incarnation : string }
 
 (* The machine change counter a spectator compares against. Process-wide and
    written only while holding [lock]. Nothing resets it: an eject and the
@@ -221,29 +221,26 @@ type change_mark = { count : int; incarnation : string }
    raises after partial progress. A call that replaces the machine marks
    right after installing the new one.
 
-   [published] carries the same count and incarnation, plus whether frames
+   [changes] carries the same count and incarnation, plus whether frames
    are still running. A matching Stable mark may answer without the lock;
    Running always waits for the final frame. Both transitions are published
    under [lock], including when a step raises after partial progress. *)
-let change_count = ref 0
 type 'mark publication = 'mark Machine_live_publication.t =
   | No_screen
   | Stable of 'mark
   | Running of 'mark
 type published_state = change_mark publication
-let published : published_state Atomic.t = Atomic.make No_screen
+let changes = Machine_live_publication.changes ()
 
-let publish make =
-  Atomic.set published
-    (match !state with
-     | None -> No_screen
-     | Some st -> make { count = !change_count; incarnation = st.incarnation })
+let installed () =
+  match !state with
+  | None -> None
+  | Some st -> Some st.incarnation
 ;;
 
-let publish_stable () = publish (fun mark -> Stable mark)
-let publish_running () = publish (fun mark -> Running mark)
-let mark_change () = incr change_count; publish_stable ()
-let current_publication () = Atomic.get published
+let publish_running () = Machine_live_publication.publish_running changes ~incarnation:(installed ())
+let mark_change () = Machine_live_publication.publish_change changes ~incarnation:(installed ())
+let current_publication () = Machine_live_publication.current changes
 (* Used only while holding [lock]. An incarnation names a newly installed
    history, including a restore of the exact same checkpoint. *)
 let fresh_incarnation () = Random_id.uuid_v7 ()
@@ -255,7 +252,7 @@ let with_machine f =
     | Some st ->
       Fun.protect
         ~finally:(fun () ->
-          match Atomic.get published with
+          match current_publication () with
           | Running _ -> mark_change ()
           | Stable _ | No_screen -> ())
         (fun () -> f st))
@@ -979,7 +976,7 @@ let step_frame ~frames =
            returned with these pixels is the one a spectator reads next.
            The publication is then [Stable], and the finally leaves it. *)
         mark_change ();
-        let mark = { count = !change_count; incarnation = st.incarnation } in
+        let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
         Ok (frame_of st, List.rev st.entries, mark))
 ;;
 
@@ -1014,7 +1011,7 @@ let live ~since =
     match !state with
     | None -> Nothing_loaded
     | Some st ->
-      let mark = { count = !change_count; incarnation = st.incarnation } in
+      let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
       (match since with
        | Some seen when seen.count = mark.count
                         && String.equal seen.incarnation mark.incarnation -> Unchanged mark
@@ -1029,7 +1026,7 @@ let live_with_sound () =
     match !state with
     | None -> None
     | Some st ->
-      let mark = { count = !change_count; incarnation = st.incarnation } in
+      let mark = Machine_live_publication.mark changes ~incarnation:st.incarnation in
       Some (mark, frame_of st, seal_sound st.sound ~count:mark.count))
 ;;
 
@@ -1237,7 +1234,7 @@ let save ~path ~cap =
         let checkpoint_sha256 = Agent_core_sha256.hex contents in
         let* () = atomic_write path contents in
         Ok { observation = observe st;
-             mark = { count = !change_count; incarnation = st.incarnation };
+             mark = Machine_live_publication.mark changes ~incarnation:st.incarnation;
              checkpoint_sha256 }
       with
       | Sys_error message -> Error (Unreadable message)
@@ -1331,7 +1328,7 @@ let restore ~path ~ledger_dir =
         state := Some st;
         mark_change ();
         Ok { observation = observe st;
-             mark = { count = !change_count; incarnation = st.incarnation };
+             mark = Machine_live_publication.mark changes ~incarnation:st.incarnation;
              checkpoint_sha256 }
       with
       | Sys_error message -> Error (Unreadable message)

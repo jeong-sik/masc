@@ -69,14 +69,48 @@ let test_guard_honors_explicit_tmp_override () =
 let test_guard_bypass_escape_hatch () =
   let home = Option.value ~default:"/tmp" (Sys.getenv_opt "HOME") in
   Adopted_workspace.with_adopted (Some home) @@ fun () ->
-  Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" "1";
-  (* With the escape hatch set, HOME-prefixed paths are allowed even under
-     a test executable. *)
-  let path = EC.base_path () in
-  Alcotest.(check bool)
-    "escape hatch returns a non-empty path"
-    true (String.length path > 0);
-  Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" ""
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" "")
+    (fun () ->
+       List.iter
+         (fun flag ->
+            Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" flag;
+            let path = EC.base_path () in
+            Alcotest.(check bool)
+              (Printf.sprintf "escape hatch %S returns a non-empty path" flag)
+              true
+              (String.length path > 0))
+         [ "1"; "true"; "TRUE"; "yes"; " YES " ])
+
+let test_guard_allows_sibling_prefix_and_strips_multi_slash_home () =
+  let prev_home = Sys.getenv_opt "HOME" in
+  let synthetic_home =
+    EC.normalize_masc_base_path_input
+      (Filename.concat
+         (Filename.get_temp_dir_name ())
+         (Printf.sprintf "masc-test-home-%d" (Unix.getpid ())))
+  in
+  let sibling = synthetic_home ^ "-sibling" in
+  let child = Filename.concat synthetic_home "workspace" in
+  Unix.putenv "HOME" (synthetic_home ^ "///");
+  Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" "";
+  Fun.protect
+    ~finally:(fun () ->
+      (match prev_home with
+       | Some h -> Unix.putenv "HOME" h
+       | None -> Unix.unsetenv "HOME");
+      Unix.putenv "MASC_TEST_ALLOW_HOME_BASE_PATH" "")
+    (fun () ->
+       Adopted_workspace.with_adopted (Some sibling) (fun () ->
+         Alcotest.(check string)
+           "sibling prefix outside HOME is allowed"
+           sibling
+           (EC.base_path ()));
+       Adopted_workspace.with_adopted (Some child) (fun () ->
+         match EC.base_path () with
+         | path ->
+           Alcotest.failf "expected Config_error for %S under %S, got %S" child synthetic_home path
+         | exception EC.Config_error _ -> ()))
 
 let () =
   Alcotest.run "base_path_prod_guard"
@@ -87,7 +121,9 @@ let () =
             `Quick test_guard_raises_on_explicit_home_path;
           Alcotest.test_case "an adopted temp workspace is allowed"
             `Quick test_guard_honors_explicit_tmp_override;
-          Alcotest.test_case "MASC_TEST_ALLOW_HOME_BASE_PATH=1 bypass"
+          Alcotest.test_case "MASC_TEST_ALLOW_HOME_BASE_PATH bypass"
             `Quick test_guard_bypass_escape_hatch;
+          Alcotest.test_case "sibling prefix allowed and multi-slash HOME stripped"
+            `Quick test_guard_allows_sibling_prefix_and_strips_multi_slash_home;
         ] );
     ]

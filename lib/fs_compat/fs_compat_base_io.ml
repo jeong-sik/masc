@@ -59,49 +59,72 @@ let with_io ~path f =
    silent corruption, not restricting observability. *)
 exception Test_isolation_breach of string
 
-let test_exec_home_guard ~op path =
+let test_allow_home_base_path_env = "MASC_TEST_ALLOW_HOME_BASE_PATH"
+
+let running_under_test_executable () =
   let basename =
     Stdlib.Sys.executable_name |> Stdlib.Filename.basename |> String.lowercase_ascii
   in
-  let is_test_exec =
-    String.length basename >= 5 && String.starts_with basename ~prefix:"test_"
-  in
-  if not is_test_exec
-  then ()
+  String.length basename >= 5 && String.starts_with basename ~prefix:"test_"
+;;
+
+let strip_trailing_dir_seps value =
+  let trimmed = String.trim value in
+  let orig_len = String.length trimmed in
+  if orig_len = 0
+  then ""
   else (
-    let allow =
-      Option.bind (Sys.getenv_opt "MASC_TEST_ALLOW_HOME_BASE_PATH") String_util.bool_of_word
-      = Some true
+    let rec loop len =
+      if len > 1 && Char.equal trimmed.[len - 1] '/' then loop (len - 1) else len
     in
-    if allow
-    then ()
-    else (
-      match Sys.getenv_opt "HOME" with
-      | None | Some "" -> ()
-      | Some home ->
-        let home_norm =
-          let trimmed = String.trim home in
-          let len = String.length trimmed in
-          if len > 1 && Char.equal trimmed.[len - 1] '/'
-          then String.sub trimmed 0 (len - 1)
-          else trimmed
-        in
-        let home_len = String.length home_norm in
-        if
-          home_len > 0
-          && String.length path >= home_len
-          && String.starts_with path ~prefix:home_norm
-        then
-          raise
-            (Test_isolation_breach
-               (Printf.sprintf
-                  "#9921 %s blocked under HOME=%S (path=%S) in test executable %S. \
-                   The test did not adopt its own workspace — fix the test setup or set \
-                   MASC_TEST_ALLOW_HOME_BASE_PATH=1."
-                  op
-                  home_norm
-                  path
-                  (Stdlib.Filename.basename Stdlib.Sys.executable_name)))))
+    let final_len = loop orig_len in
+    if final_len = orig_len then trimmed else String.sub trimmed 0 final_len)
+;;
+
+let is_path_under_dir ~dir path =
+  let norm_dir = strip_trailing_dir_seps dir in
+  let norm_path = strip_trailing_dir_seps path in
+  if String.equal norm_dir "" || String.equal norm_path ""
+  then false
+  else if String.equal norm_dir Stdlib.Filename.dir_sep
+  then String.starts_with ~prefix:Stdlib.Filename.dir_sep norm_path
+  else
+    String.equal norm_path norm_dir
+    || String.starts_with ~prefix:(norm_dir ^ Stdlib.Filename.dir_sep) norm_path
+;;
+
+let test_home_guard_allowed_value value =
+  Option.bind value String_util.bool_of_word = Some true
+;;
+
+let test_home_isolation_breach ?(read_env = Sys.getenv_opt) path =
+  if not (running_under_test_executable ())
+  then None
+  else if test_home_guard_allowed_value (read_env test_allow_home_base_path_env)
+  then None
+  else (
+    match read_env "HOME" with
+    | None -> None
+    | Some home ->
+      let home_norm = strip_trailing_dir_seps home in
+      if is_path_under_dir ~dir:home_norm path then Some home_norm else None)
+;;
+
+let test_exec_home_guard ~op path =
+  match test_home_isolation_breach path with
+  | None -> ()
+  | Some home_norm ->
+    raise
+      (Test_isolation_breach
+         (Printf.sprintf
+            "#9921 %s blocked under HOME=%S (path=%S) in test executable %S. \
+             The test did not adopt its own workspace — fix the test setup or set \
+             %s=1."
+            op
+            home_norm
+            path
+            (Stdlib.Filename.basename Stdlib.Sys.executable_name)
+            test_allow_home_base_path_env))
 ;;
 
 (* [global_fs] is process-wide, so it is also [Some] on a system thread that

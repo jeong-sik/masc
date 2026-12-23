@@ -377,11 +377,7 @@ let default_base_path_record_path_opt () =
 (** [running_under_test_executable ()] is true when the lowercased basename
     of [Sys.executable_name] starts with ["test_"]. It gates production-path
     safeguards, and [Host_config.host] derives its [test_mode] from it. *)
-let running_under_test_executable () =
-  let basename =
-    Sys.executable_name |> Filename.basename |> String.lowercase_ascii
-  in
-  String.length basename >= 5 && String.starts_with ~prefix:"test_" basename
+let running_under_test_executable = Fs_compat.running_under_test_executable
 
 (* A test executable must not write the operator's own default. One did: a
    suite that seeds a workspace under a dune sandbox left that temp path in
@@ -393,7 +389,7 @@ let running_under_test_executable () =
    nowhere the operator will see. *)
 let record_is_the_operators record =
   match home_dir_opt () with
-  | Some home -> String.starts_with ~prefix:(home ^ Filename.dir_sep) record
+  | Some home -> Fs_compat.is_path_under_dir ~dir:home record
   | None -> false
 
 (* A record that no longer names a workspace is not the same as no record: the
@@ -492,7 +488,7 @@ let base_path_opt () =
 
     Non-test executables (the MCP server) skip the check — HOME
     fallback is the correct production behavior. *)
-let test_allow_home_base_path_env = "MASC_TEST_ALLOW_HOME_BASE_PATH"
+let test_allow_home_base_path_env = Fs_compat.test_allow_home_base_path_env
 
 (* Keeper sandbox test hooks, same shape as the guard above.
 
@@ -511,32 +507,24 @@ let real_docker_allowed_under_test () =
   Option.bind (raw_value_opt test_allow_real_docker_env) String_util.bool_of_word = Some true
 
 let base_path_prod_guard path =
-  if not (running_under_test_executable ()) then path
-  else begin
-    let allow =
-      Option.bind (raw_value_opt test_allow_home_base_path_env) String_util.bool_of_word
-      = Some true
-    in
-    if allow then path
-    else
-      match home_dir_opt () with
-      | None -> path
-      | Some home ->
-        let home_norm = normalize_masc_base_path_input home in
-        if home_norm <> "" && String.starts_with ~prefix:home_norm path
-        then
-          raise (Config_error
-            (Printf.sprintf
-               "#9903 test isolation breach: Env_config_core.base_path() \
-                resolved to %S under HOME=%S in test executable %S. The \
-                test did not adopt its own workspace — writing to \
-                the production ledger under HOME would corrupt real data. \
-                Adopt a temp workspace in the test, or set \
-                MASC_TEST_ALLOW_HOME_BASE_PATH=1 to bypass (not \
-                recommended)."
-               path home_norm (Filename.basename Sys.executable_name)))
-        else path
-  end
+  let read_env name =
+    if String.equal name "HOME"
+    then Option.map normalize_masc_base_path_input (raw_value_opt name)
+    else raw_value_opt name
+  in
+  match Fs_compat.test_home_isolation_breach ~read_env path with
+  | None -> path
+  | Some home_norm ->
+    raise (Config_error
+      (Printf.sprintf
+         "#9903 test isolation breach: Env_config_core.base_path() \
+          resolved to %S under HOME=%S in test executable %S. The \
+          test did not adopt its own workspace — writing to \
+          the production ledger under HOME would corrupt real data. \
+          Adopt a temp workspace in the test, or set \
+          %s=1 to bypass (not recommended)."
+         path home_norm (Filename.basename Sys.executable_name)
+         test_allow_home_base_path_env))
 
 (* Two callers report this: [base_path] here and the workspace resolver in
    lib/workspace, so the sentence lives in one place. It names --base-path,

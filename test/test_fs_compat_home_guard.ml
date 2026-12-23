@@ -90,6 +90,40 @@ let test_escape_hatch_allows_home () =
         Alcotest.failf
           "escape hatch should allow HOME write, got Test_isolation_breach: %s" msg)
 
+let test_sibling_prefix_allowed_and_multi_slash_home_blocked () =
+  disable_escape_hatch ();
+  let prev_home = Sys.getenv_opt "HOME" in
+  let synthetic_home =
+    Filename.concat
+      (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-9921-home-%d" (Unix.getpid ()))
+  in
+  let sibling_dir = synthetic_home ^ "-sibling" in
+  let sibling_file = Filename.concat sibling_dir "probe.txt" in
+  let inside_file = Filename.concat synthetic_home "probe.txt" in
+  Unix.putenv "HOME" (synthetic_home ^ "///");
+  Fun.protect
+    ~finally:(fun () ->
+      (match prev_home with
+       | Some h -> Unix.putenv "HOME" h
+       | None -> Unix.unsetenv "HOME");
+      (try Sys.remove sibling_file with Sys_error _ -> ());
+      (try Unix.rmdir sibling_dir with Unix.Unix_error _ -> ());
+      disable_escape_hatch ())
+    (fun () ->
+       FC.mkdir_p sibling_dir;
+       FC.save_file sibling_file "ok";
+       Alcotest.(check bool)
+         "sibling prefix write succeeded"
+         true
+         (Sys.file_exists sibling_file);
+       match FC.save_file inside_file "blocked" with
+       | () ->
+         Alcotest.failf
+           "expected Test_isolation_breach for %S under multi-slash HOME"
+           inside_file
+       | exception FC.Test_isolation_breach _ -> ())
+
 let () =
   Alcotest.run "fs_compat_home_guard" [
     "guard", [
@@ -103,5 +137,7 @@ let () =
         test_tmp_write_allowed;
       Alcotest.test_case "escape hatch allows HOME" `Quick
         test_escape_hatch_allows_home;
+      Alcotest.test_case "sibling prefix allowed and multi-slash HOME blocked" `Quick
+        test_sibling_prefix_allowed_and_multi_slash_home_blocked;
     ];
   ]

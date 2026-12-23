@@ -46,6 +46,28 @@ end
     [MASC_TEST_ALLOW_HOME_BASE_PATH=1]. *)
 exception Test_isolation_breach of string
 
+val test_allow_home_base_path_env : string
+(** Environment variable ([MASC_TEST_ALLOW_HOME_BASE_PATH]) that bypasses
+    test-executable HOME isolation guards when {!String_util.bool_of_word}
+    reads its value as [true]. *)
+
+val running_under_test_executable : unit -> bool
+(** [true] when the lowercased basename of [Sys.executable_name] starts
+    with ["test_"]. Shared by {!test_home_isolation_breach} and
+    [Env_config_core.running_under_test_executable]. *)
+
+val is_path_under_dir : dir:string -> string -> bool
+(** [true] when [path] equals [dir] or lies inside [dir] across a
+    directory-separator boundary, after trimming whitespace and stripping
+    all trailing slashes. Sibling prefixes such as ["/tmp/ci-test"] under
+    ["/tmp/ci"] return [false]. *)
+
+val test_home_isolation_breach :
+  ?read_env:(string -> string option) -> string -> string option
+(** [Some home_norm] when running under a test executable, the escape hatch
+    is not enabled, and [path] falls under [HOME] (as resolved by [read_env],
+    defaulting to [Sys.getenv_opt]); [None] otherwise. *)
+
 (** Set global Eio filesystem. Call at server startup. *)
 val set_fs : Eio.Fs.dir_ty Eio.Path.t -> unit
 

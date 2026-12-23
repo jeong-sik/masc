@@ -4,6 +4,7 @@ import { resolveCopy } from '../../lib/copy'
 import type { ListedModel } from './connect/listed-models'
 import type { Listing, Listings } from './listings'
 import { canServe, type ModelAccount, type ModelOffer, type ModelService, type ModelSettings, type StepUse } from './model-types'
+import { serviceTrouble } from './standing-words'
 import type { ModelRef } from './step-draft'
 import { accountName, billingWords, counted, say } from './words'
 
@@ -63,10 +64,11 @@ function finds(query: string, service: ModelService, model: string): boolean {
   return query.split(/\s+/).every((word) => text.includes(plain(word)))
 }
 
-function serviceHead(service: ModelService): string {
+/** A model of a service that cannot answer now can be put in all the same, and that is said before. */
+function serviceHead(service: ModelService, now: number): string {
   const billings = [...new Set(service.accounts.map((account) => account.billing))].map((billing) => resolveCopy(billingWords(billing)))
-  const isOff = service.accounts.every((account) => !account.enabled)
-  return [service.label, ...billings, ...(isOff ? [say('켜진 계정이 없습니다', 'no account is on')] : [])].join(' · ')
+  const trouble = serviceTrouble(service, now)
+  return [service.label, ...billings, ...(trouble ? [resolveCopy(trouble)] : [])].join(' · ')
 }
 
 /** What an account said of a model, in the shape of an offer. What it does not say, the person is asked once the model is chosen. */
@@ -102,7 +104,7 @@ function saidOf({ accounts }: ModelService, listings: Listings, model: string): 
   return { foundOn: said.map(({ name }) => name), sized: said.find(({ listed }) => listed.window !== null)?.listed ?? null }
 }
 
-function offered(service: ModelService, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
+function offered(service: ModelService, now: number, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const rows = service.offers
     .filter((offer) => serves(offer, uses) && finds(query, service, offer.model))
     .map(({ model, window }): ModelRow => {
@@ -112,7 +114,7 @@ function offered(service: ModelService, listings: Listings, query: string, uses:
         kind: 'model', id: rowId(service.name, model), label: model, service: service.name, model, window: window ?? listed?.window ?? null, listed, isTyped: false, after: null,
       }
     })
-  return rows.length > 0 ? [{ id: service.name, head: serviceHead(service), rows, note: null }] : []
+  return rows.length > 0 ? [{ id: service.name, head: serviceHead(service, now), rows, note: null }] : []
 }
 
 /** Each account that can say more: the row that asks it, and what it said in the place of that. */
@@ -163,12 +165,12 @@ export const unfitServices = (services: readonly ModelService[], listings: Listi
   })
 
 /** The models that match, and at the end the typed text itself through each service that does not list it: it may still take it. */
-export function groupsFor(settings: ModelSettings, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
+export function groupsFor(settings: ModelSettings, now: number, listings: Listings, query: string, uses: readonly StepUse[]): readonly Group[] {
   const { services } = settings
   const typed = query.trim()
   const others = typed.length < 2 || /\s/.test(typed) ? [] : services.filter((service) => !known(service, listings, typed))
   return [
-    ...services.flatMap((service) => offered(service, listings, query, uses)),
+    ...services.flatMap((service) => offered(service, now, listings, query, uses)),
     ...services.flatMap((service) => more(settings, service, listings, query, uses)),
     ...(others.length === 0 ? [] : [{
       id: '',

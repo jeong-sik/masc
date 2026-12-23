@@ -54,7 +54,7 @@ function askItem({ account }: AccountRowProps, { stored }: ModelsView, asking: A
   const step = stepToAsk(stored, account.name, null)
   return [{
     id: 'ask', label: say('불러 보기', 'Try it'),
-    description: step ? costWords(1) : say('불러 볼 모델이 아직 없습니다', 'There is no model to ask yet'),
+    description: step ? costWords(1, [account.billing]) : say('불러 볼 모델이 아직 없습니다', 'There is no model to ask yet'),
     disabled: step === null || isAsking(asking), onSelect: () => { if (step) asking.ask([step]) },
   }]
 }
@@ -161,7 +161,8 @@ export function AccountRow(props: AccountRowProps) {
       <div className="mdl-account-line">
         ${isNumbered && html`<span className="mdl-account-no tnum">${place.index + 1}</span>`}
         <span className="mdl-dot" data-tone=${tone} aria-hidden="true" />
-        <span className="mdl-account-name" title=${account.login ?? undefined}>${account.label}</span>
+        <span className="mdl-account-name">${account.label}</span>
+        ${account.login && account.login !== account.label && html`<span className="mdl-account-login" title=${account.login}>${account.login}</span>`}
         <span className=${account.enabled && account.standing?.state === 'VERIFIED' ? 'sr-only' : 'mdl-account-state'}>
           ${tone === 'bad' && typeof account.accountFactNotedAt === 'number' && html`<${RefusedAt} at=${account.accountFactNotedAt} />${' '}`}
           ${asked !== null && !isKeptOutside

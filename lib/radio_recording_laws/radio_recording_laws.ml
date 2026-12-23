@@ -84,6 +84,14 @@ let last l =
                   | _ :: _ -> last0 l' d)
   in last0 l
 
+(** val rev : 'a1 list -> 'a1 list **)
+
+let rev l =
+  let rec rev0 = function
+  | [] -> []
+  | x :: l' -> app (rev0 l') (x :: [])
+  in rev0 l
+
 (** val rev_append : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let rev_append l =
@@ -149,6 +157,18 @@ let find f =
   | [] -> None
   | x :: tl -> if f x then Some x else find0 tl
   in find0
+
+(** val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list **)
+
+let combine l =
+  let rec combine0 l0 l' =
+    match l0 with
+    | [] -> []
+    | x :: tl ->
+      (match l' with
+       | [] -> []
+       | y :: tl' -> (x, y) :: (combine0 tl tl'))
+  in combine0 l
 
 type edition_flags = { ef_live : bool; ef_unplugged : bool; ef_cover : 
                        bool; ef_karaoke : bool; ef_remix : bool;
@@ -789,11 +809,11 @@ let nonempty = function
 let backwards t =
   rev_append t []
 
-(** val drop_while : (piece -> bool) -> text -> text **)
+(** val drop_while : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
 
-let rec drop_while drop t = match t with
+let rec drop_while drop l = match l with
 | [] -> []
-| p :: rest -> if drop p then drop_while drop rest else t
+| x :: rest -> if drop x then drop_while drop rest else l
 
 (** val take_while : (piece -> bool) -> text -> text **)
 
@@ -1726,6 +1746,62 @@ let searches first others =
   app (filter nonempty (first :: []))
     (firstn more_queries
       (distinct folded (=) ((folded first) :: []) (filter nonempty others)))
+
+(** val capital_letters : char list **)
+
+let capital_letters =
+  (fun s -> List.init (String.length s) (fun i -> s.[i]))
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+(** val capital : char -> char **)
+
+let capital c =
+  match find (fun ab -> (=) (fst ab) c)
+          (combine
+            ((fun s -> List.init (String.length s) (fun i -> s.[i]))
+              "abcdefghijklmnopqrstuvwxyz")
+            capital_letters) with
+  | Some p -> let (_, b) = p in b
+  | None -> c
+
+(** val code_char : char -> bool **)
+
+let code_char c =
+  (||) (digit c) (existsb ((=) c) capital_letters)
+
+(** val blank_char : char -> bool **)
+
+let blank_char c =
+  existsb ((=) c)
+    (' ' :: ('\t' :: ('\n' :: ('\011' :: ('\012' :: ('\r' :: []))))))
+
+(** val not_hyphen : char -> bool **)
+
+let not_hyphen c =
+  negb ((=) c '-')
+
+(** val isrc_of : string -> string option **)
+
+let isrc_of s =
+  let from_end =
+    drop_while blank_char
+      (rev ((fun s -> List.init (String.length s) (fun i -> s.[i])) s))
+  in
+  let code =
+    map capital (filter not_hyphen (drop_while blank_char (rev from_end)))
+  in
+  if (&&)
+       ((=) (length code) (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
+         (Stdlib.Int.succ 0)))))))))))))
+       (forallb code_char code)
+  then Some
+         ((fun l ->
+      let a = Array.of_list l in
+      String.init (Array.length a) (fun i -> a.(i)))
+           code)
+  else None
 
 (** val has_isrc : candidate -> bool **)
 

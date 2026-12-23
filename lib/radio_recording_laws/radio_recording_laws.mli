@@ -25,6 +25,8 @@ val hd : 'a1 -> 'a1 list -> 'a1
 
 val last : 'a1 list -> 'a1 -> 'a1
 
+val rev : 'a1 list -> 'a1 list
+
 val rev_append : 'a1 list -> 'a1 list -> 'a1 list
 
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
@@ -40,6 +42,8 @@ val forallb : ('a1 -> bool) -> 'a1 list -> bool
 val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val combine : 'a1 list -> 'a2 list -> ('a1 * 'a2) list
 
 type edition_flags = { ef_live : bool; ef_unplugged : bool; ef_cover : 
                        bool; ef_karaoke : bool; ef_remix : bool;
@@ -249,7 +253,7 @@ val nonempty : 'a1 list -> bool
 
 val backwards : text -> text
 
-val drop_while : (piece -> bool) -> text -> text
+val drop_while : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 val take_while : (piece -> bool) -> text -> text
 
@@ -494,6 +498,18 @@ val folded : text -> string
 val more_queries : int
 
 val searches : text -> text list -> text list
+
+val capital_letters : char list
+
+val capital : char -> char
+
+val code_char : char -> bool
+
+val blank_char : char -> bool
+
+val not_hyphen : char -> bool
+
+val isrc_of : string -> string option
 
 val has_isrc : candidate -> bool
 

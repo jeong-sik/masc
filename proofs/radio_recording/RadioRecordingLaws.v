@@ -1699,10 +1699,12 @@ Definition any_edition (e : edition_flags) : bool :=
 
 (** ---- A title without its brackets ---- *)
 
+(** A bracket with others inside it is read by its parentheses, and then so are
+    those before it. *)
 Definition before_last_bracket (t : text) : option text :=
   match last_bracket t with
   | Some (before, _) => Some before
-  | None => before_last_parens t
+  | None => option_map (all_steps before_last_parens) (before_last_parens t)
   end.
 
 Definition plain (t : text) : text :=

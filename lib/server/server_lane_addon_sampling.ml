@@ -54,9 +54,11 @@ let note_answered ~started_at (runtime : Runtime_instance.t option) = Option.ite
     ~quota_scope:(Some (Runtime_instance.quota_scope_of_runtime runtime))
     (Runtime_candidate_standing.Answered { started_at = Some started_at })) runtime
 
-let note_provider_failure ~started_at runtime error =
+let note_provider_failure ~started_at ~provider runtime error =
   let module Route = Keeper_runtime_failure_route in
-  let cause = Agent_core.Provider_failure_attribution.core_error_of_http_error error in
+  let cause =
+    Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider error
+  in
   match Route.route_of_error ~boundary:Route.Agent_core_execution cause with
   | Route.Retry_after_observed {retry_class=Rate_limited;retry_after} ->
       Option.iter (fun (runtime : Runtime_instance.t) -> Runtime_candidate_backpressure.note_rate_limit
@@ -183,7 +185,15 @@ let invoke ~sw ~net ~store ~route ~request params =
         match attempt ~sw ~net ~runtime_id ~runtime params with
         | Error failure ->
             (match failure with
-             | Provider_error error -> note_provider_failure ~started_at runtime error
+             | Provider_error error ->
+               let provider =
+                 Option.fold
+                   ~none:runtime_id
+                   ~some:(fun (rt : Runtime_instance.t) ->
+                     Runtime_schema.catalog_provider_id rt.provider)
+                   runtime
+               in
+               note_provider_failure ~started_at ~provider runtime error
              | Invalid_response _ -> note_answered ~started_at runtime
              | Runtime_unavailable _ | Unsupported_controls _ | Invalid_request _ -> ());
             let stop = match failure with

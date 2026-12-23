@@ -63,10 +63,11 @@ module For_testing : sig
   val empty_response_detail : Agent_core.Types.api_response -> string
 end
 
-(** Attach Fusion's runtime id to an AGENT_CORE provider error string.
-    AGENT_CORE transport errors may surface as ["Provider 'unknown' ..."] because the
-    public agent-core error type does not carry MASC runtime ids. Fusion owns the
-    panel/judge runtime id, so it patches that display boundary locally. *)
+(** Prefix an AGENT_CORE provider error string with Fusion's runtime id
+    ([<runtime_id>: <detail>]), avoiding duplicate prefixing when [detail] is
+    already scoped to [runtime_id]. Provider attribution is propagated via
+    typed [~provider] parameters at the transport boundary rather than
+    rewriting rendered error text. *)
 val provider_error_detail : runtime_id:string -> string -> string
 
 (** Human-readable panel failure detail with runtime attribution when available. *)

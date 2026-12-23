@@ -263,15 +263,15 @@ let completed_runtime_observation capture ~usage_scope (config : config) =
     ~usage_scope
     ()
 
-let provider_attempt_error error =
-  Llm_provider.Error.to_string (Llm_provider.Error.of_http_error error)
+let provider_attempt_error ~provider error =
+  Llm_provider.Error.to_string (Llm_provider.Error.of_http_error ~provider error)
 
 (* An attempt opens when the request enters the transport and closes when the
    transport returns or raises. A cancellation only interrupts it: AGENT_CORE
    arms the body deadline outside this transport, so the deadline cancels
    this request and becomes the run's error after it. The run settles the
    attempt when it ends, with that error or as cancelled. *)
-let observe_provider_attempt capture ~response_of invoke =
+let observe_provider_attempt capture ~provider ~response_of invoke =
   let attempt = Runtime_observation.open_attempt capture in
   let started_at = Monotonic_deadline.start () in
   let latency_ms () = int_of_float (Monotonic_deadline.elapsed_ms started_at) in
@@ -283,7 +283,7 @@ let observe_provider_attempt capture ~response_of invoke =
        | Ok _ -> Runtime_observation.Attempt_succeeded { latency_ms }
        | Error error ->
          Runtime_observation.Attempt_failed
-           { latency_ms; error = provider_attempt_error error });
+           { latency_ms; error = provider_attempt_error ~provider error });
     outcome
   | exception (Eio.Cancel.Cancelled _ as exn) ->
     let bt = Printexc.get_raw_backtrace () in
@@ -306,7 +306,10 @@ let capture_provider_attempts execution_capture
   : Llm_provider.Llm_transport.t =
   { invoke_sync =
       (fun (req : Llm_provider.Llm_transport.completion_request) ->
-        observe_provider_attempt execution_capture
+        let provider =
+          Llm_provider.Provider_config.capability_provider_label req.config
+        in
+        observe_provider_attempt execution_capture ~provider
           ~response_of:(fun outcome ->
             outcome.Llm_provider.Completion_outcome.result
               .Llm_provider.Llm_transport.response)
@@ -314,7 +317,10 @@ let capture_provider_attempts execution_capture
     invoke_stream =
       (fun ?on_telemetry ~on_event
            (req : Llm_provider.Llm_transport.completion_request) ->
-        observe_provider_attempt execution_capture
+        let provider =
+          Llm_provider.Provider_config.capability_provider_label req.config
+        in
+        observe_provider_attempt execution_capture ~provider
           ~response_of:(fun outcome ->
             outcome.Llm_provider.Completion_outcome.result)
           (fun () -> transport.invoke_stream ?on_telemetry ~on_event req));

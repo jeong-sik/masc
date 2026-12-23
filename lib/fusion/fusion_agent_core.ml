@@ -202,16 +202,8 @@ let provider_error_detail ~runtime_id detail =
   let detail = String.trim detail in
   if String.equal runtime_id "" || String.equal detail "" then detail
   else
-    let unknown_prefix = "Provider 'unknown'" in
-    let runtime_provider_prefix = Printf.sprintf "Provider '%s'" runtime_id in
     let runtime_context_prefix = runtime_id ^ ": " in
-    if String.starts_with ~prefix:unknown_prefix detail then
-      runtime_provider_prefix
-      ^ String.sub detail (String.length unknown_prefix)
-          (String.length detail - String.length unknown_prefix)
-    else if String.starts_with ~prefix:runtime_provider_prefix detail
-            || String.starts_with ~prefix:runtime_context_prefix detail
-    then detail
+    if String.starts_with ~prefix:runtime_context_prefix detail then detail
     else Printf.sprintf "%s: %s" runtime_id detail
 
 let panel_failure_detail ~runtime_id (failure : Fusion_types.panel_failure) : string =

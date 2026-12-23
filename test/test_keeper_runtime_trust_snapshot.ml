@@ -484,6 +484,44 @@ let test_receipt_keeps_heartbeat () =
     (Some "heartbeat") (Option.map (fun (f : Masc.Keeper_roster_row.last_failure) -> f.cause) roster.last_failure)
 ;;
 
+let test_rested_turn_preserves_effect_review () =
+  let module Registry = Masc.Keeper_registry in
+  let failure = Registry.Turn_effect_review
+    { reason = Terminal_effect_failed; runtime_id = None; code = "terminal_effect_failed"
+    ; detail = "effect outcome is unknown" }
+  in
+  with_failure_turn ~failure "rest-after-effect" @@ fun config trace get append finish _ ->
+  let prior = Receipt.(intervention_disposition (Review_effect Terminal_effect_failed)) in
+  let recorded = Receipt.(Disp_retry_later, Reason_transient_runtime_retry) in
+  append (composite_failure ~trace ~turn:7 ~at:"2026-01-01T00:00:00Z" ~code:"api_error_rate_limited"
+      [ "operator_disposition", `String (Receipt.operator_disposition_kind_to_string (fst recorded))
+      ; "operator_disposition_reason", `String (Receipt.operator_disposition_reason_to_string (snd recorded)) ]);
+  let check_review () =
+    let entry = get () in
+    let row = observed_roster config entry in
+    Alcotest.check receipt_disposition "history records the rest" (Some recorded) row.actions.recorded;
+    Alcotest.check receipt_disposition "the earlier effect is unresolved" (Some prior) row.actions.effective;
+    let state = K.observe_status ~config ~meta:entry.meta in
+    let open Yojson.Safe.Util in
+    List.iter (fun json ->
+      Alcotest.(check (option string)) "inspect the effect first" (Some "review_effect_before_retry")
+        (member "next_human_action" json |> to_string_option))
+      [ state.runtime; state.trust; K.summary_json ~config ~meta:entry.meta ];
+    let composite = Server_dashboard_http_composite_enrich.dashboard_keeper_composite_json ~config entry in
+    Alcotest.(check string) "the registry owns the unresolved action" "registry_failure"
+      (member "runtime_attention" composite |> member "source" |> to_string)
+  in
+  check_review ();
+  finish ();
+  check_review ();
+  let entry = get () in
+  Alcotest.(check bool) "commit a successful registry reset" true
+    (Registry.set_failure_reason_exact entry ~site:"test_rested_turn_preserves_effect_review" None);
+  let row = observed_roster config (get ()) in
+  Alcotest.check receipt_disposition "the registry released the review"
+    (Some recorded) row.actions.effective
+;;
+
 let test_current_receipt_supersedes_prior_report () =
   with_failure_turn "out-of-order" @@ fun config trace get append finish repeat ->
   let open Yojson.Safe.Util in
@@ -3114,6 +3152,8 @@ let () =
         ; Alcotest.test_case "all current setup decisions retain a blocker" `Quick test_receipt_setup_attention
         ; Alcotest.test_case "one observation for detail and runtime" `Quick test_detail_keeps_one_observation
         ; Alcotest.test_case "a later receipt preserves independent heartbeat failure" `Quick test_receipt_keeps_heartbeat
+        ; Alcotest.test_case "rest does not acknowledge an earlier effect" `Quick
+            test_rested_turn_preserves_effect_review
         ; Alcotest.test_case "a turn acknowledges the older failure" `Quick test_current_receipt_supersedes_prior_report
         ; Alcotest.test_case "receipt identity after turn completion" `Quick test_composite_after_finish
         ; Alcotest.test_case "composite reads the live intervention" `Quick test_composite_live_intervention

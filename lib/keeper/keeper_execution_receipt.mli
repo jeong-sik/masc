@@ -370,6 +370,9 @@ type observed_row =
   ; decision : operator_disposition option Lazy.t
   }
 
+val observe_row : Yojson.Safe.t -> observed_row
+(** Share the receipt decoder and lane evidence for an already read row. *)
+
 type latest_observation =
   { row : observed_row option
   ; diagnosis : latest_receipt_reading Lazy.t
@@ -397,10 +400,10 @@ val operator_actions :
   ?turn:reference_turn ->
   ?failure_precedes_turn:(Keeper_id.Trace_id.t * int) ->
   trace_id:string -> intervention:intervention option -> latest_observation -> operator_actions
-(** A verified receipt can replace a registry intervention only when the
-    same trace and turn began with that failure already present. During
-    a turn an explicit mismatch beats wall-clock ordering. A missing or
-    null turn number may still use timing, but never to replace a report. *)
+(** Only a verified intervention on the same trace and turn can replace
+    an intervention inherited at turn start. An effect review survives
+    until a new effect review or the registry commits a reset. A missing
+    or null turn number may use timing, but never to replace a report. *)
 
 val recorded_at : Yojson.Safe.t -> float option
 

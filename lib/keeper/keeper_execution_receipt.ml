@@ -908,12 +908,25 @@ let applies_to_turn ~trace_id ~reference observation =
       ~observed_at:recorded_at row.json) observation.row
 ;;
 
+(* The failure store owns successful recovery, including its durable
+   reset. A rest, a checkpoint, or even an early success receipt is not
+   that commit. Only a verified new intervention can replace a live one,
+   and a setup refusal cannot settle an earlier tool effect. *)
+let replaces_report intervention (kind, _reason) =
+  match intervention with
+  | None -> true
+  | Some (Review_effect _) -> kind = Disp_effect_review_required
+  | Some Repair_configuration ->
+    kind = Disp_effect_review_required || kind = Disp_operator_action_required
+;;
+
 let operator_actions ?turn ?failure_precedes_turn ~trace_id ~intervention observation =
   let recorded = Option.bind observation.row (fun row -> Lazy.force row.decision) in
   let receipt_current = applies_to_turn ~trace_id ~reference:turn observation in
   let follows_report () =
     match failure_precedes_turn, observation.row with
-    | Some (trace, number), Some row when receipt_current && Option.is_some recorded ->
+    | Some (trace, number), Some row
+      when receipt_current && Option.exists (replaces_report intervention) recorded ->
       Keeper_row_facts.trace_id row.json = Some (Keeper_id.Trace_id.to_string trace)
       && Keeper_row_facts.turn_number "turn_count" row.json = Some number
     | Some _, Some _ | None, _ | Some _, None -> false

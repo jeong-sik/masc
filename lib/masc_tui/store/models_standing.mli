@@ -57,6 +57,10 @@ val step : clock:Models_words.clock -> Wire_models.t -> step -> tone * Say.t lis
     calls the same accounts for the same model. One the server goes past waits
     for a person to change it. *)
 
+val away : clock:Models_words.clock -> Wire_models.t -> service -> (tone * Say.t list) option
+(** Why no account of the service answers right now, and after that a shorter way to
+    say it. [None] when one does, when nobody knows, and when none is on. *)
+
 val returns : Wire_models.t -> float list
 (** Every time at which something can be called again or an allowance is filled
     again: the settings say something else from then on. *)

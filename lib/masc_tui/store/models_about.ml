@@ -239,11 +239,7 @@ let service settings name =
         Say.make ~ko:"1번 계정이 쉬면 2번으로 넘어갑니다."
           ~en:"When account 1 rests, account 2 is called.";
       ]
-  | Some { start = By_keeper; _ } ->
-      [
-        Say.make ~ko:"Keeper마다 다른 계정에서 시작합니다."
-          ~en:"Each Keeper starts at a different account.";
-      ]
+  | Some { start = By_keeper; _ } -> [ Models_words.spread_over_accounts ]
 
 (* {1 A job} *)
 
@@ -313,7 +309,7 @@ let without_order (settings : Wire_models.t) (apart : Models_rows.apart) =
         ]
       @ named ~ko:"순서를 쓰지 않는 Keeper" ~en:"Keepers on no order" names
 
-let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
+let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
   | Without_order apart -> without_order settings apart
   | Order name -> order settings name
@@ -339,3 +335,9 @@ let line ~clock (settings : Wire_models.t) (row : Models_rows.t) =
            settings.services)
   | Job name -> job settings name
   | Follows_default _ -> follows_default settings
+
+let line ~clock settings row =
+  match Models_subject.of_row settings row, of_row ~clock settings row with
+  | None, says -> says
+  | Some _, [] -> []
+  | Some name, first :: rest -> Say.concat ~sep:": " [ name; first ] :: rest

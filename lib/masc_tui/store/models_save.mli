@@ -18,7 +18,11 @@
       caller puts it down at once, because its window has all that was
       written, and a key with it.
     - What is taken back is what was asked for last. Asking for that again before
-      it is done does nothing more. *)
+      it is done does nothing more, and once it is done makes the save again. When
+      the save itself did not happen, taking it back is dropped.
+    - An order that reads less with a change, or with an account, is said with
+      it once the settings that save left are read. When somebody saved after it
+      nothing is said: it could be their doing. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -33,10 +37,15 @@ type joining = {
 }
 (** An account to connect. *)
 
+type put =
+  | Began  (** The first order was made with it. *)
+  | At_the_end_of of string  (** A step for it was added to this order. *)
+  | Nowhere  (** It calls for no step of its own. *)
+
 type joined = {
   account : string;
   places : places;
-  began : bool;  (** The first order was made with it. *)
+  put : put;
 }
 (** An account that was connected, and what calls it. *)
 
@@ -49,8 +58,10 @@ type action =
 type sent = {
   action : action;
   changes : Wire_models_write.changes;
-  on : string;  (** The revision of the settings it was made on. *)
+  on : string;  (** The revision it was sent for. *)
+  before : Wire_models.t;  (** The settings it was made on. *)
   says : Say.t;  (** What is said once it is saved. *)
+  did : Say.t;  (** What is said of it once it is taken back. *)
 }
 
 (** What the settings say of a change that nobody answered. *)
@@ -84,6 +95,7 @@ type progress =
   | Settling of {
       action : action;
       on : string;
+      before : Wire_models.t;
       saved_as : string;
       joined : joined option;  (** The account a [Connect] made. *)
     }  (** Saved. The settings that have it are being read. *)
@@ -95,6 +107,7 @@ type undo = {
   left : string;
       (** The revision the last save left. The changes go back on that one. When
           somebody saved after it the person decides. *)
+  did : Say.t;  (** What goes back. *)
 }
 
 type said = {
@@ -106,7 +119,8 @@ type t = {
   progress : progress;
   waiting : action list;  (** Asked for while another is on its way. *)
   undo : undo option;
-  said : said option;  (** Of the last save. *)
+  said : said option;
+      (** Of the last save, or that it was not taken back as its file was not read. *)
 }
 
 type request =

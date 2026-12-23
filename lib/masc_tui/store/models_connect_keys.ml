@@ -249,7 +249,7 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
       ]
   (* It is stopped as soon as the server says its name. *)
   | { failed = None; id = None; _ } -> [ give_up behind ]
-  | { failed = None; id = Some login; attempt; text; address; _ } ->
+  | { failed = None; id = Some login; attempt; text; address; code; written = _ } ->
       let press key =
         asks (Write_to_login { attempt; login; input = Setup_login_key key })
       in
@@ -264,13 +264,18 @@ let login (entry : Models_entry.t) ~behind : Models_entry.login -> Models_bindin
                 (asks (Copy page));
             ]
       in
-      (pair "↑↓ Enter" ~ko:"보내기" ~en:"Send"
-         [
-           (Enter, answer entry ~behind ~attempt ~login ~text);
-           (Up, press Login_key_up);
-           (Down, press Login_key_down);
-         ]
-      :: page)
+      let sends =
+        [
+          (Enter, answer entry ~behind ~attempt ~login ~text);
+          (Up, press Login_key_up);
+          (Down, press Login_key_down);
+        ]
+      in
+      (match code with
+       | None -> pair "↑↓ Enter" ~ko:"보내기" ~en:"Send" sends
+       (* It still gets them when it asks below for one. *)
+       | Some _ -> { hint = None; keys = sends })
+      :: page
       @ [ give_up ~asks_too:[ Stop_login { attempt; login }; Hang_up ] behind ]
 
 let get_in settings (entry : Models_entry.t) ~behind =

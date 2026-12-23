@@ -87,17 +87,18 @@ let lines view =
   let { Models_rows.used; unused } = Models_rows.orders settings in
   let cap =
     match settings.context_cap with
-    | None -> say view ~ko:"컨텍스트 상한 없음" ~en:"No context limit"
+    | None -> say view ~ko:"기본 컨텍스트 제한 없음" ~en:"Default context: no limit"
     | Some cap ->
         let cap = Models_words.tokens cap in
-        say view ~ko:("컨텍스트 상한 " ^ cap) ~en:("Context limit " ^ cap)
+        say view ~ko:("기본 컨텍스트 " ^ cap) ~en:("Default context " ^ cap)
   in
   let head =
     title view ~row:Context_cap ~right:[ T.text Soft cap ] ~ko:"순서" ~en:"Order"
       ~about:
         [
           ("1번부터 부릅니다.", "Number 1 is called first.");
-          ("안 되면 다음으로 넘어갑니다.", "If it cannot answer, the next one is.");
+          ( "한도를 다 쓰거나 답하지 못하면 다음으로 넘어갑니다."
+          , "When its allowance is used up or it cannot answer, the next one is called." );
         ]
   in
   let none =
@@ -137,7 +138,7 @@ let lines view =
         in
         line :: (if is_open then List.map (order view columns) unused else [])
   in
-  (head :: between view)
+  head @ between view
   @ spaced view
       (List.concat
          [

@@ -532,10 +532,11 @@ let test_all_persistence_stays_in_captured_workspace () =
       Alcotest.(check bool) "comment vote ledger reloaded" true
         (board_ok (Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"a-voter" ~comment_id:cid)
           = Some Board.Down);
-      List.iter (fun (target_type, target_id) ->
-        let reactions = board_ok (Board_dispatch.list_reactions ~reader:Masc_board_handlers.Board_access.Operator ~target_type ~target_id ()) in
-        Alcotest.(check int) "reaction reloaded" 1 (List.length reactions))
-        [Board.Reaction_post, pid; Board.Reaction_comment, cid];
+      let reactions = board_ok (Board_dispatch.list_reactions_batch
+        ~reader:Masc_board_handlers.Board_access.Operator
+        ~targets:[Board.Reaction_post, pid; Board.Reaction_comment, cid] ()) in
+      Alcotest.(check (list int)) "both reactions reloaded" [1; 1]
+        (List.map (fun (_, summaries) -> List.length summaries) reactions);
       let room = board_ok (Board_dispatch.get_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~sub_board_id:room_id) in
       Alcotest.(check bool) "updated policy reloaded" true (room.access = Board.Members_only);
       ignore (board_ok (Board_dispatch.delete_sub_board ~authorization:Board.Operator_sub_board_deletion ~sub_board_id:room_id));

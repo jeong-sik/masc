@@ -359,10 +359,6 @@ let admitted_cors_headers request =
      | Some origin -> cors_headers origin
      | None -> [ "vary", "Origin" ])
 
-let respond_json_with_cors ?(status = `OK) request reqd body =
-  Http_server_eio.Response.json ~status ~request
-    ~extra_headers:(admitted_cors_headers request) body reqd
-
 let respond_json_value_with_cors ?(status = `OK) request reqd value =
   Http_server_eio.Response.json_value ~status ~request
     ~extra_headers:(admitted_cors_headers request) value reqd

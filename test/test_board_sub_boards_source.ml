@@ -246,16 +246,12 @@ let test_query_boundary source base_path =
      let bytes = Fs_compat.load_file path ^ suffix in
      Out_channel.with_open_bin path (fun out -> output_string out bytes));
   with_started_store base_path (fun restarted ->
-    let reader = Masc_board_handlers.Board_access.Operator in
     let listed = tool "masc_board_sub_board_list" (`Assoc []) in
-    let detail slug = Server_routes_http_runtime.board_sub_board_detail_json ~reader
-        ~path:(Server_routes_http_runtime.board_sub_board_detail_prefix ^ slug) in
     match source with
     | Missing | Empty ->
       Alcotest.(check int) "complete empty policy source has no rows" 0
         (List.length (require (Board.read_sub_boards restarted)));
-      Alcotest.(check bool) "complete empty tool list succeeds" true (Tool_result.is_success listed);
-      Alcotest.(check bool) "complete absent policy has HTTP404" true (fst (detail "absent") = `Not_found)
+      Alcotest.(check bool) "complete empty tool list succeeds" true (Tool_result.is_success listed)
     | Invalid_row | Torn_tail | Non_regular ->
       require_unavailable (Board.read_sub_boards restarted);
       require_runtime_failure listed;
@@ -267,9 +263,7 @@ let test_query_boundary source base_path =
          | Error error -> Alcotest.fail (Board.show_board_error error)
          | Ok _ -> Alcotest.fail "incomplete policy point query succeeded");
         require_runtime_failure (tool "masc_board_sub_board_get"
-          (`Assoc ["sub_board_id", `String slug]));
-        Alcotest.(check bool) "cached and absent policy targets have HTTP503" true
-          (fst (detail slug) = `Service_unavailable)) ["existing"; "absent"];
+          (`Assoc ["sub_board_id", `String slug]))) ["existing"; "absent"];
       (match source with
        | Invalid_row ->
          Alcotest.(check int) "valid rows remain available for explicit display" 1

@@ -8,14 +8,6 @@ open Board_types
 val compare_reaction_target_type : reaction_target_type -> reaction_target_type -> int
 (** Canonical closed-variant ordering, retained by the public Core include. *)
 
-val list_reactions :
-  store ->
-  target_type:reaction_target_type ->
-  target_id:string ->
-  ?user_id:string ->
-  unit ->
-  (reaction_summary list, board_error) result
-
 val normalize_reaction_user_id : string option -> string option
 
 val reaction_summaries_batch_unlocked :

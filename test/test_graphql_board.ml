@@ -691,6 +691,23 @@ let test_attachment_node_is_the_posts_attachment () =
   Alcotest.(check (list string)) "node gives the post's attachment"
     (List.map Yojson.Safe.to_string on_post)
     [ Yojson.Safe.to_string (node_of answer) ];
+  (match
+     Board_dispatch.add_comment ~reader:Board_access.Operator ~post_id ~author:"bob"
+       ~content:"the same file" ~attachment_ids:[ meta.id ] ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  let on_comment =
+    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+      ~fields:
+        (Printf.sprintf "comments { attachments { __typename %s } }" attachment_fields)
+      post_id
+    |> member "comments" |> to_list
+    |> List.concat_map (fun comment -> comment |> member "attachments" |> to_list)
+  in
+  Alcotest.(check (list string)) "a comment gives the same attachment"
+    (List.map Yojson.Safe.to_string on_post)
+    (List.map Yojson.Safe.to_string on_comment);
   Alcotest.(check (list string)) "the judge saw this attachment" [ meta.id ] !judged;
   let refused label messages answer =
     Alcotest.(check (list string)) label messages (error_messages answer);
@@ -848,7 +865,7 @@ let test_board_sub_boards_and_reader_counts () =
     (sec_bob |> member "postCount" |> to_int)
 
 let test_board_post_detail_and_direct_privacy () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
+  with_board_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let admin = Masc_test_deps.operator_caller () in
@@ -1012,7 +1029,135 @@ let test_board_post_detail_and_direct_privacy () =
   Alcotest.(check string)
     "keeper owner gets BoardPostFound on Direct post" "BoardPostFound"
     (allowed_dm |> member "data" |> member "boardPost" |> member "__typename"
-     |> to_string)
+     |> to_string);
+
+  (* Comments that were not all read make a readable thread unavailable. A
+     hidden post still answers as an absent one does. *)
+  damage_file ~base_path Board.comments_path;
+  let answer board_reader id =
+    let node =
+      exec_ok ~config ~caller:worker ~board_reader
+        (Printf.sprintf
+           {|{ boardPost(id: %S) { __typename ... on BoardPostUnavailable { detail } } }|}
+           id)
+      |> member "data" |> member "boardPost"
+    in
+    ( node |> member "__typename" |> to_string
+    , node |> member "detail" |> to_string_option )
+  in
+  let answered = Alcotest.(pair string (option string)) in
+  let unavailable =
+    ("BoardPostUnavailable", Some "I/O error: Board data is unavailable.")
+  in
+  Alcotest.check answered "a readable thread names no file and no row"
+    unavailable (answer bob_reader post_id);
+  Alcotest.check answered "a hidden post stays not found"
+    ("BoardPostNotFound", None) (answer non_addressed_admin dm_id);
+  Alcotest.check answered "an absent post is not found"
+    ("BoardPostNotFound", None)
+    (answer bob_reader Board.Post_id.(to_string (generate ())));
+  Alcotest.check answered "whoever may read it is told" unavailable
+    (answer operator dm_id)
+
+(* [commentContext] carries what a page's replies answer to, and the comment a
+   link names, however far back they are. [commentRevision] changes with the
+   thread's shape, not with its votes. *)
+let test_board_post_comment_context_and_revision () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let reader = Board_access.Operator in
+  let post_id = create_post ~author:"alice" ~title:"Long thread" "current state" in
+  let add ?parent_id content =
+    add_comment ~reader ~post_id ~author:"alice" ?parent_id content
+  in
+  let root = add "root" in
+  let old_reply = add ~parent_id:root "old reply" in
+  for n = 1 to 20 do
+    ignore (add (string_of_int n) : string)
+  done;
+  let newest_reply = add ~parent_id:root "newest reply" in
+  let read ?focus () =
+    let focus =
+      match focus with
+      | None -> ""
+      | Some id -> Printf.sprintf ", commentFocus: %S" id
+    in
+    let node =
+      exec_ok ~config ~caller:worker ~board_reader:reader
+        (Printf.sprintf
+           {|{ boardPost(id: %S%s) { ... on BoardPostFound {
+                comments { commentId } commentContext { comment { commentId } } commentRevision } } }|}
+           post_id focus)
+      |> member "data" |> member "boardPost"
+    in
+    let id row = row |> member "commentId" |> to_string in
+    ( node |> member "comments" |> to_list |> List.map id
+    , node |> member "commentContext" |> to_list
+      |> List.map (fun row -> id (member "comment" row))
+    , node |> member "commentRevision" |> to_string )
+  in
+  let page, context, revision = read () in
+  Alcotest.(check (pair bool bool)) "the page holds the reply, not its old parent"
+    (true, false)
+    (List.mem newest_reply page, List.mem root page);
+  Alcotest.(check (list string)) "the context adds the parent" (root :: page) context;
+  let _, focused, _ = read ~focus:old_reply () in
+  Alcotest.(check (list string)) "a focused comment joins it"
+    (root :: old_reply :: page) focused;
+  let _, absent, _ = read ~focus:"deleted-comment" () in
+  Alcotest.(check (list string)) "an absent one changes nothing" context absent;
+  (match
+     Board_dispatch.vote_comment ~reader ~comment_id:newest_reply ~voter:"bob"
+       ~direction:Board.Up
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  let _, _, after_vote = read () in
+  Alcotest.(check string) "a vote keeps the revision" revision after_vote;
+  ignore (add "one more" : string);
+  let _, _, after_comment = read () in
+  Alcotest.(check bool) "a comment changes it" false
+    (String.equal revision after_comment)
+
+(* A reader who names no page gets the end of the thread. *)
+let test_board_post_opens_on_the_newest_comments () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let board_reader =
+    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
+  in
+  let post_id = create_post ~author:"alice" ~title:"Long thread" "current state" in
+  for n = 1 to 25 do
+    ignore
+      (add_comment ~reader:Board_access.Operator ~post_id ~author:"alice"
+         (Printf.sprintf "comment %02d" n)
+        : string)
+  done;
+  let read args =
+    let node =
+      exec_ok ~config ~caller:worker ~board_reader
+        (Printf.sprintf
+           {|{ boardPost(id: %S%s) { ... on BoardPostFound { comments { content } commentPage { offset total nextOffset } } } }|}
+           post_id args)
+      |> member "data" |> member "boardPost"
+    in
+    ( node |> member "comments" |> to_list |> List.map (fun c -> c |> member "content" |> to_string)
+    , node |> member "commentPage" )
+  in
+  let numbered first last =
+    List.init (last - first + 1) (fun i -> Printf.sprintf "comment %02d" (first + i))
+  in
+  let newest, page = read "" in
+  Alcotest.(check (list string)) "the newest twenty" (numbered 6 25) newest;
+  Alcotest.(check int) "they start at the sixth" 5 (page |> member "offset" |> to_int);
+  Alcotest.(check int) "the whole thread is counted" 25 (page |> member "total" |> to_int);
+  let oldest, page = read ", commentOffset: 0" in
+  Alcotest.(check (list string)) "offset zero reads the oldest" (numbered 1 20) oldest;
+  Alcotest.(check int) "and names the next page" 20 (page |> member "nextOffset" |> to_int);
+  Alcotest.(check (list string)) "the end of the thread is an empty page" []
+    (fst (read ", commentOffset: 25"))
 
 let test_two_closed_posts_with_one_successor_are_one_chain () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
@@ -1171,6 +1316,20 @@ let test_board_posts_filters_chains_and_direct_privacy () =
     |> List.map (fun p -> p |> member "postId" |> to_string)
   in
   Alcotest.(check bool) "recipient sees Direct post" true (List.mem p_dm bob_ids);
+
+  (* A hearth only a Direct post uses is a name, and names leak. *)
+  ignore
+    (create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"acquisition"
+       ~title:"Unannounced" "only for @bob" : string);
+  let hearths board_reader =
+    exec_ok ~config ~caller:worker ~board_reader "{ boardHearths { name } }"
+    |> member "data" |> member "boardHearths" |> to_list
+    |> List.map (fun h -> h |> member "name" |> to_string)
+  in
+  Alcotest.(check bool) "an outsider is not told the hearth" false
+    (List.mem "acquisition" (hearths charlie_reader));
+  Alcotest.(check bool) "the recipient is" true
+    (List.mem "acquisition" (hearths bob_reader));
 
   (* 3. Unknown subBoard returns clean empty page *)
   let empty_resp =
@@ -1396,6 +1555,10 @@ let () =
             `Quick test_board_sub_boards_and_reader_counts
         ; Alcotest.test_case "Query.boardPost comments, ancestry, invalid page, and Direct privacy"
             `Quick test_board_post_detail_and_direct_privacy
+        ; Alcotest.test_case "Query.boardPost opens on the newest comments" `Quick
+            test_board_post_opens_on_the_newest_comments
+        ; Alcotest.test_case "Query.boardPost keeps a comment's ancestors and revision" `Quick
+            test_board_post_comment_context_and_revision
         ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
             `Quick test_board_posts_filters_chains_and_direct_privacy
         ; Alcotest.test_case "two closed posts with one successor are one chain"

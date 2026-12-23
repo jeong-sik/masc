@@ -174,7 +174,6 @@ let board_sse_event_params event =
 
 let publish_board_sse_event event =
   let params = board_sse_event_params event in
-  Server_dashboard_http_core_cache.invalidate_board_projections ();
   Sse.broadcast ~about:Sse_about.Workspace
     (`Assoc
        [ "jsonrpc", `String "2.0"

@@ -1311,9 +1311,9 @@ let test_video_attachment_projection_uses_attachment_store_ssot () =
     check string "history fallback video kind" "video" (json_string "kind" item)
   | _ -> fail "expected single projected video attachment in user history row"
 
-(* 6. Board Post & Comment attachment_ids + Dashboard AttachmentRef Projection *)
+(* 6. Board Post & Comment attachment_ids *)
 
-let test_board_attachments_roundtrip_and_dashboard_projection () =
+let test_board_attachments_roundtrip () =
   with_temp_dir "board-att-" @@ fun base_dir ->
   let store = Attachment_store.create ~base_path:base_dir in
   let uploaded =
@@ -1365,24 +1365,13 @@ let test_board_attachments_roundtrip_and_dashboard_projection () =
    | Some p -> check (list string) "empty attachment_ids decodes to []" [] p.attachment_ids
    | None -> fail "post_of_yojson returned None for empty attachment_ids");
 
-  (* Non-empty attachment_ids round-trips and projects AttachmentRef[] on dashboard *)
+  (* Non-empty attachment_ids round-trips *)
   let post_with_att = make_post [ uploaded.id ] in
   let wire_json = Board.post_to_yojson post_with_att in
   (match Board.post_of_yojson wire_json with
    | Some p ->
      check (list string) "post attachment_ids round-trip" [ uploaded.id ] p.attachment_ids
    | None -> fail "post_of_yojson returned None for non-empty attachment_ids");
-
-  let dash_post =
-    Server_utils.board_post_dashboard_json ~base_path:base_dir ~author_karma:10 post_with_att
-  in
-  (match json_member "attachments" dash_post with
-   | `List [ att ] ->
-     check string "dashboard post attachment_id" uploaded.id (json_string "attachment_id" att);
-     check string "dashboard post attachment url"
-       (Attachment_store.url_of_id uploaded.id) (json_string "url" att);
-     check int "dashboard post attachment width" 2 (json_int "width" att)
-   | other -> failf "expected 1 dashboard post attachment, got %s" (Yojson.Safe.to_string other));
 
   let comment : Board.comment =
     { patchbay_work = None
@@ -1402,14 +1391,7 @@ let test_board_attachments_roundtrip_and_dashboard_projection () =
   (match Board.comment_of_yojson (Board.comment_to_yojson comment) with
    | Some c ->
      check (list string) "comment attachment_ids round-trip" [ uploaded.id ] c.attachment_ids
-   | None -> fail "comment_of_yojson returned None");
-  let dash_comment =
-    Server_utils.board_comment_dashboard_json ~base_path:base_dir comment
-  in
-  match json_member "attachments" dash_comment with
-  | `List [ att ] ->
-    check string "dashboard comment attachment_id" uploaded.id (json_string "attachment_id" att)
-  | other -> failf "expected 1 dashboard comment attachment, got %s" (Yojson.Safe.to_string other)
+   | None -> fail "comment_of_yojson returned None")
 
 (* 7. Review-Fix Regressions: Catalog Capability Floor, Strict Vision Pin,
    Multi-Keeper Ephemeral Pin Isolation, ACP Tool-Update Media Filtering,
@@ -2135,7 +2117,7 @@ let () =
             `Quick test_upload_first_ingress_agui_and_history_attachments
         ; test_case "video attachment fallback projection uses Attachment_store SSOT"
             `Quick test_video_attachment_projection_uses_attachment_store_ssot
-        ; test_case "Board post/comment attachment_ids and dashboard AttachmentRef projection"
-            `Quick test_board_attachments_roundtrip_and_dashboard_projection
+        ; test_case "Board post/comment attachment_ids"
+            `Quick test_board_attachments_roundtrip
         ] )
     ]

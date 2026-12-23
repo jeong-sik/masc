@@ -248,11 +248,6 @@ module Code = struct
     | Server_unavailable
   [@@deriving enumerate]
 
-  type shared_board =
-    | Invalid_board_comment_page
-    | Unsupported_board_post_response_format
-  [@@deriving enumerate]
-
   type keeper_read =
     | Keeper_efficiency_invalid_month
     | Keeper_efficiency_invalid_active_only
@@ -337,7 +332,6 @@ module Code = struct
     | Memory_act of memory_act
     | Key_account of key_account
     | Preview_keeper of preview_keeper
-    | Shared_board of shared_board
     | Keeper_read of keeper_read
     | Observer of observer
     | Runtime_config of runtime_config
@@ -580,10 +574,6 @@ module Code = struct
     | Conversation_not_deleted -> "conversation_not_deleted"
     | Server_unavailable -> "server_unavailable"
 
-  let shared_board_to_string = function
-    | Invalid_board_comment_page -> "invalid_board_comment_page"
-    | Unsupported_board_post_response_format -> "unsupported_board_post_response_format"
-
   let keeper_read_to_string = function
     | Keeper_efficiency_invalid_month -> "keeper_efficiency_invalid_month"
     | Keeper_efficiency_invalid_active_only -> "keeper_efficiency_invalid_active_only"
@@ -663,7 +653,6 @@ module Code = struct
     | Memory_act c -> memory_act_to_string c
     | Key_account c -> key_account_to_string c
     | Preview_keeper c -> preview_keeper_to_string c
-    | Shared_board c -> shared_board_to_string c
     | Keeper_read c -> keeper_read_to_string c
     | Observer c -> observer_to_string c
     | Runtime_config c -> runtime_config_to_string c
@@ -886,9 +875,6 @@ module Code = struct
     | Server_unavailable -> `Service_unavailable
     | Silent -> `Gateway_timeout
 
-  let shared_board_default_status : shared_board -> Httpun.Status.t = function
-    | Invalid_board_comment_page | Unsupported_board_post_response_format -> `Bad_request
-
   let keeper_read_default_status : keeper_read -> Httpun.Status.t = function
     | Keeper_efficiency_invalid_month
     | Keeper_efficiency_invalid_active_only
@@ -958,7 +944,6 @@ module Code = struct
     | Memory_act c -> memory_act_default_status c
     | Key_account c -> key_account_default_status c
     | Preview_keeper c -> preview_keeper_default_status c
-    | Shared_board c -> shared_board_default_status c
     | Keeper_read c -> keeper_read_default_status c
     | Observer c -> observer_default_status c
     | Runtime_config c -> runtime_config_default_status c
@@ -1002,7 +987,6 @@ module Code = struct
     @ List.map (fun c -> Memory_act c) all_of_memory_act
     @ List.map (fun c -> Key_account c) all_of_key_account
     @ List.map (fun c -> Preview_keeper c) all_of_preview_keeper
-    @ List.map (fun c -> Shared_board c) all_of_shared_board
     @ List.map (fun c -> Keeper_read c) all_of_keeper_read
     @ List.map (fun c -> Observer c) all_of_observer
     @ List.map (fun c -> Runtime_config c) all_of_runtime_config

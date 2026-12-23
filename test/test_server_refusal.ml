@@ -142,7 +142,6 @@ let test_preregistered_draft_and_ssot_codes () =
         | C.Memory_act _
         | C.Key_account _
         | C.Preview_keeper _
-        | C.Shared_board _
         | C.Keeper_read _
         | C.Observer _
         | C.Runtime_config _
@@ -216,9 +215,6 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Key_account C.Account_not_removed, "account_not_removed", 503
     ; C.Key_account C.Key_missing, "key_missing", 409
     ; C.Key_account C.Key_unreadable, "key_unreadable", 409
-    ; C.Shared_board C.Unsupported_board_post_response_format
-    , "unsupported_board_post_response_format"
-    , 400
     ; C.Keeper_read C.Keeper_efficiency_unavailable, "keeper_efficiency_unavailable", 503
     ; C.Keeper_read C.Tool_call_store_unavailable, "tool_call_store_unavailable", 503
     ; C.Keeper_read C.Turn_record_not_found, "turn_record_not_found", 404

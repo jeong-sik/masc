@@ -2,14 +2,12 @@
 open Server_utils
 open Server_auth
 open Server_routes_http_common
-open Server_routes_http_runtime
 
 module Http = Http_server_eio
 module Mcp_eio = Mcp_server_eio
 module Server_activity_http = Server_activity_http
 module Common = Server_routes_http_common
 module Runtime = Server_routes_http_runtime
-module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
 (* Runtime prompt assets intentionally stay outside [Prompt_registry]: they
    have no frontmatter contract, so the prompt editor cannot override them.
@@ -601,392 +599,6 @@ let goal_transition_write ~state ~agent_name args =
      | Error detail -> Workspace_goals.refuse_unresolved_actor ~tool_name ~start_time detail)
     |> tool_result_answer ~success_status:`OK)
 
-let sub_board_owner_matches ~owner (sb : Board.sub_board) =
-  String.equal (Board.Agent_id.to_string sb.Board.owner) owner
-
-let sub_board_owner_error ~owner ~sub_board_id (sb : Board.sub_board) =
-  `Assoc
-    [ ( "error"
-      , `String
-          (Printf.sprintf
-             "agent %s cannot mutate sub-board %s owned by %s"
-             owner
-             sub_board_id
-             (Board.Agent_id.to_string sb.Board.owner)) )
-    ]
-
-let board_sub_boards_json ~reader () =
-  Board_dispatch.list_sub_boards ~reader () |> Result.map (fun sub_boards ->
-  `Assoc
-    [
-      ( "sub_boards",
-        `List (List.map Board.sub_board_to_yojson sub_boards) );
-    ])
-
-let board_karma_ledger_json ~reader req =
-  let agent = query_param req "agent" in
-  let limit = int_query_param req "limit" ~default:500 |> clamp ~min_v:1 ~max_v:5000 in
-  let events = Board_dispatch.get_karma_ledger ~reader ?agent ~limit () in
-  let totals =
-    Board_dispatch.get_all_karma ~reader ()
-    |> List.sort (fun (_, a) (_, b) -> Int.compare b a)
-  in
-  `Assoc
-    [
-      ("events", `List (List.map Board.karma_event_to_yojson events));
-      ("count", `Int (List.length events));
-      ("scoring_rule", `String "up=+1,down=0");
-      ( "totals",
-        `List
-          (List.map
-             (fun (agent_name, k) ->
-               `Assoc [ ("agent", `String agent_name); ("karma", `Int k) ])
-             totals) );
-    ]
-
-type board_context_inference_target_source =
-  | Explicit_target
-  | Post_author
-
-let board_context_inference_target_source_to_string = function
-  | Explicit_target -> "explicit_target"
-  | Post_author -> "post_author"
-
-type board_context_inference_request =
-  { post_id : string
-  ; target_keeper : string option
-  }
-
-let json_assoc_member key = function
-  | `Assoc fields -> List.assoc_opt key fields
-  | _ -> None
-
-let trimmed_json_string_member ~field json =
-  match json_assoc_member field json with
-  | None | Some `Null -> Ok None
-  | Some (`String value) ->
-      let value = String.trim value in
-      Ok (if value = "" then None else Some value)
-  | Some _ -> Error (Printf.sprintf "%s must be a string" field)
-
-let required_trimmed_json_string_member ~field json =
-  match trimmed_json_string_member ~field json with
-  | Ok (Some value) -> Ok value
-  | Ok None -> Error (Printf.sprintf "%s is required" field)
-  | Error _ as err -> err
-
-let parse_board_context_inference_request = function
-  | `Assoc _ as json -> (
-      match required_trimmed_json_string_member ~field:"post_id" json with
-      | Error msg -> Error msg
-      | Ok post_id -> (
-          match trimmed_json_string_member ~field:"target_keeper" json with
-          | Error msg -> Error msg
-          | Ok target_keeper -> Ok { post_id; target_keeper }))
-  | _ -> Error "request body must be a JSON object"
-
-let board_context_string_option_json = function
-  | Some value -> `String value
-  | None -> `Null
-
-let board_context_field key value =
-  `Assoc [ ("k", `String key); ("v", value) ]
-
-let board_context_comment_json (comment : Board.comment) =
-  `Assoc
-    [
-      ("id", `String (Board.Comment_id.to_string comment.id));
-      ("post_id", `String (Board.Post_id.to_string comment.post_id));
-      ( "parent_id",
-        board_context_string_option_json
-          (Option.map Board.Comment_id.to_string comment.parent_id) );
-      ("author", `String (Board.Agent_id.to_string comment.author));
-      ("content", `String comment.content);
-      ("created_at", `Float comment.created_at);
-    ]
-
-let board_context_inference_surface_context (post : Board.post) comments =
-  let post_id = Board.Post_id.to_string post.id in
-  let author = Board.Agent_id.to_string post.author in
-  let page = Board.Comment_page.newest comments in
-  `Assoc
-    [
-      ("label", `String "Board post context inference");
-      ("route", `String (Printf.sprintf "#board?post=%s" post_id));
-      ("scene", `String "board_post_context");
-      ( "fields",
-        `List
-          [
-            board_context_field "board_post_id" (`String post_id);
-            board_context_field "author" (`String author);
-            board_context_field "title" (`String post.title);
-            board_context_field "body" (`String post.body);
-            board_context_field "post_kind" (`String (Board.post_kind_to_string post.post_kind));
-            board_context_field "visibility" (`String (Board.visibility_to_string post.visibility));
-            board_context_field "hearth" (board_context_string_option_json post.hearth);
-            board_context_field "thread_id" (board_context_string_option_json post.thread_id);
-            board_context_field "reply_count" (`Int post.reply_count);
-            board_context_field "comment_count" (`Int page.total);
-            board_context_field "older_comments_left_out" (`Int page.offset);
-            board_context_field "comments" (`List (List.map board_context_comment_json page.items));
-          ] );
-    ]
-
-let board_context_inference_message (post : Board.post) =
-  Prompt_registry.render_prompt_template
-    Prompt_names.keeper_board_context
-    [ "post_id", Board.Post_id.to_string post.id ]
-  |> Result.map String.trim
-
-let resolve_board_context_inference_target ~config (post : Board.post) target_keeper =
-  let admit source (resolved_name, meta) =
-    let reader = Keeper_board_audience.reader_for_keeper meta in
-    if Masc_board_handlers.Board_access.can_read ~reader post then Ok (resolved_name, source)
-    else Error (`Bad_request "target_keeper cannot read this Board post")
-  in
-  let resolve source requested =
-    match Keeper_meta_store.read_meta_resolved config requested with
-    | Ok (Some resolved) -> admit source resolved
-    | Ok None ->
-        Error
-          (`Bad_request
-             (Printf.sprintf
-                "target_keeper %S is not a registered keeper"
-                requested))
-    | Error msg ->
-        Error
-          (`Internal_server_error
-             (Printf.sprintf
-                "failed to read keeper metadata for %S: %s"
-                requested
-                msg))
-  in
-  match target_keeper with
-  | Some requested -> resolve Explicit_target requested
-  | None ->
-      let author = Board.Agent_id.to_string post.author in
-      (match Keeper_meta_store.read_meta_resolved config author with
-       | Ok (Some resolved) -> admit Post_author resolved
-       | Ok None ->
-           Error
-             (`Bad_request
-                (Printf.sprintf
-                   "target_keeper is required because board post author %S is not a registered keeper"
-                   author))
-       | Error msg ->
-           Error
-             (`Internal_server_error
-                (Printf.sprintf
-                   "failed to read keeper metadata for board author %S: %s"
-                   author
-                   msg)))
-
-let board_context_inference_submission_json
-      ~post_id
-      ~keeper_name
-      ~target_source
-      (acceptance : Keeper_operation_inventory.operation_acceptance)
-  =
-  `Assoc
-    [ "ok", `Bool true
-    ; "operation_id",
-      `String
-        (Keeper_chat_operation.Operation_id.to_string
-           acceptance.operation.operation_id)
-    ; "keeper_name", `String keeper_name
-    ; "post_id", `String post_id
-    ; "state", `String (Keeper_chat_operation.state_to_string acceptance.operation.state)
-    ; "target_source",
-      `String (board_context_inference_target_source_to_string target_source)
-    ]
-
-let dispatch_board_context_inference ~state ~sw ~clock ~submitted_by ~target_keeper
-    ~target_source ~(post : Board.post) ~comments =
-  let workspace_scope = Mcp_server.workspace_scope state in
-  let config = workspace_scope.config in
-  let keeper_ctx : _ Keeper_tool_surface.context =
-    {
-      config;
-      agent_name = submitted_by;
-      sw;
-      clock;
-      proc_mgr = state.Mcp_server.proc_mgr;
-      net = state.Mcp_server.net;
-      publication_recovery_provider =
-        Mcp_server.publication_recovery_availability_provider state;
-    }
-  in
-  let post_id = Board.Post_id.to_string post.id in
-  match board_context_inference_message post with
-  | Error detail -> Error (`Internal_server_error detail)
-  | Ok prompt ->
-  match
-    Keeper_invocation_contract.direct_message
-      ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.Workspace.base_path)
-      ~keeper_name:target_keeper
-      ~prompt
-      ~direct_reply:true
-      ~surface_context:(board_context_inference_surface_context post comments)
-      ~channel:""
-      ~user_blocks:[]
-      ~attachments:[]
-      ()
-  with
-  | Error error ->
-    Error
-      (`Bad_request
-         (Keeper_invocation_contract.request_error_to_string error))
-  | Ok message ->
-    (match
-      Keeper_tool_surface.submit_keeper_msg
-        ~submitted_by
-        keeper_ctx
-        ~message
-    with
-    | Ok (keeper_name, acceptance) ->
-      Ok
-        (board_context_inference_submission_json
-           ~post_id
-           ~keeper_name
-           ~target_source
-           acceptance)
-    | Error error -> Error (`Bad_request (Tool_result.message error)))
-
-let respond_board_context_inference_error request reqd ~status ~message =
-  respond_json_value_with_cors ~status request reqd
-    (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
-
-let handle_board_context_inference_request
-      ~reader
-      ~state
-      ~sw
-      ~clock
-      ~submitted_by
-      ~request
-      reqd
-      body
-  =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error msg ->
-      respond_board_context_inference_error request reqd ~status:`Bad_request
-        ~message:("Invalid JSON: " ^ msg)
-  | parsed -> (
-      match parse_board_context_inference_request parsed with
-      | Error message ->
-          respond_board_context_inference_error request reqd ~status:`Bad_request
-            ~message
-      | Ok { post_id; target_keeper } -> (
-          match Board_dispatch.get_post_and_comments ~reader ~post_id with
-          | Error err ->
-              let status = match err with
-                | Board.Io_error _ -> `Service_unavailable
-                | Board.Invalid_id _ | Board.Post_not_found _ | Board.Comment_not_found _
-                | Board.Validation_error _ | Board.Already_voted _ | Board.Already_exists _
-                | Board.Unauthorized _ | Board.Recipient_lookup_failed _ -> `Bad_request
-              in
-              respond_board_context_inference_error request reqd
-                ~status
-                ~message:(Board_tool.board_error_to_string err)
-          | Ok (post, comments) -> (
-              let config = Mcp_server.workspace_config state in
-              match
-                resolve_board_context_inference_target ~config post target_keeper
-              with
-              | Error (`Bad_request message) ->
-                  respond_board_context_inference_error request reqd
-                    ~status:`Bad_request
-                    ~message
-              | Error (`Internal_server_error message) ->
-                  respond_board_context_inference_error request reqd
-                    ~status:`Internal_server_error
-                    ~message
-              | Ok (target_keeper, target_source) -> (
-                  match
-                    dispatch_board_context_inference ~state ~sw ~clock
-                      ~submitted_by ~target_keeper ~target_source ~post ~comments
-                  with
-                  | Ok json ->
-                      respond_json_value_with_cors ~status:`Accepted request reqd
-                        json
-                  | Error (`Bad_request message) ->
-                      respond_board_context_inference_error request reqd
-                        ~status:`Bad_request ~message
-                  | Error (`Internal_server_error message) ->
-                      respond_board_context_inference_error request reqd
-                        ~status:`Internal_server_error ~message))))
-
-let respond_board_json reqd json =
-  Http.Response.json_value json reqd
-
-let respond_board_sub_boards reqd ~reader =
-  match board_sub_boards_json ~reader () with
-  | Ok json -> respond_board_json reqd json
-  | Error error -> Http.Response.json_value ~status:`Service_unavailable
-      (`Assoc [("error", `String (Board_tool.board_error_to_string error))]) reqd
-
-(* [GET /api/v1/board/<post_id>] once the route has decided who is reading.
-   The single-user and the multi-account servers both answer with this. *)
-let respond_board_post_detail ~reader ~reaction_actor ~voter ~config ~post_id request reqd =
-  match
-    Server_board_post_response_format.of_query (query_param request "format")
-  with
-  | Error error ->
-    respond_json_value_with_cors
-      ~status:`Bad_request
-      request
-      reqd
-      (Server_board_post_response_format.error_json error)
-  | Ok response_format ->
-    (match
-       board_comment_request_of_query
-         ~offset:(query_param request "comment_offset")
-         ~limit:(query_param request "comment_limit")
-     with
-     | Error error ->
-       respond_json_value_with_cors ~status:`Bad_request request reqd error
-     | Ok comment_request ->
-       let status, body =
-         board_post_detail_json ~reader ~comment_request
-           ?focused_comment:(query_param request "comment_focus")
-           ~voter ~reaction_actor ~config:(Some config)
-           ~response_format ~post_id ()
-       in
-       respond_json_with_cors ~status request reqd body)
-
-(* [GET /api/v1/board/hearths], answered the same way by both servers. *)
-let respond_board_hearths ~reader ~(config : Workspace.config) request reqd =
-  let exclude_system = bool_query_param request "exclude_system" ~default:false in
-  let exclude_automation =
-    bool_query_param request "exclude_automation" ~default:false
-  in
-  let cache_key =
-    Printf.sprintf "board:hearths:%s:reader=%s:exclude-system=%b:exclude-automation=%b"
-      (Keeper_api_types.cache_key_string_segment config.Workspace.base_path)
-      (Keeper_api_types.cache_key_string_segment
-         (Masc_board_handlers.Board_access.cache_key reader))
-      exclude_system
-      exclude_automation
-  in
-  let payload =
-    Dashboard_cache.get_or_compute_payload
-      ~preparation:Dashboard_cache.Http_encodings
-      cache_key
-      ~ttl:Server_dashboard_http_core_cache.standard_cache_ttl_s
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-         let hearths =
-           Board_dispatch.list_hearths ~reader ~exclude_system ~exclude_automation ()
-         in
-         `Assoc
-           [ ( "hearths"
-             , `List
-                 (List.map
-                    (fun (name, count) ->
-                       `Assoc [ "name", `String name; "count", `Int count ])
-                    hearths) )
-           ]))
-  in
-  Server_cached_read_http.respond ~request reqd payload
-
 let activity_events_http_cache_mu = Stdlib.Mutex.create ()
 type cached_activity_events_http = {
   base_events : Yojson.Safe.t;
@@ -1049,7 +661,28 @@ let respond_activity_events ~state req reqd =
     Http.Response.json_value ~compress:true ~request:req json reqd
   end
 
-let add_routes ~sw ~clock router =
+let board_karma_ledger_json ~reader req =
+  let agent = query_param req "agent" in
+  let limit = int_query_param req "limit" ~default:500 |> clamp ~min_v:1 ~max_v:5000 in
+  let events = Board_dispatch.get_karma_ledger ~reader ?agent ~limit () in
+  let totals =
+    Board_dispatch.get_all_karma ~reader ()
+    |> List.sort (fun (_, a) (_, b) -> Int.compare b a)
+  in
+  `Assoc
+    [
+      ("events", `List (List.map Board.karma_event_to_yojson events));
+      ("count", `Int (List.length events));
+      ("scoring_rule", `String "up=+1,down=0");
+      ( "totals",
+        `List
+          (List.map
+             (fun (agent_name, k) ->
+               `Assoc [ ("agent", `String agent_name); ("karma", `Int k) ])
+             totals) );
+    ]
+
+let add_routes router =
   router
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/activity/events" (fun state req reqd ->
          respond_activity_events ~state req reqd
@@ -1096,46 +729,9 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value json reqd
        )
 
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board" (fun state req reqd ->
-         Server_auth.with_board_access (fun reader board_reader_actor ->
-         let config = Mcp_server.workspace_config state in
-         let reaction_actor = board_reader_actor in
-              let payload =
-                Server_board_list_http.payload ~reader ~config ~reaction_actor req
-              in
-              Server_cached_read_http.respond ~request:req reqd payload
-       ))
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/reactions/catalog" (fun _state _request reqd ->
-            Http.Response.json_value
-              (Server_board_reaction_http.catalog_json ())
-              reqd)
-
-  (* Registered before the single-target read so the longer path is matched
-     first. One page of the board asks about its rows here instead of once per
-     row. *)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/board/reactions/batch" (fun state actor req reqd ->
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun _state req reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
-            let request = req in let actor = String.trim actor in
-            let result =
-              Server_board_reaction_http.targets_of_strings
-                ~target_type:(query_param req "target_type")
-                ~target_ids:(query_param req "target_ids")
-              |> fun parsed -> Result.bind parsed (Server_board_reaction_http.list_batch_json ~reader ~actor)
-            in
-            respond_board_reaction_result request reqd result))
-
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/board/reactions" (fun state actor req reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-            let request = req in let actor = String.trim actor in
-            let result =
-              Result.bind
-                (Server_board_reaction_http.target_of_strings
-                   ~target_type:(query_param req "target_type")
-                   ~target_id:(query_param req "target_id"))
-                (Server_board_reaction_http.list_json ~reader ~actor)
-            in
-            respond_board_reaction_result request reqd result))
+         Http.Response.json_value (board_karma_ledger_json ~reader req) reqd))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanVote) "/api/v1/board/reactions" (fun state actor request reqd ->
          Server_auth.with_board_access (fun reader _board_reader_actor ->
@@ -1153,196 +749,6 @@ let add_routes ~sw ~clock router =
                   (Server_board_reaction_http.toggle_json ~reader ~actor)
               in
               respond_board_reaction_result request reqd result)))
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/hearths" (fun state req reqd ->
-         let run () =
-           Server_auth.with_board_access (fun reader _board_reader_actor ->
-           respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd)
-         in
-         Server_auth_gate_wrappers.with_human_member
-           reqd
-           ~on_member:(fun _ _ -> run ()))
-
-  |> Server_route.get Server_route.Always_public "/api/v1/board/flairs" (fun _request reqd ->
-       let flairs = List.map Board.flair_to_yojson Board.available_flairs in
-       let json = `Assoc [("flairs", `List flairs)] in
-       Http.Response.json_value json reqd)
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/sub-boards" (fun state req reqd ->
-         let run () =
-           Server_auth.with_board_access (fun reader _board_reader_actor ->
-           respond_board_sub_boards reqd ~reader)
-         in
-         Server_auth_gate_wrappers.with_human_member
-           reqd
-           ~on_member:(fun _ _ -> run ()))
-
-  |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) }) "/api/v1/board/context-inference" (fun state submitted_by request reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         Http.Request.read_body_async reqd
-           (handle_board_context_inference_request ~reader ~state ~sw ~clock
-              ~submitted_by ~request reqd)))
-
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_board_sub_board_create" }) "/api/v1/board/sub-boards" (fun state agent_name req reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         Http.Request.read_body_async reqd (fun body ->
-           try
-             let args = Yojson.Safe.from_string body in
-             let slug =
-               Safe_ops.json_string_opt "slug" args |> Option.value ~default:""
-             in
-             let name =
-               Safe_ops.json_string_opt "name" args |> Option.value ~default:""
-             in
-             let description =
-               Safe_ops.json_string_opt "description" args |> Option.value ~default:""
-             in
-             let owner = String.trim agent_name in
-             (match
-                Result.bind (Board.sub_board_members_field_of_yojson args)
-                  (fun members_opt ->
-                    let members = Option.value ~default:[] members_opt in
-                    Result.bind (Board.sub_board_access_field_of_yojson args)
-                      (fun access ->
-                        Board_dispatch.create_sub_board ~reader ~slug ~name ~description
-                          ~owner ~members ?access ()))
-              with
-              | Ok sb ->
-                  Http.Response.json_value (Board.sub_board_to_yojson sb) reqd
-              | Error e ->
-                  Http.Response.json_value ~status:(board_sub_board_error_status ~fallback:`Bad_request e)
-                    (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                    reqd)
-           with Yojson.Json_error msg ->
-             Http.Response.json_value ~status:`Bad_request
-               (`Assoc [("error", `String ("invalid JSON: " ^ msg))])
-               reqd)))
-
-  |> Server_route.prefix_get Server_route.Ready_read_signed_in board_sub_board_detail_prefix (fun state request reqd ->
-         let run () =
-           Server_auth.with_board_access (fun reader _board_reader_actor ->
-           let status, json =
-             board_sub_board_detail_json ~reader ~path:(Http.Request.path request)
-           in
-           Http.Response.json_value ~status json reqd)
-         in
-         Server_auth_gate_wrappers.with_human_member
-           reqd
-           ~on_member:(fun _ _ -> run ()))
-
-  |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         let path = Http.Request.path request in
-         (match extract_path_param ~prefix:"/api/v1/board/sub-boards/" path with
-          | None ->
-              Http.Response.json_value ~status:`Bad_request
-                (`Assoc [("error", `String "sub_board_id is required")])
-                reqd
-         | Some sub_board_id ->
-              let owner = String.trim agent_name in
-              (match Board_dispatch.get_sub_board ~reader ~sub_board_id with
-               | Error e ->
-                   Http.Response.json_value ~status:(board_sub_board_error_status ~fallback:`Not_found e)
-                     (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                     reqd
-               | Ok sb when not (sub_board_owner_matches ~owner sb) ->
-                   Http.Response.json_value ~status:`Forbidden
-                     (sub_board_owner_error ~owner ~sub_board_id sb)
-                     reqd
-               | Ok _ ->
-              (match Board.Agent_id.of_string owner with
-               | Error e ->
-                   Http.Response.json_value ~status:`Bad_request
-                     (`Assoc ["error", `String (Board_tool.board_error_to_string e)]) reqd
-               | Ok owner ->
-              (match Board_dispatch.delete_sub_board
-                 ~authorization:(Board.Owner_sub_board_deletion owner) ~sub_board_id with
-               | Ok outcome ->
-                   let status, persistence, applied, details = match outcome with
-                     | Board.Durable_deletion -> `OK, "durable", true, []
-                     | Board.Deletion_persistence_pending detail ->
-                       `Accepted, "pending", true, ["detail", `String detail]
-                     | Board.Deletion_decision_pending detail ->
-                       `Accepted, "decision_pending", false, ["detail", `String detail] in
-                   Http.Response.json_value ~status
-                     (`Assoc (["deleted", `Bool applied; "applied", `Bool applied;
-                       "persistence", `String persistence] @ details)) reqd
-               | Error e ->
-                   Http.Response.json_value ~status:(board_sub_board_error_status ~fallback:`Not_found e)
-                     (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                     reqd))))
-         ))
-
-  |> Server_route.prefix_put (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         Http.Request.read_body_async reqd (fun body ->
-           try
-             let args = Yojson.Safe.from_string body in
-             let name = Safe_ops.json_string_opt "name" args in
-             let path = Http.Request.path request in
-             (match
-                Result.bind (Board.sub_board_description_field_of_yojson args) (fun description ->
-                  Result.bind (Board.sub_board_members_field_of_yojson args) (fun members_arg ->
-                    Result.map (fun access -> description, members_arg, access)
-                      (Board.sub_board_access_field_of_yojson args)))
-              with
-              | Error e ->
-                  Http.Response.json_value ~status:`Bad_request
-                    (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                    reqd
-              | Ok (description, members_arg, access) ->
-             match extract_path_param ~prefix:"/api/v1/board/sub-boards/" path with
-              | None ->
-                  Http.Response.json_value ~status:`Bad_request
-                    (`Assoc [("error", `String "sub_board_id is required")])
-                    reqd
-              | Some sub_board_id ->
-                  let owner = String.trim agent_name in
-                  (match Board_dispatch.get_sub_board ~reader ~sub_board_id with
-                   | Error e ->
-                       Http.Response.json_value ~status:(board_sub_board_error_status ~fallback:`Not_found e)
-                         (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                         reqd
-                   | Ok sb when not (sub_board_owner_matches ~owner sb) ->
-                       Http.Response.json_value ~status:`Forbidden
-                         (sub_board_owner_error ~owner ~sub_board_id sb)
-                         reqd
-                   | Ok _ ->
-                  (match Board_dispatch.update_sub_board ~reader ~sub_board_id ?name ~description ?members:members_arg ?access () with
-                   | Ok sb ->
-                       Http.Response.json_value (Board.sub_board_to_yojson sb) reqd
-                   | Error e ->
-                       Http.Response.json_value ~status:(board_sub_board_error_status ~fallback:`Bad_request e)
-                         (`Assoc [("error", `String (Board_tool.board_error_to_string e))])
-                         reqd)))
-           with Yojson.Json_error msg ->
-             Http.Response.json_value ~status:`Bad_request
-               (`Assoc [("error", `String ("invalid JSON: " ^ msg))])
-               reqd)))
-
-  |> Server_route.prefix_get Server_route.Ready_read_signed_in "/api/v1/board/" (fun state req reqd ->
-         let run () =
-           Server_auth.with_board_access (fun reader board_reader_actor ->
-           let request = req in let path = Http.Request.path request in
-           (match extract_path_param ~prefix:"/api/v1/board/" path with
-            | None ->
-                Http.Response.json_value
-                  (`Assoc [("error", `String "post_id is required")])
-                  ~status:`Bad_request reqd
-            | Some post_id ->
-                let config = Mcp_server.workspace_config state in
-                let reaction_actor = board_reader_actor in
-                let voter =
-                  match reaction_actor with
-                  | Some _ -> reaction_actor
-                  | None -> board_voter_query req
-                in
-                respond_board_post_detail ~reader ~reaction_actor ~voter ~config
-                  ~post_id request reqd))
-         in
-         Server_auth_gate_wrappers.with_human_member
-           reqd
-           ~on_member:(fun _ _ -> run ()))
 
   (* The four Board post/comment/vote routes below consume the auth resolver's
      actor. An ordinary bearer credential resolves to its owner; an admitted
@@ -1533,11 +939,6 @@ let add_routes ~sw ~clock router =
                (activity_result_json ~ok:false ~message:Http_error_body.internal_server_error)
          )
        )
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/karma/ledger" (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         respond_board_json reqd (board_karma_ledger_json ~reader req)
-       ))
 
   (* Prompt Registry API *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/prompts" (fun _state _req reqd ->

@@ -61,12 +61,12 @@ status: reference
   - operations read model
 - GraphQL `gateConnectors`, `GET /api/v1/gate/connector/status?name=<connector>`
   - connector list, and one connector's live state
-- `GET /graphql?query=...` (`Query.boardPosts`, `Query.boardPost`)
-  - workspace board
+- `GET /graphql?query=...` (`Query.boardPosts`, `Query.boardPost`, `Query.boardHearths`, `Query.boardSubBoards`)
+  - workspace board, its filters and named board spaces
+- `POST /api/v1/board/reactions`
+  - a reaction toggle by the signed-in person
 - `POST /api/v1/tools/masc_board_post`, `masc_board_comment`, `masc_board_vote`, `masc_board_comment_vote`
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
-- `GET /api/v1/board/hearths`, `GET /api/v1/board/sub-boards`
-  - workspace board filters and named board spaces
 - `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
 - `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`

@@ -127,11 +127,11 @@ let test_stale_comments_refuse_before_decision base_path =
      | None -> false | Some ids -> List.mem comment_id ids);
   Alcotest.(check int) "preexisting child retains its accepted vote" 1
     (require (Board.get_comment restarted ~comment_id)).votes_up;
-  let reactions = require (Board.list_reactions restarted ~target_type:Board.Reaction_comment
-      ~target_id:comment_id ()) in
+  let reactions = require (Board.list_reactions_batch restarted
+      ~targets:[Board.Reaction_comment, comment_id] ()) in
   Alcotest.(check bool) "preexisting child retains its accepted reaction" true
     (List.exists (fun (summary : Board.reaction_summary) ->
-       String.equal summary.emoji "👍" && summary.count = 1) reactions);
+       String.equal summary.emoji "👍" && summary.count = 1) (List.concat_map snd reactions));
   (match require (Board.delete_post restarted ~authorization:Board.Operator_deletion
       ~post_id:(Board.Post_id.to_string parent.id)) with
    | Board.Durable_deletion -> ()

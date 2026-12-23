@@ -152,18 +152,6 @@ let normalize_reaction_user_id = function
   | Some _ | None -> None
 ;;
 
-let list_reactions store ~target_type ~target_id ?user_id () =
-  maybe_sweep store;
-  let user_id = normalize_reaction_user_id user_id in
-  with_persist_lock store (fun () ->
-    let* () = Board_reactions_source.require_readable store in
-    let* target = reaction_target_of_string target_type target_id in
-    with_lock store (fun () ->
-      match ensure_reaction_target_unlocked store ~target with
-      | Error e -> Error e
-      | Ok () -> Ok (reaction_summaries_unlocked store ~target ?user_id ())))
-;;
-
 let list_reactions_batch store ~targets ?user_id () =
   maybe_sweep store;
   let user_id = normalize_reaction_user_id user_id in

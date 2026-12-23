@@ -36,9 +36,14 @@ let toggle store (parent : Board.post) user emoji =
   Board.toggle_reaction store ~reader:Masc_board_handlers.Board_access.Operator ~target_type:Board.Reaction_post
     ~target_id:(Board.Post_id.to_string parent.id) ~user_id:user ~emoji
 
-let summaries store (parent : Board.post) user =
-  require (Board.list_reactions store ~target_type:Board.Reaction_post
-    ~target_id:(Board.Post_id.to_string parent.id) ~user_id:user ())
+let read_reactions store ?user_id (parent : Board.post) =
+  Board.list_reactions_batch store ?user_id
+    ~targets:[Board.Reaction_post, Board.Post_id.to_string parent.id] ()
+
+let summaries store parent user =
+  match require (read_reactions store ~user_id:user parent) with
+  | [ _, summaries ] -> summaries
+  | [] | _ :: _ :: _ -> Alcotest.fail "one target must answer once"
 
 (* The next flush writes the reactions file again, as after a removal. *)
 let rewrite_at_next_flush store =
@@ -84,8 +89,7 @@ let test_stale_toggle_preserves_accepted_reaction base_path =
     (Fs_compat.load_file path);
   Alcotest.(check int) "refused rewrite publishes no new model row" 0
     (Hashtbl.length stale.Board.reactions);
-  require_io_error (Board.list_reactions stale ~target_type:Board.Reaction_post
-    ~target_id:(Board.Post_id.to_string parent.id) ());
+  require_io_error (read_reactions stale parent);
   let restarted = fresh_store base_path in
   match summaries restarted parent "foreign-reactor" with
   | [summary] ->
@@ -110,8 +114,7 @@ let test_stale_toggle_is_reobserved base_path =
   let other = fresh_store base_path in
   ignore (require (toggle other parent "foreign-reactor" "🔥"));
   require_io_error (toggle stale parent "stale-reactor" "👍");
-  require_io_error (Board.list_reactions stale ~target_type:Board.Reaction_post
-    ~target_id:(Board.Post_id.to_string parent.id) ());
+  require_io_error (read_reactions stale parent);
   (match Board.reobserve stale with
    | [] -> ()
    | (_, error) :: _ -> Alcotest.fail (Board.show_board_error error));
@@ -137,8 +140,8 @@ let test_dispatch_entries_reobserve base_path =
   another_writer_toggles "foreign-one";
   require_io_error (toggle store parent "stale-reactor" "👍");
   Alcotest.(check int) "a read through Dispatch answers with both emoji" 2
-    (List.length (require (Board_dispatch.list_reactions ~reader
-       ~target_type:Board.Reaction_post ~target_id ())));
+    (List.length (List.concat_map snd (require (Board_dispatch.list_reactions_batch ~reader
+       ~targets:[Board.Reaction_post, target_id] ()))));
   another_writer_toggles "foreign-two";
   require_io_error (toggle store parent "stale-reactor" "👍");
   ignore (require (Board_dispatch.toggle_reaction ~reader ~target_type:Board.Reaction_post
@@ -267,16 +270,13 @@ let test_public_target_spelling_survives_restart base_path =
   let restarted = fresh_store base_path in
   Alcotest.(check int) "the strict decoder accepts the row after restart" 1
     (require (Board.reload_reactions restarted));
-  (match require (Board.list_reactions restarted ~target_type:Board.Reaction_post
-     ~target_id:raw ~user_id:"public-reactor" ()) with
-   | [summary] -> Alcotest.(check bool) "single query shares the canonical target" true summary.reacted
-   | _ -> Alcotest.fail "raw target spelling lost a persisted reaction");
   match require (Board.list_reactions_batch restarted
     ~targets:[Board.Reaction_post, raw] ~user_id:"public-reactor" ()) with
   | [(target, [summary])] ->
     Alcotest.(check string) "batch result uses the same canonical identity" canonical
       (Board.reaction_target_id_to_string target);
-    Alcotest.(check int) "the accepted row occurs once" 1 summary.count
+    Alcotest.(check int) "the accepted row occurs once" 1 summary.count;
+    Alcotest.(check bool) "the reactor finds their own reaction" true summary.reacted
   | _ -> Alcotest.fail "batch query disagrees with the accepted target identity"
 
 let reaction_fault_store base_path io =
@@ -302,33 +302,11 @@ let test_partial_source_is_not_empty_wire_state base_path =
   require_io_error (Board.reload_reactions partial);
   Alcotest.(check int) "valid partial rows remain available for display" 1
     (Hashtbl.length partial.Board.reactions);
-  let post_id = Board.Post_id.to_string parent.id in
-  require_io_error (Board.list_reactions partial ~target_type:Board.Reaction_post
-    ~target_id:post_id ~user_id:"retained-reactor" ());
-  require_io_error (Board.list_reactions_batch partial
-    ~targets:[Board.Reaction_post, post_id] ());
-  let reader = Masc_board_handlers.Board_access.Operator in
-  let reactions = Server_utils.board_reactions_for_post ~reader
-    ~voter:(Some "retained-reactor") ~post_id in
-  (match reactions with
-   | None -> ()
-   | Some _ -> Alcotest.fail "partial input became a known Dashboard summary");
-  let json = Server_utils.board_post_dashboard_json ?reactions ~author_karma:0 parent in
-  (match json with
-   | `Assoc fields ->
-     List.iter (fun key -> Alcotest.(check bool)
-       ("unavailable Dashboard state omits " ^ key) false (List.mem_assoc key fields))
-       ["reactions"; "supported_reaction_emojis"]
-   | _ -> Alcotest.fail "expected a Dashboard post object");
-  let module Http = Server_board_reaction_http in
-  let targets = match Http.targets_of_strings ~target_type:(Some "post")
-      ~target_ids:(Some post_id) with
-    | Ok value -> value
-    | Error error -> Alcotest.fail (Yojson.Safe.to_string (Http.error_json error)) in
-  (match Http.list_batch_json ~reader ~actor:"retained-reactor" targets with
-   | Ok _ -> Alcotest.fail "partial source produced a successful empty HTTP batch"
-   | Error error -> Alcotest.(check bool) "the shared HTTP result is a storage failure" true
-       (Http.error_status error = `Internal_server_error));
+  require_io_error (read_reactions partial ~user_id:"retained-reactor" parent);
+  Alcotest.(check bool) "the reaction lookup answers None, not an empty page" true
+    (Option.is_none (Server_utils.board_reactions_batch
+       ~reader:Masc_board_handlers.Board_access.Operator ~voter:(Some "retained-reactor")
+       ~targets:[Board.Reaction_post, Board.Post_id.to_string parent.id]));
   require_io_error (toggle partial parent "refused-reactor" "🔥");
   rewrite_at_next_flush partial;
   Board.flush_dirty partial;
@@ -365,8 +343,7 @@ let test_unknown_rewrite_retains_exact_bytes_without_replay base_path =
       Alcotest.fail "the uncertain rewrite lost its pending evidence" in
   check_retained ();
   let before = !calls in
-  require_io_error (Board.list_reactions store ~target_type:Board.Reaction_post
-    ~target_id:(Board.Post_id.to_string parent.id) ());
+  require_io_error (read_reactions store parent);
   require_io_error (Board.reload_reactions store);
   require_io_error (toggle store parent "not-replayed" "🔥");
   rewrite_at_next_flush store;

@@ -5453,6 +5453,38 @@ let browser_operator_broadcast_provenance () =
 (* A GIF header the attachment store accepts; the marker keeps records apart. *)
 let gif_marked marker = "GIF89a\001\000\001\000\000\000\000;" ^ marker
 
+let board_query browser router query =
+  let reply =
+    send browser router ~meth:"GET"
+      ~path:
+        ("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value ("{ " ^ query ^ " }"))
+  in
+  Alcotest.(check int) ("the Board answers: " ^ reply.body) 200 reply.status;
+  Yojson.Safe.Util.(Yojson.Safe.from_string reply.body |> member "data")
+;;
+
+(* The post's body and its comments for a reader who may open it. *)
+let board_post browser router post_id =
+  let open Yojson.Safe.Util in
+  let post =
+    board_query browser router
+      (Printf.sprintf
+         {|boardPost(id: %S) { __typename ... on BoardPostFound { post { body } comments { content } } }|}
+         post_id)
+    |> member "boardPost"
+  in
+  match post |> member "__typename" |> to_string with
+  | "BoardPostFound" ->
+    Some
+      ( post |> member "post" |> member "body" |> to_string
+      , post |> member "comments" |> to_list
+        |> List.map (fun comment -> comment |> member "content" |> to_string) )
+  | "BoardPostNotFound" -> None
+  | other -> Alcotest.failf "the Board answered %s" other
+;;
+
+let board_post_shown = Alcotest.(option (pair string (list string)))
+
 (* A member of the account server reads what the workspace shares. A Direct
    post and a Keeper's transient frame open only to their readers, and these
    routes write nothing. *)
@@ -5534,19 +5566,17 @@ let a_member_reads_what_the_workspace_shares () =
        with
        | Ok (_ : int) -> ()
        | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
-      let sub_board_id =
-        match
-          Masc.Board_dispatch.create_sub_board
-            ~reader:operator
-            ~slug:"announcements"
-            ~name:"Announcements"
-            ~description:"shared news"
-            ~owner:"author-a"
-            ()
-        with
-        | Ok sub_board -> Masc.Board.Sub_board_id.to_string sub_board.Masc.Board.id
-        | Error error -> Alcotest.fail (Masc.Board.show_board_error error)
-      in
+      (match
+         Masc.Board_dispatch.create_sub_board
+           ~reader:operator
+           ~slug:"announcements"
+           ~name:"Announcements"
+           ~description:"shared news"
+           ~owner:"author-a"
+           ()
+       with
+       | Ok (_ : Masc.Board.sub_board) -> ()
+       | Error error -> Alcotest.fail (Masc.Board.show_board_error error));
       let artifact_id =
         let request =
           Masc.Published_artifact.request_of_json
@@ -5651,46 +5681,35 @@ let a_member_reads_what_the_workspace_shares () =
       let has label sub body =
         Alcotest.(check bool) (label ^ ": " ^ body) true (contains ~sub body)
       in
-      let post_path = "/api/v1/board/" ^ post_id ^ "?format=flat" in
-      let post = read "a post with its comments" post_path in
-      has "the post body" "shared board body" post;
-      has "the comment" "first shared comment" post;
-      let direct_path = "/api/v1/board/" ^ direct_id ^ "?format=flat" in
-      Alcotest.(check int)
-        "a Direct post addressed to someone else is not the member's"
-        404
-        (status_of worker direct_path);
-      Alcotest.(check int)
-        "nor the Admin's"
-        404
-        (status_of admin direct_path);
-      let own_direct = "/api/v1/board/" ^ for_the_member ^ "?format=flat" in
-      has
-        "a Direct post addressed to the member"
-        "a note for you"
-        (read "their Direct post" own_direct);
-      Alcotest.(check int) "closed to the Admin" 404 (status_of admin own_direct);
-      let spoofed = read "a voter named in the query" (post_path ^ "&voter=author-b") in
-      has "is not taken" {|"has_voted":false|} spoofed;
-      Alcotest.(check bool)
-        "and no vote of theirs is shown"
-        false
-        (contains ~sub:{|"has_voted":true|} spoofed);
+      let shows label browser id expected =
+        Alcotest.check board_post_shown label expected (board_post browser router id)
+      in
+      shows "a post with its comments" worker post_id
+        (Some ("shared board body", [ "first shared comment" ]));
+      shows "a Direct post addressed to someone else is not the member's" worker direct_id None;
+      shows "nor the Admin's" admin direct_id None;
+      shows "a Direct post addressed to the member" worker for_the_member
+        (Some ("@" ^ User_id.to_string (user_of t worker) ^ " a note for you", []));
+      shows "closed to the Admin" admin for_the_member None;
+      let named field json =
+        Yojson.Safe.Util.(
+          json |> to_list |> List.map (fun row -> row |> member field |> to_string))
+      in
       List.iter
         (fun (label, browser) ->
-          let reply = get browser "/api/v1/board/hearths" in
-          Alcotest.(check int) (label ^ " reads hearths: " ^ reply.body) 200 reply.status;
-          has (label ^ " sees the shared hearth") "kitchen" reply.body;
-          Alcotest.(check bool)
-            (label ^ " does not see a Direct post's hearth")
-            false
-            (contains ~sub:"private-hearth" reply.body))
+          Alcotest.(check (list string))
+            (label ^ " sees the shared hearth and no Direct post's")
+            [ "kitchen" ]
+            (board_query browser router "boardHearths { name }"
+             |> Yojson.Safe.Util.member "boardHearths" |> named "name"))
         [ "the member", worker; "the Admin", admin ];
-      has "the sub-boards" "announcements" (read "sub-boards" "/api/v1/board/sub-boards");
-      has
-        "one sub-board"
-        "Announcements"
-        (read "a sub-board" ("/api/v1/board/sub-boards/" ^ sub_board_id));
+      Alcotest.(check (list string))
+        "the sub-boards"
+        [ "announcements" ]
+        (board_query worker router
+           "boardSubBoards { ... on BoardSubBoardsReady { subBoards { slug } } }"
+         |> Yojson.Safe.Util.member "boardSubBoards"
+         |> Yojson.Safe.Util.member "subBoards" |> named "slug");
       let listing = read "published artifacts" "/api/v1/published-artifacts" in
       has "the artifact" artifact_id listing;
       has "a member is not told why the store failed" "artifact store unavailable" listing;
@@ -5773,11 +5792,7 @@ let a_member_reads_what_the_workspace_shares () =
             (status_of (fresh_browser ()) path);
           Alcotest.(check int) ("an unknown bearer GET " ^ path) 401 (bearer "not-a-token");
           Alcotest.(check int) ("a service credential GET " ^ path) 403 (bearer service_token))
-        [ post_path
-        ; "/api/v1/board/hearths"
-        ; "/api/v1/board/sub-boards"
-        ; "/api/v1/board/sub-boards/" ^ sub_board_id
-        ; "/api/v1/published-artifacts"
+        [ "/api/v1/published-artifacts"
         ; "/api/v1/published-artifacts/" ^ artifact_id
         ; attachment_path durable
         ; attachment_path own_frame
@@ -5798,9 +5813,9 @@ let a_member_reads_what_the_workspace_shares () =
            ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker_csrf ()) ~body:{|{}|})
           .status;
       Alcotest.(check int)
-        "POST /api/v1/board/sub-boards without CSRF is 403"
+        "POST /api/v1/board/reactions without CSRF is 403"
         403
-        (send worker router ~meth:"POST" ~path:"/api/v1/board/sub-boards"
+        (send worker router ~meth:"POST" ~path:"/api/v1/board/reactions"
            ~headers:(("Content-Type", "application/json") :: changing ()) ~body:{|{}|})
           .status)))
 ;;
@@ -5912,24 +5927,14 @@ let a_member_keeper_receives_a_direct_post () =
                 ~visibility:Masc.Board.Direct
                 ~title:"For nobody"
                 ("@kp-" ^ String.make 32 '0' ^ " a note for nobody")));
-        let get browser post_id =
-          send browser router ~meth:"GET" ~path:("/api/v1/board/" ^ post_id ^ "?format=flat")
+        let shows label browser id expected =
+          Alcotest.check board_post_shown label expected (board_post browser router id)
         in
-        let to_the_keeper = get worker for_the_keeper in
-        Alcotest.(check int)
-          ("the member reads the post to their Keeper: " ^ to_the_keeper.body)
-          200
-          to_the_keeper.status;
-        Alcotest.(check bool)
-          "with its body"
-          true
-          (contains ~sub:"a note for your Keeper" to_the_keeper.body);
-        Alcotest.(check int) "the Admin does not" 404 (get admin for_the_keeper).status;
-        let from_the_keeper = get worker by_the_keeper in
-        Alcotest.(check int)
-          ("the member reads what the Keeper wrote: " ^ from_the_keeper.body)
-          200
-          from_the_keeper.status)))
+        shows "the member reads the post to their Keeper" worker for_the_keeper
+          (Some ("@" ^ engine_name ^ " a note for your Keeper", []));
+        shows "the Admin does not" admin for_the_keeper None;
+        shows "the member reads what the Keeper wrote" worker by_the_keeper
+          (Some ("a note from your Keeper", [])))))
 ;;
 
 let preview_return_to_and_http_diagnostic () =
@@ -6070,7 +6075,7 @@ let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") ()
          403 on POST /mcp/operator while Admin session is admitted.
    - D4: GET /health?full=1 requires Admin session (401 anon, 403 Worker/PAT/Player);
          invalid bearer on GET /health yields 401 (no anonymous fallback);
-         host-affecting routes (connector/bind, lane-addons/attach, sub-boards DELETE,
+         host-affecting routes (connector/bind, lane-addons/attach, repositories DELETE,
          msx/load, logs/stream, setup/host-accounts/login) deny Worker and Admin PAT with 403;
          #55931 Person Keeper private reads/writes deny Admin (403) and admit Owner, while
          sandbox telemetry admits both Admin and Owner and denies unrelated Worker (403). *)
@@ -6460,7 +6465,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
                 pat_reply.status)
             [ "POST", "/api/v1/gate/connector/bind"
             ; "POST", "/api/v1/lane-addons/attach"
-            ; "DELETE", "/api/v1/board/sub-boards/sb-1"
+            ; "DELETE", "/api/v1/repositories/repo-1"
             ; "POST", "/api/v1/msx/load"
             ; "GET", "/api/v1/dashboard/logs/stream"
             ; "POST", "/api/v1/setup/host-accounts/login"

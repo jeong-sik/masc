@@ -78,12 +78,14 @@ type unread =
 
 type newer =
   { newer : turn list
+  ; start : position option
   ; all : bool
   ; newer_unread : unread list
   }
 
 type page =
   { turns : turn list
+  ; start : position option
   ; through : position option
   ; has_more : bool
   ; unread : unread list
@@ -736,7 +738,28 @@ let shown_posts ~(config : Workspace.config) posts =
   snd (List.fold_left_map show String_map.empty posts), unnamed
 ;;
 
-let read_page ~(config : Workspace.config) ~keepers ~first ~after =
+(* A turn's last calls are in the ledger half a second after its end
+   ([Keeper_tool_call_log]), and Keepers write their logs each on their own. By
+   then nothing comes below it any more. *)
+let settles_after_s = 1.
+
+(* Where the turns that come later are all above: the newest of [turns], which
+   are newest first, with none at or below it that may still change. A turn
+   that closes in the future was timed by a clock that has been set back, and
+   waiting would not settle it. *)
+let settled_start ~now turns =
+  let may_change turn =
+    let age = now -. turn.at.closed_at in
+    age >= 0. && age < settles_after_s
+  in
+  List.fold_left
+    (fun start turn ->
+      if may_change turn then None
+      else Some (Option.value start ~default:turn.at))
+    None turns
+;;
+
+let read_page ~(config : Workspace.config) ~now ~keepers ~first ~after =
   let base_path = config.base_path in
   let attached, unlisted = attached_services ~base_path keepers in
   let windows = windows_of ~config ~after (List.map fst (String_map.bindings attached)) in
@@ -781,10 +804,16 @@ let read_page ~(config : Workspace.config) ~keepers ~first ~after =
       unread boundaries
   in
   let turns, unnamed = shown_posts ~config posts in
-  Ok { turns; through; has_more; unread = List.sort_uniq compare (unnamed @ unread) }
+  Ok
+    { turns
+    ; start = settled_start ~now looked_at
+    ; through
+    ; has_more
+    ; unread = List.sort_uniq compare (unnamed @ unread)
+    }
 ;;
 
-let read_newer ~(config : Workspace.config) ~keepers ~last ~before =
+let read_newer ~(config : Workspace.config) ~now ~keepers ~last ~before =
   let base_path = config.base_path in
   let attached, unlisted = attached_services ~base_path keepers in
   let windows = List.map (newest_window ~config) (List.map fst (String_map.bindings attached)) in
@@ -801,7 +830,7 @@ let read_newer ~(config : Workspace.config) ~keepers ~last ~before =
     | Ok (Some next) -> not (is_newer next)
   in
   if List.compare_length_with turns turns_looked_at > 0 || not (List.for_all reached windows)
-  then Ok { newer = []; all = false; newer_unread = [] }
+  then Ok { newer = []; start = None; all = false; newer_unread = [] }
   else
     let* (), calls =
       calls_of ~connected:attached ~choose:(fun ~ledger_from ->
@@ -818,9 +847,15 @@ let read_newer ~(config : Workspace.config) ~keepers ~last ~before =
         windows
     in
     let above = List.length found - last in
-    let turns, unnamed = shown_posts ~config (List.drop (max 0 above) found) in
+    let posts = List.drop (max 0 above) found in
+    let start =
+      if above <= 0 then settled_start ~now turns
+      else Option.map (fun ((turn : finished), _) -> turn.at) (List.nth_opt posts 0)
+    in
+    let newer, unnamed = shown_posts ~config posts in
     Ok
-      { newer = turns
+      { newer
+      ; start
       ; all = above <= 0
       ; newer_unread = List.sort_uniq compare (unnamed @ unread @ unread_logs @ unlisted)
       }

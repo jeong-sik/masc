@@ -131,6 +131,7 @@ let read (auth : authorized) ~direction ~keepers =
     List.partition reads_keeper (List.sort_uniq String.compare names)
   in
   let hidden_keepers = List.length hidden in
+  let now = Unix.gettimeofday () in
   let submit read =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read
     |> Result.map_error (fun detail -> Gql_field_error.Failed detail)
@@ -138,21 +139,18 @@ let read (auth : authorized) ~direction ~keepers =
   match direction with
   | Older { first; after } ->
       let* (page : Turns.page) =
-        submit (fun () -> Turns.read_page ~config:auth.config ~keepers:readable ~first ~after)
+        submit (fun () -> Turns.read_page ~config:auth.config ~now ~keepers:readable ~first ~after)
       in
       let edges = edges_of page.turns in
       let info = Relay.page_info ~has_next_page:page.has_more ~has_previous_page:false edges in
-      let through = Option.map cursor_of page.through in
       Ok
         { edges
-          (* The next page starts after the last turn that was looked at, which
-             can be older than the last one that is shown. A page that shows
-             none has no newest post either: what comes above it comes above
-             that turn. *)
+          (* The pages on either side start at a turn that was looked at, which
+             need not be one that is shown. *)
         ; page_info =
             { info with
-              end_cursor = through
-            ; start_cursor = Option.fold ~none:through ~some:Option.some info.start_cursor
+              start_cursor = Option.map cursor_of page.start
+            ; end_cursor = Option.map cursor_of page.through
             }
         ; looked_back_to =
             Option.map (fun (position : Turns.position) -> position.closed_at) page.through
@@ -161,14 +159,14 @@ let read (auth : authorized) ~direction ~keepers =
         }
   | Newer { last; before } ->
       let* (page : Turns.newer) =
-        submit (fun () -> Turns.read_newer ~config:auth.config ~keepers:readable ~last ~before)
+        submit (fun () -> Turns.read_newer ~config:auth.config ~now ~keepers:readable ~last ~before)
       in
       let edges = edges_of page.newer in
+      (* What [before] names comes next. *)
+      let info = Relay.page_info ~has_next_page:true ~has_previous_page:(not page.all) edges in
       Ok
         { edges
-          (* What [before] names comes next. *)
-        ; page_info =
-            Relay.page_info ~has_next_page:true ~has_previous_page:(not page.all) edges
+        ; page_info = { info with start_cursor = Option.map cursor_of page.start }
         ; looked_back_to = Some before.closed_at
         ; unread = page.newer_unread
         ; hidden_keepers
@@ -501,7 +499,8 @@ let make_bundle ~page_info_typ ~authorize ~keeper ~task ~board_post =
           ~doc:
             "Finished turns in which a Keeper used a connected service, the latest to \
              finish first. Ask for first, and after for the turns that follow a cursor, \
-             or for last with before for the turns that finished since one. A page looks \
+             or for last with before for the turns that finished since a page's start \
+             cursor. A turn that had only just finished then comes again. A page looks \
              at a bounded number of turns, so it can hold fewer than first and still have \
              a next page. The last page ends where the tool-call ledger does. A page of \
              newer turns that says it has a previous page may hold none of them: read \

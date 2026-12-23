@@ -285,8 +285,8 @@ let finished ws keeper ?task ?stimuli ?(calls = [ ticket "T-1" ]) ?(wrote = []) 
 
 (* {1 Reading} *)
 
-let read ws ?(first = 10) ?after keepers =
-  Turns.read_page ~config:ws.config ~keepers ~first ~after |> ok "a page"
+let read ws ?(now = ws.now) ?(first = 10) ?after keepers =
+  Turns.read_page ~config:ws.config ~now ~keepers ~first ~after |> ok "a page"
 ;;
 
 let turn_name (turn : Turns.turn) =
@@ -883,8 +883,8 @@ let test_every_post_is_on_one_page_when_the_logs_are_long () =
   Alcotest.(check (option string)) "the oldest comes last" (Some "beta 1") (List.nth_opt (List.rev found) 0)
 ;;
 
-let newer ws ?(last = 10) ~before keepers =
-  Turns.read_newer ~config:ws.config ~keepers ~last ~before |> ok "the turns above"
+let newer ws ?(now = ws.now) ?(last = 10) ~before keepers =
+  Turns.read_newer ~config:ws.config ~now ~keepers ~last ~before |> ok "the turns above"
 ;;
 
 let check_newer what ~all expected (page : Turns.newer) =
@@ -898,7 +898,7 @@ let test_the_posts_above_a_place () =
   let keepers = [ "alpha"; "beta" ] in
   List.iter (attach ws) keepers;
   finished ws "alpha" ~closes:1 1;
-  let top = (the_turn "the first post" (read ws keepers).turns).position in
+  let top = Option.get (read ws keepers).start in
   check_newer "nothing closed since" ~all:true [] (newer ws ~before:top keepers);
   finished ws "beta" ~closes:2 1;
   finished ws "alpha" ~closes:3 2 ~calls:[ own_call ];
@@ -910,9 +910,37 @@ let test_the_posts_above_a_place () =
   let next = newer ws ~last:2 ~before:top keepers in
   check_newer "the ones next to the place when there are more" ~all:false [ "beta 2"; "beta 1" ] next;
   check_newer "and the rest above those" ~all:true [ "alpha 3" ]
-    (newer ws ~last:2 ~before:(List.hd next.newer).position keepers);
+    (newer ws ~last:2 ~before:(Option.get next.start) keepers);
   let (_ : string list) = many_turns ws "alpha" ~from:10 ~until:(Turns.turns_looked_at + 10) in
   check_newer "none when more turns closed than a page looks at" ~all:false [] (newer ws ~before:top keepers)
+;;
+
+(* The last calls of a turn are written down a moment after its end. A turn
+   that ends in that moment must not hide it. *)
+let test_a_turn_whose_calls_come_late_is_not_passed_over () =
+  with_workspace
+  @@ fun ws ->
+  let keepers = [ "alpha"; "beta" ] in
+  List.iter (attach ws) keepers;
+  let closed_at after = ws.now +. 3600. +. after in
+  finished ws "alpha" ~closes:1 1;
+  (* Beta's turn is closed, and its call is not in the ledger yet. *)
+  let opened = open_turn ws "beta" 1 in
+  close_turn_at ws "beta" ~opened (closed_at 10.);
+  let opened = open_turn ws "alpha" 2 in
+  log_calls "alpha" 2 [ ticket "T-1" ];
+  close_turn_at ws "alpha" ~opened (closed_at 10.2);
+  let page = read ws ~now:(closed_at 10.3) keepers in
+  check_names "what is written down" [ "alpha 2"; "alpha 1" ] page;
+  log_calls "beta" 1 [ ticket "T-2" ];
+  let start = Option.get page.start in
+  let late = newer ws ~now:(closed_at 10.4) ~before:start keepers in
+  check_newer "the late one, and the one above it again" ~all:true [ "alpha 2"; "beta 1" ] late;
+  Alcotest.(check bool) "they may still change" true (Option.is_none late.start);
+  let settled = newer ws ~now:(closed_at 12.) ~before:start keepers in
+  check_newer "a second later" ~all:true [ "alpha 2"; "beta 1" ] settled;
+  check_newer "and then no more" ~all:true []
+    (newer ws ~now:(closed_at 12.) ~before:(Option.get settled.start) keepers)
 ;;
 
 (* Makes the line that starts at [at] undecodable and moves no other line. *)
@@ -1291,6 +1319,8 @@ let () =
         ; case "every post is on one page when the logs are long"
             test_every_post_is_on_one_page_when_the_logs_are_long
         ; case "the posts above a place" test_the_posts_above_a_place
+        ; case "a turn whose calls come late is not passed over"
+            test_a_turn_whose_calls_come_late_is_not_passed_over
         ; case "what does not read of one Keeper hides no other"
             test_what_does_not_read_of_one_keeper_hides_no_other
         ] )

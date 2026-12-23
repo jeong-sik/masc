@@ -111,6 +111,11 @@ type unread =
 
 type page =
   { turns : turn list  (** Newest first. *)
+  ; start : position option
+        (** Where {!read_newer} goes on from: every turn that is not looked at
+            here yet comes above it. The calls of a turn that has just closed
+            may not be written down yet, so such turns are above it too and
+            are read again. [None] when there is no turn below those. *)
   ; through : position option
         (** The oldest finished turn the read looked at, which is where the
             next page starts. It can be older than the last of [turns]. [None]
@@ -157,6 +162,7 @@ val turns_looked_at : int
 
 val read_page :
   config:Workspace.config ->
+  now:float ->
   keepers:string list ->
   first:int ->
   after:position option ->
@@ -169,6 +175,9 @@ val read_page :
 (** The posts above a place in the feed. *)
 type newer =
   { newer : turn list  (** Newest first. *)
+  ; start : position option
+        (** Where the next read goes on from, as in {!page}. [None] when that
+            is still [before]. *)
   ; all : bool
         (** Every finished turn above the place was looked at and [newer] holds
             all the posts among them. When there are more posts than were asked
@@ -179,6 +188,7 @@ type newer =
 
 val read_newer :
   config:Workspace.config ->
+  now:float ->
   keepers:string list ->
   last:int ->
   before:position ->

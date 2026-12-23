@@ -74,23 +74,6 @@ type registered = {
   issued_at : float;  (** unix seconds, as the server dated it *)
 }
 
-(** How registration reaches the server. Injected so the request this builds
-    and the answer it reads can be exercised against a recorded response. *)
-type post =
-  url:string -> headers:(string * string) list -> body:string ->
-  (int * string, string) result
-
-val http_post :
-  ?user_agent:string ->
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  timeout_sec:float ->
-  unit ->
-  post
-(** The production transport: one request bounded by [timeout_sec] on
-    [clock]. When [user_agent] is supplied and non-blank, it sets [User-Agent]
-    unless the caller already supplied one; otherwise {!Masc_http_client}'s
-    default [User-Agent] applies. The only way to register outside a test. *)
-
 val client_metadata :
   client_name:string -> redirect_uris:string list -> (string * Yojson.Safe.t) list
 (** Shared client metadata for the authorization code flow and refresh.
@@ -99,7 +82,7 @@ val client_metadata :
 type application_type = Native | Web
 
 val register :
-  post:post ->
+  post:Keeper_oauth_post.t ->
   oauth:Keeper_oauth_provider.oauth ->
   application_type:application_type ->
   registration_url:string ->

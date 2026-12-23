@@ -99,7 +99,7 @@ val start :
   ?transports:Keeper_identity_tools.transports ->
       (** How the provider is reached; production passes nothing and gets
           {!Keeper_identity_tools.http_transports}. *)
-  ?registration_post:Keeper_oauth_registration.post ->
+  ?registration_post:Keeper_oauth_post.t ->
       (** Transport for the RFC 7591 request. Defaults to a clock-bound
           HTTP POST. *)
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
@@ -225,7 +225,7 @@ val redirect_uri_for :
 
 val finish :
   ?iss:string ->
-  ?token_post:Keeper_oauth_flow.post ->
+  ?token_post:Keeper_oauth_post.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   config:Workspace.config ->
   state:string ->

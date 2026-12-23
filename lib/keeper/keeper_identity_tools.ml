@@ -14,7 +14,7 @@ open Result.Syntax
 type transports = {
   mcp_post : Mcp_client.post;
   endpoint_post : Keeper_github_login_lane.endpoint -> Mcp_client.post;
-  token_post : Keeper_oauth_flow.post;
+  token_post : Keeper_oauth_post.t;
   discover : mcp_url:string -> (Keeper_oauth_discovery.t, Keeper_oauth_discovery.error) result;
 }
 
@@ -39,7 +39,7 @@ let http_transports ~clock =
     endpoint_post =
       (fun endpoint -> Keeper_github_login_lane.endpoint_post endpoint ~deadline_s);
     token_post =
-      Keeper_oauth_flow.http_post ~user_agent:oauth_user_agent ~clock
+      Keeper_oauth_post.over_http ~user_agent:oauth_user_agent ~clock
         ~timeout_sec:rest_timeout_sec ();
     discover =
       (fun ~mcp_url ->

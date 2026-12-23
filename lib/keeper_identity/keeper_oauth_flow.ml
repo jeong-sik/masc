@@ -51,8 +51,6 @@ type exchange_error =
   | Issuer_mismatch of { expected : string; actual : string }
   | Missing_issuer of string
 
-let max_error_summary_bytes = 240
-
 let ascii_starts_with_ci ~haystack ~pos ~needle =
   let hlen = String.length haystack and nlen = String.length needle in
   if pos + nlen > hlen then false
@@ -87,7 +85,7 @@ let find_close_tag_ci ~haystack ~from ~tag =
 
 let strip_html_tags text =
   let len = String.length text in
-  let max_extracted = max_error_summary_bytes * 4 in
+  let max_extracted = Keeper_oauth_answer_text.max_display_bytes * 4 in
   let buf = Buffer.create (min len max_extracted) in
   let is_tag_start i =
     i + 1 < len
@@ -128,51 +126,6 @@ let strip_html_tags text =
   loop 0 false;
   Buffer.contents buf
 
-let summarize_text text =
-  let len = String.length text in
-  let buf = Buffer.create (min len max_error_summary_bytes) in
-  let is_dropped_codepoint cp =
-    (cp >= 0x80 && cp <= 0x9F)
-    || cp = 0x061C
-    || cp = 0x200E
-    || cp = 0x200F
-    || (cp >= 0x202A && cp <= 0x202E)
-    || (cp >= 0x2066 && cp <= 0x2069)
-  in
-  let rec loop i in_space =
-    if i >= len then false
-    else
-      let decode = String.get_utf_8_uchar text i in
-      let step = max 1 (Uchar.utf_decode_length decode) in
-      let valid = Uchar.utf_decode_is_valid decode in
-      let cp = if valid then Uchar.to_int (Uchar.utf_decode_uchar decode) else -1 in
-      let is_ascii_ws =
-        (step = 1 && Char.Ascii.is_white text.[i])
-        || (valid && (cp = 0x2028 || cp = 0x2029))
-      in
-      let is_dropped_control =
-        if step = 1 then (not is_ascii_ws) && Char.Ascii.is_control text.[i]
-        else valid && is_dropped_codepoint cp
-      in
-      if is_ascii_ws then
-        loop (i + step) (Buffer.length buf > 0)
-      else if is_dropped_control then
-        loop (i + step) in_space
-      else
-        let need_space = in_space && Buffer.length buf > 0 in
-        let emitted_bytes = if valid then step else 3 in
-        let added = emitted_bytes + if need_space then 1 else 0 in
-        if Buffer.length buf + added > max_error_summary_bytes then true
-        else (
-          if need_space then Buffer.add_char buf ' ';
-          if valid then Buffer.add_substring buf text i step
-          else Buffer.add_utf_8_uchar buf Uchar.rep;
-          loop (i + step) false)
-  in
-  let truncated = loop 0 false in
-  if truncated then Buffer.add_string buf "...";
-  Buffer.contents buf
-
 let strict_token_error pairs =
   match List.assoc_opt "error" pairs with
   | Some (`String "invalid_request") -> Some Invalid_request
@@ -182,26 +135,19 @@ let strict_token_error pairs =
   | Some (`String "unsupported_grant_type") -> Some Unsupported_grant_type
   | Some (`String "invalid_scope") -> Some Invalid_scope
   | Some (`String raw) ->
-    let cleaned = summarize_text raw in
+    let cleaned = Keeper_oauth_answer_text.display raw in
     if String.equal cleaned "" then None else Some (Other_token_error cleaned)
-  | Some _ | None -> None
-
-let description_member pairs =
-  match List.assoc_opt "error_description" pairs with
-  | Some (`String value) ->
-    let cleaned = summarize_text value in
-    if String.equal cleaned "" then None else Some cleaned
   | Some _ | None -> None
 
 let parse_token_error_body body =
   match Yojson.Safe.from_string body with
   | `Assoc pairs ->
     let oauth_error = strict_token_error pairs in
-    let description = description_member pairs in
-    { oauth_error; description; raw_summary = summarize_text body }
+    let description = Keeper_oauth_answer_text.description pairs in
+    { oauth_error; description; raw_summary = Keeper_oauth_answer_text.display body }
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _
   | exception Yojson.Json_error _ ->
-    { oauth_error = None; description = None; raw_summary = summarize_text (strip_html_tags body) }
+    { oauth_error = None; description = None; raw_summary = Keeper_oauth_answer_text.display (strip_html_tags body) }
 
 let is_invalid_client = function
   | Provider_rejected { body; _ } ->
@@ -215,12 +161,9 @@ let is_invalid_client = function
   | Issuer_mismatch _ | Missing_issuer _ -> false
 
 let token_error_summary detail =
-  match detail.oauth_error, detail.description with
-  | Some code, Some desc -> Printf.sprintf "%s (%s)" (oauth_token_error_to_string code) desc
-  | Some code, None -> oauth_token_error_to_string code
-  | None, Some desc -> desc
-  | None, None ->
-    if String.equal detail.raw_summary "" then "empty response body" else detail.raw_summary
+  Keeper_oauth_answer_text.refusal
+    ~code:(Option.map oauth_token_error_to_string detail.oauth_error)
+    ~description:detail.description ~raw_summary:detail.raw_summary
 
 let token_error_guidance ~status (detail : token_error_detail) =
   match detail.oauth_error with
@@ -265,11 +208,11 @@ let exchange_error_to_string = function
   | Issuer_mismatch { expected; actual } ->
     Printf.sprintf
       "the callback named issuer %s, which does not match expected authorization server %s (RFC 9207)"
-      (summarize_text actual) (summarize_text expected)
+      (Keeper_oauth_answer_text.display actual) (Keeper_oauth_answer_text.display expected)
   | Missing_issuer expected ->
     Printf.sprintf
       "the callback omitted the iss parameter that authorization server %s advertised (RFC 9207)"
-      (summarize_text expected)
+      (Keeper_oauth_answer_text.display expected)
 
 let select_token_auth_method ?preferred ~(discovered : Keeper_oauth_discovery.t) ~client_secret () =
   match client_secret with
@@ -283,28 +226,6 @@ let select_token_auth_method ?preferred ~(discovered : Keeper_oauth_discovery.t)
        if List.mem "client_secret_basic" methods && not (List.mem "client_secret_post" methods)
        then Provider.Client_secret_basic
        else Provider.Client_secret_post)
-
-type post =
-  url:string -> headers:(string * string) list -> body:string ->
-  (int * string, string) result
-
-(* The production transport to the token endpoint: one short JSON round
-   trip, bounded by [timeout_sec] on [clock]. There is no default, because
-   the shared client's default arm is unbounded and a token endpoint that
-   never answers would hold whichever turn was renewing. *)
-let with_user_agent user_agent headers =
-  match user_agent with
-  | Some ua when String.trim ua <> "" ->
-    let has_ua =
-      List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "user-agent") headers
-    in
-    if has_ua then headers else ("User-Agent", String.trim ua) :: headers
-  | Some _ | None -> headers
-
-let http_post ?user_agent ~clock ~timeout_sec () : post =
-  fun ~url ~headers ~body ->
-    let headers = with_user_agent user_agent headers in
-    Masc_http_client.post_sync ~clock ~timeout_sec ~url ~headers ~body ()
 
 (* RFC 7636 wants 43-128 unreserved characters. Hex from the process crypto
    source is unreserved by construction, so no escaping question arises at

@@ -82,14 +82,6 @@ let test_a_capture_under_an_invalid_config_is_refused_by_name () =
         (contains ~needle:"capture.trigger_margin_db" message))
 ;;
 
-(* The probe a repeating caller takes before its first capture answers the
-   same way: no floor, because the capture it was for is not going to run. *)
-let test_the_floor_is_not_measured_under_an_invalid_config () =
-  with_explicit_voice_config wrong_typed_capture_config (fun () ->
-    check (option (float 0.0)) "no floor" None
-      (Bridge.measure_noise_floor ~agent_id:"tester" ()))
-;;
-
 let () =
   run
     "Voice capture refusal"
@@ -98,10 +90,6 @@ let () =
             "a capture under an invalid config is refused by name"
             `Quick
             test_a_capture_under_an_invalid_config_is_refused_by_name
-        ; test_case
-            "the floor is not measured under an invalid config"
-            `Quick
-            test_the_floor_is_not_measured_under_an_invalid_config
         ] )
     ]
 ;;

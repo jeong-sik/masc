@@ -19,25 +19,6 @@ type anchor_state =
   | Anchor_ambiguous of int
   | Block_gone
 
-let equal_anchor_state a b =
-  match a with
-  | Anchored x ->
-    (match b with
-     | Anchored y -> x.start = y.start && x.stop = y.stop
-     | Anchor_lost | Anchor_ambiguous _ | Block_gone -> false)
-  | Anchor_lost ->
-    (match b with
-     | Anchor_lost -> true
-     | Anchored _ | Anchor_ambiguous _ | Block_gone -> false)
-  | Anchor_ambiguous x ->
-    (match b with
-     | Anchor_ambiguous y -> x = y
-     | Anchored _ | Anchor_lost | Block_gone -> false)
-  | Block_gone ->
-    (match b with
-     | Block_gone -> true
-     | Anchored _ | Anchor_lost | Anchor_ambiguous _ -> false)
-
 (* UTF-8 byte offset -> UTF-16 code unit index. *)
 let utf16_offset_of_byte s byte_limit =
   let limit = min (String.length s) (max 0 byte_limit) in
@@ -741,15 +722,6 @@ let event_of_json json =
        else Ok (Answered { thread_id; draft_revision; actor; at })
      | _ -> Error ("unknown discussion event_kind: " ^ kind))
   | _ -> Error "discussion event must be a JSON object"
-
-let events_to_json events = `List (List.map event_to_json events)
-
-let events_of_json = function
-  | `List items ->
-    let* events = Masc_result_list.map event_of_json items in
-    let* _ = threads events in
-    Ok events
-  | _ -> Error "discussion events must be an array"
 
 let status_to_string = function Open -> "open" | Resolved -> "resolved"
 

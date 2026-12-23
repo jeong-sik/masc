@@ -67,6 +67,9 @@ let request ?token ?(body = "") ~meth client path =
   H2.Body.Writer.close writer;
   match Eio.Promise.await result with Ok response -> response | Error detail -> fail detail
 
+let member_count json =
+  List.length Yojson.Safe.Util.(json |> member "members" |> to_list)
+
 let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   let path = Server_routes_http_routes_play_room.path in
   List.iter (fun meth ->
@@ -105,16 +108,12 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   let status, json = request ~token ~meth:`POST ~body:join_body client path in
   check int "active lease ignores HTTP Join" 200 status;
   check int "HTTP Join cannot replace Observer presence" 1
-    (match Masc.Play_room.view_of_json json with
-     | Ok (_, snapshot) -> List.length snapshot.members
-     | Error detail -> fail detail);
+    (member_count json);
   let leave_body = {|{"action":"leave","client_id":"tab-a","machine":"dos"}|} in
   let status, json = request ~token ~meth:`POST ~body:leave_body client path in
   check int "active lease ignores HTTP Leave" 200 status;
   check int "HTTP Leave cannot remove Observer presence" 1
-    (match Masc.Play_room.view_of_json json with
-     | Ok (_, snapshot) -> List.length snapshot.members
-     | Error detail -> fail detail);
+    (member_count json);
   (match Server_play_room_events.disconnect ~base_path ~agent_name:"guest" ~role:Masc_domain.Player
     ~narrowing:Auth.Unnarrowed ~scope ~sse_client_id:91 with
    | Ok _ -> ()
@@ -122,9 +121,7 @@ let test_room_routes () = with_gateway (fun ~base_path ~token client ->
   let status, json = request ~token ~meth:`POST ~body:leave_body client path in
   check int "Leave is allowed after exact disconnect" 200 status;
   check int "the final HTTP Leave removes membership" 0
-    (match Masc.Play_room.view_of_json json with
-     | Ok (_, snapshot) -> List.length snapshot.members
-     | Error detail -> fail detail);
+    (member_count json);
   let status, _ = request ~token ~meth:`GET client (path ^ "?before=0") in
   check int "shared query validation" 400 status;
   let status, _ = request ~token ~meth:`POST ~body:"not json" client path in

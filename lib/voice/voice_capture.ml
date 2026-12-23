@@ -53,43 +53,6 @@ let amplitude_of_db d = if d = neg_infinity then 0.0 else 10.0 ** (d /. 20.0)
 
 let run_voice_status = Voice_bridge_transport.run_voice_status
 
-(* One short capture, recording the room as it is, for as long as a capture
-   would spend calibrating. *)
-let measure_noise_floor ~agent_id () =
-  match capture_config () with
-  | Error reason ->
-    (* The capture that follows refuses with this same reason; a probe that
-       ran anyway would measure a room for a capture that is not going to
-       happen. *)
-    Log.Transport.debug "voice noise floor not measured: %s" reason;
-    None
-  | Ok capture ->
-    let calibration_seconds = capture.Voice_config.calibration_seconds in
-    let probe =
-      Filename.temp_file (Printf.sprintf "masc_nf_%s_" (safe_agent_id agent_id)) ".wav"
-    in
-    let cleanup () = try Sys.remove probe with Sys_error _ -> () in
-    Eio_guard.protect ~finally:cleanup (fun () ->
-         match
-           run_voice_status
-             ~timeout_sec:(calibration_seconds +. recorder_arm_grace_seconds)
-             [ "rec"; "-q"; "-t"; "wav"; "-b"; "16"; "-e"; "signed-integer"; probe
-             ; "rate"; string_of_int Voice_pcm.sample_rate; "channels"; "1"
-             ; "trim"; "0"; Printf.sprintf "%.2f" calibration_seconds ]
-         with
-         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-         | Unix.WEXITED 0, _ -> (
-           (* RMS, and the whole probe rather than its tail: the capture that
-              uses this floor compares RMS against it. A peak floor under an
-              RMS level sits roughly a decade too high on room tone. *)
-           match
-             Voice_pcm.tail_rms ~window_seconds:calibration_seconds probe
-           with
-           | Ok amplitude -> Some amplitude
-           | Error _ -> None)
-         | (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _ -> None)
-;;
-
 (* Run [f] on a copy with the room subtracted; when either sox step fails,
    [f] runs on what the caller already had rather than on nothing.
 
@@ -483,24 +446,6 @@ let rec_argv ~audio_file =
   ; "1"
   ]
 ;;
-
-(* One place decides which device a capture opens: an [AUDIODEV] in the
-   environment wins when it names a device, a blank one is no name and
-   falls through, and the stored pick is next. The panel and every capture
-   resolve through {!resolved_audio_device}, so what the panel names is
-   what sox opens. *)
-let resolved_audio_device ?(env = Unix.environment ()) ~pick () =
-  let from_env =
-    Array.find_map
-      (fun kv ->
-         if String.starts_with ~prefix:"AUDIODEV=" kv then
-           Some (String.trim (String.sub kv 9 (String.length kv - 9)))
-         else None)
-      env
-  in
-  match from_env with
-  | Some device when device <> "" -> Some device
-  | _ -> pick
 
 let record_and_transcribe
       ~account_request

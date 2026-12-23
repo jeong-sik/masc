@@ -401,5 +401,6 @@ Theorem a_space_that_is_there_is_served :
          its_profiles := Some [profile_id which] |} = true.
 Proof.
   intros which id whose H. unfold serves, asked_for. cbn. rewrite H.
-  rewrite String.eqb_refl. cbn. rewrite Nat.eqb_refl, !String.eqb_refl. cbn. exact H.
+  rewrite String.eqb_refl. cbn. unfold other_than_asked.
+  rewrite Nat.eqb_refl, String.eqb_refl. reflexivity.
 Qed.

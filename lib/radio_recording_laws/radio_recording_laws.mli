@@ -1,13 +1,39 @@
 
 val negb : bool -> bool
 
+val fst : ('a1 * 'a2) -> 'a1
 
+val length : 'a1 list -> int
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val eqb : bool -> bool -> bool
 
 module Nat :
  sig
  end
+
+val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
+
+val firstn : int -> 'a1 list -> 'a1 list
+
+val hd : 'a1 -> 'a1 list -> 'a1
+
+val last : 'a1 list -> 'a1 -> 'a1
+
+val rev_append : 'a1 list -> 'a1 list -> 'a1 list
+
+val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
+
+val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
+
+val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type edition_flags = { ef_live : bool; ef_unplugged : bool; ef_cover : 
                        bool; ef_karaoke : bool; ef_remix : bool;
@@ -170,3 +196,355 @@ type pair_choice =
 val settle_pair :
   thresholds -> int -> int -> int -> bool -> edition_flags -> edition_flags
   -> pair_choice
+
+type kind =
+| K_letters
+| K_blank
+| K_sign
+
+type piece = { p_raw : string; p_folded : string; p_kind : kind;
+               p_script : script_class }
+
+type text = piece list
+
+val is_letters : piece -> bool
+
+val is_blank : piece -> bool
+
+val is_word : string -> piece -> bool
+
+val is_sign : string -> piece -> bool
+
+val one_word : string list -> piece -> bool
+
+val one_sign : string list -> piece -> bool
+
+val join_script : script_class -> script_class -> script_class
+
+val script_of : text -> script_class
+
+val has_cjk : text -> bool
+
+val only_ascii : text -> bool
+
+val one_run : piece -> piece -> bool
+
+val join_pieces : piece -> piece -> piece
+
+val pieces : text -> text
+
+val show : text -> string
+
+val sign_piece : string -> piece
+
+val space : piece
+
+val nonempty : 'a1 list -> bool
+
+val backwards : text -> text
+
+val drop_while : (piece -> bool) -> text -> text
+
+val take_while : (piece -> bool) -> text -> text
+
+val skip_blank : text -> text
+
+val trim : text -> text
+
+val single_spaced : text -> text
+
+val beside : text -> text -> text
+
+type phrase =
+| Nothing
+| Anything
+| One of (piece -> bool)
+| Both of phrase * phrase
+| Either of phrase * phrase
+
+val not_blank : piece -> bool
+
+val past_anything : bool -> text -> (text -> 'a1 option) -> 'a1 option
+
+val read : phrase -> text -> (text -> 'a1 option) -> 'a1 option
+
+val to_the_end : text -> unit option
+
+val is_phrase : phrase -> text -> bool
+
+val starts : phrase -> text -> bool
+
+val word : string -> phrase
+
+val any_word : string list -> phrase
+
+val sign : string -> phrase
+
+val gap : phrase
+
+val maybe : phrase -> phrase
+
+val spaced : phrase -> phrase -> phrase
+
+val any_of : phrase -> phrase list -> phrase
+
+val digit : char -> bool
+
+val is_year : piece -> bool
+
+val year : phrase
+
+val music_video : phrase
+
+val lyric_video : phrase
+
+val upload_label : phrase
+
+val feat : phrase
+
+val featuring : phrase
+
+val remastered : phrase
+
+val from_a_work : phrase
+
+val inch_mark : phrase
+
+val original_mix : phrase
+
+val album_version : phrase
+
+val mtv_unplugged : phrase
+
+val release_label : phrase
+
+val bracket_label : phrase
+
+val concert : phrase
+
+val is_dash : piece -> bool
+
+val dashed : phrase -> phrase
+
+val is_opener : piece -> bool
+
+val is_closer : piece -> bool
+
+val sweep : phrase -> text -> text * (text * text) option
+
+val without_brackets : phrase -> text -> text
+
+val cut : phrase -> text -> text
+
+val without_guests : text -> text
+
+val without_release : text -> text
+
+val without_labels : text -> text
+
+val begins_with : char list -> char list -> bool
+
+val within : char list -> char list -> bool
+
+val holds : string -> piece -> bool
+
+val opens : string -> piece -> bool
+
+val somewhere : (text -> bool) -> text -> bool
+
+val names_edition : string list -> string list -> text -> bool
+
+val backing_words : string list
+
+val backing_track : text -> bool
+
+val instrumental_mark : text -> bool
+
+val sped_up : text -> bool
+
+val editions : text -> edition_flags
+
+val studio_changed : edition_flags -> bool
+
+val any_edition : edition_flags -> bool
+
+val to_opener : text -> text -> (text * text) option
+
+val last_bracket : text -> (text * text) option
+
+val before_paren : int -> text -> text option
+
+val without_last_parens : int -> text -> text
+
+val peel : int -> text -> text
+
+val plain : text -> text
+
+val core : int -> bool -> text -> text
+
+val official_word : phrase
+
+val channel_label : phrase
+
+val drop_labels : int -> text -> text
+
+val name_of : text -> text
+
+val closing : piece -> string option
+
+val up_to : string -> text -> (text * text) option
+
+val asides : int -> text -> text * text list
+
+val name_and_aliases : text -> text * text list
+
+val between_names : piece -> bool
+
+val brings_guest : piece -> bool
+
+val word_before : text -> bool
+
+val word_after : text -> bool
+
+val names_in : text -> text -> text list
+
+val names : text -> text list
+
+val in_bracket : piece -> bool
+
+val guest : text -> text
+
+val closing_quote : piece -> string option
+
+val quote_may_end : text -> bool
+
+val up_to_quote : string -> text -> (text * text) option
+
+val unquoted : text -> text
+
+val same_words : string list -> string list -> bool
+
+val distinct :
+  (text -> 'a1) -> ('a1 -> 'a1 -> bool) -> 'a1 list -> text list -> text list
+
+type source_kind =
+| Apple_music
+| Spotify
+| Youtube
+| Soundcloud
+| Local
+| Vault
+
+type reference = { r_source : source_kind; r_artist : text; r_title : 
+                   text; r_channel : text option; r_seconds : int;
+                   r_isrc : string option }
+
+type candidate = { c_rank : int; c_id : string; c_artist : text;
+                   c_title : text; c_full_title : text option;
+                   c_channel : text option; c_seconds : int;
+                   c_isrc : string option; c_playable : bool }
+
+type plan = { pl_artist : text; pl_title : text; pl_raw_title : text;
+              pl_channel : text option; pl_swapped : (text * text) option;
+              pl_repaired : edition_flags option; pl_queries : text list;
+              pl_storefront_query : text option }
+
+type planned =
+| Planned of plan
+| Refused of rejection_reason
+
+val topic_channel : text -> bool
+
+val first_some : 'a1 option -> 'a1 option -> 'a1 option
+
+val after_name : text -> text -> text option
+
+val some_text : text -> text option
+
+val after_credit : text -> text option
+
+val shorter : text option -> text option -> text option
+
+val past_credit : text list -> text -> text option
+
+val past_credits : int -> text list -> text -> text
+
+val most_credits : int
+
+val to_paren : int -> text -> (text * text) option
+
+val own_name : text -> text option
+
+val find_own_name : int -> text -> text -> text option
+
+val inner_title : text -> text option
+
+val folded : text -> string
+
+val more_queries : int
+
+val searches : text -> text list -> text list
+
+val has_isrc : candidate -> bool
+
+val same_isrc : string option -> string option -> bool
+
+val isrc_relation_of :
+  string option -> string option -> string option -> isrc_relation
+
+val words : (string -> text) -> text -> text
+
+val key : (string -> text) -> text -> string list
+
+val title_key : (string -> text) -> text -> string list
+
+val core_key : (string -> text) -> bool -> text -> string list
+
+val same_title : (string -> text) -> text -> text -> bool
+
+val credited : (string -> text) -> text -> string list list
+
+val same_artist : (string -> text) -> text -> text -> bool
+
+val other_script : (string -> text) -> text -> text -> bool
+
+val long_key : (string -> text) -> text -> bool
+
+val title_names : (string -> text) -> text -> text list
+
+val song_title : (string -> text) -> text -> text -> text
+
+val only_labels : (string -> text) -> text -> bool
+
+val queries :
+  text -> text -> text -> text option -> (text * text) option -> text
+  list * text option
+
+val names_no_artist : (string -> text) -> text -> bool
+
+val plan_with :
+  (string -> text) -> text -> text -> text option -> (text * text) option ->
+  edition_flags option -> plan
+
+val youtube_plan : (string -> text) -> reference -> planned
+
+val plan_for : (string -> text) -> reference -> planned
+
+val title_facts :
+  (string -> text) -> text -> text -> candidate -> title_match_facts
+
+val is_youtube : source_kind -> bool
+
+val facts_of_reference : reference -> plan -> reference_facts
+
+val channel_kind_of : (string -> text) -> text -> text option -> channel_kind
+
+val facts_of_candidate :
+  (string -> text) -> reference -> plan -> string list -> string option ->
+  candidate -> candidate_facts
+
+val choose_recording :
+  (string -> text) -> reference -> string list -> string option -> candidate
+  list -> accepted_verdict option * evaluation list
+
+val settle_services : int -> candidate -> candidate -> pair_choice

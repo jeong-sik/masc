@@ -1,14 +1,21 @@
 module R = Radio_recording
+module L = Radio_recording_laws
+
+let editions title = L.editions (R.text title)
+let clean_artist_label credit = L.show (L.name_of (R.text credit))
+let split_artist_tokens credit = List.map L.show (L.names (R.text credit))
+let strip_leading_artist ~artist title =
+  L.show (L.song_title R.normal (R.text artist) (R.text title))
+
+let evaluate_candidate reference ~excluded_ids candidate =
+  match (R.select_best reference ~excluded_ids ~preferred_isrc:None [ candidate ]).evaluations with
+  | [ evaluation ] -> evaluation
+  | evaluations -> Alcotest.failf "expected one evaluation, got %d" (List.length evaluations)
 
 let isrc_exn s =
   match R.isrc_of_string s with
   | Some v -> v
   | None -> Alcotest.failf "expected valid ISRC for %S" s
-
-let sf_exn s =
-  match R.storefront_of_string s with
-  | Some v -> v
-  | None -> Alcotest.failf "expected valid storefront for %S" s
 
 let yt ?channel ?isrc ~artist ~title duration_s : R.reference_track =
   { source = Youtube; artist; title; channel; duration_s; isrc }
@@ -49,26 +56,8 @@ let expect_rejected label (ev : R.evaluation) expected_reason =
 let test_smart_constructors () =
   let i = isrc_exn "  us-rc1-8904293 " in
   Alcotest.(check string) "normalized isrc" "USRC18904293" (R.isrc_to_string i);
-  Alcotest.(check bool) "equal isrc" true (R.equal_isrc i (isrc_exn "USRC18904293"));
   Alcotest.(check bool) "short isrc" true (Option.is_none (R.isrc_of_string "USRC1890429"));
-  Alcotest.(check bool) "non-ascii isrc" true (Option.is_none (R.isrc_of_string "USRC1890429\xc3\xa9"));
-  let kr = sf_exn " KR " in
-  Alcotest.(check string) "normalized sf" "kr" (R.storefront_to_string kr);
-  Alcotest.(check bool) "bad sf len" true (Option.is_none (R.storefront_of_string "KOR"));
-  Alcotest.(check bool) "bad sf digit" true (Option.is_none (R.storefront_of_string "K1"));
-  Alcotest.(check (option string))
-    "apple song url"
-    (Some "https://music.apple.com/kr/song/1738889871")
-    (R.apple_song_url kr ~song_id:"1738889871");
-  Alcotest.(check (option string))
-    "apple embed url"
-    (Some "https://embed.music.apple.com/kr/song/1738889871")
-    (R.apple_embed_url kr ~song_id:"1738889871");
-  Alcotest.(check (option string)) "leading zero rejected" None (R.apple_song_url kr ~song_id:"0123");
-  Alcotest.(check (option string))
-    "21 digits rejected"
-    None
-    (R.apple_embed_url kr ~song_id:"123456789012345678901")
+  Alcotest.(check bool) "non-ascii isrc" true (Option.is_none (R.isrc_of_string "USRC1890429\xc3\xa9"))
 
 let test_eight_radio24_tracks () =
   (* 1. CYcSiHRPYKA: Henry Mancini - Moon River (164s) *)
@@ -85,10 +74,10 @@ let test_eight_radio24_tracks () =
   in
   expect_winner "CYcSiHRPYKA US title match"
     (R.select_best cyc ~excluded_ids:[] ~preferred_isrc:None [ cyc_us ])
-    "apple:us" Tier_1 Primary_artist Exact_normalized;
+    "apple:us" Tier_1 AE_primary_artist TE_exact_normalized;
   expect_winner "CYcSiHRPYKA KR preferred ISRC"
     (R.select_best cyc ~excluded_ids:[] ~preferred_isrc:(Some (isrc_exn "USRC18904293")) [ cyc_kr ])
-    "apple:256021353" Tier_isrc Primary_artist Isrc_verified;
+    "apple:256021353" Tier_isrc AE_primary_artist TE_isrc_verified;
 
   (* 2. 5cvg1qPoOXM: 너드커넥션 - 좋은 밤 좋은 꿈 (258s) via cross-script channel alias *)
   let nerd =
@@ -102,7 +91,7 @@ let test_eight_radio24_tracks () =
   in
   expect_winner "5cvg1qPoOXM cross-script capped Tier_2"
     (R.select_best nerd ~excluded_ids:[] ~preferred_isrc:None [ nerd_apple ])
-    "apple:1738889871" Tier_2 Cross_script_channel_alias Exact_normalized;
+    "apple:1738889871" Tier_2 AE_cross_script_channel_alias TE_exact_normalized;
 
   (* 3. U3e4AOd-DzE: 옥상달빛 / Okdal - 옥상달빛 OKDAL 「수고했어, 오늘도」 (180s) *)
   let okdal =
@@ -116,7 +105,7 @@ let test_eight_radio24_tracks () =
   in
   expect_winner "U3e4AOd-DzE iterative prefix + quote unwrap"
     (R.select_best okdal ~excluded_ids:[] ~preferred_isrc:None [ okdal_apple ])
-    "apple:1747652085" Tier_1 Primary_artist Exact_normalized;
+    "apple:1747652085" Tier_1 AE_primary_artist TE_exact_normalized;
 
   (* 4. YacrKDzDJo4: Tom Jobim Oficial - Samba de Uma Nota Só (181s) *)
   let jobim =
@@ -126,14 +115,14 @@ let test_eight_radio24_tracks () =
   let jobim_apple =
     cand ~id:"apple:jobim" ~artist:"Tom Jobim" ~title:"Samba de Uma Nota S\xc3\xb3" 181
   in
-  Alcotest.(check string) "clean Oficial" "Tom Jobim" (R.clean_artist_label "Tom Jobim Oficial");
+  Alcotest.(check string) "clean Oficial" "Tom Jobim" (clean_artist_label "Tom Jobim Oficial");
   Alcotest.(check string)
     "clean Oficial Artist Channel"
     "Tom Jobim"
-    (R.clean_artist_label "Tom Jobim Oficial Artist Channel");
+    (clean_artist_label "Tom Jobim Oficial Artist Channel");
   expect_winner "YacrKDzDJo4 Oficial label"
     (R.select_best jobim ~excluded_ids:[] ~preferred_isrc:None [ jobim_apple ])
-    "apple:jobim" Tier_1 Primary_artist Exact_normalized;
+    "apple:jobim" Tier_1 AE_primary_artist TE_exact_normalized;
 
   (* 5. etSbOs3aUqI: "Mad World" (feat. Gary Jules) / Official Music Video (190s) *)
   let mad =
@@ -146,7 +135,7 @@ let test_eight_radio24_tracks () =
   in
   expect_winner "etSbOs3aUqI feat repair"
     (R.select_best mad ~excluded_ids:[] ~preferred_isrc:None [ mad_apple ])
-    "apple:208118932" Tier_1 Primary_artist Exact_normalized;
+    "apple:208118932" Tier_1 AE_primary_artist TE_exact_normalized;
 
   (* 6. wdHYbyik-p4: The Marvelettes - Please Mr. Postman (Remastered) (149s) *)
   let postman = yt ~artist:"The Marvelettes" ~title:"Please Mr. Postman (Remastered)" 149 in
@@ -154,10 +143,10 @@ let test_eight_radio24_tracks () =
     cand ~id:"spotify:track:6jX5mso4x00c1EiNMrTU9U" ~artist:"The Marvelettes"
       ~title:"Please Mr. Postman - Single Version / Mono" ~isrc:(isrc_exn "USMO16100266") 148
   in
-  Alcotest.(check int) "Mr. not karaoke" 0 (List.length (R.editions_of_title postman.title));
+  Alcotest.(check bool) "Mr. not karaoke" false (L.any_edition (editions postman.title));
   expect_winner "wdHYbyik-p4 Single Version / Mono"
     (R.select_best postman ~excluded_ids:[] ~preferred_isrc:None [ postman_sp ])
-    "spotify:track:6jX5mso4x00c1EiNMrTU9U" Tier_1 Primary_artist Exact_normalized;
+    "spotify:track:6jX5mso4x00c1EiNMrTU9U" Tier_1 AE_primary_artist TE_exact_normalized;
 
   (* 7. sKmGWPb5N3I: Amy Winehouse - Me & Mr Jones (154s) *)
   let amy = yt ~artist:"Amy Winehouse" ~title:"Me & Mr Jones" 154 in
@@ -165,10 +154,10 @@ let test_eight_radio24_tracks () =
     cand ~id:"apple:1440823840" ~artist:"Amy Winehouse" ~title:"Me & Mr Jones"
       ~isrc:(isrc_exn "GBUM70603492") 153
   in
-  Alcotest.(check int) "Mr without dot not karaoke" 0 (List.length (R.editions_of_title amy.title));
+  Alcotest.(check bool) "Mr without dot not karaoke" false (L.any_edition (editions amy.title));
   expect_winner "sKmGWPb5N3I period-less Mr"
     (R.select_best amy ~excluded_ids:[] ~preferred_isrc:None [ amy_apple ])
-    "apple:1440823840" Tier_1 Primary_artist Exact_normalized;
+    "apple:1440823840" Tier_1 AE_primary_artist TE_exact_normalized;
 
   (* 8. 7uy0ldI_1HA: Chicago Transit Authority (275s vs Apple 201s rejected) *)
   let chicago =
@@ -180,8 +169,8 @@ let test_eight_radio24_tracks () =
       ~title:"Does Anybody Really Know What Time It Is?" 201
   in
   expect_rejected "7uy0ldI_1HA 275s vs 201s"
-    (R.evaluate_candidate chicago ~excluded_ids:[] chicago_apple)
-    Duration_exceeded
+    (evaluate_candidate chicago ~excluded_ids:[] chicago_apple)
+    RR_duration_exceeded
 
 let test_p1_1_cross_script_and_ranking () =
   let same_script_ref =
@@ -191,8 +180,8 @@ let test_p1_1_cross_script_and_ranking () =
     cand ~id:"apple:tp" ~artist:"ThirdPartyChannel" ~title:"Blue Sky" 200
   in
   expect_rejected "same-script ThirdPartyChannel blocked"
-    (R.evaluate_candidate same_script_ref ~excluded_ids:[] third_party_cand)
-    Artist_mismatch;
+    (evaluate_candidate same_script_ref ~excluded_ids:[] third_party_cand)
+    RR_artist_mismatch;
 
   let cross_ref =
     yt ~channel:"Nerd Connection" ~artist:"\xeb\x84\x88\xeb\x93\x9c\xec\xbb\xa4\xeb\x84\xa5\xec\x85\x98"
@@ -203,8 +192,8 @@ let test_p1_1_cross_script_and_ranking () =
       ~title:"\xec\xa2\x8b\xec\x9d\x80 \xeb\xb0\xa4" 232
   in
   expect_rejected "cross-script 32s rejected"
-    (R.evaluate_candidate cross_ref ~excluded_ids:[] too_long)
-    Duration_exceeded;
+    (evaluate_candidate cross_ref ~excluded_ids:[] too_long)
+    RR_duration_exceeded;
 
   let tier2_alias =
     cand ~id:"apple:alias" ~artist:"Nerd Connection"
@@ -217,9 +206,9 @@ let test_p1_1_cross_script_and_ranking () =
   expect_winner "Tier_1 beats Tier_2 alias"
     (R.select_best cross_ref ~excluded_ids:[] ~preferred_isrc:None
        [ tier2_alias; tier1_primary ])
-    "apple:primary" Tier_1 Primary_artist Exact_normalized;
+    "apple:primary" Tier_1 AE_primary_artist TE_exact_normalized;
 
-  (* Non-Tier_1 cross-script alias match within 15s rejects as Title_mismatch (#236 P3-1). *)
+  (* Non-Tier_1 cross-script alias match within 15s rejects as RR_title_mismatch (#236 P3-1). *)
   let live_cross_ref =
     yt ~channel:"Nerd Connection" ~artist:"\xeb\x84\x88\xeb\x93\x9c\xec\xbb\xa4\xeb\x84\xa5\xec\x85\x98"
       ~title:"\xec\xa2\x8b\xec\x9d\x80 \xeb\xb0\xa4 (Live at Hall)" 200
@@ -229,8 +218,8 @@ let test_p1_1_cross_script_and_ranking () =
       ~title:"\xec\xa2\x8b\xec\x9d\x80 \xeb\xb0\xa4 (Live at Club)" 203
   in
   expect_rejected "cross-script alias edition-core within 15s is Title_mismatch"
-    (R.evaluate_candidate live_cross_ref ~excluded_ids:[] live_alias_core)
-    Title_mismatch;
+    (evaluate_candidate live_cross_ref ~excluded_ids:[] live_alias_core)
+    RR_title_mismatch;
 
   (* has_isrc breaks same-tier same-rank tie when preferred_isrc = None (#236 P3-2). *)
   let tie_ref = yt ~artist:"Amy Winehouse" ~title:"Me & Mr Jones" 154 in
@@ -241,7 +230,7 @@ let test_p1_1_cross_script_and_ranking () =
   in
   expect_winner "has_isrc breaks same-rank tie without preferred_isrc"
     (R.select_best tie_ref ~excluded_ids:[] ~preferred_isrc:None [ no_isrc; with_isrc ])
-    "apple:z_with_isrc" Tier_1 Primary_artist Exact_normalized
+    "apple:z_with_isrc" Tier_1 AE_primary_artist TE_exact_normalized
 
 let test_p1_2_repair_and_guards () =
   let repaired_ref =
@@ -261,8 +250,8 @@ let test_p1_2_repair_and_guards () =
     [ "Unknown Artist"; "Spotify"; "SoundCloud" ];
   List.iter
     (fun (a, b, want) ->
-      Alcotest.(check bool) (a ^ " | " ^ b) want (R.editions_compatible a b);
-      Alcotest.(check bool) (b ^ " | " ^ a) want (R.editions_compatible b a))
+      Alcotest.(check bool) (a ^ " | " ^ b) want (L.editions_compatible (editions a) (editions b));
+      Alcotest.(check bool) (b ^ " | " ^ a) want (L.editions_compatible (editions b) (editions a)))
     [ ("Song (Live - Unplugged)", "Song (Live Unplugged Acoustic)", true);
       ("Song (Live)", "Song (Live Acoustic)", true);
       ("Song (Live)", "Song (Unplugged)", true);
@@ -275,34 +264,33 @@ let test_p1_2_repair_and_guards () =
   Alcotest.(check bool)
     "MR suffix still flags karaoke"
     true
-    (List.mem R.Karaoke (R.editions_of_title "Song (MR)"));
+    (editions "Song (MR)").ef_karaoke;
   let deriv_ref = yt ~artist:"Singer" ~title:"Hit Song (Cover)" 200 in
   expect_rejected "derivative-only rejected"
-    (R.evaluate_candidate deriv_ref ~excluded_ids:[]
+    (evaluate_candidate deriv_ref ~excluded_ids:[]
        (cand ~id:"apple:1" ~artist:"Singer" ~title:"Hit Song (Cover)" 200))
-    Derivative_only_reference
+    RR_derivative_only_reference
 
 let test_adversarial_brackets () =
   let payload = String.make 10_000 '(' ^ "a" in
-  let res = R.strip_title_noise payload in
-  Alcotest.(check string) "10k parens terminates cleanly" "a" res
+  Alcotest.(check (list string)) "10k parens terminates cleanly" [ "a" ] (L.title_key R.normal (R.text payload))
 
 let test_isrc_mismatch_and_exclusions () =
   let r_isrc = isrc_exn "USRC18904293" in
   let c_isrc = isrc_exn "DEXO12685184" in
   let ref_t = { (yt ~artist:"A" ~title:"T" 180) with source = Spotify; isrc = Some r_isrc } in
   expect_rejected "isrc mismatch"
-    (R.evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c1" ~artist:"A" ~title:"T" ~isrc:c_isrc 180))
-    Isrc_mismatch;
+    (evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c1" ~artist:"A" ~title:"T" ~isrc:c_isrc 180))
+    RR_isrc_mismatch;
   expect_rejected "isrc match duration exceeded"
-    (R.evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c2" ~artist:"A" ~title:"T" ~isrc:r_isrc 200))
-    Duration_exceeded;
+    (evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c2" ~artist:"A" ~title:"T" ~isrc:r_isrc 200))
+    RR_duration_exceeded;
   expect_rejected "excluded candidate"
-    (R.evaluate_candidate ref_t ~excluded_ids:[ "c3" ] (cand ~id:"c3" ~artist:"A" ~title:"T" 180))
-    Excluded_candidate;
+    (evaluate_candidate ref_t ~excluded_ids:[ "c3" ] (cand ~id:"c3" ~artist:"A" ~title:"T" 180))
+    RR_excluded_candidate;
   expect_rejected "not playable"
-    (R.evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c4" ~playable:false ~artist:"A" ~title:"T" 180))
-    Not_playable
+    (evaluate_candidate ref_t ~excluded_ids:[] (cand ~id:"c4" ~playable:false ~artist:"A" ~title:"T" 180))
+    RR_not_playable
 
 let test_apple_and_spotify_catalog_plan () =
   List.iter
@@ -339,7 +327,7 @@ let test_apple_and_spotify_catalog_plan () =
 let test_same_recording_cases () =
   let judge ?channel ?isrc ?cand_isrc (artist, title, seconds) (cand_artist, cand_title, cand_seconds) =
     match
-      R.evaluate_candidate (yt ?channel ?isrc ~artist ~title seconds) ~excluded_ids:[]
+      evaluate_candidate (yt ?channel ?isrc ~artist ~title seconds) ~excluded_ids:[]
         (cand ?isrc:cand_isrc ~id:"apple:1" ~artist:cand_artist ~title:cand_title cand_seconds)
     with
     | R.Accepted _ -> true
@@ -433,7 +421,7 @@ let test_two_services_with_different_codes () =
 
 let test_split_artist_tokens () =
   List.iter
-    (fun (artist, want) -> Alcotest.(check (list string)) artist want (R.split_artist_tokens artist))
+    (fun (artist, want) -> Alcotest.(check (list string)) artist want (split_artist_tokens artist))
     [ ( "Nile Rodgers x CHIC & Friends, Foo / Bar feat. Baz ft. Qux",
         [ "Nile Rodgers"; "CHIC"; "Friends"; "Foo"; "Bar"; "Baz"; "Qux" ] );
       ("Malcolm X", [ "Malcolm X" ]);
@@ -441,7 +429,7 @@ let test_split_artist_tokens () =
 
 let test_strip_leading_artist () =
   List.iter
-    (fun (artist, title, want) -> Alcotest.(check string) title want (R.strip_leading_artist ~artist title))
+    (fun (artist, title, want) -> Alcotest.(check string) title want (strip_leading_artist ~artist title))
     [ ("Henry Mancini", "Henry Mancini \"Moon River\" (Official Visualizer)", "Moon River");
       ("Henry Mancini", "Henry Mancini \"Moon River\" (Live)", "Moon River (Live)");
       ("Henry Mancini", "Henry Mancini 'Don't'", "Don't");

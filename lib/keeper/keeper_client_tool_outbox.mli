@@ -173,7 +173,8 @@ val load : base_path:string -> keeper_name:string -> viewer:viewer -> (snapshot,
     Loading is independent of the active producer's frozen delivery frontier.
 
     Receipts [viewer] may not read are left out of the snapshot, so
-    {!acknowledge} never removes them. Reading the owners needs the Keeper's
+    {!acknowledge} never removes them. A receipt that a turn acknowledges while
+    this reads is left out too. Reading the owners needs the Keeper's
     chat operation journal when the outbox holds a receipt and [viewer] is not
     [Every_receipt]; a journal that cannot be read is an [Error], not an empty
     owner set. *)

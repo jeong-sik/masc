@@ -1146,6 +1146,8 @@ let validate_stores_cmd =
      exact-output slot out for a missing body deadline, the states /health
      reports as degraded, or go past an account, a step of an order, a job that
      is on or a media seat, or a service table nobody reads;
+   - the tables that name models outside the orders. Boot runs such a file, but
+     the Models screens neither show nor change what those tables say;
    - boot's exact-output registry step, without publishing.
    Initialisation fills this process's runtime state. The helper exits after
    its verdict, so nothing else reads that state. *)
@@ -1192,6 +1194,22 @@ let exact_slot_degradation_to_string (degradation : Runtime_config_error.exact_s
     (match degradation.emptied_lane_ids with
      | [] -> ""
      | lane_ids -> "; lanes left with no slot: " ^ String.concat ", " lane_ids)
+;;
+
+(* The tables that name models outside the steps of an order. An account has
+   such a table under its own name. *)
+let tables_outside_orders toml =
+  let open Runtime_toml_namespace in
+  let rows path =
+    try Option.value ~default:[] (Otoml.find_opt toml Otoml.get_table path) with
+    | Otoml.Type_error (_ : string) -> []
+  in
+  [ key Models ]
+  :: [ key Model_sets ]
+  :: [ key Runtime; "lanes" ]
+  :: List.map (fun (account, (_ : Otoml.t)) -> [ account ]) (rows [ key Providers ])
+  |> List.filter (fun path -> not (List.is_empty (rows path)))
+  |> List.map (fun path -> "[" ^ String.concat "." path ^ ".*]")
 ;;
 
 let judge_runtime_config ~base_path path =
@@ -1270,6 +1288,18 @@ let judge_runtime_config ~base_path path =
         | _ :: _ as refusals ->
           Error
             (Runtime_config_error.to_diagnostic_text ~config_path:path (Orders_refused refusals))
+      in
+      let* () =
+        let* toml = Otoml.Parser.from_string_result source_text in
+        match tables_outside_orders toml with
+        | [] -> Ok ()
+        | _ :: _ as tables ->
+          Error
+            (Printf.sprintf
+               "it still names models in %s. This build runs such a file, but its Models \
+                screens neither show nor change them. Write them as steps of \
+                [runtime.orders.*], then install again."
+               (String.concat ", " tables))
       in
       Server_runtime_bootstrap.check_exact_output_registry ();
       Ok ()

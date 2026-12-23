@@ -31,9 +31,11 @@
   masc.config_dir_resolver
   masc.board_handlers
   masc.skill_config
+  masc.runtime_toml_namespace
   fs_compat
   cmdliner
   mtime.clock.os
+  otoml
   unix
   yojson))
 

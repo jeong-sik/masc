@@ -553,7 +553,7 @@ let known_network_error_kind = function
 ;;
 
 (* The kind rule of the retry policy for a network or connect failure
-   ([Retry.is_retryable], [Error.is_retryable], [Error_domain.is_retryable]):
+   ([Retry.is_retryable], [Error.is_retryable]):
    a TLS error or a local resource shortage meets the same certificate,
    configuration or shortage on the next try. *)
 let network_error_kind_is_non_retryable = function

@@ -65,8 +65,8 @@ val known_network_error_kind : network_error_kind -> network_error_kind option
 
 (** [true] for [Tls_error] and [Local_resource_exhaustion]: a retry meets the
     same certificate or configuration, or the same local shortage. The one kind
-    rule that [Retry.is_retryable], [Error.is_retryable] and
-    [Error_domain.is_retryable] read for a network or connect failure. *)
+    rule that [Retry.is_retryable] and [Error.is_retryable] read for a network or
+    connect failure. *)
 val network_error_kind_is_non_retryable : network_error_kind -> bool
 
 (** [true] when a {!NetworkError} of the kind says that its connection is gone:

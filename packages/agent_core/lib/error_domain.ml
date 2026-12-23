@@ -309,68 +309,10 @@ type error_ctx =
 
 let with_stage stage error = { error; stage = Some stage; backtrace = None }
 
-(* ── String / retryable ─────────────────────────────────── *)
+(* ── String ─────────────────────────────────── *)
 
 let to_string (err : [< core_error_poly ]) : string =
   to_core_error (err :> core_error_poly) |> Error.to_string
-;;
-
-let is_retryable (err : [< core_error_poly ]) : bool =
-  match (err :> core_error_poly) with
-  | `Rate_limited _
-  | `Server_error _
-  | `Overloaded
-  | `Provider_timeout _
-  | `Streaming_timeout _ -> true
-  | `Provider_server_error (_, _, transient, _) -> transient
-  | `Network_error (_, kind, _) | `Connect_failed (_, kind, _) ->
-    not (Http_client.network_error_kind_is_non_retryable kind)
-  | `Invalid_request (reason, _) ->
-    (match reason with
-     | Retry.Json_parse_error | Retry.Refusal_body_not_received -> true
-     | Retry.Attempt_rejected
-     | Retry.Request_body_refused_by_provider _
-     | Retry.Unknown_invalid_request
-     | Retry.Unclassified_status _ -> false)
-  | `Mcp_init_failed _
-  | `Mcp_tool_list_failed _
-  | `Mcp_tool_call_failed _
-  | `Mcp_http_failed _ -> true
-  (* Non-retryable: enumerated explicitly (no [_] catch-all) so a future
-     core_error_poly tag triggers a partial-match compiler warning instead of
-     being silently treated as non-retryable. error_domain.mli's purpose is to
-     eliminate defensive catch-alls; this matches the exhaustive sibling
-     Error.is_retryable. *)
-  | `Hard_quota _
-  | `Provider_unavailable _
-  | `Auth_error _
-  | `Authorization_error _
-  | `Empty_completion _
-  | `Not_found _
-  | `Context_overflow _
-  | `Input_capacity _
-  | `Provider_wire_error _
-  | `Provider_reported_error _
-  | `Payment_required _
-  | `Tool_exec_failed _
-  | `Tool_timeout _
-  | `Input_required _
-  | `Hook_execution_failed _
-  | `Terminal_tool_effect_failed _
-  | `Terminal_tool_durability_failed _
-  | `Unrecognized_stop_reason _
-  | `Tool_round_limit_exceeded _
-  | `Missing_env_var _
-  | `Unsupported_provider _
-  | `Credential_unavailable _
-  | `Invalid_config _
-  | `Sensitive_value_in_config _
-  | `Mcp_server_start_failed _
-  | `Serialization _
-  | `Io _
-  | `Orchestration _
-  | `Media _
-  | `Internal _ -> false
 ;;
 
 let ctx_to_string (ctx : error_ctx) : string =

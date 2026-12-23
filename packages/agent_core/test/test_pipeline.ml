@@ -1717,22 +1717,6 @@ let test_error_domain_with_stage () =
      && String.sub s 0 (String.length prefix) = prefix)
 ;;
 
-let test_error_domain_is_retryable () =
-  Alcotest.(check bool)
-    "rate limited is retryable"
-    true
-    (Error_domain.is_retryable (`Rate_limited (Some 1.0, "slow down")));
-  Alcotest.(check bool)
-    "internal not retryable"
-    false
-    (Error_domain.is_retryable (`Internal "nope"));
-  Alcotest.(check bool)
-    "network error retryable"
-    true
-    (Error_domain.is_retryable
-       (`Network_error (None, Llm_provider.Http_client.Unknown, "timeout")))
-;;
-
 let test_error_domain_provider_errors () =
   let errs : Error_domain.core_error_poly list =
     [ `Auth_error "bad key"
@@ -6739,7 +6723,6 @@ let () =
       , [ Alcotest.test_case "of_core_error" `Quick test_error_domain_of_core_error
         ; Alcotest.test_case "roundtrip" `Quick test_error_domain_roundtrip
         ; Alcotest.test_case "with_stage" `Quick test_error_domain_with_stage
-        ; Alcotest.test_case "is_retryable" `Quick test_error_domain_is_retryable
         ; Alcotest.test_case "provider errors" `Quick test_error_domain_provider_errors
 
         ] )

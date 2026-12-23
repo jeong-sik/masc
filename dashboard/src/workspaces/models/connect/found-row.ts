@@ -1,15 +1,15 @@
 /** Something this computer has already: one press connects it. */
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { html } from '../../../lib/html'
 import { useModels } from '../models-view'
 import { accountName, say } from '../words'
-import { OutcomeLines, Press, showWhole, useFocusAfter } from './connect-parts'
+import { OutcomeLines, Press, useFocusAfter } from './connect-parts'
 import { planFor, turnWords, type Picked } from './connect-plan'
 import { foundRow, serviceRow, type ConnectSession } from './connect-session'
 import type { WayIn } from './connect-account'
 import type { ConnectableService, Found, FoundWay } from './connections-read'
-import { removeKeptLogin } from './kept-logins'
+import { LoginRemoval } from './login-removal'
 import { PerhapsMine } from './perhaps-mine'
 import { PlanLine } from './plan-line'
 import { RowResult } from './row-result'
@@ -40,61 +40,6 @@ function foundWords({ way, login }: Found): string {
     case 'local_server':
       return say('모델 서버가 켜져 있습니다', 'Its model server is running')
   }
-}
-
-type Removal = { readonly kind: 'asks' | 'removing' | 'unheard' } | { readonly kind: 'failed'; readonly message: string }
-
-/** A login that is removed cannot be had back, so it is asked once. */
-function LoginRemoval({ found, id, onRemoved, onLook, onKeep }: {
-  readonly found: Found
-  readonly id: string
-  readonly onRemoved: () => void
-  /** What there is to connect may be another list now. */
-  readonly onLook: () => void
-  readonly onKeep: () => void
-}) {
-  const [removal, setRemoval] = useState<Removal>({ kind: 'asks' })
-  const holder = useRef<HTMLDivElement>(null)
-  useEffect(() => showWhole(holder.current), [])
-  const remove = async () => {
-    setRemoval({ kind: 'removing' })
-    const answer = await removeKeptLogin(found.service, id)
-    switch (answer.kind) {
-      case 'removed':
-      case 'not_there':
-        // The row goes with the login. The focus stays with the rows that are left.
-        holder.current?.closest<HTMLElement>('.mdl-connect-list')?.focus({ preventScroll: true })
-        onRemoved()
-        return onLook()
-      case 'in_use':
-        setRemoval({ kind: 'failed', message: answer.message })
-        return onLook()
-      case 'unheard':
-        // One that is gone takes its row along.
-        setRemoval(answer)
-        return onLook()
-      case 'failed':
-        setRemoval(answer)
-    }
-  }
-  return html`
-    <div ref=${holder} className="mdl-ask" role="group" aria-label=${say('로그인 지우기', 'Remove the login')}>
-      <p>${say('이 컴퓨터에 남은 로그인을 지웁니다. 다시 쓰려면 새로 로그인해야 합니다.', 'Removes the login left on this computer. To use it again, you sign in anew.')}</p>
-      ${found.service === 'claude-code' && html`<p className="mdl-hint">${say(
-        '폴더만 지웁니다. Claude Code가 키체인에 넣은 토큰은 남습니다.',
-        'Only its folder goes. The token Claude Code put into the keychain stays.',
-      )}</p>`}
-      ${removal.kind === 'failed' && html`<p className="ap-field-error" role="alert">${say('지우지 못했습니다.', 'Could not remove it.')} ${removal.message}</p>`}
-      ${removal.kind === 'unheard' && html`<p className="mdl-hint" data-tone="rest" role="alert">${say(
-        '서버의 답을 받지 못해 지웠는지 모릅니다. 한 번 더 누르세요.',
-        'No answer came, so it is not known whether it was removed. Press once more.',
-      )}</p>`}
-      <div className="mdl-form-acts">
-        <${Press} isWaiting=${removal.kind === 'removing'} waits=${say('지우는 중', 'Removing')} onPress=${() => { void remove() }}>${say('지우기', 'Remove')}<//>
-        <${Press} takesFocus=${true} onPress=${onKeep}>${say('그대로 두기', 'Keep it')}<//>
-      </div>
-    </div>
-  `
 }
 
 export function FoundRow({ session, found, service }: {

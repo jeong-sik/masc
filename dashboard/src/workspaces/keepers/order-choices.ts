@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react'
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { isInUse, type ModelOrder, type ModelSettings } from '../models/model-types'
+import { keepsOldWays } from '../models/who-uses-edits'
 import { counted, modelWords, say } from '../models/words'
 import '../models/models.css'
 import './model-parts.css'
@@ -28,11 +29,12 @@ function OrderWords({ settings, order }: { readonly settings: ModelSettings; rea
 }
 
 /** Said in place of an order when there is none to show. */
-function noOrderWords(chosen: OrderChoice | null): string {
+function noOrderWords(settings: ModelSettings, chosen: OrderChoice | null): string {
   switch (chosen?.kind) {
     case undefined:
       return say('쓰는 순서가 없습니다.', 'It is on no order.')
     case 'default':
+      if (keepsOldWays(settings)) return say('설정 파일에 옛 방식으로 적힌 기본 모델을 따릅니다.', 'It follows the default model, which the settings file gives the old way.')
       return say('아직 기본 순서가 없습니다. 모델 화면에서 먼저 정하세요.', 'There is no default order yet. Set one on the Models screen first.')
     case 'order':
       return say(`「${chosen.name}」 순서가 없어졌습니다.`, `The order “${chosen.name}” is gone.`)
@@ -90,7 +92,7 @@ export function OrderChoices({ settings, chosen, isDisabled, onChoose }: {
   const others = inOrder.filter((order) => order !== current)
   return html`
     <div className="kp-order-now" role="group" aria-label=${say('모델 순서', 'Model order')}>
-      <p className="kp-order-line">${current ? html`<${OrderWords} settings=${settings} order=${current} />` : noOrderWords(chosen)}</p>
+      <p className="kp-order-line">${current ? html`<${OrderWords} settings=${settings} order=${current} />` : noOrderWords(settings, chosen)}</p>
       ${onChoose && others.length > 0 && html`
         <button
           ref=${opener} type="button" className="btn-ghost btn-sm" aria-expanded=${isOpen ? 'true' : 'false'}

@@ -41,7 +41,7 @@ let write zone ~author event =
 let start zone ~user_id target =
   write
     zone
-    ~author:(Author.Authenticated (Principal.Human user_id))
+    ~author:(Author.person user_id)
     (Authz_purge_event.Purge_pending { target })
 ;;
 

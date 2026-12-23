@@ -18,7 +18,7 @@ let write zone ~user_id event =
   | Error error -> Error (Body_not_built error)
   | Ok body ->
     let draft =
-      { Authz_zone.author = Author.Authenticated (Principal.Human user_id)
+      { Authz_zone.author = Author.person user_id
       ; kind = Authz_record.Kind.Provider_account
       ; body
       }

@@ -117,7 +117,7 @@ let with_installation f =
 let issue ?(draw = drawing [ "session-1" ]) ?replaces t ~user_id =
   match Bs.issue t.zone ~user_id ~draw ~replaces with
   | Ok cookie -> cookie
-  | Error error -> Alcotest.failf "no session was issued: %s" (Bs.error_to_string error)
+  | Error error -> Alcotest.failf "no session was issued: %s" (Authz_write.error_to_string error)
 ;;
 
 let uncertain_name : Z.uncertain -> string = function
@@ -271,7 +271,7 @@ let a_cookie_that_does_not_act () =
       (acts t member_cookie);
     (match Bs.sign_out t.zone ~user_id:t.admin (Bs.Cookie.session_id cookie) with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "sign-out refused: %s" (Bs.error_to_string error));
+     | Error error -> Alcotest.failf "sign-out refused: %s" (Authz_write.error_to_string error));
     Alcotest.(check string) "signed out" (Bs.refusal_to_string Bs.Ended) (acts t cookie);
     Alcotest.(check bool)
       "the sign-out is an intent on the session"
@@ -299,8 +299,8 @@ let a_new_sign_in_ends_the_session_of_the_browser () =
       (contains ~sub:{|"event":"revoke","subject":{"type":"session","id":"session-1"}|} (read_file t.store_path));
     match Bs.issue t.zone ~user_id:t.admin ~draw:(drawing [ "session-3" ]) ~replaces:(Some (Bs.Cookie.session_id old)) with
     | Ok _ -> Alcotest.fail "a session ended twice"
-    | Error (Bs.Commit_failed (_ : Z.error)) -> ()
-    | Error error -> Alcotest.failf "another error: %s" (Bs.error_to_string error))
+    | Error (Authz_write.Commit_failed (_ : Z.error)) -> ()
+    | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error))
 ;;
 
 let a_taken_id_is_drawn_again () =
@@ -308,12 +308,12 @@ let a_taken_id_is_drawn_again () =
     let (_ : Bs.Cookie.t) = issue t ~user_id:t.admin in
     let again = issue t ~user_id:t.admin ~draw:(drawing [ "session-1"; "session-2" ]) in
     Alcotest.(check string) "the next id" "session-2" (Session_id.to_string (Bs.Cookie.session_id again));
-    (match Bs.issue t.zone ~user_id:t.admin ~draw:(drawing [ "session-1"; "session-1"; "session-1" ]) ~replaces:None with
+    (match Bs.issue t.zone ~user_id:t.admin ~draw:(fun () -> "session-1") ~replaces:None with
      | Ok _ -> Alcotest.fail "a taken id was issued"
-     | Error (Bs.Commit_failed (_ : Z.error)) -> ()
-     | Error error -> Alcotest.failf "another error: %s" (Bs.error_to_string error));
+     | Error (Authz_write.Commit_failed (_ : Z.error)) -> ()
+     | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error));
     match Bs.issue t.zone ~user_id:t.admin ~draw:(drawing [ "" ]) ~replaces:None with
-    | Error (Bs.Id_not_drawn Authz_id.Empty) -> ()
+    | Error (Authz_write.Id_not_drawn Authz_id.Empty) -> ()
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
 
@@ -333,7 +333,7 @@ let a_blocked_session_does_not_act () =
       (fun () ->
         match Bs.sign_out t.zone ~user_id:t.admin (Bs.Cookie.session_id cookie) with
         | Ok () -> Alcotest.fail "the read-only log took the record"
-        | Error (_ : Bs.error) -> ());
+        | Error (_ : Authz_write.error) -> ());
     let t =
       match Z.open_at_start ~changes:None ~now_ms:(now_ms t.clock) ~log_path:t.log_path ~store_path:t.store_path with
       | Ok zone -> { t with zone }
@@ -345,7 +345,7 @@ let a_blocked_session_does_not_act () =
     Alcotest.(check string) "blocked" (Bs.refusal_to_string Bs.Revocation_pending) (acts t cookie);
     (match Bs.sign_out t.zone ~user_id:t.admin (Bs.Cookie.session_id cookie) with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "the second sign-out refused: %s" (Bs.error_to_string error));
+     | Error error -> Alcotest.failf "the second sign-out refused: %s" (Authz_write.error_to_string error));
     Alcotest.(check string) "signed out at last" (Bs.refusal_to_string Bs.Ended) (acts t cookie))
 ;;
 
@@ -457,7 +457,7 @@ let a_stopped_zone_lets_no_cookie_act () =
       Out_channel.output_string channel "{}\n");
     (match Bs.issue t.zone ~user_id:t.admin ~draw:(drawing [ "session-2" ]) ~replaces:None with
      | Ok (_ : Bs.Cookie.t) -> Alcotest.fail "the zone wrote over a log another writer moved"
-     | Error (_ : Bs.error) -> ());
+     | Error (_ : Authz_write.error) -> ());
     (match Authz_session_state.find (Z.snapshot t.zone).state.sessions (Bs.Cookie.session_id cookie) with
      | Some { Authz_session_state.status = Authz_session_state.Open; _ } -> ()
      | Some _ | None -> Alcotest.fail "the session is not open in the state");

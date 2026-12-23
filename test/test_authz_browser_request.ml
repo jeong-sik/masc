@@ -93,7 +93,7 @@ let with_session f =
           in
           (match Bs.issue zone ~user_id:admin ~draw:(fun () -> "session-1") ~replaces:None with
            | Ok cookie -> f zone admin cookie
-           | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error))))
+           | Error error -> Alcotest.failf "no session: %s" (Authz_write.error_to_string error))))
 ;;
 
 let request ?(method_ = Q.Unsafe) ?session_cookie ?(bearer = false) ?(query_credential = false)

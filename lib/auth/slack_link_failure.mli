@@ -35,6 +35,6 @@ val sentence : t -> string
 (** What a refused link or unlink record means: the refusal of the state
     ({!Authz_zone.Refused}) by its reason, a zone that did not write a 503,
     and a record the route built wrong a 500. *)
-val of_link_error : Authz_slack_link.error -> t
+val of_link_error : Authz_write.error -> t
 
 val of_callback_error : Slack_link_flow.callback_error -> t

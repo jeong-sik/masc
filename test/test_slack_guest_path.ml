@@ -52,7 +52,7 @@ let grant_guest ?(id = "grant-guest") (fx : F.t) =
   Authz_slack_guest.grant fx.zone ~author:fx.admin_user_id
     ~engine_name:(get (Authz_types.Engine_name.of_string keeper_name))
     ~subject ~draw:(fun () -> id)
-  |> require Authz_slack_guest.error_to_string
+  |> require Authz_write.error_to_string
 ;;
 
 let owner = "U0OWNER"
@@ -398,7 +398,7 @@ let with_a_path_the_messages_reach_the_turn () =
 
 let revoke keeper =
   Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-  |> require Authz_slack_guest.error_to_string
+  |> require Authz_write.error_to_string
 ;;
 
 let a_queued_batch_needs_current_admission_and_an_open_gate () =
@@ -1045,7 +1045,7 @@ let a_new_invitation_cannot_inherit_a_reply_or_notice () =
     let replacement = ref None in
     let invite_again () =
       Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
-      |> require Authz_slack_guest.error_to_string;
+      |> require Authz_write.error_to_string;
       let fresh = grant_guest ~id:"replacement-guest" keeper.fx in
       replacement := Some (conversation keeper.fx fresh)
     in
@@ -1082,7 +1082,7 @@ let an_answer_is_held_while_the_zone_cannot_be_read () =
             Authz_slack_guest.revoke keeper.fx.zone ~author:keeper.fx.admin_user_id keeper.let_in
           with
           | Ok () -> fail "the read-only log took the revoke"
-          | Error (_ : Authz_slack_guest.error) -> ())
+          | Error (_ : Authz_write.error) -> ())
     in
     check outcome "the answer passed, and who would get it cannot be read" ("held", [])
       (asked ~ground:(judged_by ~meanwhile:stop_the_log keeper passes) keeper);

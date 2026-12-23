@@ -181,7 +181,7 @@ let issue_expiring_holder_headers (fx : Masc_test_rbac_fixture.t) ~role ~name ~e
     let cred =
       match Authz_player_credential.issue fx.zone ~author:admin_author ~player_name ~expires_at_ms ~draw with
       | Ok cred -> cred
-      | Error err -> fail (Authz_player_credential.error_to_string err)
+      | Error err -> fail (Authz_write.error_to_string err)
     in
     Masc_test_rbac_fixture.player_credential_headers cred
   | Masc_domain.Admin | Masc_domain.Worker ->
@@ -270,7 +270,7 @@ let issue_expiring_holder_headers (fx : Masc_test_rbac_fixture.t) ~role ~name ~e
           ~expires_at_ms:(Some expires_at_ms)
       with
       | Ok pat -> pat
-      | Error err -> fail (Authz_pat.error_to_string err)
+      | Error err -> fail (Authz_write.error_to_string err)
     in
     Masc_test_rbac_fixture.pat_headers pat
 

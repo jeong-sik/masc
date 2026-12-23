@@ -454,7 +454,7 @@ let test_slack_sender () =
     Authz_slack_guest.grant installation.zone ~author:installation.admin_user_id
       ~engine_name:(Result.get_ok (Authz_types.Engine_name.of_string keeper_name))
       ~subject ~draw:(fun () -> id)
-    |> Result.map_error Authz_slack_guest.error_to_string |> ok
+    |> Result.map_error Authz_write.error_to_string |> ok
   in
   let route (installation : F.t) expected =
     let environment = Runtime_account_access.Multi_account_zone installation.zone in
@@ -630,7 +630,7 @@ let test_slack_sender () =
   in
   Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
     first
-  |> Result.map_error Authz_slack_guest.error_to_string |> ok;
+  |> Result.map_error Authz_write.error_to_string |> ok;
   obsolete ();
   let next_route = route installation (grant installation "slack-grant-next") in
   obsolete ();

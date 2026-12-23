@@ -56,7 +56,7 @@ let sign_in zone ?invite identity =
 let session_for zone user_id =
   match Bs.issue zone ~user_id ~draw ~replaces:None with
   | Ok cookie -> cookie
-  | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error)
+  | Error error -> Alcotest.failf "no session: %s" (Authz_write.error_to_string error)
 ;;
 
 let unreachable ~url ~headers:_ = Alcotest.failf "a request to %s" url

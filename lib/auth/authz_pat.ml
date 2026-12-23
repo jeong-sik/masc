@@ -4,51 +4,27 @@ open Authz_types
 open Authz_records
 module Token = Authz_credential_token.Pat
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
-type error =
-  | Id_not_drawn of Authz_id.error
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-let error_to_string = function
-  | Id_not_drawn error -> "a drawn PAT id was refused: " ^ Authz_id.error_to_string error
-  | Body_not_built error -> "the PAT body was not built: " ^ Authz_body.error_to_string error
-  | Commit_failed error -> Authz_zone.error_to_string error
+let write zone ~user_id event =
+  Authz_write.write
+    zone
+    ~author:(Author.person user_id)
+    ~kind:Authz_record.Kind.Pat
+    (Authz_pat_event.to_body event)
 ;;
 
-let attempts = 3
-
-let commit zone ~user_id event =
-  let* body = Result.map_error (fun error -> Body_not_built error) (Authz_pat_event.to_body event) in
-  let draft =
-    { Authz_zone.author = Author.Authenticated (Principal.Human user_id)
-    ; kind = Authz_record.Kind.Pat
-    ; body
-    }
-  in
-  Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
-;;
-
-(* An id that the snapshot already names is drawn again. On the last attempt
-   it goes to the zone all the same, which refuses it as issued before. *)
 let issue zone ~user_id ~draw ~scope ~expires_at_ms =
-  let rec go left =
-    let* pat_id = Result.map_error (fun error -> Id_not_drawn error) (Pat_id.of_string (draw ())) in
-    match Authz_pat_state.find (Authz_zone.snapshot zone).state.pats pat_id with
-    | Some (_ : Authz_pat_state.pat) when left > 1 -> go (left - 1)
-    | Some (_ : Authz_pat_state.pat) | None ->
-      let token = Token.draw pat_id in
-      let secret_digest = Token.secret_digest token in
-      let* (_ : Authz_zone.committed) =
-        commit
-          zone
-          ~user_id
-          (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms })
-      in
-      Ok token
+  let* pat_id =
+    Authz_write.draw_id ~draw ~of_string:Pat_id.of_string ~taken:(fun pat_id ->
+      Option.is_some (Authz_pat_state.find (Authz_zone.snapshot zone).state.pats pat_id))
   in
-  go attempts
+  let token = Token.draw pat_id in
+  let secret_digest = Token.secret_digest token in
+  let* () =
+    write zone ~user_id (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms })
+  in
+  Ok token
 ;;
 
 type signed_in =
@@ -107,8 +83,4 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
         Ok { user_id; pat_id; pat_scope = { Pat_scope.scope; expires_at } })
 ;;
 
-let revoke zone ~user_id pat_id =
-  Result.map
-    (fun (_ : Authz_zone.committed) -> ())
-    (commit zone ~user_id (Authz_pat_event.Revoked { pat_id }))
-;;
+let revoke zone ~user_id pat_id = write zone ~user_id (Authz_pat_event.Revoked { pat_id })

@@ -191,13 +191,13 @@ let proof account = Slack_account.of_id_token (identity account)
 let link ?(draw = drawing [ "link-1" ]) ?(account = alice_account) t ~person =
   match Sl.link t.zone ~person ~draw (proof account) with
   | Ok link_id -> link_id
-  | Error error -> Alcotest.failf "no link was written: %s" (Sl.error_to_string error)
+  | Error error -> Alcotest.failf "no link was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let unlink t ~person link_id =
   match Sl.unlink t.zone ~person link_id with
   | Ok () -> ()
-  | Error error -> Alcotest.failf "the unlink was refused: %s" (Sl.error_to_string error)
+  | Error error -> Alcotest.failf "the unlink was refused: %s" (Authz_write.error_to_string error)
 ;;
 
 let admin_writes t event =
@@ -248,8 +248,8 @@ let unlink_intent link_id =
 (* The reason the state gave, or a failure for anything else. *)
 let state_refusal = function
   | Ok (_ : Slack_link_id.t) -> Alcotest.fail "the zone took the record"
-  | Error (Sl.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
-  | Error error -> Alcotest.failf "another error: %s" (Sl.error_to_string error)
+  | Error (Authz_write.Commit_failed (Z.Refused refusal)) -> Authz_state.refusal_to_string refusal
+  | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error)
 ;;
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
@@ -301,8 +301,8 @@ let an_unlink_frees_the_account () =
     let link_id = link t ~person:t.admin in
     (match Sl.unlink t.zone ~person:member_id link_id with
      | Ok () -> Alcotest.fail "another person unlinked the link"
-     | Error (Sl.Commit_failed (Z.Refused _)) -> ()
-     | Error error -> Alcotest.failf "another error: %s" (Sl.error_to_string error));
+     | Error (Authz_write.Commit_failed (Z.Refused _)) -> ()
+     | Error error -> Alcotest.failf "another error: %s" (Authz_write.error_to_string error));
     unlink t ~person:t.admin link_id;
     Alcotest.(check string) "after the unlink" (refused Sl.Not_linked) (acts t);
     Alcotest.(check bool)
@@ -349,7 +349,7 @@ let a_taken_id_is_drawn_again () =
             ~draw:(drawing [ "link-1"; "link-1"; "link-1" ])
             (proof bob_account)));
     match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "" ]) (proof bob_account) with
-    | Error (Sl.Id_not_drawn Authz_id.Empty) -> ()
+    | Error (Authz_write.Id_not_drawn Authz_id.Empty) -> ()
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
 
@@ -394,7 +394,7 @@ let a_blocked_link_acts_as_nobody () =
       (fun () ->
         match Sl.unlink t.zone ~person:t.admin link_id with
         | Ok () -> Alcotest.fail "the read-only log took the record"
-        | Error (_ : Sl.error) -> ());
+        | Error (_ : Authz_write.error) -> ());
     let t = reopen t in
     Alcotest.(check int)
       "live in the state"
@@ -406,7 +406,7 @@ let a_blocked_link_acts_as_nobody () =
     (match Sl.register_owner t.zone ~person:t.admin ~engine_name
          ~app_id:(get (Slack_app_id.of_string "A1"))
        ~guard:(fun _ ~at_ms:_ -> Ok ()) ~draw:(drawing []) (proof alice_account) with
-     | Error (Sl.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
+     | Error (Authz_write.Commit_failed (Z.Refused (Authz_state.Revocation_pending (Subject.Slack_link id))))
        when Slack_link_id.equal link_id id -> ()
      | Ok _ | Error _ -> Alcotest.fail "pending unlink must block owner registration");
     Alcotest.(check bool) "no permanent reservation" true
@@ -459,7 +459,7 @@ let a_stopped_zone_lets_no_account_act () =
       Out_channel.output_string channel "{}\n");
     (match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "link-2" ]) (proof bob_account) with
      | Ok (_ : Slack_link_id.t) -> Alcotest.fail "the zone wrote over a log another writer moved"
-     | Error (_ : Sl.error) -> ());
+     | Error (_ : Authz_write.error) -> ());
     Alcotest.(check int)
       "live in the snapshot"
       1

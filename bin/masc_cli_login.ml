@@ -334,7 +334,7 @@ let issue_pat_offline ~base_path ~expires_at_ms =
              Account_page.dashboard_account_path)
       | Some user_id ->
         Result.map_error
-          Authz_pat.error_to_string
+          Authz_write.error_to_string
           (Authz_pat.issue
              zone
              ~user_id

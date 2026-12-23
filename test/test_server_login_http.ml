@@ -931,7 +931,7 @@ let connect t ~user_id ~login_id ~integration models =
           ~draw:(fun () -> "grant-" ^ login_id ^ "-" ^ model)
       with
       | Ok (_ : Grant_id.t) -> ()
-      | Error error -> Alcotest.fail (Authz_runtime.error_detail error))
+      | Error error -> Alcotest.fail (Authz_write.error_detail error))
     models
 ;;
 
@@ -1189,7 +1189,7 @@ let the_preview_follows_a_login () =
          ~draw:(fun () -> "grant-1")
      with
      | Ok grant -> Alcotest.(check string) "the Self grant" "grant-1" (Grant_id.to_string grant)
-     | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+     | Error error -> Alcotest.fail (Authz_write.error_detail error));
     (* Plan L2b: three accounts whose logins left receipts, named so the log
        keeps them in this order. The login of the first was of Codex, which
        the workspace declared then and will not declare here. The receipt of
@@ -1858,7 +1858,7 @@ let a_person_keeps_keepers_over_mcp () =
          ~draw:(fun () -> "grant-1")
      with
      | Ok (_ : Grant_id.t) -> ()
-     | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+     | Error error -> Alcotest.fail (Authz_write.error_detail error));
     (* Plan L2b: the tool reads the runtime.toml of the workspace and account
        records of the log, as the route does. *)
     declare_providers t;
@@ -4023,7 +4023,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
             ~draw:(fun () -> "cred-svc-dashboard-1")
         with
         | Ok tok -> Authz_credential_token.Service_credential.to_string tok
-        | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err)
+        | Error err -> Alcotest.fail (Authz_write.error_to_string err)
       in
       let svc_headers = [ "Authorization", "Bearer " ^ svc_token ] in
       Alcotest.(check int)
@@ -5801,7 +5801,7 @@ let a_member_reads_what_the_workspace_shares () =
             ~draw:(fun () -> "cred-svc-shared-1")
         with
         | Ok token -> Authz_credential_token.Service_credential.to_string token
-        | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
+        | Error error -> Alcotest.fail (Authz_write.error_to_string error)
       in
       List.iter
         (fun path ->
@@ -6959,7 +6959,7 @@ let play_events_sse_binding_revocation_and_expiry () =
               ~draw:(fun () -> "cred-play-sse-1")
           with
           | Ok token -> Authz_credential_token.Service_credential.id token
-          | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err)
+          | Error err -> Alcotest.fail (Authz_write.error_to_string err)
         in
         let invite_reply =
           send
@@ -7126,7 +7126,7 @@ let play_events_sse_binding_revocation_and_expiry () =
              ~binding:(Masc.Auth_gate.Player_credential player_cred_id));
         (match Authz_service_credential.revoke t.routes.R.zone svc_cred_id with
          | Ok () -> ()
-         | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err));
+         | Error err -> Alcotest.fail (Authz_write.error_to_string err));
         Alcotest.(check bool)
           "revoked Service_credential closes Play SSE"
           false

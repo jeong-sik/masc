@@ -126,7 +126,7 @@ type callback_error =
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
   | Exchange_failed of Exchange.error
-  | Link_refused of Authz_slack_link.error
+  | Link_refused of Authz_write.error
 
 let callback_error_to_string = function
   | Installation_changed -> "the verified Keeper app changed or is unavailable"
@@ -135,7 +135,7 @@ let callback_error_to_string = function
   | Zone_uncertain uncertain -> Authz_zone.uncertain_detail uncertain
   | Not_bound unbound -> unbound_to_string unbound
   | Exchange_failed error -> Exchange.error_to_string error
-  | Link_refused error -> Authz_slack_link.error_to_string error
+  | Link_refused error -> Authz_write.error_to_string error
 ;;
 
 (* [bound] on a trusted snapshot of the zone now. *)

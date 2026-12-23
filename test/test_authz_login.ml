@@ -172,22 +172,22 @@ let register_result t ~admin ~registration_id identity =
 let register t ~admin ~registration_id identity =
   match register_result t ~admin ~registration_id identity with
   | Ok (_ : Allowlist.registered) -> ()
-  | Error error -> Alcotest.failf "fixture registration refused: %s" (Allowlist.error_to_string error)
+  | Error error -> Alcotest.failf "fixture registration refused: %s" (Authz_write.error_to_string error)
 ;;
 
 let remove t ~admin ~registration_id =
   match Allowlist.remove t.zone ~admin (get (Registration_id.of_string registration_id)) with
   | Ok () -> ()
-  | Error error -> Alcotest.failf "fixture removal refused: %s" (Allowlist.error_to_string error)
+  | Error error -> Alcotest.failf "fixture removal refused: %s" (Authz_write.error_to_string error)
 ;;
 
 let allowlist_word = function
   | Ok { Allowlist.registration_id; previously_deleted } ->
     Registration_id.to_string registration_id ^ if previously_deleted then ", previously deleted" else ""
-  | Error error -> Allowlist.error_to_string error
+  | Error error -> Authz_write.error_to_string error
 ;;
 
-let refused refusal = Allowlist.error_to_string (Allowlist.Commit_failed (Z.Refused refusal))
+let refused refusal = Authz_write.error_to_string (Authz_write.Commit_failed (Z.Refused refusal))
 let store_lines t = List.length (String.split_on_char '\n' (In_channel.with_open_bin t.store_path In_channel.input_all))
 
 let contains ~sub text =
@@ -449,7 +449,7 @@ let an_admin_writes_the_allowlist () =
     let entry = get (Registration_id.of_string "registration-1") in
     (match Allowlist.remove t.zone ~admin entry with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "the removal was refused: %s" (Allowlist.error_to_string error));
+     | Error error -> Alcotest.failf "the removal was refused: %s" (Authz_write.error_to_string error));
     let store = In_channel.with_open_bin t.store_path In_channel.input_all in
     Alcotest.(check bool)
       "the removal is an intent of the store"
@@ -460,7 +460,7 @@ let an_admin_writes_the_allowlist () =
       (refused (Authz_state.Registration (Authz_registration_state.Already_removed entry)))
       (match Allowlist.remove t.zone ~admin entry with
        | Ok () -> "removed"
-       | Error error -> Allowlist.error_to_string error))
+       | Error error -> Authz_write.error_to_string error))
 ;;
 
 (* A drawn id that names an entry already is drawn again. The identity of a
@@ -681,9 +681,9 @@ let a_refusal_is_named_without_its_values () =
       , admission (P.Namespace_taken { namespace; user_id = user })
       , [ "namespace-sentinel"; "user-sentinel" ] )
     ; "not_bootstrapped", Login.Not_bootstrapped, []
-    ; "id_not_drawn", Login.Id_not_drawn Authz_id.Empty, []
-    ; "body_not_built", Login.Body_not_built (Authz_body.Repeated_name "name-sentinel"), [ "name-sentinel" ]
-    ; "commit_failed", Login.Commit_failed Z.Store_holds_no_answer, []
+    ; "id_not_drawn", Login.Not_written (Authz_write.Id_not_drawn Authz_id.Empty), []
+    ; "body_not_built", Login.Not_written (Authz_write.Body_not_built (Authz_body.Repeated_name "name-sentinel")), [ "name-sentinel" ]
+    ; "commit_failed", Login.Not_written (Authz_write.Commit_failed Z.Store_holds_no_answer), []
     ]
   in
   List.iter

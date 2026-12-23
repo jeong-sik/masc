@@ -143,4 +143,7 @@ module Author : sig
   (** The author as refusal messages name it: [the principal <id>],
       [the local operator], or [the system <cron|maintenance>]. *)
   val label : t -> string
+
+  (** A person who acts for themselves. *)
+  val person : User_id.t -> t
 end

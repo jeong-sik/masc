@@ -12,7 +12,7 @@ type error =
   | Refused of Authz_keeper_state.refusal
   | Commit_failed of Authz_zone.error
 
-let author_of user_id = Author.Authenticated (Principal.Human user_id)
+let author_of user_id = Author.person user_id
 
 let error_detail = function
   | Id_not_drawn error -> "a drawn policy id was refused: " ^ Authz_id.error_to_string error

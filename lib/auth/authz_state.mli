@@ -124,6 +124,9 @@ val acts : t -> Authz_types.User_id.t -> bool
 (** [acts], with an Admin assignment in force. *)
 val acts_as_admin : t -> Authz_types.User_id.t -> bool
 
+(** Whether a Self grant of a Runtime or a delegated grant has this id. *)
+val grant_id_used : t -> Authz_types.Grant_id.t -> bool
+
 (** What the records say of the removal of an account. *)
 type account_removal =
   | Removal_not_begun

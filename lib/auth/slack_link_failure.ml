@@ -134,23 +134,11 @@ let of_state_refusal = function
   | S.Permission_set _ -> Internal_error
 ;;
 
-let of_link_error = function
-  | Authz_slack_link.Commit_failed (Authz_zone.Refused refusal) -> of_state_refusal refusal
-  | Authz_slack_link.Id_not_drawn (_ : Authz_id.error)
-  | Authz_slack_link.Body_not_built (_ : Authz_body.error)
-  | Authz_slack_link.Commit_failed (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _) ->
-    Internal_error
-  | Authz_slack_link.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> Unavailable
+let of_link_error error =
+  match Authz_write.cause error with
+  | Authz_write.State_refused refusal -> of_state_refusal refusal
+  | Authz_write.Not_built -> Internal_error
+  | Authz_write.Zone_unavailable -> Unavailable
 ;;
 
 let of_unbound : Flow.unbound -> t = function

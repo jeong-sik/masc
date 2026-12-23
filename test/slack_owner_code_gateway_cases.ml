@@ -256,7 +256,7 @@ let a_code_whose_login_ended_registers_nobody () =
   let code = take_code login in
   (match Authz_browser_session.sign_out rig.fixture.zone ~user_id session with
    | Ok () -> ()
-   | Error error -> fail (Authz_browser_session.error_to_string error));
+   | Error error -> fail (Authz_write.error_to_string error));
   check string "handled" "owner_code_sent"
     (Rig.receipt_label (rig.submit_other (direct ~text:code ~ts:"1710000000.000410" ())));
   rig.drain ();

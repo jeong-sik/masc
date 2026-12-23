@@ -162,7 +162,7 @@ let member t =
 let issue_pat ?(draw = drawing [ "pat-1" ]) ?expires_at_ms t ~user_id =
   match P.issue t.zone ~user_id ~draw ~scope:Authorization_scope.all ~expires_at_ms with
   | Ok token -> token
-  | Error error -> Alcotest.failf "no PAT was issued: %s" (P.error_to_string error)
+  | Error error -> Alcotest.failf "no PAT was issued: %s" (Authz_write.error_to_string error)
 ;;
 
 let uncertain_name : Z.uncertain -> string = function
@@ -236,9 +236,9 @@ let a_pat_acts_until_it_ends () =
     let member_id = member t in
     let member_token = issue_pat t ~user_id:member_id ~draw:(drawing [ "pat-2" ]) in
     (match P.revoke t.zone ~user_id:member_id (T.Pat.id token) with
-     | Error (P.Commit_failed (Z.Refused (Authz_state.Pat (Authz_pat_state.Not_the_owner _)))) -> ()
+     | Error (Authz_write.Commit_failed (Z.Refused (Authz_state.Pat (Authz_pat_state.Not_the_owner _)))) -> ()
      | Ok () -> Alcotest.fail "a member revoked the PAT of the Admin"
-     | Error error -> Alcotest.failf "another refusal: %s" (P.error_to_string error));
+     | Error error -> Alcotest.failf "another refusal: %s" (Authz_write.error_to_string error));
     (match
        Z.commit
          t.zone
@@ -255,7 +255,7 @@ let a_pat_acts_until_it_ends () =
       (pat_acts t member_token);
     (match P.revoke t.zone ~user_id:t.admin (T.Pat.id token) with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "revoke refused: %s" (P.error_to_string error));
+     | Error error -> Alcotest.failf "revoke refused: %s" (Authz_write.error_to_string error));
     Alcotest.(check string) "revoked" (P.refusal_to_string P.Ended) (pat_acts t token);
     Alcotest.(check bool)
       "the revoke is an intent on the PAT"
@@ -280,7 +280,7 @@ let a_service_credential_acts_until_it_is_revoked () =
     let token =
       match Sc.issue t.zone ~service_id ~draw:(drawing [ "cred-1" ]) with
       | Ok token -> token
-      | Error error -> Alcotest.failf "no credential was issued: %s" (Sc.error_to_string error)
+      | Error error -> Alcotest.failf "no credential was issued: %s" (Authz_write.error_to_string error)
     in
     Alcotest.(check string) "acts" "acts as keeper-runner with cred-1" (service_acts t token);
     let text = T.Service_credential.to_string token in
@@ -305,7 +305,7 @@ let a_service_credential_acts_until_it_is_revoked () =
       (contains ~sub:(secret_of text) (read_file t.log_path));
     (match Sc.revoke t.zone (T.Service_credential.id token) with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "revoke refused: %s" (Sc.error_to_string error));
+     | Error error -> Alcotest.failf "revoke refused: %s" (Authz_write.error_to_string error));
     Alcotest.(check string) "revoked" (Sc.refusal_to_string Sc.Ended) (service_acts t token);
     Alcotest.(check bool)
       "the revoke is an intent on the credential"
@@ -325,7 +325,7 @@ let a_stopped_zone_lets_no_token_act () =
     let credential =
       match Sc.issue t.zone ~service_id ~draw:(drawing [ "cred-1" ]) with
       | Ok token -> token
-      | Error error -> Alcotest.failf "no credential was issued: %s" (Sc.error_to_string error)
+      | Error error -> Alcotest.failf "no credential was issued: %s" (Authz_write.error_to_string error)
     in
     Alcotest.(check string)
       "the PAT acts while the zone can be trusted"
@@ -339,7 +339,7 @@ let a_stopped_zone_lets_no_token_act () =
       Out_channel.output_string channel "{}\n");
     (match Sc.issue t.zone ~service_id ~draw:(drawing [ "cred-2" ]) with
      | Ok (_ : T.Service_credential.t) -> Alcotest.fail "the zone wrote over a log another writer moved"
-     | Error (_ : Sc.error) -> ());
+     | Error (_ : Authz_write.error) -> ());
     Alcotest.(check string) "the PAT once the log is stopped" "no decision: log stopped" (pat_acts t pat);
     Alcotest.(check string)
       "the Service credential once the log is stopped"
@@ -373,7 +373,7 @@ let a_player_credential_acts_until_it_ends () =
           ~draw:(drawing [ "play-1" ])
       with
       | Ok token -> token
-      | Error error -> Alcotest.failf "no player credential was issued: %s" (Pc.error_to_string error)
+      | Error error -> Alcotest.failf "no player credential was issued: %s" (Authz_write.error_to_string error)
     in
     Alcotest.(check string)
       "acts"
@@ -410,12 +410,12 @@ let a_player_credential_acts_until_it_ends () =
          ~expires_at_ms
          ~draw:(drawing [ "play-2" ])
      with
-     | Error (Pc.Commit_failed (Z.Refused (Authz_state.Player_credential (Authz_player_credential_state.Author_is_not_an_admin _)))) -> ()
+     | Error (Authz_write.Commit_failed (Z.Refused (Authz_state.Player_credential (Authz_player_credential_state.Author_is_not_an_admin _)))) -> ()
      | Ok (_ : T.Player_credential.t) -> Alcotest.fail "a non-Admin Member issued a Player credential"
-     | Error error -> Alcotest.failf "unexpected refusal: %s" (Pc.error_to_string error));
+     | Error error -> Alcotest.failf "unexpected refusal: %s" (Authz_write.error_to_string error));
     (match Pc.revoke t.zone ~author:Author.Local_operator (T.Player_credential.id token) with
      | Ok () -> ()
-     | Error error -> Alcotest.failf "revoke refused: %s" (Pc.error_to_string error));
+     | Error error -> Alcotest.failf "revoke refused: %s" (Authz_write.error_to_string error));
     Alcotest.(check string) "revoked" (Pc.refusal_to_string Pc.Ended) (player_acts t token);
     Alcotest.(check bool)
       "the revoke is an intent on the player credential"

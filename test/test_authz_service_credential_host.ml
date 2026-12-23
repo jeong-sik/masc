@@ -202,7 +202,7 @@ let a_refused_call_writes_nothing () =
     (match revoke dirs "cred-never-issued" with
      | Error
          (H.Not_revoked
-            (S.Commit_failed (Z.Refused (Authz_state.Service_credential (State.Not_issued id)))))
+            (Authz_write.Commit_failed (Z.Refused (Authz_state.Service_credential (State.Not_issued id)))))
        ->
        Alcotest.(check string)
          "an id no credential has"
@@ -213,7 +213,7 @@ let a_refused_call_writes_nothing () =
     (match revoke dirs revoked with
      | Error
          (H.Not_revoked
-            (S.Commit_failed
+            (Authz_write.Commit_failed
               (Z.Refused (Authz_state.Service_credential (State.Already_revoked id)))))
        ->
        Alcotest.(check string)

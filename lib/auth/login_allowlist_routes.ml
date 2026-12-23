@@ -96,26 +96,14 @@ let state_status = function
   | S.Purge _ -> R.Internal_error_500
 ;;
 
-let error_status = function
-  | Authz_allowlist.Commit_failed (Authz_zone.Refused refusal) -> state_status refusal
-  | Authz_allowlist.Id_not_drawn (_ : Authz_id.error)
-  | Authz_allowlist.Body_not_built (_ : Authz_body.error)
-  | Authz_allowlist.Commit_failed (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _) ->
-    R.Internal_error_500
-  | Authz_allowlist.Commit_failed
-      ( Authz_zone.Store_stopped _
-      | Authz_zone.Log_stopped _
-      | Authz_zone.Uncertain _
-      | Authz_zone.Store_holds_no_answer
-      | Authz_zone.Store_entry_refused _
-      | Authz_zone.Abort_not_confirmed _
-      | Authz_zone.Settlement_not_written _
-      | Authz_zone.Intent_not_written _
-      | Authz_zone.Record_not_appended _
-      | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503
+let error_status error =
+  match Authz_write.cause error with
+  | Authz_write.State_refused refusal -> state_status refusal
+  | Authz_write.Not_built -> R.Internal_error_500
+  | Authz_write.Zone_unavailable -> R.Service_unavailable_503
 ;;
 
-let failed error = refused (error_status error) (Authz_allowlist.error_to_string error)
+let failed error = refused (error_status error) (Authz_write.error_to_string error)
 
 let register (t : R.t) request ~body =
   match R.acting t request with

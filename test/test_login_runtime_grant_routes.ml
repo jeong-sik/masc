@@ -74,7 +74,7 @@ let sign_in ~now_ms zone ~invite identity =
 let session_for zone user_id =
   match Bs.issue zone ~user_id ~draw ~replaces:None with
   | Ok cookie -> cookie
-  | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error)
+  | Error error -> Alcotest.failf "no session: %s" (Authz_write.error_to_string error)
 ;;
 
 let unreachable ~url ~headers:_ = Alcotest.failf "unexpected request to %s" url
@@ -191,7 +191,7 @@ let make_runtime zone ~user_id ~account_id ~runtime_id ~effects =
   let asked = { Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None } in
   match Rt.make zone ~user_id ~provider_account_id ~runtime_id ~asked ~self_effects ~draw with
   | Ok grant_id -> provider_account_id, runtime_id, grant_id
-  | Error err -> Alcotest.failf "make runtime failed: %s" (Rt.error_detail err)
+  | Error err -> Alcotest.failf "make runtime failed: %s" (Authz_write.error_detail err)
 ;;
 
 let unsafe_req ~origin ~csrf cookie =

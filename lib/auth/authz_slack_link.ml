@@ -3,67 +3,42 @@
 open Authz_types
 open Authz_records
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
-type error =
-  | Id_not_drawn of Authz_id.error
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
+let kind = Authz_record.Kind.Slack_link
 
-let error_to_string = function
-  | Id_not_drawn error -> "a drawn id was refused: " ^ Authz_id.error_to_string error
-  | Body_not_built error -> "the Slack link body was not built: " ^ Authz_body.error_to_string error
-  | Commit_failed error -> Authz_zone.error_to_string error
+let write zone ~person event =
+  Authz_write.write
+    zone
+    ~author:(Author.person person)
+    ~kind
+    (Authz_slack_link_event.to_body event)
 ;;
 
-let attempts = 3
-
-let draft ~person event =
-  let* body =
-    Result.map_error (fun error -> Body_not_built error) (Authz_slack_link_event.to_body event)
-  in
-  Ok
-    { Authz_zone.author = Author.Authenticated (Principal.Human person)
-    ; kind = Authz_record.Kind.Slack_link
-    ; body
-    }
-;;
-
-let commit zone ~person event =
-  let* draft = draft ~person event in
-  Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
-;;
-
-(* An id that the snapshot already names, live or unlinked, is drawn again. On
-   the last attempt it goes to the zone all the same, which refuses it as
-   used. *)
+(* An id that an ended link had stays used. *)
 let prepare_link zone ~person ~draw account =
   let team_id = Slack_account.team_id account in
   let slack_user_id = Slack_account.slack_user_id account in
-  let rec go left =
-    let* link_id =
-      Result.map_error (fun error -> Id_not_drawn error) (Slack_link_id.of_string (draw ()))
-    in
-    let slack_links = (Authz_zone.snapshot zone).state.slack_links in
-    if Authz_slack_link_state.mem slack_links link_id && left > 1
-    then go (left - 1)
-    else
-      Ok (link_id, Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id })
+  let* link_id =
+    Authz_write.draw_id ~draw ~of_string:Slack_link_id.of_string ~taken:(fun link_id ->
+      Authz_slack_link_state.mem (Authz_zone.snapshot zone).state.slack_links link_id)
   in
-  go attempts
+  Ok (link_id, Authz_slack_link_event.Linked { link_id; user_id = person; team_id; slack_user_id })
 ;;
 
 let link zone ~person ~draw account =
   let* link_id, event = prepare_link zone ~person ~draw account in
-  let* (_ : Authz_zone.committed) = commit zone ~person event in
+  let* () = write zone ~person event in
   Ok link_id
 ;;
 
 let record_if zone ~person ~guard link_id event =
-  let* draft = draft ~person event in
+  let* draft =
+    Authz_write.draft ~author:(Author.person person) ~kind (Authz_slack_link_event.to_body event)
+  in
   let* checked =
     Authz_zone.commit_if zone ~guard draft
-    |> Result.map_error (fun error -> Commit_failed error)
+    |> Result.map_error (fun error -> Authz_write.Commit_failed error)
   in
   Ok (Result.map (fun (_ : Authz_zone.committed) -> link_id) checked)
 ;;
@@ -83,7 +58,9 @@ let register_owner zone ~person ~engine_name ~app_id ~guard ~draw account =
   let* link_id =
     match Authz_slack_link_state.link_of_account links ~team_id ~slack_user_id with
     | Some (id, _) -> Ok id
-    | None -> Result.map_error (fun e -> Id_not_drawn e) (Slack_link_id.of_string (draw ()))
+    | None ->
+      Authz_write.draw_id ~draw ~of_string:Slack_link_id.of_string ~taken:(fun link_id ->
+        Authz_slack_link_state.mem links link_id)
   in
   let event =
     Authz_slack_link_event.Registered { engine_name; app_id; link_id; user_id = person; team_id; slack_user_id }
@@ -91,11 +68,7 @@ let register_owner zone ~person ~engine_name ~app_id ~guard ~draw account =
   record_if zone ~person ~guard link_id event
 ;;
 
-let unlink zone ~person link_id =
-  Result.map
-    (fun (_ : Authz_zone.committed) -> ())
-    (commit zone ~person (Authz_slack_link_event.Unlinked { link_id }))
-;;
+let unlink zone ~person link_id = write zone ~person (Authz_slack_link_event.Unlinked { link_id })
 
 type owner_refusal =
   | Not_linked

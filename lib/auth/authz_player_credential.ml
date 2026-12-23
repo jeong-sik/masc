@@ -4,58 +4,34 @@ open Authz_types
 open Authz_records
 module Token = Authz_credential_token.Player_credential
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
-type error =
-  | Id_not_drawn of Authz_id.error
-  | Body_not_built of Authz_body.error
-  | Commit_failed of Authz_zone.error
-
-let error_to_string = function
-  | Id_not_drawn error -> "a drawn credential id was refused: " ^ Authz_id.error_to_string error
-  | Body_not_built error ->
-    "the Player credential body was not built: " ^ Authz_body.error_to_string error
-  | Commit_failed error -> Authz_zone.error_to_string error
-;;
-
-let attempts = 3
-
-let commit zone ~author event =
-  let* body =
-    Result.map_error
-      (fun error -> Body_not_built error)
-      (Authz_player_credential_event.to_body event)
-  in
-  let draft = { Authz_zone.author; kind = Authz_record.Kind.Player_credential; body } in
-  Result.map_error (fun error -> Commit_failed error) (Authz_zone.commit zone draft)
+let write zone ~author event =
+  Authz_write.write
+    zone
+    ~author
+    ~kind:Authz_record.Kind.Player_credential
+    (Authz_player_credential_event.to_body event)
 ;;
 
 let issue zone ~author ~player_name ~expires_at_ms ~draw =
-  let rec go left =
-    let* credential_id =
-      Result.map_error
-        (fun error -> Id_not_drawn error)
-        (Player_credential_id.of_string (draw ()))
-    in
-    match
-      Authz_player_credential_state.find
-        (Authz_zone.snapshot zone).state.player_credentials
-        credential_id
-    with
-    | Some (_ : Authz_player_credential_state.credential) when left > 1 -> go (left - 1)
-    | Some (_ : Authz_player_credential_state.credential) | None ->
-      let token = Token.draw credential_id in
-      let secret_digest = Token.secret_digest token in
-      let* (_ : Authz_zone.committed) =
-        commit
-          zone
-          ~author
-          (Authz_player_credential_event.Issued
-             { credential_id; player_name; secret_digest; expires_at_ms })
-      in
-      Ok token
+  let* credential_id =
+    Authz_write.draw_id ~draw ~of_string:Player_credential_id.of_string ~taken:(fun credential_id ->
+      Option.is_some
+        (Authz_player_credential_state.find
+           (Authz_zone.snapshot zone).state.player_credentials
+           credential_id))
   in
-  go attempts
+  let token = Token.draw credential_id in
+  let secret_digest = Token.secret_digest token in
+  let* () =
+    write
+      zone
+      ~author
+      (Authz_player_credential_event.Issued
+         { credential_id; player_name; secret_digest; expires_at_ms })
+  in
+  Ok token
 ;;
 
 type signed_in =
@@ -102,7 +78,5 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
 ;;
 
 let revoke zone ~author credential_id =
-  Result.map
-    (fun (_ : Authz_zone.committed) -> ())
-    (commit zone ~author (Authz_player_credential_event.Revoked { credential_id }))
+  write zone ~author (Authz_player_credential_event.Revoked { credential_id })
 ;;

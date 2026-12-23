@@ -68,7 +68,7 @@ let runtime_and_keeper zone ~user_id ~account ~name =
        ~draw:(fun () -> "grant-" ^ name)
    with
    | Ok (_ : Grant_id.t) -> ()
-   | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+   | Error error -> Alcotest.fail (Authz_write.error_detail error));
   let keeper = "keeper-" ^ name in
   let keeper_id = get (Keeper_id.of_string keeper) in
   let turn_scope =
@@ -1301,7 +1301,7 @@ let test_multi_account () =
                    ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
                    ~draw:(fun () -> "grant-later-private") with
            | Ok _ -> ()
-           | Error error -> Alcotest.fail (Authz_runtime.error_detail error));
+           | Error error -> Alcotest.fail (Authz_write.error_detail error));
           Alcotest.(check bool) "runtime ownership changed after capture" true
             (Access.authorize_native_for_account account Runtime_native_tools.Native_read
              = Error (Access.Native_tools_reach_other_homes Native_read));
@@ -2534,7 +2534,7 @@ supports-tool-choice = true
               ~draw:(fun () -> "grant-delegated-cli-1")
           with
           | Ok id -> id
-          | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error)
+          | Error error -> Alcotest.fail (Authz_write.error_to_string error)
         in
         (match
            Authz_keeper.assign
@@ -2630,7 +2630,7 @@ supports-tool-choice = true
            Authz_runtime_grant.revoke zone ~user_id:alice.user_id ~grant_id:delegated_grant_cli
          with
          | Ok () -> ()
-         | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error));
+         | Error error -> Alcotest.fail (Authz_write.error_to_string error));
         refused
           "bob turn on alice runtime after revoke"
           bob_on_alice
@@ -2650,7 +2650,7 @@ supports-tool-choice = true
               ~draw:(fun () -> "grant-delegated-api-1")
           with
           | Ok id -> id
-          | Error error -> Alcotest.fail (Authz_runtime_grant.error_to_string error)
+          | Error error -> Alcotest.fail (Authz_write.error_to_string error)
         in
         (match
            Authz_keeper.assign

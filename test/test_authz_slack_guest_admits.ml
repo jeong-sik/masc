@@ -49,13 +49,13 @@ let grant ?(keeper = workers) ?subject (t : F.t) ~author id =
   in
   match G.grant t.zone ~author ~engine_name:keeper ~subject ~draw:(fun () -> id) with
   | Ok grant_id -> grant_id
-  | Error error -> Alcotest.failf "no grant was written: %s" (G.error_to_string error)
+  | Error error -> Alcotest.failf "no grant was written: %s" (Authz_write.error_to_string error)
 ;;
 
 let revoke (t : F.t) ~author grant_id =
   match G.revoke t.zone ~author grant_id with
   | Ok () -> ()
-  | Error error -> Alcotest.failf "the revocation was refused: %s" (G.error_to_string error)
+  | Error error -> Alcotest.failf "the revocation was refused: %s" (Authz_write.error_to_string error)
 ;;
 
 let principal_draft (t : F.t) event =

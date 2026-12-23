@@ -7876,7 +7876,7 @@ let test_patchbay_shut_guest_paths () =
                ; slack_user_id = id_or_fail "user" (Authz_types.Slack_user_id.of_string "U0GUEST1")
                })
           ~draw:(fun () -> "guest-of-" ^ keeper)
-        |> Result.map_error Authz_slack_guest.error_to_string
+        |> Result.map_error Authz_write.error_to_string
         |> ok_or_fail "a guest")
   in
   let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "luna" in
@@ -7953,12 +7953,12 @@ let test_patchbay_shut_guest_paths () =
     [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
   tells "owner unlinked" (fun () ->
       Authz_slack_link.unlink fx.zone ~person:fx.admin_user_id luna_link
-      |> Result.map_error Authz_slack_link.error_to_string
+      |> Result.map_error Authz_write.error_to_string
       |> ok_or_fail "the owner unlinks Slack");
   Alcotest.(check (list string)) "an unlinked owner has no guest path" [] (shut admin);
   tells "a guest let out" (fun () ->
       Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
-      |> Result.map_error Authz_slack_guest.error_to_string
+      |> Result.map_error Authz_write.error_to_string
       |> ok_or_fail "the guest is let out");
   Alcotest.(check (list string)) "a Keeper with no guest left is not listed" []
     (shut owner)

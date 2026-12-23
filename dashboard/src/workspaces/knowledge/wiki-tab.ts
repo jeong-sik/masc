@@ -11,6 +11,7 @@
  */
 
 import { html } from '../../lib/html'
+import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
@@ -1501,6 +1502,7 @@ function wikiIndexLoading(props: WorkspaceViewProps) {
 export function WikiTab(props: WorkspaceViewProps) {
   return html`
     <${RelayEnvironmentProvider} environment=${getRelayEnvironment()}>
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.wiki)}</h1>
       <${WikiTabLoader} ...${props} />
     <//>
   `

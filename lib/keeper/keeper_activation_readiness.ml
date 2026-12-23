@@ -67,11 +67,6 @@ type t =
   ; autonomous_activation : autonomous_activation
   }
 
-(* The autonomous and proactive gates are resolved through the
-   single SSOT [Keeper_lifecycle_gate_env.enabled] (global kill-switch AND the
-   per-keeper flag), rather than re-deriving the enabled state from
-   [(Keeper_activation_mode.restore_owner meta.activation_mode)] / [(Keeper_activation_mode.spontaneous meta.activation_mode)] here. This is the same
-   resolver [keeper_cycle_decision] uses, so the two sites cannot drift. *)
 let autonomous_blocker (meta : Keeper_meta_contract.keeper_meta) lifecycle_state =
   match Keeper_lifecycle_admission.admit_autonomous lifecycle_state with
   | Keeper_lifecycle_admission.Autonomous_denied denial ->

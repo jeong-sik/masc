@@ -448,7 +448,13 @@ let test_global_proactive_off_suppresses () =
   check bool "suppressed on scheduled-autonomous channel" true
     (match d.channel with WO.Scheduled_autonomous -> true | WO.Reactive -> false);
   check bool "skip reason scheduled_autonomous_disabled" true
-    (List.exists (( = ) WO.Scheduled_autonomous_disabled) (skip_reasons d))
+    (List.exists (( = ) WO.Scheduled_autonomous_disabled) (skip_reasons d));
+  let diagnostic =
+    Masc.Keeper_status_runtime.keeper_diagnostic_json ~meta ~lifecycle:None ~history_items:[]
+      ~now_ts:(Time_compat.now ())
+  in
+  check string "the status gives the same reason" "disabled"
+    Yojson.Safe.Util.(member "quiet_reason" diagnostic |> to_string)
 
 (* Control: defaults on → mention runs a reactive turn. *)
 let test_default_reactive_runs () =

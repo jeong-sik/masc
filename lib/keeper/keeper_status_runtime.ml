@@ -228,7 +228,7 @@ let keeper_next_action_path_to_string = function
   | Direct_message -> "direct_message"
 
 let classify_keeper_quiet_reason ~(meta : Keeper_meta_contract.keeper_meta) ~keepalive_running ~now_ts =
-  if not (Keeper_activation_mode.spontaneous meta.activation_mode) then
+  if not (Keeper_lifecycle_gate_env.enabled Keeper_lifecycle_gate.Proactive meta) then
     Some Proactive_disabled
   else if not keepalive_running then
     Some Keepalive_not_running

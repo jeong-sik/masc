@@ -94,8 +94,9 @@ val keeper_diagnostic_observation :
   history_items:Yojson.Safe.t list ->
   now_ts:float ->
   Dashboard_projection_read.observation
-(** Pure diagnostic and its actual next policy transition from the same
-    typed quiet reason, phase, metadata and clock. Only [Starting_up] with a
+(** The diagnostic and its actual next policy transition from the same
+    typed quiet reason, phase, metadata and clock. The quiet reason also reads
+    the workspace's autonomous switch ({!Keeper_lifecycle_gate_env.enabled}). Only [Starting_up] with a
     valid creation timestamp has a deadline: the first representable instant
     after the existing inclusive startup window. Health remains clockless.
     Invalid/absent creation time has no synthetic deadline; display ages do

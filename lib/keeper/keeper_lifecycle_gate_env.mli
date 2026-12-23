@@ -1,8 +1,5 @@
-(** Impure shell + SSOT resolver for the keeper
-    lifecycle gates. The gate LOGIC stays in the pure {!Keeper_lifecycle_gate};
-    this module owns the env read and the [keeper_meta] projection
-    (Agent Core contract pure-core / impure-shell). Every call site resolves a gate
-    through {!enabled}, so the enabled decision is never re-derived inline. *)
+(** Whether a Keeper's lifecycle gates are open, read from the workspace's
+    switches and the Keeper's own activation mode. *)
 
 (** Global lifecycle kill-switches from their owning readers
     ({!Env_config_keeper.KeeperReactive.enabled} for reactive turns, and
@@ -11,7 +8,7 @@
 val global : unit -> Keeper_lifecycle_gate.flags
 
 
-(** [enabled gate m] is [true] iff [gate] is enabled for keeper [m] — the
-    global kill-switch AND the per-keeper flag. The single resolver every
-    lifecycle-gate call site uses. *)
+(** [enabled gate m] is [true] when both the workspace's switch for [gate] and
+    [m]'s activation mode allow it. A reader that needs only what the Keeper
+    declared reads [m.activation_mode] and shows it under that name. *)
 val enabled : Keeper_lifecycle_gate.gate -> Keeper_meta_contract.keeper_meta -> bool

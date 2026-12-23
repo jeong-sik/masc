@@ -799,7 +799,8 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
            ]);
            ("activation_mode", Keeper_activation_mode.to_yojson m.activation_mode);
            ("proactive", `Assoc [
-             ("enabled", `Bool (Keeper_activation_mode.spontaneous m.activation_mode));
+             ( "enabled"
+             , `Bool (Keeper_lifecycle_gate_env.enabled Keeper_lifecycle_gate.Proactive m) );
              ("count_total", `Int m.runtime.proactive_rt.count_total);
              ("visible_count_total", `Int m.runtime.proactive_rt.visible_count_total);
              ("last_ts", `Float m.runtime.proactive_rt.last_ts);

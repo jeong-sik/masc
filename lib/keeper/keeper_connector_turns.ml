@@ -211,6 +211,8 @@ let fold_finished ~config ~keeper_name ~init ~f =
 
 let compare_finished a b = compare_position a.at b.at
 
+let clock_reversed (turn : finished) = turn.at.closed_at < turn.started_at
+
 (* The ledger and the closing line can share a timestamp. A clock adjustment
    can put the closing line before the opening line. *)
 let calls_until (turn : finished) =
@@ -593,7 +595,7 @@ let with_service_calls ~attached turns =
     |> Option.map (fun used -> turn, used)
   in
   let report_clock unread (turn : finished) =
-    if turn.at.closed_at < turn.started_at
+    if clock_reversed turn
     then
       { keeper_name = turn.at.keeper_name
       ; detail = "a turn closed before it opened, so some tool calls may be missing"
@@ -693,6 +695,7 @@ type call_page =
   ; until : float
   ; entries : Yojson.Safe.t list
   ; truncated : bool
+  ; clock_reversed : bool
   }
 
 (* The same Keeper can log calls of distinct turns at the same instant.
@@ -729,7 +732,14 @@ let read_calls ~config ~keeper_name ~turn_ref ~limit =
     in
     let* (n, front, back) = result in
     let entries = front @ List.rev back in
-    Ok (Some { from = span.from; until = span.until; entries; truncated = n > limit })
+    Ok
+      (Some
+         { from = span.from
+         ; until = span.until
+         ; entries
+         ; truncated = n > limit
+         ; clock_reversed = clock_reversed turn
+         })
 ;;
 
 let find ~(config : Workspace.config) ~keeper_name ~turn_ref =

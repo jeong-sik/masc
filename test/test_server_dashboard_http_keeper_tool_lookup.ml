@@ -278,6 +278,7 @@ let test_a_turn_keeps_its_own_calls () =
     Alcotest.(check int) "one finished turn" 200 status;
     let window = member "window" body in
     Alcotest.(check string) "turn selection confirmed" "turn" (window |> member "scope" |> to_string);
+    Alcotest.(check bool) "normal clock in workspace" false (window |> member "clock_reversed" |> to_bool);
     Alcotest.(check bool) "no matching rows left out" false (window |> member "truncated" |> to_bool);
     Alcotest.(check (list string)) "filter before limiting" [ "wanted" ]
       (member "entries" body |> to_list |> List.map (fun entry -> member "execution_id" entry |> to_string)))
@@ -324,6 +325,8 @@ let test_raw_io_routes_require_admin () =
         Alcotest.(check int) "scope is checked before looking for a turn" 403 (fst (mine "editor"));
         let status, summary = mine "worker-editor" in
         Alcotest.(check int) "owner gets a turn summary" 200 status;
+        Alcotest.(check bool) "normal clock in personal summary" false
+          (summary |> member "window" |> member "clock_reversed" |> to_bool);
         Alcotest.(check bool) "neighbouring calls do not truncate a summary" false
           (summary |> member "window" |> member "truncated" |> to_bool);
         Alcotest.(check (list (list string))) "only summary fields"

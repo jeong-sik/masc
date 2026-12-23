@@ -375,6 +375,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
     ...(patchRead.kind === 'ready' ? patchRead.value.rows : []),
   ], [all, receipts, patchRead, decisionRows, changes?.rows])
   const issues = all.filter(page => page.failed || page.warning)
+  const clockReversed = all.some(page => page.clockReversed)
   const busy = all.length < sources.length
   const refresh = (limit: number) => {
     setHistory(null)
@@ -448,6 +449,9 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       <button type="button" disabled=${decisions.history.pending}
         onClick=${() => decisions.history.older.current()}>이전 도구 결정 더 보기</button>
     `}
+    ${clockReversed && html`<span className="ct-partial" role="status">
+      턴이 시작보다 이른 시각에 끝나 일부 호출이 빠졌을 수 있습니다.
+    </span>`}
     ${!busy && all.some(page => page.full) && read.limit < HISTORY_MAX && html`
       <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, HISTORY_MAX))}>이전 호출 50건 더 확인</button>
     `}
@@ -462,7 +466,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
   return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
-    incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
+    incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || clockReversed || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     onResetTarget=${() => navigate(connectorTimelinePath(RECORDS, personal), { replace: true })}
     renderResult=${render} onSelection=${onSelection} onFilter=${pageReader?.focus}
     onKeeper=${props.onKeeper} actions=${actions} />`

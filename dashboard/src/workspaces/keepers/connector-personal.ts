@@ -94,5 +94,5 @@ export async function readPersonalCalls(
     })
   }
   const window = readCallWindow(body.window, period)
-  return { name, rows, warning, full: window ? window.truncated === true : body.scanned === limit }
+  return { name, rows, warning, full: window ? window.truncated : body.scanned === limit, clockReversed: window?.clockReversed }
 }

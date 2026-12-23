@@ -578,21 +578,27 @@ let test_calls_are_selected_before_the_limit () =
     Turns.read_calls ~config:ws.config ~keeper_name:"alpha" ~turn_ref:(turn_ref "alpha" number) ~limit
     |> ok "the turn's records"
   in
-  let check number limit expected truncated =
+  let check number limit expected ~truncated ~clock_reversed =
     match lookup number limit with
     | None -> Alcotest.fail "the first turn is still present"
     | Some records ->
       Alcotest.(check (list string)) "only this turn, oldest first" expected
         (List.map (fun row -> Yojson.Safe.Util.(row |> member "tool" |> to_string)) records.entries);
       Alcotest.(check bool) "only omitted matches count" truncated records.truncated;
+      Alcotest.(check bool) "only a strictly earlier closing is a reversal"
+        clock_reversed records.clock_reversed;
       Alcotest.(check bool) "the window comes from the original log" true
         (Float.equal records.from ws.now && Float.equal records.until (Float.succ ws.now))
   in
-  check 1 1 [ "tracker_get_ticket" ] true;
-  check 1 2 [ "Read"; "tracker_get_ticket" ] false;
-  check 2 2 [ "tracker_get_ticket"; "Read" ] true;
+  check 1 1 [ "tracker_get_ticket" ] ~truncated:true ~clock_reversed:true;
+  check 1 2 [ "Read"; "tracker_get_ticket" ] ~truncated:false ~clock_reversed:true;
+  check 2 2 [ "tracker_get_ticket"; "Read" ] ~truncated:true ~clock_reversed:false;
+  record 3 ~closed_at:ws.now [];
+  check 3 1 [] ~truncated:false ~clock_reversed:false;
+  record 4 ~closed_at:(Float.pred ws.now) [];
+  check 4 1 [] ~truncated:false ~clock_reversed:true;
   Alcotest.(check bool) "a missing turn cannot select another one's records" true
-    (Option.is_none (lookup 3 1))
+    (Option.is_none (lookup 5 1))
 ;;
 
 let test_a_secret_is_neither_shown_nor_a_name () =

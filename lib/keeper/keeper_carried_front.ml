@@ -357,41 +357,18 @@ let seed_read_of_rows ~trace_id ~runtime_id ~openings rows =
    the boundary it could not read may stand above any record the scan would
    take. *)
 type floor_refusal =
+  | Log_start_unread of Keeper_turn_log_store.read_error
   | Log_unread of Private_jsonl_scan.error
   | Line_undecodable of
       { offset : int
       ; reason : Keeper_turn_log_store.undecodable
       }
-  | Line_out_of_order of
-      { offset : int
-      ; error : Keeper_turn_log.order_error
-      }
-
-let order_error_to_string : Keeper_turn_log.order_error -> string = function
-  | Not_started -> "a line comes before the log's start"
-  | Started_twice -> "the log starts twice"
-  | Opened_while_open { opened } ->
-    Printf.sprintf "a turn opens while the turn opened at %d is open" opened
-  | Closed_without_open -> "a turn closes with no turn open"
-  | Closed_another_turn { opened; closed } ->
-    Printf.sprintf "the turn opened at %d closes while the one opened at %d is open" closed
-      opened
-  | Own_after_reset { opened } ->
-    Printf.sprintf "the turn opened at %d names messages as its own after a reset" opened
-;;
 
 let floor_refusal_to_string = function
+  | Log_start_unread error -> Keeper_turn_log_store.read_error_to_string error
   | Log_unread error -> "turn log unread: " ^ Private_jsonl_scan.error_to_string error
-  | Line_undecodable { offset; reason = Not_json } ->
-    Printf.sprintf "turn log line at %d is not JSON" offset
-  | Line_undecodable { offset; reason = Malformed error } ->
-    Printf.sprintf
-      "turn log line at %d does not decode: %s"
-      offset
-      (Keeper_memory_os_types.wire_error_to_string error)
-  | Line_out_of_order { offset; error } ->
-    Printf.sprintf "turn log line at %d is out of order: %s" offset
-      (order_error_to_string error)
+  | Line_undecodable { offset; reason } ->
+    Keeper_turn_log_store.read_error_to_string (Row_undecodable { offset; reason })
 ;;
 
 (* RFC librarian-call-only-proposes §11.2. A reset that drops the history
@@ -401,131 +378,57 @@ let counts_as_restart : Keeper_turn_log.reset_cause -> bool = function
   | Announced Recovered -> false
 ;;
 
-(* One pass over the turn log, oldest line first. [open_turn] is the open
-   turn's number when that turn is this trace's. [closed] is the highest
-   number among this trace's closed turns so far, whatever their outcome.
-   At each counted reset of this trace, [floor] becomes [closed]: a turn
-   that closes after the reset, the turn whose tool cleared the history
-   among them, is above the floor. *)
-type floor_scan =
-  { position : Keeper_turn_log.position
-  ; open_turn : int option
-  ; closed : int option
-  ; floor : int option
+(* What a read back from the end of the turn log has passed. *)
+type floor_walk =
+  { restarted : bool (* A counted reset of this trace. *)
+  ; closing : int option
+  (* The turn a [Closed] line named, by its [Opened] line's offset, until that
+     line is read. Past the reset, only a turn closed before it. *)
   }
 
-let floor_scan_start =
-  { position = Keeper_turn_log.Nothing_written; open_turn = None; closed = None; floor = None }
+(* The floor is the number of the last turn this trace closed before its last
+   counted reset, whatever the turn's outcome. A turn still open at the reset,
+   the turn whose tool cleared the history among them, closes after it and is
+   above the floor.
+
+   A Keeper's turn count only grows, so a turn earlier than [oldest] with no
+   reset after it ends the read: a floor further back is below every turn
+   asked about. *)
+let floor_step ~trace_id ~oldest walk (scanned : Keeper_turn_log_store.scanned) =
+  match scanned.line with
+  | Error reason ->
+    Private_jsonl_scan.Stop (Error (Line_undecodable { offset = scanned.at; reason }))
+  | Ok (Closed { turn; _ }) -> Private_jsonl_scan.Continue { walk with closing = Some turn }
+  | Ok (Reset { cause; after; _ })
+    when (not walk.restarted) && counts_as_restart cause && String.equal after.trace trace_id ->
+    Private_jsonl_scan.Continue { restarted = true; closing = None }
+  | Ok (Reset _) -> Private_jsonl_scan.Continue walk
+  | Ok (Opened { turn_ref; _ }) when String.equal (Ids.Turn_ref.trace_id turn_ref) trace_id ->
+    let turn = Ids.Turn_ref.absolute_turn turn_ref in
+    if walk.restarted && Option.equal Int.equal walk.closing (Some scanned.at)
+    then Private_jsonl_scan.Stop (Ok (Some turn))
+    else if (not walk.restarted) && turn < oldest
+    then Private_jsonl_scan.Stop (Ok None)
+    else Private_jsonl_scan.Continue { walk with closing = None }
+  | Ok (Opened _ | Log_started _) -> Private_jsonl_scan.Continue { walk with closing = None }
 ;;
 
-let floor_step ~trace_id scan (line : Keeper_turn_log.line) =
-  match line with
-  | Log_started _ -> scan
-  | Opened { turn_ref; _ } ->
-    let open_turn =
-      if String.equal (Ids.Turn_ref.trace_id turn_ref) trace_id
-      then Some (Ids.Turn_ref.absolute_turn turn_ref)
-      else None
-    in
-    { scan with open_turn }
-  | Closed _ ->
-    let closed =
-      match scan.open_turn, scan.closed with
-      | Some turn, Some closed -> Some (Int.max turn closed)
-      | Some turn, None -> Some turn
-      | None, (Some _ | None) -> scan.closed
-    in
-    { scan with open_turn = None; closed }
-  | Reset { cause; after; _ } ->
-    if counts_as_restart cause && String.equal after.trace trace_id
-    then { scan with floor = scan.closed }
-    else scan
-;;
-
-(* The lines from [from] on, folded onto [scan], with where the line after
-   the last one read starts. [Keeper_turn_log.step] keeps the order, so a
-   [Closed] always closes the turn [open_turn] names. A line that does not
-   decode or breaks the order stops the read and refuses the floor instead
-   of being passed over. A kept scan resumes at its [from]; when that offset
-   no longer starts a line, the file is not the one the scan read, and it is
-   read again from its first line. *)
-let rec read_generation_floor ~path ~trace_id ~from scan =
-  match
-    Keeper_turn_log_store.fold_from path ~from ~init:(scan, from)
-      ~f:(fun (scan, (_ : int)) (scanned : Keeper_turn_log_store.scanned) ->
-        match scanned.line with
-        | Error reason ->
-          Private_jsonl_scan.Stop (Line_undecodable { offset = scanned.at; reason })
-        | Ok line ->
-          (match Keeper_turn_log.step scan.position ~offset:scanned.at line with
-           | Error error ->
-             Private_jsonl_scan.Stop (Line_out_of_order { offset = scanned.at; error })
-           | Ok position ->
-             Private_jsonl_scan.Continue
-               (floor_step ~trace_id { scan with position } line, scanned.past)))
-  with
-  | Ok (Private_jsonl_scan.Reached_end read) -> Ok read
-  | Ok (Private_jsonl_scan.Stopped refusal) -> Error refusal
-  | Error (Private_jsonl_scan.Scan_failed error) -> Error (Log_unread error)
-  | Error (Private_jsonl_scan.Not_a_row_start { from = (_ : int); length = (_ : int) }) ->
-    if from > 0
-    then read_generation_floor ~path ~trace_id ~from:0 floor_scan_start
-    else
-      (* Offset 0 starts a line in any file, so the file changed under the
-         read. *)
-      Error (Log_unread Private_jsonl_scan.Moved)
-;;
-
-(* A floor that was read is kept per log and trace with the scan behind it,
-   where that scan stopped, and the identity the file had before the read.
-   A log that has not changed since is not read again: an idle Keeper's next
-   read reuses the floor. A log that grew is read from where the scan
-   stopped: the log only appends lines and cuts a torn fragment after its
-   last one, so the lines before that point are as the scan read them. A log
-   replaced since, or shorter than that point, is read from its first line.
-   A failed read is not kept. *)
-type floor_kept =
-  { identity : int * int * int * float
-  ; through : int (* Where the line after the last one read starts. *)
-  ; scan : floor_scan
-  }
-
-let floor_kept : (string * string, floor_kept) Hashtbl.t = Hashtbl.create 16
-let floor_kept_mu = Stdlib.Mutex.create ()
-
-let file_identity path =
-  match Unix.stat path with
-  | stats -> Some (stats.Unix.st_dev, stats.Unix.st_ino, stats.Unix.st_size, stats.Unix.st_mtime)
-  | exception Unix.Unix_error _ -> None
-;;
-
-let resume_point identity kept =
-  match identity, kept with
-  | Some (dev, ino, size, (_ : float)), Some kept ->
-    let kept_dev, kept_ino, (_ : int), (_ : float) = kept.identity in
-    if Int.equal dev kept_dev && Int.equal ino kept_ino && size >= kept.through
-    then kept.through, kept.scan
-    else 0, floor_scan_start
-  | (Some _ | None), (Some _ | None) -> 0, floor_scan_start
-;;
-
-let current_generation_floor ~config ~keeper_name ~trace_id =
+(* The generation floor, as far as it matters to turns numbered [oldest] and
+   up. *)
+let current_generation_floor ~config ~keeper_name ~trace_id ~oldest =
   let keepers_dir = Workspace.keepers_runtime_dir config in
   let path = Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
-  let key = path, trace_id in
-  let identity = file_identity path in
-  let kept = Stdlib.Mutex.protect floor_kept_mu (fun () -> Hashtbl.find_opt floor_kept key) in
-  match identity, kept with
-  | Some identity, Some kept when kept.identity = identity -> Ok kept.scan.floor
-  | (Some _ | None), (Some _ | None) ->
-    let from, scan = resume_point identity kept in
-    let read = read_generation_floor ~path ~trace_id ~from scan in
-    (match identity, read with
-     | Some identity, Ok (scan, through) ->
-       Stdlib.Mutex.protect floor_kept_mu (fun () ->
-         Hashtbl.replace floor_kept key { identity; through; scan })
-     | None, (Ok _ | Error _) | Some _, Error _ -> ());
-    Result.map (fun (scan, (_ : int)) -> scan.floor) read
+  match Keeper_turn_log_store.read_for_scan path with
+  | Error error -> Error (Log_start_unread error)
+  | Ok None -> Ok None
+  | Ok (Some log) ->
+    (match
+       Keeper_turn_log_store.scan_back log ~init:{ restarted = false; closing = None }
+         ~f:(floor_step ~trace_id ~oldest)
+     with
+     | Ok (Private_jsonl_scan.Stopped floor) -> floor
+     | Ok (Private_jsonl_scan.Reached_end (_ : floor_walk)) -> Ok None
+     | Error error -> Error (Log_unread error))
 ;;
 
 type refusal_scope =
@@ -540,55 +443,79 @@ type recorded =
   ; unreadable : unreadable_records option
   }
 
+(* The newest records of this trace, newest first, down to a turn at or below
+   [floor]. With them, the lowest turn number visited, [None] when no record
+   was. *)
+let scan_records store ~trace_id ~scope ~floor =
+  let unreadable = ref None in
+  let newest_front = ref None in
+  let refusal = ref Undecided in
+  let oldest = ref None in
+  let exception Trace_boundary in
+  (* Count observations, not intervening rows. A direct retry may reuse its
+     turn number, so the last stored response is the latest observation.
+     A different trace is the durable generation boundary; a counted reset
+     in the turn log is the same-trace boundary after a clear. The scan
+     ends once it holds a front and, for [For_runtime], that runtime's own
+     newest response or refusal; another runtime's response may stand
+     between the two. *)
+  (try
+     ignore
+       (Dated_jsonl.collect_matching store 1 ~f:(fun json ->
+          match Turn_record.of_json json with
+          | Ok record when not (String.equal record.Turn_record.trace_id trace_id) ->
+            raise_notrace Trace_boundary
+          | Ok record
+            when (match floor with
+                  | Some floor -> record.Turn_record.absolute_turn <= floor
+                  | None -> false) ->
+            raise_notrace Trace_boundary
+          | Ok record ->
+            let turn = record.Turn_record.absolute_turn in
+            oldest := Some (Option.fold !oldest ~none:turn ~some:(Int.min turn));
+            (match scope with
+             | For_runtime runtime_id ->
+               refusal := scan_refusal ~runtime_id !refusal record
+             | Seed_only -> ());
+            (match !newest_front with
+             | Some _ -> ()
+             | None -> newest_front := newest_recorded_front ~trace_id [ record ]);
+            (match !newest_front, scope, !refusal with
+             | Some _, Seed_only, _ | Some _, For_runtime _, (Answered | Refused _) -> Some ()
+             | None, (Seed_only | For_runtime _), _ | Some _, For_runtime _, Undecided -> None)
+          | Error first_reason ->
+            let count =
+              match !unreadable with
+              | None -> 1
+              | Some (seen : unreadable_records) -> seen.count + 1
+            in
+            unreadable := Some { count; first_reason };
+            None)
+        : unit list)
+   with Trace_boundary -> ());
+  ( { newest_front = !newest_front; refusal = !refusal; unreadable = !unreadable }
+  , !oldest )
+;;
+
+(* The records say how far back the turn log has to be read, and a counted
+   reset among the turns they name is rare, so the records are read first and
+   again only when there is one.
+
+   The whole read is one job on the pool. A runtime that has not run on this
+   trace has no record to stop at, and the scan then decodes every record the
+   trace has. *)
 let read_recorded ~config ~keeper_name ~trace_id ~scope =
-  let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
-  match current_generation_floor ~config ~keeper_name ~trace_id with
-  | Error refusal -> Error refusal
-  | Ok generation_floor ->
-    let unreadable = ref None in
-    let newest_front = ref None in
-    let refusal = ref Undecided in
-    let exception Trace_boundary in
-    (* Count observations, not intervening rows. A direct retry may reuse its
-       turn number, so the last stored response is the latest observation.
-       A different trace is the durable generation boundary; a counted reset
-       in the turn log is the same-trace boundary after a clear. The scan
-       ends once it holds a front and, for [For_runtime], that runtime's own
-       newest response or refusal; another runtime's response may stand
-       between the two. *)
-    (try
-       ignore
-         (Dated_jsonl.collect_matching store 1 ~f:(fun json ->
-            match Turn_record.of_json json with
-            | Ok record when not (String.equal record.Turn_record.trace_id trace_id) ->
-              raise_notrace Trace_boundary
-            | Ok record
-              when (match generation_floor with
-                    | Some floor -> record.Turn_record.absolute_turn <= floor
-                    | None -> false) ->
-              raise_notrace Trace_boundary
-            | Ok record ->
-              (match scope with
-               | For_runtime runtime_id ->
-                 refusal := scan_refusal ~runtime_id !refusal record
-               | Seed_only -> ());
-              (match !newest_front with
-               | Some _ -> ()
-               | None -> newest_front := newest_recorded_front ~trace_id [ record ]);
-              (match !newest_front, scope, !refusal with
-               | Some _, Seed_only, _ | Some _, For_runtime _, (Answered | Refused _) -> Some ()
-               | None, (Seed_only | For_runtime _), _ | Some _, For_runtime _, Undecided -> None)
-            | Error first_reason ->
-              let count =
-                match !unreadable with
-                | None -> 1
-                | Some (seen : unreadable_records) -> seen.count + 1
-              in
-              unreadable := Some { count; first_reason };
-              None)
-          : unit list)
-     with Trace_boundary -> ());
-    Ok { newest_front = !newest_front; refusal = !refusal; unreadable = !unreadable }
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let store = Keeper_types_support.keeper_turn_record_store config keeper_name in
+    match scan_records store ~trace_id ~scope ~floor:None with
+    | recorded, None -> Ok recorded
+    | recorded, Some oldest ->
+      Result.map
+        (function
+          | Some floor when floor >= oldest ->
+            fst (scan_records store ~trace_id ~scope ~floor:(Some floor))
+          | Some (_ : int) | None -> recorded)
+        (current_generation_floor ~config ~keeper_name ~trace_id ~oldest))
 ;;
 
 let read_seed ~config ~keeper_name ~trace_id ~scope ~openings =

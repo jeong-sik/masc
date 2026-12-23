@@ -275,55 +275,6 @@ let resolve_or_promote_retained_path t kind hash = protect (fun () ->
     Ok canonical_kind)
 let canonical_blob_kind t format hash =
   resolve_or_promote_retained_path t (Blob format) hash
-let match_flat_retained_name name ~ext kind =
-  if String.length name = 64 + String.length ext
-     && Filename.check_suffix name ext
-  then
-    let hash = String.sub name 0 64 in
-    if String_util.is_lowercase_sha256_hex hash then Some (kind, hash) else None
-  else None
-let retained_kind_of_flat_evidence_name name =
-  match match_flat_retained_name name ~ext:".json" (Blob Json) with
-  | Some _ as matched -> matched
-  | None ->
-    (match match_flat_retained_name name ~ext:".png" (Blob Png) with
-     | Some _ as matched -> matched
-     | None -> match_flat_retained_name name ~ext:".wav" (Blob Wav))
-let retained_kind_of_flat_sequence_name name =
-  match_flat_retained_name name ~ext:".json" Sequence
-let migrate_flat_dir t ~dir ~classify =
-  let dir_abs = Filename.concat t.root dir in
-  let* chain =
-    Fs_compat.inspect_owned_directory_chain ~ownership_root:t.root dir_abs
-    |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string
-  in
-  match chain with
-  | Fs_compat.Owned_directory_missing -> Ok 0
-  | Fs_compat.Owned_directory _ ->
-    let* names =
-      Fs_compat.read_owned_directory ~ownership_root:t.root dir_abs
-      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
-    in
-    List.fold_left
-      (fun acc name ->
-         let* count = acc in
-         match classify name with
-         | None -> Ok count
-         | Some (kind, hash) ->
-           let* outcome = promote_flat_retained_file t kind hash in
-           (match outcome with
-            | Flat_promoted | Flat_deduplicated -> Ok (count + 1)
-            | Flat_not_present _ -> Ok count))
-      (Ok 0)
-      names
-let migrate_flat_retained_files t = protect (fun () ->
-  let* evidence_count =
-    migrate_flat_dir t ~dir:evidence_directory ~classify:retained_kind_of_flat_evidence_name
-  in
-  let* sequence_count =
-    migrate_flat_dir t ~dir:sequences_directory ~classify:retained_kind_of_flat_sequence_name
-  in
-  Ok (evidence_count + sequence_count))
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
 let blob_reference bytes = blob_reference_of_hash Json (Agent_core_sha256.hex bytes)

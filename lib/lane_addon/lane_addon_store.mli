@@ -101,17 +101,6 @@ val retain_jsonl : t -> history:string -> entry_count:int -> newest_first:'a lis
 val read_jsonl : t -> Lane_addon_types.evidence -> (string, string) result
 (** Reads a complete retained sequence, oldest first, validating every node.
     Explicit full-history reads allocate the requested result; capture does not. *)
-val migrate_flat_retained_files : t -> (int, string) result
-(** Promote pre-existing flat content-addressed files under
-    [evidence/<64-hex>{.json,.png,.wav}] and [sequences/<64-hex>.json] into
-    their canonical 2-hex shard directories via same-filesystem [rename].
-    Missing [evidence/] or [sequences/] directories yield [Ok 0].
-    Each flat file is checked through the owned directory chain, single-link
-    [lstat], and streaming SHA-256 verification before promotion. If a valid
-    canonical shard copy already exists, the duplicate flat file is unlinked
-    after verifying the shard digest. Non-matching filenames and subdirectories
-    are left untouched. Returns the number of promoted or deduplicated files,
-    stopping on the first error. *)
 val bindings_directory : string
 val actions_directory : string
 val exact_requests_directory : string

@@ -83,10 +83,6 @@ val metric_after_turn_response_model_alias : string
 val metric_cost_emit_zero_source : string
 val metric_cost_ledger_status : string
 
-(** #20677: incremental telemetry cache fell back to a full re-parse
-    (file shrank or rotated under the boundary).  Labels: [store]. *)
-val metric_telemetry_cache_rescans : string
-
 (** #20677: bytes folded by incremental telemetry readers.  Labels:
     [store]. *)
 val metric_telemetry_scanned_bytes : string

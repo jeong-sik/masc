@@ -101,17 +101,9 @@ val base_dir : t -> string
 (** Return the base directory of this store. *)
 
 val close : t -> unit
-(** Close the current append writer handle for [t] without invalidating
-    directory or row-count caches. Use when releasing a store handle whose
-    directory remains on disk. *)
-
-val prepare_for_directory_removal : t -> unit
-(** Close the current append writer and forget every cached day-file row count
-    under [base_dir t] before application-owned code removes [base_dir t]. A
-    later append makes the directory again whether or not this was called; what
-    it adds is the descriptor closed before the removal and cached row counts
-    cleared across all retained days. The removal is followed by
-    {!directories_removed}. *)
+(** Close the current append writer handle for [t]. A later append opens it
+    again. Application-owned code that removes [base_dir t] closes the store
+    first and calls {!directories_removed} after. *)
 
 val directories_removed : unit -> unit
 (** Tell this module that store directories, or files inside them, were
@@ -667,47 +659,6 @@ val prune_listed_stores_bound :
     directory the pass deleted a day file from, after its lock is released.
     Returns the number of day files deleted. *)
 
-(* OCaml 5.3 emits warning 32 on this exported signature item under
-   [warn-error=+a] even though the implementation and internal call sites are
-   present. Keep the suppression scoped to this declaration only. *)
-[@@@warning "-32"]
-val count_entries : t -> int
-[@@@warning "+32"]
-(* [count_entries t] returns the total number of non-empty,
-   newline-terminated lines across all day-files. Scans bytes without
-   JSON parsing, backed by a per-file count cache. Closed files with an
-   unchanged observation avoid content reads. Live append-only files
-   with matching identity read only added bytes. A changed restored file,
-   replaced file or shrunk file is rescanned from byte 0. Every
-   call still lists retained files and stats each one, with no TTL staleness
-   window. A trailing line not yet terminated by '\n' is not counted until its
-   newline lands; audit callers that must include it use
-   [count_entries_uncached]. *)
-
-val count_entries_uncached : t -> int
-(** Like [count_entries] but bypasses the per-file cache and counts a
-    trailing unterminated line. Use in tests or rare audit paths that
-    must observe the live filesystem byte-for-byte. *)
-
-val count_cache_filename : string
-(** The count cache's file name below [<base>/.masc]. *)
-
-val save_count_cache : path:string -> (unit, string) result
-(** Atomically saves descriptor-verified counts and the device, inode, size,
-    and timestamps of the observations that supplied them at mode [0o600].
-    Prunes entries whose files no longer exist, and preserves valid on-disk
-    sibling rows not currently in memory (in-memory rows win on matching
-    paths). An empty cache with no existing file writes nothing. *)
-
-val load_count_cache : path:string -> (int, string) result
-(** Loads counts written by {!save_count_cache}, skipping entries whose files
-    no longer exist, and returning the number of supported live rows read.
-    Restored rows can answer only while the full file observation matches.
-    Rows already in memory win. A missing cache file is [Ok 0]. *)
-
-val reset_count_cache_for_testing : unit -> unit
-(** Reset the per-file incremental count cache. Test-only. *)
-
 val load_tail_lines : string -> max_lines:int -> string list
 (** [load_tail_lines file ~max_lines] efficiently reads the last [max_lines]
     from a large file without loading the whole file into memory.
@@ -783,14 +734,6 @@ module For_testing : sig
   val with_settled_read_contention : path:string -> contended:(unit -> unit) ->
     acquired:(unit -> unit) -> (unit -> 'a) -> 'a
   (** Report a conflicting writer lock and the acquired read lock before fstat. *)
-
-  val count_entries_after_read : t -> after_read:(unit -> unit) -> int
-  (** Count through the normal cache path with a callback after each successful
-      file scan and before its cache publication. *)
-
-  val count_entries_with_scan :
-    t -> scan:(path:string -> from:int -> int Fs_compat.appended_read) -> int
-  (** Count with a supplied observer in place of the chunked scan. *)
 
   val cross_context_mutex : t -> Cross_context_mutex.t
   (** The mutex a write through the handle would take now. *)

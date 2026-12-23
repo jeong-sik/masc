@@ -118,8 +118,7 @@ let test_store_callbacks_share_writer_path () = Eio_main.run (fun _ ->
       | Collect -> [2;1]
       | Iterate | Strict_iterate -> [1;2;3]
       | Range_incremental -> [1;2] in
-    check (list int) "existing callback order and captured/streaming extent" expected (List.rev !seen);
-    check int "ordinary uncached counting sees all completed events" 3 (Dated.count_entries_uncached store)))
+    check (list int) "existing callback order and captured/streaming extent" expected (List.rev !seen)))
     [Collect; Iterate; Strict_iterate; Range_incremental])
 
 let test_incremental_callback_and_torn_tail () = Eio_main.run (fun _ -> with_root (fun root ->

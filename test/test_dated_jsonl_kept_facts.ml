@@ -263,7 +263,7 @@ let test_later_readers_open_no_file () =
   check answer "the first read reads the files" (Read_and_kept (Some (D.Parsed (row 2)))) (last_row store);
   (* The day file goes, and nobody is told. A reader that opened a file
      would now find no row. *)
-  D.prepare_for_directory_removal store;
+  D.close store;
   Sys.remove (D.Store.dated_path_now location).path;
   check answer "the second read opens no file" (Held (Some (D.Parsed (row 2)))) (last_row store);
   D.directories_removed ();
@@ -731,7 +731,7 @@ let test_the_selection_is_held_with_the_files_gone () =
   D.append store (row 3);
   (* The day file goes, and nobody is told. A reader that opened a file
      would now find no row. *)
-  D.prepare_for_directory_removal store;
+  D.close store;
   Sys.remove (D.Store.dated_path_now location).path;
   check selection_answer "no file was opened" ("held", Some 2) (newest_even_of store)
 ;;
@@ -1302,7 +1302,7 @@ let test_a_spelling_is_asked_about_again_after_a_removal () =
   let through_the_link = D.open_store (location_under link) in
   D.append through_the_link (row 1);
   ignore (last_row through_the_link : answer);
-  D.prepare_for_directory_removal through_the_link;
+  D.close through_the_link;
   Unix.unlink link;
   Unix.symlink second link;
   D.directories_removed ();
@@ -1483,7 +1483,7 @@ let run_of_every_operation ?max_bytes prefix =
           : string);
        D.directories_removed ()
      | _ ->
-       D.prepare_for_directory_removal store;
+       D.close store;
        (try Sys.remove (D.Store.dated_path_now location).path with
         | Sys_error _ -> ());
        D.directories_removed ());

@@ -564,49 +564,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
   ignore
     (recover_keeper_msg_requests_on_startup ~base_path:config.base_path
       : Keeper_msg_async.recovery_report);
-  (* Dated-JSONL count cache: restore, keep, and hand back the per-file
-     (path, boundary, count) table that makes [count_entries] incremental.
-
-     It was process-memory only, so every restart re-counted every retained
-     line of every dated store. Measured 2026-08-29: masc bootstrapped 24
-     times that day, and the first counts after a bootstrap read up to
-     5,704MB in 225.70s: tool_calls 1.1GB + agent-core-events 935MB +
-     trajectories 654MB.
-
-     The file is a cache, not a fact: every restored entry is still checked
-     against its file's current size before use, so a stale, truncated, or
-     absent cache costs exactly what a cold start costs today. The periodic
-     save exists because a crash is a restart too, and the whole point is the
-     restart path. *)
-  let count_cache_path =
-    Filename.concat (Workspace.masc_dir config) Dated_jsonl.count_cache_filename
-  in
-  (match Dated_jsonl.load_count_cache ~path:count_cache_path with
-   | Ok 0 -> ()
-   | Ok rows ->
-     Log.Server.info "dated-jsonl count cache restored: rows=%d" rows
-   | Error detail ->
-     Log.Server.warn
-       "dated-jsonl count cache load failed (counting from scratch): %s"
-       detail);
-  let save_count_cache () =
-    match Dated_jsonl.save_count_cache ~path:count_cache_path with
-    | Ok () -> ()
-    | Error detail ->
-      Log.Server.warn "dated-jsonl count cache save failed: %s" detail
-  in
-  fork_logged_fiber
-    ~sw
-    ~on_error:(log_server_fiber_crash "dated_jsonl_count_cache")
-    (fun () ->
-      let interval_sec = 300.0 in
-      let rec tick () =
-        Eio.Time.sleep clock interval_sec;
-        save_count_cache ();
-        tick ()
-      in
-      tick ());
-  Shutdown.register ~name:"dated_jsonl_count_cache" ~priority:30 save_count_cache;
   (* Provider usage windows are otherwise heard only during a turn, so an
      account that is spent, and therefore not picked, stays "no report since
      server start" and never says when it resets. One read per account, at

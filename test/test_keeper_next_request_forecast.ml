@@ -501,7 +501,7 @@ streaming = false
    | Ok _ -> ()
    | Error detail -> Alcotest.fail detail);
   let store = Keeper_types_support.keeper_turn_record_store config meta.name in
-  Eio.Switch.on_release sw (fun () -> Dated_jsonl.prepare_for_directory_removal store);
+  Eio.Switch.on_release sw (fun () -> Dated_jsonl.close store);
   let mark_head ~keeper_name =
     let head = Option.get (Runtime.get_runtime_by_id "forecast.forecast-head-model") in
     Runtime_candidate_backpressure.note_failed_attempt

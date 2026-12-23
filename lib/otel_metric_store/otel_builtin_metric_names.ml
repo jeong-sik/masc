@@ -98,13 +98,9 @@ let metric_after_turn_response_model_alias = Otel_metric_store_core.declare_coun
 let metric_cost_emit_zero_source = Otel_metric_store_core.declare_counter "masc_cost_emit_zero_source_total"
 let metric_cost_ledger_status = Otel_metric_store_core.declare_counter "masc_cost_ledger_status_total"
 
-(* #20677 incremental-cache health: a boundary past the file size means the
-   file shrank/rotated and the reader re-parses from byte 0 (the expensive
-   path the cache exists to avoid).  Scanned bytes is the per-cycle read
-   cost of the telemetry readers -- the direct measure of the load that
-   froze the fleet on 2026-06-09.  Labels: [store] (store directory name). *)
-let metric_telemetry_cache_rescans =
-  Otel_metric_store_core.declare_counter "masc_telemetry_summary_cache_rescans_total"
+(* #20677: the per-cycle read cost of the telemetry readers -- the direct
+   measure of the load that froze the fleet on 2026-06-09.  Labels: [store]
+   (store directory name). *)
 let metric_telemetry_scanned_bytes =
   Otel_metric_store_core.declare_counter "masc_telemetry_snapshot_scanned_bytes_total"
 

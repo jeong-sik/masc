@@ -22,6 +22,16 @@ it('lists a model once that two accounts have, with both of them and the size ei
   expect(rows(heard([model('nova')], [])).find((row) => row.model === 'nova')?.foundOn).toEqual(['a'])
 })
 
+it('takes of a model what both accounts let a call do, as either of them can answer it', () => {
+  const says = (one: Partial<ListedModel>, other: Partial<ListedModel>) => rows(heard([model('nova', one)], [model('nova', other)])).flatMap(({ listed }) => listed ?? [])
+  const full = { window: 200_000, takesTools: true, takesImages: true, efforts: ['low', 'high'], thinkingSwitch: true }
+  expect(says(full, { ...full, window: 128_000, takesImages: false, efforts: ['high', 'max'], thinkingSwitch: false }))
+    .toMatchObject([{ window: 128_000, takesTools: true, takesImages: false, efforts: ['high'], thinkingSwitch: false }])
+  expect(says(full, { ...full, takesTools: null, efforts: null })).toMatchObject([{ takesTools: null, efforts: null }])
+  // A Keeper cannot use it on the account that says so.
+  expect(says(full, { ...full, takesTools: false })).toEqual([])
+})
+
 it('takes the size of a model its service lists without one from the account that says it', () => {
   expect(rows(heard([model('unsized', { window: 262_144 })])).filter((row) => row.model === 'unsized')).toMatchObject([{ window: 262_144, listed: { window: 262_144 } }])
 })

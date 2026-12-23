@@ -164,6 +164,18 @@ it('asks whether a model uses tools once only a job is to call it', async () => 
   expect(server.sent[0]?.changes).toMatchObject([{ change: 'describe_model', max_context: 128_000, tools_support: false }, { change: 'replace_model' }])
 })
 
+it('says what a save took from an order, as one who saves while writing the size has not read it', async () => {
+  act(() => { server.held.value = server.now = at('r1', { orders: [makeOrder('main', [sol], { window: 400_000 })] }) })
+  const { from, pickNova, save } = await replaceWithNova()
+  await from('sol')
+  await pickNova()
+  server.saves(at('r2'))
+  await press(save())
+  const said = screen.getByTestId('models-undo').textContent
+  expect(said).toContain('400k')
+  expect(said).toContain('128k')
+})
+
 it('leaves thinking off where it was, for a model that has a switch and takes no effort', async () => {
   const quiet = makeOffer('quiet', { efforts: [], thinkingSwitch: true })
   act(() => {

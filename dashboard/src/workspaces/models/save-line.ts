@@ -15,7 +15,6 @@
  */
 
 import { signal, type ReadonlySignal } from '@preact/signals-react'
-import type { BilingualCopy } from '../../lib/copy'
 import type { Change } from './changes'
 import { partsOf, type Edit } from './edit'
 import type { ModelSettings } from './model-types'
@@ -59,6 +58,8 @@ export interface Unsaved {
 
 /** What a save did to the parts it wrote, and what the server gave for taking it back. */
 interface Saved {
+  /** The settings it was saved onto. */
+  readonly onto: ModelSettings
   readonly warnings: readonly string[]
   /** Empty when there is no way back. */
   readonly changes: UndoChanges
@@ -67,11 +68,11 @@ interface Saved {
 }
 
 /** The last save. */
-export interface Undo extends Saved {
+export interface Undo extends Omit<Saved, 'onto'> {
   readonly id: number
-  readonly says: BilingualCopy
-  readonly deed: BilingualCopy
-  readonly parts: readonly Part[]
+  readonly edit: Edit
+  /** `null` when they had it already, and nothing was sent. */
+  readonly onto: ModelSettings | null
   /** What became of taking it back, `null` until somebody does. */
   readonly outcome: Outcome | null
 }
@@ -202,7 +203,7 @@ export function createSaveLine(server: LineServer): SaveLine {
           const read = await server.reread()
           // Settings that moved on once more can hold what somebody else did to the same parts since.
           const after = read?.revision === answer.revision ? heldBy(parts, read) : wanted
-          return { kind: 'saved', saved: { warnings: answer.warnings, changes: answer.undo, before, after } }
+          return { kind: 'saved', saved: { onto: settings, warnings: answer.warnings, changes: answer.undo, before, after } }
         }
         case 'refused':
           return { kind: 'refused', refusals: answer.refusals, sent: drawn }
@@ -218,7 +219,7 @@ export function createSaveLine(server: LineServer): SaveLine {
         case 'failed': {
           // The answer was lost, not necessarily the save.
           const { read, wasUnheard } = await readBack(isOver)
-          if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { warnings: [], changes: [], before, after: wanted } }
+          if (holdSame(wanted, heldBy(parts, read))) return { kind: 'saved', saved: { onto: settings, warnings: [], changes: [], before, after: wanted } }
           // What went wrong with the connection is over once the settings are read.
           return { ...failed(wasUnheard ? '' : answer.message), held: before }
         }
@@ -299,9 +300,9 @@ export function createSaveLine(server: LineServer): SaveLine {
           return
         }
         unsaved.value = null
-        const line = { id: (lastId += 1), deed: edit.deed, parts, outcome: null }
-        if (written.saved) undo.value = { ...written.saved, ...line, says: edit.says }
-        else if (edit.held) undo.value = { warnings: [], changes: [], before: {}, after: {}, ...line, says: edit.held }
+        const line = { id: (lastId += 1), edit, outcome: null }
+        if (written.saved) undo.value = { ...written.saved, ...line }
+        else if (edit.held) undo.value = { onto: null, warnings: [], changes: [], before: {}, after: {}, ...line }
       })
     },
     takeBack() {
@@ -309,7 +310,7 @@ export function createSaveLine(server: LineServer): SaveLine {
       if (last === null) return Promise.resolve(failed())
       const grounds = [last.after, ...groundsOf(last.outcome)]
       const draw = (): Writing => ({ changes: last.changes, drawn: null, wanted: last.before })
-      return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, last.parts, grounds, draw), (written) => {
+      return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, partsOf(last.edit), grounds, draw), (written) => {
         if (written.kind === 'saved') unsaved.value = null
         undo.value = { ...last, outcome: written, warnings: written.kind === 'saved' ? written.saved?.warnings ?? [] : [] }
       })

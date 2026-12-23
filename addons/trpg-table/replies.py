@@ -5,10 +5,9 @@ import json
 from pathlib import Path
 from typing import NamedTuple, cast
 
-from protocol import encode_output
+from protocol import brief_failure, encode_output
 
 FAILURE = "io.github.jeong-sik/masc.lane.failure"
-MIN_ERROR: dict[str, object] = {"content": [], "isError": True}
 
 
 class Outcomes(NamedTuple):
@@ -54,14 +53,6 @@ def keeper_reply(view: dict[str, object]) -> dict[str, object]:
     return tool_result(view, encode_output(view))
 
 
-def wire(message: dict[str, object]) -> bytes:
-    return (encode_output(message) + "\n").encode("utf-8")
-
-
-def reply(request_id: object, result: dict[str, object]) -> bytes:
-    return wire({"jsonrpc": "2.0", "id": request_id, "result": result})
-
-
 def no_observation(transfer: Outcomes) -> dict[str, object]:
     """The host keeps its last committed rows and records only the receipt."""
     return {"status": transfer.without_result, "result": {}, "output": None}
@@ -79,42 +70,4 @@ def delivery_result(accepted: bool) -> dict[str, object]:
     return tool_result({"accepted": accepted}, "consumed")
 
 
-def brief_failure(result: dict[str, object]) -> dict[str, object]:
-    """Keep the host's effect disposition even if diagnostics do not fit."""
-    return {**MIN_ERROR, "_meta": result["_meta"]}
-
-
 MIN_UNCONFIRMED_FAILURE = brief_failure(failed("", write_started=True))
-
-
-class Frame(NamedTuple):
-    rpc_id: object
-    limit: int
-
-    def protocol(self, result: dict[str, object]) -> bytes | None:
-        encoded = reply(self.rpc_id, result)
-        if len(encoded) <= self.limit:
-            return encoded
-        return self.error(-32603, "the reply exceeds max_reply_bytes")
-
-    def error(self, code: int, message: str) -> bytes | None:
-        for detail in (message, ""):
-            encoded = wire({"jsonrpc": "2.0", "id": self.rpc_id, "error": {"code": code, "message": detail}})
-            if len(encoded) <= self.limit:
-                return encoded
-        return None
-
-    def fits(self, result: dict[str, object]) -> bool:
-        return len(reply(self.rpc_id, result)) <= self.limit
-
-    def render(self, result: dict[str, object]) -> bytes:
-        """The dispatch guard has already reserved room for MIN_ERROR."""
-        encoded = reply(self.rpc_id, result)
-        if len(encoded) <= self.limit:
-            return encoded
-        if result.get("isError") is True and "_meta" in result:
-            short = brief_failure(result)
-        else:
-            short = {"content": [{"type": "text", "text": "the reply exceeds max_reply_bytes"}], "isError": True}
-        fallback = reply(self.rpc_id, short)
-        return fallback if len(fallback) <= self.limit else reply(self.rpc_id, MIN_ERROR)

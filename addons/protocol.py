@@ -390,7 +390,7 @@ class Frame(NamedTuple):
         # A caller-supplied ID can use the whole frame. Nothing may run
         # when even a minimal failure could not be sent to this caller.
         if not self.fits(MIN_ERROR):
-            return None
+            return self.error(-32603, "the reply exceeds max_reply_bytes")
         result = dispatch(params, self)
         try:
             encoded = reply(self.rpc_id, result)

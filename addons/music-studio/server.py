@@ -2,7 +2,6 @@
 import argparse
 from contextlib import closing
 import hashlib
-import json
 import math
 from pathlib import Path
 import sqlite3
@@ -19,7 +18,7 @@ if not (HERE / "protocol.py").exists():
 from keeper_access import KeeperAccess
 from arrangement_requests import ArrangementRequests
 from studio_diagnostics import ARRANGEMENTS, StudioDiagnostics
-from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, reply_id, validate_json
+from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, serve_tools, validate_json
 
 TEXT = {"type": "string", "minLength": 1}
 OFFSET = {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
@@ -384,46 +383,16 @@ def main():
     manifest = tomllib.loads((HERE / "lane.toml").read_text())
     limit = manifest["resources"]["max_reply_bytes"]
     with closing(Worker(options, limit)) as worker:
-        for line in sys.stdin.buffer:
-            rpc_id = None
+        def dispatch(params, _frame):
             try:
-                msg = object_value(decode_json(line.decode()), "request")
-                rpc_id = reply_id(msg.get("id"))
-                if "id" not in msg or "method" not in msg:
-                    continue
-                if msg.get("jsonrpc") != "2.0":
-                    raise InvalidInput("Expected JSON-RPC 2.0")
-                method = msg["method"]
-                if method == "initialize":
-                    result = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                              "serverInfo": {"name": "music-studio", "version": manifest["revision"]}}
-                elif method == "ping":
-                    result = {}
-                elif method == "tools/list":
-                    result = {"tools": TOOLS}
-                elif method == "tools/call":
-                    try:
-                        params = object_value(msg.get("params"), "params")
-                        args = object_value(params.get("arguments"), "arguments")
-                        validate_json(args)
-                        name = params.get("name")
-                        result = tool_reply(name, worker.call(name, args))
-                    except InvalidInput as error:
-                        result = {"isError": True, "content": [{"type": "text", "text": str(error)}]}
-                else:
-                    print(encode_output({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "Method not found"}}), flush=True)
-                    continue
-                response = {"jsonrpc": "2.0", "id": rpc_id, "result": result}
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+                args = object_value(params.get("arguments"), "arguments")
+                validate_json(args)
+                name = params.get("name")
+                return tool_reply(name, worker.call(name, args))
             except InvalidInput as error:
-                response = {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32602, "message": str(error)}}
-            encoded = encode_output(response)
-            if len(encoded.encode()) + 1 > limit:
-                encoded = encode_output({"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32603, "message": "Music Studio reply exceeds frame size"}})
-                if len(encoded.encode()) + 1 > limit:
-                    raise RuntimeError("MCP request ID cannot fit its reply")
-            print(encoded, flush=True)
+                return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
+
+        serve_tools("music-studio", manifest["revision"], TOOLS, dispatch, max_reply_bytes=limit)
 
 
 if __name__ == "__main__":

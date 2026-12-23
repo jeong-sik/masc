@@ -134,6 +134,8 @@ Librarian 의 다음 요청은 앞 요청의 결과가 반영된 뒤에 생긴�
 
 ### 1.5 CLI slot 은 자리를 세지 않는다
 
+2026-11-18 의 코드(`676d9cbeb7d11`)다.
+
 - binding parser 는 모든 binding 에서 `max-concurrent` 를 읽는다(`lib/runtime/runtime_toml_bindings.ml` 106~117행).
 - official client binding 에서는 이 값을 쓰는 곳이 없다.
   - Keeper 턴은 official client 실행을 만들 때 이 값을 넘기지 않는다(`lib/runtime/runtime_adapter.ml` 1221~1232행). HTTP 실행만 넘긴다(923행).

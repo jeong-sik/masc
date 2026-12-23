@@ -176,7 +176,7 @@ MASC의 현재 canonical front door는 3가지다.
 | `agent_core` (`packages/agent_core`) | In-process (OCaml library) | Function call | Finite `Agent.run`, typed providers, tools, reasoning, multimodal values | MASC는 Keeper lifecycle과 durable product operation을 소유한다. |
 | Cloudflare Tunnel | `[transport] http_base_url` 의 호스트 | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
 | Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 | `runtime.toml` `[providers.<계정>]`. |
-| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. |
+| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. Antigravity 계정은 그 로그인 파일을 `credentials` 에 적는다. |
 
 ## 9. Invariants (System-Level)
 

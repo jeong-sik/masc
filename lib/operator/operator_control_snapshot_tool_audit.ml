@@ -42,17 +42,9 @@ let read config (meta : Keeper_meta_contract.keeper_meta) ~newest_lines =
        Read { recent_tool_names; latest })
 ;;
 
-let json_of_string_opt = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
-let json_of_int_opt = function
-  | Some value -> `Int value
-  | None -> `Null
 ;;
-
-let json_of_strings values = `List (List.map (fun value -> `String value) values)
 
 let read_state = function
   | Read _ -> Keeper_status_metrics.Tool_audit_read
@@ -61,8 +53,8 @@ let read_state = function
 
 let tool_name_fields = function
   | Read { recent_tool_names; latest } ->
-    [ "latest_tool_names", json_of_strings latest.latest_tool_names
-    ; "recent_tool_names", json_of_strings recent_tool_names
+    [ "latest_tool_names", Json_encode.string_list latest.latest_tool_names
+    ; "recent_tool_names", Json_encode.string_list recent_tool_names
     ]
   | Unreadable _ -> [ "latest_tool_names", `Null; "recent_tool_names", `Null ]
 ;;
@@ -71,10 +63,10 @@ let row_fields read =
   let audit_fields =
     match read with
     | Read { latest; recent_tool_names = _ } ->
-      [ "latest_tool_call_count", json_of_int_opt latest.latest_tool_call_count
-      ; "latest_action_source", json_of_string_opt latest.latest_action_source
-      ; "tool_audit_source", json_of_string_opt latest.tool_audit_source
-      ; "tool_audit_at", json_of_string_opt latest.tool_audit_at
+      [ "latest_tool_call_count", Json_encode.int_opt latest.latest_tool_call_count
+      ; "latest_action_source", Json_encode.string_opt latest.latest_action_source
+      ; "tool_audit_source", Json_encode.string_opt latest.tool_audit_source
+      ; "tool_audit_at", Json_encode.string_opt latest.tool_audit_at
       ]
     | Unreadable _ ->
       [ "latest_tool_call_count", `Null

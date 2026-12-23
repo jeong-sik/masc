@@ -470,8 +470,6 @@ let merge_file_entries roots =
 
 let any_configured roots = List.exists (fun loaded -> loaded.configured) roots
 
-let json_string_list values =
-  `List (List.map (fun value -> `String value) values)
 ;;
 
 let file_mount_json (host_path, container_path) =
@@ -524,7 +522,7 @@ let status_json
     ; "effective_roots", `List (List.map secret_root_json effective_roots)
     ; "env_count", `Int (List.length env_names)
     ; "file_count", `Int (List.length file_entries)
-    ; "env_names", json_string_list env_names
+    ; "env_names", Json_encode.string_list env_names
     ; "file_mounts", `List (List.map file_mount_json file_entries)
     ; "values_validated", `Bool true
     ; "error", (match error with Some err -> `String err | None -> `Null)

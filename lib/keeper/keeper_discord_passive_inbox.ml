@@ -241,9 +241,9 @@ let payload_to_json ~recipient payload =
         | Transcript_only -> `String "transcript")
     ; "surface", Surface_ref.to_json payload.surface
     ; "author_id", `String payload.author_id
-    ; "display_name", Json_util.string_opt_to_json payload.display_name
+    ; "display_name", Json_encode.string_opt payload.display_name
     ; "content", `String payload.content
-    ; "reaction_emoji", Json_util.string_opt_to_json payload.reaction_emoji
+    ; "reaction_emoji", Json_encode.string_opt payload.reaction_emoji
     ]
 ;;
 
@@ -472,7 +472,7 @@ module Deferred = struct
       "recipient", owner; "attention", Attention.item_to_json data.item;
       "binding", Binding.encode [data.binding]; "user", `Bool data.user_message;
       "activity", `String data.activity_text;
-      "authored", Json_util.string_opt_to_json data.authored_text ])
+      "authored", Json_encode.string_opt data.authored_text ])
     in
     store ~base_path ~keeper_name ~conversation_id ~message_id
       ~identity:(identity data.item.event_id) encoded |> Result.map ignore

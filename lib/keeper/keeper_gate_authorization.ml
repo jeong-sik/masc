@@ -246,7 +246,7 @@ let broadcast_failed_authorization_audits ~keeper_name ~source receipts =
                       [ "type", `String approval_sse_audit_event
                       ; ( "payload"
                         , `Assoc
-                            [ "id", Json_util.string_opt_to_json id
+                            [ "id", Json_encode.string_opt id
                             ; "audit", Keeper_approval.Audit.receipt_to_yojson receipt
                             ] )
                       ]))

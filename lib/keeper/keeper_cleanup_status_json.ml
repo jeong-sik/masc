@@ -69,7 +69,7 @@ let row_to_json (row : row) : Yojson.Safe.t =
     ([ keeper_field, `String row.keeper
      ; step_field, `String (Keeper_cleanup_step.to_string (step row.attempt))
      ; finished_at_field, `Float row.finished_at
-     ; reclaimed_at_field, Json_util.float_opt_to_json row.reclaimed_at
+     ; reclaimed_at_field, Json_encode.float_opt row.reclaimed_at
      ]
      @ outcome)
 ;;

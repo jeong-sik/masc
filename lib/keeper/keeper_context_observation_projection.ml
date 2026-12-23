@@ -68,7 +68,7 @@ let context_fields_unavailable
   =
   let provenance_wire = `String (context_provenance_to_string provenance) in
   let estimated_json =
-    Json_util.float_opt_to_json
+    Json_encode.float_opt
       (Option.map (fun (ratio : Finite_float.t) -> (ratio :> float)) estimated_ratio)
   in
   let context =

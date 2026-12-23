@@ -824,7 +824,7 @@ let test_gate_account_revision_uses_current_candle_reading () =
       let rows = Yojson.Safe.Util.(json |> member "keepers" |> to_list) in
       List.iter (fun row ->
         let name = Yojson.Safe.Util.(row |> member "name" |> to_string) in
-        let expected = Json_util.option_to_yojson (fun value -> `String value)
+        let expected = Json_encode.option (fun value -> `String value)
           (Candle_observe.account_revision candle ~keeper:name) in
         check bool "HTTP operator roster revision matches its current observation" true
           (Yojson.Safe.Util.member "candle_account_revision" row = expected);

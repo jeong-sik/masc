@@ -3148,7 +3148,7 @@ let test_manual_keeper_failure_health ~paused ~failing ~reason
         (Option.is_some expected_blocker)
         (json |> member "operator_action_required" |> to_bool);
       Alcotest.(check bool) "exact cause is preserved" true
-        ((json |> member "blocker") = Json_util.string_opt_to_json expected_blocker)))
+        ((json |> member "blocker") = Json_encode.string_opt expected_blocker)))
 
 let test_phase_snapshot_separates_terminal_configuration_from_recovery () =
   with_temp_dir "terminal-config-not-recovering" (fun dir ->

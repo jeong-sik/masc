@@ -17,13 +17,13 @@ let field_name = function
 let default_value_json = function
   | Instructions { default; _ } -> `String default
   | Mention_targets { default; _ } | Board_interests { default; _ } ->
-    Json_util.json_string_list default
+    Json_encode.string_list default
   | Activation_mode { default; _ } -> `String (Keeper_activation_mode.to_string default)
 ;;
 
 let live_value_json = function
   | Instructions { live; _ } -> `String live
   | Mention_targets { live; _ } | Board_interests { live; _ } ->
-    Json_util.json_string_list live
+    Json_encode.string_list live
   | Activation_mode { live; _ } -> `String (Keeper_activation_mode.to_string live)
 ;;

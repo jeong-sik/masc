@@ -15,9 +15,6 @@
 
 module View = Runtime_resolved_view
 
-let string_opt_json = Json_util.string_opt_to_json
-let int_opt_json = Json_util.int_opt_to_json
-
 (* What a projection is for. A read carries everything a person reads; the
    standing comparison that decides a broadcast leaves out what changes
    without the standing changing: admission counters, the time of the last
@@ -50,7 +47,7 @@ let review_model_json (rm : View.review_model) : Yojson.Safe.t =
   `Assoc
     [ "model_identity", `String rm.model_identity
     ; "display_label", `String rm.display_label
-    ; "effective_effort", string_opt_json rm.effective_effort
+    ; "effective_effort", Json_encode.string_opt rm.effective_effort
     ; "is_antigravity", `Bool rm.is_antigravity
     ; "status", `String (View.review_model_status_to_wire rm.status)
     ]
@@ -64,10 +61,10 @@ let review_model_catalog_json (cat : View.review_model_catalog) : Yojson.Safe.t 
              (fun (f : View.review_model_family) ->
                 `Assoc
                   [ "model_identity", `String f.family_model_identity
-                  ; "variant_model_ids", Json_util.json_string_list f.family_variant_model_ids
+                  ; "variant_model_ids", Json_encode.string_list f.family_variant_model_ids
                   ])
              cat.families) )
-    ; "unspecified_models", Json_util.json_string_list cat.unspecified_models
+    ; "unspecified_models", Json_encode.string_list cat.unspecified_models
     ]
 ;;
 
@@ -103,7 +100,7 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
     | Read ->
       [ ( "last_success"
         , Runtime_standing.answered_to_json view.last_answered )
-      ; "account_fact_noted_at", Json_util.float_opt_to_json view.account_fact_noted_at
+      ; "account_fact_noted_at", Json_encode.float_opt view.account_fact_noted_at
       ]
     | Standing_comparison -> []
   in
@@ -134,9 +131,9 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
     ; "vision_input", `Bool supports_image_input
     ; "image_output", `Bool supports_image_output
     ; "capabilities", capabilities_json
-    ; "declared_image_input", Json_util.bool_opt_to_json view.declared_image_input
-    ; "declared_image_output", Json_util.bool_opt_to_json view.declared_image_output
-    ; "api_max_concurrent", int_opt_json view.api_max_concurrent
+    ; "declared_image_input", Json_encode.bool_opt view.declared_image_input
+    ; "declared_image_output", Json_encode.bool_opt view.declared_image_output
+    ; "api_max_concurrent", Json_encode.int_opt view.api_max_concurrent
     ; "exact_slot_kind", `String exact_slot_kind
     ; "exact_body_deadline_missing", `Bool view.exact_body_deadline_missing
     ; "effective_max_context", `Int view.effective_max_context
@@ -144,7 +141,7 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
       , `String
           (Runtime_instance.max_context_source_to_string
              view.max_context_source) )
-    ; "max_output_tokens", int_opt_json view.max_output_tokens
+    ; "max_output_tokens", Json_encode.int_opt view.max_output_tokens
       (* The effort this binding declares. Bindings of one model that differ
          only in effort share provider, model and context, so without it the
          picker draws them as identical rows. [null] is an unset effort, not
@@ -181,7 +178,7 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
 let lane_json (lane : View.lane) : Yojson.Safe.t =
   `Assoc
     [ "id", `String lane.lane_id
-    ; "runtime_ids", Json_util.json_string_list lane.runtime_ids
+    ; "runtime_ids", Json_encode.string_list lane.runtime_ids
     ; "order", `String (Runtime_lane.order_to_string lane.order)
     ; ( "declared"
       , `Bool (match lane.origin with Runtime_dispatch_lanes.Declared -> true | From_assignment -> false) )
@@ -229,7 +226,7 @@ let exact_lanes_json : View.exact_lanes -> Yojson.Safe.t = function
                (fun { View.exact_lane_id; exact_runtime_ids } ->
                   `Assoc
                     [ "id", `String exact_lane_id
-                    ; "runtime_ids", Json_util.json_string_list exact_runtime_ids
+                    ; "runtime_ids", Json_encode.string_list exact_runtime_ids
                     ])
                lanes) )
       ]
@@ -267,11 +264,11 @@ let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojso
     | Some { index; count } -> `Assoc [ "index", `Int index; "count", `Int count ]
   in
   `Assoc
-    [ "limit_id", string_opt_json window.limit_id
+    [ "limit_id", Json_encode.string_opt window.limit_id
     ; "model_group", group
     ; "window", usage_window_kind_json window.kind
     ; "utilization", `Assoc (Usage.utilization_fields window.utilization)
-    ; "resets_at", int_opt_json window.resets_at
+    ; "resets_at", Json_encode.int_opt window.resets_at
     ; "observed_at", `Float observed_at
     ; "source", `String (Usage.source_to_string source)
     ; "role", `String (Usage.window_role_to_string window.role)
@@ -313,7 +310,7 @@ let account_json (account : Runtime_accounts_view.account) : Yojson.Safe.t =
       , match account.standing with
         | Some standing -> Runtime_standing.to_json standing
         | None -> `Null )
-    ; "account_fact_noted_at", Json_util.float_opt_to_json account.account_fact_noted_at
+    ; "account_fact_noted_at", Json_encode.float_opt account.account_fact_noted_at
     ] @ report_fields)
 ;;
 
@@ -335,15 +332,15 @@ let projection_json ~purpose ~generated_at_iso ~additional (view : _ View.projec
   `Assoc
     ([ "generated_at_iso", `String generated_at_iso
      ; "source", `String "/api/v1/runtime/resolved"
-     ; "config_path", string_opt_json view.config_path
-     ; "default_route", string_opt_json view.default_route
-     ; "spare_lane", string_opt_json view.spare_lane
+     ; "config_path", Json_encode.string_opt view.config_path
+     ; "default_route", Json_encode.string_opt view.default_route
+     ; "spare_lane", Json_encode.string_opt view.spare_lane
      ; "default_runtime", Option.fold ~none:`Null ~some:render view.default_runtime
      ; "runtimes", `List (List.map render view.runtimes)
      ; ( "media"
        , `Assoc
-           [ "vision_reader", string_opt_json view.media.vision_reader
-           ; "image_generator", string_opt_json view.media.image_generator
+           [ "vision_reader", Json_encode.string_opt view.media.vision_reader
+           ; "image_generator", Json_encode.string_opt view.media.image_generator
            ] )
      ; "lanes", `List (List.map lane_json view.lanes)
      ; "assignments", `List (List.map assignment_json view.assignments)

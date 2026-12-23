@@ -13,13 +13,13 @@ let runtime_specification_json (runtime : Runtime_instance.t) =
     | Runtime_execution.Codex_app_server _ | Runtime_execution.Claude_code _
     | Runtime_execution.Acp _ -> None in
   `Assoc [ "runtime_id", `String runtime.id;
-    "catalog_context", Json_util.int_opt_to_json
+    "catalog_context", Json_encode.int_opt
       (Option.bind catalog (fun caps -> caps.Llm_provider.Capabilities.max_context_tokens));
-    "catalog_max_output", Json_util.int_opt_to_json
+    "catalog_max_output", Json_encode.int_opt
       (Option.bind catalog (fun caps -> caps.Llm_provider.Capabilities.max_output_tokens));
-    "model_context", Json_util.int_opt_to_json runtime.model.max_context;
-    "provider_context", Json_util.int_opt_to_json runtime.provider.max_context;
-    "binding_context", Json_util.int_opt_to_json runtime.binding.max_context ]
+    "model_context", Json_encode.int_opt runtime.model.max_context;
+    "provider_context", Json_encode.int_opt runtime.provider.max_context;
+    "binding_context", Json_encode.int_opt runtime.binding.max_context ]
 
 exception Provider_usage_history_unavailable of string
 exception Keeper_cost_inventory_unavailable of string

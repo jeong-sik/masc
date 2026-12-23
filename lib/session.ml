@@ -484,7 +484,7 @@ let push_message ?request_id ?(context_mentions = []) registry ~from_agent ~cont
     [ "type", `String "masc/message"
     ; "from", `String from_agent
     ; "content", `String content
-    ; "mention", Json_util.string_opt_to_json mention
+    ; "mention", Json_encode.string_opt mention
     ; "timestamp", `String (now_iso ())
     ]
   in
@@ -877,7 +877,7 @@ module McpSessionStore = struct
       ("id", `String s.id);
       ("created_at", `Float s.created_at);
       ("last_activity", `Float s.last_activity);
-      ("agent_name", Json_util.string_opt_to_json s.agent_name);
+      ("agent_name", Json_encode.string_opt s.agent_name);
       ("request_count", `Int s.request_count);
       ("metadata", `Assoc (List.map (fun (k, v) -> (k, `String v)) s.metadata));
     ]

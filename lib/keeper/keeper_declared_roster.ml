@@ -31,7 +31,7 @@ let declaration_only_key = "declaration_only"
    no group, and no key when the group could not be read. *)
 let group_fields = function
   | Group_unread -> []
-  | Group_declared group -> [ "group", Json_util.string_opt_to_json group ]
+  | Group_declared group -> [ "group", Json_encode.string_opt group ]
 
 let runtime_class = "keeper"
 let status = "unbooted"

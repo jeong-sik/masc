@@ -487,9 +487,9 @@ let approval_rule_to_yojson (rule : approval_rule) =
     ; "tool_name", `String rule.tool_name
     ; "request_fingerprint", `String rule.request_fingerprint
     ; "created_at", `Float rule.created_at
-    ; "created_by", Json_util.string_opt_to_json rule.created_by
-    ; "source_approval_id", Json_util.string_opt_to_json rule.source_approval_id
-    ; "expires_at", Json_util.float_opt_to_json rule.expires_at
+    ; "created_by", Json_encode.string_opt rule.created_by
+    ; "source_approval_id", Json_encode.string_opt rule.source_approval_id
+    ; "expires_at", Json_encode.float_opt rule.expires_at
     ]
 ;;
 
@@ -499,7 +499,7 @@ let hitl_context_summary_to_yojson (summary : hitl_context_summary) =
     ; "generated_at", `Float summary.generated_at
     ; "model_run_id", `String summary.model_run_id
     ; "context_summary", `String summary.context_summary
-    ; "key_questions", Json_util.json_string_list summary.key_questions
+    ; "key_questions", Json_encode.string_list summary.key_questions
     ; "judgment", `String (advisory_judgment_to_string summary.judgment)
     ; "rationale", `String summary.rationale
     ]

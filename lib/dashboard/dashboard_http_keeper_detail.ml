@@ -13,10 +13,10 @@ let turn_point_json (point : Keeper_metrics_window.turn_point) : Yojson.Safe.t =
     ; "context_provenance", `String "unavailable"
     ; ( "context_metrics_unavailable_reason"
       , `String "metrics_row_without_context_measurement" )
-    ; "message_count", Json_util.int_opt_to_json point.message_count
+    ; "message_count", Json_encode.int_opt point.message_count
     ; "usage", point.usage
     ; "latency_ms", `Int point.latency_ms
-    ; "cost_usd", Json_util.float_opt_to_json point.cost_usd
+    ; "cost_usd", Json_encode.float_opt point.cost_usd
     ; "prompt_fingerprint", point.prompt_fingerprint
     ; "prompt", point.prompt
     ; "ctx_composition", point.ctx_composition

@@ -31,7 +31,7 @@ let compact_receipt_error_json receipt =
       | None -> "", false
     in
     `Assoc
-      [ "kind", Json_util.string_opt_to_json kind
+      [ "kind", Json_encode.string_opt kind
       ; ( "message_preview"
         , match message with
           | Some _ -> `String message_preview
@@ -94,8 +94,8 @@ let compact_degraded_retry_json shape lane =
     (match lane with
      | `Assoc _ ->
        `Assoc
-         [ "runtime", Json_util.string_opt_to_json (json_string "runtime" lane)
-         ; "reason", Json_util.string_opt_to_json (json_string "reason" lane)
+         [ "runtime", Json_encode.string_opt (json_string "runtime" lane)
+         ; "reason", Json_encode.string_opt (json_string "reason" lane)
          ; "unreadable", `Bool false
          ]
      | `Null -> `Null
@@ -110,14 +110,14 @@ let compact_receipt_runtime_json receipt =
   | `Assoc _ as runtime ->
     let shape = degraded_retry_shape runtime in
     `Assoc
-      [ "name", Json_util.string_opt_to_json (json_string "name" runtime)
+      [ "name", Json_encode.string_opt (json_string "name" runtime)
       ; "selected_model", `Null
-      ; "attempt_count", Json_util.int_opt_to_json (json_int "attempt_count" runtime)
+      ; "attempt_count", Json_encode.int_opt (json_int "attempt_count" runtime)
       ; ( "lane_attempt_count"
-        , Json_util.int_opt_to_json (json_int "lane_attempt_count" runtime) )
+        , Json_encode.int_opt (json_int "lane_attempt_count" runtime) )
       ; ( "fallback_applied"
-        , Json_util.bool_opt_to_json (json_bool "fallback_applied" runtime) )
-      ; "outcome", Json_util.string_opt_to_json (json_string "outcome" runtime)
+        , Json_encode.bool_opt (json_bool "fallback_applied" runtime) )
+      ; "outcome", Json_encode.string_opt (json_string "outcome" runtime)
       ; ( "degraded_retry_applied"
         , compact_degraded_retry_json shape (json_member "degraded_retry_applied" runtime) )
       ; ( "degraded_retry_deferred"

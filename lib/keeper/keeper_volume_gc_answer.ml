@@ -79,16 +79,11 @@ let reclaim_candidates t =
     t.keepers
 ;;
 
-let option_volume = function
-  | None -> `Null
-  | Some volume_name -> `String volume_name
-;;
-
 let verdict_to_json v =
   `Assoc
     [ "keeper_name", `String v.keeper_name
-    ; "work_volume", option_volume v.work_volume
-    ; "build_volume", option_volume v.build_volume
+    ; "work_volume", Json_encode.string_opt v.work_volume
+    ; "build_volume", Json_encode.string_opt v.build_volume
     ; "outcome_kind", `String (outcome_kind_to_string v.kind)
     ; "outcome", `String v.outcome
     ]

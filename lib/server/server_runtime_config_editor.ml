@@ -29,9 +29,9 @@ let runtime_editor_protocol_json (protocol : Runtime_toml.editor_protocol) =
     ; "transport", `String transport
     ; "semantics", `String semantics
     ; "credential_policy", `String credential_policy
-    ; "provider_fields", Json_util.json_string_list protocol.provider_fields
+    ; "provider_fields", Json_encode.string_list protocol.provider_fields
     ; ( "required_provider_fields"
-      , Json_util.json_string_list protocol.required_provider_fields )
+      , Json_encode.string_list protocol.required_provider_fields )
     ]
 ;;
 

@@ -37,8 +37,6 @@ let outcome_json : Client.destination_outcome option -> Yojson.Safe.t = function
       ]
 ;;
 
-let strings values = `List (List.map (fun value -> `String value) values)
-
 let section_json ~configured ~outcomes =
   match configured with
   | Error reason ->
@@ -99,8 +97,8 @@ let section_json ~configured ~outcomes =
       [ "schema", `String schema
       ; "status", `String (Health_status.to_string status)
       ; "operator_action_required", `Bool (action_reasons <> [])
-      ; "operator_action_reasons", strings action_reasons
-      ; "status_reasons", strings status_reasons
+      ; "operator_action_reasons", Json_encode.string_list action_reasons
+      ; "status_reasons", Json_encode.string_list status_reasons
       ; ( "destinations"
         , `List
             (List.map

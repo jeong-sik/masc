@@ -39,10 +39,6 @@ let enum_of_choices_or_invalid surface choices =
          "Config_field_kind.enum_of_choices_or_invalid: empty choices for %s"
          surface)
 
-let int_bound = function
-  | Some i -> `Int i
-  | None -> `Null
-
 let inclusive = function
   | Some (Inclusive value) -> Some value
   | Some (Exclusive _) | None -> None
@@ -50,10 +46,6 @@ let inclusive = function
 let exclusive = function
   | Some (Exclusive value) -> Some value
   | Some (Inclusive _) | None -> None
-
-let float_bound = function
-  | Some f -> `Float f
-  | None -> `Null
 
 let unit_member = function
   | Some unit -> [ ("unit", `String (Number_unit.to_wire unit)) ]
@@ -68,8 +60,8 @@ let wire_members = function
           `Assoc
             [
               ("kind", `String "integer");
-              ("min_inclusive", int_bound min_inclusive);
-              ("max_inclusive", int_bound max_inclusive);
+              ("min_inclusive", Json_encode.int_opt min_inclusive);
+              ("max_inclusive", Json_encode.int_opt max_inclusive);
             ] );
       ]
       @ unit_member unit
@@ -80,10 +72,10 @@ let wire_members = function
           `Assoc
             [
               ("kind", `String "float");
-              ("min_inclusive", float_bound (inclusive lower));
-              ("min_exclusive", float_bound (exclusive lower));
-              ("max_inclusive", float_bound (inclusive upper));
-              ("max_exclusive", float_bound (exclusive upper));
+              ("min_inclusive", Json_encode.float_opt (inclusive lower));
+              ("min_exclusive", Json_encode.float_opt (exclusive lower));
+              ("max_inclusive", Json_encode.float_opt (inclusive upper));
+              ("max_exclusive", Json_encode.float_opt (exclusive upper));
             ] );
       ]
       @ unit_member unit

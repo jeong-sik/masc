@@ -768,9 +768,9 @@ let listed_prompt_json (p : listed_prompt) =
       ("description", `String meta.description);
       ("current", `String resolved.effective);
       ("effective", `String resolved.effective);
-      ( "file_value", Json_util.string_opt_to_json resolved.file_value );
-      ( "override_value", Json_util.string_opt_to_json resolved.override_value );
-      ( "file_path", Json_util.string_opt_to_json resolved.file_path );
+      ( "file_value", Json_encode.string_opt resolved.file_value );
+      ( "override_value", Json_encode.string_opt resolved.override_value );
+      ( "file_path", Json_encode.string_opt resolved.file_path );
       ("file_exists", `Bool resolved.file_exists);
       ( "source",
         `String (Prompt_registry_types.prompt_source_to_string resolved.source) );

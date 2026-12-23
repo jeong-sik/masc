@@ -17,7 +17,7 @@ let remote_ssh_endpoints_json ~base_path =
         ; "user", `String endpoint.user
         ; "port", `Int endpoint.port
         ; "remote_root", `String endpoint.remote_root
-        ; "note", Json_util.string_opt_to_json note
+        ; "note", Json_encode.string_opt note
         ; "observation",
           Keeper_sandbox_ssh.openssh_configuration ~base_path ~endpoint ()
           |> Keeper_sandbox_remote.report_openssh
@@ -48,7 +48,7 @@ let keeper_config_field_presence_json config_json =
   `Assoc
     [ ("schema", `String "keeper.config.field_presence.v1")
     ; ("producer", `String "dashboard_http_keeper_snapshot")
-    ; ("present_paths", Json_util.json_string_list present_paths)
+    ; ("present_paths", Json_encode.string_list present_paths)
     ]
 ;;
 
@@ -383,7 +383,7 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
           [ ( "names"
             , match defaults.skill_names with
               | None -> `Null
-              | Some names -> Json_util.json_string_list names )
+              | Some names -> Json_encode.string_list names )
           ]
       in
       let last_delta =
@@ -438,7 +438,7 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
           ( "last_output_tokens_per_sec"
           , delta_rate (fun usage -> usage.output_tokens) );
           ( "last_usage_reported_at"
-          , Json_util.float_opt_to_json m.runtime.usage.last_usage_reported_at );
+          , Json_encode.float_opt m.runtime.usage.last_usage_reported_at );
         ]
       in
       let current_phase =
@@ -471,12 +471,12 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
          ("name", `String m.name);
          ("config_revision", keeper_config_revision_json config_revision);
          ("activation_mode", Keeper_activation_mode.to_yojson m.activation_mode);
-         ("max_context_override", Json_util.int_opt_to_json m.max_context_override);
+         ("max_context_override", Json_encode.int_opt m.max_context_override);
          ( "sandbox_profile"
          , `String
              (Keeper_types_profile_sandbox.sandbox_profile_to_string
                 m.sandbox_profile) );
-         ("sandbox_image", Json_util.string_opt_to_json m.sandbox_image);
+         ("sandbox_image", Json_encode.string_opt m.sandbox_image);
          ( "network_mode"
          , `String
              (Keeper_types_profile_sandbox.network_mode_to_string
@@ -486,20 +486,20 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
             dashboard needs it to initialise the remote_ssh row and to tell an
             edit from a clear. *)
          ( "remote_endpoint"
-         , Json_util.string_opt_to_json
+         , Json_encode.string_opt
              defaults.Keeper_types_profile.remote_endpoint );
          (* Same: [group] is a profile-defaults value, never on [keeper_meta]. *)
-         ("group", Json_util.string_opt_to_json defaults.Keeper_types_profile.group);
+         ("group", Json_encode.string_opt defaults.Keeper_types_profile.group);
          ( "remote_ssh_endpoints"
          , remote_ssh_endpoints_json ~base_path:config.base_path );
-         ("keeper_last_error", Json_util.string_opt_to_json keeper_last_error);
+         ("keeper_last_error", Json_encode.string_opt keeper_last_error);
          ( "sandbox_roots"
          , `List
              (List.map
                 (fun s -> `String s)
                 (Keeper_alerting_path.sandbox_roots ~meta:m)) );
          ("pipeline_stage", `String pipeline_stage);
-         ("lifecycle_phase", Json_util.string_opt_to_json lifecycle_phase);
+         ("lifecycle_phase", Json_encode.string_opt lifecycle_phase);
          ("pipeline_stage_detail", `String pipeline_stage_detail);
 	         ("state_diagram", `String state_diagram);
          ( "config_error",

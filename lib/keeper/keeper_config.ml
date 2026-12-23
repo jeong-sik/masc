@@ -211,7 +211,7 @@ let keeper_enable_thinking_rp =
   Runtime_params.register ~key:"keeper.turn.enable_thinking"
     ~default:Env_config_keeper.KeeperTurn.enable_thinking
     ~validate:(fun _ -> Ok ())
-    ~serialize:Json_util.bool_opt_to_json
+    ~serialize:Json_encode.bool_opt
     ~deserialize:(function `Null -> Ok None | `Bool enabled -> Ok (Some enabled)
       | _ -> Error "expected boolean or null")
     ~meta:{ Runtime_params.description = "Explicit fleet thinking request; unset preserves provider defaults";

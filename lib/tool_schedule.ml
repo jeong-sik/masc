@@ -894,9 +894,6 @@ let schedule_read_runtime_error ~tool_name ~start_time err =
 
 let iso_json timestamp = `String (Masc_domain.iso8601_of_unix_seconds timestamp)
 
-let optional_string_json = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
 
 (* A listing row answers "which schedule is this and where does it stand".
@@ -918,9 +915,9 @@ let schedule_summary_json state (request : Schedule_domain.schedule_request) =
     ; ( "recurrence_summary"
       , `String (Schedule_domain.recurrence_summary request.recurrence) )
     ; ( "wake_target"
-      , optional_string_json (Schedule_payload_projection.wake_keeper_name request) )
+      , Json_encode.string_opt (Schedule_payload_projection.wake_keeper_name request) )
     ; "scheduled_by", `String request.scheduled_by.id
-    ; "summary", optional_string_json summary
+    ; "summary", Json_encode.string_opt summary
     ; ( "last_wake_status"
       , match last_wake with
         | None -> `Null
@@ -1560,7 +1557,7 @@ let owner_filter_parts filter =
 let owner_filter_fields filter =
   let kind, name = owner_filter_parts filter in
   [ "owner", `String (Schedule_contract_values.owner_kind_to_string kind)
-  ; "owner_name", optional_string_json name
+  ; "owner_name", Json_encode.string_opt name
   ]
 ;;
 
@@ -1723,7 +1720,7 @@ let cursor_of_args ~owner ~status args =
                     , `String
                         (Schedule_contract_values.owner_kind_to_string
                            cursor_owner_kind) )
-                  ; "cursor_owner_name", optional_string_json cursor_owner_name
+                  ; "cursor_owner_name", Json_encode.string_opt cursor_owner_name
                   ; ( "cursor_status"
                     , match cursor.cursor_status with
                       | None -> `Null
@@ -2066,7 +2063,7 @@ let notes_page_json ~schedule_id ~limit page =
         | Some matched -> [ "matched_count", `Int matched ]
         | None -> [])
      @ [ "has_more_older", `Bool page.has_more_older
-       ; "next_before_note_id", optional_string_json page.next_before_note_id
+       ; "next_before_note_id", Json_encode.string_opt page.next_before_note_id
        ; "notes", `List (List.map Schedule_domain.schedule_note_to_yojson page.values)
        ])
 ;;

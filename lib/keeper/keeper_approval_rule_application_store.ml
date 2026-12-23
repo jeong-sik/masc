@@ -221,8 +221,6 @@ let of_yojson = function
     Error "approval rules file requires the canonical versioned application store"
 ;;
 
-let expiry_json = function Some value -> `Float value | None -> `Null
-
 let receipt_to_json receipt =
   let application = receipt.application in
   `Assoc
@@ -232,7 +230,7 @@ let receipt_to_json receipt =
     ; "settlement", `String (match receipt.settlement with Rule_applied -> "applied" | Superseded -> "superseded")
     ; "keeper_name", `String application.keeper_name; "tool_name", `String application.tool_name
     ; "request_fingerprint", `String application.request_fingerprint
-    ; "expires_at", expiry_json application.expires_at
+    ; "expires_at", Json_encode.float_opt application.expires_at
     ; "actor", (match application.actor with Some actor -> `String actor | None -> `Null) ]
 ;;
 

@@ -23,10 +23,10 @@ let request_to_json (r : P.request) : Yojson.Safe.t =
      `List (List.map (fun s -> `String s) r.required_artifacts));
     ("submitted_evidence",
      `List (List.map (fun s -> `String s) r.submitted_evidence));
-    ("required_artifacts_error", Json_util.string_opt_to_json r.required_artifacts_error);
-    ("submitted_evidence_error", Json_util.string_opt_to_json r.submitted_evidence_error);
+    ("required_artifacts_error", Json_encode.string_opt r.required_artifacts_error);
+    ("submitted_evidence_error", Json_encode.string_opt r.submitted_evidence_error);
     ("evidence_projection_error",
-     Json_util.string_opt_to_json r.evidence_projection_error);
+     Json_encode.string_opt r.evidence_projection_error);
   ]
 
 let observed_to_json ({ request; review } : P.observed) =
@@ -44,8 +44,8 @@ let page_to_json (page : P.page) : Yojson.Safe.t =
       (* One key set for every arm of this view. A reader of
          [awaiting_unresolved_total] used to get a number on success and
          nothing at all in the failure that field exists to describe. *)
-      [ ("backlog_error", Json_util.string_opt_to_json backlog_error)
-      ; ("backlog_recovery", Json_util.string_opt_to_json backlog_recovery)
+      [ ("backlog_error", Json_encode.string_opt backlog_error)
+      ; ("backlog_recovery", Json_encode.string_opt backlog_recovery)
       ; ("awaiting_unresolved_total", `Int (List.length unresolved))
         (* The count is exact; the list is one page of it. Unbounded, it rode
            every page of every response -- which is the payload this projection

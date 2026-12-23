@@ -285,7 +285,7 @@ let checked_files_to_yojson files =
   match files with
   | Same_as_checked | Differs_from_checked -> `Assoc [ state ]
   | Partly_checked { unchecked } ->
-    `Assoc [ state; "unchecked", Json_util.json_string_list (unchecked_files unchecked) ]
+    `Assoc [ state; "unchecked", Json_encode.string_list (unchecked_files unchecked) ]
   | Not_compared { reference; reason } ->
     `Assoc [ state; "reference", `String reference; "reason", `String reason ]
 

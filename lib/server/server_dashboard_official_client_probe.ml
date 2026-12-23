@@ -51,7 +51,7 @@ let response_json ~runtime_id ~client_kind ~model ~login ~client =
     ; "ok", `Bool true
     ; "runtime_id", `String runtime_id
     ; "client_kind", `String client_kind
-    ; "configured_model", Json_util.string_opt_to_json model
+    ; "configured_model", Json_encode.string_opt model
     ; "measured_at", `Float (Time_compat.now ())
     ; "login", login
     ; "client", client
@@ -190,7 +190,7 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
            ])
       ~client:
         (`Assoc
-           [ "user_agent", Json_util.string_opt_to_json measured.user_agent ])
+           [ "user_agent", Json_encode.string_opt measured.user_agent ])
   | Error probe_error ->
     response_json
       ~runtime_id
@@ -263,7 +263,7 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
            ; "authenticated", `Bool true
            ; "evidence_source", `String "configured_executable_self_report"
            ; "auth_method", `String (Runtime_claude_code.authentication_to_string measured.authentication)
-           ; "subscription_type", Json_util.string_opt_to_json measured.subscription_type
+           ; "subscription_type", Json_encode.string_opt measured.subscription_type
            ; "api_provider", `String (Runtime_claude_code.api_provider_to_string measured.api_provider)
            ])
       ~client:empty_client_json

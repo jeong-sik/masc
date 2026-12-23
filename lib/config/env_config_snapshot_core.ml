@@ -184,7 +184,7 @@ let to_json (spec : spec) observation =
   `Assoc
     [ "env", `String spec.env_name
     ; "description", `String spec.description
-    ; "value", Json_util.string_opt_to_json display_value
+    ; "value", Json_encode.string_opt display_value
     ; "default", `String spec.default_display
     ; "source", `String provenance.kind
     ; "source_detail", `String provenance.detail

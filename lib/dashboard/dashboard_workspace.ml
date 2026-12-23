@@ -41,7 +41,7 @@ let is_workspace_message (msg : Masc_domain.message) =
 (* A context recipient can see this message even if the primary mention
    was rejected. Keep the receipt with the address that owns it. *)
 let mention_receipt (msg : Masc_domain.message) =
-  [ "primary_mention", Json_util.string_opt_to_json msg.mention
+  [ "primary_mention", Json_encode.string_opt msg.mention
   ; "mention_delivery", `String (Masc_domain.message_mention_delivery_to_string msg.mention_delivery)
   ]
 ;;
@@ -59,7 +59,7 @@ let message_json (msg : Masc_domain.message) =
     ; "type", `String msg.msg_type
     ; "body", `String body
     ; "mentions", `List (List.map (fun target -> `String target) mentions)
-    ; ("expires_at", Json_util.float_opt_to_json msg.expires_at)
+    ; ("expires_at", Json_encode.float_opt msg.expires_at)
     ]
   in
   `Assoc (mention_receipt msg @ base)
@@ -152,7 +152,7 @@ let compute_json ~config ?me ~posted_only ~limit () =
   `Assoc
     [ "generated_at", `String (Masc_domain.now_iso ())
     ; "limit", `Int limit
-    ; ( "me", Json_util.string_opt_to_json me )
+    ; ( "me", Json_encode.string_opt me )
     ; "workspace", workspace_json ~config recent_desc
     ; "messages", `List messages_json
     ; "mentions_inbox", `List mentions_inbox

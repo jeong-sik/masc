@@ -104,7 +104,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
     let policy_json =
       `Assoc
         [ "configuration", `String config_state
-        ; "disabled_reason", Json_util.string_opt_to_json disabled_reason
+        ; "disabled_reason", Json_encode.string_opt disabled_reason
         ; "pricing_mode", `String pricing_mode
         ; ( "half_life"
           , match effective_half_life with
@@ -187,7 +187,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
                    [ "keeper", `String k
                    ; "balance_milli", `Int bal_m
                    ; "decayed_milli", `String (Z.to_string dec_m)
-                   ; "last_event_unix", Json_util.float_opt_to_json last_at
+                   ; "last_event_unix", Json_encode.float_opt last_at
                    ; "owned_items", `List owned
                    ; "equipped", equipped
                    ] ))
@@ -256,7 +256,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
            diagnostic_items
            := `Assoc
                 [ "goal_id", `String h.goal_id
-                ; "title", Json_util.string_opt_to_json title
+                ; "title", Json_encode.string_opt title
                 ; "kind", `String "candidate_window_held"
                 ; "observation", `String "held_for_operator_release"
                 ; "linked_task_count", `Int linked_cnt
@@ -297,7 +297,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
            diagnostic_items
            := `Assoc
                 [ "goal_id", `String u.goal_id
-                ; "title", Json_util.string_opt_to_json title
+                ; "title", Json_encode.string_opt title
                 ; "kind", `String "unattributed"
                 ; "reason", `String (Candle_event.unattributed_reason_text u.reason)
                 ; "observation", `String observation
@@ -440,7 +440,7 @@ let candle_ledger_json ?(now = Time_compat.now ()) ?(limit = 100) ?keeper ~base_
       `Assoc
         [ "ledger_state", `String ledger_state
         ; "total_events", `Int (List.length events)
-        ; "balance_error", Json_util.string_opt_to_json balance_error
+        ; "balance_error", Json_encode.string_opt balance_error
         ; "policy", policy_json
         ; "supply", supply_json
         ; "balances", `List balances_json

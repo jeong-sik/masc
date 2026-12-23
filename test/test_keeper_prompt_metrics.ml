@@ -778,7 +778,7 @@ let test_ctx_composition_preserves_input_measurement_boundary () =
               (Yojson.Safe.Util.member "actual_input_tokens" json = expected);
             check bool "wire retains the producer's typed provenance" true
               (Yojson.Safe.Util.member "input_provenance" json =
-                 Json_util.string_opt_to_json (Option.map Turn_input_provenance.to_string provenance));
+                 Json_encode.string_opt (Option.map Turn_input_provenance.to_string provenance));
             check (option int) "original count is not rewritten" (Some 45_000) metrics.input_tokens)
          [ KAPM.Not_measured KAPM.Client_session_holds_input
          ; KAPM.Attributed { runtime_profile = "probe.runtime"; segments = [] } ])

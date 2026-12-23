@@ -76,7 +76,8 @@
   uri
   masc.masc_schedule
   masc.agent_core
-  masc.agent_core.llm_provider))
+  masc.agent_core.llm_provider
+  masc.json_encode))
 
 (executable
  (name main_stdio_eio)
@@ -132,7 +133,8 @@
  (modules public_tool_manifest)
  (libraries
   masc.tool_catalog_surfaces
-  yojson))
+  yojson
+  masc.json_encode))
 
 ;; Generate the Board identity-field mirror from the production TOML loader.
 ;; Tool_name.Board_name, the closed board vocabulary this generator
@@ -322,6 +324,7 @@
   unix
   uri
   yojson
+  masc.json_encode
   masc.string_util))
 
 (executable

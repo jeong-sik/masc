@@ -7,8 +7,8 @@ open Keeper_types_profile
 
 let workspace_surface_json (meta : keeper_meta) =
   `Assoc
-    [ "mention_targets", Json_util.json_string_list meta.mention_targets
-    ; "board_interests", Json_util.json_string_list meta.board_interests
+    [ "mention_targets", Json_encode.string_list meta.mention_targets
+    ; "board_interests", Json_encode.string_list meta.board_interests
     ]
 ;;
 
@@ -606,10 +606,10 @@ let attention_fields_json_of
   in
   [ "needs_attention", `Bool (Option.is_some attention)
   ; ( "attention_reason"
-    , Json_util.string_opt_to_json
+    , Json_encode.string_opt
         (Option.map Keeper_attention_reason.to_wire attention) )
   ; ( "next_human_action"
-    , Json_util.string_opt_to_json
+    , Json_encode.string_opt
         (Option.map Keeper_attention_reason.next_human_action attention) )
   ; "approval_queue_state", approval_queue_state
   ; "pending_approval_count", pending_approval_count
@@ -693,12 +693,12 @@ let attention_fields_with_runtime_trust attention_fields runtime_trust =
       assoc_upsert
         attention_fields
         "attention_reason"
-        (Json_util.string_opt_to_json attention_reason)
+        (Json_encode.string_opt attention_reason)
     in
     assoc_upsert
       attention_fields
       "next_human_action"
-      (Json_util.string_opt_to_json next_human_action))
+      (Json_encode.string_opt next_human_action))
 ;;
 
 (* A revision orders writes to one operation only. New operations start
@@ -757,9 +757,9 @@ let runtime_surface_of_reading config (meta : keeper_meta) (reading : runtime_re
   `Assoc
     ([ "paused", `Bool meta.paused
      ; "keepalive_running", keepalive_json reading
-     ; ( "phase", Json_util.string_opt_to_json phase )
+     ; ( "phase", Json_encode.string_opt phase )
      ; ( "shutdown_operation_phase"
-       , Json_util.string_opt_to_json shutdown_operation_phase )
+       , Json_encode.string_opt shutdown_operation_phase )
      ; ( "shutdown_admission_fence"
        , match shutdown_admission_fence with
          | None -> `Null
@@ -814,9 +814,9 @@ let override_field_source_json ~default_source_kind ~default_manifest_path overr
     [ "field", `String (Keeper_status_bridge_override.field_name override)
     ; "source", `String "live_meta"
     ; "live_source", `String "runtime_overlay"
-    ; "default_source", Json_util.string_opt_to_json default_source_kind
-    ; "default_source_kind", Json_util.string_opt_to_json default_source_kind
-    ; "default_manifest_path", Json_util.string_opt_to_json default_manifest_path
+    ; "default_source", Json_encode.string_opt default_source_kind
+    ; "default_source_kind", Json_encode.string_opt default_source_kind
+    ; "default_manifest_path", Json_encode.string_opt default_manifest_path
     ; "default_manifest_exists", `Bool default_manifest_exists
     ; "default_missing", `Bool default_missing
     ; "default_value", default_value
@@ -873,12 +873,12 @@ let source_provenance_json config (meta : keeper_meta) =
   `Assoc
     ([ "live_meta_path", `String live_meta_path
      ; "live_meta", existing_path_json ~source:"runtime_overlay" live_meta_path
-     ; "default_manifest_path", Json_util.string_opt_to_json default_manifest_path
+     ; "default_manifest_path", Json_encode.string_opt default_manifest_path
      ; ( "default_manifest"
        , optional_existing_path_json ?source:default_source_kind default_manifest_path )
-     ; "default_source_kind", Json_util.string_opt_to_json default_source_kind
+     ; "default_source_kind", Json_encode.string_opt default_source_kind
      ; ( "default_config_error"
-       , Json_util.option_to_yojson
+       , Json_encode.option
            Keeper_types_profile.keeper_toml_config_error_to_json
            default_config_error )
      ; "active_config_root", `String (active_config_root provenance)
@@ -887,7 +887,7 @@ let source_provenance_json config (meta : keeper_meta) =
      ; "precedence", `List [ `String "live_meta"; `String "keeper_config" ]
      ]
      @ [ "has_live_override", `Bool (override_fields <> [])
-       ; "override_fields", Json_util.json_string_list override_fields
+       ; "override_fields", Json_encode.string_list override_fields
        ; ( "override_field_sources"
          , `List
              (List.map

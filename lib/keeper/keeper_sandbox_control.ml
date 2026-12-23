@@ -1403,7 +1403,7 @@ let live_status_json ?(include_preflight = true)
          so it has none of the three. *)
       ("configured_image_name",
         (match configured_image with
-         | Some _ -> Json_util.string_opt_to_json meta.sandbox_image
+         | Some _ -> Json_encode.string_opt meta.sandbox_image
          | None -> `Null));
       ("configured_image",
         (match configured_image with
@@ -1417,7 +1417,7 @@ let live_status_json ?(include_preflight = true)
         (match configured_image with
          | Some (Error error) -> `String (Keeper_sandbox_image_resolver.error_code error)
          | Some (Ok _) | None -> `Null));
-      ("effective_mode", Json_util.string_opt_to_json effective_mode);
+      ("effective_mode", Json_encode.string_opt effective_mode);
       ( "managed_container_kind"
       , match meta.sandbox_profile with
         | Docker -> `String (Keeper_sandbox_runtime_classify.container_kind_to_string managed_kind)
@@ -1431,7 +1431,7 @@ let live_status_json ?(include_preflight = true)
       ( "preflight",
         if verbose
         then
-          Json_util.option_to_yojson
+          Json_encode.option
             Keeper_sandbox_runtime.docker_preflight_to_yojson
             preflight
         else `Null );
@@ -1457,7 +1457,7 @@ let live_status_json ?(include_preflight = true)
                   in
                   `Assoc
                     (Keeper_volume_filesystem_watch.observation_fields observation
-                     @ [ "repair_backup", Json_util.string_opt_to_json repair_backup ])
+                     @ [ "repair_backup", Json_encode.string_opt repair_backup ])
                 | None ->
                   `Assoc
                     [ "volume", `String volume.name
@@ -1469,9 +1469,9 @@ let live_status_json ?(include_preflight = true)
                     ])
              (Keeper_volume_filesystem_watch.volumes_of_meta meta)) );
       ("paths", sandbox_paths_json ~config meta);
-      ("container_error", Json_util.string_opt_to_json container_error);
+      ("container_error", Json_encode.string_opt container_error);
       ("container_error_code", container_error_code);
-      ("why_no_container", Json_util.string_opt_to_json why_no_container);
+      ("why_no_container", Json_encode.string_opt why_no_container);
       ( "repository_checkouts",
         repository_checkouts_json ~include_repository_checkouts ~config ~meta );
     ] @ kata_name_fields)
@@ -1582,7 +1582,7 @@ let sandbox_log_commands_with ~list_containers ~read_logs ~(config : Workspace.c
                `Assoc
                  [ "instance_id", `String container.id
                  ; "instance_name", `String container.name
-                 ; "running", Json_util.bool_opt_to_json container.running
+                 ; "running", Json_encode.bool_opt container.running
                  ; "stdout", `String stdout
                  ; "stderr", `String stderr
                  ; "error", error
@@ -1639,7 +1639,7 @@ let logs_json ~(config : Workspace.config) ~keeper_name ~timeout_sec ~tail () =
         ; "backend", `Null
         ; "state", `String "no_local_stream"
         ; "reason", `String reason
-        ; "reason_code", Json_util.string_opt_to_json reason_code
+        ; "reason_code", Json_encode.string_opt reason_code
         ; "kata_host_environment_alignment", `Null
         ; "tail", `Int tail
         ; "instances", `List []

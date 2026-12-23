@@ -38,8 +38,6 @@ type observation =
 
 let source_json (s : Context.source) =
   `Assoc ["reference", `String s.reference; "content", (Context.public_source s).content]
-let strings xs = `List (List.map (fun s -> `String s) xs)
-let optional_string = function None -> `Null | Some s -> `String s
 module String_set = Set.Make (String)
 
 let state (input : Context.input) (proposed : Context.pocket list) =
@@ -63,7 +61,7 @@ let state (input : Context.input) (proposed : Context.pocket list) =
         if not (String_set.mem p.id targets_set) then None else
         let pocket_sources_set = String_set.of_list p.sources in
         Some (`Assoc ["id", `String p.id; "context", `String p.context;
-          "next_steps", strings p.next_steps;
+          "next_steps", Json_encode.string_list p.next_steps;
           "completeness", `String (match p.completeness with
             | Context.Current -> "current" | Needs_reconsideration -> "needs_reconsideration");
           "sources", `List (List.filter_map (fun (s : Context.source) ->
@@ -73,11 +71,11 @@ let state (input : Context.input) (proposed : Context.pocket list) =
     "selected_sources", `List (List.filter_map (fun (s : Context.source) ->
       if String_set.mem s.reference selected_set then Some (source_json s) else None) input.sources);
     "merged_previous", `List previous;
-    "observed_references", strings (List.map (fun (s : Context.source) -> s.reference) input.sources);
-    "unavailable", strings input.unavailable;
+    "observed_references", Json_encode.string_list (List.map (fun (s : Context.source) -> s.reference) input.sources);
+    "unavailable", Json_encode.string_list input.unavailable;
     "execution_basis", `Assoc [
-      "previous", optional_string (Option.bind input.previous (fun s -> s.Context.execution_basis));
-      "current", optional_string input.execution_basis]]
+      "previous", Json_encode.string_opt (Option.bind input.previous (fun s -> s.Context.execution_basis));
+      "current", Json_encode.string_opt input.execution_basis]]
 
 let receipt_json (r : Typesafeai_client.evaluated) =
   `Assoc ["model", `String r.response.model;

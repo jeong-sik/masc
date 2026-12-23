@@ -362,14 +362,8 @@ let terminal_kind_to_string = function
   | Cancelled -> "cancelled"
 ;;
 
-let json_float_opt = function
-  | None -> `Null
-  | Some value -> `Float value
 ;;
 
-let json_string_opt = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
 
 (* Whether the lane walks at least one slot: an admitted one of either
@@ -695,7 +689,7 @@ let lane_json
     ; "configuration_state", `String config_state
     ; "dropped_slots", `List (List.map (fun slot -> `String slot) dropped_slots)
     ; "declared_slots", declared_slots_json declared_slots
-    ; "admission_error", json_string_opt admission_error
+    ; "admission_error", Json_encode.string_opt admission_error
     ; "slot_states", Exact_slot_projection.slots_json ~owner:(Runtime_schema.Builtin spec.lane)
         ~current_http:(match configuration with Configured configured -> configured.bindings
           | Disabled _ | Unconfigured _ | Registry_unavailable _ -> [])
@@ -708,13 +702,13 @@ let lane_json
     ; "succeeded_count", `Int !succeeded_count
     ; "failed_count", `Int !failed_count
     ; "cancelled_count", `Int !cancelled_count
-    ; "last_started_at", json_float_opt last_started_at
-    ; "last_terminal_at", json_float_opt last_terminal_at
+    ; "last_started_at", Json_encode.float_opt last_started_at
+    ; "last_terminal_at", Json_encode.float_opt last_terminal_at
     ; ( "last_outcome"
       , match latest_terminal_kind with
         | None -> `Null
         | Some kind -> `String (terminal_kind_to_string kind) )
-    ; "p50_elapsed_s", json_float_opt (p50 !elapsed_values)
+    ; "p50_elapsed_s", Json_encode.float_opt (p50 !elapsed_values)
     ; ( "selected_slots"
       , `List
           (List.map

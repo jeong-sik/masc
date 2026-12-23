@@ -108,7 +108,7 @@ let failure_to_string = function
 let observation_fields observation =
   [ "volume", `String observation.volume
   ; "observed_at", `Float observation.observed_at
-  ; "image", Json_util.string_opt_to_json (source observation)
+  ; "image", Json_encode.string_opt (source observation)
   ; ( "filesystem"
     , match observation.result with
       | Ok { state; _ } -> Fs.state_to_yojson state

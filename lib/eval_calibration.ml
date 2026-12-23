@@ -154,7 +154,7 @@ let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
     ("verdict", `String (verdict_to_string r.verdict));
     ("gate", `String (Task.Anti_rationalization.gate_to_string r.gate));
     ("evaluator_runtime", `String r.evaluator_runtime);
-    ("generator_runtime", Json_util.string_opt_to_json r.generator_runtime);
+    ("generator_runtime", Json_encode.string_opt r.generator_runtime);
     ("producer_execution", (match r.producer_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("evaluator_execution", (match r.evaluator_execution with None -> `Null | Some value -> Runtime_response_identity.to_yojson value));
     ("timestamp", `Float r.timestamp);

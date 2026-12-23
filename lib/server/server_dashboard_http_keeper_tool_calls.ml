@@ -227,12 +227,12 @@ let handle_calls_get state req reqd name =
               ("durable_store", `String (Filename.concat masc_root "tool_calls"));
               ("dashboard_surface", `String dashboard_surface);
               ("freshness_slo_s", `Float freshness_slo_s);
-              ("latest_ts_unix", Json_util.float_opt_to_json latest_ts);
+              ("latest_ts_unix", Json_encode.float_opt latest_ts);
               ( "latest_ts_iso",
                 match latest_ts with
                 | Some ts -> `String (Masc_domain.iso8601_of_unix_seconds ts)
                 | None -> `Null );
-              ("latest_age_s", Json_util.float_opt_to_json latest_age_s);
+              ("latest_age_s", Json_encode.float_opt latest_age_s);
               ("health", `String health);
               ( "stale_reason",
                 if stale_reason = "" then `Null else `String stale_reason );

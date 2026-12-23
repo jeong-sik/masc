@@ -35,6 +35,7 @@
   masc.masc_tool_dispatch
   masc.config
   masc.prompt_registry
+  masc.json_encode
   masc.string_util)
  (instrumentation
   (backend bisect_ppx)))

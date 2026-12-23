@@ -17,8 +17,8 @@ let missing_file_error_json
     ~fields:
       ([ "ok", `Bool false
        ; "path", `String target
-       ; "input_file_path", Json_util.string_opt_to_json raw_path
-       ; "cwd", Json_util.string_opt_to_json cwd
+       ; "input_file_path", Json_encode.string_opt raw_path
+       ; "cwd", Json_encode.string_opt cwd
        ]
        @ fields)
     error

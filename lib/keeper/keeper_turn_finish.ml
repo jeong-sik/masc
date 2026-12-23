@@ -46,9 +46,9 @@ let interrupted ~config ~context cause evidence =
     (`Assoc
        [ "turn_result", `String "cancelled"
        ; "interrupted_stage", `String stage
-       ; "candidate_runtime_id", Json_util.string_opt_to_json candidate
+       ; "candidate_runtime_id", Json_encode.string_opt candidate
        ; "terminal_reason_code",
-         Json_util.string_opt_to_json (Option.map Keeper_terminal_reason.to_wire reason)
+         Json_encode.string_opt (Option.map Keeper_terminal_reason.to_wire reason)
        ; "receipt_append_ok", (if Option.is_some receipt_path then `Bool true else `Null) ])
   in
   M.make_for_context context ~event:M.Turn_finished ~status:"cancelled"

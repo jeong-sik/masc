@@ -350,7 +350,7 @@ and masc_internal_error_to_json = function
         ("kind", `String "resumable_cli_session");
         ("runtime_id", `String runtime_id);
         ("detail", `String detail);
-        ("exit_code", Json_util.int_opt_to_json exit_code);
+        ("exit_code", Json_encode.int_opt exit_code);
       ]
   | Accept_rejected
       {
@@ -365,15 +365,15 @@ and masc_internal_error_to_json = function
       [
         ("kind", `String "accept_rejected");
         ("scope", `String scope);
-        ("model", Json_util.string_opt_to_json model);
+        ("model", Json_encode.string_opt model);
         ( "reason_kind",
-          Json_util.string_opt_to_json
+          Json_encode.string_opt
             (Option.map accept_rejection_kind_to_string reason_kind) );
         ( "response_shape",
-          Json_util.string_opt_to_json
+          Json_encode.string_opt
             (Option.map accept_response_shape_to_string response_shape) );
         ( "stop_reason",
-          Json_util.string_opt_to_json
+          Json_encode.string_opt
             (Option.map Agent_core.Types.stop_reason_to_string stop_reason) );
         ("reason", `String reason);
       ]

@@ -629,17 +629,15 @@ let kind_to_json = function
   | Materialized { sha256 } ->
       `Assoc [ ("kind", `String "materialize"); ("sha256", `String sha256) ]
 
-let optional_json to_json = function None -> `Null | Some value -> to_json value
-
 let to_json change =
   `Assoc
     [ ("at", `Float change.at)
     ; ("keeper", `String change.keeper)
-    ; ("turn", optional_json (fun turn -> `Int turn) change.turn)
-    ; ("task_id", optional_json (fun id -> `String id) change.task_id)
-    ; ("execution_id", optional_json (fun id -> `String id) change.execution_id)
+    ; ("turn", Json_encode.option (fun turn -> `Int turn) change.turn)
+    ; ("task_id", Json_encode.option (fun id -> `String id) change.task_id)
+    ; ("execution_id", Json_encode.option (fun id -> `String id) change.execution_id)
     ; ( "line_evidence"
-      , optional_json Keeper_file_change_evidence.to_yojson change.line_evidence )
+      , Json_encode.option Keeper_file_change_evidence.to_yojson change.line_evidence )
     ; ("location", location_to_json change.location)
     ; ("change", kind_to_json change.kind)
     ; ("succeeded", `Bool change.succeeded)

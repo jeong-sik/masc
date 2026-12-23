@@ -18,7 +18,8 @@
   masc.trpg_scene_laws
   masc.trpg_turn_laws
   uucp
-  yojson))
+  yojson
+  masc.json_encode))
 
 ; The package's files that a log is read by. The sandbox holds only these, so
 ; nothing else of the package reaches the library.

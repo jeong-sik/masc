@@ -88,17 +88,16 @@ let of_json value =
   else if has_duplicates compare_label (List.map (fun (a : row_action) -> a.lane_id,a.label) actions)
   then Error "duplicate presentation action label in one lane"
   else Ok {description;readings;actions}
-let strings values = `List (List.map (fun s -> `String s) values)
 let row_action_to_json (a : row_action) =
   `Assoc ["lane_id",`String a.lane_id; "label",`String a.label; "fixed",`Assoc a.fixed;
-    "from_row",`Assoc (List.map (fun (name,path) -> name, strings path) a.from_row)]
+    "from_row",`Assoc (List.map (fun (name,path) -> name, Json_encode.string_list path) a.from_row)]
 (* [actions] is written only when a package declares one, so a package
    without row actions keeps the declaration revision it had before the key
    existed. *)
 let to_json t =
   let optional = function None -> `Null | Some value -> `String value in
   `Assoc (["description",optional t.description; "readings",`List (List.map (fun (r : reading) ->
-    `Assoc ["lane_id",`String r.lane_id;"path",strings r.path;
+    `Assoc ["lane_id",`String r.lane_id;"path",Json_encode.string_list r.path;
       "label",`String r.label;"unit",optional r.unit;"format",`String (match r.format with
         Text -> "text" | Number -> "number" | Boolean -> "boolean" | Json -> "json")]) t.readings)]
     @ (match t.actions with [] -> [] | actions -> ["actions",`List (List.map row_action_to_json actions)]))

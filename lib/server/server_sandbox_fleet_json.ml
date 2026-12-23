@@ -14,7 +14,7 @@ let shim_parity_to_json = function
     `Assoc
       [ "status", `String "mismatch"
       ; "shim_identity", `String shim
-      ; "server_identity", Json_util.string_opt_to_json server
+      ; "server_identity", Json_encode.string_opt server
       ]
   | Shim_undeclared -> `Assoc [ "status", `String "undeclared" ]
   | Shim_unavailable detail ->
@@ -64,9 +64,9 @@ let stat_to_json (observation : tool_metrics_24h) =
       ; "deferred", `Int st.deferred_count
       ; "failures", `Int st.failure_count
       ; "failure_unclassified", `Int st.failure_unclassified_count
-      ; "p50_ms", Json_util.float_opt_to_json st.p50_ms
-      ; "p95_ms", Json_util.float_opt_to_json st.p95_ms
-      ; "max_ms", Json_util.float_opt_to_json st.max_ms
+      ; "p50_ms", Json_encode.float_opt st.p50_ms
+      ; "p95_ms", Json_encode.float_opt st.p95_ms
+      ; "max_ms", Json_encode.float_opt st.max_ms
       ; "failure_classes", Tool_metrics_series.failure_classes_json st.failure_classes
       ]
 ;;
@@ -106,7 +106,7 @@ let shim_probe = function
       `Assoc
         [ "status", `String "answered"
         ; "protocol_major", `Int protocol_major
-        ; "release", Json_util.string_opt_to_json release
+        ; "release", Json_encode.string_opt release
         ; "capabilities", `List (List.map (fun value -> `String value) capabilities)
         ; "observed_at_unix", `Float observed_at_unix
         ; "boot_change", `String change
@@ -127,7 +127,7 @@ let dispatch = function
         [ "kind", `String "payload_finished"
         ; "at_unix", `Float at_unix
         ; "process_status", `String status
-        ; "code", Json_util.int_opt_to_json code
+        ; "code", Json_encode.int_opt code
         ]
   | Some (Dr_dispatch_failed { at_unix; failure; detail }) ->
       let kind =
@@ -157,8 +157,8 @@ let guest g =
     ; "shim_parity", shim_parity_to_json g.mg_shim_parity
     ; "network_mode", network g.mg_network_mode
     ; "guest_size", `Assoc
-        [ "cpus", Json_util.int_opt_to_json g.mg_guest_size.gs_cpus
-        ; "memory_mib", Json_util.int_opt_to_json g.mg_guest_size.gs_memory_mib ]
+        [ "cpus", Json_encode.int_opt g.mg_guest_size.gs_cpus
+        ; "memory_mib", Json_encode.int_opt g.mg_guest_size.gs_memory_mib ]
     ; "volume", volume g.mg_volume
     ; "tool_metrics_24h", stat_to_json g.mg_tool_metrics_24h
     ]
@@ -174,7 +174,7 @@ let docker d =
 let account a =
   `Assoc
     [ "unix_user", `String a.sa_unix_user
-    ; "active_sessions", Json_util.int_opt_to_json a.sa_active_sessions
+    ; "active_sessions", Json_encode.int_opt a.sa_active_sessions
     ; "max_sessions", `Int a.sa_max_sessions
     ; "keepers", `List (List.map (fun k -> `String k) a.sa_keepers) ]
 
@@ -191,10 +191,10 @@ let pool p =
     ; "port", `Int p.sp_port
     ; "unix_user", `String p.sp_unix_user
     ; "remote_root", `String p.sp_remote_root
-    ; "note", Json_util.string_opt_to_json p.sp_note
+    ; "note", Json_encode.string_opt p.sp_note
     ; "private_home", `Bool p.sp_private_home
     ; "max_sessions", `Int p.sp_max_sessions
-    ; "active_sessions", Json_util.int_opt_to_json p.sp_active_sessions
+    ; "active_sessions", Json_encode.int_opt p.sp_active_sessions
     ; "reachability", ssh_reachability_to_json p.sp_reachability
     ; "shim_probe", shim_probe p.sp_shim_probe
     ; "last_dispatch", dispatch p.sp_last_dispatch
@@ -209,7 +209,7 @@ let unbound u =
     [ "keeper", `String u.su_keeper
     ; "backend", `String u.su_backend
     ; "binding_state", `String binding
-    ; "remote_endpoint", Json_util.string_opt_to_json (Sandbox_fleet.remote_endpoint u)
+    ; "remote_endpoint", Json_encode.string_opt (Sandbox_fleet.remote_endpoint u)
     ; "tool_metrics_24h", stat_to_json u.su_tool_metrics_24h ]
 
 let summary s =
@@ -221,7 +221,7 @@ let summary s =
     ; "ssh_pools", `Int s.sum_ssh_pools
     ; "ssh_keepers", `Int s.sum_ssh_keepers
     ; "ssh_unbound_keepers", `Int s.sum_ssh_unbound_keepers
-    ; "ssh_active_sessions", Json_util.int_opt_to_json s.sum_ssh_active_sessions
+    ; "ssh_active_sessions", Json_encode.int_opt s.sum_ssh_active_sessions
     ; "ssh_max_sessions", `Int s.sum_ssh_max_sessions
     ; "docker_keepers", `Int s.sum_docker_keepers ]
 

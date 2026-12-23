@@ -240,9 +240,6 @@ let with_keeper_inventory_lock ~access ~config ~keeper_name f =
   | Ok keeper_dir -> with_operation_lock ~access keeper_dir f
 ;;
 
-let int_option_to_json = function
-  | None -> `Null
-  | Some value -> `Int value
 ;;
 
 
@@ -252,9 +249,9 @@ let active_turn_to_json turn =
       , match turn.lane with
         | None -> `Null
         | Some lane -> `String (admission_lane_to_string lane) )
-    ; "admitted_at", Json_util.float_opt_to_json turn.admitted_at
-    ; "observed_turn_id", int_option_to_json turn.observed_turn_id
-    ; "observation_started_at", Json_util.float_opt_to_json turn.observation_started_at
+    ; "admitted_at", Json_encode.float_opt turn.admitted_at
+    ; "observed_turn_id", Json_encode.int_opt turn.observed_turn_id
+    ; "observation_started_at", Json_encode.float_opt turn.observation_started_at
     ]
 ;;
 

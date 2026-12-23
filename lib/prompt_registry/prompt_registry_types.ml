@@ -74,9 +74,9 @@ let prompt_resolution_to_yojson (p : prompt_resolution) : Yojson.Safe.t =
   `Assoc
     [ ("effective", `String p.effective);
       ("source", `String (prompt_source_to_string p.source));
-      ("file_value", Json_util.string_opt_to_json p.file_value);
-      ("override_value", Json_util.string_opt_to_json p.override_value);
-      ("file_path", Json_util.string_opt_to_json p.file_path);
+      ("file_value", Json_encode.string_opt p.file_value);
+      ("override_value", Json_encode.string_opt p.override_value);
+      ("file_path", Json_encode.string_opt p.file_path);
       ("file_exists", `Bool p.file_exists);
       ("has_override", `Bool p.has_override) ]
 

@@ -248,14 +248,14 @@ let provider_to_json (p : provider) : Yojson.Safe.t =
       , match provider_reachable p with
         | Some value -> `Bool value
         | None -> `Null )
-    ; "http_status", Json_util.int_opt_to_json p.http_status
-    ; "latency_ms", Json_util.float_opt_to_json p.latency_ms
-    ; "model_count", Json_util.int_opt_to_json p.model_count
-    ; "content_type", Json_util.string_opt_to_json p.content_type
-    ; "downloaded_bytes", Json_util.int_opt_to_json p.downloaded_bytes
-    ; "endpoint_url", Json_util.string_opt_to_json p.endpoint_url
-    ; "probe_url", Json_util.string_opt_to_json p.probe_url
-    ; "error", Json_util.string_opt_to_json p.error
+    ; "http_status", Json_encode.int_opt p.http_status
+    ; "latency_ms", Json_encode.float_opt p.latency_ms
+    ; "model_count", Json_encode.int_opt p.model_count
+    ; "content_type", Json_encode.string_opt p.content_type
+    ; "downloaded_bytes", Json_encode.int_opt p.downloaded_bytes
+    ; "endpoint_url", Json_encode.string_opt p.endpoint_url
+    ; "probe_url", Json_encode.string_opt p.probe_url
+    ; "error", Json_encode.string_opt p.error
     ; "checked_at", `String p.checked_at
     ]
 ;;
@@ -273,21 +273,21 @@ let probe_to_json (p : probe) : Yojson.Safe.t =
           ; "reachable", `Int p.summary.reachable
           ; "failed", `Int p.summary.failed
           ; "skipped", `Int p.summary.skipped
-          ; "default_runtime_id", Json_util.string_opt_to_json p.summary.default_runtime_id
+          ; "default_runtime_id", Json_encode.string_opt p.summary.default_runtime_id
           ] )
     ; "providers", `List (List.map provider_to_json p.providers)
-    ; "errors", Json_util.json_string_list p.errors
-    ; "observations", Json_util.json_string_list p.observations
-    ; "limitations", Json_util.json_string_list p.limitations
+    ; "errors", Json_encode.string_list p.errors
+    ; "observations", Json_encode.string_list p.observations
+    ; "limitations", Json_encode.string_list p.limitations
     ]
 ;;
 
 let to_json (e : envelope) : Yojson.Safe.t =
   `Assoc
     [ "generated_at", `String e.generated_at
-    ; "refreshed_at_unix", Json_util.float_opt_to_json e.refreshed_at_unix
+    ; "refreshed_at_unix", Json_encode.float_opt e.refreshed_at_unix
     ; "cache_ttl_sec", `Float e.cache_ttl_sec
-    ; "cache_age_sec", Json_util.float_opt_to_json e.cache_age_sec
+    ; "cache_age_sec", Json_encode.float_opt e.cache_age_sec
     ; "cache_hit", `Bool e.cache_hit
     ; "refresh_state", `String (refresh_state_to_string e.refresh_state)
     ; "probe", probe_to_json e.probe

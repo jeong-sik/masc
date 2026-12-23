@@ -27,4 +27,5 @@
   masc_types
   time_compat
   unix
-  yojson))
+  yojson
+  masc.json_encode))

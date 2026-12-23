@@ -2,7 +2,6 @@ module B = Browser_lane
 let command_tool_name = "browser_command"
 open Result.Syntax
 let string value = `String value
-let nullable f = Option.fold ~none:`Null ~some:f
 let required fields key = Option.to_result ~none:("missing " ^ key) (List.assoc_opt key fields)
 let text = function `String value when String.trim value<>"" -> Ok value | _ -> Error "expected nonblank text"
 let text_field fields key = let* value = required fields key in text value
@@ -22,7 +21,7 @@ let list parse = function
   | `List values -> List.fold_left (fun result value -> let* values = result in let* value = parse value in Ok (value::values)) (Ok []) values |> Result.map List.rev
   | _ -> Error "expected array"
 let route_to_json = function
-  | B.Live_route client -> `Assoc ["lane",string "live";"clientId",nullable (fun id -> string (B.client_id_to_string id)) client]
+  | B.Live_route client -> `Assoc ["lane",string "live";"clientId",Json_encode.option (fun id -> string (B.client_id_to_string id)) client]
 let route_of_json value =
   let* fields = Json_decode_fields.object_fields ~context:"browser route" ~required:["lane";"clientId"] value in
   let* lane = text_field fields "lane" in
@@ -168,7 +167,7 @@ let to_json request =
     | Deliver {client_id;id;payload} -> ["operation",string "deliver";"clientId",string (B.client_id_to_string client_id);"id",string id;"payload",payload]
     | Disconnect client_id -> ["operation",string "disconnect";"clientId",string (B.client_id_to_string client_id)]
     | Issue {route;verb;actor;timeout_sec;only_if_idle} -> ["operation",string "issue";"route",route_to_json route;
-        "command",B.verb_json verb;"actor",nullable string actor;"timeout_sec",`Float timeout_sec;"only_if_idle",`Bool only_if_idle] in
+        "command",B.verb_json verb;"actor",Json_encode.option string actor;"timeout_sec",`Float timeout_sec;"only_if_idle",`Bool only_if_idle] in
   `Assoc (("incarnation",string request.incarnation)::fields)
 let of_json value =
   let* fields = Json_decode_fields.object_fields ~context:"worker request" ~required:["incarnation";"operation"]
@@ -287,7 +286,7 @@ type reply = Snapshot_result of Yojson.Safe.t
 let reply_to_json = function
   | Snapshot_result snapshot -> `Assoc ["reply",string "snapshot";"snapshot",snapshot]
   | Download_reply value -> `Assoc ["reply",string "download";"value",Browser_addon_downloads.claim_to_json value]
-  | Poll_result {command;state_id} -> `Assoc ["reply",string "poll";"command",nullable (fun (command:B.issued) ->
+  | Poll_result {command;state_id} -> `Assoc ["reply",string "poll";"command",Json_encode.option (fun (command:B.issued) ->
       `Assoc ["id",string command.id;"command",command.verb_json]) command;"state_id",string state_id]
   | Receipt -> `Assoc ["reply",string "receipt"]
   | Issue_result answer -> `Assoc ["reply",string "issue";"answer",answer_to_json answer]

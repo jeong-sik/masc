@@ -314,7 +314,7 @@ let exact_output_registry_application_to_yojson
     `Assoc
       [ "status", `String "unpublished"
       ; "requires_restart", `Bool false
-      ; "reason", Json_util.string_opt_to_json reason
+      ; "reason", Json_encode.string_opt reason
       ]
   | Exact_output_registry_kept { reason } ->
     (* A restart would not help: boot rebuilds from the same file, which

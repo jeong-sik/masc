@@ -15,4 +15,5 @@
   masc_tool_types
   masc_types
   unix
-  yojson))
+  yojson
+  masc.json_encode))

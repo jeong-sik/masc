@@ -836,9 +836,6 @@ let forecast ~config ~keeper_name =
          })
 ;;
 
-let option_json to_json = function
-  | None -> `Null
-  | Some value -> to_json value
 ;;
 
 let blocks_to_json blocks =
@@ -871,16 +868,16 @@ let carried_to_json (carried : carried) =
     [ "first_atom", `Int carried.first_atom
     ; "kept_atoms", `Int carried.kept_atoms
     ; "transmitted_bytes", `Int carried.transmitted_bytes
-    ; "preamble_bytes", option_json (fun n -> `Int n) carried.preamble_bytes
+    ; "preamble_bytes", Json_encode.option (fun n -> `Int n) carried.preamble_bytes
     ; "origin", Keeper_carried_front.origin_to_json carried.origin
-    ; "counted_tokens", option_json (fun n -> `Int n) carried.counted_tokens
+    ; "counted_tokens", Json_encode.option (fun n -> `Int n) carried.counted_tokens
     ]
 ;;
 
 let place_to_json (place : place) =
   `Assoc
     [ "walks_at", `Int place.walks_at
-    ; "declared_at", option_json (fun n -> `Int n) place.declared_at
+    ; "declared_at", Json_encode.option (fun n -> `Int n) place.declared_at
     ; ( "rest"
       , match place.rest with
         | Keeper_turn_driver.Path_serving -> `Assoc [ "kind", `String "serving" ]
@@ -916,9 +913,9 @@ let candidate_to_json (candidate : candidate) =
             ]
         | Error refusal -> `Assoc [ "error", `String (parts_refusal_to_string refusal) ] )
     ; "history_atoms", `Int candidate.history_atoms
-    ; "carried", option_json carried_to_json candidate.carried
+    ; "carried", Json_encode.option carried_to_json candidate.carried
     ; ( "assembly"
-      , option_json (fun slots -> `List (List.map slot_to_json slots)) candidate.assembly )
+      , Json_encode.option (fun slots -> `List (List.map slot_to_json slots)) candidate.assembly )
     ; "place", place_to_json candidate.place
     ]
 ;;

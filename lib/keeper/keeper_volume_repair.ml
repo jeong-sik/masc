@@ -177,10 +177,10 @@ let receipt_to_yojson receipt =
     ; "started_at", `Float receipt.started_at
     ; "finished_at", `Float receipt.finished_at
     ; "before", Option.fold ~none:`Null ~some:read_result_to_yojson receipt.before
-    ; "backup", Json_util.string_opt_to_json receipt.backup
-    ; "helper_status", Json_util.string_opt_to_json receipt.helper_status
-    ; "helper_output", Json_util.string_opt_to_json receipt.helper_output
-    ; "helper_cleanup", Json_util.string_opt_to_json receipt.helper_cleanup
+    ; "backup", Json_encode.string_opt receipt.backup
+    ; "helper_status", Json_encode.string_opt receipt.helper_status
+    ; "helper_output", Json_encode.string_opt receipt.helper_output
+    ; "helper_cleanup", Json_encode.string_opt receipt.helper_cleanup
     ; "outcome", outcome_to_yojson receipt.outcome
     ]
 ;;

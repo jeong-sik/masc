@@ -48,7 +48,7 @@ let pending_entry_to_yojson
     ; "input", entry.input
     ; "sequence", `Int entry.sequence
     ; "requested_at", `Float entry.requested_at
-    ; "turn_id", Json_util.int_opt_to_json entry.turn_id
+    ; "turn_id", Json_encode.int_opt entry.turn_id
     ; "origin", Keeper_approval_origin.to_yojson entry.origin
     ; ( "request_context"
       , match request_context with
@@ -62,8 +62,8 @@ let pending_entry_to_yojson
       , match entry.observation with
         | Some refusal -> observed_refusal_to_yojson refusal
         | None -> `Null )
-    ; "task_id", Json_util.string_opt_to_json entry.task_id
-    ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+    ; "task_id", Json_encode.string_opt entry.task_id
+    ; "goal_id", Json_encode.string_opt entry.goal_id
       ; "continuation_channel", Keeper_continuation_channel.to_yojson entry.continuation_channel
       ; "summary_status", summary_status_to_yojson entry.summary_status
       ; "exact_attempt", exact_attempt_state_to_yojson entry.exact_attempt
@@ -130,8 +130,8 @@ let persisted_delivery_to_yojson delivery =
     ; "decision", approval_decision_to_yojson delivery.decision
     ; "source", `String (decision_source_to_string delivery.source)
     ; "remember_rule", `Bool delivery.remember_rule
-    ; "rule_expires_at", Json_util.float_opt_to_json delivery.rule_expires_at
-    ; "created_by", Json_util.string_opt_to_json delivery.created_by
+    ; "rule_expires_at", Json_encode.float_opt delivery.rule_expires_at
+    ; "created_by", Json_encode.string_opt delivery.created_by
     ; "grant_consumed", `Bool delivery.grant_consumed
     ; "resolved_at", `Float delivery.resolved_at
     ; "ledger", `String (resolution_ledger_to_string delivery.ledger)

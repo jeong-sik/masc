@@ -92,7 +92,6 @@ let receipt_json kind (cursor:cursor) = `Assoc ["kind",`String kind;"store_id",`
 let failed_json code = `Assoc ["kind",`String "failed";"error",`String (code_to_string code)]
 let coverage_fields Unavailable = ["persistence_failure_history",`String "unavailable";
   "provider_completeness",`String "unknown";"liveness",`String "unknown"]
-let cleanup_json values = `List (List.map (fun value -> `String value) values)
 let envelope schema coverage fields = `Assoc (("schema",`String schema)::coverage_fields coverage @ fields)
 let to_json = function
   | Records page -> envelope "masc.child_content.records.v1" page.coverage
@@ -101,17 +100,17 @@ let to_json = function
           "observation",Child.to_json row.observation]) page.records);
        "next_cursor",cursor_json page.next_cursor;
        "validation",`Assoc ["kind",`String "audited";"through_sequence",`Int page.next_cursor.after_sequence];
-       "cleanup_failures",cleanup_json page.cleanup_failures]
+       "cleanup_failures",Json_encode.string_list page.cleanup_failures]
   | Receivers page -> envelope "masc.child_content.receivers.v1" page.coverage
       ["keeper_name",`String page.keeper_name;"receivers",`List (List.map (fun (entry:entry) ->
         `Assoc ["receiver",receiver_json entry.receiver;"storage",match entry.storage with
           | Audited cursor -> receipt_json "audited" cursor | Failed code -> failed_json code]) page.receivers);
-       "cleanup_failures",cleanup_json page.cleanup_failures]
+       "cleanup_failures",Json_encode.string_list page.cleanup_failures]
   | Hints page -> envelope "masc.child_content.hints.v1" page.coverage
       ["keeper_name",`String page.keeper_name;"hints",`List (List.map (fun (entry:hint_entry) ->
         `Assoc ["receiver",receiver_json entry.receiver;"hint",match entry.hint with
           | Unchecked cursor -> receipt_json "unchecked" cursor | Hint_failed code -> failed_json code]) page.hints);
-       "cleanup_failures",cleanup_json page.cleanup_failures]
+       "cleanup_failures",Json_encode.string_list page.cleanup_failures]
   | Failure page -> envelope "masc.child_content.error.v1" page.coverage
       ["error",`String (code_to_string page.error)]
 

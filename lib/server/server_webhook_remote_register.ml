@@ -963,9 +963,6 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
         ())
 ;;
 
-let string_opt_json = function
-  | Some s -> `String s
-  | None -> `Null
 ;;
 
 let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
@@ -1030,7 +1027,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       [ "supported", `Bool true
       ; "provider", `String "github"
       ; "protocol", `String "github_v1"
-      ; "public_origin", string_opt_json public_origin
+      ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List repos
       ; "credentials", `List (repo_cred @ keeper_creds)
       ; "default_events", `List (List.map (fun s -> `String s) github_default_events)
@@ -1084,7 +1081,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       [ "supported", `Bool true
       ; "provider", `String "linear"
       ; "protocol", `String "linear_v1"
-      ; "public_origin", string_opt_json public_origin
+      ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List []
       ; "credentials", `List credentials
       ; ( "default_events"
@@ -1101,7 +1098,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
                     ; "name", `String t.name
                     ])
                teams) )
-      ; "teams_error", string_opt_json teams_error
+      ; "teams_error", Json_encode.string_opt teams_error
       ]
   | Lane_webhook_config.Masc_v1
   | Lane_webhook_config.Standard_v1
@@ -1117,7 +1114,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
       [ "supported", `Bool false
       ; "provider", `Null
       ; "protocol", `String (Lane_webhook_config.protocol_to_string protocol)
-      ; "public_origin", string_opt_json public_origin
+      ; "public_origin", Json_encode.string_opt public_origin
       ; "repositories", `List []
       ; "credentials", `List []
       ; "default_events", `List []

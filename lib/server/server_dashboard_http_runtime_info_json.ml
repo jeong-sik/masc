@@ -20,9 +20,6 @@ let take = List.take
 
 ;;
 
-let opt_string_json = Json_util.string_opt_to_json
-
-
 let is_hex_commit value =
   let length = String.length value in
   length >= 7
@@ -58,7 +55,7 @@ let opt_commit_equal left right =
   | Some left, Some right -> Some (commit_equal left right)
   | _ -> None
 
-let opt_int_json = Json_util.int_opt_to_json
+let opt_int_json = Json_encode.int_opt
 
 type git_upstream_status =
   { branch : string option

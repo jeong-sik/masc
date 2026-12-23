@@ -108,9 +108,6 @@ let row_tag = "librarian.id_count.v1"
 let sealed_tag = "librarian.id_counts.v2"
 let legacy_header t = `List [ `String header_tag; `Int t.through_seq; `Bool t.lower_bound ]
 
-let time_json = function
-  | Some at -> `Float at
-  | None -> `Null
 ;;
 
 let row_json id c =
@@ -120,7 +117,7 @@ let row_json id c =
     ; `Int c.inserted
     ; `Int c.retracted
     ; `Int c.removed_otherwise
-    ; time_json c.last_retracted_at
+    ; Json_encode.float_opt c.last_retracted_at
     ]
 ;;
 

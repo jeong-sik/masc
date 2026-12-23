@@ -105,7 +105,6 @@ let parse_probe output =
 let decoded = function Video | Audio -> true | Subtitle | Data | Attachment | Unknown -> false
 let kind_name = function Video -> "video" | Audio -> "audio" | Subtitle -> "subtitle"
   | Data -> "data" | Attachment -> "attachment" | Unknown -> "unknown"
-let option_json encode = function Some value -> encode value | None -> `Null
 let int_json n = `Int n
 let float_json n = `Float n
 let string_json s = `String s
@@ -115,14 +114,14 @@ let command_json command = `Assoc
 let to_yojson t =
   let streams = List.map (fun s -> `Assoc
     ["index",`Int s.index; "kind",`String (kind_name s.kind);
-     "codec",option_json string_json s.codec; "duration_seconds",option_json float_json s.duration_seconds;
-     "width",option_json int_json s.width; "height",option_json int_json s.height;
-     "channels",option_json int_json s.channels; "sample_rate",option_json int_json s.sample_rate]) t.streams in
+     "codec",Json_encode.option string_json s.codec; "duration_seconds",Json_encode.option float_json s.duration_seconds;
+     "width",Json_encode.option int_json s.width; "height",Json_encode.option int_json s.height;
+     "channels",Json_encode.option int_json s.channels; "sample_rate",Json_encode.option int_json s.sample_rate]) t.streams in
   let indices predicate = t.streams |> List.filter (fun s -> predicate s.kind)
     |> List.map (fun s -> `Int s.index) in
   `Assoc ["media_type",`String "video/mp4"; "bytes",`Int t.source_bytes;
     "sha256",`String t.source_sha256; "format_name",`String t.format_name;
-    "duration_seconds",option_json float_json t.duration_seconds; "streams",`List streams;
+    "duration_seconds",Json_encode.option float_json t.duration_seconds; "streams",`List streams;
     "decoded_stream_indices",`List (indices decoded);
     "uninspected_stream_indices",`List (indices (fun kind -> not (decoded kind)));
     "audio_present",`Bool (List.exists (fun s -> s.kind = Audio) t.streams);

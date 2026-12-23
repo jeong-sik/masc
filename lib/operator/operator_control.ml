@@ -148,7 +148,7 @@ let execute_keeper_recover (ctx : 'a context) (request : action_request) =
       (`Assoc
         [
           ("recovered", `Bool recovered);
-          ( "skipped_reason", Json_util.string_opt_to_json skipped_reason );
+          ( "skipped_reason", Json_encode.string_opt skipped_reason );
           ("before", before_diagnostic);
           ("after", after_diagnostic);
           ("down", down_result);

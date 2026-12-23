@@ -212,7 +212,7 @@ let check_shell_republication trigger () =
 ;;
 
 let shell_costing cost =
-  `Assoc [ "scorecard_24h", `Assoc [ "cost_24h_usd", Json_util.float_opt_to_json cost ] ]
+  `Assoc [ "scorecard_24h", `Assoc [ "cost_24h_usd", Json_encode.float_opt cost ] ]
 ;;
 
 let shell_cost shell =

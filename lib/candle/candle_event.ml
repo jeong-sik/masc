@@ -118,12 +118,7 @@ let kind = function
   | Payout_failed _ -> "payout_failed"
 ;;
 
-let nullable_text = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
-
-let text_list ids = `List (List.map (fun id -> `String id) ids)
 
 let status_text = function
   | Todo -> "todo"
@@ -142,7 +137,7 @@ let completed_at_json = function
 
 let found_detail_fields (found : task_found) =
   [ "title", `String found.title
-  ; "assignee", nullable_text found.assignee
+  ; "assignee", Json_encode.string_opt found.assignee
   ; "status", `String (status_text found.status)
   ; "completed_at", completed_at_json found.status
   ]
@@ -158,9 +153,9 @@ let fragment_fields (fragment : task_fragment) =
   let keeper_state, keeper_name = match fragment.keeper with
     | Keeper_name name -> "keeper", Some name | Not_keeper name -> "not_keeper", Some name
     | No_assignee -> "unassigned", None | Keeper_unknown -> "unknown", None in
-  ["title", nullable_text fragment.title; "assignee_state", `String assignee_state;
-   "assignee", nullable_text assignee; "status", status; "completed_at", completed_at;
-   "keeper_state", `String keeper_state; "keeper", nullable_text keeper_name]
+  ["title", Json_encode.string_opt fragment.title; "assignee_state", `String assignee_state;
+   "assignee", Json_encode.string_opt assignee; "status", status; "completed_at", completed_at;
+   "keeper_state", `String keeper_state; "keeper", Json_encode.string_opt keeper_name]
 
 let lookup_fields task_id : task_lookup -> (string * Yojson.Safe.t) list = function
   | Found found -> ["task_id", `String task_id; "state", `String "found"] @ found_detail_fields found
@@ -177,7 +172,7 @@ let keeper_observation_json (task_id, observation) =
     | Not_keeper name -> "not_keeper", Some name
     | No_assignee -> "unassigned", None
     | Keeper_unknown -> "unknown", None in
-  `Assoc ["task_id", `String task_id; "state", `String state; "name", nullable_text name]
+  `Assoc ["task_id", `String task_id; "state", `String state; "name", Json_encode.string_opt name]
 ;;
 
 let unattributed_reason_text = function
@@ -199,10 +194,10 @@ let candidate_fields (c : candidate_observation) =
   ; "request_id", `String c.request_id
   ; "verification_run_id", `String c.verification_run_id
   ; "tasks", `List (List.map (fun (task_id, lookup) -> `Assoc (lookup_fields task_id lookup)) c.tasks)
-  ; "candidate_task_ids", text_list c.candidate_task_ids
-  ; "candidate_keepers", text_list c.candidate_keepers
+  ; "candidate_task_ids", Json_encode.string_list c.candidate_task_ids
+  ; "candidate_keepers", Json_encode.string_list c.candidate_keepers
   ; "candidate_task_keepers", `List (List.map (fun (task_id, keeper) ->
-      `Assoc ["task_id", `String task_id; "keeper", nullable_text keeper]) c.candidate_task_keepers)
+      `Assoc ["task_id", `String task_id; "keeper", Json_encode.string_opt keeper]) c.candidate_task_keepers)
   ]
 
 let body_fields : body -> (string * Yojson.Safe.t) list = function
@@ -217,7 +212,7 @@ let body_fields : body -> (string * Yojson.Safe.t) list = function
     ; "criterion_revision", `String s.criterion_revision
     ; "passed_at", Candle_time.to_yojson s.passed_at
     ; "goal_created_at", Candle_time.to_yojson s.goal_created_at
-    ; "due_date", nullable_text s.due_date
+    ; "due_date", Json_encode.string_opt s.due_date
     ; "title", `String s.title
     ; "measure", Goal_measure.to_yojson s.measure
     ; "procedure", `String s.procedure

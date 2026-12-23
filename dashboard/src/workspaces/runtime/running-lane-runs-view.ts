@@ -39,20 +39,9 @@ export const LANE_RUNS_RUNTIME_NOTE = '런타임은 run 이 끝나면 적힙니�
 export const NO_REQUESTER = '—'
 
 function exactRequester(run: ExactLaneRunSummary): string | null {
-  switch (run.lane) {
-    // These register a run under the Keeper that asked.
-    case 'librarian_exact':
-    case 'hitl_auto_judge':
-    case 'board_attention_exact':
-      return run.actor
-    // The curator keeps no run record (Lane_run_identity), so the list holds
-    // none of its runs; a row would carry the actor as it came.
-    case 'workspace_curator_exact':
-      return run.actor
-    // Its actor is the installation's path, which names no requester.
-    case 'candle_appraiser':
-      return null
-  }
+  // The appraiser's actor is the installation's path, which names no requester.
+  // The other lanes register a run under the Keeper that asked.
+  return run.lane === 'candle_appraiser' ? null : run.actor
 }
 
 function runningRow(run: LaneRunSummary): RunningLaneRunRow {

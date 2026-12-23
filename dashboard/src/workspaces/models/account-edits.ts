@@ -125,11 +125,12 @@ export function disconnectAccount({ name, label }: ModelAccount, agreedOn: strin
     title: { ko: `「${label}」 계정 연결 끊기`, en: `Disconnect “${label}”` },
     says: { ko: `「${label}」 계정의 연결을 끊었습니다.`, en: `Disconnected “${label}”.` },
     gone: { ko: '그 사이에 설정이 바뀌어 연결을 끊지 않았습니다. 다시 확인하세요.', en: 'The settings changed meanwhile, so it was not disconnected. Look again.' },
+    held: { ko: `「${label}」 계정은 이미 연결이 끊겨 있습니다.`, en: `“${label}” was already disconnected.` },
     isUndrawn: true,
     draw: (settings) => {
-      if (agreedOn !== null && settings.revision !== agreedOn) return null
       const isIt = (account: ModelAccount): boolean => account.name === name
-      if (!settings.services.some(({ accounts }) => accounts.some(isIt))) return null
+      if (!settings.services.some(({ accounts }) => accounts.some(isIt))) return settings
+      if (agreedOn !== null && settings.revision !== agreedOn) return null
       return {
         ...settings,
         services: settings.services.map((service) => ({ ...service, accounts: service.accounts.filter((account) => !isIt(account)) })),

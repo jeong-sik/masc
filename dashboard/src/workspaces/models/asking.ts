@@ -27,6 +27,9 @@ export interface Asking {
   readonly close: () => void
 }
 
+/** Whether answers are still to come. Asking once more would call every model twice. */
+export const isAsking = ({ asked }: Asking): boolean => asked !== null && asked.end === null
+
 /** The steps of an order that can be asked, each with its own number in the order. The server has said already why it goes past another one. */
 export const stepsToAsk = ({ name, steps }: ModelOrder): readonly CheckedStep[] =>
   steps.flatMap((step, at): readonly CheckedStep[] => (step.refusal ? [] : [{ body: stepBody(step), place: { kind: 'order', name, step: at } }]))

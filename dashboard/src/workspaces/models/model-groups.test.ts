@@ -1,0 +1,24 @@
+import { expect, it } from 'vitest'
+import { makeAccount, makeOffer, makeService, makeSettings } from '../../test-support/model-settings'
+import type { ListedModel } from './connect/listed-models'
+import type { Listings } from './listings'
+import { groupsFor, type ModelRow } from './model-groups'
+
+const model = (name: string, over: Partial<ListedModel> = {}): ListedModel =>
+  ({ model: name, window: 200_000, takesTools: true, takesImages: null, efforts: null, thinkingSwitch: false, ...over })
+const accounts = ['a', 'b'].map((name, place) => makeAccount(name, place, { listsModels: true }))
+const settings = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('unsized', { window: null })] })] })
+const heard = (...models: readonly (readonly ListedModel[])[]): Listings =>
+  new Map(models.map((listed, index) => [accounts[index]?.name ?? '', { kind: 'listed', models: listed }]))
+const rows = (listings: Listings): readonly ModelRow[] =>
+  groupsFor(settings, listings, '', ['order']).flatMap((group) => group.rows).flatMap((row) => (row.kind === 'model' ? [row] : []))
+
+it('lists a model once that two accounts have, with both of them and the size either says', () => {
+  const found = rows(heard([model('nova', { window: null })], [model('nova', { window: 128_000 }), model('sol')])).filter((row) => row.model === 'nova')
+  expect(found).toMatchObject([{ window: 128_000, listed: { window: 128_000 }, foundOn: ['a', 'b'] }])
+  expect(rows(heard([model('nova')], [])).find((row) => row.model === 'nova')?.foundOn).toEqual(['a'])
+})
+
+it('takes the size of a model its service lists without one from the account that says it', () => {
+  expect(rows(heard([model('unsized', { window: 262_144 })])).filter((row) => row.model === 'unsized')).toMatchObject([{ window: 262_144, listed: { window: 262_144 } }])
+})

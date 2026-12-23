@@ -424,11 +424,27 @@ describe('Keeper Config → Slack 손님 (SlackGuestsCard)', () => {
     expect(shellToasts.value).toHaveLength(0)
   })
 
-  it.each(['lost', 'partial'] as const)('reads the saved reference after a %s issue response without issuing again', async failure => {
+  it.each([
+    ['guest_path_patch_not_saved', '서버 로그'],
+    ['guest_invitation_reference_failed', '초대 관리 ID'],
+  ])('shows the reason when %s confirms that issuance stopped', async (code, reason) => {
+    const { sent } = guestServer({ code: () => jsonResp({ code, error: 'issuance refused' }, 500) })
+    const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)
+    await view.findByTestId('slack-guest-empty')
+    fireEvent.click(button(view.container, 'take-code')!)
+    expect((await view.findByTestId('slack-guest-banner')).textContent).toContain(reason)
+    expect(button(view.container, 'take-code')?.disabled).toBe(false)
+    expect(button(view.container, 'copy-code')).toBeNull()
+    expect(view.queryByTestId('slack-invitation')).toBeNull()
+    expect(sent.map(r => r.method)).toEqual(['GET', 'POST'])
+  })
+
+  it.each(['lost', 'partial', 'unclassified 500'] as const)('reads the saved reference after a %s issue response without issuing again', async failure => {
     const invitations: typeof pending[] = []
     const { sent } = guestServer({ invitations, code: () => {
       invitations.push(pending)
       if (failure === 'lost') throw new TypeError('connection closed')
+      if (failure === 'unclassified 500') return jsonResp({ error: 'upstream response lost' }, 500)
       return jsonResp({ code: issued.code, expires_at_ms: future })
     } })
     const view = render(html`<${SlackGuestsCard} keeperName="sangsu" />`)

@@ -9923,9 +9923,18 @@ let test_wave4_layer3_wire_codecs () =
                 }
               ],
               "shadows": [],
-              "rejections": []
+              "rejections": [
+                { "sourceId": "workspace", "packageId": "notes", "kind": "DOCUMENT_REJECTED",
+                  "diagnostics": ["SKILL.md name \"note\" does not match directory \"notes\""] },
+                { "sourceId": "workspace", "packageId": "locked", "kind": "DOCUMENT_UNREADABLE",
+                  "diagnostics": [] }
+              ]
             }}}|}))
   in
+  Alcotest.(check (list string)) "a rejected Skill says why"
+    [ {|notes: SKILL.md name "note" does not match directory "notes"|}
+    ; "locked: document_unreadable" ]
+    sk_snap.rejections;
   Alcotest.(check int) "skills surface count" 1 (List.length sk_snap.surfaces);
   Alcotest.(check bool) "reference_json has the published shape" true
     ((List.hd sk_snap.surfaces).reference_json

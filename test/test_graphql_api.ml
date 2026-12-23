@@ -4684,6 +4684,38 @@ let test_skills_query () =
   Alcotest.(check bool) "a catalog member" true
     (List.mem typename [ "SkillCatalogReady"; "SkillCatalogUnready" ])
 
+(* A Skill whose SKILL.md the catalog refused is listed with the sentence that
+   says what to fix. *)
+let test_a_rejected_skill_says_why () =
+  with_workspace @@ fun ~base_path ~config ->
+  let folder = Filename.concat base_path "skills/directory-name" in
+  mkdir_p folder;
+  write_raw (Filename.concat folder "SKILL.md")
+    "---\nname: declared-name\ndescription: A Skill in the wrong folder.\n---\nbody";
+  (match
+     Masc.Server_skill_snapshot_runtime.refresh_from_observation ~base_path
+       (Runtime.config_observation
+          ~path:(Filename.concat base_path "runtime.toml")
+          "[skills]\n\
+           resource-read-max-bytes = 16384\n\n\
+           [[skills.sources]]\n\
+           id = \"workspace\"\n\
+           anchor = \"base-path\"\n\
+           path = \"skills\"\n\
+           access = \"read-write\"\n")
+   with
+   | Ok _ -> ()
+   | Error error ->
+       Alcotest.fail (Masc.Server_skill_snapshot_runtime.error_to_string error));
+  let open Yojson.Safe.Util in
+  Alcotest.(check string) "the refused document and its reason"
+    {|[{"sourceId":"workspace","packageId":"directory-name","kind":"DOCUMENT_REJECTED","diagnostics":["SKILL.md name \"declared-name\" does not match directory \"directory-name\""]}]|}
+    (exec_ok ~config ~allow_mutations:false
+       "{ skills { ... on SkillCatalogReady { rejections { sourceId packageId \
+        kind diagnostics } } } }"
+     |> member "data" |> member "skills" |> member "rejections"
+     |> Yojson.Safe.to_string)
+
 (* 17. Query.runtimeDefaults returns the live immutable snapshot without
        raising when uninitialized, and RBAC denies Player on all 3 Wave 3 fields. *)
 let test_runtime_defaults_query () =
@@ -13791,7 +13823,10 @@ let () =
             `Quick test_provider_accounts_query
         ] )
     ; ( "skills"
-      , [ test_case "answers with a catalog member" `Quick test_skills_query ] )
+      , [ test_case "answers with a catalog member" `Quick test_skills_query
+        ; test_case "a rejected Skill says why" `Quick
+            test_a_rejected_skill_says_why
+        ] )
     ; ( "keeperLateApprovalAttempts"
       , [ test_case "Admin lists the attempts and a Player is refused"
             `Quick test_keeper_late_approval_attempts_query

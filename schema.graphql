@@ -8828,6 +8828,7 @@ type SkillRejection {
   sourceId: String!
   packageId: String
   kind: SkillRejectionKind!
+  diagnostics: [String!]!
 }
 
 enum SkillRejectionKind {

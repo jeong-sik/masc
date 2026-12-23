@@ -89,6 +89,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { mapRelayAgentStatus } from './runtime-relay'
+import { SkillRejections, type SkillRejectionRow } from './skill-rejections'
 import { ToolCallsPanel, loadToolCalls } from './tool-calls'
 import {
   TOOL_BOUNDARIES,
@@ -365,7 +366,7 @@ interface SkillsApiPayload {
   readonly snapshot?: {
     readonly snapshot_revision: string
     readonly skills: readonly SkillSummaryItem[]
-    readonly rejections?: readonly unknown[]
+    readonly rejections: readonly SkillRejectionRow[]
   }
 }
 
@@ -404,6 +405,7 @@ const toolsTabSkillsQuery = graphql`
           sourceId
           packageId
           kind
+          diagnostics
         }
       }
       ... on SkillCatalogUnready {
@@ -1227,6 +1229,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                 )}
               />
             </div>
+            ${skillsObs.kind === 'value' && html`
+              <${SkillRejections} rows=${skillsObs.data.snapshot?.rejections ?? []} />
+            `}
             ${skillsObs.kind === 'failed'
               ? html`<div className="ap-error" role="alert">스킬 목록 조회 실패: ${skillsObs.error.message}</div>`
               : skillsList.length === 0

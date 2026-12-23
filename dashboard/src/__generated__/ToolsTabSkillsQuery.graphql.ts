@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<8896d9db0449cadc86cc71c72daae434>>
- * @relayHash c274d7531f4f4d6fe00b810a9abdc2e3
+ * @generated SignedSource<<de8b645fac9487eb82e48c8b8cfdaeaf>>
+ * @relayHash 6ffad6b6145e444c86b1e24d12c6c356
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID a788749d7056f2f980a7497edc0446d6214c7c86cadd3d46dfd5015d18c711da
+// @relayRequestID 064d60eb217e510c3d7bf2c837defe8a0b684547ca85457e5ba0b6351a5e8b3a
 
 import { ConcreteRequest } from 'relay-runtime';
 export type SkillCatalogUnreadyState = "INVALID_WORKSPACE" | "NOT_REGISTERED" | "UNINITIALIZED" | "%future added value";
@@ -18,6 +18,7 @@ export type ToolsTabSkillsQuery$data = {
   readonly skills: {
     readonly __typename: "SkillCatalogReady";
     readonly rejections: ReadonlyArray<{
+      readonly diagnostics: ReadonlyArray<string>;
       readonly kind: SkillRejectionKind;
       readonly packageId: string | null | undefined;
       readonly sourceId: string;
@@ -202,6 +203,13 @@ v4 = [
                 "kind": "ScalarField",
                 "name": "kind",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "diagnostics",
+                "storageKey": null
               }
             ],
             "storageKey": null
@@ -246,16 +254,16 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "c274d7531f4f4d6fe00b810a9abdc2e3",
-    "id": "a788749d7056f2f980a7497edc0446d6214c7c86cadd3d46dfd5015d18c711da",
+    "cacheID": "6ffad6b6145e444c86b1e24d12c6c356",
+    "id": "064d60eb217e510c3d7bf2c837defe8a0b684547ca85457e5ba0b6351a5e8b3a",
     "metadata": {},
     "name": "ToolsTabSkillsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabSkillsQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
+    "text": "query ToolsTabSkillsQuery {\n  skills {\n    __typename\n    ... on SkillCatalogReady {\n      snapshotRevision\n      surfaces {\n        __typename\n        ... on SkillInstructionSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          bodyBytes\n        }\n        ... on SkillUnavailableSurface {\n          reference {\n            identity {\n              sourceId\n              packageId\n              name\n            }\n            contentRevision\n          }\n          error\n        }\n      }\n      rejections {\n        sourceId\n        packageId\n        kind\n        diagnostics\n      }\n    }\n    ... on SkillCatalogUnready {\n      state\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6aa5630fa6c6a32437bf9164636a3210";
+(node as any).hash = "4dd0f8ae048385396ae7497f068feaba";
 
 export default node;

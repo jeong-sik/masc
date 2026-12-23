@@ -171,9 +171,9 @@ val fold_spans :
 
     [start], [wants] and [f] run in the blocking worker while the other readers
     wait, and are run again from [start] when the ledger moves under the read:
-    keep the accumulator immutable and use no Eio or other effects. A step that can refuse a row
-    carries the refusal in its accumulator; it says nothing about the
-    index. *)
+    keep the accumulator immutable and use no Eio or other effects.
+    A caller exception propagates without invalidating the index.
+    A step that can refuse a row carries the refusal in its accumulator. *)
 
 val by_execution_ids :
   store:Dated_jsonl.t ->

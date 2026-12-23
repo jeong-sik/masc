@@ -1443,8 +1443,8 @@ let tool_in_row_start start =
   | exception Yojson.Json_error _ -> None
 ;;
 
-(* The selector and projection are supplied by the caller. Their failures
-   say nothing about the ledger and must never trigger an index rebuild. *)
+(* Failures in the caller's initializer, selector or projection say
+   nothing about the ledger and must never trigger an index rebuild. *)
 exception Projection_raised of exn * Printexc.raw_backtrace
 
 let[@inline] project f =
@@ -1678,7 +1678,7 @@ let fold_spans ~store ~start ~wants ~f =
   in
   let* folded = with_index ~store ~read:(fun ~files index ->
     let* ledger_from = select_oldest_ts index in
-    let spans, init = start ~ledger_from in
+    let spans, init = project (fun () -> start ~ledger_from) in
     match List.find_map refused spans with
     (* A window that cannot be read says nothing about the index, and an
        [Error] of this read would delete it. *)

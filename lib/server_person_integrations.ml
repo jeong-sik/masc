@@ -42,8 +42,13 @@ let models_of (config : Runtime_schema.config) provider =
         (fun (step : Runtime_model_services.first_step) -> step.model)
         row.first_step)
   in
+  (* What a model takes is asked of each account in the config. A person's
+     account runs as this provider, whatever other accounts the service has. *)
   let { Runtime_model_offers.models; unknown_model_efforts = _ } =
-    Runtime_model_offers.of_service (Llm_provider.Catalog_snapshot.current ()) config service
+    Runtime_model_offers.of_service
+      (Llm_provider.Catalog_snapshot.current ())
+      { config with providers = [ provider ] }
+      service
   in
   let first, others =
     models
@@ -181,11 +186,17 @@ let start_lines ~base_path =
     ]
 ;;
 
+let read ~base_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Result.map of_config (Server_runtime_setup_actions.config ~base_path))
+;;
+
 let path = "/api/v1/auth/integrations"
 
 let answer ~base_path =
-  match Server_runtime_setup_actions.config ~base_path with
+  match read ~base_path with
   | Error error ->
     R.json R.Service_unavailable_503 [ "error", `String (Server_runtime_setup_actions.error_message error) ]
-  | Ok config -> R.json R.Ok_200 [ "integrations", `List (List.map integration_json (of_config config)) ]
+  | Ok integrations ->
+    R.json R.Ok_200 [ "integrations", `List (List.map integration_json integrations) ]
 ;;

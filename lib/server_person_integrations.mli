@@ -45,6 +45,12 @@ type integration =
     and HTTP API-key providers allowed by {!Runtime_account_runtime.http_provider_takes_key}. *)
 val of_config : Runtime_schema.config -> integration list
 
+(** {!of_config} of the runtime.toml of [base_path]. It runs on the I/O pool:
+    it reads files, and what each model takes is worked out for every account a
+    person may connect. *)
+val read :
+  base_path:string -> (integration list, Server_runtime_setup_actions.error) result
+
 (** What a start of the routes of people says once about the providers a
     person signs in to. *)
 type start_note =

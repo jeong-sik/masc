@@ -56,7 +56,7 @@ let integration_of (i : P.integration) : integration =
 ;;
 
 let load ~base_path =
-  match Server_runtime_setup_actions.config ~base_path with
-  | Error error -> Error (Server_runtime_setup_actions.error_message error)
-  | Ok config -> Ok (List.map integration_of (P.of_config config))
+  P.read ~base_path
+  |> Result.map (List.map integration_of)
+  |> Result.map_error Server_runtime_setup_actions.error_message
 ;;

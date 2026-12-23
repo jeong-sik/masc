@@ -135,6 +135,29 @@ let test_wake_carries_the_receipt_origin () =
     check int "a second notify of the same receipt adds no row" 1
       (List.length (pending config)))
 
+let test_repeated_hint_keeps_operator_priority () =
+  with_workspace (fun config _ _ ->
+    retain config (receipt "prioritized");
+    notify config;
+    let original = only_selection config in
+    let base_path = config.Workspace.base_path in
+    ignore (get (Keeper_registry_event_queue.reprioritize_pending_result
+      ~base_path keeper_name ~selection:original ~urgency:Keeper_event_queue.Low));
+    let changed = only_selection config in
+    check bool "a stale selection cannot acknowledge the changed source" true
+      (Result.is_error
+         (Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name
+            ~selection:original));
+    notify config;
+    check int "renotification cannot append a competing urgent copy" 1 (List.length (pending config));
+    let after = only_selection config in
+    check bool "the producer preserves the chosen priority" true
+      (after.source.urgency = Keeper_event_queue.Low);
+    check int64 "retry kept the exact selection" changed.admitted_revision after.admitted_revision;
+    check bool "the same arrival stays pending" true (Keeper_event_queue_state.same_entry changed after);
+    check int "the result remains unread" 1
+      (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config))))
+
 let test_confirmed_receipts_define_every_lookup () =
   let module Outbox = Keeper_client_tool_outbox in
   with_workspace (fun config _ _ ->
@@ -152,6 +175,13 @@ let test_confirmed_receipts_define_every_lookup () =
     send 2 "unconfirmed";
     let frontier = Outbox.close_delivery_frontier producer in
     let ids = Outbox.receipt_ids frontier in
+    let committed = get (Outbox.inspect_committed ~base_path:config.Workspace.base_path ~keeper_name) in
+    let filenames =
+      List.map (fun (path, status) ->
+        get status;
+        Filename.remove_extension (Filename.basename path)) committed
+    in
+    check (list string) "frontier follows the committed filenames" filenames ids;
     check (list string) "host and reloaded snapshot order agree" ids
       (Outbox.receipt_ids (snapshot config));
     let filtered = Outbox.retain_confirmed_calls frontier ~call_ids:["confirmed"] in
@@ -638,6 +668,8 @@ let () =
         test_receipt_carrier_has_independent_held_identity;
       test_case "restart discovery is durable and deduplicated" `Quick test_restart_discovers_and_deduplicates;
       test_case "the wake carries the receipt's origin" `Quick test_wake_carries_the_receipt_origin;
+      test_case "repeated notification keeps the priority of the same receipt" `Quick
+        test_repeated_hint_keeps_operator_priority;
       test_case "confirmed calls restrict lookup and ACK together" `Quick
         test_confirmed_receipts_define_every_lookup;
       test_case "provider failure retries result delivery until exact ACK" `Quick test_failed_turn_can_be_notified_again;

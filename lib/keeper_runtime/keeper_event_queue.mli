@@ -510,10 +510,10 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     Urgency remains part of the queue identity. *)
 
 val admission_identity_equal : stimulus -> stimulus -> bool
-(** Match a direct or routing-pending Board delivery, or a [Patchbay_event],
-    by its event identity regardless of the urgency assigned by this producer.
-    An existing row owns its urgency. Other payloads use
-    {!stimulus_identity_equal}. *)
+(** A producer retry preserves the existing urgency of a Board signal,
+    routing-pending Board delivery, Patchbay event, fork result, check-run
+    result or tool result. Other payloads use {!stimulus_identity_equal}.
+    Selection and acknowledgement still check the exact queue identity. *)
 
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an

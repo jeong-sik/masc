@@ -123,8 +123,9 @@ export function StepEditor(props: StepEditorProps) {
   const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
   const edit = drafts.length > 0 ? props.edit(ready) : null
-  // What moves a step, or takes it out, is saved with the press. Until something is chosen there is nothing to save or to cancel.
-  const isUntouched = !many && (drafts === begun || (unfinished.length === 0 && edit !== null && isHeldBy(stored, edit)))
+  // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
+  // have what is chosen. What a person has begun to say of a model is not in it until all of it is said.
+  const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 

@@ -115,7 +115,11 @@ export interface SaveLine {
    * told of the save before.
    */
   save(edit: Edit, isHeard?: () => boolean, last?: NotSaved | null): Promise<Outcome>
-  takeBack(): Promise<Outcome>
+  /**
+   * Takes the last save back. When somebody has changed the same since, that is `overtaken`, which asks. `isAgreed` is the
+   * yes to that question: pressing Undo once more is not.
+   */
+  takeBack(isAgreed?: boolean): Promise<Outcome>
   /** Takes in a settings file that was changed outside MASC. */
   readFile(): Promise<Outcome>
   /**
@@ -312,11 +316,12 @@ export function createSaveLine(server: LineServer): SaveLine {
         else if (edit.held) undo.value = { onto: null, warnings: [], changes: [], before: {}, after: {}, ...line }
       })
     },
-    takeBack() {
+    takeBack(isAgreed = false) {
       const kept = undo.peek()
       if (kept === null || now.peek() !== null) return Promise.resolve(failed())
       const last = { ...kept, isShown: true }
       undo.value = last
+      if (last.outcome?.kind === 'overtaken' && !isAgreed) return Promise.resolve(last.outcome)
       const grounds = [last.after, ...groundsOf(last.outcome)]
       const draw = (): Writing => ({ changes: last.changes, drawn: null, wanted: last.before })
       return alone({ kind: 'take_back', isUnheard: false }, (isOver) => write(isOver, partsOf(last.edit), grounds, draw), (written) => {

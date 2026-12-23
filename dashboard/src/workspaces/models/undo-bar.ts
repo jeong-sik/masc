@@ -1,9 +1,9 @@
 /** What was just saved, and the way back, which stays in the head of the screen until the next save. It says it too when a save takes long. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
-import { isNonEditableKeyCode } from '../../lib/keyboard'
+import { isNonEditableKeyCode, preventRepeatedEnter } from '../../lib/keyboard'
 import { ShellIcon } from '../../shell/icons'
 import { dropsSaid } from './context-drop'
 import type { ModelSettings } from './model-types'
@@ -79,6 +79,20 @@ function TakeBack({ size, name }: { readonly size: string; readonly name?: strin
   `
 }
 
+/** The yes to the question whether to take it back over what somebody else has changed. */
+function TakeBackAnyway() {
+  const { canChange } = useModels()
+  return html`
+    <button
+      type="button" className="btn-ghost btn-sm" aria-disabled=${!canChange}
+      onClick=${({ detail }: MouseEvent) => {
+        // The second click of a double one was for the button that stood here before the question.
+        if (canChange && detail < 2) void modelsLine.takeBack(true)
+      }}
+    >${say('그래도 되돌리기', 'Take it back anyway')}</button>
+  `
+}
+
 /** The way back in the head of the screen. */
 export function WayBack() {
   const undo = modelsLine.undo.value
@@ -87,10 +101,16 @@ export function WayBack() {
   return html`<${TakeBack} size="" name=${say(`되돌리기: ${ko}`, `Undo: ${en}`)} />`
 }
 
+/** The question has the focus when the button that was pressed for it is gone. The yes is the next stop, and not under the same key. */
+function takeFocus(question: HTMLElement | null) {
+  if (document.activeElement === document.body) question?.focus({ preventScroll: true })
+}
+
 function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) {
   const { stored } = useModels()
   const [isHeld, setIsHeld] = useState(false)
   const { outcome, warnings } = undo
+  const isAsked = out === null && outcome?.kind === 'overtaken'
   useEffect(() => {
     const ms = shownFor(undo)
     if (ms === null || isHeld || out !== null) return
@@ -101,19 +121,26 @@ function Line({ undo, out }: { readonly undo: Undo; readonly out: Out | null }) 
     <div
       className="mdl-undo" data-testid="models-undo"
       onPointerEnter=${() => setIsHeld(true)} onPointerLeave=${() => setIsHeld(false)}
-      onFocus=${() => setIsHeld(true)} onBlur=${() => setIsHeld(false)}
+      onFocus=${() => setIsHeld(true)} onBlur=${() => setIsHeld(false)} onKeyDown=${preventRepeatedEnter}
     >
       <div>
-        <p>${out ? lateWords(out) : sentenceOf(stored, undo)}</p>
+        <p ref=${isAsked ? takeFocus : undefined} tabIndex=${isAsked ? -1 : undefined}>${out ? lateWords(out) : sentenceOf(stored, undo)}</p>
         ${warnings.length > 0 && html`<p className="mdl-hint">${outcome?.kind === 'saved' ? say('다만:', 'But:') : say('저장했습니다. 다만:', 'Saved, but:')} ${warnings.join(' ')}</p>`}
       </div>
-      ${isUnheard(out) ? html`<${ReadAgain} />` : canBeTakenBack(undo) && html`<${TakeBack} size="btn-sm" />`}
+      ${isUnheard(out)
+        ? html`<${ReadAgain} />`
+        : isAsked ? html`<${TakeBackAnyway} />` : canBeTakenBack(undo) && html`<${TakeBack} size="btn-sm" />`}
       <button type="button" className="mdl-close" aria-label=${say('닫기', 'Close')} onClick=${modelsLine.dismissUndo}>
         <${ShellIcon} name="x" size=${13} />
       </button>
     </div>
   `
 }
+
+/** Whether a key is for what is open over the screen, as it is for the other keys of the app. */
+const isForWhatIsOpen = ({ target }: KeyboardEvent): boolean =>
+  document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+  || (target instanceof Element && target.closest('[role="menu"], [role="listbox"], [role="dialog"]') !== null)
 
 export function UndoBar() {
   const out = modelsLine.now.value
@@ -123,7 +150,7 @@ export function UndoBar() {
   useEffect(() => {
     if (!hasKey) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !isNonEditableKeyCode(event, 'KeyU')) return
+      if (event.repeat || !isNonEditableKeyCode(event, 'KeyU') || isForWhatIsOpen(event)) return
       event.preventDefault()
       void modelsLine.takeBack()
     }

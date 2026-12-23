@@ -1051,9 +1051,15 @@ command = "vibe-acp"
       (Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
       [ Runtime_account_home_layout.clients_dir; "claude" ]
   in
-  sign_in (Filename.concat kept "bobs") ~person:"bob";
-  let connections = read "modelConnections" (answer ~query:connections_query config) in
-  let found source =
+  let older = Filename.concat kept "older-bob" in
+  let newer = Filename.concat kept "bobs" in
+  sign_in older ~person:"bob";
+  sign_in newer ~person:"bob";
+  Unix.utimes older 1. 1.;
+  Unix.utimes newer 2. 2.;
+  let read_now () = read "modelConnections" (answer ~query:connections_query config) in
+  let connections = read_now () in
+  let found ?(connections = connections) source =
     connections
     |> member "found"
     |> to_list
@@ -1068,6 +1074,14 @@ command = "vibe-acp"
   check (list json) "a login made here that nothing uses"
     [ parsed {|["claude-code", "bobs", null, "bob@example.com", []]|} ]
     (found "KEPT_LOGIN");
+  (* The client itself is signed in as the person of those folders now. *)
+  sign_in (folder "bobs own") ~person:"bob";
+  set "CLAUDE_CONFIG_DIR" (Some (folder "bobs own")) (fun () ->
+    let connections = read_now () in
+    check (list json) "the login of a client that no account has"
+      [ parsed {|["claude-code", null, null, "bob@example.com", []]|} ]
+      (found ~connections "OWN_LOGIN");
+    check (list json) "is not offered a second time" [] (found ~connections "KEPT_LOGIN"));
   check (list json) "a key of the environment, once, unless an account has it"
     [ parsed {|["glm-coding", null, "ZAI_API_KEY", null, []]|}
     ; parsed {|["deepseek", null, "DEEPSEEK_API_KEY", null, []]|}

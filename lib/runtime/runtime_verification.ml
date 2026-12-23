@@ -370,13 +370,14 @@ let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schem
   | Codex_app_server_runtime | Claude_code_runtime -> model.api_name
 ;;
 
-let initial_runtime_id ~default_runtime_id ~lanes =
+let default_runtime_ids ~default_runtime_id ~lanes =
   match List.find_opt (fun (lane : Runtime_lane.t) -> lane.id = default_runtime_id) lanes with
-  | None -> Some default_runtime_id
-  | Some lane ->
-    (match Runtime_lane.ordered_candidates lane with
-     | [] -> None
-     | candidate :: _ -> Some candidate)
+  | None -> [ default_runtime_id ]
+  | Some lane -> Runtime_lane.ordered_candidates lane
+;;
+
+let initial_runtime_id ~default_runtime_id ~lanes =
+  List.nth_opt (default_runtime_ids ~default_runtime_id ~lanes) 0
 ;;
 
 (* A refused verification names its cause: a 429 the operator only waits out,

@@ -1777,36 +1777,18 @@ let runtime_probe_subscription_timeout_s = 20.0
 
 let runtime_verification_timeout_s = Runtime_verification_contract.default_timeout_s
 
-(* A host tool starts a client on an account only as the
-   single user of a base path never set up for accounts (plan D2-2, D2-3).
-   Every command that verifies a runtime publishes that access here, once,
-   before the verification: runtime-verify and the model check of setup
-   alike. On a base path set up for accounts the judgment refuses, so an
-   operator call stays closed there (plan D2-4). The error is the reasons of
-   the judgment. *)
-let verify_runtime_execution ~base_path runtime timeout_s =
-  match
-    Runtime_account_access.publish_host_tool ~base_path
-      ~config_dir:(Env_config_core.masc_config_dir_opt ())
-  with
-  | Error (first, rest) -> Error (first :: rest)
-  | Ok () ->
-    (* The challenge is the managed prompt [runtime_verification.challenge]
-       (#57682), and the registry is filled only by a boot. A CLI does not
-       own the runtime prompt directory, so it loads the prompts the way the
-       probes do: this binary's embedded prompts unpacked into a private
-       directory, then the overrides saved under [base_path]. A prompt still
-       missing after that stays an Unavailable invalid_configuration. *)
-    Server_runtime_bootstrap.bootstrap_prompt_registry_from_binary ~base_path;
-    Ok (Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      (* macOS TMPDIR sits under the /var -> /private/var symlink, and an
-         Antigravity runtime root must be its own realpath. *)
-      let private_path = Filename.temp_dir "masc-runtime-verify-" "" |> Unix.realpath in
-      Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_path);
-      (* The env and clock a provider request reads are installed inside; the
-         verification's own bound is the command's [timeout_s]. *)
-      Runtime_verification.verify_as_command ~env ~sw ~private_dir:private_path ~timeout_s
-        ~account_request:Runtime_account_access.Operator_call runtime)))
+(* The command says once that it may ask ({!Masc_cli_models.ready_to_ask}),
+   before the first verification. *)
+let verify_runtime_execution runtime timeout_s =
+  Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+    (* macOS TMPDIR sits under the /var -> /private/var symlink, and an
+       Antigravity runtime root must be its own realpath. *)
+    let private_path = Filename.temp_dir "masc-runtime-verify-" "" |> Unix.realpath in
+    Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree private_path);
+    (* The env and clock a provider request reads are installed inside; the
+       verification's own bound is the command's [timeout_s]. *)
+    Runtime_verification.verify_as_command ~env ~sw ~private_dir:private_path ~timeout_s
+      ~account_request:Runtime_account_access.Operator_call runtime))
 
 let account_access_refused = "A host tool does not start a client on an account of this base path."
 
@@ -1834,11 +1816,12 @@ let runtime_verify_cmd_exit base_path runtime_id timeout_s =
       | None -> unavailable "runtime_not_configured" "The requested runtime is not an enabled configured binding."
       | Some runtime ->
         (try
-          match verify_runtime_execution ~base_path runtime timeout_s with
+          match Masc_cli_models.ready_to_ask ~base_path with
           | Error reasons ->
             unavailable ~detail:(String.concat "; " reasons) "account_access_refused"
               account_access_refused
-          | Ok result -> respond (Runtime_verification.Measured result)
+          | Ok () ->
+            respond (Runtime_verification.Measured (verify_runtime_execution runtime timeout_s))
          with Eio.Io _ | Unix.Unix_error _ | Sys_error _ ->
            unavailable "verification_session_failed" "The isolated verification session could not start or finish.")
 
@@ -3165,65 +3148,70 @@ let runtime_serving_context_cmd =
   Cmd.v (Cmd.info "runtime-serving-context" ~doc:"Observe a selected Ollama or llama.cpp serving window with its protected credential.")
     Term.(const run $ spec $ model $ load)
 
+(* Whether the runtime answers for its account, saying why when it does not. *)
+let setup_runtime_answers (runtime : Runtime_instance.t) =
+  Printf.printf "Model connection: %s / %s\n%!" runtime.provider.display_name runtime.model.api_name;
+  if not (Runtime_tool_support.declares_tools runtime) then (
+    prerr_endline "This model has tool calling disabled, and a Keeper needs it.";
+    false)
+  else
+    let result = verify_runtime_execution runtime runtime_verification_timeout_s in
+    match result.failure with
+    | None when Runtime_verification.exit_code result = 0 ->
+      print_endline (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified.");
+      true
+    | Some failure when Runtime_setup_batch.usage_limit failure ->
+      (* The same rule as the setup save: the provider answered for the
+         account and declined for its usage, so the connection stands.
+         The detail carries the retry hint or the usage window's reopen
+         time. *)
+      Printf.eprintf "%s: the provider declined the check for the account's usage, so the model's response and tool path were not measured.\n%!"
+        (Runtime_verification.failure_code failure);
+      Option.iter (Printf.eprintf "  %s\n%!") (Runtime_verification.failure_detail failure);
+      true
+    | None | Some _ ->
+      (match result.failure, runtime.provider.credentials with
+       | Some (Runtime_verification.Unavailable (Missing_credential _)), Some (Runtime_schema.Env key) ->
+         Printf.eprintf "Missing model credential: %s. Set this variable in the shell that starts MASC.\n" key
+       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), Some (Runtime_schema.File _ | Runtime_schema.Inline _))
+       | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), None)
+       | (Some (Runtime_verification.Unavailable (Runtime_verification.Unsupported_runtime | (Runtime_verification.Tools_not_declared | (Runtime_verification.Invalid_credential _ | (Runtime_verification.Invalid_configuration _ | (Runtime_verification.Client_not_authenticated _ | (Runtime_verification.Client_not_started _ | Runtime_verification.Account_not_authorized _))))))), _)
+       | (Some (Runtime_verification.Timed_out | (Runtime_verification.Tool_not_called | (Runtime_verification.Tool_result_not_consumed | (Runtime_verification.Empty_response | (Runtime_verification.Model_unreported | (Runtime_verification.Rate_limited _ | (Runtime_verification.Quota_exhausted _ | (Runtime_verification.Provider_overloaded _ | (Runtime_verification.Provider_auth_refused _ | (Runtime_verification.Key_refused _ | (Runtime_verification.Provider_unreachable _ | (Runtime_verification.Model_not_found _ | Runtime_verification.Provider_rejected _)))))))))))), _)
+       | (None, _) -> ());
+      (* Name the cause: a refused key needs a new one, a missing model
+         another choice. *)
+      Option.iter
+        (fun failure ->
+           Printf.eprintf "%s: %s\n%!"
+             (Runtime_verification.failure_code failure)
+             (Runtime_verification.failure_message failure);
+           Option.iter
+             (Printf.eprintf "  %s\n%!")
+             (Runtime_verification.failure_detail failure))
+        result.failure;
+      false
+
+(* A turn goes on to the next call when one does not answer, so one answer is
+   enough here too. *)
 let setup_validate_runtime base_path =
   let config_path = runtime_config_path_for_base_path base_path in
-  let loaded = Runtime_model_catalog_boot.load_standalone_list ~config_path in
-  match loaded with
-  | Error message ->
-    prerr_endline (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail:message);
+  let failed detail =
+    prerr_endline detail;
     1
+  in
+  match Runtime_model_catalog_boot.load_standalone_list ~config_path with
+  | Error message -> failed (Server_runtime_bootstrap.config_load_failure_diagnostic ~detail:message)
   | Ok (runtimes, default, (_ : (string * string) list), _, lanes) ->
-    let selected =
-      Option.bind
-        (Runtime_verification.initial_runtime_id ~default_runtime_id:default.id ~lanes)
-        (fun id -> List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes) in
-    match selected with
-    | None -> prerr_endline "The workspace's default runtime is unavailable. Choose a model in the installation wizard."; 1
-    | Some runtime ->
-      Printf.printf "Model connection: %s / %s\n%!" runtime.provider.display_name runtime.model.api_name;
-      if not (Runtime_tool_support.declares_tools runtime) then (
-        prerr_endline "This model has tool calling disabled. Select a tool-capable model in the installation wizard before creating a Keeper."; 1)
-      else
-        match verify_runtime_execution ~base_path runtime runtime_verification_timeout_s with
-        | Error reasons ->
-          Printf.eprintf "%s %s\n%!" account_access_refused (String.concat "; " reasons);
-          1
-        | Ok result ->
-        let code = Runtime_verification.exit_code result in
-        match result.failure with
-        | None when code = 0 -> print_endline (Masc_cli_setup.ok_line "Model response and harmless tool roundtrip verified."); 0
-        | Some failure when Runtime_setup_batch.usage_limit failure ->
-          (* The same rule as the setup save: the provider answered for the
-             account and declined for its usage, so the connection stands.
-             The detail carries the retry hint or the usage window's reopen
-             time. *)
-          Printf.eprintf "%s: the provider declined the check for the account's usage, so the model's response and tool path were not measured.\n%!"
-            (Runtime_verification.failure_code failure);
-          Option.iter (Printf.eprintf "  %s\n%!") (Runtime_verification.failure_detail failure);
-          0
-        | None | Some _ ->
-          (match result.failure, runtime.provider.credentials with
-           | Some (Runtime_verification.Unavailable (Missing_credential _)), Some (Runtime_schema.Env key) ->
-             Printf.eprintf "Missing model credential: %s. Set this variable in the shell that starts MASC.\n" key
-           | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), Some (Runtime_schema.File _ | Runtime_schema.Inline _))
-           | (Some (Runtime_verification.Unavailable (Runtime_verification.Missing_credential _)), None)
-           | (Some (Runtime_verification.Unavailable (Runtime_verification.Unsupported_runtime | (Runtime_verification.Tools_not_declared | (Runtime_verification.Invalid_credential _ | (Runtime_verification.Invalid_configuration _ | (Runtime_verification.Client_not_authenticated _ | (Runtime_verification.Client_not_started _ | Runtime_verification.Account_not_authorized _))))))), _)
-           | (Some (Runtime_verification.Timed_out | (Runtime_verification.Tool_not_called | (Runtime_verification.Tool_result_not_consumed | (Runtime_verification.Empty_response | (Runtime_verification.Model_unreported | (Runtime_verification.Rate_limited _ | (Runtime_verification.Quota_exhausted _ | (Runtime_verification.Provider_overloaded _ | (Runtime_verification.Provider_auth_refused _ | (Runtime_verification.Key_refused _ | (Runtime_verification.Provider_unreachable _ | (Runtime_verification.Model_not_found _ | Runtime_verification.Provider_rejected _)))))))))))), _)
-           | (None, _) -> ());
-          (* Name the cause: a refused key needs a new one, a missing model
-             another choice, and the operator cannot tell them apart from the
-             sentence below alone. *)
-          Option.iter
-            (fun failure ->
-               Printf.eprintf "%s: %s\n%!"
-                 (Runtime_verification.failure_code failure)
-                 (Runtime_verification.failure_message failure);
-               Option.iter
-                 (Printf.eprintf "  %s\n%!")
-                 (Runtime_verification.failure_detail failure))
-            result.failure;
-          prerr_endline "The selected model did not pass its real response/tool check. Run masc runtime-verify for details or choose another connection in the installer.";
-          code
+    let called =
+      Runtime_verification.default_runtime_ids ~default_runtime_id:default.id ~lanes
+      |> List.filter_map (fun id ->
+        List.find_opt (fun (runtime : Runtime_instance.t) -> String.equal runtime.id id) runtimes)
+    in
+    match Masc_cli_models.ready_to_ask ~base_path with
+    | Error reasons -> failed (account_access_refused ^ " " ^ String.concat "; " reasons)
+    | Ok () ->
+      if List.exists setup_runtime_answers called then 0
+      else failed "No model Keepers would call answered. Run masc setup to connect another."
 
 let ensure_local_operator_login ~base_path ~port =
   Masc_cli_owner_upgrade.with_http (fun _sw clock ->
@@ -3612,6 +3600,7 @@ let cmd =
     ; runtime_discover_models_cmd
     ; runtime_store_credential_cmd
     ; runtime_serving_context_cmd
+    ; Masc_cli_models.cmd ~base_path ~port
     ; Masc_cli_model_catalog.runtime_model_info_cmd
     ; schedule_prune_cmd
     ; keeper_create_cmd

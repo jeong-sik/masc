@@ -142,15 +142,20 @@ val selected_model : provider:Runtime_schema.provider -> model:Runtime_schema.mo
     to use the client's default has a canonical name. Only the transport
     can provide the separately observed identity. *)
 
+val default_runtime_ids
+  : default_runtime_id:string
+  -> lanes:Runtime_lane.t list
+  -> string list
+(** What a call of the workspace default tries in turn: the targets of the
+    lane named [default_runtime_id], preferring declared lanes over bare
+    runtime IDs exactly as initial routing does, else [default_runtime_id]
+    itself. Pass materialized lanes. *)
+
 val initial_runtime_id
   : default_runtime_id:string
   -> lanes:Runtime_lane.t list
   -> string option
-(** The runtime the workspace default first routes to: the first target of the
-    lane named [default_runtime_id], preferring declared lanes over bare
-    runtime IDs exactly as initial routing does, else [default_runtime_id]
-    itself. This does not try fallbacks or claim an empty lane has a usable
-    target. Pass materialized lanes. *)
+(** The first of {!default_runtime_ids}. An empty lane has none. *)
 
 (** What ends a verification of an official-client Runtime of this model row
     before any client starts, or [None]: {!verify} asks the model to call a

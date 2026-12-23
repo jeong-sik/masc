@@ -1,0 +1,160 @@
+module Connection = Server_model_connection
+module Refusal = Server_refusal
+module Wire = Runtime_models_wire
+
+type fields = (string * Yojson.Safe.t) list
+
+let texts values : Yojson.Safe.t = `List (List.map (fun value -> `String value) values)
+
+(* --- A save that landed --- *)
+
+(* The folder of the key files serves every workspace of the computer, and
+   another one may use the key: its file stays, and the answer says so. *)
+let keys_left ~before ~after =
+  let files (config : Runtime_schema.config) =
+    List.filter_map
+      (fun (account : Runtime_schema.provider) ->
+         match account.transport, account.credentials with
+         | Http _, Some (File path) -> Some (path, account.display_name)
+         | Http _, (Some (Env _ | Inline _) | None) | Cli _, (Some _ | None) -> None)
+      config.providers
+  in
+  let kept = files after in
+  List.filter (fun (path, _) -> not (List.mem_assoc path kept)) (files before) |> List.map snd
+;;
+
+(* What the save left behind the file. The write itself has landed. *)
+let left_behind
+      ({ receipt; unapplied; comments_lost; before; after; undo = _ } : Runtime.models_edit)
+  =
+  let comments =
+    if comments_lost
+    then
+      [ "Comments inside the settings that were rewritten are gone from the file. Taking the \
+         change back does not bring them back."
+      ]
+    else []
+  in
+  let keys =
+    List.map
+      (fun label ->
+         Printf.sprintf
+           "The key of %s is still on this computer. If nothing else uses it, revoke it where \
+            it was made."
+           label)
+      (keys_left ~before ~after)
+  in
+  let disk =
+    match receipt.durability with
+    | Durable -> []
+    | Durability_unconfirmed { detail } -> [ "The disk did not confirm the write: " ^ detail ]
+  in
+  let locks =
+    List.map
+      (function
+        | Runtime.Config_lock_release_unconfirmed detail ->
+          "The lock on the file may still be held: " ^ detail)
+      receipt.lock_warnings
+  in
+  comments @ keys @ disk @ locks @ unapplied
+;;
+
+let saved ~warnings (edit : Runtime.models_edit) =
+  [ "ok", `Bool true
+  ; ( "revision"
+    , `String
+        (Runtime.config_source_revision_to_string edit.receipt.observation.source_revision) )
+  ; ( "undo"
+    , Option.fold
+        ~none:`Null
+        ~some:(fun changes -> `List (List.map Wire.change_to_yojson changes))
+        edit.undo )
+  ; "warnings", texts (left_behind edit @ warnings)
+  ]
+;;
+
+let places_calling (account : Runtime_schema.provider) config =
+  let calls_it ({ calls; step = _; start = _ } : Runtime_schema.answered_step) =
+    List.exists
+      (fun (call : Runtime_schema.step_call) -> String.equal call.account account.id)
+      calls
+  in
+  List.filter_map
+    (fun (place, steps) -> if List.exists calls_it steps then Some place else None)
+    (Runtime_schema.steps_by_place config)
+;;
+
+let listed models : Yojson.Safe.t =
+  let model ({ id; context; tools; _ } : Runtime_model_discovery.model) : Yojson.Safe.t =
+    `Assoc
+      [ "model", `String id
+      ; "window", Option.fold ~none:`Null ~some:(fun tokens -> `Int tokens) context
+      ; "takes_tools", Option.fold ~none:`Null ~some:(fun takes -> `Bool takes) tools
+      ]
+  in
+  `List (List.map model models)
+;;
+
+let connected (wanted : Connection.wanted) (edit : Runtime.models_edit) accounts =
+  let account ({ account; models = _ } : Connection.connected) =
+    ("account", `String account.id) :: Wire.places_fields (places_calling account edit.after)
+  in
+  match wanted with
+  | One _ -> List.concat_map account accounts
+  | Several _ ->
+    let with_models (connected : Connection.connected) : Yojson.Safe.t =
+      `Assoc
+        (account connected
+         @ [ "models", Option.fold ~none:`Null ~some:listed connected.models ])
+    in
+    [ "accounts", `List (List.map with_models accounts) ]
+;;
+
+(* --- A save that did not --- *)
+
+let unread message = Refusal.make Refusal.Code.Invalid_request message
+
+let settings_refused refusals message =
+  Refusal.make
+    ~fields:[ "refusals", `List refusals ]
+    (Refusal.Code.Runtime_config Model_settings_refused)
+    message
+;;
+
+let not_saved : Runtime.models_edit_error -> Refusal.t = function
+  | Models_refused refusals ->
+    settings_refused
+      (List.map Wire.refusal_to_yojson refusals)
+      (String.concat "; " (List.map Wire.refusal_text refusals))
+  | Models_source_conflict _ ->
+    Refusal.make
+      ~status:`Conflict
+      Refusal.Code.Revision_conflict
+      "runtime.toml changed since it was read; read the model settings again"
+  | Models_edit_failed detail -> Refusal.message_only ~status:`Bad_request detail
+;;
+
+let not_connected : Connection.failure -> Refusal.t = function
+  | Not_saved error -> not_saved error
+  | Refused refusal ->
+    let because ?(fields = []) code message =
+      settings_refused [ `Assoc (("code", `String code) :: fields) ] message
+    in
+    let absent what = because "not_on_this_computer" ~fields:[ "missing", `String what ] in
+    (match refusal with
+     | Login_not_finished -> because "login_not_finished" "the login has not signed anybody in"
+     | Not_on_this_computer what ->
+       absent what (Printf.sprintf "%s is not on this computer" what)
+     | Variable_unset name ->
+       absent
+         name
+         (Printf.sprintf
+            "%s is not set where MASC runs; a server has the environment it was started with"
+            name)
+     | Not_a_key -> because "not_a_key" "a key is one line of text"
+     | Key_refused -> because "key_refused" "the server asks for a key, or does not take this one"
+     | Not_a_model_server detail ->
+       because "not_a_model_server" ~fields:[ "detail", `String detail ] detail
+     | Unfit detail -> Refusal.make Refusal.Code.Invalid_request detail
+     | Unavailable detail -> Refusal.make Refusal.Code.Service_unavailable detail)
+;;

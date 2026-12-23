@@ -60,7 +60,7 @@ let read_compact ~read_policy ~config ~meta observe =
       | Complete -> observation.json
       | Partial _ -> raise_notrace (Partial_observation observation)
     in
-    match Dashboard_cache.get_or_compute (compact_runtime_trust_cache_key ~config ~meta)
+    match Dashboard_cache.get_or_compute_fresh (compact_runtime_trust_cache_key ~config ~meta)
             ~ttl:compact_runtime_trust_cache_ttl_sec
             (Pool_work.cpu
                ~name:"Operator_control_snapshot_trust.read_compact_keeper_runtime_trust" fill)

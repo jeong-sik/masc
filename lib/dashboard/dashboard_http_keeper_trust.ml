@@ -78,6 +78,7 @@ let keeper_trust_json ?(include_receipt = false)
         Option.value ~default:`Null (Json_util.assoc_member_opt "latest_terminal_reason" runtime_trust) );
       ("latest_next_action", Option.value ~default:`Null (Json_util.assoc_member_opt "latest_next_action" runtime_trust));
       ("latest_causal_event", Option.value ~default:`Null (Json_util.assoc_member_opt "latest_causal_event" runtime_trust));
+      ("recent_tool_calls_unavailable", Option.value ~default:`Null (Json_util.assoc_member_opt "recent_tool_calls_unavailable" runtime_trust));
       ( "last_receipt_at",
         match latest_receipt with
         | Some receipt -> Option.value ~default:`Null (Json_util.assoc_member_opt "ended_at" receipt)

@@ -6,6 +6,7 @@
  */
 
 import { resolveCopy } from '../../lib/copy'
+import { serviceGoneWords } from '../provider-credentials/account-facts'
 import type { EmptyMenu, HeldRuntime, NotOffered, RuntimeMenu } from './personal-runtime-choices'
 
 const say = (ko: string, en: string): string => resolveCopy({ ko, en })
@@ -33,7 +34,7 @@ function notOfferedWords(why: NotOffered): NotOfferedWords {
     case 'service_gone':
       return stopped(
         say('서비스가 빠졌습니다', 'Service removed'),
-        say('이 계정의 서비스가 이 서버의 설정에서 빠졌습니다.', 'The service of this account is no longer set up on this server.'),
+        serviceGoneWords(),
       )
     case 'model_refused':
       return stopped(

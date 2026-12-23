@@ -60,6 +60,11 @@ export function askedName({ model, effort, thinking }: {
     : resolveCopy({ ko: `${model} 생각 끔`, en: `${model} thinking off` })
 }
 
+/** Why no model of an account can be called once its service left the settings. */
+export function serviceGoneWords(): string {
+  return resolveCopy({ ko: '이 계정의 서비스가 이 서버의 설정에서 빠졌습니다.', en: 'The service of this account is no longer set up on this server.' })
+}
+
 export function accountNumberWord(number: number): string {
   return resolveCopy({ ko: `${number}번 계정`, en: `account ${number}` })
 }

@@ -2,6 +2,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
+import { checkOffer } from '../account/account-check-offer'
 import { ProviderAccountList } from '../account/provider-account-list'
 import { accountNumberWord } from '../provider-credentials/account-facts'
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
@@ -110,6 +111,7 @@ describe('personal runtime choices', () => {
       <${ProviderAccountList}
         accounts=${accounts}
         integrations=${[CLAUDE]}
+        offerOf=${(id: string) => checkOffer(id, [CLAUDE])}
         onVerify=${() => undefined}
         onLogin=${() => undefined}
         onRemove=${() => undefined}

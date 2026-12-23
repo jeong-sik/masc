@@ -1121,11 +1121,11 @@ export function formatPersonalTurnFailure(
 ): string {
   switch (failure) {
     case 'not_signed_in':
-      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 다시 로그인하세요.', en: 'The account of this model is not signed in. Sign in again in Account → Model accounts.' })
+      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 다시 로그인하세요.', en: 'The account of this model is not signed in. Sign in again in Account → Model Accounts.' })
     case 'key_refused':
-      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model accounts.' })
+      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model Accounts.' })
     case 'no_quota':
-      return resolveCopy({ ko: '이 계정의 사용량을 모두 썼습니다. 사용량이 다시 찬 뒤 시도하세요.', en: 'This account has no usage left. Try again once it is back.' })
+      return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다. 한도가 다시 차면 시도하세요.', en: 'This account has no quota left. Try again when its limit resets.' })
     case 'silent':
       return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':
@@ -1194,17 +1194,17 @@ export function formatPersonalKeeperError(
     case 'unknown_conversation':
       return '해당 대화를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.'
     case 'unknown_account':
-      return resolveCopy({ ko: '이 모델의 계정을 찾을 수 없습니다. Account → 모델 계정을 확인하세요.', en: 'The account of this model was not found. See Account → Model accounts.' })
+      return resolveCopy({ ko: '이 모델의 계정을 찾을 수 없습니다. Account → 모델 계정을 확인하세요.', en: 'The account of this model was not found. See Account → Model Accounts.' })
     case 'not_signed_in':
-      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 연결하세요.', en: 'The account of this model is not signed in. Connect it in Account → Model accounts.' })
+      return resolveCopy({ ko: '이 모델의 계정이 로그인되어 있지 않습니다. Account → 모델 계정에서 연결하세요.', en: 'The account of this model is not signed in. Connect it in Account → Model Accounts.' })
     case 'key_missing':
-      return resolveCopy({ ko: '이 계정의 API 키가 서버에 없습니다. Account → 모델 계정에서 키를 등록하세요.', en: 'The server has no API key of this account. Add the key in Account → Model accounts.' })
+      return resolveCopy({ ko: '이 계정의 API 키가 서버에 없습니다. Account → 모델 계정에서 키를 등록하세요.', en: 'The server has no API key of this account. Add the key in Account → Model Accounts.' })
     case 'key_unreadable':
-      return resolveCopy({ ko: '서버가 이 계정의 API 키를 읽을 수 없습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The server cannot read the API key of this account. Replace the key in Account → Model accounts.' })
+      return resolveCopy({ ko: '서버가 이 계정의 API 키를 읽을 수 없습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The server cannot read the API key of this account. Replace the key in Account → Model Accounts.' })
     case 'key_refused':
-      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model accounts.' })
+      return resolveCopy({ ko: '서비스가 이 계정의 API 키를 거절했습니다. Account → 모델 계정에서 키를 바꾸세요.', en: 'The service refused the API key of this account. Replace the key in Account → Model Accounts.' })
     case 'no_quota':
-      return resolveCopy({ ko: '이 계정의 사용량을 모두 썼습니다.', en: 'This account has no usage left.' })
+      return resolveCopy({ ko: '이 계정의 한도를 모두 썼습니다.', en: 'This account has no quota left.' })
     case 'silent':
       return '클라이언트가 제한 시간 안에 턴을 받지 않아 중단되었습니다.'
     case 'not_started':

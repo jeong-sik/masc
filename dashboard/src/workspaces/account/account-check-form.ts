@@ -7,8 +7,8 @@
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { useId, useState, type ReactElement, type SyntheticEvent } from 'react'
-import type { PersonModel } from '../runtime/types'
 import { everyEffort, type CheckChoice } from './account-check'
+import { noModelsWords, type CheckOffer, type OfferedModels } from './account-check-offer'
 
 /** The option that leaves a value to the service. No effort is an empty text. */
 const UP_TO_SERVICE = ''
@@ -25,33 +25,44 @@ function thinkingWord(value: typeof THINKING[number]): string {
   }
 }
 
+function CloseButton({ onClose }: { readonly onClose: () => void }): ReactElement {
+  return html`<button type="button" className="btn-ghost" onClick=${onClose}>${resolveCopy({ ko: '닫기', en: 'Close' })}</button>`
+}
+
 interface AccountCheckFormProps {
-  /** `null` while the models of the service are not read. */
-  readonly models: readonly PersonModel[] | null
+  readonly offer: CheckOffer
   readonly onCheck: (choice: CheckChoice) => void
   readonly onClose: () => void
 }
 
-export function AccountCheckForm({ models, onCheck, onClose }: AccountCheckFormProps): ReactElement {
+export function AccountCheckForm({ offer, onCheck, onClose }: AccountCheckFormProps): ReactElement {
+  switch (offer.kind) {
+    case 'none':
+      return html`
+        <div className="ap-provider-verify-form">
+          <p className="ap-provider-verify-note" role="status">${noModelsWords(offer.why)}</p>
+          <${CloseButton} onClose=${onClose} />
+        </div>
+      `
+    case 'models':
+      return html`<${ChoiceForm} models=${offer.models} onCheck=${onCheck} onClose=${onClose} />`
+  }
+}
+
+interface ChoiceFormProps {
+  readonly models: OfferedModels
+  readonly onCheck: (choice: CheckChoice) => void
+  readonly onClose: () => void
+}
+
+function ChoiceForm({ models, onCheck, onClose }: ChoiceFormProps): ReactElement {
   const noteId = useId()
   const [model, setModel] = useState<string | null>(null)
   const [effort, setEffort] = useState(UP_TO_SERVICE)
   const [thinking, setThinking] = useState(UP_TO_SERVICE)
-  const close = html`<button type="button" className="btn-ghost" onClick=${onClose}>${resolveCopy({ ko: '닫기', en: 'Close' })}</button>`
 
   // A list read again can drop the model that was chosen; the first one is then shown and asked for.
-  const chosen = models?.find((offered) => offered.model === model) ?? models?.[0]
-  if (models === null || chosen === undefined) {
-    return html`
-      <div className="ap-provider-verify-form">
-        <p className="ap-provider-verify-note" role="status">${models === null
-          ? resolveCopy({ ko: '이 서비스의 모델을 아직 읽지 못했습니다.', en: 'The models of this service are not read yet.' })
-          : resolveCopy({ ko: '이 서비스의 모델 가운데 이 계정으로 부를 수 있는 것이 없습니다.', en: 'None of the models of this service can be called with this account.' })}</p>
-        ${close}
-      </div>
-    `
-  }
-
+  const chosen = models.find((offered) => offered.model === model) ?? models[0]
   const efforts = chosen.efforts ?? everyEffort
   const chooseModel = (next: string) => {
     setModel(next)
@@ -100,7 +111,7 @@ export function AccountCheckForm({ models, onCheck, onClose }: AccountCheckFormP
         </label>
       `}
       <button type="submit" className="btn-primary">${resolveCopy({ ko: '검증하기', en: 'Check it' })}</button>
-      ${close}
+      <${CloseButton} onClose=${onClose} />
       ${chosen.efforts === null && html`
         <p id=${noteId} className="ap-provider-verify-note">${resolveCopy({
           ko: '이 모델이 받는 강도는 확인되지 않았습니다. 고른 값이 통하는지는 검증해야 알 수 있습니다.',

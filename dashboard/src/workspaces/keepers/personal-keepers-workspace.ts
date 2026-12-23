@@ -587,7 +587,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
           className="btn-ghost"
           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
         >
-          ${resolveCopy({ ko: 'Account → 모델 계정에서 계정 연결', en: 'Connect an account in Account → Model accounts' })}
+          ${resolveCopy({ ko: 'Account → 모델 계정에서 계정 연결', en: 'Connect an account in Account → Model Accounts' })}
         </button>
       `}
       ${held.reason !== null && html`
@@ -811,7 +811,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                           className="btn-ghost"
                           onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                         >
-                          ${resolveCopy({ ko: 'Account → 모델 계정 →', en: 'Account → Model accounts →' })}
+                          ${resolveCopy({ ko: 'Account → 모델 계정 →', en: 'Account → Model Accounts →' })}
                         </button>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
@@ -871,7 +871,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
                         OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
-                        ${resolveCopy({ ko: '내 구독과 API 키는 Account → 모델 계정에서 관리하세요.', en: 'Your subscriptions and API keys are in Account → Model accounts.' })}
+                        ${resolveCopy({ ko: '내 구독과 API 키는 Account → 모델 계정에서 관리하세요.', en: 'Your subscriptions and API keys are in Account → Model Accounts.' })}
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -1211,7 +1211,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
           `}
           ${menu.connect && html`
             <div className="kp-notice" data-tone="info" role="note">
-              ${menu.placeholder}. ${resolveCopy({ ko: '만든 뒤 Account → 모델 계정에서 계정을 연결하고 검증하세요.', en: 'After making the Keeper, connect and check an account in Account → Model accounts.' })}
+              ${menu.placeholder}. ${resolveCopy({ ko: '만든 뒤 Account → 모델 계정에서 계정을 연결하고 검증하세요.', en: 'After making the Keeper, connect and check an account in Account → Model Accounts.' })}
               <button
                 type="button"
                 className="btn-ghost"
@@ -1220,7 +1220,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
                   props.onNavigate(ROUTE.accountProviders)
                 }}
               >
-                ${resolveCopy({ ko: 'Account → 모델 계정으로 가기', en: 'Go to Account → Model accounts' })}
+                ${resolveCopy({ ko: 'Account → 모델 계정으로 가기', en: 'Go to Account → Model Accounts' })}
               </button>
             </div>
           `}

@@ -754,7 +754,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
                   className="btn-ghost kp-toggle-btn"
                   onClick=${() => props.onNavigate(ROUTE.accountProviders)}
                 >
-                  ${resolveCopy({ ko: 'Account → 모델 계정 열기', en: 'Open Account → Model accounts' })}
+                  ${resolveCopy({ ko: 'Account → 모델 계정 열기', en: 'Open Account → Model Accounts' })}
                 </button>
               `}
             </div>

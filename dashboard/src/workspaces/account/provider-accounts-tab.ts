@@ -30,6 +30,7 @@ import { settingsSectionPath } from '../../routes/paths'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
 import { checkDeadlineMs, checkPath, readChecked, type CheckChoice, type Checked, type CheckRequest } from './account-check'
+import { checkOffer, firstCheck, noModelsWords } from './account-check-offer'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from './account-key-add'
 import { keyConnectableRows, personConnectRows, PersonConnectList } from './person-connect'
 import { askedName } from '../provider-credentials/account-facts'
@@ -48,7 +49,6 @@ import {
   accountName,
   accountNumbersOf,
   accountPhrase,
-  firstCheck,
   providerAccountRefOf,
   providerAccountSearchFields,
   ProviderAccountList,
@@ -98,16 +98,14 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
   const phraseOf = (integrationId: string, ref: string) =>
     accountPhrase(accountName(integrationId, integrations), numbers.get(ref))
 
-  const verify = async (providerId: string, providerAccountId: string | undefined, choice: CheckChoice | null) => {
+  const offerOf = (integrationId: string) => checkOffer(integrationId, integrationsObs.kind === 'value' ? integrations : null)
+
+  const verify = async (providerId: string, providerAccountId: string | undefined, choice: CheckChoice) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
     if (!acctId) {
       setBanner(resolveCopy({ ko: `${account}을 찾지 못해 검증하지 않았습니다.`, en: `${account} was not found, so it was not checked.` }))
-      return
-    }
-    if (choice === null) {
-      setBanner(resolveCopy({ ko: `${account}에서 부를 수 있는 모델이 없어 검증하지 않았습니다.`, en: `${account} has no model to call, so it was not checked.` }))
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -169,10 +167,24 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
     onClearFailure: () => setBanner(null),
     onComplete: (integrationId, accountRef) => {
       void loadProviderAccounts('manual')
-      const check = firstCheck(integrationId, integrations)
-      if (accountRef && check !== null) void verify(integrationId, accountRef, check)
+      const offer = offerOf(integrationId)
+      if (accountRef && offer.kind === 'models') void verify(integrationId, accountRef, firstCheck(offer.models))
     },
   })
+
+  const verifyLogin = (integrationId: string, accountRef: string) => {
+    const offer = offerOf(integrationId)
+    switch (offer.kind) {
+      case 'models':
+        void verify(integrationId, accountRef, firstCheck(offer.models))
+        return
+      case 'none': {
+        const account = phraseOf(integrationId, accountRef)
+        const why = noModelsWords(offer.why)
+        setBanner(resolveCopy({ ko: `${account}을 검증하지 않았습니다. ${why}`, en: `${account} was not checked. ${why}` }))
+      }
+    }
+  }
 
   const saveKey = async (ev: SyntheticEvent) => {
     ev.preventDefault()
@@ -293,7 +305,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
           login=${login}
           receipt=${login.receipt}
           onFailure=${setBanner}
-          onVerify=${(integrationId: string, accountRef: string) => void verify(integrationId, accountRef, firstCheck(integrationId, integrations))}
+          onVerify=${verifyLogin}
         />
       `}
 
@@ -367,6 +379,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
               <${ProviderAccountList}
                 accounts=${filteredAccounts}
                 integrations=${integrations}
+                offerOf=${offerOf}
                 cursorRef=${cursorKey}
                 onVerify=${(integrationId: string, ref: string | undefined, choice: CheckChoice) => void verify(integrationId, ref, choice)}
                 onLogin=${(integrationId: string) => void login.start(integrationId)}

@@ -1557,7 +1557,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         return jsonResponse({ keeper_id: 'fresh-bot', record: 'made' })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/assign') {
-        return jsonResponse({ error: 'No Runtime of yours has this id.' }, 404)
+        return jsonResponse({ error: 'No model of yours has this id.' }, 404)
       }
       throw new Error(`Unexpected request: ${method} ${url}`)
     }))

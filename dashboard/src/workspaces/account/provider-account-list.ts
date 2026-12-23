@@ -23,6 +23,7 @@ import {
 import type { MultiAccountIntegration, MultiAccountProviderAccount } from '../runtime/types'
 import type { CheckChoice } from './account-check'
 import { AccountCheckForm } from './account-check-form'
+import type { CheckOffer } from './account-check-offer'
 
 const ACCOUNT_KINDS = ['login', 'key'] as const
 /** The codes lib/auth_preview.ml writes (`removal_code`, `start_given_up`). */
@@ -106,14 +107,10 @@ function kindWord(kind: AccountKind): string {
   }
 }
 
-function integrationOf(integrationId: string, integrations: readonly MultiAccountIntegration[]): MultiAccountIntegration | undefined {
-  return integrations.find((i) => i.integration_id === integrationId)
-}
-
 /** What the page calls an account: its provider's name, or the provider's
     id when the integrations were not read. */
 export function accountName(integrationId: string, integrations: readonly MultiAccountIntegration[]): string {
-  return integrationOf(integrationId, integrations)?.display_name ?? integrationId
+  return integrations.find((i) => i.integration_id === integrationId)?.display_name ?? integrationId
 }
 
 function refOf(acc: MultiAccountProviderAccount): string | undefined {
@@ -140,12 +137,6 @@ function shownNumber(number: AccountNumber | undefined): number | null {
 export function accountPhrase(name: string, number: AccountNumber | undefined): string {
   const shown = shownNumber(number)
   return shown === null ? resolveCopy({ ko: `${name} 계정`, en: `${name} account` }) : `${name} ${accountNumberWord(shown)}`
-}
-
-/** The check of a new account: the model the server lists first, with the rest left to the service. */
-export function firstCheck(integrationId: string, integrations: readonly MultiAccountIntegration[]): CheckChoice | null {
-  const first = integrationOf(integrationId, integrations)?.models[0]
-  return first === undefined ? null : { model: first.model, effort: null, thinking: null }
 }
 
 export function providerAccountRefOf(acc: MultiAccountProviderAccount, fallback: string): string {
@@ -175,13 +166,14 @@ export function providerAccountSearchFields(
 export interface ProviderAccountListProps {
   readonly accounts: readonly MultiAccountProviderAccount[]
   readonly integrations: readonly MultiAccountIntegration[]
+  readonly offerOf: (integrationId: string) => CheckOffer
   readonly cursorRef?: string | null
   readonly onVerify: (integrationId: string, providerAccountId: string | undefined, choice: CheckChoice) => void
   readonly onLogin: (integrationId: string) => void
   readonly onRemove: (accountRef: string, integrationId: string) => void
 }
 
-export function ProviderAccountList({ accounts, integrations, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
+export function ProviderAccountList({ accounts, integrations, offerOf, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
   // The row whose check is being set up.
   const [checking, setChecking] = useState<string | null>(null)
   const numbers = accountNumbersOf(accounts)
@@ -226,7 +218,7 @@ export function ProviderAccountList({ accounts, integrations, cursorRef = null, 
             </div>
             ${isChecking && html`
               <${AccountCheckForm}
-                models=${integrationOf(pid, integrations)?.models ?? null}
+                offer=${offerOf(pid)}
                 onCheck=${(choice: CheckChoice) => {
                   setChecking(null)
                   onVerify(pid, acc.provider_account_id ?? acc.account_ref, choice)

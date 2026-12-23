@@ -397,7 +397,7 @@ let schedule_tool_use ~tool_index index (id, name, input) =
   let resolved, _, tool_opt = resolve_tool_call tool_index name input in
   let execution_mode, completion =
     match tool_opt with
-    | Some tool -> Tool.execution_mode tool ~input, Tool.completion tool
+    | Some tool -> Tool.execution_mode tool, Tool.completion tool
     | None -> Tool_contract.Serial, Tool_contract.Continue_after_success
   in
   (match tool_opt with

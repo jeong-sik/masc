@@ -15,18 +15,19 @@ let record batch (result : Mcp_protocol.Mcp_types.tool_result) =
   let contents = match result._meta with
     | Some (`Assoc fields) ->
         (match List.assoc_opt "io.github.jeong-sik/masc.machine.events" fields with
-         | Some (`List events) -> List.filter_map (function
-             | (`Assoc fields as event) when List.sort String.compare (List.map fst fields) = ["author";"content"] ->
+         | Some (`List events) -> List.filter_map (fun event ->
+             match Json_decode_fields.object_fields ~context:"machine event" ~required:["author";"content"] event with
+             | Error detail ->
+               Log.Misc.warn "Machine worker %s returned an invalid event envelope: %s: %s"
+                 batch.author detail (preview_json event);
+               None
+             | Ok fields ->
                  (match List.assoc "content" fields with
                   | `String content -> Some content
                   | _ ->
                     Log.Misc.warn "Machine worker %s returned an invalid event body: %s"
                       batch.author (preview_json event);
-                    None)
-             | event ->
-               Log.Misc.warn "Machine worker %s returned an invalid event envelope: %s"
-                 batch.author (preview_json event);
-               None) events
+                    None)) events
          | None -> []
          | Some other ->
            Log.Misc.warn "Machine worker %s returned an invalid event list: %s"

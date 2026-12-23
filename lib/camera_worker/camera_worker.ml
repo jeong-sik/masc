@@ -47,7 +47,6 @@ let cable_action =
 
 let action_schema = `Assoc [ "type", `String "object"; "oneOf", `List [ row_action; cable_action ] ]
 
-let sorted_keys fields = List.sort String.compare (List.map fst fields)
 let nonempty_string = function `String value -> value <> "" | _ -> false
 
 let request_of = function
@@ -57,23 +56,26 @@ let request_of = function
 
 let parse_action fields =
   let* request = request_of (List.assoc_opt "action_id" fields) in
-  if sorted_keys fields = [ "action_id"; "revision" ] then
-    match List.assoc_opt "revision" fields with
-    | Some (`Int revision) when revision >= 0 -> Ok (request, Some revision)
-    | Some _ | None -> Error "invalid revision"
-  else if sorted_keys fields = List.sort String.compare ("action_id" :: "refs" :: cable_keys) then
-    let reference_ok = function
-      | `Assoc entry ->
-        sorted_keys entry = [ "id"; "kind"; "revision_digest" ]
-        && List.for_all (fun (_, value) -> nonempty_string value) entry
-      | _ -> false in
-    match List.assoc_opt "refs" fields with
-    | Some (`List references)
-      when List.for_all reference_ok references
-        && List.for_all (fun key -> Option.fold ~none:false ~some:nonempty_string (List.assoc_opt key fields)) cable_keys ->
-      Ok (request, None)
-    | Some _ | None -> Error "invalid cable action"
-  else Error "unexpected fields"
+  let exact required = Json_decode_fields.object_members ~context:"camera action" ~required fields in
+  match List.assoc_opt "revision" fields with
+  | Some revision ->
+    let* () = exact [ "action_id"; "revision" ] in
+    (match revision with
+     | `Int revision when revision >= 0 -> Ok (request, Some revision)
+     | _ -> Error "invalid revision")
+  | None ->
+    let* () = exact ("action_id" :: "refs" :: cable_keys) in
+    let reference_ok json =
+      match Json_decode_fields.object_fields ~context:"camera reference"
+              ~required:[ "id"; "kind"; "revision_digest" ] json with
+      | Ok entry -> List.for_all (fun (_, value) -> nonempty_string value) entry
+      | Error _ -> false in
+    (match List.assoc "refs" fields with
+     | `List references
+       when List.for_all reference_ok references
+         && List.for_all (fun key -> nonempty_string (List.assoc key fields)) cable_keys ->
+       Ok (request, None)
+     | _ -> Error "invalid cable action")
 
 let server preview =
   let pinned = ref None in

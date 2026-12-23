@@ -16,20 +16,18 @@ module Screen_reference = struct
     `Assoc ["format", `String "png"; "width", `Int r.width; "height", `Int r.height;
       "png", `Assoc ["uri", `String r.uri; "sha256", `String r.sha256]]
 
-  let of_json = function
-    | `Assoc fields when List.sort String.compare (List.map fst fields)
-                         = ["format"; "height"; "png"; "width"] ->
-        (match List.assoc "format" fields, List.assoc "width" fields,
-               List.assoc "height" fields, List.assoc "png" fields with
-         | `String "png", `Int width, `Int height, `Assoc png
-           when width > 0 && height > 0
-                && List.sort String.compare (List.map fst png) = ["sha256"; "uri"] ->
-             (match List.assoc "uri" png, List.assoc "sha256" png with
-              | `String uri, `String sha256 when uri <> "" && sha256 <> "" ->
-                  Ok { width; height; uri; sha256 }
-              | _ -> Error "machine screen PNG reference needs its URI and SHA-256")
-         | _ -> Error "machine screen must be a PNG with a positive size and its file reference")
-    | _ -> Error "machine screen must name exactly format, width, height and png"
+  let of_json json =
+    let* fields = Json_decode_fields.object_fields ~context:"machine screen"
+      ~required:["format"; "width"; "height"; "png"] json in
+    let* png = Json_decode_fields.object_fields ~context:"machine screen PNG reference"
+      ~required:["uri"; "sha256"] (List.assoc "png" fields) in
+    match List.assoc "format" fields, List.assoc "width" fields, List.assoc "height" fields with
+    | `String "png", `Int width, `Int height when width > 0 && height > 0 ->
+        (match List.assoc "uri" png, List.assoc "sha256" png with
+         | `String uri, `String sha256 when uri <> "" && sha256 <> "" ->
+             Ok { width; height; uri; sha256 }
+         | _ -> Error "machine screen PNG reference needs its URI and SHA-256")
+    | _ -> Error "machine screen must be a PNG with a positive size"
 end
 
 module Wav = struct
@@ -105,8 +103,7 @@ module Sound_reference = struct
         `Assoc (("kind", `String "clip") :: range_fields range
           @ ["wav", `Assoc ["uri", `String wav.uri; "sha256", `String wav.sha256]])
 
-  let keys fields = List.sort String.compare (List.map fst fields)
-  let range_keys = ["first_sample"; "kind"; "origin"; "rate"; "samples"]
+  let range_keys = ["kind"; "origin"; "first_sample"; "samples"; "rate"]
 
   let range_of fields =
     match List.assoc "origin" fields, List.assoc "first_sample" fields,
@@ -123,24 +120,26 @@ module Sound_reference = struct
 
   let of_json = function
     | `Assoc fields ->
+        let exact required = Json_decode_fields.object_members ~context:"machine sound" ~required fields in
         (match List.assoc_opt "kind" fields with
-         | Some (`String "off") when keys fields = ["kind"] -> Ok Off
-         | Some (`String "silent") when keys fields = range_keys ->
-             Result.map (fun range -> Silent range) (range_of fields)
-         | Some (`String "clip") when keys fields = List.sort String.compare ("wav" :: range_keys) ->
+         | Some (`String "off") -> let+ () = exact ["kind"] in Off
+         | Some (`String "silent") ->
+             let* () = exact range_keys in
+             let+ range = range_of fields in
+             Silent range
+         | Some (`String "clip") ->
+             let* () = exact ("wav" :: range_keys) in
              let* range = range_of fields in
              let* () = if range.Sound.samples > 0 then Ok ()
                else Error "a machine sound clip holds at least one sample" in
-             (match List.assoc "wav" fields with
-              | `Assoc wav when keys wav = ["sha256"; "uri"] ->
-                  (match List.assoc "uri" wav, List.assoc "sha256" wav with
-                   | `String uri, `String sha256
-                     when lowercase_hex sha256 && String.equal uri (wav_uri sha256) ->
-                       Ok (Clip (range, { uri; sha256 }))
-                   | _ -> Error "a machine sound clip names its lane-wav blob by SHA-256")
-              | _ -> Error "a machine sound clip's wav names exactly uri and sha256")
-         | Some _ | None ->
-             Error "machine sound is exactly off, silent with its range, or clip with its range and WAV")
+             let* wav = Json_decode_fields.object_fields ~context:"machine sound WAV"
+               ~required:["uri"; "sha256"] (List.assoc "wav" fields) in
+             (match List.assoc "uri" wav, List.assoc "sha256" wav with
+              | `String uri, `String sha256
+                when lowercase_hex sha256 && String.equal uri (wav_uri sha256) ->
+                  Ok (Clip (range, { uri; sha256 }))
+              | _ -> Error "a machine sound clip names its lane-wav blob by SHA-256")
+         | Some _ | None -> Error "machine sound kind must be off, silent or clip")
     | _ -> Error "machine sound must be an object"
 end
 

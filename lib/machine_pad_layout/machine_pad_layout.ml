@@ -68,11 +68,8 @@ let to_json ~saves_name ~source layout =
 
 let of_json json =
   let open Result.Syntax in
-  let fields expected = function
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare expected -> Ok fields
-    | _ -> Error "invalid or duplicate pad layout fields" in
   let nonempty = function `String s when String.trim s <> "" -> Ok s | _ -> Error "pad value must be a nonempty string" in
-  let* top = fields ["saves_name";"source";"buttons"] json in
+  let* top = Json_decode_fields.object_fields ~context:"pad layout" ~required:["saves_name";"source";"buttons"] json in
   let* saves_name = nonempty (List.assoc "saves_name" top) in
   let* source = match List.assoc "source" top with
     | `String "workspace" -> Ok Workspace | `String "builtin" -> Ok Builtin
@@ -80,7 +77,7 @@ let of_json json =
   let* items = match List.assoc "buttons" top with `List items -> Ok items | _ -> Error "pad buttons must be an array" in
   let* layout = List.fold_left (fun acc item ->
     let* layout = acc in
-    let* item = fields ["button";"label";"keys"] item in
+    let* item = Json_decode_fields.object_fields ~context:"pad button" ~required:["button";"label";"keys"] item in
     let* name = nonempty (List.assoc "button" item) in
     let* button = button_of_string name in
     let* label = nonempty (List.assoc "label" item) in

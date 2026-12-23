@@ -2,4 +2,4 @@
 (library
  (name machine_input_history)
  (public_name masc.machine_input_history)
- (libraries yojson))
+ (libraries masc.json_field yojson))

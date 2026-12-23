@@ -17,10 +17,8 @@ let publish t ~incarnation ~entry_count ~newest_first =
   `Assoc ["incarnation",`String incarnation;"entry_count",`Int entry_count]
 open Result.Syntax
 let read t ~arguments =
-  let* fields = match arguments with
-    | `Assoc fields when List.sort String.compare (List.map fst fields)
-        = ["before";"entry_count";"incarnation";"max_bytes"] -> Ok fields
-    | _ -> Error "input history requires incarnation, entry_count, before and max_bytes" in
+  let* fields = Json_decode_fields.object_fields ~context:"input history request"
+    ~required:["incarnation";"entry_count";"before";"max_bytes"] arguments in
   let* incarnation = match List.assoc "incarnation" fields with
     | `String name when name <> "" -> Ok name | _ -> Error "invalid history incarnation" in
   let integer name = match List.assoc name fields with

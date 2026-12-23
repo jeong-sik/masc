@@ -352,19 +352,22 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
     (String.starts_with ~prefix:Rgb_png.signature (In_channel.with_open_bin stored In_channel.input_all));
   check bool "the screen's format and size stay in the observation JSON" true
     (member "screen_image" capture = `Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1]);
-  let refuse message image detail =
+  let refusal message image =
     let refused = acquire (fun _ -> Ok (retained_machine_output ~sound:sound_off ~store ~machine:Masc.Machine_lane.Msx
       ~incarnation:"load-1" ~count:0 ~entries:[] ~fields:["frame",`Int 7] ~image)) in
     assert_unavailable message refused;
-    check string (message ^ ": refusal") detail (member "detail" refused |> text) in
-  let shape = "machine screen must name exactly format, width, height and png" in
-  refuse "raw rgb8 pixels are not a screen to retain"
+    member "detail" refused |> text in
+  let refuse message image detail = check string (message ^ ": refusal") detail (refusal message image) in
+  let refuse_field message image field =
+    check bool (message ^ ": the refusal names " ^ field) true
+      (String_util.contains_substring (refusal message image) field) in
+  refuse_field "raw rgb8 pixels are not a screen to retain"
     (`Assoc ["format",`String "rgb8";"width",`Int 1;"height",`Int 1;
-      "rgb_base64",`String (Base64.encode_string "\000\001\002")], []) shape;
-  refuse "a PNG kept inside the JSON is not a screen to retain"
+      "rgb_base64",`String (Base64.encode_string "\000\001\002")], []) "rgb_base64";
+  refuse_field "a PNG kept inside the JSON is not a screen to retain"
     (`Assoc ["format",`String "png";"width",`Int 1;"height",`Int 1;
       "png_base64",`String (Base64.encode_string (require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002")))], [])
-    shape;
+    "png_base64";
   let screen, _ = png_screen ~store ~width:1 ~height:1 ~rgb:"\000\001\002" in
   refuse "a screen PNG the row does not declare is not retained" (screen, [])
     "machine screen PNG is not declared row evidence";

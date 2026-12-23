@@ -1016,9 +1016,11 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
           ~directory:cwd_path () with
         | Error detail -> Error (Unavailable (Invalid_configuration detail))
         | Ok isolated_home ->
-        (* The home turns Codex's own tools off, and the default posture's
-           read profile refuses a write. The only host-declared tool is the
-           private challenge above. *)
+        (* The default posture's read profile refuses a write and has no
+           shell. [Native_none] is not asked for: a Codex older than 0.179.0
+           does not start such a thread and still runs ordinary turns, which
+           are what this check answers for. The only host-declared tool is
+           the private challenge above. *)
         let config =
           { (Runtime_codex_app_server.default_config ()) with
             cli_path = execution.cli_path
@@ -1067,7 +1069,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                 codex_error_info)
          | Error
              (( Runtime_codex_app_server.Reasoning_effort_admission_failed _
-              | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+              | Runtime_codex_app_server.Thread_not_isolated
               | Runtime_codex_app_server.Account_read_failed _
               | Runtime_codex_app_server.Turn_input_write_failed _
               | Runtime_codex_app_server.Protocol_error _

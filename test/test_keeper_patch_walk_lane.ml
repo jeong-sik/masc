@@ -33,9 +33,11 @@ let nothing_said =
   {|{"id":"nothing-said","model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1}}|}
 ;;
 
-(* A Codex that passes the draft it is given. It writes down the home each
-   thread runs in and whether the thread is ephemeral. *)
-let codex_client ~threads =
+(* A Codex that passes the draft it is given. It writes down what each
+   [thread/start] asked and whether a turn followed. [isolates] is whether it
+   knows how to hold a thread to the caller's tools: one that does not ignores
+   the request and answers as it always did. *)
+let codex_client ~asked ~isolates =
   Printf.sprintf
     {|#!/usr/bin/env -S python3 -B
 import json, os, sys
@@ -43,6 +45,9 @@ if '--masc-warmup' in sys.argv:
     sys.exit(0)
 def emit(value):
     print(json.dumps(value), flush=True)
+def note(value):
+    with open(%S, 'a') as out:
+        out.write(json.dumps(value) + '\n')
 def in_turn(**params):
     return {'threadId': 'review-thread', 'turnId': 'review-turn', **params}
 for line in sys.stdin:
@@ -53,12 +58,13 @@ for line in sys.stdin:
     elif method == 'account/read':
         emit({'id': ident, 'result': {'account': {'type': 'chatgpt', 'email': 'fixture@example.test', 'planType': 'pro'}, 'requiresOpenaiAuth': True}})
     elif method == 'thread/start':
-        with open(%S, 'a') as out:
-            out.write(json.dumps({'home': os.environ['CODEX_HOME'], 'ephemeral': message['params']['ephemeral']}) + '\n')
-        emit({'id': ident, 'result': {'thread': {'id': 'review-thread'}, 'model': 'tool-fixture'}})
+        note({'home': os.path.realpath(os.environ['CODEX_HOME']), 'isolated': message['params'].get('isolatedDynamicTools', False)})
+        applied = {'isolatedDynamicTools': True} if %s else {}
+        emit({'id': ident, 'result': {'thread': {'id': 'review-thread'}, 'model': 'tool-fixture', **applied}})
     elif method == 'thread/inject_items':
         emit({'id': ident, 'result': {}})
     elif method == 'turn/start':
+        note({'turn': True})
         emit({'id': ident, 'result': {'turn': {'id': 'review-turn'}}})
         emit({'id': 'verdict', 'method': 'item/tool/call', 'params': in_turn(callId='verdict', tool='patch_walk_verdict', namespace=None, arguments={'verdict': 'pass'})})
     elif ident == 'verdict':
@@ -66,7 +72,8 @@ for line in sys.stdin:
         emit({'method': 'item/completed', 'params': in_turn(completedAtMs=1, item=item)})
         emit({'method': 'turn/completed', 'params': {'threadId': 'review-thread', 'turn': {'id': 'review-turn', 'items': [item], 'status': 'completed'}}})
 |}
-    threads
+    asked
+    (if isolates then "True" else "False")
 ;;
 
 let server_down = {|{"error":{"type":"server_error","message":"fixture is down"}}|}
@@ -160,10 +167,13 @@ candidates = ["waiting.tool-fixture", "claude.no_tools"]
 |}
 ;;
 
-let runtime_toml ~servers ~codex ~claude =
+let runtime_toml ~servers ~codex ~old_codex ~claude =
   String.concat "" (List.map server_toml servers)
   ^ Printf.sprintf
       {|[providers.codex]
+protocol = "codex-app-server"
+command = %S
+[providers.old_codex]
 protocol = "codex-app-server"
 command = %S
 [providers.claude]
@@ -184,7 +194,14 @@ steps = [
 steps = [{ service = "claude-code", model = "tool-fixture" }]
 [runtime.orders.codex_judges]
 steps = [{ service = "codex", model = "tool-fixture" }]
+[runtime.orders.old_codex_then_judge]
+steps = [
+  { service = "old_codex", model = "tool-fixture" },
+  { service = "judge", model = "tool-fixture" },
+]
 [runtime.services.codex.models.tool-fixture]
+max-context = 200000
+[runtime.services.old_codex.models.tool-fixture]
 max-context = 200000
 [runtime.services.claude-code.models.tool-fixture]
 max-context = 200000
@@ -194,6 +211,7 @@ steps = [{ service = "busy", model = "tool-fixture" }]
 steps = [{ service = "waiting", model = "tool-fixture" }]
 |}
       codex
+      old_codex
       claude
   ^ lanes_that_refuse_toml
 ;;
@@ -216,8 +234,10 @@ type lanes =
   ; busy : Fixture.test_server
   ; waiting : Fixture.test_server
   ; client_started : unit -> bool  (** Claude Code's script ran. *)
-  ; codex_threads : unit -> (string * bool) list
-      (** The home of each thread Codex opened, and whether it is ephemeral. *)
+  ; codex_account : string  (** The home that holds Codex's login. *)
+  ; codex_asked : unit -> Yojson.Safe.t list
+      (** What each Codex was asked: a thread, with its home and whether it is
+          to be isolated, or a turn. *)
   }
 
 let with_lanes f =
@@ -274,18 +294,24 @@ let with_lanes f =
                 let client = Filename.concat root "client" in
                 write client (Printf.sprintf "#!/bin/sh\ntouch %s\nexit 99\n" (Filename.quote mark));
                 Unix.chmod client 0o700;
-                let threads = Filename.concat root "codex-threads.jsonl" in
-                write threads "";
-                let codex = Filename.concat root "codex" in
-                write codex (codex_client ~threads);
-                Unix.chmod codex 0o700;
+                let asked = Filename.concat root "codex-asked.jsonl" in
+                write asked "";
+                let codex_script name ~isolates =
+                  let path = Filename.concat root name in
+                  write path (codex_client ~asked ~isolates);
+                  Unix.chmod path 0o700;
+                  path
+                in
+                let codex = codex_script "codex" ~isolates:true in
+                let old_codex = codex_script "old-codex" ~isolates:false in
                 let models = Filename.concat root "models.toml" in
                 write models
                   (String.concat
                      ""
                      (List.map
                         model_row
-                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "codex"; "claude" ]));
+                        [ "good"; "busy"; "waiting"; "judge"; "cut"; "spare"; "codex"; "old_codex"
+                        ; "claude" ]));
                 (match Llm_provider.Model_catalog.load_file models with
                  | Error detail -> fail detail
                  | Ok loaded ->
@@ -293,7 +319,7 @@ let with_lanes f =
                      (Masc_test_deps.admit_catalogs ~models:(Some loaded) ~providers:None));
                 let config_path = Filename.concat root "runtime.toml" in
                 write config_path
-                  (runtime_toml ~codex ~claude:client
+                  (runtime_toml ~codex ~old_codex ~claude:client
                      ~servers:
                        [ "good", good.base_url
                        ; "busy", busy.base_url
@@ -344,15 +370,11 @@ let with_lanes f =
                 f
                   { outcome_on; reviewed_on; spare; good; busy; waiting
                   ; client_started = (fun () -> Sys.file_exists mark)
-                  ; codex_threads =
+                  ; codex_account = Unix.realpath codex_account
+                  ; codex_asked =
                       (fun () ->
-                        let open Yojson.Safe.Util in
-                        List.map
-                          (fun line ->
-                             let thread = Yojson.Safe.from_string line in
-                             ( to_string (member "home" thread)
-                             , to_bool (member "ephemeral" thread) ))
-                          (In_channel.with_open_bin threads In_channel.input_lines))
+                        List.map Yojson.Safe.from_string
+                          (In_channel.with_open_bin asked In_channel.input_lines))
                   }))))
 ;;
 
@@ -442,18 +464,33 @@ let test_a_claude_code_reviewer_starts_with_its_verdict_tool () =
     check bool "the client started" true (lanes.client_started ()))
 ;;
 
-(* Codex reviews in a home made for the attempt, on a thread it does not
-   save, and the home is gone when the review ends. *)
-let test_a_codex_reviewer_passes_in_a_home_of_its_own () =
+let isolated_thread lanes =
+  `Assoc [ "home", `String lanes.codex_account; "isolated", `Bool true ]
+;;
+
+let asked_label = list (testable Yojson.Safe.pp Yojson.Safe.equal)
+
+(* Codex reviews in the account's own home, on a thread it is asked to hold to
+   MASC's tools. *)
+let test_a_codex_reviewer_passes_on_an_isolated_thread () =
   load_shipped_prompts ();
   with_lanes (fun lanes ->
     check string "the draft was passed" ("answered_reviewed " ^ answer)
       (lanes.reviewed_on "codex_judges");
-    match lanes.codex_threads () with
-    | [ (home, ephemeral) ] ->
-      check bool "Codex saves no thread" true ephemeral;
-      check bool "the home is gone" false (Sys.file_exists home)
-    | threads -> failf "expected one thread, Codex opened %d" (List.length threads))
+    check asked_label "one isolated thread and one turn"
+      [ isolated_thread lanes; `Assoc [ "turn", `Bool true ] ]
+      (lanes.codex_asked ()))
+;;
+
+(* A Codex that cannot hold the thread to MASC's tools gets no turn, and the
+   candidate after it reviews. *)
+let test_a_codex_that_keeps_its_own_tools_is_passed_over () =
+  load_shipped_prompts ();
+  with_lanes (fun lanes ->
+    check string "the next candidate passed the draft" ("answered_reviewed " ^ answer)
+      (lanes.reviewed_on "old_codex_then_judge");
+    check asked_label "a thread was asked for and no turn was sent" [ isolated_thread lanes ]
+      (lanes.codex_asked ()))
 ;;
 
 let () =
@@ -473,8 +510,10 @@ let () =
             test_a_reviewer_that_failed_after_its_verdict_is_not_followed
         ; test_case "a Claude Code reviewer starts with its verdict tool" `Quick
             test_a_claude_code_reviewer_starts_with_its_verdict_tool
-        ; test_case "a Codex reviewer passes in a home of its own" `Quick
-            test_a_codex_reviewer_passes_in_a_home_of_its_own
+        ; test_case "a Codex reviewer passes on an isolated thread" `Quick
+            test_a_codex_reviewer_passes_on_an_isolated_thread
+        ; test_case "a Codex that keeps its own tools is passed over" `Quick
+            test_a_codex_that_keeps_its_own_tools_is_passed_over
         ] )
     ]
 ;;

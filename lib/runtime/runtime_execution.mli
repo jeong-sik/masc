@@ -89,30 +89,6 @@ type usage_report =
   | Each_agent_core_response
   | Client_usage_stream
 
-val own_tools : t -> Patch_walk_laws.surface_state
-(** The least closed state a tool of the execution owner's own is in during a
-    run that takes every tool from MASC ([Runtime_native_tools.Native_none]
-    required by the program).
-
-    - Agent Core has none.
-    - An ACP client has them switched off or asks MASC for permission before
-      each call.
-    - Claude Code leaves them out of the run but [ToolSearch], and
-      [ReadMcpResourceTool] when the run has MCP servers, which reads a
-      declared server's resource and changes nothing.
-    - Codex runs in a private home of the run's own, on a thread it does not
-      save, under a read profile that holds file access to an empty working
-      folder. What is left there computes, reads a clock or answers with an
-      empty list ({!Runtime_codex_app_server.config.native}). *)
-
-val own_tools_closed : t -> bool
-(** Whether a run that takes every tool from MASC may run on that owner: a
-    fork, a patch walk, a task completion review. It is
-    [Patch_walk_laws.admits_walk] over {!own_tools}. An ordinary turn whose
-    Keeper declares [native = "none"] is not such a run on Codex: it resumes
-    a thread kept in the account home and runs at [read]
-    ([Keeper_native_posture]). *)
-
 val model_id : t -> string option
 val label : t -> string
 val checkpoint_owner : t -> checkpoint_owner

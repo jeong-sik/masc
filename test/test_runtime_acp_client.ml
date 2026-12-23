@@ -509,7 +509,7 @@ let acp_execution_of_driver driver =
   Runtime_execution.Acp config
 ;;
 
-let test_muse_profile_and_native_none () =
+let test_muse_profile () =
   let muse = Runtime_acp_client.profile_of_driver Runtime_acp_client.Muse_code in
   check string "muse command" "muse" muse.default_command;
   check (list string) "muse default args" [ "acp" ] muse.default_args;
@@ -523,14 +523,7 @@ let test_muse_profile_and_native_none () =
     [ "onRequest"; "onRequest"; "allowAll" ]
     [ muse.mode_for_native_none; muse.mode_for_native_read; muse.mode_for_native_full ];
   check bool "muse takes effort when its process starts" true
-    (muse.effort_channel = Runtime_acp_client.Effort_at_start);
-  List.iter
-    (fun driver ->
-       check bool
-         (Runtime_acp_client.driver_to_string driver ^ " can enforce native none")
-         true
-         (Runtime_execution.own_tools_closed (acp_execution_of_driver driver)))
-    Runtime_acp_client.all_drivers
+    (muse.effort_channel = Runtime_acp_client.Effort_at_start)
 ;;
 
 let test_muse_refuses_unsupported_config_before_spawn () =
@@ -10196,8 +10189,7 @@ let () =
   run "runtime_acp_client"
     [ ( "profiles"
       , [ test_case "closed driver profiles" `Quick test_driver_profiles
-        ; test_case "muse profile and native-none support" `Quick
-            test_muse_profile_and_native_none
+        ; test_case "muse profile" `Quick test_muse_profile
         ; test_case "muse rejects unsupported config before spawn" `Quick
             test_muse_refuses_unsupported_config_before_spawn
         ; test_case "Muse session effort is the one the host started with" `Quick

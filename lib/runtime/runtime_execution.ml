@@ -65,16 +65,6 @@ type usage_report =
   | Each_agent_core_response
   | Client_usage_stream
 
-let own_tools = function
-  | Agent_core _ -> Patch_walk_laws.Surface_off
-  | Acp _ -> Patch_walk_laws.Surface_asked
-  | Claude_code _ | Codex_app_server _ -> Patch_walk_laws.Surface_session
-;;
-
-let own_tools_closed execution =
-  Patch_walk_laws.admits_walk [ () ] (fun () -> own_tools execution)
-;;
-
 let model_id = function
   | Agent_core config ->
     Some (Runtime_account_access.api_declaration config).Llm_provider.Provider_config.model_id

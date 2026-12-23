@@ -13,6 +13,11 @@ let thread_result =
   {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture"}}|}
 ;;
 
+(* The answer of a Codex that took the thread as an isolated one. *)
+let isolated_thread_result =
+  {|{"id":3,"result":{"thread":{"id":"thread-1"},"model":"gpt-fixture","isolatedDynamicTools":true}}|}
+;;
+
 let turn_result = {|{"id":4,"result":{"turn":{"id":"turn-1"}}}|}
 
 let agent_message_delta =
@@ -2919,6 +2924,12 @@ let test_invalid_elicitation_keeps_protocol_error () =
    started with. The fixture writes "$@" before it reads its first frame, so a
    turn refused after the spawn still leaves the argv behind. *)
 let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full_shell_boundary ~native () =
+  let thread, thread_result =
+    match native with
+    | Runtime_native_tools.Native_none -> Runtime_codex_app_server.Ephemeral, isolated_thread_result
+    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
+      Runtime_codex_app_server.(Persistent Start), thread_result
+  in
   let argv_path = Filename.temp_file "codex-native-argv-" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove argv_path) (fun () ->
     let result =
@@ -2932,7 +2943,7 @@ let run_capturing_client_argv ?account_home ?isolated_home ?context_window ?full
                 ("printf '%s\\n' \"$@\" > " ^ shell_quote argv_path) :: rest)
             | _ -> fail "invalid fixture script" in
           Out_channel.with_open_bin path (fun output -> output_string output instrumented);
-          run_fixture ?account_home ?isolated_home ~native ?context_window ?full_shell_boundary path) in
+          run_fixture ~thread ?account_home ?isolated_home ~native ?context_window ?full_shell_boundary path) in
     result, In_channel.with_open_bin argv_path In_channel.input_lines)
 ;;
 
@@ -2996,8 +3007,7 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
       (match native with
        | Runtime_native_tools.Native_read ->
          ["-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false"]
-       | Runtime_native_tools.Native_full -> []
-       | Runtime_native_tools.Native_none -> fail "none runs only in a private home") @
+       | Runtime_native_tools.Native_full | Runtime_native_tools.Native_none -> []) @
       read_profile_overrides @
       (match native with
        | Runtime_native_tools.Native_full -> fixture_full_profile_overrides
@@ -3012,27 +3022,95 @@ let test_client_argv_carries_posture_and_sub_agent_overrides () =
     check (list string) "same process receives the posture-scoped, sub-agent and account apps overrides" expected argv;
     check int "account apps are turned off exactly once" 1 (apps_override_count argv))
     [Runtime_native_tools.Native_read, None;
-     Runtime_native_tools.Native_full, Some 872000]
+     Runtime_native_tools.Native_full, Some 872000;
+     Runtime_native_tools.Native_none, None]
 ;;
 
-(* Codex has no switch that removes every built-in tool. On the account home,
-   or in a private home that leaves some on, a none posture is refused before
-   the client starts. *)
-let test_native_none_needs_a_home_that_turns_the_tools_off () =
-  let refused ?isolated_home ~account_home label =
-    let result, argv =
-      run_capturing_client_argv ~account_home ?isolated_home
-        ~native:Runtime_native_tools.Native_none ()
-    in
-    (match result with
-     | Error (Runtime_codex_app_server.Invalid_config _) -> ()
-     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
-     | Ok _ -> fail (label ^ " ran a none posture"));
-    check (list string) (label ^ " started no client") [] argv
+(* [thread/start] under a none posture asks for the turn's tools and nothing
+   else. Codex refuses such a start with an execution environment, without
+   both instruction fields, or with a tool that has a namespace. *)
+let test_native_none_starts_an_isolated_thread () =
+  let tool : Runtime_codex_app_server.dynamic_tool =
+    { name = "masc_probe"
+    ; description = "Return a deterministic fixture marker"
+    ; input_schema = `Assoc [ "type", `String "object" ]
+    ; loading = Runtime_official_client_tool.On_demand
+    ; result_bound = Runtime_official_client_tool.Unbounded
+    ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
+    ; call =
+        (fun ~call_id:_ _ ->
+          { success = true; content = "unused"; content_blocks = None; abort_turn = None
+          ; on_response_sent = None })
+    }
   in
-  with_account_home (fun account_home -> refused ~account_home "the account home");
-  with_account_home ~config:"[features]\nshell_tool = true\n" (fun account_home ->
-    refused ~account_home ~isolated_home:account_home "a home with a tool left on")
+  let capture_path = Filename.temp_file "masc-codex-isolated-" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
+    with_fixture ~capture_path
+      [ init_result; account_chatgpt; isolated_thread_result; turn_result; item_completed
+      ; turn_completed ]
+      (fun path ->
+         check_admitted
+           (run_fixture ~native:Runtime_native_tools.Native_none
+              ~thread:Runtime_codex_app_server.Ephemeral ~dynamic_tools:[ tool ]
+              ~developer_instructions:"the run's policy" path));
+    let open Yojson.Safe.Util in
+    let sent =
+      captured_requests capture_path
+      |> List.find (fun request -> member "method" request = `String "thread/start")
+      |> member "params"
+    in
+    let field name expected =
+      check string name expected (Yojson.Safe.to_string (member name sent))
+    in
+    field "isolatedDynamicTools" "true";
+    field "ephemeral" "true";
+    field "environments" "[]";
+    field "baseInstructions" {|"the run's policy"|};
+    field "developerInstructions" {|""|};
+    check (list (list string)) "a tool is its name, its description and its schema"
+      [ [ "description"; "inputSchema"; "name" ] ]
+      (member "dynamicTools" sent |> to_list
+       |> List.map (fun tool -> List.sort String.compare (keys tool))))
+;;
+
+(* A Codex that does not know the field ignores it and answers without it. Its
+   own tools are on, so no turn is sent. *)
+let test_a_thread_that_is_not_isolated_gets_no_turn () =
+  let capture_path = Filename.temp_file "masc-codex-not-isolated-" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove capture_path) (fun () ->
+    with_fixture ~capture_path
+      [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
+      (fun path ->
+         match
+           run_fixture ~native:Runtime_native_tools.Native_none
+             ~thread:Runtime_codex_app_server.Ephemeral path
+         with
+         | Error Runtime_codex_app_server.Thread_not_isolated -> ()
+         | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+         | Ok _ -> fail "a turn ran beside Codex's own tools");
+    check bool "no turn was sent" false
+      (List.exists
+         (fun request -> Yojson.Safe.Util.member "method" request = `String "turn/start")
+         (captured_requests capture_path)))
+;;
+
+(* Codex isolates a new ephemeral thread only. *)
+let test_native_none_is_refused_on_a_kept_thread () =
+  with_fixture
+    [ init_result; account_chatgpt; isolated_thread_result; turn_result; item_completed
+    ; turn_completed ]
+    (fun path ->
+       List.iter
+         (fun mode ->
+            match
+              run_fixture ~native:Runtime_native_tools.Native_none
+                ~thread:(Runtime_codex_app_server.Persistent mode) path
+            with
+            | Error (Runtime_codex_app_server.Invalid_config _) -> ()
+            | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+            | Ok _ -> fail "a kept thread ran under none")
+         [ Runtime_codex_app_server.Start; Resume { thread_id = "thread-1" } ])
 ;;
 
 (* The folder of the client's install that the full profile reads again
@@ -3254,11 +3332,8 @@ let test_readiness_home_turns_account_apps_off_once () =
     List.iter (fun native ->
       let result, argv = run_capturing_client_argv ~account_home ~isolated_home ~native () in
       check_admitted result;
-      List.iter
-        (fun override ->
-           check bool ("the readiness home's own override arrives: " ^ override) true
-             (List.mem override argv))
-        [ "features.plugins=false"; "features.view_image=false" ];
+      check bool "the readiness home's own overrides arrive" true
+        (List.mem "features.plugins=false" argv);
       check int "account apps are turned off exactly once with a readiness home" 1
         (apps_override_count argv))
       [ Runtime_native_tools.Native_read; Runtime_native_tools.Native_full;
@@ -3399,7 +3474,7 @@ let test_usage_frames_report_the_thread_count_before_a_usage_limit_ends_the_turn
       fail "a counted frame was read as a fill"
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_windows_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Usage_windows_reported _ | Compaction_observed
     | Turn_finished _ -> ()
   in
   with_fixture
@@ -4127,7 +4202,7 @@ let test_rate_limit_updates_are_reported_without_changing_the_turn () =
     | Runtime_codex_app_server.Usage_windows_reported report -> reports := report :: !reports
     | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-    | Usage_reported _ | Compaction_observed | Pre_tool_hook_run_finished _
+    | Usage_reported _ | Compaction_observed
     | Turn_finished _ -> ()
   in
   with_fixture
@@ -9546,8 +9621,12 @@ let () =
             test_invalid_elicitation_keeps_protocol_error
         ; test_case "read posture disables native host shell; no posture allows sub-agents" `Quick
             test_client_argv_carries_posture_and_sub_agent_overrides
-        ; test_case "a none posture needs a home that turns the tools off" `Quick
-            test_native_none_needs_a_home_that_turns_the_tools_off
+        ; test_case "a none posture starts a thread with the turn's tools only" `Quick
+            test_native_none_starts_an_isolated_thread
+        ; test_case "a Codex that does not isolate the thread gets no turn" `Quick
+            test_a_thread_that_is_not_isolated_gets_no_turn
+        ; test_case "a none posture is refused on a thread that is kept" `Quick
+            test_native_none_is_refused_on_a_kept_thread
         ; test_case "the executable folder names the install" `Quick
             test_executable_folder_names_the_install
         ; test_case "the full profile carves a refused executable folder" `Quick

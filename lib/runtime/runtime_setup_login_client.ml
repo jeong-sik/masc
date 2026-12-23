@@ -254,7 +254,7 @@ let codex_account : (Runtime_codex_app_server.probe_result, Runtime_codex_app_se
     Ok (Not_signed_in (Runtime_codex_app_server.error_to_string error))
   | Error
       (( Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-       | Pre_tool_hook_not_in_force _ | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
+       | Thread_not_isolated | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _
        | Account_read_failed _ | Unsupported_server_request _ | Context_window_exceeded _
        | Turn_failed _ | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down
        | Process_exited _ | Timeout _ ) as error) ->

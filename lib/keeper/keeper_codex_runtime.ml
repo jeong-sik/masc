@@ -521,7 +521,7 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           report_usage ~thread_id ~turn_id ~model frame
         | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
         | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-        | Compaction_observed | Pre_tool_hook_run_finished _ | Turn_finished _ -> ())
+        | Compaction_observed | Turn_finished _ -> ())
   | _ ->
     let emit event = Option.iter (fun callback -> callback event) on_event in
     let next_tool_index = ref 1 in
@@ -716,8 +716,6 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
           report_usage ~thread_id ~turn_id ~model frame
         | Runtime_codex_app_server.Compaction_observed ->
           Log.Keeper.info ~keeper_name "Codex context compaction completed"
-        (* A Keeper turn starts no client with a hook of its own. *)
-        | Runtime_codex_app_server.Pre_tool_hook_run_finished _ -> ()
         | Runtime_codex_app_server.Turn_finished { text } ->
           Option.iter (fun remainder ->
             let index = match !last_text_index with
@@ -794,7 +792,7 @@ let turn_failure_to_provider_error error ~detail codex_error_info =
       { provider; error_type = Some "turn_failed"; detail }
 ;;
 
-let codex_error_to_core_error = function
+let codex_error_to_core_error ~runtime_id = function
   | Runtime_codex_app_server.Invalid_config detail ->
     config_error ~field:"codex_app_server" detail
   | Runtime_codex_app_server.Subscription_required detail ->
@@ -833,14 +831,17 @@ let codex_error_to_core_error = function
     Keeper_internal_error.core_error_of_masc_internal_error
       (Keeper_internal_error.Runtime_connection_closed
          { runtime_id = "codex_app_server"; detail; turn_accepted })
-  (* [Pre_tool_hook_not_in_force] stands where an effort the account does
-     not admit stands: this client did not take the turn and nothing was
-     sent. No Keeper turn passes a hook yet. The change that first passes
-     one reads this arm again, because [Exact_lane_failure.codex_error]
-     calls the same refusal a configuration one. *)
+  (* The run takes every tool from MASC and this Codex would have offered its
+     own. Nothing reached a model, and another candidate can still run it. *)
+  | Runtime_codex_app_server.Thread_not_isolated as error ->
+    Keeper_required_tools.to_core_error
+      { runtime_id
+      ; reason =
+          Keeper_required_tools.Installed_client_keeps_native_tools
+            (Runtime_codex_app_server.error_to_string error)
+      }
   | (Runtime_codex_app_server.Turn_input_write_failed _
-    | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-    | Runtime_codex_app_server.Pre_tool_hook_not_in_force _) as error ->
+    | Runtime_codex_app_server.Reasoning_effort_admission_failed _) as error ->
     Agent_core.Error.Provider
       (Llm_provider.Error.ProviderUnavailable
          { provider = "codex_app_server"
@@ -950,8 +951,8 @@ let codex_error_to_core_error = function
 
 let session_failure_of_client_error : _ -> Keeper_official_client_session_store.failure = function
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  (* Found before thread/start: nothing of the turn was sent. *)
-  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
+  (* Found in the thread/start answer: no turn was sent. *)
+  | Runtime_codex_app_server.Thread_not_isolated ->
     Transient Pre_dispatch_failed
   | Runtime_codex_app_server.Account_read_failed _ ->
     (* The handshake's account/read is refused before thread/resume and
@@ -1013,7 +1014,7 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Invalid_config _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Spawn_refused _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Reasoning_effort_admission_failed _)
-  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Pre_tool_hook_not_in_force _)
+  | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Thread_not_isolated)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Account_read_failed _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Turn_input_write_failed _)
   | ((Runtime_codex_app_server.Start | Runtime_codex_app_server.Resume _), (true | false), Runtime_codex_app_server.Protocol_error _)
@@ -1030,10 +1031,10 @@ let session_failure_of_attempt ~thread_mode ~gate_continuation error
     session_failure_of_client_error error
 ;;
 
-(* Codex ships its own patch tool, and no switch removes it. Under
-   [Native_read] it runs in a read-only sandbox, so the model holds a working
-   [Write] and a refused [apply_patch] at the same time and cannot tell them
-   apart until one of them fails. The refusal it meets first is the one it
+(* Codex ships its own patch tool, and a thread that can be resumed always
+   has it. Under [Native_read] it runs in a read-only sandbox, so the model
+   holds a working [Write] and a refused [apply_patch] at the same time and
+   cannot tell them apart until one of them fails. The refusal it meets first is the one it
    reports: a keeper with an open write path stopped for six hours saying the
    workspace was read-only.
 
@@ -1073,9 +1074,8 @@ let failed_before_turn_start = function
      the client died during initialize, account/read or thread/start, before
      any complete turn/start frame was written (#59302). *)
   | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ } -> true
-  (* The hook is checked before thread/start, so no turn/start was
-     written. *)
-  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ -> true
+  (* Read from the thread/start answer, so no turn/start was written. *)
+  | Runtime_codex_app_server.Thread_not_isolated -> true
   (* A protocol or RPC failure is only pre-turn when the caller has not
      written turn/start yet; the fence at the call site ([turn_start_written])
      is what proves nothing was sent. The same failure after turn/start stays
@@ -1106,7 +1106,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ }
   | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ }
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-  | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+  | Runtime_codex_app_server.Thread_not_isolated
   | Runtime_codex_app_server.Account_read_failed _
   | Runtime_codex_app_server.Invalid_config _
   | Runtime_codex_app_server.Spawn_refused _
@@ -1121,53 +1121,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-(* The CODEX_HOME one attempt runs in. [None] is the account's own.
-
-   A run that takes every tool from MASC (a fork, a patch walk, a completion
-   review) is sent whole and never resumed, so it gets a private home that
-   turns Codex's own tools off, and the home ends with the attempt. The home
-   holds links to the account's login and never a copy: a login Codex
-   refreshes is written to the account home, and removing the home removes
-   the links alone. A cleanup that fails is logged and does not undo the
-   attempt that already finished. A home that cannot be made ends the attempt
-   before anything was sent.
-
-   A server that is killed leaves the home to the next server's startup sweep
-   ({!Runtime_process_folder}). The home is not under the base path: the scans
-   of [.masc] refuse a folder that holds a link. *)
-let with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent
-    ~(account : Runtime_codex_app_server.authorized_account) run =
-  match required_native_posture with
-  | None | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) -> run None
-  | Some Runtime_native_tools.Native_none ->
-    let refuse detail =
-      on_input_never_sent ();
-      Error (config_error ~field:"codex_app_server.private_home" detail)
-    in
-    (* The switch comes first: it raises when the attempt was already
-       cancelled, and a folder made before it would stay. *)
-    Eio.Switch.run @@ fun home_sw ->
-    (match Runtime_process_folder.create ~purpose:"codex-home" with
-     | exception Sys_error detail -> refuse detail
-     | directory ->
-       Eio.Switch.on_release home_sw (fun () ->
-         match Fs_compat.remove_tree directory with
-         | () -> ()
-         | exception exn ->
-           Llm_provider.Reserved_exn.reraise_if_reserved exn;
-           Log.Keeper.error ~keeper_name "Codex private home cleanup: %s: %s" directory
-             (Printexc.to_string exn));
-       (match
-          Runtime_verification_codex_home.prepare
-            ~source_home:(Runtime_official_account.home (Runtime_account_access.account account))
-            ~directory
-            ()
-        with
-        | Error detail -> refuse detail
-        | Ok home -> run (Some home)))
-;;
-
-let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1287,20 +1241,21 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
         claim_plan
         ~tool_surface_sha256
     in
-    (* A run in a private home starts even when the store holds a settled
-       session under this base path and name, and settles nothing: Codex saves
-       no thread there ([Claim.Unsaved]), as Claude Code saves none of a
-       sessionless input. *)
-    let thread_mode =
-      match isolated_home, claim_plan.previous_settlement with
-      | Some (_ : string), (Some _ | None) | None, None -> Runtime_codex_app_server.Start
-      | None, Some { session_id; _ } ->
-        Runtime_codex_app_server.Resume { thread_id = session_id }
-    in
-    let thread, session =
-      match isolated_home with
-      | Some (_ : string) -> Runtime_codex_app_server.Ephemeral, Claim.Unsaved
-      | None -> Runtime_codex_app_server.Persistent thread_mode, Claim.Saved
+    (* A run that takes every tool from MASC is sent whole on a thread Codex
+       does not save. It starts even when the store holds a settled session
+       under this base path and name, and settles nothing ([Claim.Unsaved]),
+       as Claude Code settles nothing of a sessionless input. *)
+    let thread, thread_mode, session =
+      match native_posture, claim_plan.previous_settlement with
+      | Runtime_native_tools.Native_none, (Some _ | None) ->
+        Runtime_codex_app_server.Ephemeral, Runtime_codex_app_server.Start, Claim.Unsaved
+      | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), None ->
+        ( Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start
+        , Runtime_codex_app_server.Start
+        , Claim.Saved )
+      | (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full), Some { session_id; _ } ->
+        let resume = Runtime_codex_app_server.Resume { thread_id = session_id } in
+        Runtime_codex_app_server.Persistent resume, resume, Claim.Saved
     in
     let turn_count = claim_plan.turn_count in
     let* historical_task_message = match official_task_reference with
@@ -1518,11 +1473,10 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
     in
     let client_config =
       { Runtime_codex_app_server.cli_path = config.cli_path
-      ; isolated_home
+      ; isolated_home = None
       ; model = config.model
       ; context_window
       ; native = native_posture
-      ; pre_tool_hook = None
       ; developer_instructions
       ; admission_timeout_s = config.timeout_s
       (* A keeper turn is a conversation, not a schema contract: nothing
@@ -1613,7 +1567,7 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
            ~images
        with
        | Ok () -> Ok ()
-       | Error error -> Error (codex_error_to_core_error error))
+       | Error error -> Error (codex_error_to_core_error ~runtime_id error))
       |> Keeper_official_client_attempt.before_input
            ~input_started:!turn_start_written ~on_input_never_sent
     in
@@ -1767,7 +1721,7 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
               | Context_window_filled _ -> settled_held_context := [ system_receipt ]
               | Counted { last = Request_usage _; _ } -> ())
            | Native_tool_progress _ | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _
-           | Dynamic_tool_finished _ | Elicitation_cancelled _ | Pre_tool_hook_run_finished _
+           | Dynamic_tool_finished _ | Elicitation_cancelled _
            | Usage_windows_reported _ | Turn_finished _ -> ());
           Option.iter (fun observe -> observe event) observe_stream
         in
@@ -1875,15 +1829,12 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
           , None ) -> settle_host_stop stop)
      | Error
            ( ( Runtime_codex_app_server.Rpc_error _
-             | Runtime_codex_app_server.Account_read_failed _
-             | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ )
+             | Runtime_codex_app_server.Account_read_failed _ )
              as error )
        when not !thread_request_transmitted ->
-       (* Setup-stage refusal (initialize, account/read, hooks/list): no
-          thread request reached the vendor, so the settled session, ordinal
-          and frontier stay exactly as the claim found them. The client reads
-          hooks/list before its first thread request, so a hook it does not
-          find in force is refused here.
+       (* Setup-stage refusal (initialize, account/read): no thread request
+          reached the vendor, so the settled session, ordinal and frontier
+          stay exactly as the claim found them.
           [Account_read_failed] joined [Rpc_error] here after #47921 split
           it into its own variant: the account/read handshake refusal is
           still a setup-stage refusal (#47715). The arm's reach is the
@@ -1905,12 +1856,12 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
            config;
        Claim.untouched claim;
        Claim.fails_as claim (Transient Pre_dispatch_failed);
-       Error (codex_error_to_core_error error)
+       Error (codex_error_to_core_error ~runtime_id error)
      | Error
          (( Runtime_codex_app_server.Invalid_config _
           | Runtime_codex_app_server.Spawn_refused _
           | Runtime_codex_app_server.Reasoning_effort_admission_failed _
-          | Runtime_codex_app_server.Pre_tool_hook_not_in_force _
+          | Runtime_codex_app_server.Thread_not_isolated
           | Runtime_codex_app_server.Account_read_failed _
           | Runtime_codex_app_server.Turn_input_write_failed _
           | Runtime_codex_app_server.Protocol_error _
@@ -1957,7 +1908,7 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
                  ~capture ~attempt_details_source:"codex_http_error"
                  ~agent_core_internal_runtime_allowed:false ())
         | None, _ | Some _, None -> ());
-       Error (codex_error_to_core_error error)
+       Error (codex_error_to_core_error ~runtime_id error)
      | Ok turn ->
        (* A zero-pending terminal does not emit Tool_delivery_closed. Freeze
           its confirmed writes here; an earlier in-flight terminal has already
@@ -2090,8 +2041,7 @@ let run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~
     in
     (match session with
      | Claim.Unsaved ->
-       (* Codex kept no thread, so there is none to delete, and the home the
-          delete would run in ends with this attempt. *)
+       (* Codex kept no thread, so there is none to delete. *)
        ()
      | Claim.Saved ->
        (* After the store settled, so a refused delete cannot change the turn:
@@ -2254,9 +2204,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent ~account
-        @@ fun isolated_home ->
-        run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id

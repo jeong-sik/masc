@@ -6,13 +6,15 @@ type client =
   { label : string
   ; default : Runtime_native_tools.posture
   ; none_supported : bool  (** A profile's [none] is kept on ordinary turns. *)
-  ; closes_own_tools : bool  (** A program's [none] is kept. *)
   ; direct_mcp : bool
   }
 
-(* Codex keeps [none] only in a private home that ends with the run. An
-   ordinary turn resumes a thread kept in the account home, so a Keeper that
-   declares [none] runs at [read] there. *)
+(* A run whose program asks for [none] is kept without the client's own tools
+   by every client: Claude Code leaves them out, an ACP client has them
+   switched off or asks MASC first, and Codex starts a thread that holds
+   MASC's tools only ({!Runtime_codex_app_server.config.native}). Codex starts
+   such a thread fresh and never resumes it. An ordinary turn resumes one, so
+   a Keeper that declares [none] runs at [read] on Codex. *)
 let keeps_declared_none = function
   | Runtime_execution.Codex_app_server _ -> false
   | Agent_core _ | Claude_code _ | Acp _ -> true
@@ -27,7 +29,6 @@ let supports_direct_mcp = function
 
 let client label default execution =
   { label; default; none_supported = keeps_declared_none execution
-  ; closes_own_tools = Runtime_execution.own_tools_closed execution
   ; direct_mcp = supports_direct_mcp execution }
 ;;
 
@@ -104,7 +105,7 @@ let effective ~keeper_name client declaration =
   let client_label = client.label in
   let declared, none_supported =
     match declaration with
-    | Required posture -> posture, client.closes_own_tools
+    | Required posture -> posture, true
     | Profile value -> Option.value value ~default:client.default, client.none_supported
   in
   let approval_mode =
@@ -212,9 +213,7 @@ let floor_error ~allow_fallback ~runtime_id ~declared limit refusal =
 
 let check_candidate ?(allow_fallback = true) ~base_path ~keeper_name ~required ~request ~runtime_id execution =
   match required with
-  | Some Runtime_native_tools.Native_none ->
-    if Runtime_execution.own_tools_closed execution then Ok () else Error (cannot_close runtime_id)
-  | Some (Native_read | Native_full) -> Ok ()
+  | Some (Runtime_native_tools.Native_none | Native_read | Native_full) -> Ok ()
   | None ->
     if keeps_declared_none execution then Ok ()
     else

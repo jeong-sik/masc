@@ -1912,8 +1912,8 @@ let test_required_native_none_never_degrades () =
    | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
    | Ok _ -> fail "required none must override the normal runtime default"
    | Error error -> fail (Agent_core.Error.to_string error));
-  (* Codex keeps a program's none in a private home. Only a profile's none
-     runs at read there ([test_native_surface_and_run_agree]). *)
+  (* Codex keeps a program's none too. Only a profile's none runs at read
+     there ([test_native_surface_and_run_agree]). *)
   match resolve (Keeper_native_posture.codex codex) with
   | Ok { Keeper_native_posture.posture = Native_none; sandbox_profile = None; mcp_servers = [] } -> ()
   | Ok _ -> fail "a required none must never degrade to native reads"

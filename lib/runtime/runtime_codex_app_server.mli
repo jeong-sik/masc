@@ -23,48 +23,6 @@ type probe_result =
 type authorized_account =
   Runtime_official_account.codex Runtime_account_access.authorized
 
-(** A command Codex runs before a tool call, built-in or MASC's own, and
-    obeys: exit status 2 refuses the call, and exit status 0 with nothing on
-    standard output lets it run. The hook reads the call on standard input as
-    JSON ([session_id], [tool_use_id], [tool_name], [tool_input]).
-
-    The client gives the hook with [onFailure = "block"]. On codex-cli 0.177.4
-    a hook that exits with status 1, is missing, prints what Codex cannot
-    read, or has not answered within [hook_timeout_s] seconds then refuses
-    the call as well. [hooks/list] does not report that setting, so nothing
-    here confirms it for the executable in use.
-
-    Codex does not ask the hook about every tool: on codex-cli 0.177.4 the
-    script runner [exec] and its [wait] run unasked, and so does a hosted tool
-    the provider runs. What a given executable, model and connection ask about
-    is a measurement, not something this type promises. *)
-type pre_tool_hook =
-  { hook_command : string
-  ; hook_timeout_s : int
-  }
-
-(** A hook with the key and the hash Codex gave it. Codex runs a hook only
-    when it is started with a record of that hash under that key, and says
-    nothing when it skips one, so a turn takes the hook in this form only.
-    {!read_pre_tool_hook} makes one. *)
-type trusted_pre_tool_hook = private
-  { hook : pre_tool_hook
-  ; hook_key : string
-  ; trusted_hash : string
-  }
-
-(** A stdio MCP server {!run_turn} attaches to a client whose pre-tool hook
-    is in force, under the name {!probe_mcp_server_name}. It is for measuring
-    what the hook is asked: on codex-cli 0.179.0 a call that reads an MCP
-    resource reaches the hook only when a server is attached, and ends before
-    the hook is asked otherwise. A walk attaches none. *)
-type probe_mcp_server =
-  { probe_command : string
-  ; probe_args : string list
-  }
-
-val probe_mcp_server_name : string
-
 (** The folders a [Native_full] shell may not read, and the folders under
     them it may read and write again. A Keeper's turn refuses the workspace's
     [.masc], the user's MASC config directory and the account home, and
@@ -106,8 +64,7 @@ type config =
         with, and a link there stops the session. *)
   ; isolated_home : string option
     (** Private CODEX_HOME that {!Runtime_verification_codex_home.prepare}
-        made, for verification, for a run that takes every tool from MASC or
-        for a client with a hook, with projected auth and provider
+        made for verification, with projected auth and provider
         configuration. Its CLI overrides apply only here. The
         app-server starts with the environment of the authorized account and
         this home as its CODEX_HOME
@@ -128,24 +85,16 @@ type config =
         [full_shell_boundary] applied. Both are defined on the client's
         command line and sent as [thread/start]'s [permissions], not values
         of the CLI's [SandboxMode] vocabulary, which belongs to the [sandbox]
-        field this client never sends. Codex has no switch that removes
-        every built-in tool, so [Native_none] runs under the read profile and
-        fails as config, before the client starts, unless [isolated_home] is
-        a home prepared as {!Runtime_verification_codex_home.Verification}
-        (or, with [pre_tool_hook], as its [Asks_first]). What is left there
-        stays inside the session: codex-cli 0.180.0 refused a write, had no
-        shell, image or web tool, found no MCP server and gave a clock and
-        empty lists (2026-12-23, a stand-in provider on loopback).
+        field this client never sends. [Native_none] starts the thread with
+        [isolatedDynamicTools], for a run that takes every tool from MASC:
+        the model is offered the turn's dynamic tools and nothing else, and
+        Codex reads no AGENTS.md, starts no MCP server and runs no hook of
+        the home. [developer_instructions] is then sent as the thread's
+        [baseInstructions]. Codex isolates a new ephemeral thread only, so
+        [Native_none] on a [Persistent] thread fails as config, and a Codex
+        whose [thread/start] answer does not confirm the isolation fails the
+        turn with {!constructor:Thread_not_isolated} before any input.
         [Native_full] fails as config without [full_shell_boundary]. *)
-  ; pre_tool_hook : trusted_pre_tool_hook option
-    (** [Some] starts the client with this hook: no thread starts until Codex
-        lists it, alone and trusted, as the one hook before its tool calls,
-        and the turn fails with [Pre_tool_hook_not_in_force] otherwise. It is
-        admitted only with [native = Native_none], with
-        [isolated_home] set to a home prepared as
-        {!Runtime_verification_codex_home.Asks_first}, and on an [Ephemeral]
-        thread, under the [masc-keeper-read] profile; anything else fails as
-        config. *)
   ; admission_timeout_s : float
     (** Finite bound for post-spawn subscription/account checks, thread
         creation, history injection, the complete [turn/start] write, and
@@ -343,18 +292,6 @@ type reasoning_part = Summary of int | Content of int
 
 type text_completion_source = Item_content | Adopted_anonymous_content
 
-(** How Codex reports one run of a hook ended. On codex-cli 0.179.0 a hook
-    before a tool call that lets the call through is [Hook_run_completed], and
-    one that refuses the call, exits with another status, is missing or runs
-    past its time limit is [Hook_run_blocked]. A status this client does not
-    know is carried by the name Codex gave it. *)
-type hook_run_end =
-  | Hook_run_completed
-  | Hook_run_blocked
-  | Hook_run_failed
-  | Hook_run_stopped
-  | Hook_run_end_unrecognized of string
-
 type stream_event =
   | Turn_started of
       { turn_id : string
@@ -398,11 +335,6 @@ type stream_event =
       (** An active turn's [contextCompaction] item completed. Previously
           delivered context may have been replaced, independently of usage
           notifications. This is not a native tool effect. *)
-  | Pre_tool_hook_run_finished of hook_run_end
-      (** One [hook/completed] of this thread for a hook before a tool call.
-          It arrives on its own and names no call, so a reader counts these
-          and does not pair one with a call. A frame this client cannot read
-          is logged and emits nothing. *)
   | Elicitation_cancelled of
       { server_name : string
       ; mode : elicitation_mode
@@ -484,39 +416,6 @@ module Codex_error_info : sig
     | Unrecognized of Yojson.Safe.t
 end
 
-(** How Codex lists a hook it will not run as trusted. *)
-type hook_distrust =
-  | Hook_untrusted
-    (** No hash is recorded for the hook. Codex skips it and says nothing. *)
-  | Hook_modified
-  | Hook_managed
-  | Hook_trust_unrecognized of string
-
-(** Why a [hooks/list] answer does not hold a client's pre-tool hook as the
-    one hook before its tool calls. An event, source or handler name is the
-    one Codex gave, carried whole. *)
-type pre_tool_hook_refusal =
-  | Hook_problems_reported of string list
-    (** Every error and warning Codex reported about the hooks of the cwd. *)
-  | No_hook_listed
-    (** Also what codex-cli 0.179.0 answers when its hooks feature is off. *)
-  | Several_hooks_listed
-  | Hook_on_another_event of string
-  | Hook_from_another_source of string
-  | Hook_with_another_handler of string
-  | Hook_command_differs
-    (** The command Codex read is not the command the client gave. *)
-  | Hook_runs_async
-    (** The call would not wait for the hook's answer. *)
-  | Hook_disabled
-  | Hook_has_matcher
-  | Hook_time_limit_differs
-  | Hook_key_differs
-  | Hook_hash_differs
-  | Hook_not_trusted of hook_distrust
-
-val pre_tool_hook_refusal_to_string : pre_tool_hook_refusal -> string
-
 type error =
   | Invalid_config of string
   | Spawn_refused of Process_eio.spawn_refusal
@@ -524,10 +423,11 @@ type error =
   | Reasoning_effort_admission_failed of { model : string; detail : string }
       (* Account metadata refused an explicit effort before history or turn
          input was sent. Retrying this failure cannot replay a model turn. *)
-  | Pre_tool_hook_not_in_force of pre_tool_hook_refusal
-      (** [hooks/list] was read and does not hold the client's hook as the one
-          hook before its tool calls. Found before thread/start: no thread
-          exists and nothing of the turn was sent. *)
+  | Thread_not_isolated
+      (** [native = Native_none] was asked and the [thread/start] answer does
+          not confirm it: a Codex older than 0.179.0 ignores the request and
+          keeps its own tools on. An ephemeral thread exists and no turn was
+          sent. *)
   | Turn_input_write_failed of string
       (* The client and thread were initialized, but complete turn-input
          transmission is unconfirmed. Partial delivery must not be replayed
@@ -626,8 +526,7 @@ val validate_turn :
   (unit, error) result
 (** Validate every deterministic client-side admission condition. Keeper calls
     this before it durably claims a session; [run_turn] repeats the same check
-    at the process boundary. One condition is read later, when the client
-    starts: that a home given with a [pre_tool_hook] was prepared for it. *)
+    at the process boundary. *)
 
 val probe_subscription :
   mgr:_ Eio.Process.mgr ->
@@ -638,79 +537,6 @@ val probe_subscription :
   (probe_result, error) result
 (** Start the official app-server and measure only [initialize] plus
     [account/read]. No thread or model turn is created. *)
-
-(** One hook of [hooks/list]. An event, source, handler or trust status this
-    client does not act on is carried by the name Codex gave it. *)
-type hook_event =
-  | Pre_tool_use
-  | Other_hook_event of string
-
-type hook_source =
-  | Session_flags
-  (** Given on the command line of this client. *)
-  | Other_hook_source of string
-
-type hook_handler =
-  | Command_handler of string
-  (** The command line Codex will run, as it read it. *)
-  | Other_hook_handler of string
-
-type hook_trust_status =
-  | Hook_trusted
-  | Hook_distrusted of hook_distrust
-
-type listed_hook =
-  { listed_key : string
-  ; listed_event : hook_event
-  ; listed_source : hook_source
-  ; listed_handler : hook_handler
-  ; listed_async : bool
-  ; listed_trust : hook_trust_status
-  ; listed_enabled : bool
-  ; listed_timeout_s : int
-  ; listed_hash : string
-  ; listed_matcher : string option
-  }
-
-type hook_listing =
-  { hooks : listed_hook list
-  ; hook_problems : string list
-    (** Every error and warning Codex reported about the hooks of the cwd. *)
-  }
-
-val hook_listing_of_json : Yojson.Safe.t -> (hook_listing, error) result
-(** Decoder for a [hooks/list] result that answers one cwd, in the shape
-    codex-cli 0.179.0 gives. An answer in another shape is [Protocol_error]
-    at stage ["hooks/list"]. *)
-
-val trust_pre_tool_hook :
-  pre_tool_hook -> hook_listing -> (trusted_pre_tool_hook, pre_tool_hook_refusal) result
-(** The hook with the key and hash of a listing made by a client started with
-    it. The listing has to hold this hook and nothing else: the same command,
-    run before a tool call, given by this client's flags, holding the call
-    until it answers, enabled, without a matcher, under the same time limit,
-    with no problem reported. *)
-
-val pre_tool_hook_in_force :
-  trusted_pre_tool_hook -> hook_listing -> (unit, pre_tool_hook_refusal) result
-(** [Ok ()] when the listing holds this hook and nothing else, as
-    {!trust_pre_tool_hook} requires, under the same key and hash, and Codex
-    lists it as trusted. {!run_turn} checks this itself before it starts a
-    thread and fails with [Pre_tool_hook_not_in_force] otherwise. A listing
-    it cannot read fails as [Protocol_error] at stage ["hooks/list"], and an
-    executable that refuses the request as [Rpc_error]. *)
-
-val read_pre_tool_hook :
-  mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
-  account:authorized_account -> config -> pre_tool_hook ->
-  (trusted_pre_tool_hook, error) result
-(** Start a client with the hook and no record of its hash, and read its key
-    and hash from [hooks/list] for [cwd]: [initialize] and [hooks/list] only,
-    without account/read, thread/start or turn/start, and the hook is not
-    run. [config] is the one the turn will use, with [native = Native_none]
-    and the same [isolated_home]; its own [pre_tool_hook] is not used. A
-    listing that does not show the hook as given fails with
-    [Pre_tool_hook_not_in_force]. *)
 
 val read_rate_limits :
   mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
@@ -805,9 +631,6 @@ val run_turn :
   ?on_turn_starting:(thread_id:string -> (unit, string) result) ->
   ?on_turn_started:(thread_id:string -> turn_id:string -> (unit, string) result) ->
   ?on_stream_event:(stream_event -> unit) ->
-  ?probe_mcp_server:probe_mcp_server ->
-  (* Admitted only with [config.pre_tool_hook] set; anything else fails as
-     config. *)
   account:authorized_account ->
   (* The account the app-server starts on. Its environment comes from this
      value alone. *)

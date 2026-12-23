@@ -27,6 +27,4 @@ Extraction "patch_walk_laws.ml"
   on_restart
   decide_send
   status_after_send
-  all_settled
-  walk_hook
-  admits_walk.
+  all_settled.

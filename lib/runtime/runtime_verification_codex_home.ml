@@ -10,34 +10,18 @@ let connection_key = function
 let credentials_store_key = "cli_auth_credentials_store"
 let credentials_store_file = "file"
 
-type purpose =
-  | Verification
-  | Asks_first
-
-(* Feature keys the private home turns off. A verification client runs no
-   hook. An asks-first client does not turn hooks off, because Codex asks
-   its pre-tool hook before the tool calls it asks about. Neither has the two
-   built-in tools a feature key can remove that the read posture leaves:
-   image viewing and sleep (codex-cli 0.180.0: with both keys false neither
-   tool is in the request).
+(* Feature keys the private home turns off. A readiness client runs no hook.
    [apps] is not listed: Runtime_codex_app_server.client_argv turns it off
    for every Codex client, and [cli_overrides] repeats each key listed here
    as another -c. *)
-let disabled_features purpose =
-  let hooks =
-    match purpose with
-    | Verification -> [ "hooks" ]
-    | Asks_first -> []
-  in
-  [ "plugins" ]
-  @ hooks
-  @ [ "enable_mcp_apps"; "skill_search"; "skill_mcp_dependency_install"
-    ; "multi_agent"; "multi_agent_v2"; "browser_use"; "browser_use_external"
-    ; "browser_use_full_cdp_access"; "computer_use"; "in_app_browser"
-    ; "shell_tool"; "unified_exec"; "view_image"; "sleep_tool" ]
+let disabled_features =
+  [ "plugins"; "hooks"; "enable_mcp_apps"; "skill_search"; "skill_mcp_dependency_install"
+  ; "multi_agent"; "multi_agent_v2"; "browser_use"; "browser_use_external"
+  ; "browser_use_full_cdp_access"; "computer_use"; "in_app_browser"
+  ; "shell_tool"; "unified_exec" ]
 ;;
 
-let project_config ?(disabled_mcp_servers = []) ?(purpose = Verification) body =
+let project_config ?(disabled_mcp_servers = []) body =
   try match Otoml.Parser.from_string_result body with
   | Error _ -> Error "The Codex connection configuration could not be parsed."
   | Ok doc ->
@@ -52,7 +36,7 @@ let project_config ?(disabled_mcp_servers = []) ?(purpose = Verification) body =
       credentials_store_key, Otoml.TomlString credentials_store_file;
       "web_search", Otoml.TomlString "disabled";
       "features", Otoml.TomlTable (List.map (fun key -> key, Otoml.TomlBoolean false)
-        (disabled_features purpose))
+        disabled_features)
     ])))
   with Otoml.Type_error _ -> Error "The Codex connection configuration has invalid field types."
 ;;
@@ -111,23 +95,6 @@ let cli_overrides ~home =
   @ [ mcp_servers_off (disabled_server_names ~home) ]
 ;;
 
-let prepared_as purpose ~home =
-  try
-    let doc =
-      Otoml.Parser.from_string (Fs_compat.load_file (Filename.concat home "config.toml"))
-    in
-    match Otoml.find_opt doc Otoml.get_table [ "features" ] with
-    | None -> false
-    | Some fields ->
-      List.for_all (fun (_, value) -> value = Otoml.TomlBoolean false) fields
-      && List.equal
-           String.equal
-           (List.sort String.compare (List.map fst fields))
-           (List.sort String.compare (disabled_features purpose))
-  with
-  | Sys_error _ | Otoml.Parse_error _ | Otoml.Type_error _ -> false
-;;
-
 (* Codex's documented Unix system configuration layer is independent of
    CODEX_HOME, and the CLI overrides below outrank it. It is the only layer
    beside the private home that a client MASC starts reads: every client is
@@ -150,7 +117,7 @@ let system_server_names () =
    copy and go with it, and the source home would keep a refresh token that
    has been used. Through a link Codex writes the source home's file
    (codex-cli 0.179.0 follows the link to write and leaves the link in
-   place; RFC-a-walk-runs-on-a-runtime-that-asks-first §3.8). [Writer_lock]
+   place; RFC-a-walk-runs-on-a-runtime-that-asks-first §3.4). [Writer_lock]
    is the lock Codex takes in its own home before it reads a login to change
    it: linked, every home of one login takes the same one. *)
 type shared_login_file =
@@ -164,20 +131,15 @@ let shared_login_file_name = function
   | Writer_lock -> "auth.lock"
 ;;
 
-(* The lock Codex takes beside the file a login resolves to, before it
-   writes that file. Codex finds it through the [Login] link, so a private
-   home holds no link for it. *)
-let commit_lock_file = shared_login_file_name Login ^ ".lock"
-let source_lock_files = [ shared_login_file_name Writer_lock; commit_lock_file ]
 let auth_path ~codex_home = Filename.concat codex_home (shared_login_file_name Login)
 
-let prepare ?(purpose = Verification) ~source_home ~directory () =
+let prepare ~source_home ~directory () =
   let ( let* ) = Result.bind in
   let* source = Runtime_account_home.of_string source_home in
   try
   let source_config = Filename.concat source "config.toml" in
   let body = if Sys.file_exists source_config then Fs_compat.load_file source_config else "" in
-  match project_config ~disabled_mcp_servers:(system_server_names ()) ~purpose body with
+  match project_config ~disabled_mcp_servers:(system_server_names ()) body with
   | Error _ as error -> error
   | Ok config ->
     let destination = Filename.concat directory "codex-home" in

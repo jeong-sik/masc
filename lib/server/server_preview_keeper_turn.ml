@@ -247,7 +247,7 @@ let codex_failure (failure : Runtime_codex_app_server.error) : Conversation.fail
     | Runtime_codex_app_server.Timeout _ -> Conversation.Silent
     | Runtime_codex_app_server.Spawn_refused _ -> Conversation.Not_started
     | Runtime_codex_app_server.Invalid_config _
-    | Runtime_codex_app_server.Pre_tool_hook_not_in_force _ ->
+    | Runtime_codex_app_server.Thread_not_isolated ->
       Conversation.Configuration_refused
     | Runtime_codex_app_server.Reasoning_effort_admission_failed _
     | Runtime_codex_app_server.Turn_input_write_failed _
@@ -458,8 +458,8 @@ let call_claude
 
 (* An ephemeral thread: Codex writes no rollout and no history for it, as
    the turn writes nothing to the log. The posture is the default of the
-   client, its least one on the account's own home (Native_read), so the
-   multi-account preview refuses the turn before Codex starts (plan D3c). *)
+   client (Native_read), so the multi-account preview refuses the turn before
+   Codex starts (plan D3c). *)
 let call_codex
       ~env
       ~keeper_id

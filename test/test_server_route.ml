@@ -924,13 +924,14 @@ let test_settings_transfer_routes () =
   write "alpha.toml" declaration;
   let router = Server_routes_http_routes_settings_transfer.add_routes (Router.create ()) in
   let items = "/api/v1/settings/transfer/items" and export = "/api/v1/settings/transfer/export" in
+  let preview = "/api/v1/settings/transfer/preview" and apply = "/api/v1/settings/transfer/apply" in
   let body = {|{"items":["keepers"]}|} in
   List.iter (fun (method_, path) ->
     check int "no credential" 401 (dispatch ~method_ ~body router path).status;
     check int "invalid credential" 401 (dispatch ~method_ ~headers:bad ~body router path).status;
     check int "a Worker reads no settings file" 403
       (dispatch ~method_ ~headers:worker ~body router path).status)
-    [ "GET", items; "POST", export ];
+    [ "GET", items; "POST", export; "POST", preview; "POST", apply ];
   let uncached label response =
     check bool label true (List.mem ("cache-control", "no-store") response.headers) in
   let open Yojson.Safe.Util in
@@ -940,7 +941,8 @@ let test_settings_transfer_routes () =
   check (list string) "every item, in the write order" (List.map Settings_item.to_string Settings_item.all)
     (Yojson.Safe.from_string listed.body |> member "items" |> to_list
      |> List.map (fun row -> row |> member "item" |> to_string));
-  let post body = dispatch ~method_:"POST" ~headers:admin_post ~body router export in
+  let post_to path body = dispatch ~method_:"POST" ~headers:admin_post ~body router path in
+  let post = post_to export in
   let exported = post body in
   check int "Admin export" 200 exported.status;
   uncached "the settings file is uncached" exported;
@@ -955,6 +957,28 @@ let test_settings_transfer_routes () =
          Settings_bundle.Document_name.to_string document.name, document.content) section.documents));
   List.iter (fun body -> check int body 400 (post body).status)
     [ "{}"; {|{"items":[]}|}; {|{"items":["everything"]}|}; "not json" ];
+  let file = Settings_bundle.to_yojson bundle in
+  let send path fields = post_to path (Yojson.Safe.to_string (`Assoc (("bundle", file) :: fields))) in
+  let row response =
+    match Yojson.Safe.from_string response.body |> member "rows" |> to_list with
+    | [ row ] -> row
+    | rows -> fail (Printf.sprintf "%d rows" (List.length rows)) in
+  let previewed = send preview [] in
+  check int "Admin previews the file" 200 previewed.status;
+  uncached "the preview is uncached" previewed;
+  check string "the file of this server changes nothing here" "same"
+    (row previewed |> member "standing" |> member "kind" |> to_string);
+  let chosen seen = `Assoc [ "item", `String "keepers"; "name", `String "alpha.toml"; "seen", seen ] in
+  let seen = row previewed |> member "seen" in
+  let applied = send apply [ "selected", `List [ chosen seen ] ] in
+  check int "Admin applies a document" 200 applied.status;
+  uncached "the outcome is uncached" applied;
+  check string "and reads what became of it" "unchanged"
+    (row applied |> member "outcome" |> member "kind" |> to_string);
+  List.iter (fun selected ->
+    check int "a choice that does not read writes nothing" 400
+      (send apply [ "selected", `List selected ]).status)
+    [ []; [ chosen (`Int 1) ]; [ chosen seen; chosen seen ] ];
   write "broken.toml" "[keeper]\ninstructions = [\n";
   let failed = post body in
   check int "a broken declaration is not left out" 422 failed.status;

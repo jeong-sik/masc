@@ -34,6 +34,25 @@ type row =
   ; notes : note list
   }
 
+type judged =
+  { row : row
+  ; here : string option  (** The text {!row.seen} is of. *)
+  ; to_write : string option
+      (** The text that would be written; [None] unless the row is [Add] or
+          [Change]. *)
+  }
+
+val judge
+  :  config:Workspace.config
+  -> bundled_skills:Builtin_skill_package.package list
+  -> Settings_bundle.t
+  -> Settings_item.t
+  -> judged list
+(** The rows of one item, against what this server holds of it now. *)
+
+val digest : string -> string
+(** What {!row.seen} says of a text. *)
+
 val plan
   :  config:Workspace.config
   -> bundled_skills:Builtin_skill_package.package list

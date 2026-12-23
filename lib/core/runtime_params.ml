@@ -198,6 +198,12 @@ let persist ~base_path =
   with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
     Log.Config.error "Runtime_params.persist: %s" (Printexc.to_string exn)
 
+let saved ~base_path key =
+  match Yojson.Safe.from_string (Fs_compat.load_file (params_file base_path)) with
+  | `Assoc overrides -> Ok (List.assoc_opt key overrides)
+  | _ -> Error "the parameter file is not a JSON object"
+  | exception (Sys_error detail | Yojson.Json_error detail) -> Error detail
+
 let restore ~base_path =
   let path = params_file base_path in
   if Sys.file_exists path then (
@@ -283,28 +289,44 @@ let set ?base_path ?(actor = "system") (entry : 'a param) value =
           record_audit ~base_path ~key ~old_value ~new_value ~actor ());
       Ok ()
 
+(* Caller holds [mu]. *)
+let set_registered json (erased : erased) =
+  let old_value = erased.current_json () in
+  match erased.set_from_json json with
+  | Error message -> Error message
+  | Ok () -> Ok { old_value; new_value = erased.current_json () }
+
+let with_registered key f =
+  with_rw_no_poison (fun () ->
+    match Hashtbl.find_opt registry_tbl key with
+    | None -> Error (sprintf "unknown parameter: %s" key)
+    | Some erased -> f erased)
+
+let publish_change ?base_path ~actor key { old_value; new_value } =
+  notify_changed ~key;
+  match effective_base_path ?base_path () with
+  | None -> ()
+  | Some base_path ->
+      persist ~base_path;
+      record_audit ~base_path ~key ~old_value ~new_value ~actor ()
+
 let set_by_key_with_change ?base_path ?(actor = "system") key json =
+  let result = with_registered key (set_registered json) in
+  Result.iter (publish_change ?base_path ~actor key) result;
+  result
+
+let set_by_key_if_current ?base_path ?(actor = "system") ~expected key json =
   let result =
-    with_rw_no_poison (fun () ->
-      match Hashtbl.find_opt registry_tbl key with
-      | None -> Error (sprintf "unknown parameter: %s" key)
-      | Some erased ->
-          let old_value = erased.current_json () in
-          match erased.set_from_json json with
-          | Error _ as e -> e
-          | Ok () ->
-            Ok { old_value; new_value = erased.current_json () })
+    with_registered key (fun erased ->
+      let current =
+        if erased.has_override () then Some (erased.current_json ()) else None
+      in
+      if Option.equal Yojson.Safe.equal current expected
+      then Result.map Option.some (set_registered json erased)
+      else Ok None)
   in
-  match result with
-  | Error _ as e -> e
-  | Ok ({ old_value; new_value } as change) ->
-      notify_changed ~key;
-      (match effective_base_path ?base_path () with
-      | None -> ()
-      | Some base_path ->
-          persist ~base_path;
-          record_audit ~base_path ~key ~old_value ~new_value ~actor ());
-      Ok change
+  Result.iter (Option.iter (publish_change ?base_path ~actor key)) result;
+  result
 
 let set_by_key ?base_path ?actor key json =
   set_by_key_with_change ?base_path ?actor key json

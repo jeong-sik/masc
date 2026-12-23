@@ -9,6 +9,10 @@
     - POST [/api/v1/settings/transfer/preview] with [{"bundle": <file>}]: what
       an import of the file would do here, one row per document.
 
+    - POST [/api/v1/settings/transfer/apply] with [{"bundle": <file>,
+      "selected": [{"item", "name", "seen"}]}]: writes those documents, [seen]
+      being the preview's, and answers what became of each.
+
     Each needs an Admin token. A response can hold confidential settings and is
-    not cached. None changes a setting. *)
+    not cached. Only the last changes a setting. *)
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

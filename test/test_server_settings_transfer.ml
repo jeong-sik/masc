@@ -1,3 +1,4 @@
+module Apply = Server_settings_apply
 module Bundle = Masc.Settings_bundle
 module Capture = Server_settings_capture
 module Item = Masc.Settings_item
@@ -364,6 +365,139 @@ let test_plan () =
       (Sys.file_exists (Filename.concat second.config_root "groups/lab.toml")))
 ;;
 
+let outcome_word (applied : Apply.applied) =
+  match applied.outcome with
+  | Apply.Written -> "written"
+  | Apply.Unchanged -> "unchanged"
+  | Apply.Refused _ -> "refused"
+  | Apply.Conflict -> "conflict"
+  | Apply.Unconfirmed reason -> "unconfirmed: " ^ reason
+;;
+
+let read root relative =
+  In_channel.with_open_bin (Filename.concat root relative) In_channel.input_all
+;;
+
+let test_apply () =
+  let member = "[keeper]\ninstructions = \"Work.\"\ngroup = \"lab\"\n" in
+  let bundle =
+    with_place (fun first ->
+      put first.config_root "groups/lab.toml" group;
+      put first.config_root "keepers/alpha.toml" member;
+      put first.config_root "patches/line.toml" (patch ());
+      (captured first [ Item.Groups; Item.Keepers; Item.Patches ]).bundle)
+  in
+  with_place (fun second ->
+    let config = Masc.Workspace.default_config second.base in
+    let preview () =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let apply chosen =
+      Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+      |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied)
+    in
+    let empty = preview () in
+    Alcotest.check
+      named
+      "a Keeper does not go in without its group"
+      [ "alpha.toml", "refused" ]
+      (apply (List.filter (fun (chosen : Apply.chosen) -> chosen.item = Item.Keepers) empty));
+    Alcotest.check
+      named
+      "chosen in any order, the group goes first"
+      [ "lab.toml", "written"; "alpha.toml", "written"; "line.toml", "written" ]
+      (apply (List.rev empty));
+    (* A test process takes every name for one that is registered here. *)
+    Alcotest.(check string)
+      "the declaration arrives whole, and the next boot does not start it"
+      (member ^ "activation_mode = \"manual\"\n")
+      (read second.config_root "keepers/alpha.toml");
+    (match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
+     | Ok patch -> Alcotest.(check bool) "the patch arrives off" false patch.enabled
+     | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+    Alcotest.check
+      named
+      "the same file again has nothing left to write"
+      [ "lab.toml", "unchanged"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply (preview ()));
+    let edited = "[group]\nname = \"Renamed here\"\n" in
+    let seen_before = preview () in
+    put second.config_root "groups/lab.toml" edited;
+    Alcotest.check
+      named
+      "a document edited after the preview is left alone"
+      [ "lab.toml", "conflict"; "alpha.toml", "unchanged"; "line.toml", "unchanged" ]
+      (apply seen_before);
+    Alcotest.(check string)
+      "with the edit in it"
+      edited
+      (read second.config_root "groups/lab.toml"))
+;;
+
+(* The rows of an item are judged together and written one after another. Here
+   another operator edits the second parameter while the first is written. *)
+let test_an_edit_during_the_apply () =
+  let parameter key =
+    Runtime_params.register
+      ~key
+      ~default:(fun () -> 1)
+      ~validate:(fun (_ : int) -> Ok ())
+      ~serialize:(fun value -> `Int value)
+      ~deserialize:(function
+        | `Int value -> Ok value
+        | _ -> Error "expected an int")
+      ()
+  in
+  let first_key = "test.settings.first" in
+  let second_key = "test.settings.second" in
+  let first = parameter first_key in
+  let second = parameter second_key in
+  with_place (fun place ->
+    let base_path = place.base in
+    let set parameter value =
+      match Runtime_params.set ~base_path parameter value with
+      | Ok () -> ()
+      | Error reason -> Alcotest.fail reason
+    in
+    set first 2;
+    set second 3;
+    let bundle = (captured place [ Item.Live_parameters ]).bundle in
+    Runtime_params.clear ~base_path first;
+    Runtime_params.clear ~base_path second;
+    let config = Masc.Workspace.default_config base_path in
+    let chosen =
+      Plan.plan ~config ~bundled_skills:[] bundle
+      |> List.map (fun (row : Plan.row) ->
+        { Apply.item = row.item
+        ; name = Bundle.Document_name.to_string row.name
+        ; seen = row.seen
+        })
+    in
+    let edited = ref false in
+    Runtime_params.install_change_observer (fun ~key ->
+      if String.equal key first_key && not !edited
+      then (
+        edited := true;
+        set second 9));
+    Fun.protect
+      ~finally:(fun () -> Runtime_params.install_change_observer (fun ~key:_ -> ()))
+      (fun () ->
+        Alcotest.check
+          named
+          "the edited one is a conflict"
+          [ first_key, "written"; second_key, "conflict" ]
+          (Apply.apply ~config ~agent:"operator" ~bundled_skills:[] bundle chosen
+           |> List.map (fun (applied : Apply.applied) ->
+             applied.chosen.name, outcome_word applied)));
+    Alcotest.(check int) "the file's value" 2 (Runtime_params.get first);
+    Alcotest.(check int) "the other operator's value" 9 (Runtime_params.get second))
+;;
+
 let () =
   Alcotest.run
     "Server_settings_transfer"
@@ -387,7 +521,15 @@ let () =
         ] )
     ; ( "import"
       , [ Alcotest.test_case "what the preview says" `Quick test_plan
-        ; Alcotest.test_case "missing runtime.toml is refused" `Quick test_missing_runtime_is_refused
+        ; Alcotest.test_case
+            "a missing runtime.toml is refused"
+            `Quick
+            test_missing_runtime_is_refused
+        ; Alcotest.test_case "what an apply writes" `Quick test_apply
+        ; Alcotest.test_case
+            "an edit during the apply is left alone"
+            `Quick
+            test_an_edit_during_the_apply
         ] )
     ]
 ;;

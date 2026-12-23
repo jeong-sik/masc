@@ -103,6 +103,17 @@ val set_by_key_with_change :
 (** As [set_by_key], returning the prior and committed serialized values from
     the same mutex transaction. *)
 
+val set_by_key_if_current :
+  ?base_path:string ->
+  ?actor:string ->
+  expected:Yojson.Safe.t option ->
+  string ->
+  Yojson.Safe.t ->
+  (json_change option, string) result
+(** As [set_by_key_with_change] when the override is still [expected], [None]
+    being no override. [Ok None] means another one is there and nothing was
+    set. The comparison and the change are one mutex transaction. *)
+
 (** Clear override; reverts to the registered default.  Persists and audits the
     reversion when a base path is available. *)
 val clear : ?base_path:string -> ?actor:string -> 'a param -> unit
@@ -126,6 +137,10 @@ val registry : unit -> (string * Yojson.Safe.t * Yojson.Safe.t * bool * param_me
 (** Persist current overrides to [.masc/runtime_params.json].
     Called after each successful [set] or [set_by_key]. *)
 val persist : base_path:string -> unit
+
+val saved : base_path:string -> string -> (Yojson.Safe.t option, string) result
+(** The override of this key in [.masc/runtime_params.json]. {!persist} only
+    logs a failed write, so a caller that has to know reads it back here. *)
 
 (** Restore overrides from [.masc/runtime_params.json].
     Call once during server startup. Readers do not wait for it, so a [get]

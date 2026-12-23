@@ -222,6 +222,15 @@ val set_override_persisted :
     table, then commit it to memory.  A persistence failure leaves the live
     table unchanged. *)
 
+val set_override_persisted_if_current :
+  base_path:string ->
+  expected:string option ->
+  string ->
+  string ->
+  (bool, persisted_mutation_error) result
+(** Compare the saved text and commit under the same lock as an ordinary edit.
+    [Ok false] means the saved text changed and nothing was written. *)
+
 val restore_persisted_entry :
   base_path:string ->
   Prompt_override_persistence.entry ->

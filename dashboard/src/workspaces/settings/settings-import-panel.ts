@@ -1,14 +1,16 @@
 /**
- * Open a settings file of another server and read what it would do here.
- * Nothing is written.
+ * Open a settings file of another server, read what it would do here, and
+ * write the documents that are chosen.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { html } from '../../lib/html'
 import {
-  previewSettings, SETTINGS_ITEMS, type ArrivalChange, type PlanNote, type PlanRow, type SettingsItem, type Standing,
+  applySettings, previewSettings, SETTINGS_ITEMS, type AppliedRow, type ArrivalChange, type Outcome, type PlanNote,
+  type PlanRow, type SettingsItem, type Standing,
 } from '../../api/settings-transfer'
+import { toggled } from './host-account-models'
 import { SETTINGS_ITEM_LABEL } from './settings-item-label'
 import './settings-import-panel.css'
 
@@ -16,7 +18,16 @@ type Preview =
   | { readonly kind: 'none' }
   | { readonly kind: 'reading'; readonly file: string }
   | { readonly kind: 'failed'; readonly file: string; readonly message: string }
-  | { readonly kind: 'read'; readonly file: string; readonly rows: readonly PlanRow[] }
+  | { readonly kind: 'read'; readonly file: string; readonly bundle: unknown; readonly rows: readonly PlanRow[] }
+
+type Applying =
+  | { readonly kind: 'choosing' }
+  | { readonly kind: 'applying' }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'applied'; readonly rows: readonly AppliedRow[] }
+
+const rowKey = ({ item, name }: { readonly item: SettingsItem; readonly name: string }) => `${item}/${name}`
+const canBeWritten = (row: PlanRow) => row.standing.kind === 'add' || row.standing.kind === 'change'
 
 const STANDING_LABEL: Readonly<Record<Standing['kind'], string>> = {
   add: '새로 추가',
@@ -24,6 +35,14 @@ const STANDING_LABEL: Readonly<Record<Standing['kind'], string>> = {
   refused: '받을 수 없음',
   not_importable_yet: '아직 가져올 수 없음',
   same: '같음',
+}
+
+const OUTCOME_LABEL: Readonly<Record<Outcome['kind'], string>> = {
+  written: '저장함',
+  unchanged: '이미 같음',
+  refused: '저장하지 않음',
+  conflict: '그 사이 여기서 바뀌어 저장하지 않음',
+  unconfirmed: '저장됐는지 확인하지 못함',
 }
 
 const STANDINGS = Object.keys(STANDING_LABEL) as readonly Standing['kind'][]
@@ -50,13 +69,35 @@ function noteText(note: PlanNote): string {
   }
 }
 
-function Row({ row }: { readonly row: PlanRow }) {
+interface Choice {
+  readonly chosen: ReadonlySet<string>
+  readonly locked: boolean
+  readonly choose: (row: PlanRow) => void
+  readonly outcomes: ReadonlyMap<string, Outcome>
+}
+
+function OutcomeLine({ outcome }: { readonly outcome: Outcome }) {
+  const bad = outcome.kind !== 'written' && outcome.kind !== 'unchanged'
+  return html`
+    <div className=${bad ? 'ap-error' : 'set-import-change'} data-outcome=${outcome.kind}>
+      ${OUTCOME_LABEL[outcome.kind]}${'reason' in outcome ? `: ${outcome.reason}` : ''}
+    </div>
+  `
+}
+
+function Row({ row, choice }: { readonly row: PlanRow; readonly choice: Choice }) {
+  const outcome = choice.outcomes.get(rowKey(row))
   return html`
     <li className="set-import-row" data-standing=${row.standing.kind}>
-      <div className="set-import-head">
+      <label className="set-import-head">
+        ${canBeWritten(row) && html`
+          <input type="checkbox" checked=${choice.chosen.has(rowKey(row))} disabled=${choice.locked}
+            onChange=${() => choice.choose(row)} />
+        `}
         <span className="mono">${row.name}</span>
         <span className="set-import-standing">${STANDING_LABEL[row.standing.kind]}</span>
-      </div>
+      </label>
+      ${outcome !== undefined && html`<${OutcomeLine} outcome=${outcome} />`}
       ${row.standing.kind === 'refused' && html`<div className="ap-error">${row.standing.reason}</div>`}
       ${row.changes.map((change) => html`<div key=${change.kind} className="set-import-change">${changeText(change)}</div>`)}
       ${row.notes.map((note) => html`<div key=${note.kind} className="set-import-warning">${noteText(note)}</div>`)}
@@ -70,13 +111,17 @@ function Row({ row }: { readonly row: PlanRow }) {
   `
 }
 
-function ItemRows({ item, rows }: { readonly item: SettingsItem; readonly rows: readonly PlanRow[] }) {
+function ItemRows({ item, rows, choice }: {
+  readonly item: SettingsItem
+  readonly rows: readonly PlanRow[]
+  readonly choice: Choice
+}) {
   const same = rows.filter((row) => row.standing.kind === 'same')
   const other = rows.filter((row) => row.standing.kind !== 'same')
   return html`
     <section data-item=${item}>
       <h3>${SETTINGS_ITEM_LABEL[item]}</h3>
-      <ul className="set-import-rows">${other.map((row) => html`<${Row} key=${row.name} row=${row} />`)}</ul>
+      <ul className="set-import-rows">${other.map((row) => html`<${Row} key=${row.name} row=${row} choice=${choice} />`)}</ul>
       ${same.length > 0 && html`
         <details>
           <summary>여기와 같은 것 ${same.length.toLocaleString()}개</summary>
@@ -87,7 +132,7 @@ function ItemRows({ item, rows }: { readonly item: SettingsItem; readonly rows: 
   `
 }
 
-function Plan({ rows }: { readonly rows: readonly PlanRow[] }) {
+function Plan({ rows, choice }: { readonly rows: readonly PlanRow[]; readonly choice: Choice }) {
   const counts = STANDINGS
     .map((kind) => ({ kind, count: rows.filter((row) => row.standing.kind === kind).length }))
     .filter(({ count }) => count > 0)
@@ -100,7 +145,7 @@ function Plan({ rows }: { readonly rows: readonly PlanRow[] }) {
       </p>
       ${SETTINGS_ITEMS.map((item) => {
         const own = rows.filter((row) => row.item === item)
-        return own.length > 0 && html`<${ItemRows} key=${item} item=${item} rows=${own} />`
+        return own.length > 0 && html`<${ItemRows} key=${item} item=${item} rows=${own} choice=${choice} />`
       })}
     </div>
   `
@@ -108,19 +153,24 @@ function Plan({ rows }: { readonly rows: readonly PlanRow[] }) {
 
 export function SettingsImportPanel() {
   const [preview, setPreview] = useState<Preview>({ kind: 'none' })
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
+  const [applying, setApplying] = useState<Applying>({ kind: 'choosing' })
   const abort = useRef<AbortController | null>(null)
 
   useEffect(() => () => abort.current?.abort(), [])
 
-  const read = async (file: File) => {
+  // A document that is new here starts ticked. One that replaces what is here
+  // is ticked by the person who read what it replaces.
+  const compare = async (file: string, load: () => Promise<unknown>) => {
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
-    setPreview({ kind: 'reading', file: file.name })
-    const failed = (message: string) => setPreview({ kind: 'failed', file: file.name, message })
+    setPreview({ kind: 'reading', file })
+    setApplying({ kind: 'choosing' })
+    const failed = (message: string) => setPreview({ kind: 'failed', file, message })
     let bundle: unknown
     try {
-      bundle = JSON.parse(await file.text())
+      bundle = await load()
     } catch {
       if (!controller.signal.aborted) failed('JSON 파일이 아닙니다.')
       return
@@ -128,28 +178,72 @@ export function SettingsImportPanel() {
     if (controller.signal.aborted) return
     const res = await previewSettings(bundle, controller.signal)
     if (controller.signal.aborted) return
-    if (res.ok) setPreview({ kind: 'read', file: file.name, rows: res.value })
-    else failed(res.error.message)
+    if (!res.ok) {
+      failed(res.error.message)
+      return
+    }
+    setPreview({ kind: 'read', file, bundle, rows: res.value })
+    setChosen(new Set(res.value.filter((row) => row.standing.kind === 'add').map(rowKey)))
+  }
+
+  const apply = async (bundle: unknown, rows: readonly PlanRow[]) => {
+    const controller = new AbortController()
+    abort.current = controller
+    setApplying({ kind: 'applying' })
+    const res = await applySettings(bundle, rows.filter((row) => chosen.has(rowKey(row))), controller.signal)
+    if (controller.signal.aborted) return
+    setApplying(res.ok ? { kind: 'applied', rows: res.value } : { kind: 'failed', message: res.error.message })
   }
 
   // Cleared, so the same file can be picked again after something here changed.
   const pick = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
-    if (file !== undefined) void read(file)
+    if (file !== undefined) void compare(file.name, async () => JSON.parse(await file.text()))
+  }
+
+  const choice: Choice = {
+    chosen,
+    locked: applying.kind !== 'choosing',
+    choose: (row) => setChosen((before) => toggled(before, rowKey(row))),
+    outcomes: new Map(applying.kind === 'applied' ? applying.rows.map((row) => [rowKey(row), row.outcome]) : []),
   }
 
   return html`
     <div className="set-import-wrap" data-testid="settings-import-panel">
-      <p>다른 서버에서 내보낸 파일을 열면 여기서 무엇이 바뀔지 보여 줍니다. 아무것도 저장하지 않습니다.</p>
+      <p>다른 서버에서 내보낸 파일을 열면 여기서 무엇이 바뀔지 먼저 보여 줍니다. 고른 것만 저장합니다.</p>
       <label className="set-import-file">
         설정 파일
-        <input type="file" accept=".json,application/json" data-testid="settings-import-file" onChange=${pick} />
+        <input type="file" accept=".json,application/json" data-testid="settings-import-file"
+          disabled=${applying.kind === 'applying'} onChange=${pick} />
       </label>
       ${preview.kind !== 'none' && html`<p className="mono">${preview.file}</p>`}
       ${preview.kind === 'reading' && html`<div className="dtable-absent">견주는 중…</div>`}
       ${preview.kind === 'failed' && html`<div role="alert" className="ap-error">파일을 견주지 못했습니다: ${preview.message}</div>`}
-      ${preview.kind === 'read' && html`<${Plan} rows=${preview.rows} />`}
+      ${preview.kind === 'read' && html`<${Plan} rows=${preview.rows} choice=${choice} />`}
+      ${applying.kind === 'failed' && html`
+        <div role="alert" className="ap-error">
+          저장 결과를 받지 못했습니다: ${applying.message} 일부는 저장됐을 수 있으니 다시 견주어 보세요.
+        </div>
+      `}
+      ${preview.kind === 'read' && html`
+        <div className="set-export-actions">
+          ${applying.kind === 'applied' || applying.kind === 'failed'
+            ? html`
+                <button type="button" className="btn-primary" data-testid="settings-import-again"
+                  onClick=${() => void compare(preview.file, async () => preview.bundle)}>
+                  다시 견주기
+                </button>
+              `
+            : html`
+                <button type="button" className="btn-primary" data-testid="settings-import-apply"
+                  disabled=${chosen.size === 0 || applying.kind === 'applying'}
+                  onClick=${() => void apply(preview.bundle, preview.rows)}>
+                  ${applying.kind === 'applying' ? '저장하는 중…' : `고른 ${chosen.size.toLocaleString()}개 저장`}
+                </button>
+              `}
+        </div>
+      `}
     </div>
   `
 }

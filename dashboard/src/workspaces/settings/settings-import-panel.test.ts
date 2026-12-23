@@ -11,7 +11,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const row = (item: string, name: string, standing: unknown, changes: unknown[] = [], notes: unknown[] = []) => ({
-  item, name, standing, seen: null, changes, notes,
+  item, name, standing, seen: name === 'runtime.toml' ? 'abc' : null, changes, notes,
 })
 
 const ROWS = [
@@ -29,6 +29,7 @@ describe('Settings: what a settings file would do here', () => {
   let container: HTMLDivElement
   let originalFetch: typeof globalThis.fetch
   let sent: unknown[]
+  let applied: unknown[]
   let answer: () => Response
 
   beforeEach(() => {
@@ -38,8 +39,19 @@ describe('Settings: what a settings file would do here', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     sent = []
+    applied = []
     answer = () => jsonResponse({ ok: true, rows: ROWS })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/settings/transfer/apply') {
+        applied.push(JSON.parse(String(init?.body)))
+        return jsonResponse({
+          ok: true,
+          rows: [
+            { item: 'runtime', name: 'runtime.toml', outcome: { kind: 'conflict' } },
+            { item: 'keepers', name: 'alpha.toml', outcome: { kind: 'written' } },
+          ],
+        })
+      }
       if (String(input) !== '/api/v1/settings/transfer/preview') return jsonResponse({ error: 'unexpected' }, 404)
       sent.push(JSON.parse(String(init?.body)))
       return answer()
@@ -77,6 +89,40 @@ describe('Settings: what a settings file would do here', () => {
     // A document that changes nothing is only counted.
     expect(standing('kept.toml')).toBeUndefined()
     expect(container.textContent).toContain('여기와 같은 것 1개')
+  })
+
+  it('writes what is new unless it is unticked, and what replaces something only when it is ticked', async () => {
+    pick('{"schema_version":2}')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-plan"]')).not.toBeNull())
+    const row = (name: string) =>
+      [...container.querySelectorAll<HTMLElement>('[data-standing]')].find((li) => li.textContent?.includes(name))!
+    const box = (name: string) => row(name).querySelector<HTMLInputElement>('input[type="checkbox"]')
+    expect(box('alpha.toml')?.checked).toBe(true)
+    expect(box('line.toml')?.checked).toBe(true)
+    expect(box('runtime.toml')?.checked).toBe(false)
+    // What cannot be written cannot be ticked.
+    expect(box('beta.toml')).toBeNull()
+    expect(box('mine/SKILL.md')).toBeNull()
+
+    box('runtime.toml')!.click()
+    box('line.toml')!.click()
+    await vi.waitFor(() => expect(box('line.toml')?.checked).toBe(false))
+    container.querySelector<HTMLButtonElement>('[data-testid="settings-import-apply"]')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-again"]')).not.toBeNull())
+    expect(applied).toEqual([{
+      bundle: { schema_version: 2 },
+      selected: [
+        { item: 'runtime', name: 'runtime.toml', seen: 'abc' },
+        { item: 'keepers', name: 'alpha.toml', seen: null },
+      ],
+    }])
+    expect(row('runtime.toml').querySelector('[data-outcome="conflict"]')).not.toBeNull()
+    expect(row('alpha.toml').querySelector('[data-outcome="written"]')).not.toBeNull()
+
+    // The same file is compared again without picking it again.
+    container.querySelector<HTMLButtonElement>('[data-testid="settings-import-again"]')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-import-apply"]')).not.toBeNull())
+    expect(sent).toHaveLength(2)
   })
 
   it('does not send a file that is not JSON', async () => {

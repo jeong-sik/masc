@@ -770,7 +770,8 @@ val is_text_capture_active : t -> bool
 
 val is_typing_text : t -> bool
 (** {!is_text_capture_active}, less a form that was submitted and waits for its
-    reply and an [Inline_action] overlay with no modal behind it. Where
+    reply, an [Inline_action] overlay with no modal behind it, and a login on the
+    Models screen that nothing is being written for. Where
     {!Typing_guard} starts: closing a field that takes typed keys is what turns
     the next letters into hotkeys. *)
 

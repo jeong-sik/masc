@@ -30,12 +30,15 @@ let setting (settings : Wire_models.t) = function
   | Set_default { order } -> settings.default_order = Some order
   | Set_spare { order } -> settings.spare_order = order
   | Set_context_cap { tokens } -> settings.context_cap = tokens
-  | Describe_model { service; model; max_context; tools_support } -> (
+  | Describe_model { service; model; max_context; tools_support; efforts; images_support }
+    -> (
       match description settings ~service ~model with
       | None -> false
       | Some offer ->
           offer.window = Some max_context
-          && Option.fold ~none:true ~some:(Bool.equal offer.takes_tools) tools_support)
+          && Option.fold ~none:true ~some:(Bool.equal offer.takes_tools) tools_support
+          && (Option.is_none efforts || offer.efforts = efforts)
+          && (Option.is_none images_support || offer.takes_images = images_support))
   | Forget_model { service; model } ->
       Option.is_none (description settings ~service ~model)
   | Enable_account { account; enabled } ->
@@ -44,6 +47,8 @@ let setting (settings : Wire_models.t) = function
       says_of_account settings account (fun a -> String.equal a.label label)
   | Limit_account { account; max_concurrent } ->
       says_of_account settings account (fun a -> a.max_concurrent = max_concurrent)
+  | Disconnect_account { account; with_steps = _ } ->
+      not (says_of_account settings account (fun _ -> true))
   | Enable_job { job; enabled } ->
       says_of_job settings job (fun j -> Bool.equal j.enabled enabled)
   | Limit_job { job; max_output_tokens } ->

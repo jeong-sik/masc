@@ -15,6 +15,16 @@ type named =
   | Account_name
   | Model_name of { service : string }
 
+type places = {
+  orders : string list;
+  jobs : string list;
+  seats : media_seat list;
+}
+(** Where something is called. A job that follows the default order is not
+    among the jobs: it is called from that order. *)
+
+val owners : places -> owner list
+
 type refusal =
   | Unknown_service of { place : place; service : string }
   | Unknown_window of { place : place; service : string; model : string }
@@ -48,19 +58,26 @@ type refusal =
     }
   | Order_exists of { order : string }
   | Order_absent of { order : string }
-  | Model_in_use of {
-      service : string;
-      model : string;
-      orders : string list;
-      jobs : string list;
-      seats : media_seat list;
-    }
+  | Model_in_use of { service : string; model : string; places : places }
   | Differs_only_in_case of {
       named : named;
       name : string;
       known : string;  (** The one the settings had, or the earlier of two new ones. *)
     }
-  | Invalid of { path : string; message : string }
+  | Already_connected of { account : string }
+      (** The login, the key or the address belongs to this account. *)
+  | Login_not_finished
+  | Not_on_this_computer of { missing : string }
+      (** A client, a variable or a login that was here is gone. *)
+  | Not_a_key
+  | Key_refused  (** The server does not take the key, or asks for one. *)
+  | Not_a_model_server of { detail : string }
+  | Invalid of { message : string }
+
+type connected = {
+  account : string;
+  places : places;  (** What calls it from now on. *)
+}
 
 type answer =
   | Saved of {
@@ -68,6 +85,7 @@ type answer =
       undo : undo option;
           (** [None] when no change can take the save back. *)
       warnings : string list;  (** The server's own sentences. *)
+      connected : connected option;  (** Of a [Connect]. *)
     }
   | Refused of refusal list
   | Revision_conflict  (** The file is not the one the change was made on. *)
@@ -76,8 +94,13 @@ val renumber : (owner -> int -> int) -> refusal -> refusal
 (** The server numbers the steps of the lists it was sent. This gives the step it means
     another number. *)
 
-val decode_saved : Yojson.Safe.t -> (answer, string) result
-(** The body of a 200. *)
+val decode_saved : changes -> Yojson.Safe.t -> (answer, string) result
+(** The body of a 200 to these changes. *)
+
+val refusal : Yojson.Safe.t -> (refusal, string) result
+
+val efforts : Yojson.Safe.t -> string -> (effort list, string) result
+(** The list under this key. *)
 
 val decode_declined : Yojson.Safe.t -> (answer, string) result
 (** The body of a refusal or a conflict. Any other body is an [Error], so the

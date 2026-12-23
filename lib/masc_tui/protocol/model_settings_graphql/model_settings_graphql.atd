@@ -1,14 +1,15 @@
-(* TUI read model for GraphQL [Query.modelSettings].
+(* TUI read model for GraphQL [Query.modelSettings] and
+   [Query.modelConnections].
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [model_settings_graphql_query.ml] and
-   [model_settings_graphql_query.mli].
+   regenerate the query modules beside it.
 
-   The whole Models screen reads this one document: the orders, the accounts,
-   the jobs MASC runs itself, and where each Keeper is answered now. An enum
-   is read as its string here and closed by [Wire_models], which names the
-   field an unknown value came from. *)
+   The whole Models screen reads the first document: the orders, the accounts,
+   the jobs MASC runs itself, and where each Keeper is answered now. The second
+   one is what the window that connects an account shows. An enum is read as
+   its string here and closed by [Wire_models_reader], which names the field an
+   unknown value came from. *)
 
 type standing_until = {
   at : float;
@@ -81,11 +82,13 @@ type account = {
   enabled : bool;
   billing : string;
   login : string nullable;
+  login_command <json name="loginCommand"> : string nullable;
   same_login_as <json name="sameLoginAs"> : string list;
   standing : standing nullable;
   account_fact_noted_at <json name="accountFactNotedAt"> : float nullable;
   usage : usage list;
   max_concurrent <json name="maxConcurrent"> : int nullable;
+  lists_models <json name="listsModels"> : bool;
 }
 
 type offer = {
@@ -107,6 +110,7 @@ type service = {
   accounts : account list;
   undecided : bool;
   offers : offer list;
+  unknown_model_efforts <json name="unknownModelEfforts"> : string list nullable;
 }
 
 type keeper_position = {
@@ -176,4 +180,42 @@ type model_settings = {
 
 type query_root = {
   model_settings <json name="modelSettings"> : model_settings;
+}
+
+type found_account = {
+  service : string;
+  label : string;
+  source : string;
+  kept_login <json name="keptLogin"> : string nullable;
+  variable : string nullable;
+  login : string nullable;
+  same_login_as <json name="sameLoginAs"> : string list;
+}
+
+type suggestion = {
+  model : string;
+  effort : string nullable;
+}
+
+type connectable_service = {
+  service : string nullable;
+  label : string;
+  billing : string;
+  by : string;
+  command : string nullable;
+  installed : bool nullable;
+  page : string nullable;
+  connected : int;
+  takes_another <json name="takesAnother"> : bool;
+  suggested : suggestion nullable;
+  offers : offer list;
+}
+
+type model_connections = {
+  found : found_account list;
+  services : connectable_service list;
+}
+
+type model_connections_query_root = {
+  model_connections <json name="modelConnections"> : model_connections;
 }

@@ -34,18 +34,6 @@ let users ~keepers ~default ~spare ~fusion_seats =
               [ Say.make ~ko:seats ~en:("by " ^ seats) ]);
        ])
 
-(* An account as the screen calls it, with its service. *)
-let account settings name =
-  match Models_words.account_named settings name with
-  | Some (service, account) ->
-      Say.make
-        ~ko:(Printf.sprintf "%s 「%s」" service.label account.label)
-        ~en:(Printf.sprintf "the %s account “%s”" service.label account.label)
-  | None ->
-      Say.make
-        ~ko:(Printf.sprintf "「%s」" name)
-        ~en:(Printf.sprintf "the account “%s”" name)
-
 let refusal settings = function
   | Unknown_service { service; _ } ->
       let service = Models_words.service settings service in
@@ -76,15 +64,19 @@ let refusal settings = function
     ->
       let owner = Models_words.owner owner in
       Say.make
-        ~ko:(owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다.")
-        ~en:(Printf.sprintf "This would leave %s without a model that can be called." owner.en)
+        ~ko:
+          (owner.ko ^ "에 부를 수 있는 모델이 하나도 안 남습니다. 다른 모델을 먼저 넣으세요.")
+        ~en:
+          (Printf.sprintf
+             "This would leave %s without a model that can be called. Add another one first."
+             owner.en)
   | Count_missing { account = name } ->
-      let account = account settings name in
+      let account = Models_words.account_of settings name in
       Say.make
         ~ko:(account.ko ^ " 계정의 「한 번에 부르는 수」를 먼저 정해 주세요.")
         ~en:(Printf.sprintf "Set “Calls at once” of %s first." account.en)
   | Deadline_missing { account = name } ->
-      let account = account settings name in
+      let account = Models_words.account_of settings name in
       Say.make
         ~ko:
           (Printf.sprintf
@@ -148,16 +140,8 @@ let refusal settings = function
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서가 없습니다." order)
         ~en:(Printf.sprintf "There is no order “%s”." order)
-  | Model_in_use { model; orders; jobs; seats; _ } ->
-      let places =
-        List.concat
-          [
-            List.map (fun name -> Models_words.owner (In_order name)) orders;
-            List.map (fun name -> Models_words.owner (In_job name)) jobs;
-            List.map (fun seat -> Models_words.owner (In_seat seat)) seats;
-          ]
-      in
-      let places = Say.concat ~sep:", " places in
+  | Model_in_use { model; places; _ } ->
+      let places = Say.concat ~sep:", " (List.map Models_words.owner (owners places)) in
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model places.ko)
         ~en:(Printf.sprintf "%s is still called by %s." model places.en)
@@ -193,7 +177,51 @@ let refusal settings = function
           (Printf.sprintf
              "“%s” differs from “%s” only in upper and lower case. Write the model one way." name
              known)
-  | Invalid { message; _ } -> Say.literal message
+  | Already_connected { account = name } ->
+      let account = Models_words.account_of settings name in
+      Say.make
+        ~ko:(account.ko ^ " 계정으로 이미 연결돼 있습니다.")
+        ~en:(Printf.sprintf "This is already connected, as %s." account.en)
+  | Login_not_finished ->
+      Say.make ~ko:"로그인이 끝나지 않았습니다. 다시 로그인하세요."
+        ~en:"The login did not finish. Sign in again."
+  | Not_on_this_computer { missing } ->
+      Say.make
+        ~ko:(Printf.sprintf "이 컴퓨터에 없습니다: %s" missing)
+        ~en:(Printf.sprintf "Not on this computer: %s" missing)
+  | Not_a_key ->
+      Say.make ~ko:"키로 쓸 수 없는 글입니다. 키만 한 줄로 붙여 넣으세요."
+        ~en:"This is not a key. Paste only the key, on one line."
+  | Key_refused ->
+      Say.make ~ko:"서버가 키를 받아 주지 않습니다. 맞는 키를 넣으세요."
+        ~en:"The server does not accept the key. Enter one that it does."
+  | Not_a_model_server { detail } ->
+      Say.make
+        ~ko:(Printf.sprintf "모델 서버로 답하지 않습니다: %s" detail)
+        ~en:(Printf.sprintf "It does not answer as a model server: %s" detail)
+  | Invalid { message } -> Say.literal message
+
+type remedy = Say_window | Give_key | Drop_step of lone_step | Fill_order of string
+
+let remedy = function
+  | Unknown_window _ -> Some Say_window
+  | Not_a_key | Key_refused -> Some Give_key
+  | Nobody_answers { place = { owner = Some (In_order order); step = Some step } } ->
+      Some (Drop_step (In_an_order { order; step }))
+  | Nobody_answers { place = { owner = Some (In_job job); step = Some step } } ->
+      Some (Drop_step (In_a_job { job; step }))
+  | Nobody_answers { place = { owner = Some (In_seat seat); step = _ } } ->
+      Some (Drop_step (In_a_seat seat))
+  | Nobody_answers { place = { owner = Some (In_order name); step = None } } ->
+      Some (Fill_order name)
+  | Nobody_answers { place = { owner = Some (In_job _) | None; step = _ } }
+  | Unknown_service _ | Effort_not_taken _ | Window_too_small _ | Request_refused _
+  | Count_missing _ | Deadline_missing _ | Limit_missing _ | Answer_form_unstated _
+  | Service_does_no_jobs _ | Cannot_judge _ | Reads_no_images _ | Makes_no_images _
+  | Accounts_undecided _ | Order_in_use _ | Order_exists _ | Order_absent _
+  | Model_in_use _ | Differs_only_in_case _ | Already_connected _ | Login_not_finished
+  | Not_on_this_computer _ | Not_a_model_server _ | Invalid _ ->
+      None
 
 let place = function
   | Unknown_service { place; _ }
@@ -212,7 +240,8 @@ let place = function
   | Nobody_answers { place = { step = None; owner = Some (In_order _ | In_job _) | None } }
   | Count_missing _ | Deadline_missing _ | Limit_missing _ | Accounts_undecided _
   | Order_in_use _ | Order_exists _ | Order_absent _ | Model_in_use _
-  | Differs_only_in_case _ | Invalid _ ->
+  | Differs_only_in_case _ | Already_connected _ | Login_not_finished
+  | Not_on_this_computer _ | Not_a_key | Key_refused | Not_a_model_server _ | Invalid _ ->
       None
 
 let obstacle settings : Models_edit.obstacle -> Say.t = function

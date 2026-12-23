@@ -37,4 +37,4 @@ val along : Wire_models.t -> Models_edit.t -> Say.t list
 (** The Keepers a change moves, and whether it changes the default order, when what
     it is chosen by does not say so. *)
 
-val choice : Wire_models.t -> Models_choice.t -> Models_choice.line -> Say.t list
+val choice : Wire_models.t -> Models_choice.t -> Models_items.line -> Say.t list

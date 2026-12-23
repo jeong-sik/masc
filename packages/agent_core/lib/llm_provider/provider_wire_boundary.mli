@@ -1,9 +1,9 @@
-(** Quarantine boundary for raw external provider JSON, wire, and token extraction.
+(** Quarantine boundary for raw external provider JSON.
 
-    All untrusted JSON envelope traversal, nested [metadata.raw] decoding,
-    protobuf [RetryInfo] duration parsing, balanced embedded JSON scanning, and
-    ASCII-boundary wire tokenization live here so {!Retry} operates purely on
-    structured {!error_signals} and declarative {!Vendor_error_catalog} tables. *)
+    All untrusted JSON envelope traversal, nested [metadata.raw] decoding, and
+    protobuf [RetryInfo] duration parsing live here so {!Retry} operates purely
+    on structured {!error_signals} and declarative {!Vendor_error_catalog}
+    tables. *)
 
 (** Structured machine-readable classification extracted strictly from provider
     JSON error fields ([error.code], [error.error_code], [error.type],
@@ -74,44 +74,3 @@ val signals_of_json : Yojson.Safe.t -> error_signals
     [error_code], [error_type], [kind] or [quota] and does not merge the outer
     object, unlike {!signals_of_json}. *)
 val http_signals_of_body : string -> error_signals
-
-(** Tokenize up to 16 KiB of ASCII identifier runs ([a-zA-Z0-9_]) returning
-    [(start_offset, end_offset, token)] tuples. A token truncated at the 16 KiB
-    byte boundary is dropped so partial prefixes are never synthesized. *)
-val extract_ascii_tokens : string -> (int * int * string) list
-
-(** Scan pre-extracted {!extract_ascii_tokens} for an explicit ASCII-boundary
-    [HTTP[/ver] <status>] refusal code ([401], [402], [403], [413], [429], or
-    [500..599]). *)
-val explicit_http_refusal_status_in_tokens
-  :  string
-  -> (int * int * string) list
-  -> int option
-
-(** Extract an explicit ASCII-boundary [HTTP[/ver] <status>] refusal status
-    code from plain text. *)
-val http_status_of_machine_tokens : string -> int option
-
-(** Build {!error_signals} strictly from exact ASCII-boundary machine wire
-    tokens and exact [key=VALUE] account quota wire reasons declared in
-    {!Vendor_error_catalog}. *)
-val signals_of_machine_tokens
-  :  ?catalog:Vendor_error_catalog.t
-  -> string
-  -> (int * int * string) list
-  -> error_signals
-
-(** Scan bounded embedded JSON object/array envelopes inside [text] (up to
-    64 KiB and 8 '{'-anchored balanced object attempts), invoking [classify]
-    with [~fallback_message] on each parsed JSON object or array and returning
-    the first [Some] match. When the entire trimmed string is already valid
-    JSON, only that top-level JSON value is classified so quoted JSON inside
-    prose fields is never re-scanned. *)
-val classify_embedded_json_with
-  :  classify:(fallback_message:string -> Yojson.Safe.t -> 'a option)
-  -> string
-  -> 'a option
-
-(** Extract all bounded top-level or embedded balanced JSON object/array slices
-    discovered by {!classify_embedded_json_with} in scan order. *)
-val scan_embedded_json_slices : string -> Yojson.Safe.t list

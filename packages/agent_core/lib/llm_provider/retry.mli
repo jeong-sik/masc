@@ -201,15 +201,6 @@ type structured_refusal =
       ; retry_after : float option
       }
 
-(** Extract a typed {!structured_refusal} directly from an HTTP status and an
-    already-parsed JSON error object without re-serializing JSON to string.
-    Non-finite or negative [?retry_after] hints are rejected to [None]. *)
-val structured_refusal_of_json
-  :  ?retry_after:float
-  -> status:int
-  -> Yojson.Safe.t
-  -> structured_refusal option
-
 (** Extract a typed {!structured_refusal} from an HTTP refusal status and JSON
     body when the provider emitted a recognized machine-readable error code or
     type (or a retry hint on HTTP 403). Returns [None] for unstructured prose or
@@ -221,9 +212,9 @@ val classify_structured_refusal
   -> structured_refusal option
 
 (** Status-optional structured refusal classification shared across HTTP
-    backends and non-HTTP official clients (ACP JSON-RPC, CLI JSON envelopes).
+    backends and non-HTTP official clients (ACP JSON-RPC).
     Derived strictly from optional HTTP status evidence and machine-readable
-    JSON error fields or exact wire tokens; free-form prose never triggers
+    JSON error fields; free-form prose never triggers
     classification. A provider states the end of a spent quota as a wait
     ([retry_after], seconds) or as a moment ([resets_at], Unix seconds). *)
 type signal_refusal =
@@ -266,7 +257,7 @@ val classify_structured_signals
   -> signal_refusal option
 
 (** Classify an already-parsed JSON error payload (such as ACP JSON-RPC
-    [error.data] or a CLI JSON error envelope) via {!signals_of_json},
+    [error.data]) via {!signals_of_json},
     {!http_status_of_json}, {!retry_after_of_json}, and
     {!classify_structured_signals}. A caller-supplied [?http_status] in
     [400..599] takes precedence over JSON status fields (non-refusal values
@@ -279,50 +270,6 @@ val classify_structured_json
   -> ?retry_after:float
   -> ?fallback_message:string
   -> Yojson.Safe.t
-  -> signal_refusal option
-
-(** Extract balanced JSON object envelope(s) embedded inside a CLI or RPC error
-    string and classify the first structured match via
-    {!classify_structured_json}. Returns [None] when no valid structured JSON
-    refusal envelope is present. *)
-val classify_embedded_json
-  :  ?http_status:int
-  -> ?retry_after:float
-  -> string
-  -> signal_refusal option
-
-(** Extract an explicit ASCII-boundary [HTTP[/ver] <status>] refusal status
-    code ([401], [402], [403], [413], [429], or recognized [5xx] server/overload
-    codes) from a plain text error message. Rejects malformed status tokens
-    such as ["HTTP 4290"], ["HTTP 500-byte"], or ["HTTP 403/404"]. *)
-val http_status_of_machine_tokens : string -> int option
-
-(** Classify an error string strictly by exact ASCII-boundary machine wire
-    codes (such as [RESOURCE_EXHAUSTED], [UNAUTHENTICATED],
-    [PERMISSION_DENIED], [exceeded_current_quota_error],
-    [context_length_exceeded], [GoUsageLimitError], or exact
-    [reason=QUOTA_EXHAUSTED]) and explicit [HTTP <4xx|5xx>]
-    status tokens, delegating to {!classify_structured_signals}. Free-form
-    English prose (such as ["permission denied"], ["forbidden"], ["throttled"],
-    ["token limit"], or ["prompt exceeds maximum context length"]) is never
-    matched and returns [None]. *)
-val classify_machine_tokens
-  :  ?http_status:int
-  -> ?retry_after:float
-  -> string
-  -> signal_refusal option
-
-(** Unified text-surface refusal classifier shared across non-HTTP clients
-    (ACP JSON-RPC [message], Antigravity CLI [Turn_failed] detail, and
-    stringified [error.data]). Combines caller [?http_status],
-    {!http_status_of_machine_tokens}, {!classify_embedded_json}, and exact
-    machine tokens under one authoritative HTTP status precedence gate so an
-    explicit HTTP [401]/[402]/[403]/[413]/[429]/[5xx] status in either caller
-    metadata or text can never be downgraded into {!Signal_context_overflow}. *)
-val classify_text
-  :  ?http_status:int
-  -> ?retry_after:float
-  -> string
   -> signal_refusal option
 
 (** [retry_after_header] carries the transport's parsed [Retry-After]

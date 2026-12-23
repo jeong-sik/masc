@@ -20,9 +20,8 @@ type glm_code_class =
     immutable lookup catalog.
 
     Fails closed with [Error detail] on TOML syntax errors, missing or unknown
-    sections/keys, empty arrays, blank/untrimmed or duplicate items, malformed
-    [key=VALUE] reason entries, unbacked machine wire tokens, overlapping GLM
-    code classes, or conflicting overlaps across semantic error classes. *)
+    sections/keys, empty arrays, blank/untrimmed or duplicate items, overlapping
+    GLM code classes, or conflicting overlaps across semantic error classes. *)
 val parse_toml : string -> (t, string) result
 
 (** Raw compile-time embedded contents of [packages/agent_core/vendor_errors.toml]. *)
@@ -43,7 +42,7 @@ val is_http_quota_code : ?catalog:t -> string -> bool
 val is_http_quota_type : ?catalog:t -> string -> bool
 val is_http_quota_reason : ?catalog:t -> string -> bool
 
-(** {1 Status-optional structured JSON / ACP / CLI predicates}
+(** {1 Status-optional structured JSON predicates}
 
     Trim input and apply ASCII case-folding (lowercase for codes/types/tokens,
     uppercase for detail reasons). *)
@@ -58,17 +57,6 @@ val is_structured_rate_limit_token : ?catalog:t -> string -> bool
 val is_structured_auth_token : ?catalog:t -> string -> bool
 val is_structured_authorization_token : ?catalog:t -> string -> bool
 val is_structured_unavailable_token : ?catalog:t -> string -> bool
-
-(** {1 Exact ASCII-boundary machine wire tokens & key=VALUE reasons} *)
-
-(** [true] when [token] matches an exact case-sensitive wire identifier declared
-    in any section's [machine_wire_tokens] table. *)
-val is_exact_machine_wire_token : ?catalog:t -> string -> bool
-
-(** [is_account_quota_key_value_reason ?catalog key value] is [true] when
-    [(String.lowercase_ascii key, value)] matches an exact [key=VALUE] account
-    quota wire reason (such as [reason=QUOTA_EXHAUSTED]). *)
-val is_account_quota_key_value_reason : ?catalog:t -> string -> string -> bool
 
 (** {1 Provider-scoped vendor tables} *)
 

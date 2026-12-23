@@ -84,15 +84,18 @@ async function studio(song: { id: string }, firstTrack: string, reply?: (request
   return { host, field, heard, files, previews, command, players, moveTo: (currentTick: number) => moved({ currentTick }), announce: () => announce() }
 }
 
+const conflict = () => Object.assign(new Error('Saved by another editor'), { code: 'conflict', studioSaveDisposition: 'rejected' })
 type Edit = { kind: string; id: string } & Partial<Record<'track' | 'channel' | 'tick' | 'duration' | 'pitch' | 'velocity', number>>
 type Notes = { channel?: number; notes: { id?: string; tick: number; pitch: number }[] }
 /** A song as the host keeps it: a save must name the revision it was made from. */
 function savedSong(midi: object, parts: Notes[] = [], song = { id: 'song', kind: 'midi' }) {
   let saved = { midi, parts, revision: 1 }
-  const open = () => ({ ...song, title: 'Song', source: null, revision: 'r' + saved.revision, parts: normalizeParts(saved.parts) as Notes[], midi: saved.midi,
+  // A phrase file is known by what it holds.
+  const known = () => song.kind === 'phrase' ? JSON.stringify(saved.parts) : 'r' + saved.revision
+  const open = () => ({ ...song, title: 'Song', source: null, revision: known(), parts: normalizeParts(saved.parts) as Notes[], midi: saved.midi,
     ...describePerformance({ kind: 'midi' }, saved.midi) as { tracks: { notes: { id: string; tick: number; pitch: number }[] }[] } })
-  function save(edits: Edit[], revision = 'r' + saved.revision, parts = saved.parts) {
-    if (revision !== 'r' + saved.revision) throw Object.assign(new Error('Saved by another editor'), { code: 'conflict', studioSaveDisposition: 'rejected' })
+  function save(edits: Edit[], revision = known(), parts = saved.parts) {
+    if (revision !== known()) throw conflict()
     saved = { midi: applySourceEdits('midi', saved.midi, edits), parts, revision: saved.revision + 1 }
     return open()
   }
@@ -334,7 +337,120 @@ it('puts a save under what was undone here, and redo on top of it', async () => 
   expect(field('saved').textContent).toBe('저장됨')
 })
 
+it('puts the second try of a Keeper in place of the first, which was undone', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 }))
+  const { field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  const write = (...pitches: number[]) => {
+    kept.save([...kept.open().tracks[0]!.notes.map(({ id }) => ({ kind: 'remove', id })),
+      ...pitches.map((pitch, index) => ({ kind: 'insert', id: 'new:keeper' + pitch, track: 0, channel: 0, tick: index * 480, duration: 240, pitch, velocity: 90 }))])
+    announce()
+  }
+  field('tick').value = '4'
+  field('insert').click()
+  field('play').click()
+  write(40, 43)
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([40, 43, 60]))
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60]))
+  write(33, 36)
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([33, 36, 60]))
+  field('save').click()
+  await vi.waitFor(() => expect(kept.notes()).toEqual([[[0, 33], [480, 36], [1920, 60]]]))
+})
+
+it('brings in all that was saved once the edit that it waits for is undone', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
+  const { field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  const { roll, pointer } = notesOf(field)
+  field('play').click()
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  roll.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+  const [bass, keys] = kept.open().tracks.map(({ notes }) => notes[0]!.id)
+  kept.save([{ kind: 'change', id: keys!, pitch: 76 }])
+  announce()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([61, 76]))
+  // The Keeper puts another note in place of the one that was raised here.
+  kept.save([{ kind: 'remove', id: bass! }, { kind: 'insert', id: 'new:keeper', track: 0, channel: 0, tick: 0, duration: 240, pitch: 64, velocity: 90 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  // The way back to the edit leads past what came in after it.
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([61, 72]))
+  expect(field('message').textContent).toContain('합치지 못했습니다')
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([64, 76]))
+  expect(field('saved').textContent).toBe('저장됨')
+})
+
+it('leads back to all that is saved when a redo passes the edit that a save did not go together with', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 }))
+  const { field, heard, announce } = await studio(kept.open(), 'Bass', kept.reply)
+  const { roll, pointer } = notesOf(field), [bass, keys] = kept.open().tracks.map(({ notes }) => notes[0]!.id)
+  field('play').click()
+  pointer('pointerdown', 68, 150)
+  pointer('pointerup', 68, 150)
+  for (const key of ['ArrowUp', 'ArrowDown']) roll.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  kept.save([{ kind: 'change', id: keys!, pitch: 76 }])
+  announce()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 76]))
+  field('undo').click()
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([61, 72]))
+  // The Keeper puts another note in place of the one that is raised here.
+  kept.save([{ kind: 'remove', id: bass! }, { kind: 'insert', id: 'new:keeper', track: 0, channel: 0, tick: 0, duration: 240, pitch: 64, velocity: 90 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([64, 72]))
+  for (const sounds of [[61, 72], [64, 72], [64, 76]]) {
+    field('redo').click()
+    await vi.waitFor(() => expect(heard.at(-1)).toEqual(sounds))
+  }
+  expect(field('saved').textContent).toBe('저장됨')
+})
+
+it('puts a new source file in only once the edits here are undone', async () => {
+  const songOf = (pitch: number, revision: string) => ({ ...savedSong(midiSourceFromTracks([track(0, 'Bass', pitch)], { ppq: 480 })).open(), revision, source: { name: 'song.mid', data: btoa(revision) } })
+  let file = songOf(60, 'r1')
+  const { field, heard, announce } = await studio(file, 'Bass', ({ op }) => ['open', 'revision'].includes(op) ? file : undefined)
+  field('play').click()
+  field('tick').value = '1'
+  field('insert').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60]))
+  file = songOf(65, 'r2')
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  field('undo').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('원본 파일이 바뀌어'))
+  expect([field('undo').disabled, field('redo').disabled, field('saved').textContent]).toEqual([true, true, '저장됨'])
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([65]))
+})
+
+it('does not call it saved when a save here meets a new source file', async () => {
+  const songOf = (pitch: number, revision: string, data: string) => ({ ...savedSong(midiSourceFromTracks([track(0, 'Bass', pitch)], { ppq: 480 })).open(), revision, source: { name: 'song.mid', data: btoa(data) } })
+  let file = songOf(60, 'r1', 'one')
+  const { field, announce } = await studio(file, 'Bass', ({ op }) => {
+    if (op === 'save') throw conflict()
+    return ['open', 'revision'].includes(op) ? file : undefined
+  })
+  file = songOf(65, 'r2', 'one')
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain(': Bass.'))
+  field('undo').click()
+  // The new file holds what the page shows.
+  file = songOf(60, 'r3', 'two')
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('원본 파일이 바뀌어'))
+  expect(field('undo').disabled).toBe(true)
+})
+
 const lead = { id: 'lead', name: 'Lead', channel: 1, program: 80, notes: [{ id: 'high', tick: 0, duration: 240, pitch: 84, velocity: 90 }] }
+const pads = { ...lead, id: 'pads', name: 'Pads', channel: 0 }
+/** A phrase file, which has parts and no tracks. */
+const savedPhrase = (...parts: Notes[]) => savedSong(midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 }), parts, { id: 'native-riff', kind: 'phrase' })
+const trackNames = (host: HTMLElement) => [...host.querySelectorAll('.ms-track-row button[title*="MIDI Ch"]')].map(row => row.textContent)
 
 it('lets a part go that was taken away elsewhere, and plays the others if it was soloed', async () => {
   const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60)], { ppq: 480 }), [lead])
@@ -362,18 +478,249 @@ it('lets a part go that was taken away elsewhere, and plays the others if it was
 })
 
 it('keeps a phrase file as it is here while two new parts would share a channel', async () => {
-  const kept = savedSong(midiSourceFromTracks([[{ tick: 0, kind: 'meta', type: 0x2f, data: [] }]], { ppq: 480 }), [], { id: 'native-riff', kind: 'phrase' })
-  const { field, announce } = await studio(kept.open(), '', kept.reply)
+  const kept = savedPhrase(pads)
+  const { host, field, announce } = await studio(kept.open(), 'Pads', kept.reply)
   field('instrument').value = 'bass'
   field('addTrack').click()
-  kept.save([], undefined, [{ ...lead, channel: 0 }])
+  kept.save([], undefined, [pads, lead])
   announce()
   await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
-  expect(field('trackName').textContent).toBe('Bass')
+  expect(trackNames(host)).toEqual(['Pads', 'Bass'])
   // Once the part added here is gone, the other one comes in.
   field('undo').click()
-  await vi.waitFor(() => expect(field('trackName').textContent).toBe('Lead'))
+  expect(trackNames(host)).toEqual(['Pads', 'Lead'])
   expect(field('saved').textContent).toBe('저장됨')
+})
+
+it('waits no more for a save that was taken back in the file', async () => {
+  const kept = savedPhrase(pads)
+  const { host, field, announce } = await studio(kept.open(), 'Pads', kept.reply)
+  const saveAndTakeBack = async () => {
+    kept.save([], undefined, [pads, lead])
+    announce()
+    await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+    kept.save([], undefined, [pads])
+  }
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  await saveAndTakeBack()
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toBe(''))
+  field('undo').click()
+  expect(trackNames(host)).toEqual(['Pads'])
+  // The page saves before it hears of it.
+  field('redo').click()
+  await saveAndTakeBack()
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  field('undo').click()
+  expect(trackNames(host)).toEqual(['Pads'])
+})
+
+it('goes on waiting for a save that an earlier question to the host did not know of', async () => {
+  const kept = savedPhrase(pads)
+  let late: Promise<unknown> | undefined, answer = () => {}
+  const { host, field, announce } = await studio(kept.open(), 'Pads', request => request.op === 'revision' && late || kept.reply(request))
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  kept.save([], undefined, [pads, { ...lead, name: 'First try' }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  // The first try was taken back when the page asked, and there is a second one when the answer comes.
+  kept.save([], undefined, [pads])
+  const earlier = kept.reply({ op: 'revision' })
+  late = new Promise(resolve => { answer = () => resolve(earlier) })
+  announce()
+  kept.save([], undefined, [pads, lead])
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  late = undefined
+  answer()
+  await new Promise(resolve => setTimeout(resolve))
+  expect(field('message').textContent).toContain('합치지 못했습니다')
+  field('undo').click()
+  expect(trackNames(host)).toEqual(['Pads', 'Lead'])
+})
+
+it('waits no more for a save that is taken back while the page reads it', async () => {
+  const kept = savedPhrase(pads)
+  let between: (() => void) | undefined, isAway = false
+  const { host, field, announce } = await studio(kept.open(), 'Pads', request => {
+    if (isAway) throw new Error('The host is away')
+    if (request.op === 'open') between?.()
+    return kept.reply(request)
+  })
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  const softer = { ...pads, level: 70 }
+  kept.save([], undefined, [softer])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain(': Pads.'))
+  kept.save([], undefined, [softer, lead])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  // The Keeper's first save is undone too. Its next one is gone again before the page has read it,
+  // and what the page asks after that has no answer.
+  field('undo').click()
+  kept.save([], undefined, [softer, { ...lead, level: 80 }])
+  between = () => { kept.save([], undefined, [softer]); isAway = true }
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toBe(''))
+  expect(trackNames(host)).toEqual(['Pads', 'Bass'])
+  ;[...host.querySelectorAll<HTMLButtonElement>('.ms-track-row button')].find(row => row.textContent === 'Pads')!.click()
+  expect(field('level').value).toBe('100')
+})
+
+it('says again that a save waits once the host answers again', async () => {
+  const kept = savedPhrase(pads)
+  let isAway = false
+  const { field, announce } = await studio(kept.open(), 'Pads', request => {
+    if (isAway) throw new Error('The host is away')
+    return kept.reply(request)
+  })
+  const says = (text: string) => vi.waitFor(() => expect(field('message').textContent).toContain(text))
+  field('addTrack').click()
+  kept.save([], undefined, [pads, lead])
+  for (const [away, text] of [[false, '합치지 못했습니다'], [true, '확인하지 못했습니다'], [false, '합치지 못했습니다']] as const) {
+    isAway = away
+    announce()
+    await says(text)
+  }
+  // An edit does not take that away.
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  expect(field('message').textContent).toContain('합치지 못했습니다')
+})
+
+it('brings no save in that another one has replaced, although the page cannot read that yet', async () => {
+  const kept = savedPhrase(pads)
+  let leaves = false, isAway = false
+  const { host, field, announce } = await studio(kept.open(), 'Pads', request => {
+    if (isAway) throw new Error('The host is away')
+    isAway = leaves
+    return kept.reply(request)
+  })
+  const says = (text: string) => vi.waitFor(() => expect(field('message').textContent).toContain(text))
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  kept.save([], undefined, [pads, { ...lead, name: 'First try' }])
+  announce()
+  await says('합치지 못했습니다')
+  // The host tells of the next one and is away then. The first try is as much in the way after an undo.
+  leaves = true
+  kept.save([], undefined, [pads, lead])
+  announce()
+  field('undo').click()
+  await says('확인하지 못했습니다')
+  field('undo').click()
+  expect(trackNames(host)).toEqual(['Pads'])
+  await says('확인하지 못했습니다')
+  // Each step asks for it again.
+  leaves = isAway = false
+  field('redo').click()
+  field('undo').click()
+  await vi.waitFor(() => expect(trackNames(host)).toEqual(['Pads', 'Lead']))
+})
+
+it('reads a save again for an undo that came while the host did not answer', async () => {
+  const kept = savedPhrase(pads)
+  let late: Promise<unknown> | undefined, fail = () => {}
+  const { host, field, announce, command } = await studio(kept.open(), 'Pads', request => request.op === 'open' && late || kept.reply(request))
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  kept.save([], undefined, [pads, { ...lead, name: 'First try' }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  const openings = () => command.mock.calls.filter(([{ op }]) => op === 'open').length, earlier = openings()
+  late = new Promise((_, reject) => { fail = () => reject(new Error('The host is away')) })
+  kept.save([], undefined, [pads, lead])
+  announce()
+  await vi.waitFor(() => expect(openings()).toBe(earlier + 1))
+  // Whether the next one goes together with an edit is not known yet.
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  expect(field('message').textContent).toBe('다른 곳에서 이 곡을 저장했는데 아직 불러오지 못했습니다.')
+  field('undo').click()
+  field('undo').click()
+  late = undefined
+  fail()
+  await vi.waitFor(() => expect(trackNames(host)).toEqual(['Pads', 'Lead']))
+  expect(field('message').textContent).toContain('불러왔습니다: Lead.')
+})
+
+it('says no more that a save is not read yet once that is taken back in the file', async () => {
+  const kept = savedPhrase(pads)
+  let isAway = false
+  const { field, announce } = await studio(kept.open(), 'Pads', request => {
+    if (isAway && request.op === 'open') throw new Error('The host is away')
+    return kept.reply(request)
+  })
+  const says = (text: string) => vi.waitFor(() => expect(field('message').textContent).toContain(text))
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  for (const [away, name, text] of [[false, 'First try', '합치지 못했습니다'], [true, 'Lead', '확인하지 못했습니다']] as const) {
+    isAway = away
+    kept.save([], undefined, [pads, { ...lead, name }])
+    announce()
+    await says(text)
+  }
+  field('level').value = '70'
+  field('level').dispatchEvent(new Event('change'))
+  expect(field('message').textContent).toContain('아직 불러오지 못했습니다')
+  kept.save([], undefined, [pads])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toBe(''))
+})
+
+it('leaves the song alone when a save here met one that is taken back since', async () => {
+  const kept = savedPhrase(pads)
+  const { host, field } = await studio(kept.open(), 'Pads', request => {
+    if (request.op === 'open') kept.save([], undefined, [pads])
+    return kept.reply(request)
+  })
+  const saveSays = async (text: string) => {
+    field('save').click()
+    await vi.waitFor(() => expect(field('message').textContent).toContain(text))
+  }
+  field('instrument').value = 'bass'
+  field('addTrack').click()
+  kept.save([], undefined, [pads, { ...lead, channel: 2 }])
+  await saveSays('하던 일을 마치지 못했습니다')
+  expect(trackNames(host)).toEqual(['Pads', 'Bass'])
+  await saveSays('저장했습니다.')
+})
+
+it('goes on waiting for a save after an export was refused and the page was closed', async () => {
+  const kept = savedSong(midiSourceFromTracks([track(0, 'Bass', 60), track(1, 'Keys', 72)], { ppq: 480 })), drafts = new Map<string, unknown>()
+  const reply: typeof kept.reply = request => {
+    if (request.op === 'export' && request.revision !== kept.open().revision) throw conflict()
+    return kept.reply(request)
+  }
+  const before = await studio(kept.open(), 'Bass', reply, drafts)
+  before.field('tick').value = '2'
+  before.field('insert').click()
+  kept.save([{ kind: 'change', id: kept.open().tracks[1]!.notes[0]!.id, pitch: 76 }])
+  before.announce()
+  await vi.waitFor(() => expect(before.field('message').textContent).toContain(': Keys.'))
+  kept.save([{ kind: 'insert', id: 'new:keeper', track: 0, channel: 0, tick: 960, duration: 240, pitch: 60, velocity: 90 }])
+  before.announce()
+  await vi.waitFor(() => expect(before.field('message').textContent).toContain('합치지 못했습니다'))
+  // The way back to the note that is in the way leads past the change of the keys.
+  before.field('undo').click()
+  const openings = () => before.command.mock.calls.filter(([{ op }]) => op === 'open').length, earlier = openings()
+  before.field('export').click()
+  await vi.waitFor(() => expect(openings()).toBe(earlier + 1))
+  close?.()
+  before.host.remove()
+
+  const { field, heard } = await studio(kept.open(), 'Bass', reply, drafts)
+  await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))
+  field('undo').click()
+  expect(field('saved').textContent).toBe('저장됨')
+  field('play').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 76, 60]))
 })
 
 it('opens a song that has unsaved edits as it was saved meanwhile, with the edits on top', async () => {
@@ -456,10 +803,12 @@ it('keeps an unsaved note where a save put another on its key, and says so', asy
   field('play').click()
   await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 60, 60, 60]))
 
-  // Without them the save comes in. Done again, the first goes on top of it.
-  for (let steps = 0; steps < 3; steps++) field('undo').click()
-  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 67, 60]))
-  field('redo').click()
+  // Without the one on its key the save comes in, under the first.
+  field('undo').click()
+  expect(field('message').textContent).toContain('합치지 못했습니다')
+  field('undo').click()
+  await vi.waitFor(() => expect(heard.at(-1)).toEqual([60, 67, 60, 60]))
+  expect(field('message').textContent).toContain('불러왔습니다: Bass.')
   field('save').click()
   await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
   expect(kept.notes()).toEqual([[[0, 60], [0, 67], [960, 60], [1920, 60]]])
@@ -498,9 +847,16 @@ it('says so of each save that a redo leaves out, also once the song is saved wit
   await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
   field('redo').click()
   expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
+  // The next one comes in, and does not take that back.
+  kept.save([{ kind: 'insert', id: 'new:other', track: 0, channel: 0, tick: 0, duration: 240, pitch: 67, velocity: 90 }])
+  announce()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('불러왔습니다: Bass.'))
+  expect(field('message').textContent).toContain('다른 곳에서 저장한 변경을 뺐습니다')
   // One that could not come in is told of for as long as it waits.
-  field('tick').value = '6'
-  field('insert').click()
+  for (const beat of ['6', '8']) {
+    field('tick').value = beat
+    field('insert').click()
+  }
   kept.save([{ kind: 'insert', id: 'new:keeper2880', track: 0, channel: 0, tick: 2880, duration: 240, pitch: 60, velocity: 90 }])
   announce()
   await vi.waitFor(() => expect(field('message').textContent).toContain('합치지 못했습니다'))

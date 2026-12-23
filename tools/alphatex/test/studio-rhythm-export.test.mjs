@@ -166,12 +166,36 @@ test('a note goes wherever the page takes it, though others of its key ran toget
   // The second of two notes written one over the other.
   const { tracks: [twice], parts } = song([2, 6], [2, 6]), upper = twice.notes[1]
   assert.equal(editOverlaps({ tracks: [twice], parts }, twice, [[upper, { ...upper, tick: step }]]), undefined)
-  // A note of no length ends where it starts, and so must not be touched.
-  const { source, ...rest } = song([4, 4]), [track] = rest.tracks
+  // A note of no length ends where it starts, and so must not be touched, neither by a new note nor by what becomes of that.
+  const { source, ...rest } = song([4, 4]), [track] = rest.tracks, other = { id: 'track-1-0', channel: 0, notes: [] }
   for (const [start, duration] of places) {
-    if (stepOccupancy(rest, track, { ...key, port: 0, tick: start, duration }).kind !== 'free') continue
-    editMidiSourceNotes(source, [{ kind: 'insert', id: 'new:beside', track: 0, start, duration, ...key }])
+    const beside = { ...key, id: 'new:beside', port: 0, tick: start, duration }
+    if (stepOccupancy(rest, track, beside).kind !== 'free') continue
+    const put = editMidiSourceNotes(source, [{ kind: 'insert', id: beside.id, track: 0, start, duration, ...key }]), both = { ...track, notes: [...track.notes, beside] }
+    for (const [tick, length] of places) {
+      if (editOverlaps({ tracks: [both], parts }, both, [[beside, { ...beside, tick, duration: length }]])) continue
+      editMidiSourceNotes(put, [{ id: beside.id, start: tick, duration: length }])
+    }
   }
+  const there = { ...key, port: 0, tick: 4 * step, duration: step }
+  assert.notEqual(stepOccupancy({ tracks: [other, track], parts }, other, there).kind, 'free')
+  assert.equal(stepOccupancy(rest, track, there).kind, 'free')
+  // It can go to another place itself, and what touches it already can begin elsewhere.
+  const { source: touching, ...beside } = song([1, 3], [5, 5]), [{ notes: [lasting, brief] }] = beside.tracks
+  for (const [tick] of places) {
+    if (editOverlaps(beside, beside.tracks[0], [[brief, { ...brief, tick }]])) continue
+    editMidiSourceNotes(touching, [{ id: brief.id, start: tick }])
+  }
+  assert.ok(editOverlaps(beside, beside.tracks[0], [[brief, { ...brief, tick: lasting.tick + lasting.duration }]]))
+  const { tracks: [joined] } = song([2, 4], [4, 4]), [first] = joined.notes
+  assert.equal(editOverlaps({ tracks: [joined], parts }, joined, [[first, { ...first, tick: step, duration: 3 * step }]]), undefined)
+})
+
+test('a note that sounds on under later ones is in the way of a new one', () => {
+  const at = (tick, until) => ({ id: 'n' + tick, pitch: 60, velocity: 90, tick, duration: until - tick })
+  const part = { id: 'part', channel: 1, program: 32, notes: [at(1, 2), at(20, 21), at(30, 31), at(0, 8)] }, song = { tracks: [], parts: [part] }
+  assert.ok(editOverlaps(song, part, [[undefined, at(5, 6)]]))
+  assert.equal(editOverlaps(song, part, [[undefined, at(8, 9)]]), undefined)
 })
 
 test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {

@@ -431,16 +431,21 @@ Save the project to reopen the same edits on either surface. In the browser a
 save keeps the undo history, and an open song follows the saves of other
 editors, such as a Keeper or a second window: the page shows and plays them at
 once, with your unsaved edits on top. A save that came just before yours is put
-under your edits too; save once more to keep both. Undo takes back what came in,
-and then your edits from before it. Where two edits do not go together the page
-keeps your version and says so. If yours were the last steps, undo them to take
-the save in, and redo them to have your version back; otherwise reopen the saved
-song. A new source file that was put in elsewhere clears the history. In the
-terminal a stale save reports a conflict. In both cases save a separate copy to
-keep your version. Studio keeps
-the original score bytes. MIDI export contains the performed repeat order,
-tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
-the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
+under your edits too; save once more to keep both.
+
+Undo takes back what came in, and then your edits from before it. What you undid
+stays undone when the next save comes in, unless that one changes the same notes
+again: when you ask a Keeper for another line, it takes the place of the one that
+you undid. Where an edit of yours does not go together with a save, the page
+keeps your version and says so. Undo that edit to take the save in, and redo it
+to have your version back. A new source file that was put in elsewhere waits
+until you undo your edits, and clears the history.
+
+In the terminal a stale save reports a conflict. On either surface you can save a
+separate copy to keep your version. Studio keeps the original score bytes. MIDI
+export contains the performed repeat order, tempo and time-signature events and
+the added MIDI tracks. Use **MIDI** in the browser or `:midi PATH` in the terminal
+to take the arrangement to a DAW.
 
 ### Edit a WAV recording
 

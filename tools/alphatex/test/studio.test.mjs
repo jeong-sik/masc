@@ -9,7 +9,7 @@ import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceFro
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { applySourceEdits, fileSounds, newPartSound, partSoundAt, performanceMidi, trackSoundAt } from '../studio-performance.mjs'
-import { mergedSong } from '../studio-web/song-merge.mjs'
+import { takenIn } from '../studio-web/song-merge.mjs'
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-test-'))
@@ -301,7 +301,7 @@ test('a volume taken back by undo is gone from a phrase file, and one a Keeper s
   const { parts } = await run({ op: 'save', id: work.id, revision: softer.revision, parts: mine.parts })
   assert.equal(parts.at(-1).level, 100)
   const theirs = { tracks: [], parts: parts.with(-1, { ...parts.at(-1), level: 40 }) }
-  assert.equal(mergedSong(work, { tracks: [], parts }, mine, theirs), theirs)
+  assert.equal(takenIn(work, { tracks: [], parts }, mine, theirs), theirs)
 })
 
 test('native phrase save and reopen preserve accepted IDs in the part namespace', async t => {

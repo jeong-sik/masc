@@ -1263,7 +1263,7 @@ let reconnecting_the_owner_leaves_old_invitations_closed () =
       check bool (label ^ " approval question") allowed
         (A.may_post_approval live ~keeper ~app_workspace:(Some team) route);
       let press = A.decide_saved_presser live ~keeper ~sender_team_id ~sender_user_id ~registration in
-      check string (label ^ " approval button") (if allowed then "linked_and_allowed" else "wrong_installation")
+      check string (label ^ " saved question registration") (if allowed then "linked_and_allowed" else "wrong_installation")
         (code press.decision)
     in
     let queued = owner_route () in

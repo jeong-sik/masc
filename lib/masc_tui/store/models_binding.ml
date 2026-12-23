@@ -56,16 +56,14 @@ let remove_order (settings : Wire_models.t) name =
   let is_default = Option.equal String.equal settings.default_order (Some name) in
   match order with
   | Some { fusion_seats = _ :: _ as seats; _ } ->
-      let seats = String.concat ", " seats in
+      let seats = Models_fusion.seats seats in
       tell
         (Say.make
            ~ko:
-             (Printf.sprintf
-                "Fusion의 %s 자리가 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요." seats)
+             (Printf.sprintf "%s도 이 순서를 씁니다. Fusion 설정에서 먼저 바꾸세요." seats.ko)
            ~en:
-             (Printf.sprintf
-                "Fusion uses this order for %s. Change that in the Fusion settings first."
-                seats))
+             (Printf.sprintf "Also used by %s. Change that in the Fusion settings first."
+                seats.en))
   | Some _ when List.length settings.orders = 1 ->
       tell
         (Say.make

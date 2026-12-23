@@ -65,7 +65,7 @@ let new_name (settings : Wire_models.t) named line =
   in
   match named with
   | Some name -> name
-  | None when Models_edit.answers_everybody settings -> Models_edit.first_order
+  | None when settings.orders = [] -> Models_edit.first_order
   | None ->
       let model = model_of line in
       (* What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
@@ -80,9 +80,10 @@ let new_name (settings : Wire_models.t) named line =
       in
       if is_taken name then free 2 else name
 
+let no_match = Say.make ~ko:"맞는 모델이 없습니다." ~en:"No model matches."
+
 let why_nothing settings choice =
-  if items settings choice = [] then
-    Say.make ~ko:"맞는 모델이 없습니다." ~en:"No model matches."
+  if items settings choice = [] then no_match
   else Say.make ~ko:"모델을 고르세요." ~en:"Choose a model."
 
 type decision =

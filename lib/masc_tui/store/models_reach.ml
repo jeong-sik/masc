@@ -81,14 +81,14 @@ let fusion orders =
   match List.concat_map (fun (o : order) -> o.fusion_seats) orders with
   | [] -> []
   | _ :: _ as seats ->
-      let seats = String.concat ", " seats in
-      let these_ko, these_en =
-        match orders with [] | [ _ ] -> ("이 순서를", "it") | _ :: _ :: _ -> ("이 순서들을", "them")
+      let seats = Models_fusion.seats seats in
+      let these =
+        match orders with [] | [ _ ] -> "이 순서를" | _ :: _ :: _ -> "이 순서들을"
       in
       [
         Say.make
-          ~ko:(Printf.sprintf "Fusion의 %s 자리도 %s 씁니다." seats these_ko)
-          ~en:(Printf.sprintf "Fusion also uses %s for %s." these_en seats);
+          ~ko:(Printf.sprintf "%s도 %s 씁니다." seats.ko these)
+          ~en:(Printf.sprintf "Also used by %s." seats.en);
       ]
 
 type places = { steps : Models_edit.at list; owners : owner list; walkers : int }
@@ -208,11 +208,11 @@ let replaced settings choice ~service ~model line =
     match List.concat_map seats_of settings.orders with
     | [] -> []
     | _ :: _ as seats ->
-        let seats = String.concat ", " seats in
+        let seats = Models_fusion.seats seats in
         [
           Say.make
-            ~ko:(Printf.sprintf "이 순서를 쓰는 Fusion의 %s 자리도 같이 바뀝니다." seats)
-            ~en:(Printf.sprintf "It changes for Fusion too: %s." seats);
+            ~ko:(Printf.sprintf "이 순서를 쓰는 %s도 같이 바뀝니다." seats.ko)
+            ~en:(Printf.sprintf "It changes for %s too." seats.en);
         ]
   in
   let line_service = Models_items.service_of line in
@@ -278,6 +278,23 @@ let effort_goes settings (choice : Models_choice.t) line =
           ])
   | Everywhere _, _ :: _ | (Change _ | Add _ | First_of _ | Describe _), _ -> []
 
+let released (tense : Models_drop.tense) settings =
+  match List.length (Models_edit.set_apart settings) with
+  | 0 -> []
+  | count ->
+      let who = keepers count in
+      [
+        (match tense with
+        | Will ->
+            Say.make
+              ~ko:(Printf.sprintf "따로 정한 %s의 배정이 풀립니다." who.ko)
+              ~en:(who.en ^ " set apart will lose that choice.")
+        | Did ->
+            Say.make
+              ~ko:(Printf.sprintf "따로 정했던 %s의 배정은 풀렸습니다." who.ko)
+              ~en:(who.en ^ " set apart lost that choice."));
+      ]
+
 let along (settings : Wire_models.t) edit =
   let is_default order = Option.equal String.equal settings.default_order (Some order) in
   let come_here order keepers_moved =
@@ -303,7 +320,7 @@ let along (settings : Wire_models.t) edit =
         else
           [ Say.make ~ko:"이 순서가 기본 순서가 됩니다." ~en:"It becomes the default order." ]
       in
-      come_here order settings.keepers @ default
+      come_here order settings.keepers @ released Will settings @ default
   | Set (Set_default { order }) ->
       come_here order (List.filter (fun (k : keeper) -> k.follows_default) settings.keepers)
   | Put_keepers { keepers; _ } when Models_edit.moves_default settings keepers ->
@@ -312,14 +329,20 @@ let along (settings : Wire_models.t) edit =
           ~en:"All that follow the default go, so the order you choose becomes the default.";
       ]
       @ jobs_change (Models_rows.go_by_default settings)
+  | Keep_aside _ -> [ Models_words.only_where_chosen ]
+  | Set (Enable_account { enabled = false; _ }) ->
+      [
+        Say.make ~ko:"설정은 두고 부르지 않습니다."
+          ~en:"It keeps its settings, and is not called.";
+      ]
   | Put_keepers _
   | Set
       ( Rename_order _ | Set_spare _ | Set_context_cap _ | Describe_model _ | Forget_model _
-      | Enable_account _ | Label_account _ | Limit_account _ | Disconnect_account _
-      | Enable_job _ | Limit_job _ )
+      | Enable_account { enabled = true; _ }
+      | Label_account _ | Limit_account _ | Disconnect_account _ | Enable_job _ | Limit_job _ )
   | Add_step _ | Change_step _ | Drop_values _ | Move_step _ | Remove_step _ | New_order _
-  | Limit_order _ | Remove_order _ | Replace_model _ | Move_account _ | Keep_aside _
-  | Put_in_order _ | Start_from _ | Leave_default _ | Follow_default _ ->
+  | Limit_order _ | Remove_order _ | Replace_model _ | Move_account _ | Put_in_order _
+  | Start_from _ | Leave_default _ | Follow_default _ ->
       []
 
 let choice settings (choice : Models_choice.t) line =

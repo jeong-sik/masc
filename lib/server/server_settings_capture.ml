@@ -35,7 +35,7 @@ let ( let* ) = Result.bind
 
 let error_to_string = function
   | Invalid_base_path error -> Config_dir_resolver.canonical_base_path_error_to_string error
-  | Config_root_unavailable path -> "the config folder is not there: " ^ path
+  | Config_root_unavailable path -> "the config folder is missing or empty: " ^ path
   | Read_failed { path; detail } -> Printf.sprintf "could not read %s: %s" path detail
   | Lock_failed detail -> "could not lock the settings for reading: " ^ detail
   | Owner_unread detail -> "could not tell whose Keepers these are: " ^ detail

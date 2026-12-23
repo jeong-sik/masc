@@ -37,7 +37,8 @@ let with_place f =
       ~finally:(fun () -> remove base)
       (fun () ->
         let config_root = Config_dir_resolver.base_path_config_root ~cwd:base base in
-        mkdir config_root;
+        (* A folder with none of the known names in it is not a configuration. *)
+        mkdir (Filename.concat config_root "keepers");
         f { base; config_root; masc_root = Config_dir_resolver.masc_root ~base_path:base }))
 ;;
 
@@ -187,7 +188,6 @@ let test_a_damaged_document_fails_the_export () =
 let test_a_link_is_not_followed () =
   with_place (fun place ->
     put place.base "outside.toml" keeper;
-    mkdir (Filename.concat place.config_root "keepers");
     Unix.symlink
       (Filename.concat place.base "outside.toml")
       (Filename.concat place.config_root "keepers/escape.toml");

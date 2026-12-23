@@ -282,7 +282,8 @@ They are outside this installation and verification scope.
 `masc setup` has one screen for models. It lists what this computer has:
 
 - the logins of Claude Code and Codex, and logins that MASC kept from an earlier
-  sign-in;
+  sign-in. Claude Code uses a credential of its environment, such as
+  `ANTHROPIC_API_KEY`, before its login, and then the screen names that variable;
 - API keys in the environment variables of the services MASC knows, such as
   `OPENROUTER_API_KEY`;
 - the models of a server that answers on this computer, such as Ollama.

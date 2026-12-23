@@ -65,7 +65,7 @@ def ollama(*models):
 
 def account(name):
     return {'name': name, 'label': next(row['label'] for row in SERVICES if row['service'] == name),
-            'service': name, 'home': None, 'address': None}
+            'service': name, 'home': None, 'address': None, 'enabled': True}
 
 
 def first_settings():

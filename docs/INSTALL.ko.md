@@ -258,7 +258,9 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 
 `masc setup`에서 모델을 고르는 화면은 하나입니다. 이 컴퓨터에 있는 것을 보여 줍니다.
 
-- Claude Code와 Codex 로그인, 그리고 전에 MASC에서 로그인해 둔 계정
+- Claude Code와 Codex 로그인, 그리고 전에 MASC에서 로그인해 둔 계정. Claude Code는
+  `ANTHROPIC_API_KEY` 같은 환경 변수가 있으면 로그인보다 그것을 먼저 씁니다. 그럴 때는
+  화면에 그 변수 이름이 나옵니다
 - MASC가 아는 서비스의 환경 변수에 있는 API 키. 예: `OPENROUTER_API_KEY`
 - Ollama처럼 이 컴퓨터에서 답하는 서버의 모델
 

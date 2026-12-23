@@ -557,7 +557,7 @@ NO_TOOLS = 'it answered without using the tool it was given, and a Keeper works 
 NO_ANSWER = {
     'client_not_started': ('not installed, or it does not start', INSTALL),
     'client_not_authenticated': ('not signed in', SIGN_IN),
-    'missing_credential': ('its key is not on this computer', NEW_KEY),
+    'missing_credential': ('its key was not found', NEW_KEY),
     'invalid_credential': ('its key cannot be read', NEW_KEY),
     'key_refused': ('the key was refused', NEW_KEY),
     'provider_unreachable': ('it could not be reached', None),
@@ -761,17 +761,22 @@ class ModelStep:
 
     def account_row(self, row):
         service, account = self.services[row['service']], row['account']
-        if row['variable']:
+        price = BILLING[service['billing']]
+        if row['source'] == 'ENVIRONMENT':
             way, known_by = {'variable': row['variable']}, row['variable']
         else:
             way = {'kept_login': row['keptLogin']} if row['keptLogin'] else {'own_login': True}
-            known_by = 'signed in' + (' as ' + row['login'] if row['login'] else '')
+            if row['login']:
+                known_by = 'signed in as ' + row['login']
+            else:
+                # It runs on a key, and the price of the service is that of a login.
+                known_by, price = 'runs on ' + row['variable'] if row['variable'] else 'signed in', ''
         if row['sameLoginAs']:
             known_by += ', like ' + ', '.join(self.names(row['sameLoginAs']))
         # Two accounts of one login share its limit, so a second one is not marked.
         marked = not row['sameLoginAs'] and not self.absent & {row['variable'], row['keptLogin']}
         choice = self.suggested(service, None if account else way, account)
-        return Row((row['label'], known_by, BILLING[service['billing']]), marked, lambda: choice)
+        return Row((row['label'], known_by, price), marked, lambda: choice)
 
     def suggested(self, service, way, account=None):
         return Choice(service['service'], service['suggested']['model'], service['suggested']['effort'],
@@ -891,9 +896,9 @@ class ModelStep:
         self.told = {account for account in self.first_accounts() if account not in here}
         for account in sorted(self.told):
             row = self.accounts[account]
-            missing = 'installed' if self.services[row['service']]['installed'] is False else 'signed in'
-            print(terminal_text(row['label']) + ' is not ' + missing + ' here, so it is left out unless you choose it.',
-                  file=sys.stderr)
+            label, installed = terminal_text(row['label']), self.services[row['service']]['installed']
+            why = label + ' is not installed here' if installed is False else 'MASC found no login of ' + label + ' here'
+            print(why + ', so it is left out unless you choose it.', file=sys.stderr)
 
     def title(self, marked):
         if self.answers:
@@ -963,6 +968,9 @@ class ModelStep:
             if not any(map(choice.is_called_by, steps)):
                 steps.append(choice.step())
         changes = [choice.described for choice in choices if choice.described]
+        # Somebody who picks an account that was switched off wants it called.
+        changes += [{'change': 'set_account', 'account': choice.account, 'enabled': True}
+                    for choice in choices if choice.account and not self.accounts[choice.account]['enabled']]
         if steps != before:
             changes.append({'change': 'set_order', 'order': name, 'steps': steps,
                             'max_context': default['contextLimit'] if default else None})

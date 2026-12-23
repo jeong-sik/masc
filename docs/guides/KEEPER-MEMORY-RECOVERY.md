@@ -11,14 +11,14 @@ Keeper마다 Memory writer(`Librarian_writer`)가 하나 있다. 상태 이름�
 |---|---|---|
 | `booting` | 잠금이나 저장소를 여는 중 | 기다린다. |
 | `idle`, `unread`가 `false` | 읽지 않은 턴이 없음 | 할 일이 없다. |
-| `idle`, `unread`가 `true`, `lane`이 `false` | 읽을 턴이 있지만 Librarian lane이 꺼져 있어 묻지 않음 | 일부러 끈 것이 아니면 `[runtime.exact_output_lanes.librarian_memory]`에 `max_output_tokens`를 적는다. 이 값이 없으면 lane이 돌지 않는다. |
+| `idle`, `unread`가 `true`, `lane`이 `false` | 읽을 턴이 있지만 Librarian lane이 꺼져 있어 묻지 않음 | 일부러 끈 것이 아니면 `[runtime.exact_output_lanes.librarian_memory]`에 `max_output_tokens`를 적는다. 이 값이 없으면 lane이 돌지 않는다. 값이 이미 있으면 lane이 쓰는 모델과 계정을 확인한다. |
 | `asking` | Librarian에게 묻고 답을 기다림 | 기다린다. |
 | `resting` | 읽지 않은 것이 있고 마지막 질문이 반영 없이 끝남 | 다음 주기에 다시 묻는다. 모든 slot이 제공자 때문에 쉬는 중이면 하나가 풀릴 때까지 묻지 않는다. |
 | `refused_at_bottom` | 한 항목만 물어도 선언된 모든 slot이 크기 때문에 거절함 | 직접 쓰기, lane 변경, 운영자 조치가 있을 때까지 묻지 않는다. |
 | `stopped` | 저장소가 멈춤 | 멈춘 이유를 확인하고 `available_acts`에 있는 조치를 고른다. |
 | `retired` | writer가 끝남 | 이 writer는 더 받지 않는다. |
 
-`stopped`에서 고르는 조치(`resume`, `adopt`, `restart_reading`, `skip_item`, `skip_line`)는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다.
+`available_acts`에 나온 조치는 터미널 화면의 Memory에서 `A`로 연다. [TUI 안내](../TUI-GUIDE.md#viewing-memory-evolution)에 키가 있다. `adopt`는 `stopped`에서만 나오고, `restart_reading`, `skip_item`, `skip_line`은 저장소가 열린 상태에서만 나온다.
 
 ## 관측 범위와 배포
 

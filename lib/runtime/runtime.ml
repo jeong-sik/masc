@@ -372,6 +372,9 @@ type materialized_config =
       (** The accounts something is wrong with. The runtimes of one that is
           called are in [runtimes], so an order made of it alone still loads and
           every screen says what is wrong with it; no job calls them. *)
+  ; unread_ids : string list
+      (** The bindings [runtimes] goes without because nothing can call their
+          account ([Account_unread]). The file declares them all the same. *)
   }
 
 let degrade_loaded_for_missing_catalog
@@ -552,7 +555,8 @@ let runtimes_that_answer ~purpose cfg runtimes =
 ;;
 
 (* An address that only the jobs cannot be sent to stops no chat, so a strict
-   load says nothing of it. *)
+   load says nothing of it. Nor does an account that only Fusion calls: the
+   caller counts no seat of Fusion. *)
 let refuse_unread_accounts account_faults =
   match
     List.filter
@@ -609,7 +613,9 @@ let materialize_config
   let account_faults = Runtime_account_admission.faults ~fusion_seats cfg runtimes in
   let* () =
     match purpose with
-    | Strict -> refuse_unread_accounts account_faults
+    | Strict ->
+      refuse_unread_accounts
+        (Runtime_account_admission.faults ~fusion_seats:(fun () -> []) cfg runtimes)
     | Save _ | Boot -> Ok ()
   in
   let runtimes, left_out =
@@ -824,6 +830,7 @@ let materialize_config
         @ runtime_ids_of_accounts account_faults runtimes
     ; order_refusals
     ; account_faults
+    ; unread_ids = List.map fst left_out
     }
   in
   Ok (loaded, jobs)
@@ -1248,7 +1255,8 @@ let warn_account_faults ~before account_faults =
            path
            message
            (match at_fault.called, at_fault.fault with
-            | false, (Unread _ | Address _) -> "Nobody calls the account"
+            | false, (Unread _ | Address _) ->
+              "No order, assignment, job or seat in use names the account"
             | true, Unread _ -> "This server goes past the account"
             | true, Address _ -> "They go past the account")))
     account_faults
@@ -2748,7 +2756,9 @@ let validate_fusion_change ~config_path content =
    [Fusion_seat.resolve]: trimmed, a declared lane before a runtime, and a
    runtime the model catalog cannot serve -- dropped from [validated] -- is
    [Route_unavailable] rather than [Unknown_route]. The payloads are the ones
-   a run records. *)
+   a run records. A runtime [validated] goes without because nothing can call
+   its account is still a name the file declares: the key is at fault and not
+   the seat, and [validate_account_change] judges the key. *)
 let fusion_seat_failure
     ((loaded : materialized_config), _, startup_degradation)
     route
@@ -2757,6 +2767,7 @@ let fusion_seat_failure
   let id = String.trim route in
   if Option.is_some (find_declared_lane loaded.lanes id)
      || List.exists (fun (runtime : t) -> String.equal runtime.id id) loaded.runtimes
+     || List.mem id loaded.unread_ids
   then None
   else (
     match
@@ -4722,12 +4733,13 @@ let admit_change ~on_disk ~order_names (config : Runtime_schema.config) =
   in
   let runtimes = still_called passed runtimes in
   (* The loader refuses a client without a number whoever asks for the file, so
-     one the file on disk has already is named here like a new one. *)
+     one the file on disk has already is named here like a new one. Of an account
+     nothing can call it asks no number. *)
   let* () =
     refused_once_an_account
       ~account:(fun (lack : exact_lane_cli_slot_seats_undeclared) -> lack.provider_id)
       ~refusal:(fun lack -> Runtime_models_edit.Count_missing lack)
-      (undeclared_seats ~runtimes passed.jobs)
+      (undeclared_seats ~runtimes:(of_read_accounts runtimes) passed.jobs)
   in
   let known =
     let runtimes, _ = partition_bindings on_disk on_disk.bindings in

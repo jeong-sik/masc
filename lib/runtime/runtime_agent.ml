@@ -919,6 +919,15 @@ let not_callable_text not_callable =
   String.concat "; " (List.map (fun (id, why) -> Printf.sprintf "%s: %s" id why) not_callable)
 ;;
 
+let accounts_left_out () =
+  List.filter_map
+    (fun ({ provider; fault; called } : Runtime_account_admission.at_fault) ->
+       match called, fault with
+       | false, Unread why -> Some (provider.id, Runtime_account_fault.unread_to_string why)
+       | true, Unread _ | (true | false), Address _ -> None)
+    (Runtime.accounts_passed_over ())
+;;
+
 (* The runtimes that read images, also those of accounts nothing can call. *)
 let image_readers_of
     ~(runtimes : Runtime_instance.t list)

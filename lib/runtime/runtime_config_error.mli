@@ -222,9 +222,10 @@ type load_failure =
           exact-output registry leaves those slots out. *)
   | Accounts_unusable of (string * Runtime_account_fault.t) list
       (** By their provider ids, the accounts at fault that a save would have
-          called ({!Runtime_account_admission.added}), and the called ones a
-          strict load finds that nothing can call. A server that comes up goes
-          past them ({!Runtime.accounts_passed_over}). *)
+          called ({!Runtime_account_admission.added}), and the ones a strict load
+          finds that nothing can call and that more than a seat of Fusion names.
+          A server that comes up goes past them
+          ({!Runtime.accounts_passed_over}). *)
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract

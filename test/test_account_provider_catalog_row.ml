@@ -316,24 +316,33 @@ let test_an_account_nobody_calls_stops_nobody () =
     Yojson.Safe.Util.(Runtime.startup_report_to_yojson () |> member "degraded" |> to_bool)
 ;;
 
-(* The file on disk has the account turned off, so its key costs nobody until a
-   save turns it on. *)
-let test_a_save_that_turns_on_an_account_at_fault_is_refused () =
+(* The file on disk has the account turned off, or in no order, so its key costs
+   nobody until a save calls it. *)
+let test_a_save_that_first_calls_an_account_at_fault_is_refused () =
   with_fixture @@ fun ~path ->
-  let settings extra =
-    runtime_toml
-      ~b:(account "claude_b" key_b ~speaks_as:"claude" ~key_file:(no_such_key ~path) ~extra)
-      ()
+  let without_its_key ?extra name key =
+    account name key ~speaks_as:"claude" ~key_file:(no_such_key ~path) ?extra
   in
-  let off = settings "enabled = false" in
-  Fs_compat.save_file path off;
-  (match save ~path off with
-   | Ok () -> ()
-   | Error detail -> failf "an account that is off kept a save out: %s" detail);
-  match save ~path (settings "") with
-  | Ok () -> fail "a save turned on an account nothing can call"
-  | Error detail ->
-    check bool "the refusal names the key" true (contains detail "providers.claude_b.credentials")
+  let with_b extra = runtime_toml ~b:(without_its_key "claude_b" key_b ~extra) () in
+  let c = without_its_key "claude_c" key_c in
+  List.iter
+    (fun (label, on_disk, calls_it, key) ->
+       Fs_compat.save_file path on_disk;
+       (match save ~path on_disk with
+        | Ok () -> ()
+        | Error detail -> failf "%s kept a save out: %s" label detail);
+       match save ~path calls_it with
+       | Ok () -> failf "a save called %s" label
+       | Error detail -> check bool (label ^ ": the refusal names the key") true (contains detail key))
+    [ ( "an account that is off"
+      , with_b "enabled = false"
+      , with_b ""
+      , "providers.claude_b.credentials" )
+    ; ( "an account in no order"
+      , runtime_toml () ^ c.tables
+      , runtime_toml ~others:[ c ] ()
+      , "providers.claude_c.credentials" )
+    ]
 ;;
 
 let refused_binding ~path text =
@@ -638,8 +647,8 @@ let () =
             test_an_account_at_fault_costs_only_itself
         ; test_case "an account nobody calls stops nobody" `Quick
             test_an_account_nobody_calls_stops_nobody
-        ; test_case "a save that turns on an account at fault is refused" `Quick
-            test_a_save_that_turns_on_an_account_at_fault_is_refused
+        ; test_case "a save that first calls an account at fault is refused" `Quick
+            test_a_save_that_first_calls_an_account_at_fault_is_refused
         ] )
     ; ( "install check"
       , [ test_case "refuses a slot boot drops" `Quick test_install_check_refuses_a_slot_boot_drops

@@ -788,7 +788,12 @@ let handle_with_outcome_for_owner
                   id )
             | [], None ->
               ( Tool_result.Runtime_failure
-              , "No image-generation runtime or compatible provider credential is configured." )
+              , "No image-generation runtime or compatible provider credential is configured."
+                ^
+                match Runtime_agent.accounts_left_out () with
+                | [] -> ""
+                | _ :: _ as left_out ->
+                  " Nothing can call these accounts: " ^ Runtime_agent.not_callable_text left_out )
           in
           failed ~failure_class "no_image_generator_available" detail
         | _ ->

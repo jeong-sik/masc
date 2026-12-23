@@ -6,7 +6,7 @@ module Pages = Radio_outside.Pages
 module Reports = Radio_report_requests
 module Web = Radio_outside.Web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let words = Reports.words
 
 (* Each byte as the letter with its number, because not every answer is UTF-8. *)

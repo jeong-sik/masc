@@ -332,7 +332,7 @@ let subscription_filter_of_params params =
   | Some _ | None -> empty_subscription_filter
 
 let validate_subscription_filter_params params =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let values key fields =
     List.filter_map (fun (name, value) ->
       if String.equal name key then Some value else None) fields

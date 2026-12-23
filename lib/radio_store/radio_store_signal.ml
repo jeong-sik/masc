@@ -4,7 +4,7 @@ module Db = Addon_database
 module Json = Addon_records.Json
 module Laws = Radio_signals_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type payload = (string * Yojson.Safe.t) list
 

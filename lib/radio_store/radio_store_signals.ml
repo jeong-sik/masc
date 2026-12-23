@@ -9,7 +9,7 @@ module Text = Radio_station.Text
 
 open Signal
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let rerouted = "rerouted"
 let look_again = 1.0

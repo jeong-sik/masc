@@ -40,7 +40,7 @@ let to_json proof =
     ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let list_field decode name fields =
   let* values = wire_list_field name fields in

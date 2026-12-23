@@ -159,7 +159,7 @@ let output_limit_key = "max_output_tokens"
 let parse_exact_output_lane ~(owner : Runtime_schema.exact_lane_owner) (tbl : Otoml.t)
   : (Runtime_schema.exact_output_lane_decl, parse_error list) result
   =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let path = Runtime_schema.exact_lane_table_name owner in
   let refuse key = error (path ^ "." ^ key) in
   let limit_errors = function
@@ -699,7 +699,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     let operator_keeper_readers =
       extract_after_all_errors_guard ~label:(Ns.key Ns.Keeper_readers) operator_keeper_readers_result
     in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = no_errors (priority_run_limit_refusals providers) in
     let* made =
       Runtime_toml_orders.expand

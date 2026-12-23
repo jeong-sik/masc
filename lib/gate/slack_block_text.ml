@@ -15,7 +15,7 @@ let list key value = match field key value with
 
 let nonempty text = if String.trim text = "" then None else Some text
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let map_all f xs =
   let rec loop rev = function

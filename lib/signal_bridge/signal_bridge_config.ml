@@ -7,7 +7,7 @@ module Source = Signal_bridge_source
 module Text = Signal_triggers.Text
 module Web = Signal_bridge_web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type route = { id : string; kind : Kind.t; source : Source.t; url : Web.url; secret : Secret.t }
 

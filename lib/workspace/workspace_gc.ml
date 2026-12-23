@@ -226,7 +226,7 @@ let archive_terminal_tasks config ~days () =
   live, summary
 
 let observed_message ~path ~seq bytes =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* message = Workspace_message_store.decode ~context:path bytes |> Result.to_option in
   let* time = Masc_domain.parse_iso8601_opt message.timestamp in
   if message.seq = seq then Some (message, time) else None

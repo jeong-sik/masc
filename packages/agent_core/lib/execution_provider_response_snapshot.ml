@@ -1,7 +1,6 @@
 module Types = Llm_provider.Types
 
-let ( let* ) = Result.bind
-let ( let+ ) value f = Result.map f value
+open Result.Syntax
 let content_to_yojson block = Execution_wire_block.to_json block
 
 let validate_json ~context json =

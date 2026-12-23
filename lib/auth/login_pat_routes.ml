@@ -4,7 +4,7 @@ module R = Login_routes
 module S = Authz_state
 module State = Authz_pat_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let path = "/api/v1/auth/pats"
 let refused status text = R.json status [ "error", `String text ]
 let ms_of = R.ms_of

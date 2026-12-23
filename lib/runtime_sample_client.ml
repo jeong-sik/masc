@@ -22,7 +22,7 @@ let refusal (response : Http.response) =
   Printf.sprintf "The workspace returned HTTP %d for the sample.%s" response.status reason
 
 let submit ~request_id ~request ~emit ~post ~lookup =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let matching_receipt body =
     let* receipt = parse_receipt request_id body in
     if Receipt.matches_input receipt (Sample.input_digest request) then Ok receipt

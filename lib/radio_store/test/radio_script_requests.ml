@@ -8,7 +8,7 @@ module Laws = Radio_scripts_laws
 module Piece = Radio_store.Piece
 module Script = Radio_store.Script
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let nothing = Radio_shift_requests.nothing
 let or_nothing = Radio_shift_requests.or_nothing
 let or_null = Radio_shift_requests.or_null

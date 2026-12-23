@@ -5,7 +5,7 @@ module Io = Patch_walk_receipt_io
 module R = Patch_walk_receipt_record
 module Lock = Patch_walk_store_lock
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let seconds_per_day = 86_400.
 

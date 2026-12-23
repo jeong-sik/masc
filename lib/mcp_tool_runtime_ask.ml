@@ -42,7 +42,7 @@ let list_field key json =
   | Some (`List items) -> Ok items
   | Some _ -> Error (key ^ " must be an array")
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [f] sees each item's zero-based position. *)
 let mapi_results f items =

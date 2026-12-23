@@ -6,7 +6,7 @@ module R = Keeper_fork_runner
 module Op = Keeper_chat_operation
 module Id = Op.Operation_id
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type offer =
   { runner:R.t; current:unit -> bool; snapshot:F.input; dialogue:D.t }

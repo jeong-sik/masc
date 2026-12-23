@@ -1,7 +1,7 @@
 module FC = Patchbay_first_class
 module BL = Patchbay_bay_layout
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type catalog =
   { addons : Patchbay_drop_board.addon_catalog_entry list

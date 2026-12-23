@@ -1,7 +1,7 @@
 module Digits = Radio_reports_digits
 module Text = Radio_station.Text
 
-let ( let* ) = Option.bind
+open Option.Syntax
 let months = [ "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" ]
 let two = Digits.read ~least:2 ~most:2
 

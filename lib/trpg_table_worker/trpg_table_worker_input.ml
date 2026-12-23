@@ -3,7 +3,7 @@ module Tools = Trpg_table_worker_tools
 
 type error = [ `Log_error of string ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* The fields of a closed object: every one that it needs, and none that it
    does not know. *)

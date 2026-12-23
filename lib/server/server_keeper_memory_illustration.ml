@@ -61,7 +61,7 @@ type provider_failure =
   | Provider_account_busy
   | Render_failed of claim_refusal Renderer.postcard_error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Resolve the credential only for a fresh draw, using the latest admission
    for the original request. Keep the person's account call locked while its

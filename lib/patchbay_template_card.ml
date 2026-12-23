@@ -39,7 +39,7 @@ let card_keys =
   [ order_key; category_key; short_label_key; summary_key; output_binding_key ]
 
 let schema fmt = Printf.ksprintf (fun msg -> Error (Invalid_schema msg)) fmt
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let wrong_type key expected value =
   schema "[card].%s must be %s, got %s" key expected (Otoml_strings.value_kind value)

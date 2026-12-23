@@ -11,7 +11,7 @@ module Piece = Radio_store.Piece
 module Signal = Radio_store.Signal
 module Talk = Radio_store.Talk
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let instant_or_nothing = Radio_shift_requests.instant_or_nothing
 let nothing = Radio_shift_requests.nothing
 let or_nothing = Radio_shift_requests.or_nothing

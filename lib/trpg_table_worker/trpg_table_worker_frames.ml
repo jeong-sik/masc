@@ -1,7 +1,7 @@
 open Trpg_table
 module Laws = Trpg_screen_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type entry = { number : int; label : string; opened : string option }
 type listing = { entries : entry list; designs : string list }

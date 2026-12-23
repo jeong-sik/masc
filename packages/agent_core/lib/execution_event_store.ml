@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 module Event = Execution_event
 module Codec = Execution_codec_executor
 module Sha256 = Agent_core_sha256

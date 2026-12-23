@@ -68,7 +68,7 @@ let empty_node = {
   all_of = []; one_of = []; not_ = None; ref_ = None;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let fail at problem = Error { at; problem }
 
 let fold_result f init items =

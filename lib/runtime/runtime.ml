@@ -241,7 +241,6 @@ let ensure_person_account_home ~base_path ~namespace ~provider_account_id ~clien
   in
   let accounts_dir = Filename.dirname person_root in
   let account_id = Authz_types.Provider_account_id.to_string provider_account_id in
-  let ( let* ) = Result.bind in
   try
     Fs_compat.mkdir_p masc_dir;
     run_blocking_fs (fun () ->

@@ -1,6 +1,6 @@
 open Radio_clock_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type entry = { kind : string; air : playing; material : material; reading : bool }
 

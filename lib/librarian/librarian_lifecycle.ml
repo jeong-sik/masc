@@ -73,7 +73,7 @@ let molt_trigger_to_json = function
       ]
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let molt_trigger_of_json = function
   | `Assoc fields ->

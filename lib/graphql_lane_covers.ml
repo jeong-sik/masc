@@ -48,7 +48,7 @@ let default_has_image_generator () =
 
 let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
     (string * string, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match exec.disposition with
   | Tool_result.Completed _ ->
       let* json =

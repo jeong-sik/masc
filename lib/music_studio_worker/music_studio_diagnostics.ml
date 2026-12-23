@@ -1,7 +1,7 @@
 module Shape = Music_studio_shape
 module Store = Music_studio_store
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t = { path : string }
 

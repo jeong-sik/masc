@@ -46,7 +46,7 @@ let checked_bytes snapshot =
 ;;
 
 let prepare ~(previous : Current.t) ~at ~(effects : Effects.t) ~source =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* revision =
     Librarian_delivery_laws.number_after Int.max_int previous.revision
     |> Option.to_result ~none:Revision_exhausted

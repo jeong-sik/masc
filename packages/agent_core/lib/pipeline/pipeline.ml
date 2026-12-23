@@ -15,7 +15,7 @@ let _log = Log.create ~module_name:"pipeline" ()
    cancellation); the thin wrapper keeps this module's log label. *)
 let safe_publish bus event = Pipeline_common.safe_publish ~log:_log bus event
 
-open Result_syntax
+open Result.Syntax
 
 include Pipeline_common.Strategy
 

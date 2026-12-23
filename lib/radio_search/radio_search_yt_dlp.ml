@@ -2,7 +2,7 @@ module Answers = Radio_search_answers
 module Json = Addon_records.Json
 module Track = Radio_station.Track
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type run = string list -> seconds:float -> (string, string) result
 

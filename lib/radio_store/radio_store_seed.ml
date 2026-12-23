@@ -3,7 +3,7 @@ module Laws = Radio_catalog_laws
 module Track = Radio_station.Track
 module Tracks = Radio_store_tracks
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 type entry = (string * Yojson.Safe.t) list
 

@@ -1,6 +1,6 @@
 type t = { files : (string * (string * string)) list; layout : Yojson.Safe.t; name : string }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let most_frames = 100
 
 let page = "/"

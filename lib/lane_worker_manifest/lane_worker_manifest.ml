@@ -1,6 +1,6 @@
 type t = { revision : string; max_reply_bytes : int }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let read text =
   let* toml = Result.map_error (fun problem -> "lane.toml does not parse: " ^ problem)

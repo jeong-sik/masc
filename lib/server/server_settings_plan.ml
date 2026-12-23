@@ -30,7 +30,7 @@ type row =
   ; notes : note list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* What a document would be written as. *)
 type arriving =

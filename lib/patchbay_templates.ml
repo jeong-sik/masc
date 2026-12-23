@@ -108,7 +108,7 @@ let read_patch ~read ~template_id rel =
       | Ok doc -> Ok doc
       | Error error -> Error (Unparsable { template_id; error }))
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let read_groups ~read ~template_id groups =
   let rec go acc = function
@@ -342,7 +342,6 @@ let fusion_template_id name =
   | Error _ -> Agent_core_sha256.(digest_string ("fusion-template:" ^ name) |> to_hex)
 
 let fusion_template id validated =
-  let ( let* ) = Result.bind in
   let preset = Fusion_policy.Validated_preset.preset validated in
   let* slug = Patchbay_fusion_wiring.profile_address preset.name in
   let graph = FS.default validated in

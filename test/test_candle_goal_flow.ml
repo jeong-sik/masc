@@ -372,7 +372,7 @@ let test_same_second_retry_uses_the_confirmed_run_snapshot () =
   in
   Workspace_goal_index.write_goal_task_links config [ goal_id, [ "task-orphan" ] ];
   let before_proof_commit goal (verdict : Goal_verification.verdict) =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let failed = { verdict with verification_run_id = "failed-verifier-run" } in
     let* () = Candle_snapshot.before_proof_commit config goal failed in
     Workspace_goal_index.write_goal_task_links config [ goal_id, [ "task-confirmed" ] ];

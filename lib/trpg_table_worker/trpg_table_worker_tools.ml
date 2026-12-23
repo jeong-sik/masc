@@ -4,7 +4,7 @@ module Package = Trpg_table.Package
 module Ending = Trpg_table.Ending
 module Next = Trpg_campaigns_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let observe = "lane_observe"
 let act = "lane_act"

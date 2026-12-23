@@ -7,7 +7,7 @@ module Recordings = Radio_store.Recordings
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- Asking the services. -- *)
 

@@ -133,7 +133,7 @@ let parse_record record =
 ;;
 
 let parse_listing ~root ~max_bytes output =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* place, records = split_place output in
   let* entered = place_under ~root place in
   let truncated = String.length records >= max_bytes in
@@ -200,7 +200,7 @@ let read_prefix_argv ~root ~path ~max_bytes =
 ;;
 
 let parse_opened ~root output =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* place, content = split_place output in
   let* opened = place_under ~root place in
   Ok { opened; content }

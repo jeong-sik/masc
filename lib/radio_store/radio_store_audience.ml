@@ -5,7 +5,7 @@ module Instant = Radio_store_instant
 module Laws = Radio_audience_laws
 module Track = Radio_station.Track
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- What a receiver says. -- *)
 

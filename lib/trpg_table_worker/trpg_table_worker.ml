@@ -8,7 +8,7 @@ module Frames = Trpg_table_worker_frames
 module Site = Trpg_table_worker_site
 module Web = Trpg_table_worker_web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type options = {
   state : string;

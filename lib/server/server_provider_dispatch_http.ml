@@ -4,7 +4,7 @@ module Digest = Store.Digest
 module Json = Run_registry_core.Json
 module Http = Http_server_eio
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let prefix = "/api/v1/provider-dispatch/"
 
 let id_field name fields = Result.bind (Json.string_field name fields) Store.id_of_string

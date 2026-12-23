@@ -12,7 +12,7 @@ end
 
 type error = [ Addon_records_errors.log_error | Addon_records_errors.io_error ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 module Make (Event : EVENT) = struct
   type identity = int * int

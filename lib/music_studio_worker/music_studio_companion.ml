@@ -1,7 +1,7 @@
 module Pages = Music_studio_pages
 module Reply = Music_studio_reply
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type program = {
   send : string -> (unit, string) result;

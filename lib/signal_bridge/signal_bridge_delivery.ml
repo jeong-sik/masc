@@ -10,7 +10,7 @@ module Time = Signal_triggers.Time
 module Trouble = Signal_bridge_trouble
 module Web = Signal_bridge_web
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Nanoseconds. *)
 let signal_cost = 50_000_000

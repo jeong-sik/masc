@@ -122,7 +122,7 @@ let eligible_member ~base_path ~keeper_name
 
 let try_append ~base_path ~keeper_name batch
     (resolution : Keeper_event_queue.hitl_resolution) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match batch with
   | Empty -> Ok (Single resolution)
   | Single first ->

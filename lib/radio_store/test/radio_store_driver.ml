@@ -12,7 +12,7 @@ module Recordings = Radio_store.Recordings
 module Track = Radio_station.Track
 module Tracks = Radio_store.Tracks
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let rec toml : Yojson.Safe.t -> (Otoml.t, string) result = function
   | `String value -> Ok (Otoml.TomlString value)

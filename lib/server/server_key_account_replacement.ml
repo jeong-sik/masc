@@ -5,7 +5,7 @@ module Login = Server_setup_account_login
 module Files = Runtime_key_account_files
 module Accounts = Authz_provider_account_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error =
   | Refused of Accounts.refusal

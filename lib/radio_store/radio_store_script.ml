@@ -13,7 +13,7 @@ module Signal = Radio_store_signal
 module Signals = Radio_store_signals
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let change db sql values = Result.map (ignore : int -> unit) (Database.change db sql values)
 
 type review = {

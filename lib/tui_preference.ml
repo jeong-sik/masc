@@ -97,7 +97,7 @@ let change_to_yojson change =
     ; value_field (kind_of_change change), value
     ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let string_value ~field = function
   | `String value -> Ok value

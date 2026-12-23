@@ -105,7 +105,7 @@ let by_name (left, (_ : Yojson.Safe.t)) (right, (_ : Yojson.Safe.t)) = String.co
 let not_negative name value = if value >= 0 then Ok value else Error (name ^ ": negative")
 
 let target_of_fields fields : (Librarian_machine.skip_target, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let turn_log text =
     match Keeper_turn_log.Log_id.of_string text with
     | Some id -> Ok id

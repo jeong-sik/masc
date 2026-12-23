@@ -187,7 +187,7 @@ let payload_source_to_yojson ~value source =
 ;;
 
 let payload_source_of_yojson json =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let module Json = Run_registry_core.Json in
   let* kind = Json_decode_fields.required_string_field json "kind" in
   let exactly required =
@@ -309,7 +309,7 @@ module Payload = struct
   ;;
 
   let registration_of_yojson json =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* fields =
       Json_decode_fields.object_fields
         ~context:"registration"
@@ -328,7 +328,7 @@ module Payload = struct
   ;;
 
   let retired_registration_of_yojson json =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* fields =
       Json_decode_fields.object_fields
         ~context:"registration"
@@ -383,7 +383,7 @@ module Payload = struct
   ;;
 
   let completion_of_yojson json =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* label = Json_decode_fields.required_string_field json "outcome" in
     let detail_fields =
       match label with

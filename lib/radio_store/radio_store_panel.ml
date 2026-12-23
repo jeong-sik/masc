@@ -12,7 +12,7 @@ module Text = Radio_station.Text
 
 open Ask
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* -- Open questions. -- *)
 

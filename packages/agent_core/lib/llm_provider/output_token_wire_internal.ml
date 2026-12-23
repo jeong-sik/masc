@@ -249,7 +249,7 @@ let receipt_of_yojson json =
     | `Int _ -> Error "output_token_receipt: ceiling must be positive"
     | _ -> Error "output_token_receipt: expected integer or null"
   in
-  let ( let* ) result f = Result.bind result f in
+  let open Result.Syntax in
   try
     let* requested = token_value_option (member "requested" json) in
     let* effective = token_value_option (member "effective" json) in

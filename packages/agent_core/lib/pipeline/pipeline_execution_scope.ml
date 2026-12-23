@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 type turn_authority =
   | Transient of int

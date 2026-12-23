@@ -42,7 +42,7 @@ let each_member_once (fields : (string * Yojson.Safe.t) list) =
 ;;
 
 let verdict_of_input (input : Yojson.Safe.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match input with
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error "the input must be a JSON object"

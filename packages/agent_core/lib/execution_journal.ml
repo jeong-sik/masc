@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 module Event = Execution_event
 module Store = Execution_event_store
 

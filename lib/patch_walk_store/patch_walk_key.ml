@@ -1,7 +1,7 @@
 module FC = Patchbay_first_class
 module J = Patch_walk_store_json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t =
   { patch_id : FC.slug

@@ -1,4 +1,4 @@
-let ( let* ) = Option.bind
+open Option.Syntax
 let digit = function '0' .. '9' -> true | _ -> false
 
 let are ~least ~most text =

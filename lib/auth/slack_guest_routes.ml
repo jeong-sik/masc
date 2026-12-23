@@ -7,7 +7,7 @@ module S = Authz_state
 module E = Authz_slack_guest_event
 module Gs = Authz_slack_guest_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type path_refusal =
   | Not_the_granter

@@ -153,7 +153,7 @@ let drop owner =
 ;;
 
 let start ~socket ~owner =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let euid = Unix.geteuid () in
   if euid <> 0
   then Error (Not_root { euid })

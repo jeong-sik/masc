@@ -1,7 +1,7 @@
 module Db = Addon_database
 module Json = Addon_records.Json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let texts values =
   let listed = `List (List.map (fun value -> `String value) values) in

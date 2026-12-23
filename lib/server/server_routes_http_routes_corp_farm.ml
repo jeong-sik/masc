@@ -142,7 +142,7 @@ let founded_corp ~actor ~tool_name = function
   | _ -> None
 
 let apply_journal_line ~receipts (exch, corps) raw_line =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match Yojson.Safe.from_string raw_line with
   | `Assoc fields ->
       let* request_id = req_non_empty_str fields "request_id" in

@@ -5,7 +5,7 @@ module Instant = Radio_store_instant
 module Laws = Radio_shifts_laws
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type kept = {
   shift : Laws.shift;

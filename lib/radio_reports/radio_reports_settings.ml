@@ -2,7 +2,7 @@ module Feeds = Radio_reports_feeds
 module Json = Addon_records.Json
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let most_bytes = 512 * 1024
 
 (* The fields of a file, by name. *)

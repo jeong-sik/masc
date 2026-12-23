@@ -301,7 +301,7 @@ let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before
   }
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let assemble ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~read_before ~read_log =
   let count ~before ~logged = count ~keeper ~from_ ~until ~window ~before ~logged in

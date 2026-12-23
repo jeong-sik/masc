@@ -16,7 +16,7 @@
    frames as one SSE stream framed by the server's Sse_wire. Each frame's id
    is a chat frame position <n>:0, n counting the cases from 1. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let frame_json event = Agui_frame_cases.normalize (Ag_ui.event_to_json event)
 
 (* The CUSTOM names' and frame types' JSON names, in ATD order. *)

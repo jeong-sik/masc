@@ -373,7 +373,7 @@ let to_line record =
 ;;
 
 let of_line ~head line =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* json =
     match Yojson.Safe.from_string line with
     | json -> Ok json

@@ -1,7 +1,7 @@
 module Item = Settings_item
 module Names = Set.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let schema_version = 2
 
 module Document_name = struct

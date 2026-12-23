@@ -3,7 +3,7 @@ open Wire_models_reader
 module G = Model_settings_graphql_t
 module Standing = Wire_runtime_standing
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let standing_states =
   [

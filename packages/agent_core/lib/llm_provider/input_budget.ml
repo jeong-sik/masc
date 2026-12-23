@@ -180,7 +180,7 @@ let budget_of_parts ~model_id ~max_context_tokens receipt =
 ;;
 
 let resolve (config : Provider_config.t) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* max_context_tokens = resolve_context_limit config in
   let* receipt =
     resolve_output_token_receipt config

@@ -51,7 +51,7 @@ type context =
          read back page by page. *)
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* Why a call was refused. [Refusal] is one whose sentence is the whole
    answer. [Typed_refusal] names its [error_kind] and carries the facts a

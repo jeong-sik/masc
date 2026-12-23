@@ -210,7 +210,7 @@ let node_type_of_name name =
     all_of_node_type
 
 let decode id =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* text = Result.to_option (Base64.decode id) in
   let* at = String.index_opt text separator in
   let* node_type = node_type_of_name (String.sub text 0 at) in

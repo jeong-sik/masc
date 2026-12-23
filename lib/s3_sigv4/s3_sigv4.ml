@@ -223,7 +223,7 @@ let default_addressing = function
 
 let validate_config ~provider ~endpoint ~region ~bucket ?prefix ?addressing () =
   let addressing = Option.value ~default:(default_addressing provider) addressing in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* endpoint = validate_endpoint endpoint in
   let* bucket = validate_bucket ~addressing bucket in
   let* () =

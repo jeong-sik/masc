@@ -260,7 +260,7 @@ module Make (Payload : Payload) = struct
     | Original_event
     | Registration_with_restart of event
 
-  let ( let* ) = Result.bind
+  open Result.Syntax
   let max_completed_retained =
     match Payload.completed_retention with
     | `Latest count when count > 0 -> count

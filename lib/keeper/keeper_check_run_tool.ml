@@ -5,7 +5,7 @@ module Group = Keeper_group_config
 module Slug = Patchbay_first_class
 module Result_of_call = Keeper_tool_execution
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let refuse detail =
   Error

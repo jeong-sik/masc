@@ -33,7 +33,7 @@ let to_json (identity : t) : Yojson.Safe.t =
 ;;
 
 let of_json (json : Yojson.Safe.t) : (t, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match json with
   | `Assoc fields ->
     let text name =

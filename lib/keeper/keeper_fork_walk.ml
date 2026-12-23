@@ -1,7 +1,7 @@
 module Walk = Keeper_isolated_walk
 module Fork = Keeper_fork
 module Runner = Keeper_fork_runner
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let prompt (input : Fork.input) =
   let* template = match input.source with

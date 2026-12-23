@@ -5,7 +5,7 @@ open Authz_records
 module R = Login_routes
 module S = Authz_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let entry_prefix = "/api/v1/auth/runtimes/"
 let refused status text = R.json status [ "error", `String text ]
 let ms_of = R.ms_of

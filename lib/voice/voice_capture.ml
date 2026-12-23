@@ -10,7 +10,7 @@ let play_tone = Voice_player.play_tone
 let transcribe_audio = Voice_probe.transcribe_audio
 let capture_status_to_string = Voice_probe.capture_status_to_string
 let capture_status_of_string = Voice_probe.capture_status_of_string
-let ( let* ) = Result.bind
+open Result.Syntax
 (** {1 Microphone record + transcribe} *)
 
 let capture_config () =

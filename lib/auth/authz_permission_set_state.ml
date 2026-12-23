@@ -116,7 +116,7 @@ let check_name t ~permission_set_id (definition : E.definition) =
   | None -> Ok ()
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let apply_set t ~author ~at_ms ~is_admin event =
   let* () = check_admin ~author ~is_admin in

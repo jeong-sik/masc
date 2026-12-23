@@ -1,6 +1,6 @@
 open Types
 open Checkpoint_types
-open Result_syntax
+open Result.Syntax
 
 let checkpoint_version = Checkpoint_types.checkpoint_version
 let checkpoint_context = Printf.sprintf "Checkpoint v%d" checkpoint_version

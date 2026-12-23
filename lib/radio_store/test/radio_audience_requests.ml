@@ -4,7 +4,7 @@
 module Audience = Radio_store.Audience
 module Config = Radio_station.Config
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let texts = Masc_result_list.map (function `String text -> Ok text | _ -> Error "not a text")
 

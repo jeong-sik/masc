@@ -7,7 +7,7 @@ module Piece = Radio_store_piece
 
 open Radio_store_ask
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let floor_of channel = "panel_pickup:" ^ channel
 let closed_through channel = "panel_closed_through:" ^ channel

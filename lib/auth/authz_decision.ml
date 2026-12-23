@@ -99,7 +99,7 @@ type decision =
   | Allow of allowance
   | Deny of deny_reason
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [absent] is the reason when the store says the row does not exist. A row the
    store could not read is always [Authorization_uncertain]. *)

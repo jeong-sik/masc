@@ -1,6 +1,6 @@
 module Json = Addon_records.Json
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let lower_or_digit = function 'a' .. 'z' | '0' .. '9' -> true | _ -> false
 let letter_or_digit = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' -> true | _ -> false

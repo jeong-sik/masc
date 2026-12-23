@@ -1,7 +1,7 @@
 open Trpg_json
 module Event = Trpg_event
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* How many digits a number of a proposal's name has at most. *)
 let digits = 9

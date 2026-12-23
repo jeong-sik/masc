@@ -9,7 +9,7 @@ module Topic = Signal_triggers.Mqtt_topic
 module Text = Signal_triggers.Text
 module Tone = Signal_triggers.Tone
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type door = With_token of { token : string; reach : Address.reach } | Anyone_on_this_computer
 type serial = { device : string; baud : int }

@@ -6,7 +6,7 @@ module I = Authz_install_record
 module M = Authz_boot_mode_read
 module Z = Authz_zone
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let admin_invitation_lifetime_ms = 24 * 60 * 60 * 1000
 
 (* 128 bits, as design 4.1 asks of a user id. *)

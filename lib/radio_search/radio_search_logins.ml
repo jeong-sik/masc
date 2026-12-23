@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 module Table = Radio_station.Table
 module Text = Radio_station.Text
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let most_bytes = 8192
 
 type apple = { token : string; origin : string }

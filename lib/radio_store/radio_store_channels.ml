@@ -4,7 +4,7 @@ module Db = Addon_database
 module Laws = Radio_schedule_laws
 module Lineup = Radio_station.Lineup
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A row becomes the table that a person would write for it, so there is one
    reader for both. An empty column is a key that is left out. *)

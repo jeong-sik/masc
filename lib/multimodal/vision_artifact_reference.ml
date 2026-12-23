@@ -24,15 +24,6 @@ let mentions ~handle content =
   (not (String.equal handle "")) && String_util.contains_substring content handle
 ;;
 
-let read_whole_file path =
-  let ic = open_in_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_in_noerr ic)
-    (fun () ->
-      let len = in_channel_length ic in
-      really_input_string ic len)
-;;
-
 (* A regular file is read and checked; a directory is recursed into. A
    symlink is never followed (it could point outside the scanned tree), and
    it is never silently skipped either (see .mli): this predicate protects a
@@ -48,7 +39,7 @@ let rec walk_tree ~handle path =
   | stat ->
     (match stat.Unix.st_kind with
      | Unix.S_REG ->
-       (match read_whole_file path with
+       (match In_channel.with_open_bin path In_channel.input_all with
         | content -> if mentions ~handle content then raise Found
         | exception Sys_error reason -> raise (Error_exn (Durable_source_read_failed { path; reason })))
      | Unix.S_DIR ->

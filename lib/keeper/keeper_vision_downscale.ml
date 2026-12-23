@@ -292,15 +292,6 @@ let scaler_plans ~max_dim ~in_file ~out_file media_type =
   [ sips; imagemagick Magick; imagemagick Convert ]
 ;;
 
-let read_file_binary path =
-  let ic = open_in_bin path in
-  Fun.protect
-    ~finally:(fun () -> close_in_noerr ic)
-    (fun () ->
-      let len = in_channel_length ic in
-      really_input_string ic len)
-;;
-
 (* One scaler run, every way it can fall short named. [out_file] is removed
    first so a file left by an earlier plan cannot pass for this one's. *)
 let attempt_plan ~max_dim ~out_file (plan : scaler_plan) =
@@ -317,7 +308,7 @@ let attempt_plan ~max_dim ~out_file (plan : scaler_plan) =
      | Process_eio.Completed 0 ->
        if Sys.file_exists out_file && (Unix.stat out_file).st_size > 0
        then (
-         let scaled_bytes = read_file_binary out_file in
+         let scaled_bytes = In_channel.with_open_bin out_file In_channel.input_all in
          match detect_dimensions scaled_bytes with
          | None -> Error (Output_dimensions_unknown output)
          | Some dims when max dims.width dims.height <= max_dim ->

@@ -1130,8 +1130,12 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
    refreshes is written to the account home, and removing the home removes
    the links alone. A cleanup that fails is logged and does not undo the
    attempt that already finished. A home that cannot be made ends the attempt
-   before anything was sent. *)
-let with_client_home ~keeper_name ~base_path ~required_native_posture ~on_input_never_sent
+   before anything was sent.
+
+   The home is a temporary folder that names this process, so a server that is
+   killed leaves it to the next server's startup sweep. It is not under the
+   base path: the scans of [.masc] refuse a folder that holds a link. *)
+let with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent
     ~(account : Runtime_codex_app_server.authorized_account) run =
   match required_native_posture with
   | None | Some (Runtime_native_tools.Native_read | Runtime_native_tools.Native_full) -> run None
@@ -1143,7 +1147,12 @@ let with_client_home ~keeper_name ~base_path ~required_native_posture ~on_input_
     (* The switch comes first: it raises when the attempt was already
        cancelled, and a folder made before it would stay. *)
     Eio.Switch.run @@ fun home_sw ->
-    (match Filename.temp_dir ~temp_dir:base_path "codex-client-" "" with
+    (match
+       Filename.temp_dir ~perms:0o700
+         (Printf.sprintf "%s%d-" Runtime_verification_codex_home.directory_prefix
+            (Unix.getpid ()))
+         ""
+     with
      | exception Sys_error detail -> refuse detail
      | directory ->
        Eio.Switch.on_release home_sw (fun () ->
@@ -2250,8 +2259,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        with_client_home ~keeper_name ~base_path ~required_native_posture ~on_input_never_sent
-          ~account
+        with_client_home ~keeper_name ~required_native_posture ~on_input_never_sent ~account
         @@ fun isolated_home ->
         run_without_lifecycle ~isolated_home ~response_clock ~continuation_channel ~on_guidance_prepared ~on_official_execution_ready ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort

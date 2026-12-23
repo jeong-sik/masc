@@ -10,6 +10,8 @@ let connection_key = function
 let credentials_store_key = "cli_auth_credentials_store"
 let credentials_store_file = "file"
 
+let directory_prefix = "masc-codex-home-"
+
 type purpose =
   | Verification
   | Asks_first

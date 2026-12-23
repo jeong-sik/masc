@@ -587,7 +587,7 @@ model_id = "wide-model"
         |> List.filter_map (function
           | Server_runtime_alerts.Verifier_lane_blocked { lane_id; slot_ids; _ } ->
             Some (lane_id, slot_ids)
-          | Account_needs_person _ | No_callable_candidate _ -> None)
+          | Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _ -> None)
       in
       check (list (pair string (list string))) "healthy lane raises no alert" [] (verifier_alerts ());
       Completion_authority_agent.set_verifier_lane_blocked_for_testing (Some [ "own_a.wide-model" ]);

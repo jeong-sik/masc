@@ -158,8 +158,6 @@ let with_unresolved written unresolved =
   | other -> `Assoc [ "result", other; "unresolved", names ]
 ;;
 
-let visibility_of_string = Board.visibility_of_string
-
 let valid_visibility_strings =
   List.map Board.visibility_to_string
     [ Board.Public; Board.Unlisted; Board.Internal; Board.Direct ]

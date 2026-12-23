@@ -44,10 +44,6 @@ let stats store =
     ]
   )
 
-let visibility_of_string = Board_votes_json.visibility_of_string
-let post_of_yojson = Board_votes_json.post_of_yojson
-let comment_of_yojson = Board_votes_json.comment_of_yojson
-
 module String_map = Set_util.StringMap
 
 (* Never earlier than what the post already says: readers follow changes by

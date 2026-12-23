@@ -2,11 +2,6 @@
 
 include Board_core
 
-let visibility_of_string = Board_core_classify.visibility_of_string
-
-let post_of_yojson = Board_core_json.post_of_yojson
-let comment_of_yojson = Board_core_json.comment_of_yojson
-
 (* One owner for every "loaded N <noun>" line. A parse failure keeps the
    rows accepted so far, so the Error arm says partial load at warn: the
    old info line read as a clean load. *)

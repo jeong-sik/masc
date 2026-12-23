@@ -224,9 +224,13 @@ val acknowledge_comments_recovery : store -> comments_recovery_receipt -> (unit,
     cleanup exceptions and can be retrieved again. Receive and acknowledge the
     exact receipt under persistence, then reload the complete model. *)
 
-(** {1 Wire encoders} *)
+(** {1 Wire encoders and decoders} *)
 
 val post_to_yojson : post -> Yojson.Safe.t
+val post_of_yojson : Yojson.Safe.t -> post option
+(** Decodes one row emitted by the current {!post_to_yojson} writer. Returns
+    [None] unless the field set, JSON types, identifiers, derived values, and
+    optional typed objects match that current wire shape exactly. *)
 
 (** Encode the typed post origin. Re-exported here so the
     dashboard board serializer ({!Board_votes.post_to_yojson_with_karma}) can
@@ -237,6 +241,9 @@ val post_origin_to_yojson : post_origin -> Yojson.Safe.t
     same reason as {!post_origin_to_yojson} above. *)
 val post_close_state_to_yojson : post_close_state -> Yojson.Safe.t
 val comment_to_yojson : comment -> Yojson.Safe.t
+val comment_of_yojson : Yojson.Safe.t -> comment option
+(** Decodes one row emitted by the current {!comment_to_yojson} writer, with
+    the same exact current-wire contract as {!post_of_yojson}. *)
 val reaction_to_yojson : reaction -> Yojson.Safe.t
 val reaction_of_yojson : Yojson.Safe.t -> reaction option
 val reaction_summary_to_yojson : reaction_summary -> Yojson.Safe.t

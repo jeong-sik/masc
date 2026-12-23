@@ -36,7 +36,6 @@ val with_unresolved : Yojson.Safe.t -> string list -> Yojson.Safe.t
     post or comment write answers with: the names in the text that look
     like addresses but no Keeper declares, as the author wrote them. *)
 
-val visibility_of_string : string -> Board.visibility option
 val parse_visibility : string -> (Board.visibility, string) Result.t
 val parse_visibility_arg :
   default:Board.visibility -> Yojson.Safe.t -> (Board.visibility, string) Result.t

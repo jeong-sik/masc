@@ -476,7 +476,7 @@ let test_heartbeat_and_resume_while_dispatch_is_blocked () =
             Client.For_testing.run_with_transport ~transport ~dispatch_capacity:1
               ~sw ~env ~token:"test-token" ~intents:[]
               ~trigger_policy:(fun () -> State.Mention_only)
-              ~on_event ~on_ambient ~on_phase_change:ignore ())
+              ~on_event ~on_ambient ~on_interaction:ignore ~on_phase_change:ignore ())
           (fun () ->
             let socket = connect () in
             ignore (hello ~heartbeat_interval_ms:1_000 socket State.Op_identify : State.frame);
@@ -541,7 +541,7 @@ let test_dispatch_failure_is_gateway_local () =
                 ~sw ~env ~token:"test-token" ~intents:[]
                 ~trigger_policy:(fun () -> State.All)
                 ~on_event:(fun _ -> raise Callback_failed)
-                ~on_ambient:ignore ~on_phase_change:ignore ()
+                ~on_ambient:ignore ~on_interaction:ignore ~on_phase_change:ignore ()
             with
             | () -> fail "the gateway returned without the callback exception"
             | exception Callback_failed -> ())

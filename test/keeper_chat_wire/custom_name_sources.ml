@@ -60,7 +60,7 @@ let source ~base_path (name : W.custom_name) : (source, string) result =
   match name with
   | Keeper_turn_started -> Ok (Journal [])
   | Keeper_turn_finished -> Ok (Journal [ E.Run_finished { run_id } ])
-  | Keeper_turn_failed -> Ok (Journal [ E.Event_error { message = "provider refused" } ])
+  | Keeper_turn_failed -> Ok (Journal [ E.event_error "provider refused" ])
   | Keeper_connected -> Ok (Journal [ E.Agent_core_stream_connected ])
   | Keeper_runtime_attempt_started ->
     Ok

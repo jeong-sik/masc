@@ -39,6 +39,7 @@ let failure_name = function
   | Files.Unreadable_format -> "Unreadable_format"
   | Files.No_preview_image -> "No_preview_image"
   | Files.Download_failed _ -> "Download_failed"
+  | Files.Size_mismatch -> "Size_mismatch"
   | Files.Deadline_exceeded -> "Deadline_exceeded"
   | Files.Login_page -> "Login_page"
   | Files.Over_message_budget _ -> "Over_message_budget"
@@ -146,6 +147,37 @@ let tiny_mp3 = "ID3\x03\x00\x00\x00\x00\x00\x00spoken words"
 let tiny_mp4 =
   "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00'
 
+let test_attachment_names_belong_to_the_message () =
+  with_store @@ fun store ->
+  let _, download =
+    downloads [ url "F1", (tiny_png, Some "image/png"); url "F2", (tiny_png, Some "image/png") ]
+  in
+  let load id name =
+    match (resolve ~download store [file ~name ~mimetype:"image/png" ~url:(url id) id]).files with
+    | [file] -> file
+    | _ -> fail "expected one retained file"
+  in
+  let first = load "F1" "prior.png" in
+  let second = load "F2" "folder/다른이름.png" in
+  check string "deduplicated backing bytes" first.id second.id;
+  check string "the current name is independent of the first upload" "다른이름.png" second.name;
+  (match (resolve ~download store [ file ~mimetype:"image/png" ~url:(url "F2") "F2" ]).files with
+   | [ unnamed ] ->
+     check string "no other upload's name on an unnamed Slack file" "F2" unnamed.name
+   | _ -> fail "expected an unnamed Slack file");
+  (match Keeper_multimodal_input.hydrate_attachments
+           ~base_path:(Attachment_store.base_path store)
+           ~attachments:[ { first with name = "" } ] [] with
+   | Ok [ dashboard ] -> check string "dashboard defaults to the upload name" "prior.png" dashboard.name
+   | Ok _ | Error _ -> fail "expected a hydrated dashboard reference");
+  let restore = Keeper_chat_attachment.restore ~store ~keeper:"atlas" in
+  check bool "replay keeps the same reference" true (restore second = Ok second);
+  check bool "a different kind cannot be replayed" true
+    (Result.is_error (restore { second with att_type = Attachment_store.Video }));
+  check bool "a different size cannot be replayed" true
+    (Result.is_error (restore { second with size = second.size + 1 }))
+;;
+
 let test_a_sound_and_a_video_are_handed_on () =
   with_store @@ fun store ->
   let requests, download =
@@ -207,6 +239,8 @@ let test_videos_are_read_after_the_other_files () =
       ]
   in
   check (list pair) "nothing failed" [] (failures loaded);
+  check (list string) "the transcript retains upload order" ["clip.mp4"; "photo.png"]
+    (List.map (fun (f : Keeper_chat_store.attachment) -> f.name) loaded.files);
   check (list string) "the picture is downloaded before the video"
     [ url "F2"; url "F1" ]
     (List.rev_map (fun (_, requested, _) -> requested) !requests)
@@ -274,6 +308,50 @@ let test_a_withheld_file_is_read_through_files_info () =
   check (list pair) "only the file with no URL is asked about" [ "xoxb-test", "F1" ] !asked;
   check int "both are downloaded" 2 (List.length !requests)
 
+let test_files_info_must_name_the_requested_file () =
+  with_store @@ fun store ->
+  let requests, download = downloads [ url "OTHER", (tiny_png, Some "image/png") ] in
+  let wrong = described ~mimetype:"image/png" ~url:(url "OTHER") ~preview:(url "OTHER") "OTHER" in
+  let _, describe = details [ "F1", wrong; "F2", wrong ] in
+  let loaded = resolve ~describe ~download store [ file "F1"; file ~mimetype:"image/heic" "F2" ] in
+  check (list pair) "refuse both mismatches on their original IDs"
+    [ "F1", "Details_unavailable"; "F2", "Details_unavailable" ] (failures loaded);
+  check int "no original or preview request" 0 (List.length !requests);
+  check int "no other file enters the turn" 0 (List.length loaded.files)
+
+let test_positive_sizes_bind_the_original_download () =
+  with_store @@ fun store ->
+  let body = "still valid text" in
+  let size = String.length body in
+  let _, download =
+    downloads (List.map (fun id -> url id, (body, Some "text/plain")) [ "F1"; "F2"; "F3"; "F4" ])
+  in
+  let _, describe =
+    details [ "F2", described ~size:(size - 1) ~url:(url "F2") "F2"
+            ; "F3", described ~url:(url "F3") "F3" ]
+  in
+  let loaded = resolve ~describe ~download store
+    [ file ~size:(size + 1) ~url:(url "F1") "F1"; file "F2"; file ~size:(size + 1) "F3" ] in
+  check (list pair) "direct, described and event-only size mismatches"
+    [ "F1", "Size_mismatch"; "F2", "Size_mismatch"; "F3", "Size_mismatch" ] (failures loaded);
+  let sha256 = (Agent_core.History.stored_of_raw body).sha256 in
+  check bool "mismatches leave no stored bytes" true
+    (Attachment_store.get_bytes_by_sha256 store ~sha256 = Ok None);
+  let unknown = resolve ~download store [ file ~size:0 ~url:(url "F4") "F4" ] in
+  check int "zero is not a known positive size" 1 (List.length unknown.files)
+
+let test_opaque_sidecar_is_not_model_input () =
+  with_store @@ fun store ->
+  let bytes = "ordinary text" in
+  (match Attachment_store.put_opaque ~origin:Tool_capture ~created_by:"atlas" ~retention:Durable
+           store ~bytes with
+   | Ok meta -> check bool "capture is opaque" true (Attachment_store.is_opaque_binary meta)
+   | Error error -> fail (Attachment_store.put_error_to_string error));
+  let _, download = downloads [ url "F1", (bytes, Some "text/plain") ] in
+  let loaded = resolve ~download store [ file ~mimetype:"text/plain" ~url:(url "F1") "F1" ] in
+  check (list pair) "fail only this file" [ "F1", "Not_stored" ] (failures loaded);
+  check int "opaque sidecar cannot enter a document block" 0 (List.length loaded.files)
+
 let test_files_info_decides_what_a_withheld_file_is () =
   with_store @@ fun store ->
   let requests, download = downloads [] in
@@ -329,6 +407,15 @@ let test_opaque_bytes_are_judged_before_the_store_keeps_them () =
   check (list pair) "binary bytes are refused by the store" [ "F2", "Not_stored" ]
     (failures loaded)
 
+let test_diagnostics_stay_out_of_file_notices () =
+  let private_detail = "internal-only-path" in
+  List.iter (fun failure ->
+      check bool "only a public reason" false
+        (Astring.String.is_infix ~affix:private_detail (Files.reason failure)))
+    [Files.Token_unavailable private_detail; Files.Details_unavailable private_detail;
+     Files.Download_failed private_detail; Files.Not_stored private_detail]
+;;
+
 let test_no_token_reads_nothing () =
   with_store @@ fun store ->
   let requests, download = downloads [] in
@@ -380,6 +467,7 @@ let () =
             test_an_image_and_a_text_file_are_handed_on
         ; test_case "files the turn does not read are not downloaded" `Quick
             test_files_the_turn_does_not_read_are_not_downloaded
+        ; test_case "replayed file name and metadata" `Quick test_attachment_names_belong_to_the_message
         ; test_case "a sound and a video are handed on" `Quick
             test_a_sound_and_a_video_are_handed_on
         ; test_case "a video reaches the model as a reference" `Quick
@@ -392,11 +480,15 @@ let () =
             test_a_heic_picture_without_a_preview_is_named
         ; test_case "a withheld file is read through files.info" `Quick
             test_a_withheld_file_is_read_through_files_info
+        ; test_case "original and preview identities" `Quick test_files_info_must_name_the_requested_file
+        ; test_case "original sizes bind downloads" `Quick test_positive_sizes_bind_the_original_download
+        ; test_case "opaque sidecars cannot replace documents" `Quick test_opaque_sidecar_is_not_model_input
         ; test_case "files.info decides what a withheld file is" `Quick
             test_files_info_decides_what_a_withheld_file_is
         ; test_case "a login page is not the file" `Quick test_a_login_page_is_not_the_file
         ; test_case "opaque bytes are judged before the store keeps them" `Quick
             test_opaque_bytes_are_judged_before_the_store_keeps_them
+        ; test_case "file notices omit internal detail" `Quick test_diagnostics_stay_out_of_file_notices
         ; test_case "no token reads nothing" `Quick test_no_token_reads_nothing
         ; test_case "the same bytes twice are handed on once" `Quick
             test_the_same_bytes_twice_are_handed_on_once

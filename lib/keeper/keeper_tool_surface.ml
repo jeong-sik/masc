@@ -752,11 +752,6 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
           (tool_result_with_tool_name ~tool_name:name
              (Keeper_tool_surface_ops.keeper_delegate_cancel_body
                 ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
-    | Keeper_tool_name.Keeper_delegate_list ->
-        Some
-          (tool_result_with_tool_name ~tool_name:name
-             (Keeper_tool_surface_ops.keeper_delegate_list_body
-                ?judged_keeper ~config:ctx.config ~caller:ctx.agent_name args))
     | Keeper_tool_name.Keeper_delegate_targets ->
         Some
           (tool_result_with_tool_name ~tool_name:name
@@ -825,6 +820,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       ~message
       ~input_speaker
@@ -846,6 +842,7 @@ let dispatch_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       message
   in
@@ -978,15 +975,6 @@ let () =
             (tool_result_with_tool_name
                ~tool_name:name
                (Keeper_tool_surface_ops.keeper_delegate_cancel_body
-                  ?judged_keeper
-                  ~config
-                  ~caller:agent_name
-                  args))
-        | Keeper_tool_name.Keeper_delegate_list ->
-          Some
-            (tool_result_with_tool_name
-               ~tool_name:name
-               (Keeper_tool_surface_ops.keeper_delegate_list_body
                   ?judged_keeper
                   ~config
                   ~caller:agent_name

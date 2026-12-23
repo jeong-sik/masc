@@ -14,13 +14,16 @@ val call : State.t -> string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.t
 (** One [tools/call] of the named tool, as the server answers it: the
     output as structured content with a short summary text, or an error
     result whose text is the refusal. A reply the host could not read
-    within [max_reply_bytes] is replaced by an error result that says
-    nothing was sent. *)
+    within [max_reply_bytes] is replaced by an error result. An oversized
+    reply does not establish whether the action has taken effect. *)
 
 module Server (T : Mcp_protocol.Transport.S) : sig
   val run : State.t -> Manifest.t -> transport:T.t -> unit
   (** Serve the four tools over [transport] until it closes, as the MCP
-      server [masc-addon-worker operator-quiz] runs over stdio: [tools/list]
+      server [masc-addon-worker operator-quiz] runs over stdio. The frame
+    uses the id on the wire, including its JSON escaping. If even an
+    empty tool error cannot carry the id, close before dispatch.
+    [tools/list]
       sends {!Tools.all}, and each [tools/call] is {!call}, with an
       exception of a handler answered as an error result. *)
 end

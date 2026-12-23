@@ -119,6 +119,7 @@ function snapshotOf(
     unresolvedKeepers: [],
     patches,
     refusedPatches: [],
+    shutGuestPaths: [],
     templates: [],
     refusedTemplates: [],
     availableTools: [],

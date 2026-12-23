@@ -33,7 +33,9 @@ val authorization_metadata :
   authorization -> Yojson.Safe.t
 
 type cycle_grant_entry =
-  { approval_id : string }
+  { approval_id : string
+  ; channel : Keeper_continuation_channel.t
+  }
 
 type carried_grant_entry =
   { carried_approval_id : string

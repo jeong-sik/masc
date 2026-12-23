@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { html } from '../../lib/html'
 import { act, render } from '@testing-library/react'
@@ -119,7 +120,8 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         diagnostics: [],
       }))
     }
-    if (url.startsWith('/graphql') && url.includes('WikiPageDetailQuery')) {
+    const operation = graphqlOperation(url, init)
+    if (operation === 'WikiPageDetailQuery') {
       const parsed = new URL(url, 'http://localhost')
       const vars = parsed.searchParams.get('variables')
       const slug = vars ? (JSON.parse(vars) as { slug?: string }).slug : 'arch-notes'
@@ -168,7 +170,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         },
       })
     }
-    if (url.startsWith('/graphql') && url.includes('WikiSearchQuery')) {
+    if (operation === 'WikiSearchQuery') {
       const parsed = new URL(url, 'http://localhost')
       const raw = parsed.searchParams.get('variables')
       const variables = raw ? JSON.parse(raw) as { query?: string } : {}
@@ -180,7 +182,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         .map((page) => ({ ...page, score: 1, matchTier: 'WHOLE_QUERY', snippets: [] }))
       return jsonResponse({ data: { wikiSearch: { query: variables.query ?? '', limit: 30, results } } })
     }
-    if (url.startsWith('/graphql') && url.includes('WikiPageListPaginationQuery')) {
+    if (operation === 'WikiPageListPaginationQuery') {
       const parsed = new URL(url, 'http://localhost')
       const raw = parsed.searchParams.get('variables')
       const variables = raw ? JSON.parse(raw) as { tag?: string | null } : {}
@@ -546,7 +548,7 @@ describe('WikiTab authoring productivity UX', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
       if (url.startsWith('/graphql') && /Wiki(?:TabIndex|TabLint|PageListPagination)Query/.test(url)) indexReads += 1
-      if (failSearch && url.startsWith('/graphql') && url.includes('WikiSearchQuery')) {
+      if (failSearch && graphqlOperation(url, init) === 'WikiSearchQuery') {
         failSearch = false
         return jsonResponse({ error: 'internal', message: 'wiki search unavailable' }, 500)
       }

@@ -97,7 +97,6 @@ let refusal_before_arguments
             name))
   | Mod_plan
   | Mod_operator
-  | Mod_local_runtime
   | Mod_run
   | Mod_agent
   | Mod_task
@@ -421,16 +420,6 @@ let execute_tool_eio
                     in
                     Tool_operator.dispatch
                       ~keeper_caller ctx ~name ~args:coerced_args
-                 | Mod_local_runtime ->
-                   Tool_local_runtime.dispatch
-                     ({ Tool_local_runtime_core.config
-                      ; agent_name
-                      ; caller = lane_access_for_caller caller_identity
-                      ; authorize_external_effect = None
-                      }
-                      : Tool_local_runtime_core.context)
-                     ~name
-                     ~args:coerced_args
                  | Mod_run ->
                    Tool_run.dispatch
                      { Tool_run.config; agent_name = Some agent_name }

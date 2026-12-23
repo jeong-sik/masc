@@ -293,7 +293,6 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayToolCategory"
       , [ "PLAN"
         ; "OPERATOR"
-        ; "RUNTIME"
         ; "RUN"
         ; "AGENT"
         ; "TASK"
@@ -2288,7 +2287,27 @@ let test_mcp_clients_and_node_roundtrip () =
   in
   Alcotest.(check bool)
     "missing McpClient node is null" true
-    (missing_json |> member "data" |> member "node" = `Null)
+    (missing_json |> member "data" |> member "node" = `Null);
+  write_raw (Filename.concat agents_dir "private-agent.json") "{";
+  let partial = exec_ok ~config query |> member "data" |> member "mcpClients" in
+  let failures = partial |> member "readFailures" |> to_list |> List.map to_string in
+  Alcotest.(check int) "one incomplete source" 1 (List.length failures);
+  Alcotest.(check bool) "no private file path" false
+    (List.exists (fun s -> String_util.contains_substring s "private-agent.json" || String_util.contains_substring s agents_dir) failures);
+  Alcotest.(check bool) "the remaining node is still resolvable" true
+    (partial |> member "clients" |> to_list
+     |> List.exists (fun row -> member "id" row = `String expected_id));
+  let read_node id =
+    exec_ok ~config ~variables_json:(`Assoc [ "id", `String id ])
+      "query RosterNode($id: ID!) { node(id: $id) { id } }"
+  in
+  Alcotest.(check bool) "existing client resolves despite a damaged neighbour" true
+    (read_node expected_id |> member "data" |> member "node" |> member "id" = `String expected_id);
+  let unavailable = read_node missing_id in
+  Alcotest.(check (list string)) "incomplete lookup reports the source failure" failures
+    (unavailable |> member "errors" |> to_list |> List.map (fun err -> member "message" err |> to_string));
+  Alcotest.(check bool) "failed node is null" true
+    (unavailable |> member "data" |> member "node" = `Null)
 
 (* 9. cacheStats fails closed when reader is omitted, projects both union entry
       variants cleanly, and matches live Dashboard_cache.stats_snapshot. *)
@@ -2400,20 +2419,18 @@ let test_cache_stats_union_and_fail_closed () =
    Worker passes, a Player and a service are refused whatever they hold. *)
 let person_integrations_toml =
   {|[runtime]
-default = "claude_code.claude-sonnet-5"
+default = "main"
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
-[claude_code."claude-sonnet-5"]
+[runtime.services.claude-code.models.claude-sonnet-5]
+max-context = 1000000
 |}
 
 let test_setup_inventory_login_choices () =
@@ -2671,7 +2688,9 @@ let test_provider_accounts_query () =
 
 (* Query.runtimeResolved renders the loaded runtime state typed: the same
    runtimes, default route and lanes the view reads, a transport and a
-   credential state per runtime, and a standing that names a state. *)
+   credential state per runtime, and a standing that names a state. The
+   assigned order names its account, so it is called as written, beside the
+   order that starts where the service says. *)
 let runtime_resolved_toml =
   "[providers.rr_claude]\n\
    protocol = \"claude-code\"\n\
@@ -2681,28 +2700,29 @@ let runtime_resolved_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
-   max-context = 200000\n\
-   \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [rr_claude.sonnet]\n\
-   is-default = true\n\
-   \n\
-   [rr_codex.sol]\n\
-   \n\
    [runtime]\n\
-   default = \"rr_claude.sonnet\"\n\
+   default = \"main\"\n\
    \n\
    [runtime.assignments]\n\
-   assigned = \"rr_codex.sol\"\n\
+   assigned = \"codex\"\n\
    \n\
-   [runtime.lanes.spread]\n\
-   candidates = [\"rr_claude.sonnet\", \"rr_codex.sol\"]\n\
-   order = \"spread_by_keeper\"\n"
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\", accounts = [\"rr_codex\"] }]\n\
+   \n\
+   [runtime.orders.spread]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }, { service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex]\n\
+   start = \"by_keeper\"\n\
+   \n\
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -2809,7 +2829,7 @@ let test_runtime_resolved_query () =
       let resolved = json |> member "data" |> member "runtimeResolved" in
       let view = Masc.Runtime_resolved_view.load ~now:0. ~config in
       Alcotest.(check (option string)) "defaultRoute is the loaded default"
-        (Some "rr_claude.sonnet")
+        (Some "main")
         (resolved |> member "defaultRoute" |> to_string_option);
       Alcotest.(check (option string)) "defaultRuntime is the loaded default"
         (Some "rr_claude.sonnet")
@@ -2862,8 +2882,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_claude.sonnet effectiveMaxContext" 200_000
         (claude_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_claude.sonnet isDefault" true
-        (claude_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_claude.sonnet records lastAnsweredAt" true
         (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
       Alcotest.(check (option (float 0.001)))
@@ -2881,8 +2899,6 @@ let test_runtime_resolved_query () =
       in
       Alcotest.(check int) "rr_codex.sol effectiveMaxContext" 400_000
         (codex_row |> member "effectiveMaxContext" |> to_int);
-      Alcotest.(check bool) "rr_codex.sol isDefault" false
-        (codex_row |> member "isDefault" |> to_bool);
       Alcotest.(check bool) "rr_codex.sol has no lastAnsweredAt" true
         (member "lastAnsweredAt" codex_row = `Null);
       let quota_rest = member "quotaRest" codex_row in
@@ -2921,7 +2937,7 @@ let test_runtime_resolved_query () =
       Alcotest.(check string) "assigned resolves to RuntimeAssignmentLane"
         "RuntimeAssignmentLane"
         (assigned_resolved |> member "__typename" |> to_string);
-      Alcotest.(check string) "assigned laneId" "rr_codex.sol"
+      Alcotest.(check string) "assigned laneId" "codex"
         (assigned_resolved |> member "laneId" |> to_string);
       let lanes = resolved |> member "lanes" |> to_list in
       Alcotest.(check (list (triple string (list string) bool)))
@@ -2963,6 +2979,47 @@ let test_runtime_resolved_query () =
              then Some (l |> member "order" |> to_string)
              else None)
            lanes))
+
+(* [is-default] is a key of a binding table, and [isDefault] is what it says. *)
+let test_runtime_resolved_is_default () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    (fun () ->
+      let config_path = Filename.concat base_path "runtime.toml" in
+      write_raw config_path
+        "[providers.rr_claude]\n\
+         protocol = \"claude-code\"\n\
+         command = \"/usr/bin/true\"\n\
+         \n\
+         [models.sonnet]\n\
+         api-name = \"sonnet\"\n\
+         max-context = 200000\n\
+         \n\
+         [models.opus]\n\
+         api-name = \"opus\"\n\
+         max-context = 200000\n\
+         \n\
+         [rr_claude.sonnet]\n\
+         is-default = true\n\
+         \n\
+         [rr_claude.opus]\n\
+         \n\
+         [runtime]\n\
+         default = \"rr_claude.sonnet\"\n";
+      (match Runtime.init_default ~config_path with
+       | Ok () -> ()
+       | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let open Yojson.Safe.Util in
+      Alcotest.(check (list (pair string bool))) "the marked binding alone is the default"
+        [ "rr_claude.opus", false; "rr_claude.sonnet", true ]
+        (exec_ok ~config ~allow_mutations:false
+           "{ runtimeResolved { runtimes { runtimeId isDefault } } }"
+         |> member "data" |> member "runtimeResolved" |> member "runtimes" |> to_list
+         |> List.map (fun row ->
+              row |> member "runtimeId" |> to_string, row |> member "isDefault" |> to_bool)
+         |> List.sort compare))
 
 let test_world_memory_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -4230,20 +4287,20 @@ let runtime_accounts_toml =
    protocol = \"codex-app-server\"\n\
    command = \"/usr/bin/true\"\n\
    \n\
-   [models.sonnet]\n\
-   api-name = \"sonnet\"\n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
    max-context = 200000\n\
    \n\
-   [models.sol]\n\
-   api-name = \"gpt-5.6-sol\"\n\
-   max-context = 400000\n\
-   \n\
-   [ra_claude.sonnet]\n\
-   \n\
-   [ra_codex.sol]\n\
-   \n\
-   [runtime]\n\
-   default = \"ra_claude.sonnet\"\n"
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"
 
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
@@ -7203,25 +7260,32 @@ let test_patchbay_save_create_only () =
   with_workspace @@ fun ~base_path ~config ->
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let save_mut =
-    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean) {
-        savePatch(id: $id, toml: $toml, createOnly: $createOnly) {
+    {|mutation SavePatch($id: String!, $toml: String!, $createOnly: Boolean,
+                         $expectedRevision: String) {
+        savePatch(id: $id, toml: $toml, createOnly: $createOnly,
+                  expectedRevision: $expectedRevision) {
           __typename
-          ... on SavePatchSuccess { patch { id name } }
+          ... on SavePatchSuccess { patch { id name revision } }
           ... on PatchAlreadyExists { id }
           ... on PatchValidationFailure { reason }
           ... on PatchAuthorityDenied { reason }
         }
       }|}
   in
-  let run_save ?create_only ~id ~toml () =
+  let run_save ?create_only ?expected_revision ~id ~toml () =
     let flag =
       match create_only with
       | None -> []
       | Some value -> [ ("createOnly", `Bool value) ]
     in
+    let expected =
+      match expected_revision with
+      | None -> []
+      | Some value -> [ ("expectedRevision", value) ]
+    in
     exec_ok ~config ~caller:admin
       ~variables_json:
-        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag))
+        (`Assoc ([ ("id", `String id); ("toml", `String toml) ] @ flag @ expected))
       save_mut
     |> gql_member "data" |> gql_member "savePatch"
   in
@@ -7243,7 +7307,10 @@ let test_patchbay_save_create_only () =
   in
   let stored id = In_channel.with_open_bin (patch_path id) In_channel.input_all in
   (* A free id is taken by the first createOnly save. *)
-  let first = run_save ~create_only:true ~id:"patch-1" ~toml:(toml_named "First") () in
+  let first =
+    run_save ~create_only:true ~expected_revision:`Null ~id:"patch-1"
+      ~toml:(toml_named "First") ()
+  in
   Alcotest.(check string) "first createOnly save" "SavePatchSuccess" (typename first);
   let first_file = stored "patch-1" in
   (* A second editor that still thinks patch-1 is free is refused, and the
@@ -7256,6 +7323,42 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "refusal names the id" "patch-1" (gql_string (gql_member "id" second));
   Alcotest.(check string) "stored patch is unchanged" first_file (stored "patch-1");
+  let revision result = gql_string (gql_member "revision" (gql_member "patch" result)) in
+  let edit ?create_only base name =
+    run_save ?create_only ~id:"patch-1" ~expected_revision:(`String (revision base))
+      ~toml:(toml_named name) ()
+  in
+  let refused label result =
+    Alcotest.(check string) label "PatchValidationFailure" (typename result)
+  in
+  refused "create and replace are incompatible" (edit ~create_only:true first "Both");
+  let concurrent = edit first "Concurrent" in
+  Alcotest.(check string) "replace the revision read" "SavePatchSuccess" (typename concurrent);
+  let revised = stored "patch-1" in
+  refused "a stale tab cannot replace the file" (edit first "Old");
+  Alcotest.(check string) "the other edit survives" revised (stored "patch-1");
+  let delete id expected_revision =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc [ ("id", `String id); ("expectedRevision", `String expected_revision) ])
+      {|mutation DeletePatch($id: String!, $expectedRevision: String) {
+          deletePatch(id: $id, expectedRevision: $expectedRevision) {
+            __typename
+            ... on DeletePatchSuccess { id }
+            ... on PatchNotFound { id }
+            ... on PatchValidationFailure { reason }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "deletePatch"
+  in
+  refused "stale confirmation cannot delete" (delete "patch-1" (revision first));
+  Alcotest.(check string) "preserved for the other tab" revised (stored "patch-1");
+  Alcotest.(check string) "delete the version shown" "DeletePatchSuccess"
+    (typename (delete "patch-1" (revision concurrent)));
+  Alcotest.(check string) "a repeated delete finds no file" "PatchNotFound"
+    (typename (delete "patch-1" (revision concurrent)));
+  refused "a deleted file stays deleted" (edit concurrent "Recreated");
+  Alcotest.(check bool) "no resurrection" false (Sys.file_exists (patch_path "patch-1"));
   (* Without the flag, and with it false, the same id is replaced as before. *)
   let replaced = run_save ~id:"patch-1" ~toml:(toml_named "Replaced") () in
   Alcotest.(check string) "plain save replaces" "SavePatchSuccess" (typename replaced);
@@ -7268,7 +7371,7 @@ let test_patchbay_save_create_only () =
   Alcotest.(check string)
     "createOnly false replaces" "SavePatchSuccess" (typename replaced_again);
   (* A file that does not parse is missing from the listed patches, and still
-     holds its id. An operator's plain save would replace it. *)
+     holds its id. Repair must account for the unreadable rules. *)
   write_raw (patch_path "patch-2") "this is not a patch\n";
   let over_unreadable =
     run_save ~create_only:true ~id:"patch-2" ~toml:(toml_named "Over") ()
@@ -7277,7 +7380,19 @@ let test_patchbay_save_create_only () =
     "createOnly over an unreadable file is refused" "PatchAlreadyExists"
     (typename over_unreadable);
   Alcotest.(check string)
-    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2")
+    "unreadable file is unchanged" "this is not a patch\n" (stored "patch-2");
+  List.iter
+    (fun original ->
+      write_raw (patch_path "patch-2") original;
+      let repair toml = run_save ~id:"patch-2" ~toml () in
+      let fixed = toml_named "Fixed" in
+      refused "unreadable file no longer matches" (delete "patch-2" (revision first));
+      Alcotest.(check string) "no deletion without a match" original (stored "patch-2");
+      refused "unknown rules cannot be discarded by omission" (repair fixed);
+      Alcotest.(check string) "preserved for repair" original (stored "patch-2");
+      Alcotest.(check string) "explicit repair" "SavePatchSuccess"
+        (typename (repair ("outside_text = []\n" ^ fixed))))
+    [ "this is not a patch\n"; toml_named "Invalid" ^ "\n[outside_text]\n" ]
 
 (* The [patchbay] notices an observer hears while [f] runs. *)
 let heard_patchbay_notices ~id f =
@@ -7510,6 +7625,160 @@ let test_patchbay_save_names_the_walk_laws_it_refuses () =
   Alcotest.(check string)
     "the same patch switched off is saved" "SavePatchSuccess"
     (gql_string (gql_member "__typename" (save ~enabled:false)))
+
+(* Whoever may change a Keeper's Slack guests is told that no patch opens the
+   Keeper to them, and nobody else is. *)
+let test_patchbay_shut_guest_paths () =
+  let module F = Masc_test_rbac_fixture in
+  with_workspace @@ fun ~base_path ~config ->
+  F.with_fixture ~base_path ~operator_keepers:[ "luna"; "without-guests"; "removed" ]
+  @@ fun fx ->
+  F.create_person_keeper fx ~owner:fx.worker_user_id ~keeper_id:"nova-keeper"
+    ~engine_name:"nova";
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  List.iter
+    (fun keeper ->
+      write_raw
+        (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper)
+        "[keeper]\ninstructions = \"Answers.\"\n")
+    [ "luna"; "without-guests"; "nova" ];
+  let told = ref 0 in
+  let stop_telling =
+    Masc.Patchbay_runtime.subscribe_connector_paths_changed (fun () -> incr told)
+  in
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      stop_telling ();
+      Slack_apps.set_keeper_apps ~folder_problems:[] [];
+      Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  (* An open rack reads again only when it is told. *)
+  let tells label change =
+    let before = !told in
+    let answer = change () in
+    Alcotest.(check bool) (label ^ " is told") true (!told > before);
+    answer
+  in
+  let team = "T0TEAM1" in
+  let install keeper_name app_id =
+    let bot : Slack_app.bot_identity =
+      { bot_user_id = "U" ^ app_id; bot_app_id = app_id; team_id = team
+      ; bot_name = None; team_name = None }
+    in
+    Slack_apps.upsert_keeper_app ~keeper_name
+      (Slack_apps.Starting { bot_token = "xoxb-" ^ keeper_name });
+    match Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id) with
+    | Ok () -> ()
+    | Error _ -> Alcotest.failf "%s failed to open" keeper_name
+  in
+  let register ~keeper ~owner ~user ~app_id =
+    install keeper app_id;
+    tells ("owner of " ^ keeper) (fun () ->
+        F.register_slack_owner fx ~keeper ~owner ~team ~user ~app_id)
+  in
+  let luna_link = register ~keeper:"luna" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"ALUNA" in
+  ignore (register ~keeper:"removed" ~owner:fx.admin_user_id ~user:"UADMIN" ~app_id:"AOLD");
+  ignore (register ~keeper:"nova" ~owner:fx.worker_user_id ~user:"UWORKER" ~app_id:"ANOVA");
+  let let_in author keeper =
+    tells ("a guest of " ^ keeper) (fun () ->
+        Authz_slack_guest.grant fx.zone ~author
+          ~engine_name:(id_or_fail keeper (Authz_types.Engine_name.of_string keeper))
+          ~subject:
+            (Authz_slack_guest_event.By_code
+               { owner_link = F.slack_owner_link fx ~keeper
+               ; team_id = id_or_fail "team" (Authz_types.Slack_team_id.of_string team)
+               ; slack_user_id = id_or_fail "user" (Authz_types.Slack_user_id.of_string "U0GUEST1")
+               })
+          ~draw:(fun () -> "guest-of-" ^ keeper)
+        |> Result.map_error Authz_slack_guest.error_to_string
+        |> ok_or_fail "a guest")
+  in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "luna" in
+  let (_ : Authz_types.Slack_guest_grant_id.t) = let_in fx.admin_user_id "removed" in
+  let guest_of_nova = let_in fx.worker_user_id "nova" in
+  let signed_in user_id (caller : Auth_gate.authenticated) =
+    { caller with Auth_gate.principal = Authz_types.Principal.Human user_id }
+  in
+  let admin = signed_in fx.admin_user_id (make_admin_caller ~narrowing:Auth.Unnarrowed ()) in
+  let owner = signed_in fx.worker_user_id (make_worker_caller ~narrowing:Auth.Unnarrowed ()) in
+  let another = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let shut caller =
+    exec_ok ~config ~caller
+      "{ patchbay { shutGuestPaths { keeperName reason patchId } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "shutGuestPaths"
+    |> gql_list
+    |> List.map (fun path ->
+           String.concat " "
+             [ gql_string (gql_member "keeperName" path)
+             ; gql_string (gql_member "reason" path)
+             ; Option.value ~default:"-" (gql_string_opt (gql_member "patchId" path))
+             ])
+  in
+  let path ~enabled ~vouched keeper =
+    Printf.sprintf
+      "[patch]\nname = \"Guests\"\nenabled = %b\n%s\n\n\
+       [[cables]]\nid = \"in\"\nfrom = \"keeper:%s.out.connector_message\"\n\
+       to = \"keeper:%s.in.connector_turn\"\n\n\
+       [[cables]]\nid = \"out\"\nfrom = \"keeper:%s.out.connector_answer\"\n\
+       to = \"keeper:%s.in.connector_reply\"\nreview = \"\"\n"
+      enabled vouched keeper keeper keeper keeper
+  in
+  let save ~caller ~keeper ~enabled ~operator =
+    exec_ok ~config ~caller
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String (keeper ^ "-guests"))
+          ; ( "toml",
+              `String
+                (path ~enabled keeper
+                   ~vouched:(Printf.sprintf "operator_authority = %b" operator)) )
+          ])
+      {|mutation($id: String!, $toml: String!) { savePatch(id: $id, toml: $toml) { __typename } }|}
+    |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename"
+    |> gql_string
+    |> Alcotest.(check string) (keeper ^ "'s path is saved") "SavePatchSuccess"
+  in
+  Alcotest.(check (list string)) "an admin reads the operator's Keeper that has a file"
+    [ "luna NOT_WIRED -" ] (shut admin);
+  Alcotest.(check (list string)) "a person reads their own"
+    [ "nova NOT_WIRED -" ] (shut owner);
+  Alcotest.(check (list string)) "another person reads none" [] (shut another);
+  save ~caller:admin ~keeper:"luna" ~enabled:true ~operator:true;
+  save ~caller:owner ~keeper:"nova" ~enabled:false ~operator:false;
+  Alcotest.(check (list string)) "a path that is on is not listed" [] (shut admin);
+  Alcotest.(check (list string)) "one that is off names its patch"
+    [ "nova TURNED_OFF nova-guests" ] (shut owner);
+  (* A save refuses a person's patch on an operator's Keeper. One that is
+     stored all the same opens nothing. *)
+  write_raw
+    (Filename.concat
+       (Patchbay_toml.patches_dir
+          ~config_root:(Config_dir_resolver.config_root_path_for_base_path ~base_path))
+       "luna-guests.toml")
+    (path ~enabled:true "luna"
+       ~vouched:
+         (Printf.sprintf "owner = %S" (Authz_types.User_id.to_string fx.worker_user_id)));
+  Alcotest.(check (list string)) "one that may not open the Keeper names its patch"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  install "luna" "AREPLACEMENT";
+  Alcotest.(check (list string)) "another app has no guests" [] (shut admin);
+  install "luna" "ALUNA";
+  Alcotest.(check (list string)) "the original app retains its guests"
+    [ "luna NOT_VOUCHED luna-guests" ] (shut admin);
+  tells "owner unlinked" (fun () ->
+      Authz_slack_link.unlink fx.zone ~person:fx.admin_user_id luna_link
+      |> Result.map_error Authz_slack_link.error_to_string
+      |> ok_or_fail "the owner unlinks Slack");
+  Alcotest.(check (list string)) "an unlinked owner has no guest path" [] (shut admin);
+  tells "a guest let out" (fun () ->
+      Authz_slack_guest.revoke fx.zone ~author:fx.worker_user_id guest_of_nova
+      |> Result.map_error Authz_slack_guest.error_to_string
+      |> ok_or_fail "the guest is let out");
+  Alcotest.(check (list string)) "a Keeper with no guest left is not listed" []
+    (shut owner)
 
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -11240,15 +11509,23 @@ let test_patchbay_out_jacks_produced () =
   let in_jacks address =
     List.map
       (fun (view : In_jacks.in_jack_view) ->
-        (Patchbay_first_class.in_jack_to_string view.in_jack, view.operator_only))
+        ( Patchbay_first_class.in_jack_to_string view.in_jack,
+          match view.authority with
+          | Patchbay_first_class.Any_patch -> "any patch"
+          | Patchbay_first_class.Vouching_patch -> "a patch that vouches for the Keeper"
+          | Patchbay_first_class.Operator_patch -> "an operator's patch" ))
       (jacks_at address).In_jacks.in_jacks
   in
-  Alcotest.(check (list (pair string bool)))
-    "a Keeper takes an event from anyone, and a guest reply only from the operator"
-    [ ("keeper:alice.in.inbox", false); ("keeper:alice.in.guest_reply", true) ]
+  Alcotest.(check (list (pair string string)))
+    "a Keeper takes an event from anyone, and its guest path from a patch that vouches for it"
+    [
+      ("keeper:alice.in.inbox", "any patch");
+      ("keeper:alice.in.connector_turn", "a patch that vouches for the Keeper");
+      ("keeper:alice.in.connector_reply", "a patch that vouches for the Keeper");
+    ]
     (in_jacks "keeper:alice");
-  Alcotest.(check (option bool))
-    "a group's dispatch is an in jack" (Some false)
+  Alcotest.(check (option string))
+    "a group's dispatch is an in jack" (Some "any patch")
     (List.assoc_opt "group:reviewers.in.dispatch_one" (in_jacks "group:reviewers"));
   match (jacks_at "group:reviewers").In_jacks.in_jack_forms with
   | [ form ] ->
@@ -13293,6 +13570,8 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ; test_case "the binding marked is-default is the default"
+            `Quick test_runtime_resolved_is_default
         ] )
     ; ( "worldMemory"
       , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"
@@ -13453,7 +13732,7 @@ let () =
             `Quick test_patchbay_fusion_template_edit_and_save
         ; test_case "a patchbay mutation announces only what it stores"
             `Quick test_patchbay_mutations_announce_only_what_they_store
-        ; test_case "savePatch createOnly refuses an id a file already holds"
+        ; test_case "patch creation, replacement, repair and deletion respect the version read"
             `Quick test_patchbay_save_create_only
         ; test_case
             "savePatch and deletePatch storage failure is PatchStorageFailure \
@@ -13487,6 +13766,8 @@ let () =
             `Quick test_patchbay_save_keeper_group_requires_identities
         ; test_case "saveKeeperGroup stores, refuses, keeps and clears checks"
             `Quick test_patchbay_save_keeper_group_checks
+        ; test_case "shutGuestPaths tells whoever may change the guests"
+            `Quick test_patchbay_shut_guest_paths
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"

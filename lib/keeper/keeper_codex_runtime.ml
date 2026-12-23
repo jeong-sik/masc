@@ -4,6 +4,7 @@ let config_error = Keeper_official_client_host.config_error
 let internal_error = Keeper_official_client_host.internal_error
 
 module Host = Keeper_official_client_host
+module Claim = Keeper_official_client_claim
 
 type successful_tool_completion =
   | No_successful_tool_completion
@@ -15,52 +16,6 @@ type attempt_outcome =
   }
 
 let runtime_label = "Codex"
-
-let finish_raw_error ~keeper_name raw_trace_run error =
-  match raw_trace_run with
-  | None -> ()
-  | Some active ->
-    ignore
-      (Host.observe_raw_trace ~keeper_name ~stage:Host.Run_finish (fun () ->
-         Agent_core.Raw_trace.finish_run
-           active
-           ~final_text:None
-           ~stop_reason:None
-           ~error:(Some (Agent_core.Error.to_string error))))
-;;
-
-let finish_raw_success ~keeper_name raw_trace_run (result : Runtime_agent.run_result) =
-  match raw_trace_run with
-  | None -> result
-  | Some active ->
-    let all_blocks_recorded = ref true in
-    result.response.content
-    |> List.iteri (fun block_index block ->
-      if
-        Option.is_none
-          (Host.observe_raw_trace
-             ~keeper_name
-             ~stage:Host.Assistant_block
-             (fun () ->
-                Agent_core.Raw_trace.record_assistant_block active ~block_index block))
-      then all_blocks_recorded := false);
-    let finished =
-      Host.observe_raw_trace ~keeper_name ~stage:Host.Run_finish (fun () ->
-         Agent_core.Raw_trace.finish_run
-           active
-           ~final_text:
-             (Agent_core.Types.text_of_response result.response
-              |> String_util.trim_nonempty)
-           ~stop_reason:
-             (Some
-                (Agent_core.Types.stop_reason_to_string
-                   result.response.stop_reason))
-           ~error:None)
-    in
-    (match !all_blocks_recorded, finished with
-     | true, Some trace_ref -> { result with trace_ref = Some trace_ref }
-     | false, _ | _, None -> result)
-;;
 
 (* Codex admits explicit effort against the selected account's model/list
    inside the app-server connection. The shared catalog clamp is for clients
@@ -1204,25 +1159,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Some receipts -> Keeper_official_client_tool_receipts.hooks receipts hooks
       | None -> hooks
     in
-    let owner_epoch = Keeper_official_client_session_store.process_epoch () in
-    let* stored_session =
-      Keeper_official_client_session_store.load_reconciled_for_runtime
-        ~base_path
-        ~keeper_name
-        ~client_kind:Codex
-        ~runtime_id
-        ~current_owner_epoch:owner_epoch
-        ~required_at:(Time_compat.now ())
-    in
-    let* claim_plan =
-      match
-        Keeper_official_client_session_store.plan_claim
-          ~expected:stored_session
-          ~client_kind:Codex
-          ~runtime_id
-      with
-      | Ok plan -> Ok plan
-      | Error error -> Error (Keeper_official_client_session_store.core_error_of_claim_error error)
+    let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
+      Claim.find ~base_path ~keeper_name ~client_kind:Codex ~runtime_id
     in
     let superseded_rejection =
       Keeper_official_client_session_store.superseded_input_rejection
@@ -1687,99 +1625,17 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~observe_successful_tool_completion)
         host_dynamic_tools
     in
-    let* claimed_session =
-      match
-        Keeper_official_client_session_store.claim_with_context_frontier
-          ~context_frontier:(Some context_frontier)
-          ~base_path
-          ~keeper_name
-          ~expected:stored_session
-          ~client_kind:Codex
-          ~owner_epoch
-          ~runtime_id
-          ~tool_surface_sha256
-          ~updated_at:(Time_compat.now ())
-      with
-      | Ok session -> Ok session
-      | Error detail ->
-        let error = internal_error ("Codex session claim failed: " ^ detail) in
-        finish_raw_error ~keeper_name raw_trace_run error;
-        Error error
-    in
-    let session_state = ref claimed_session in
-    let visited_sessions = ref (Option.to_list stored_session @ [ claimed_session ]) in
-    let set_session next =
-      visited_sessions := !visited_sessions @ [ next ];
-      session_state := next
-    in
-    let recovery_failure =
-      ref Keeper_official_client_session_store.Transport_interrupted
+    let* claim =
+      Claim.take found ~session:Claim.Saved ~tool_surface_sha256 ~context_frontier ~raw_trace_run
     in
     (* Set when a thread request (thread/start, thread/resume) reaches Codex
        stdin. Setup traffic (initialize, account) is not a context
        submission, so a refusal with this unset never disturbed the vendor
-       thread: the claim is reverted instead of recovered. *)
+       thread ([Claim.untouched]). *)
     let thread_request_transmitted = ref false in
-    let update_session label transition =
-      match transition !session_state with
-      | Ok next ->
-        set_session next;
-        Ok ()
-      | Error detail ->
-        recovery_failure := Keeper_official_client_session_store.State_persistence_failed;
-        Error (Printf.sprintf "Codex session %s failed: %s" label detail)
-    in
-    let require_recovery detail =
-      match !session_state with
-      | { Keeper_official_client_session_store.phase =
-            (Ready | Settled _ | Recovery_required _)
-        ; _
-        } ->
-        Ok ()
-      | ({ Keeper_official_client_session_store.phase =
-             (Start _ | Active _ | Turn_inflight _)
-         ; _
-         } as expected) ->
-        (match
-           Keeper_official_client_session_store.require_recovery
-             ~base_path
-             ~keeper_name
-             ~expected
-             ~failure:!recovery_failure
-             ~detail
-             ~required_at:(Time_compat.now ())
-         with
-         | Ok recovery ->
-           set_session recovery;
-           Ok ()
-         | Error detail -> Error detail)
-    in
-    let settle_failed_claim detail =
-      match
-        Keeper_official_client_session_store.failure_disposition
-          !recovery_failure
-      with
-      | Transient ->
-        (match !session_state with
-         | { phase = (Ready | Settled _ | Recovery_required _); _ } -> Ok ()
-         | ({ phase = (Start _ | Active _ | Turn_inflight _); _ } as expected) ->
-           (match
-              Keeper_official_client_session_store.release_transient
-                ~base_path
-                ~keeper_name
-                ~expected
-                ~failure:!recovery_failure
-                ~released_at:(Time_compat.now ())
-            with
-            | Ok released ->
-              set_session released;
-              Ok ()
-            | Error detail -> Error detail))
-      | Ambiguous | Fatal -> require_recovery detail
-    in
     let started_at = Time_compat.now () in
     let settle_host_stop stop =
-      match (!session_state).Keeper_official_client_session_store.phase with
+      match (Claim.held claim).Keeper_official_client_session_store.phase with
       | Turn_inflight { session_id; turn_id = Some turn_id; _ } ->
         let projected =
           Host.host_stop_result
@@ -1811,79 +1667,25 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
               ~hooks
               result.response
         in
-        recovery_failure := Keeper_official_client_session_store.State_persistence_failed;
-        (match
-           (* A tool boundary does not report whether Codex compacted the
-              thread. Re-send context on the next Resume rather than treating
-              an unobserved copy as held. The standing System is held either
-              way: a compaction re-renders it from [developerInstructions]. *)
-           Keeper_official_client_session_store.settle_holding
-             ~held_context:system_plan.persistent_context
-             ~base_path
-             ~keeper_name
-             ~expected:!session_state
-             ~session_id
-             ~turn_id
-             ~updated_at:(Time_compat.now ())
-         with
-         | Error detail ->
-           Error (internal_error ("Codex host-stop settlement failed: " ^ detail))
-         | Ok settled ->
-           set_session settled;
-           on_session_settled settled;
-           let* result = projected in
-           on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption [tool_outbox]));
-           Ok result)
+        (* A tool boundary does not report whether Codex compacted the
+           thread. Re-send context on the next Resume rather than treating
+           an unobserved copy as held. The standing System is held either
+           way: a compaction re-renders it from [developerInstructions]. *)
+        let* settled =
+          Claim.settle ~holding:system_plan.persistent_context claim ~session_id ~turn_id
+        in
+        Option.iter on_session_settled settled;
+        let* result = projected in
+        on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption [tool_outbox]));
+        Ok result
       | Ready | Start _ | Active _ | Turn_inflight { turn_id = None; _ }
       | Recovery_required _ | Settled _ ->
         Error
           (internal_error
              "Codex host stop arrived without an acknowledged provider turn")
     in
-    let settle_cancellation exn =
-      let backtrace = Printexc.get_raw_backtrace () in
-      recovery_failure
-        := (if Keeper_owner_signals.is_owner_cancel_reason exn then
-              Keeper_official_client_session_store.Owner_stopped_turn
-            else Keeper_official_client_session_store.Transport_interrupted);
-      let detail = "Codex turn cancelled: " ^ Printexc.to_string exn in
-      (match Eio.Cancel.protect (fun () -> settle_failed_claim detail) with
-       | Ok () -> ()
-       | Error recovery_detail ->
-         Log.Keeper.error
-           ~keeper_name
-           "Codex cancellation recovery persistence failed: %s"
-           recovery_detail);
-      (match
-         Eio.Cancel.protect (fun () ->
-           finish_raw_error ~keeper_name raw_trace_run (internal_error detail))
-       with
-       | () -> ());
-      Printexc.raise_with_backtrace exn backtrace
-    in
-    let settle_unexpected_exception exn =
-      let backtrace = Printexc.get_raw_backtrace () in
-      (match Keeper_official_client_session_store.failure_disposition !recovery_failure with
-       | Transient ->
-         recovery_failure := Keeper_official_client_session_store.Transport_interrupted
-       | Ambiguous | Fatal -> ());
-      let detail = "Codex turn raised unexpected exception: " ^ Printexc.to_string exn in
-      (match Eio.Cancel.protect (fun () -> settle_failed_claim detail) with
-       | Ok () -> ()
-       | Error recovery_detail ->
-         Log.Keeper.error
-           ~keeper_name
-           "Codex unexpected-exception recovery persistence failed: %s"
-           recovery_detail);
-      (match
-         Eio.Cancel.protect (fun () ->
-           finish_raw_error ~keeper_name raw_trace_run (internal_error detail))
-       with
-       | () -> ());
-      Printexc.raise_with_backtrace exn backtrace
-    in
     let turn_result =
-      try
+      Claim.run claim (fun () ->
         let observe_stream =
           codex_stream_callback ?receipts ?on_native_tool_completion ?on_native_tool_progress
           ~keeper_name ~quota_scope ~raw_trace_run ~turn_count ~on_native_action
@@ -1919,7 +1721,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         match on_official_execution_ready () with
         | Error error ->
           if not !turn_start_written then on_input_never_sent ();
-          recovery_failure := Keeper_official_client_session_store.Pre_dispatch_failed;
+          Claim.fails_as claim Keeper_official_client_session_store.Pre_dispatch_failed;
           Error error
         | Ok () ->
         (match
@@ -1992,14 +1794,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~on_tool_response_confirmed:(fun ~call_id ->
            confirmed_tool_calls := call_id :: !confirmed_tool_calls)
          ~on_stream_event
-         ~on_thread_ready:(fun ~thread_id ->
-           update_session "active transition" (fun expected ->
-             Keeper_official_client_session_store.mark_active
-               ~base_path
-               ~keeper_name
-               ~expected
-               ~session_id:thread_id
-               ~updated_at:(Time_compat.now ())))
+         ~on_thread_ready:(fun ~thread_id -> Claim.mark_active claim ~session_id:thread_id)
          ~on_context_submission:(fun (method_ : Runtime_codex_app_server.context_submission_method) ->
            match method_ with
            | Thread_start | Thread_resume -> thread_request_transmitted := true
@@ -2008,30 +1803,16 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~on_terminal_http_failure:(fun ~status ~received_at ->
            terminal_http_failure := Some (status, received_at))
          ~on_turn_starting:(fun ~thread_id ->
-           update_session "turn-starting transition" (fun expected ->
-             Keeper_official_client_session_store.mark_turn_starting
-               ~base_path
-               ~keeper_name
-               ~expected
-               ~session_id:thread_id
-               ~updated_at:(Time_compat.now ())))
+           Claim.mark_turn_starting claim ~session_id:thread_id)
          ~on_turn_started:(fun ~thread_id ~turn_id ->
-           update_session "turn-started transition" (fun expected ->
-             Keeper_official_client_session_store.mark_turn_started
-               ~base_path
-               ~keeper_name
-               ~expected
-               ~session_id:thread_id
-               ~turn_id
-               ~turn_count
-               ~updated_at:(Time_compat.now ())))
+           Claim.mark_turn_started claim ~session_id:thread_id ~turn_id)
          ~account
          client_config
          ~prompt
          ~images
      with
      | Error (Runtime_codex_app_server.Stopped_by_host stop) ->
-       recovery_failure := Keeper_official_client_session_store.Host_hook_failed;
+       Claim.fails_as claim Keeper_official_client_session_store.Host_hook_failed;
        (match stop, !terminal_error with
         | Host.Terminal_tool_boundary _, _
           when Option.is_some on_official_client_tool_boundary -> settle_host_stop stop
@@ -2047,21 +1828,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        when not !thread_request_transmitted ->
        (* Setup-stage refusal (initialize, account/read, hooks/list): no
           thread request reached the vendor, so the settled session, ordinal
-          and frontier stay exactly as claimed-over. [release_transient]
-          cannot restore the claim frontier, hence the byte-exact revert
-          instead. The client reads hooks/list before its first thread
-          request, so a hook it does not find in force is refused here.
+          and frontier stay exactly as the claim found them. The client reads
+          hooks/list before its first thread request, so a hook it does not
+          find in force is refused here.
           [Account_read_failed] joined [Rpc_error] here after #47921 split
           it into its own variant: the account/read handshake refusal is
           still a setup-stage refusal (#47715). The arm's reach is the
           [thread_request_transmitted] flag: an RPC stage added between
-          account/read and the first thread request will be reverted here
+          account/read and the first thread request will be put back here
           too, so a PR adding one must read this arm alongside it. *)
        observe_failed_dispatch ~observe_transport_uncertain error;
        (* No thread request was transmitted, so no turn/start can have been
           written: signal the same never-sent witness the turn-start fence
           records for a setup refusal, or the attempt still reads as
-          dispatched even though the session was reverted as pre-dispatch. *)
+          dispatched even though its session went back as pre-dispatch. *)
        if not !turn_start_written then on_input_never_sent ();
        if Runtime_codex_app_server.refused_for_spent_usage error
        then
@@ -2070,32 +1850,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~cwd:process_cwd
            ~account
            config;
-       (match stored_session with
-        | Some restore ->
-          (match
-             Keeper_official_client_session_store.revert_claim
-               ~base_path
-               ~keeper_name
-               ~expected:!session_state
-               ~restore
-               ~reverted_at:(Time_compat.now ())
-           with
-           | Ok restored ->
-             set_session restored;
-             recovery_failure := Keeper_official_client_session_store.Pre_dispatch_failed;
-             Error (codex_error_to_core_error error)
-           | Error detail ->
-             recovery_failure := Keeper_official_client_session_store.State_persistence_failed;
-             Error
-               (internal_error
-                  ("Codex session revert after setup refusal failed: "
-                   ^ detail
-                   ^ " (original: "
-                   ^ Agent_core.Error.to_string (codex_error_to_core_error error)
-                   ^ ")")))
-        | None ->
-          recovery_failure := Keeper_official_client_session_store.Pre_dispatch_failed;
-          Error (codex_error_to_core_error error))
+       Claim.untouched claim;
+       Claim.fails_as claim Keeper_official_client_session_store.Pre_dispatch_failed;
+       Error (codex_error_to_core_error error)
      | Error
          (( Runtime_codex_app_server.Invalid_config _
           | Runtime_codex_app_server.Spawn_refused _
@@ -2126,9 +1883,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~cwd:process_cwd
            ~account
            config;
-       recovery_failure :=
-         recovery_failure_of_attempt ~thread_mode
-           ~gate_continuation:(Option.is_some official_client_continuation) error;
+       Claim.fails_as claim
+         (recovery_failure_of_attempt ~thread_mode
+            ~gate_continuation:(Option.is_some official_client_continuation) error);
        (match !prompt_sent_at, !terminal_http_failure with
         | Some sent, Some (status, received) ->
             let latency_ms =
@@ -2153,7 +1910,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           its confirmed writes here; an earlier in-flight terminal has already
           frozen its own frontier, excluding later results. *)
        close_delivery_frontier ();
-       recovery_failure := Keeper_official_client_session_store.Protocol_failed;
+       Claim.fails_as claim Keeper_official_client_session_store.Protocol_failed;
        let expected_resumed =
          match thread_mode with
          | Runtime_codex_app_server.Start -> false
@@ -2167,7 +1924,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
              (internal_error
                 "Codex app-server reported a thread mode different from the requested session plan")
        in
-       recovery_failure := Keeper_official_client_session_store.Host_hook_failed;
+       Claim.fails_as claim Keeper_official_client_session_store.Host_hook_failed;
        let* () =
          match !terminal_error with
          | None -> Ok ()
@@ -2229,25 +1986,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            ~hooks
            response
        in
-       recovery_failure := Keeper_official_client_session_store.State_persistence_failed;
-       let* () =
-         match
-           Keeper_official_client_session_store.settle_holding
-             ~held_context:!settled_held_context
-             ~base_path
-             ~keeper_name
-             ~expected:!session_state
-             ~session_id:turn.thread_id
-             ~turn_id:turn.turn_id
-             ~updated_at:(Time_compat.now ())
-         with
-         | Ok settled ->
-           set_session settled;
-           on_session_settled settled;
-           Ok ()
-         | Error detail ->
-           Error (internal_error ("Codex session settlement failed: " ^ detail))
+       let* settled =
+         Claim.settle ~holding:!settled_held_context claim ~session_id:turn.thread_id
+           ~turn_id:turn.turn_id
        in
+       Option.iter on_session_settled settled;
        let stop_reason : Runtime_agent.stop_reason =
          Completed { provider_turn_ordinal = turn_count }
        in
@@ -2287,114 +2030,20 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ; runtime_observation = Some runtime_observation
          ; cooperative_boundary = None
          ; stop_reason
-         })
-      with
-      (* A stop the owner raised is not an ambiguity: it knows the turn did
-         not finish and why. Only an unexplained cancellation needs an
-         operator to adjudicate what the transport left behind (#28012). *)
-      | Eio.Cancel.Cancelled _ as exn -> settle_cancellation exn
-      | exn when Keeper_owner_signals.is_owner_cancel_reason exn ->
-        settle_cancellation exn
-      | (Out_of_memory | Stack_overflow | Sys.Break) as exn -> raise exn
-      | exn -> settle_unexpected_exception exn
+         }))
     in
     let outcome =
-      match turn_result with
-      | Ok result -> Ok (finish_raw_success ~keeper_name raw_trace_run result)
-      | Error original_error ->
-        let original_detail = Agent_core.Error.to_string original_error in
-        let final_error =
-          match Eio.Cancel.protect (fun () -> settle_failed_claim original_detail) with
-          | Ok () -> original_error
-          | Error recovery_detail ->
-            internal_error
-              (Printf.sprintf
-                 "Codex turn failed and recovery state persistence also failed: original=%s recovery=%s"
-                 original_detail
-                 recovery_detail)
-        in
-        Eio.Cancel.protect (fun () ->
-          finish_raw_error ~keeper_name raw_trace_run final_error);
-        Error final_error
+      Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result
     in
     (* After the store settled, so a refused delete cannot change the turn:
        the store no longer names these threads and no run resumes them. *)
     delete_forgotten_threads_after_turn ~keeper_name ~clock ~cwd:process_cwd ~account
       client_config
-      (forgotten_threads ~keeper_name ~visited:!visited_sessions ~final:!session_state);
+      (forgotten_threads ~keeper_name ~visited:(Claim.records claim) ~final:(Claim.held claim));
     outcome
 ;;
 
 
-(* Same rule as the
-   Claude Code runtime: the same-run shrink retry is the one re-entry an
-   input rejection admits. [on_shrink_retry] fires only after the sequence
-   verified the typed observation-free overflow and the strictly smaller
-   next capacity, so consuming the just-written
-   [Input_rejected] recovery with the applicable explicit resolution
-   cannot bypass the fence. A failed resolution is not retried here; the next
-   attempt's claim surfaces the refusal instead. A Gate continuation never
-   gets here ([same_run_retry_authorized] in [run]), so the retry is always a
-   fresh start. *)
-let resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id
-  ()
-  =
-  match Keeper_official_client_session_store.load_for_runtime ~base_path ~keeper_name ~client_kind:Codex ~runtime_id with
-  | Error _ -> ()
-  | Ok
-      ( Some
-          ( { Keeper_official_client_session_store.phase = Recovery_required
-                            { failure = Input_rejected Bootstrap_floor_exceeded
-                            ; recovery_id
-                            ; _
-                            }
-            ; runtime_id = stored_runtime_id
-            ; _
-            } as expected ) )
-    when String.equal stored_runtime_id runtime_id ->
-    (match
-       Keeper_official_client_session_store.resolve_recovery
-         ~base_path
-         ~keeper_name
-         ~expected
-         ~recovery_id
-         ~resolution:Keeper_official_client_session_store.Restart_fresh
-         ~resolved_by:"context-overflow-shrink-retry"
-         ~resolved_at:(Time_compat.now ())
-     with
-     | Ok _ -> ()
-     | Error _ -> ())
-  | Ok None
-  | Ok
-      (Some
-        { Keeper_official_client_session_store.phase =
-            ( Ready | Start _ | Active _ | Turn_inflight _ | Settled _ )
-        ; _
-        })
-  | Ok
-      (Some
-        { Keeper_official_client_session_store.phase =
-            Recovery_required
-              { failure =
-                  ( Pre_dispatch_failed
-                  | Spawn_resources_busy
-                  | Spawn_refused_same_input
-                  | Spawn_failed_cause_unknown
-                  | Owner_stopped_turn
-                  | Retryable_turn_failed
-                  | Transport_interrupted
-                  | Protocol_failed
-                  | Provider_rejected
-                  | Input_rejected (Bootstrap_floor_exceeded | Effect_fenced)
-                  | Host_hook_failed
-                  | State_persistence_failed
-                  | Process_restarted
-                  | Vendor_session_full _ )
-              ; _
-              }
-        ; _
-        }) -> ()
-;;
 (* Uncertainty cannot erase stronger evidence from an earlier attempt. The
    compare-and-set also preserves an effect observed concurrently. *)
 let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_official_execution_ready = fun () -> Ok ()) ~input_source ~media_store ?argument_source ?on_memory_capacity_refusal ?official_task_reference ?composed_context ~accepts_image_input ?required_native_posture ?official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~keeper_name ?keeper_turn_id ~pre_tool_rejects ~base_path ~outbox_viewer ~read_retained_media ~goal ~goal_blocks
@@ -2492,7 +2141,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
       Keeper_context_overflow.retry
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
-          resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ())
+          Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Codex
+            ~runtime_id)
       ~starting_capacity:unbounded_model_input_capacity_bytes
       (* A continuation always resumes its original thread, and shrinking
          history does not change a Resume's input. The retry would be a fresh
@@ -2519,11 +2169,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
       ~shrink_admits_history:(fun ~capacity:_ -> true)
       ~on_shrink_retry:
         (fun ~shrink_attempt ~previous_capacity:previous_capacity_bytes ~capacity:capacity_bytes ->
-          resolve_input_rejected_for_shrink_retry
-            ~base_path
-            ~keeper_name
-            ~runtime_id
-            ();
+          Claim.restart_after_size_refusal ~base_path ~keeper_name ~client_kind:Codex
+            ~runtime_id;
           rollover_eviction_active := true;
           shrink_trigger :=
             if capacity_bytes < unbounded_model_input_capacity_bytes / 2

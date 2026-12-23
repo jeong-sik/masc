@@ -24,12 +24,6 @@ type t = {
 
 let ( let* ) = Result.bind
 
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
-
 (* -- The author schema's shape. A missing key is named as Python's KeyError
    named it, the key in quotes. -- *)
 
@@ -53,7 +47,7 @@ let text fields key = let* value = member fields key in a_string key value
 let texts fields key =
   let* value = member fields key in
   let* items = a_list key value in
-  all (a_string key) items
+  Masc_result_list.map (a_string key) items
 
 let mode_of value =
   let* name = a_string "mode" value in
@@ -84,11 +78,11 @@ let of_json value =
   let* prompt = text fields "prompt" in
   let* mode = Result.bind (member fields "mode") mode_of in
   let* choices = Result.bind (member fields "choices") (a_list "choices") in
-  let* choices = all choice_of choices in
+  let* choices = Masc_result_list.map choice_of choices in
   let* key = texts fields "key" in
   let* rubric = texts fields "rubric" in
   let* sources = Result.bind (member fields "sources") (a_list "sources") in
-  let* sources = all cited_of sources in
+  let* sources = Masc_result_list.map cited_of sources in
   let* reask_of = texts fields "reask_of" in
   let* reask_of = match reask_of with
     | [] -> Ok None
@@ -155,7 +149,7 @@ let check draft ~material ~known =
         (match known item_id with
          | Some (item : Grading.item) -> Ok item.sources
          | None -> refusef "reask_of names %s, which is not an item" item_id) in
-    let* sources = all (source_of ~material ~earlier) draft.sources in
+    let* sources = Masc_result_list.map (source_of ~material ~earlier) draft.sources in
     Ok { sources; reask = draft.reask_of }
 
 (* -- Posing. -- *)

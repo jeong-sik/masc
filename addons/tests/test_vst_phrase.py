@@ -34,6 +34,21 @@ class VstPhrase(unittest.TestCase):
         self.assertEqual([tool["name"] for tool in replies[1]["tools"]], ["lane_observe"])
         return replies[2]
 
+    def test_rpc_only_dispatches_versioned_requests_and_ignores_late_responses(self):
+        requests = [{"jsonrpc": "2.0", "id": "done", "result": {}},
+                    {"jsonrpc": "2.0", "id": "late", "error": {"code": -32601, "message": "unknown"}},
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    {"id": "unversioned", "method": "ping"},
+                    {"jsonrpc": "2.0", "id": "wrong", "method": 42},
+                    {"jsonrpc": "2.0", "id": "params", "method": "ping", "params": 0},
+                    {"jsonrpc": "2.0", "id": "next", "method": "ping"}]
+        completed = run_stdio([sys.executable, str(PACKAGE / "server.py")],
+                              input="".join(json.dumps(msg) + "\n" for msg in requests))
+        replies = [json.loads(line) for line in completed.stdout.splitlines()]
+        self.assertEqual([(r["id"], r["error"]["code"]) for r in replies[:-1]],
+                         [("unversioned", -32600), ("wrong", -32600), ("params", -32602)])
+        self.assertEqual((replies[-1]["id"], replies[-1]["result"]), ("next", {}))
+
     def test_state_preserves_identity_selection_and_audio_evidence(self):
         original = snapshot()
         for state in ("rendered", "player_started", "pause_requested", "resume_requested", "stop_requested"):
@@ -70,14 +85,14 @@ class VstPhrase(unittest.TestCase):
         self.assertFalse(output["coverage"][0]["complete"])
 
     def test_invalid_render_or_state_is_refused(self):
-        for fault in ("state", "hash", "render", "error"):
-            broken = snapshot()
-            fields = broken["observations"][0]["fields"]
-            if fault == "state": fields["state"] = "audible"
-            elif fault == "hash": fields["render"]["midi_sha256"] = "invented"
-            elif fault == "render": fields["render"] = None
-            else: fields["state"] = "failed"
-            self.assertTrue(self.exchange([broken])["isError"])
+        for field, value in (("state", "audible"), ("midi_sha256", "invented"),
+                             ("render", None), ("state", "failed")):
+            with self.subTest(field=field, value=value):
+                broken = snapshot()
+                fields = broken["observations"][0]["fields"]
+                target = fields["render"] if field == "midi_sha256" else fields
+                target[field] = value
+                self.assertTrue(self.exchange([broken])["isError"])
 
     def test_missing_event_identity_returns_protocol_error_without_crashing(self):
         broken = snapshot("rendering")

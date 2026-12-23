@@ -96,7 +96,6 @@ status: reference
 
 ## Additional Server Read Models (not queried by current dashboard screens)
 - `GET /api/v1/attribution/summary` — fleet-health attribution view
-- `GET /api/v1/board/curation` — LLM board curation snapshot
 - `GET /api/v1/board/karma/ledger` — server karma ledger (not a dashboard contract; see [10-dashboard.md](spec/10-dashboard.md#5-task-goal-board-and-fusion))
 - `GET /api/v1/dashboard/transport-health` — runtime transport health + connection freshness
 - `GET /api/v1/diagnostics/heap-roots` — admin-only reachable size of each registered heap root; stalls the process for the walk

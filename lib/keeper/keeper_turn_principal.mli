@@ -9,14 +9,6 @@
 
 type principal = Outside_text_writer.principal
 
-val slack_route_decision :
-  keeper_name:string ->
-  Keeper_continuation_channel.t option ->
-  Slack_sender_access.decision option
-(** The sender judgment of a Slack route, read from the zone now:
-    {!Slack_sender_access.decide} for the route's sender and place. [None]
-    for a route that is not Slack's. *)
-
 val speaker :
   walk_owner:Keeper_turn_driver.walk_owner ->
   input_speaker:Keeper_input_speaker.t ->
@@ -25,9 +17,13 @@ val speaker :
   channel_person:(unit -> Authz_types.User_id.t option) ->
   Authz_types.User_id.t Outside_text_laws.speaker
 (** Who spoke, as the laws name it.
-    - A person's Keeper runs only its owner's turns, so a dashboard message,
-      a channel message, an autonomous wake and a resume are the owner's.
-    - On any other Keeper a dashboard message is the person the route
+    - A person's Keeper turn ([Person_keeper_turn]) is its owner's, so a
+      dashboard message, a channel message, an autonomous wake and a resume
+      are the owner's.
+    - A turn a guest of its owner opened ([Person_keeper_guest_turn]) is
+      judged as an Operator Keeper's: the guest is an unverified channel
+      person, and a resume is nobody's.
+    - On an Operator Keeper and every walk, a dashboard message is the person the route
       verified as its writer ([dashboard_sender]). Without one it is the
       console's when the installation runs without accounts
       ([accounts_off]) and nobody's otherwise.
@@ -51,20 +47,20 @@ type turn_speaker =
           that turn's speaker. *)
 
 val of_turn :
-  keeper_name:string ->
   walk_owner:Keeper_turn_driver.walk_owner ->
   turn_speaker:turn_speaker ->
   dashboard_sender:Authz_types.User_id.t option ->
-  continuation_channel:Keeper_continuation_channel.t option ->
+  chat_writer:Keeper_chat_writer.t Lazy.t ->
   principal
 (** {!speaker} with the zone read for what it asks: the installation runs
     without accounts when the access environment is the test operator's or
     the zone's mode is [Off] or [Not_bootstrapped]; a channel's person is the
-    one a Slack route's sender judgment admits as [Linked_and_allowed]. A
-    zone that cannot be read gives neither.
+    one [chat_writer] names as [Allowed]. A zone that cannot be read gives
+    neither. [chat_writer] is forced only for a channel message.
 
     A resume works for the principal of the turn it continues, judged again
-    now ([Resumed]): a link removed in between leaves it [Nobody].
+    when the resumed turn opened ([Resumed]): a link removed in between
+    leaves it [Nobody].
 
     [dashboard_sender] is judged again too: a person the zone no longer
     holds active, or a zone that cannot be read, leaves the message

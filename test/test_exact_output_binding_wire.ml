@@ -43,10 +43,7 @@ type stance =
   ; thinking_control_format : string
   }
 
-let runtime_id stance =
-  String.concat "-" ("ollama_cloud.deepseek-v4.1-flash" :: Option.to_list stance.effort)
-;;
-
+(* The lanes name no model, so each follows the default order. *)
 let runtime_toml ~provider_headers ~protocol ~endpoint ~stance =
   let provider_headers =
     match provider_headers with
@@ -82,10 +79,7 @@ key = "OLLAMA_CLOUD_API_KEY"
     (String.concat
        "\n"
        (List.map
-          (fun lane ->
-             Printf.sprintf
-               "[runtime.exact_output_lanes.%s]\nslots = [%S]\nmax_output_tokens = 4096"
-               lane (runtime_id stance))
+          (Printf.sprintf "[runtime.exact_output_lanes.%s]\nmax_output_tokens = 4096")
           (List.sort_uniq
              String.compare
              (lane_id :: Standalone_lane.required_ids))))

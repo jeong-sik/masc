@@ -143,6 +143,11 @@ type read_agent_error =
   | Agent_fd_pressure of exn
   | Agent_read_error of string
 
+val read_agent_if_present :
+  config -> string -> (agent option, read_agent_error) result
+(** An entry can disappear between enumeration and open. Only actual
+    absence returns [Ok None]. Blank or invalid documents fail decoding. *)
+
 val read_agent_result :
   config -> string -> (agent, read_agent_error) result
 

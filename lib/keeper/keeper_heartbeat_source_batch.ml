@@ -57,9 +57,12 @@ let validate ~diagnostic ~standing batch =
 type turn_input =
   { batch : t
   ; channel : Keeper_world_observation.keeper_cycle_channel
+  ; on_verification_pending : unit -> unit
   }
 
-let for_turn ~channel batch = { batch; channel }
+let for_turn ?(on_verification_pending = ignore) ~channel batch =
+  { batch; channel; on_verification_pending }
+let verification_pending input = input.on_verification_pending ()
 let sources input = input.batch
 let wake input =
   match input.batch.admitted, input.channel with

@@ -271,9 +271,8 @@ type chat_message = Keeper_chat_types.chat_message = {
           reads return them to the dashboard and the terminal UI. [None] on
           rows written before this field and on non-assistant rows. *)
   mentions : Keeper_identity.Keeper_id.t list;
-      (** Mention ids parsed once at append from the
-          persisted user content (plus connector-supplied explicit
-          mentions), unless the writer explicitly selected passive context.
+      (** Mention ids derived from the redacted authored text and explicit
+          connector mentions. Display-only additions are excluded.
           [[]] on passive context, tool/assistant lines, mention-free lines,
           and rows written before this field.  Malformed persisted entries
           are reported as persistence read drops and skipped; the row stays
@@ -607,12 +606,18 @@ val append_assistant_message :
   unit ->
   unit
 
+val project_user_input :
+  base_dir:string -> keeper_name:string ->
+  content:string -> attachments:attachment list ->
+  string * attachment list
+(** Apply the user-row writer's current redaction to a caption and file
+    names before constructing connector model blocks. Writes no row. *)
+
 (** [append_user_message ~base_dir ~keeper_name ~content ?attachments
     ?surface ?conversation_id ?external_message_id ?speaker ()] appends one
     inbound user line with no paired assistant turn. Written at delivery time by the inbound
-    recorder — the Discord gateway's ambient arm and the gate dispatch
-    boundary — so the line lands whether or not a turn starts or
-    replies. Same failure policy as {!append_turn}. *)
+    recorder. Same failure policy as {!append_turn}. Connector gateways
+    use {!append_user_message_once} for rows with a delivery key. *)
 val append_user_message :
   base_dir:string ->
   keeper_name:string ->
@@ -626,8 +631,9 @@ val append_user_message :
   unit ->
   unit
 
-type mention_policy = Parse_mentions | Passive_context
+type mention_policy = Parse_mentions | Supplied_mentions | Passive_context
 (** [Parse_mentions] parses persisted content and includes explicit mentions.
+    [Supplied_mentions] uses only the IDs supplied in [extra_mentions].
     [Passive_context] persists an empty mention list, even for literal @names or
     supplied extra mentions. A row written with disposition [Passive_row] also
     persists an empty mention list, whichever policy is given. An
@@ -646,7 +652,7 @@ type user_row_delivery = Keeper_chat_store_provenance_index.user_row_delivery =
   (** The row is the accepted user row of this delivery. *)
   | No_accepted_delivery
   (** The row has no provenance: its writer records no delivery, as for an
-      ambient connector message. A user row in any other slot poisons its
+      older ambient connector message. A user row in any other slot poisons its
       key instead. *)
 
 type user_row = Keeper_chat_store_provenance_index.user_row =
@@ -699,6 +705,15 @@ val append_user_message_once :
   ?extra_mentions:Keeper_identity.Keeper_id.t list ->
   unit ->
   (append_once_result, string) result
+
+val confirm_user_append :
+  base_dir:string ->
+  keeper_name:string ->
+  delivery_key:Keeper_chat_delivery_identity.delivery_key ->
+  append_once_result -> (unit, string) result
+(** [Appended] is already durable. For [Already_present], check under the
+    transcript lock that the same row ID still names a unique user row of
+    this delivery, then sync it before acting on the connector receipt. *)
 
 (** [chat_dir base_dir] is the directory holding one transcript file per
     keeper. *)

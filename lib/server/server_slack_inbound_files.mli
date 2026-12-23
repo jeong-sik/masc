@@ -6,10 +6,10 @@
     app's bot token, stores them, and hands them on the way a dashboard
     upload arrives: images as images, documents and text as documents,
     sounds as audio, and videos as a stored reference. For a HEIC or HEIF
-    picture it reads Slack's preview image, asked for with [files.info]. It
-    asks [files.info] first about a file the event gave no URL for, as a
-    Slack Connect event does, unless the event's type already says the turn
-    will not read it. A file it does not read gets one line saying why. *)
+    picture it reads Slack's preview image. New operations keep file IDs and
+    metadata from the first admission. The turn asks [files.info] for the
+    current private URL or preview of each file it can read. A file it does
+    not read gets one line saying why. *)
 
 type failure =
   | Not_a_slack_turn  (** The operation's continuation is not Slack. *)
@@ -29,6 +29,9 @@ type failure =
       (** A HEIC or HEIF picture whose [files.info] named no thumbnail, or
           whose thumbnail's bytes are no image. *)
   | Download_failed of string  (** What the request answered. *)
+  | Size_mismatch
+      (** A positive original file size disagreed with the download or
+          with [files.info]. The original size never describes a preview. *)
   | Deadline_exceeded
       (** The message's files share one request timeout; it ran out. *)
   | Login_page
@@ -43,6 +46,7 @@ type failure =
   | Not_stored of string  (** The attachment store refused the bytes. *)
 
 val reason : failure -> string
+(** Fixed public messages, with file IDs and sizes where applicable. *)
 
 type loaded =
   { files : Keeper_chat_store.attachment list
@@ -50,7 +54,7 @@ type loaded =
   }
 
 val slack_file_of_object : Slack_file_object.t -> Keeper_chat_operation_payload.slack_file
-(** What an operation keeps of a Slack file object. A blank string, a
+(** Normalize a file object for metadata capture or download. A blank string, a
     negative size and an absent field are [None]. *)
 
 val load
@@ -60,7 +64,9 @@ val load
   -> Keeper_chat_operation_payload.decoded_source
   -> loaded
 (** Downloads the source's Slack files with the token of [keeper_name]'s own
-    app ({!Server_slack_delivery_token.await}). Every file shares one
+    app ({!Server_slack_delivery_token.await}). The installation and the
+    original writer's access are rechecked for each attempt, redirect and download
+    result before retaining the bytes. Every file shares one
     deadline, so the sounds are read after the other files and the videos
     last; files of one kind keep the order they were posted in. Each failure
     is also logged as a warning, with the file's ID and declared type. *)

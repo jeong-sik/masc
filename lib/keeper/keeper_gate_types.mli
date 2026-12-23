@@ -40,6 +40,10 @@ val filesystem_write_gate_operation : string
 val tool_execute_gate_operation : string
 val network_read_gate_operation : string
 val connector_post_gate_operation : string
+val outside_text_gate_operation : string
+val requires_human : string -> bool
+(** A reserved operation requiring the scoped human decision path. The
+    operation itself persists this restriction through queue recovery. *)
 val connector_reaction_gate_operation : string
 val connector_thread_gate_operation : string
 val connector_slack_session_gate_operation : string
@@ -185,6 +189,7 @@ type deferred_reason =
   | Mode_state_invalid of string
 
 type unavailable_reason =
+  | Human_review_required
   | Queue_storage_unavailable of Keeper_approval_queue_result.storage_error
   | Approval_grant_unavailable of Keeper_approval_queue_result.grant_error
   | Approval_grant_consumption_in_progress of string

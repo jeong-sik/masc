@@ -44,12 +44,16 @@ let recover_active_agent_name = function
   | `String name -> String_util.trim_nonempty name
   | _ -> None
 
+let recover_members ~default json =
+  match Safe_ops.json_list_opt "active_agents" json with
+  | Some agents -> List.filter_map recover_active_agent_name agents
+  | None -> default
+
+let recover_started_at ~default json =
+  String_util.option_trim (Safe_ops.json_string_opt "started_at" json)
+  |> Option.value ~default
+
 let recover_workspace_state ~defaults json =
-  let active_agents =
-    match Safe_ops.json_list_opt "active_agents" json with
-    | Some agents -> List.filter_map recover_active_agent_name agents
-    | None -> defaults.active_agents
-  in
   {
     protocol_version =
       String_util.option_trim (Safe_ops.json_string_opt "protocol_version" json)
@@ -57,11 +61,11 @@ let recover_workspace_state ~defaults json =
     project =
       String_util.option_trim (Safe_ops.json_string_opt "project" json)
       |> Option.value ~default:defaults.project;
-    started_at =
-      String_util.option_trim (Safe_ops.json_string_opt "started_at" json)
-      |> Option.value ~default:defaults.started_at;
-    message_seq = Safe_ops.json_int ~default:defaults.message_seq "message_seq" json;
-    active_agents;
+    started_at = recover_started_at ~default:defaults.started_at json;
+    (* Another invalid field can force recovery even with a readable
+       counter. Preserve its high-water mark and every filed number. *)
+    message_seq = Workspace_state_document.recover_sequence ~floor:defaults.message_seq json;
+    active_agents = recover_members ~default:defaults.active_agents json;
   }
 
 (* ============================================ *)
@@ -100,23 +104,26 @@ let state_observation_to_yojson = function
       ; "fault", `String (state_read_fault_to_string fault)
       ]
 
-(* Deciding what an undecodable document means takes the document and the
-   declared defaults, and nothing that can write: the store is not an
-   argument, so this step cannot put a repaired value back (#51419).
-   [defaults] is a thunk because computing it lists the message store, which
-   a document that decodes never needs. *)
-let observe_state_doc ~defaults = function
-  | Ok None -> State_absent (defaults ())
+(* Cache and decode the stored document before choosing what to recover.
+   Membership does not need the message counter. Only a reader of the full
+   state may have to enumerate message files to reconstruct it. *)
+let decode_document = function
+  | Ok None -> Ok None
   | Ok (Some document) ->
-    (match workspace_state_of_yojson document with
-     | Ok state -> State_decoded state
-     | Error reason ->
-       State_recovered
-         { state = recover_workspace_state ~defaults:(defaults ()) document
-         ; fault = State_schema_fault { reason; document }
-         })
-  | Error error ->
-    State_recovered { state = defaults (); fault = State_document_fault error }
+    (match Workspace_state_document.decode document with
+     | Ok state -> Ok (Some state)
+     | Error reason -> Error (State_schema_fault { reason; document }))
+  | Error error -> Error (State_document_fault error)
+
+let full_state ~defaults = function
+  | Ok None -> State_absent (defaults ())
+  | Ok (Some state) -> State_decoded state
+  | Error (State_schema_fault { document; _ } as fault) ->
+      State_recovered { state = recover_workspace_state ~defaults:(defaults ()) document; fault }
+  | Error (State_document_fault _ as fault) ->
+      State_recovered { state = defaults (); fault }
+
+let observe_state_doc ~defaults doc = full_state ~defaults (decode_document doc)
 
 type state_file_stamp =
   { sf_dev : int
@@ -164,20 +171,21 @@ let state_cache : (string, int * state_file_stamp * workspace_state) Hashtbl.t =
 let state_cache_max = 64
 
 let invalidate_state_cache path =
-  note_workspace_state_written ();
   Stdlib.Mutex.protect state_cache_mu (fun () -> Hashtbl.remove state_cache path)
 
-let observe_state_uncached config =
-  let path = state_path config in
-  observe_state_doc
-    ~defaults:(fun () -> Workspace_bootstrap.default_workspace_state config)
-    (read_json_doc config path)
+let read_document_uncached config =
+  decode_document (read_json_doc config (state_path config))
+
+let full_state_for config =
+  full_state ~defaults:(fun () -> Workspace_bootstrap.default_workspace_state config)
+
+let observe_state_uncached config = full_state_for config (read_document_uncached config)
 
 (* [state.json] is what [is_initialized] reads, so a read never creates it:
    a workspace without one gets the declared default, unwritten. A document
    that is there but does not decode is not rewritten either: the caller gets
    the recovered value together with the fault. *)
-let observe_state config =
+let read_document config =
   let path = state_path config in
   let use_cache =
     match config.backend with
@@ -200,13 +208,13 @@ let observe_state config =
       | Some _ | None -> None
   in
   match cached with
-  | Some state -> State_decoded state
+  | Some state -> Ok (Some state)
   | None ->
     let now_before = if use_cache then Time_compat.now () else 0.0 in
     let before = if use_cache then stat_state_file_opt path else None in
-    let obs = observe_state_uncached config in
+    let obs = read_document_uncached config in
     (match obs with
-     | State_decoded state when use_cache ->
+     | Ok (Some state) when use_cache ->
        (match before, stat_state_file_opt path with
         | Some s1, Some s2
           when state_stamp_is_settled ~now:now_before s1
@@ -219,8 +227,28 @@ let observe_state config =
             then Hashtbl.clear state_cache;
             Hashtbl.replace state_cache path (gen_before, s2, state))
         | _ -> ())
-     | State_decoded _ | State_absent _ | State_recovered _ -> ());
+     | Ok _ | Error _ -> ());
     obs
+
+let observe_state config = full_state_for config (read_document config)
+
+type membership =
+  { members : string list
+  ; workspace_started_at : string
+  ; recovered : bool
+  }
+
+let observe_membership config =
+  match read_document config with
+  | Ok None -> None
+  | Ok (Some state) ->
+      Some { members = state.active_agents; workspace_started_at = state.started_at; recovered = false }
+  | Error (State_schema_fault { document; _ }) ->
+      Some { members = recover_members ~default:[] document
+           ; workspace_started_at = recover_started_at ~default:(now_iso ()) document
+           ; recovered = true }
+  | Error (State_document_fault _) ->
+      Some { members = []; workspace_started_at = now_iso (); recovered = true }
 
 let read_state config =
   match observe_state config with
@@ -238,7 +266,7 @@ let read_state config =
 let write_state config state =
   let path = state_path config in
   let json = workspace_state_to_yojson state in
-  write_json config path json;
+  Workspace_state_document.commit config path json;
   invalidate_state_cache path
 
 let raw_snippet_max_bytes = 500
@@ -250,8 +278,13 @@ let state_to_overwrite = function
   | State_recovered { state; fault } ->
     let raw_snippet =
       match fault with
-      | State_document_fault _ -> ""
+      | State_document_fault (Json_doc_unreadable detail) ->
+        (* The original document can contain a higher counter and members
+           that no surviving message can reconstruct. *)
+        raise (Sys_error ("workspace state is unreadable: " ^ detail))
+      | State_document_fault (Json_doc_unparsable _ | Json_doc_blank) -> ""
       | State_schema_fault { reason = _; document } ->
+        Workspace_state_document.require_writable document;
         let s = Yojson.Safe.to_string document in
         if String.length s <= raw_snippet_max_bytes
         then s
@@ -266,19 +299,22 @@ let state_to_overwrite = function
     state
 
 let update_state config f =
-  with_file_lock config (state_path config) (fun () ->
+  match with_file_lock_r config (state_path config) (fun () ->
     let state = state_to_overwrite (observe_state_uncached config) in
     let new_state = f state in
     write_state config new_state;
-    new_state
-  )
+    new_state) with
+  | Ok state -> state
+  | Error error -> raise (Sys_error (Masc_domain.masc_error_to_string error))
 
 (* ============================================ *)
 (* Sequence Numbers                             *)
 (* ============================================ *)
 
 let next_seq config =
-  let state = update_state config (fun s -> { s with message_seq = s.message_seq + 1 }) in
+  let state = update_state config (fun s ->
+    if s.message_seq = max_int then raise (Sys_error "workspace message sequence exhausted");
+    { s with message_seq = s.message_seq + 1 }) in
   state.message_seq
 
 (* Broadcast moved to Workspace_broadcast (exported via Workspace aggregator).

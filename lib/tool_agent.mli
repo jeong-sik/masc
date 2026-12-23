@@ -1,5 +1,5 @@
 
-(** Tool_agent - Agent metrics, fitness, and card handlers. *)
+(** Tool_agent - Agent metrics and card handlers. *)
 
 type context = {
   config: Workspace.config;
@@ -25,15 +25,6 @@ val json_ok :
 
 (** Handle masc_get_metrics *)
 val handle_get_metrics :
-  ?tool_name:string -> start_time:Tool_timing.started ->
-  context -> Yojson.Safe.t -> Tool_result.result
-
-(** Handle masc_agent_fitness. Exact named rows without recent records contain
-    [metrics = null] and [components = null], not zero-valued metrics. Inventory
-    queries combine metric identities with the existing workspace agent listing;
-    this does not certify complete workspace membership.
-    A malformed or unreadable metric source is a failed tool result. *)
-val handle_agent_fitness :
   ?tool_name:string -> start_time:Tool_timing.started ->
   context -> Yojson.Safe.t -> Tool_result.result
 

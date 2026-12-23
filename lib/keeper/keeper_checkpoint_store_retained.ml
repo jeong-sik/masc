@@ -61,6 +61,13 @@ type retained_head =
   ; retained_pending_input : Agent_core.Agent_input_request.pending option
   }
 
+let pending_input_of_fields ~source fields =
+  match String_assoc.find "pending_input" fields with
+  | Missing | One `Null -> Ok None
+  | One value ->
+    Agent_core.Agent_input_request.pending_of_json value |> Result.map Option.some
+  | Duplicate -> Error ("duplicate pending_input field in " ^ source)
+
 let decode_superseded_retained_bytes
     ~(reference : Keeper_checkpoint_ref.t)
     ~expected
@@ -79,23 +86,14 @@ let decode_superseded_retained_bytes
     match offload_checkpoint_cpu (fun () -> Yojson.Safe.from_string bytes) with
     | exception Yojson.Json_error detail -> parse_error detail
     | `Assoc fields ->
-      let unique_field name =
-        match
-          List.filter_map
-            (fun (key, value) -> if String.equal key name then Some value else None)
-            fields
-        with
-        | [ value ] -> Some value
-        | [] | _ :: _ :: _ -> None
-      in
       let session_id_opt =
-        match unique_field "session_id" with
+        match String_assoc.unique "session_id" fields with
         | Some (`String session_id) -> Some session_id
         | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _)
         | None -> None
       in
       let turn_count_opt =
-        match unique_field "turn_count" with
+        match String_assoc.unique "turn_count" fields with
         | Some (`Int turn_count) -> Some turn_count
         | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _)
         | None -> None
@@ -128,21 +126,7 @@ let decode_superseded_retained_bytes
                   (Source_unavailable
                      (Ref_identity_invalid (Ref_create_failed error)))
             else (
-              let pending_result =
-                match
-                  List.filter_map
-                    (fun (key, value) ->
-                       if String.equal key "pending_input" then Some value else None)
-                    fields
-                with
-                | [] | [ `Null ] -> Ok None
-                | [ value ] ->
-                  Agent_core.Agent_input_request.pending_of_json value
-                  |> Result.map Option.some
-                | _ :: _ :: _ ->
-                  Error "duplicate pending_input field in superseded checkpoint"
-              in
-              match pending_result with
+              match pending_input_of_fields ~source:"superseded checkpoint" fields with
               | Error detail -> parse_error detail
               | Ok pending_input ->
                 Ok
@@ -213,9 +197,7 @@ let load_retained_snapshot ~session_dir ~reference =
 let pending_input_of_head (head : Objects.head) =
   match head.header_json with
   | `Assoc fields ->
-    (match List.assoc_opt "pending_input" fields with
-     | None | Some `Null -> Ok None
-     | Some value -> Agent_core.Agent_input_request.pending_of_json value |> Result.map Option.some)
+    pending_input_of_fields ~source:"checkpoint head" fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "the head's header is not an object"
 

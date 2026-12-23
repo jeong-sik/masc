@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import {
   isKeeperSandboxGqlUrl,
@@ -97,11 +98,6 @@ const SAMPLE_PROVIDER_ACCOUNTS = {
       model: { __typename: 'ProviderRuntimeModelKnown' as const, model: 'claude-opus-4-6' },
     },
   ],
-}
-
-function gqlOp(url: string): string | null {
-  const parsed = new URL(url, 'http://localhost')
-  return parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
 }
 
 function toGqlPersonalKeepers(
@@ -495,10 +491,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const body = typeof init?.body === 'string' ? init.body : null
       seenRequests.push({ method, url, body })
 
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: toGqlPersonalKeepers(keepersState) } })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers') {
@@ -668,14 +665,15 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = init?.method ?? 'GET'
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({
           data: {
             personalKeepers: [{ keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' }],
           },
         })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/readers') {
@@ -722,7 +720,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = init?.method ?? 'GET'
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         listReads += 1
         return jsonResponse({
           data: {
@@ -730,7 +729,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
           },
         })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'POST' && url === '/api/v1/auth/keepers/readers') {
@@ -767,12 +766,13 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
   it('retries the personal list from a named detail and opens the creation dialog there if the keeper is absent', async () => {
     authSession.value = makeMaSession('worker')
     let unavailable = true
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return unavailable ? jsonResponse({ error: { message: 'offline' } }, 503) : jsonResponse({ data: { personalKeepers: [] } })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       return jsonResponse({ data: { personIntegrations: [] } })
@@ -798,16 +798,17 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     authSession.value = makeMaSession('admin')
     const seenUrls: string[] = []
 
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'admin-keeper', engineName: 'kp-admin-keeper', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' }] } })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
-      if (gqlOp(url) === 'IntegrationsReadQuery') {
+      if (operation === 'IntegrationsReadQuery') {
         return jsonResponse({ data: { personIntegrations: [] } })
       }
       throw new Error(`Unexpected SU fetch in MA SU-only tab: ${url}`)
@@ -828,7 +829,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         || isSandboxesFleetGqlUrl(u)
         || isKeeperSandboxGqlUrl(u)
         || u.startsWith('/api/v1/infra/sandboxes')
-        || gqlOp(u) === 'KeeperCandleLedgerQuery'
+        || graphqlOperation(u) === 'KeeperCandleLedgerQuery'
         || u.startsWith('/api/v1/workspace')
         || u.startsWith('/api/v1/lsp'),
       )).toBe(false)
@@ -836,12 +837,13 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     }
 
     // Malformed Query.personalKeepers payload surfaces explicit decode error instead of empty list
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [null] } })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       return jsonResponse({ data: { personIntegrations: [] } })
@@ -874,11 +876,12 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (url === '/api/v1/auth/events') {
         return new Response(sseStream, { status: 200, headers: observerHeaders })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         keeperListCalls += 1
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'alice-keeper', engineName: 'kp-alice-keeper', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' }] } })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'GET' && url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -996,10 +999,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     const encoder = new TextEncoder()
     let sseController!: ReadableStreamDefaultController<Uint8Array>
     const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         keeperListCalls += 1
         return jsonResponse({
           data: {
@@ -1010,7 +1014,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
           },
         })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
         reads.push(url)
         // Hold the read so a loading state would stay on screen across tasks.
@@ -1092,13 +1096,14 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     let conversationReads = 0
     let sseController!: ReadableStreamDefaultController<Uint8Array>
     const sseStream = new ReadableStream<Uint8Array>({ start(controller) { sseController = controller } })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/events') return new Response(sseStream, { status: 200, headers: observerHeaders })
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'test1', engineName: 'kp-test1', runtimeId: null, readers: 'OWNER_ONLY' }] } })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
         conversationReads += 1
         if (conversationReads > 1) return jsonResponse({ error: 'Conversation temporarily unavailable.' }, 503)
@@ -1145,10 +1150,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       asked_at_ms: number; answered_at_ms: number }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' }] } })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       if (url === '/api/v1/auth/keepers/conversation?keeper_id=alpha') {
         if (conversationReadUnavailable) {
           return jsonResponse({ error: 'Conversation temporarily unavailable.' }, 503)
@@ -1217,7 +1223,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const curSession = authSession.peek()
       const currentAccount = 'accountId' in curSession ? curSession.accountId : ''
 
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({
           data: {
             personalKeepers: currentAccount === 'acct-bob'
@@ -1226,7 +1233,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
           },
         })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'GET' && url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -1304,10 +1311,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
 
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'alpha', engineName: 'kp-alpha', runtimeId: 'rt-claude-sonnet', readers: 'OWNER_ONLY' }] } })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'GET' && url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -1417,7 +1425,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (url === '/api/v1/auth/events') {
         return new Response(sseStream, { status: 200, headers: observerHeaders })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({
           data: {
             personalKeepers: [
@@ -1427,7 +1436,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
           },
         })
       }
-      if (gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -1522,10 +1531,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [{ keeperId: 'stale-rt-keeper', engineName: 'kp-stale-rt-keeper', runtimeId: 'rt-removed-99', readers: 'OWNER_ONLY' }] } })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       if (method === 'GET' && url.startsWith('/api/v1/auth/keepers/conversation?')) {
@@ -1582,10 +1592,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       if (method === 'POST') {
         postCalls.push(url)
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireListQuery') {
+      const operation = graphqlOperation(url, init)
+      if (method === 'GET' && operation === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ data: { personalKeepers: [] } })
       }
-      if (method === 'GET' && gqlOp(url) === 'PersonalKeepersWireProviderAccountsQuery') {
+      if (method === 'GET' && operation === 'PersonalKeepersWireProviderAccountsQuery') {
         return jsonResponse({ data: { providerAccounts: SAMPLE_PROVIDER_ACCOUNTS } })
       }
       throw new Error(`Unexpected request: ${method} ${url}`)

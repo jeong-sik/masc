@@ -54,7 +54,7 @@ import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleI
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
-import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
+import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
 import {
   mapRelayApprovalQueuePhase,
   mapRelayDecisionKind,
@@ -1252,7 +1252,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
     if (!res.ok) {
-      setFeedback({ kind: 'err', message: `도구 승인 처리 실패: ${res.error.message}` })
+      setFeedback({ kind: 'err', message: toolApprovalRefusalMessage(res.error) ?? `도구 승인 처리 실패: ${res.error.message}` })
       return
     }
     const receipt = isRecord(res.value) ? res.value : null

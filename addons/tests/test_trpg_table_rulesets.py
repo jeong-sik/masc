@@ -56,6 +56,17 @@ class Rulesets(unittest.TestCase):
         self.assertIs(DEFAULT, RULESETS[DEFAULT_NAME])
         self.assertEqual(DEFAULT_NAME, "basic")
 
+    def test_a_modifier_range_requires_each_decimal_key_before_it_can_be_played(self):
+        sparse = changed(("score", "high"), 8192)
+        wrong = changed(("modifiers", "10"), ...)
+        wrong["modifiers"]["9" * 5000] = 1
+        for malformed in (sparse, wrong):
+            with self.assertRaisesRegex(LogError, "basic.modifiers must hold exactly the scores"):
+                ruleset_of("basic", malformed)
+        # The object order on disk does not determine a modifier's score.
+        reversed_keys = dict(reversed(BASIC["modifiers"].items()))
+        self.assertEqual(ruleset_of("basic", changed(("modifiers",), reversed_keys)), RULESETS["basic"])
+
     def test_basic_keeps_the_rules_the_table_played_by_before_rulesets(self):
         basic = RULESETS["basic"]
         self.assertEqual([ability.id for ability in basic.abilities], ["str", "dex", "con", "int", "wis", "cha"])

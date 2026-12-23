@@ -770,7 +770,7 @@ let test_a_batch_member_attaches_and_ends_with_its_batch () =
   let claimed, signal_claimed = Eio.Promise.create () in
   let finish, release_finish = Eio.Promise.create () in
   let executions = ref 0 in
-  let failed kind detail = Keeper_owner.Operation_failed { kind; detail; outcome_ref = None } in
+  let failed kind detail = Keeper_owner.Operation_failed { kind; detail; issue = None; outcome_ref = None } in
   let execute ~sw:_ ~keeper_name:_ ~claim =
     incr executions;
     ignore (Eio.Promise.try_resolve signal_before_claim () : bool);

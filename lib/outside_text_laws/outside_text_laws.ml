@@ -132,6 +132,7 @@ type route =
 | Gate_park
 
 type posture =
+| No_client
 | Native_none
 | Native_read
 | Native_full
@@ -325,6 +326,16 @@ let effect_eqb a b =
      | Writes_outside -> false
      | Sends_to_network -> false
      | Runs_code -> true)
+
+(** val target_matches :
+    ('a1 -> 'a1 -> bool) -> effect_kind -> 'a1 -> (effect_kind * 'a1) option
+    -> bool **)
+
+let target_matches same kind destination = function
+| Some p ->
+  let (current, target) = p in
+  (&&) (effect_eqb kind current) (same destination target)
+| None -> false
 
 (** val outward : effect_kind -> bool **)
 
@@ -843,6 +854,16 @@ let save_check registered p r =
   if negb registered
   then Refused Unregistered_keeper
   else (match p with
+        | No_client ->
+          (match r.rule_writers with
+           | [] -> Refused No_writers
+           | _ :: _ ->
+             (match r.rule_ask with
+              | [] -> Refused No_asks
+              | _ :: _ ->
+                if forallb outward r.rule_ask
+                then Saved
+                else Refused Asks_inward))
         | Native_none ->
           (match r.rule_writers with
            | [] -> Refused No_writers
@@ -903,3 +924,64 @@ let read_rules = function
 let route_of chat_gate = function
 | Run -> Proceed
 | Ask -> if chat_gate then Chat_ask else Gate_park
+
+type verification =
+| Slack_verification
+| Authority_snapshot
+
+type reviewer_status =
+| Authorized
+| Unauthorized
+| Verification_pending of verification
+| Obsolete
+
+type claim_purpose =
+| Answer_waiter
+| Retire_waiter
+
+type review_plan =
+| Decline_reviewer
+| Defer_review
+| Consult_timeout
+| Try_claim of claim_purpose
+
+(** val plan_review : reviewer_status option -> review_plan **)
+
+let plan_review = function
+| Some r ->
+  (match r with
+   | Authorized -> Try_claim Answer_waiter
+   | Unauthorized -> Decline_reviewer
+   | Verification_pending _ -> Defer_review
+   | Obsolete -> Try_claim Retire_waiter)
+| None -> Consult_timeout
+
+(** val may_take_waiter : review_plan -> bool -> bool **)
+
+let may_take_waiter plan same_waiter =
+  match plan with
+  | Decline_reviewer -> false
+  | Defer_review -> false
+  | Consult_timeout -> false
+  | Try_claim _ -> same_waiter
+
+type connector_selection =
+| No_connector_cable
+| All_channel_writers
+| Selected_writers of standing list
+
+type connector_choice =
+| Ordinary_route
+| Path_required
+| Test_gate
+
+(** val choose_connector :
+    bool -> connector_selection -> standing -> connector_choice **)
+
+let choose_connector required selection writer =
+  let missing = if required then Path_required else Ordinary_route in
+  (match selection with
+   | No_connector_cable -> missing
+   | All_channel_writers -> Test_gate
+   | Selected_writers writers ->
+     if mem_standing writers writer then Test_gate else missing)

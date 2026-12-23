@@ -39,6 +39,7 @@ let linked ?(link_id = first) ?(user_id = alice_id) ?(team_id = team) ?(slack_us
 let unlinked ?(link_id = first) () = E.Unlinked { link_id }
 
 let refusal_name : S.refusal -> string = function
+  | S.Owner_registration_refused -> "owner refused"
   | S.Link_id_used id -> "id used " ^ Slack_link_id.to_string id
   | S.Account_already_linked id -> "account linked by " ^ Slack_link_id.to_string id
   | S.Linked_for_another { author; user_id } ->
@@ -51,13 +52,13 @@ let refusal_name : S.refusal -> string = function
 ;;
 
 let apply_ok ?(author = alice) t event =
-  match S.apply t ~author ~is_active event with
+  match S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active event with
   | Ok t -> t
   | Error refusal -> Alcotest.failf "refused: %s" (refusal_name refusal)
 ;;
 
 let check_refused label ?(author = alice) t event expected =
-  match S.apply t ~author ~is_active event with
+  match S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active event with
   | Ok _ -> Alcotest.failf "%s: the event was taken" label
   | Error refusal -> Alcotest.(check string) label expected (refusal_name refusal)
 ;;
@@ -214,11 +215,38 @@ let an_unlink_is_refused () =
   check_refused "twice, by another person" ~author:bob t (unlinked ()) "not linked link-1"
 ;;
 
+let first_manager_owns_this_keeper () =
+  let luna = get (Engine_name.of_string "luna") and sol = get (Engine_name.of_string "sol") in
+  let register ?(allowed = true) t author user_id link_id slack_user_id engine_name =
+    S.apply t ~record_hash:Authz_record.Hash.genesis ~author ~is_active ~manager:(fun _ _ -> allowed)
+      (E.Registered
+         { engine_name; app_id = get (Slack_app_id.of_string "A1"); user_id; link_id
+         ; team_id = team; slack_user_id })
+  in
+  let refused label result =
+    Alcotest.(check bool) label true (result = Error S.Owner_registration_refused)
+  in
+  refused "not a manager" (register ~allowed:false S.empty alice alice_id first slack_alice luna);
+  let state = get (register S.empty alice alice_id first slack_alice luna) in
+  refused "second manager" (register state bob bob_id second slack_bob luna);
+  refused "another Slack identity" (register state alice alice_id second slack_bob luna);
+  let state = get (register state bob bob_id second slack_bob sol) in
+  let state = apply_ok state (unlinked ()) in
+  refused "unlink never transfers ownership" (register state bob bob_id second slack_bob luna);
+  let state = get (register state alice alice_id third slack_alice luna) in
+  let owner engine =
+    Option.map (fun ((b : S.binding), _) -> Slack_link_id.to_string b.link_id) (S.registration state engine)
+  in
+  Alcotest.(check (option string)) "reauthenticated" (Some "link-3") (owner luna);
+  Alcotest.(check (option string)) "independent" (Some "link-2") (owner sol)
+;;
+
 let () =
   Alcotest.run
     "authz_slack_link_state"
     [ ( "link"
-      , [ Alcotest.test_case "a person links their accounts" `Quick a_person_links_their_slack_accounts
+      , [ Alcotest.test_case "first manager by Keeper" `Quick first_manager_owns_this_keeper
+        ; Alcotest.test_case "a person links their accounts" `Quick a_person_links_their_slack_accounts
         ; Alcotest.test_case "one live link per account" `Quick a_slack_account_has_one_live_link
         ; Alcotest.test_case "an id is never reused" `Quick a_link_id_is_never_reused
         ; Alcotest.test_case "refused for its author" `Quick a_link_is_refused_for_its_author

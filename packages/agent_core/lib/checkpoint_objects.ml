@@ -1420,7 +1420,7 @@ let tail_turns ~read_object ~from (history : history) =
     }
   in
   let from_first after =
-    { base = { base_messages = 0; base_chain = chain_start }
+    { base = whole
     ; before_segment = None
     ; before_turns = []
     ; segment_turns = None
@@ -1723,6 +1723,12 @@ let after_proven proof messages =
 ;;
 
 let covers proof (cp : Checkpoint_types.t) = Option.is_some (after_proven proof cp.messages)
+
+let messages_after proof (cp : Checkpoint_types.t) =
+  after_proven proof cp.messages
+  |> Option.map (fun newer ->
+    { base_messages = proof_message_count proof; base_chain = proof.proof_chain }, newer)
+;;
 
 (* The content digest of a head with [cp]'s header whose history is [chain]
    stepped over [messages]: only those messages are encoded. *)

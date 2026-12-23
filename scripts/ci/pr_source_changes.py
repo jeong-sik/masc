@@ -83,7 +83,7 @@ CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_sourc
 # the endings it names. Each imports what those modules import.
 ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
                  "addons/trpg-table/campaigns.py", "addons/trpg-table/endings.py", "addons/trpg-table/rounds.py",
-                 "addons/records.py")
+                 "addons/records.py", "addons/protocol.py")
 ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and

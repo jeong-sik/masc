@@ -19,12 +19,12 @@ import {
 import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
   isGateConnectorNamesRead,
   isGateConnectorsRead,
-  parseGateConnectorsGraphqlRequest,
 } from '../../test-support/gate-connectors-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
@@ -190,6 +190,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     check: (body: unknown) => Promise<Response>,
     records: (path: string) => Response,
     connectors = () => jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS)),
+    mutate?: (path: string, body: unknown) => Response,
   ) {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
@@ -198,11 +199,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         expect(init?.method).toBe('POST')
         return check(JSON.parse(String(init?.body)))
       }
+      if (mutate && init?.method === 'POST') return mutate(url.pathname + url.search, JSON.parse(String(init.body)))
       if (url.pathname.startsWith('/api/v1/external-activity')) return records(url.pathname)
       if (isKeepersRosterGqlUrl(url.pathname + url.search)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (url.pathname.endsWith('/status')) return jsonResponse({ recent_audit: [] })
       if (isGateConnectorNamesRead(url.pathname + url.search)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(gqlGateConnectorNamesEnvelope({
           connectorId: String(req?.vars.connector ?? 'slack'),
           scope: String(req?.vars.scope ?? 'CHANNEL'),
@@ -242,6 +244,45 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(records).toHaveBeenCalledWith('/api/v1/external-activity/latest')
     expect(view.getByRole('link', { name: '연결 추가' }).getAttribute('href')).toContain('setup=add')
     expect(check).not.toHaveBeenCalled()
+  })
+
+  it('shows a missing supplemental file on the confirmed answer and its issue link', async () => {
+    authSession.value = makeSignedInSession()
+    const reply = { ...record, kind: 'reply', state: 'confirmed', uploads: [
+      { count: 2, state: 'confirmed', required: true, remote_ids: ['598'] },
+      { count: 1, state: 'not_sent', required: false },
+    ] }
+    const older = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'not_sent' }
+    wireChecks(async () => jsonResponse({}, 404), () => latest([reply, older]))
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
+    for (const slot of ['outbound', 'issue']) {
+      const link = panel.querySelector(`[data-slot="${slot}"] a`)
+      expect(link?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + reply.id)
+      expect(link?.textContent).toContain('답변 확인 · 첨부 누락')
+      expect(link?.getAttribute('aria-label')).toContain('첨부 누락')
+    }
+  })
+
+  it('links a successful Slack post and an earlier reply with an unconfirmed file in personal history', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const slack = { ...record, service: 'slack', tenant_id: 'T0123ABC', state: 'confirmed' }
+    const post = { ...slack, kind: 'post',
+      uploads: [{ count: 1, state: 'confirmed', required: true, remote_ids: ['F123'] }] }
+    const reply = { ...slack, id: 'b'.repeat(64), ts: 400, kind: 'reply',
+      uploads: [{ count: 2, state: 'unconfirmed', required: false }] }
+    const records = vi.fn(() => latest([post, reply]))
+    wireChecks(async () => jsonResponse({}, 404), records)
+    const view = render(html`<${ConnectorsPanel} connector="slack" />`)
+    const panel = await view.findByRole('region', { name: 'Slack 수발신' })
+    await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
+    expect(records).toHaveBeenCalledExactlyOnceWith('/api/v1/external-activity/mine/latest')
+    expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href'))
+      .toBe('#/keepers?view=connectors&receipt=' + post.id + '&scope=personal')
+    const issue = panel.querySelector('[data-slot="issue"] a')
+    expect(issue?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + reply.id + '&scope=personal')
+    expect(issue?.textContent).toContain('답변 확인 · 첨부 미확인')
   })
 
   it('retries activity on refresh even when connector status remains unavailable', async () => {
@@ -429,7 +470,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(triggerPolicyLabelKo('mention_or_thread')).toBe('@멘션 + 스레드')
     expect(triggerPolicyLabelKo('mention_only')).toBe('@멘션만')
     expect(triggerPolicyLabelKo('all')).toBe('모든 글')
-    expect(triggerPolicyLabelKo('user_only:U0123ABC')).toBe('지정 관리자만 (U0123ABC)')
+    expect(triggerPolicyLabelKo('user_only:U0123ABC')).toBe('지정 사용자만 (U0123ABC)')
     expect(triggerPolicyLabelKo('custom_policy')).toBe('custom_policy')
     expect(triggerPolicyLabelKo(null)).toBe('미설정')
   })
@@ -450,7 +491,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -514,7 +555,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -832,6 +873,40 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(document.activeElement).toBe(view.getByRole('heading', { level: 1 }))
   })
 
+  it('resolves Discord audit names only for the exact target and distinguishes an unbound padded ID', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGateConnectorsRead(url)) return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
+      if (isGateConnectorNamesRead(url)) {
+        const scope = String(parseGraphqlRequest(input)?.vars.scope)
+        return jsonResponse(gqlGateConnectorNamesEnvelope({
+          connectorId: 'discord', scope,
+          mappings: scope === 'CHANNEL' ? [{ id: '123', name: 'engineering' }] : [],
+        }))
+      }
+      if (url.startsWith('/api/v1/gate/connector/status')) {
+        return jsonResponse({
+          channel: 'discord',
+          recent_audit: [
+            { action: 'bind', channel_id: '123', guild_id: '', keeper_name: 'sol' },
+            { action: 'unbind', channel_id: '123\u00a0', guild_id: '', keeper_name: 'sol' },
+          ],
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    fireEvent.click(await view.findByTestId('discord-subtab-audit'))
+    await waitFor(() => {
+      const [bound, removed] = view.getAllByTestId('discord-audit-row')
+      expect(bound?.textContent).toContain('#engineering')
+      expect(removed?.textContent).not.toContain('#engineering')
+      expect(removed?.textContent).toContain('123\\u00a0')
+    })
+  })
+
   it('decodes connector audit logs safely and paginates directory names with strict lexical ordering', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
 
@@ -875,7 +950,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         })
       }
       if (isGateConnectorNamesRead(String(input))) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
         if (after === null) {
           return jsonResponse(
@@ -1001,7 +1076,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'discord'),
@@ -1275,7 +1350,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: 'discord',
@@ -1306,6 +1381,57 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     if (!readable) expect(tile.textContent).not.toContain('0개')
   })
 
+  it('unbinds only the selected stored Discord target when the same Keeper also owns its trimmed ID', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    const stored = '123\u00a0'
+    const targets = ['123', stored].map(target_id => ({
+      target_kind: 'channel', target_id, keeper_name: 'sol', trigger: null, unmentioned: 'passive',
+    }))
+    const mutate = vi.fn(() => jsonResponse({ ok: true }))
+    wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
+      SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, configured_targets: targets } : row),
+    )), mutate)
+
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const [canonical, padded] = await view.findAllByTestId('discord-unbind-btn')
+    expect(canonical!.getAttribute('aria-label')).not.toEqual(padded!.getAttribute('aria-label'))
+    fireEvent.click(padded!)
+    await waitFor(() => expect(mutate).toHaveBeenCalledWith('/api/v1/gate/connector/unbind?name=discord', {
+      target_kind: 'channel', target_id: stored, keeper_name: 'sol',
+    }))
+    expect(mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['user_only:123 ', 'user_only:123\u00a0', 'user_only:   '])(
+    'shows an invalid persisted Discord policy %j and writes a correction directly',
+    async (stored) => {
+      authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+      let policy = stored
+      const mutate = vi.fn(() => {
+        policy = 'user_only:123'
+        return jsonResponse({ ok: true })
+      })
+      wireChecks(async () => jsonResponse({}, 404), () => latest([]), () => jsonResponse(gqlGateConnectorsEnvelope(
+        SAMPLE_CONNECTORS.map(row => row.connector_id === 'discord' ? { ...row, trigger_policy: policy } : row),
+      )), mutate)
+
+      const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+      await view.findByTestId('connector-policy-invalid-stored-user')
+      const input = view.getByTestId('policy-operator-id-input') as HTMLInputElement
+      const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+      expect(save.disabled).toBe(input.value === '')
+      fireEvent.change(input, { target: { value: '123' } })
+      expect(save.disabled).toBe(false)
+      fireEvent.click(save)
+      await waitFor(() => expect(mutate).toHaveBeenCalledWith('/api/v1/runtime/params/set', {
+        param_key: 'discord.trigger_policy', value: 'user_only:123',
+      }))
+      await waitFor(() => expect(view.queryByTestId('connector-policy-invalid-stored-user')).toBeNull())
+      expect(save.disabled).toBe(true)
+      expect(mutate).toHaveBeenCalledTimes(1)
+    },
+  )
+
   it('invalidates shared data without reloading a closed panel after Discord unbinds', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
     resetRouterForTests('/settings/connectors?connector=discord')
@@ -1325,7 +1451,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input)
+        const req = parseGraphqlRequest(input)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: 'discord',
@@ -1370,7 +1496,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         ] }))
       }
       if (isGateConnectorNamesRead(url)) {
-        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const req = parseGraphqlRequest(input, init)
         return jsonResponse(
           gqlGateConnectorNamesEnvelope({
             connectorId: String(req?.vars.connector ?? 'slack'),
@@ -1418,7 +1544,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(summary.textContent).toContain('Google Drive')
     expect(summary.textContent).toContain('켜짐 2명')
     const identityRead = vi.mocked(globalThis.fetch).mock.calls
-      .map(([request, init]) => parseGateConnectorsGraphqlRequest(request, init))
+      .map(([request, init]) => parseGraphqlRequest(request, init))
       .find(item => item?.op === 'KeeperIdentityConnectionsQuery')
     expect(identityRead?.vars.keepers).toEqual(['jeongsik-docs', 'sangsu'])
     expect(summary.textContent).toContain('Google Docs')

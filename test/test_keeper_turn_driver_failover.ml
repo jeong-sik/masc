@@ -394,7 +394,7 @@ let runtime_toml_media_lane_with_global_outside =
 default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
@@ -422,9 +422,6 @@ steps = [
   { service = "primary", model = "text_model" },
   { service = "lanevision", model = "vision_model" },
 ]
-
-[runtime.orders.outsidevision]
-steps = [{ service = "outsidevision", model = "vision_model" }]
 
 [runtime.services.primary.models.text_model]
 max-context = 200000
@@ -456,7 +453,7 @@ let runtime_toml_media_lane_with_two_vision_candidates =
 default = "main"
 
 [runtime.media]
-vision_reader = "outsidevision.vision_model"
+vision_reader = { service = "outsidevision", model = "vision_model" }
 
 [providers.primary]
 display-name = "Primary Provider"
@@ -491,9 +488,6 @@ steps = [
   { service = "lanevision", model = "vision_model" },
   { service = "backupvision", model = "vision_model" },
 ]
-
-[runtime.orders.outsidevision]
-steps = [{ service = "outsidevision", model = "vision_model" }]
 
 [runtime.services.primary.models.text_model]
 max-context = 200000
@@ -828,12 +822,9 @@ let test_only_an_operator_turn_spills () =
           ; stored_scope = Authz_types.Authorization_scope.all
           ; pat = Authz_types.Pat_binding.Not_pat
           }));
-  Alcotest.(check string) "a guest walk a person's Keeper hosts" "own_assignment_only"
+  Alcotest.(check string) "a guest's turn of a person's Keeper" "own_assignment_only"
     (spill_name
-       (Driver.Guest_walk
-          (Driver.Person_host { owner; keeper_id; engine_name = "person-keeper" })));
-  Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
-    (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
+       (Driver.Person_keeper_guest_turn { owner; keeper_id; engine_name = "person-keeper" }));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
     (spill_name Driver.One_shot_walk)
 

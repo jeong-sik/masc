@@ -21,7 +21,7 @@ let candidate ~co_inputs ~identity ~message (checkpoint : Agent_core.Checkpoint.
           | Error error -> Error (Keeper_approval_input_admission.error_to_string error)))
       (Ok checkpoint) ((identity, message) :: co_inputs)
 
-let admit ?(co_inputs = []) ~session_dir ~identity ~message (fallback : Agent_core.Checkpoint.t) =
+let admit ?(co_inputs = []) ~keeper_name ~session_dir ~identity ~message (fallback : Agent_core.Checkpoint.t) =
   match Keeper_checkpoint_store.load_agent_core_with_ref
           ~session_dir ~session_id:fallback.session_id with
   | Ok (current, reference) ->
@@ -30,14 +30,14 @@ let admit ?(co_inputs = []) ~session_dir ~identity ~message (fallback : Agent_co
      | Error _ as error -> error
      | Ok checkpoint ->
        Keeper_checkpoint_store.save_agent_core_if_source
-         ~session_dir ~expected_source_ref:reference
+         ~keeper_name ~session_dir ~expected_source_ref:reference
          ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
        |> installed checkpoint)
   | Error Keeper_checkpoint_store.Ref_not_found ->
     (match candidate ~co_inputs ~identity ~message fallback with
      | Error _ as error -> error
      | Ok checkpoint ->
-       Keeper_checkpoint_store.save_agent_core_if_absent ~session_dir
+       Keeper_checkpoint_store.save_agent_core_if_absent ~keeper_name ~session_dir
          ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
        |> installed checkpoint)
   | Error (Keeper_checkpoint_store.Ref_read_failed _)

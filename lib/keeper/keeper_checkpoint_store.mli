@@ -652,6 +652,13 @@ type prefix_error =
 
 val prefix_error_to_string : prefix_error -> string
 
+(** The proof the turn's last load for a save, or its last save, kept for the
+    whole history of [checkpoint]'s session. It proves [checkpoint] only when
+    it covers it ({!Agent_core.Checkpoint_objects.covers}): the caller asks,
+    since the answer compares every message. Nothing is read. *)
+val whole_history_proof :
+  session_dir:string -> Agent_core.Checkpoint.t -> Agent_core.Checkpoint_objects.proof option
+
 (** [value_shows_prefix ~session_dir checkpoint ~messages ~chain]: [true]
     when the turn's kept proof of the whole history covers [checkpoint] and
     the stored bytes it read give [chain] over the first [messages] messages,
@@ -878,8 +885,13 @@ val require_confirmed_installation : checkpoint_installation ->
     Observer, release-lock, and unwind failures after durable commit remain
     typed [auxiliary] facts beside the exact installed reference; they
     never become install failures or retry signals. An exception before commit
-    is re-raised with its original raw backtrace. *)
+    is re-raised with its original raw backtrace.
+
+    [keeper_name] names the Keeper whose turn goes on from [candidate]. The
+    turn then holds the installed head's messages, so their proof is kept for
+    its next save, as {!save_agent_core_for_keeper} keeps one. *)
 val save_agent_core_if_source :
+  ?keeper_name:string ->
   session_dir:string ->
   expected_source_ref:Keeper_checkpoint_ref.t ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
@@ -891,6 +903,7 @@ val save_agent_core_if_source :
     [Source_changed]; corrupt/unreadable existing bytes are never overwritten.
     Installation and durability semantics match [save_agent_core_if_source]. *)
 val save_agent_core_if_absent :
+  ?keeper_name:string ->
   session_dir:string ->
   boundary:Agent_core.Checkpoint_objects.boundary ->
   Agent_core.Checkpoint.t ->

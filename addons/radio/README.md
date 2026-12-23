@@ -209,7 +209,7 @@ participating Keepers through Patchbay cables.
   For the next scripted `radio_speak`, optionally send a private `self_review`
   with the chosen line's `voice_segment_id`, an `observation` about what the
   line or reply revealed and a `change` explaining what to keep or adjust. Each note is one line
-  of up to 240 characters. On `stale_self_review` read the current lines again.
+  of up to 2,000 characters. On `stale_self_review` read the current lines again.
   Omit it for ad libs and openings. Retrying the same pending script with a
   different note preserves the original receipt and note.
   The editor compares `history[0].copy.self_review` against the referenced
@@ -1273,11 +1273,21 @@ Run a report from the same package revision when judging a recorded run.
 ### Recording search and selection binary
 
 Pass `--recording <path to masc-radio-recording>` when publishing (or starting
-the worker directly) to pin the Rocq-proved `masc-radio-recording` executable
-used for recording search planning and candidate selection. When omitted, the
-worker discovers `masc-radio-recording` on `PATH` and falls back to its built-in
-Python matcher if the binary is unavailable or stops answering. `/health`
-reports whether the recording decider is active via `"recording_decider"`.
+the worker directly) to pin the `masc-radio-recording` executable. When omitted,
+the worker looks for it on `PATH`. Its verdict is code extracted from Rocq. The
+part that reads a title, such as finding the mark of a live or karaoke version,
+is handwritten OCaml.
+
+The program plans the catalogue searches for a YouTube track and says which
+Apple Music or Spotify result is the same recording. It also picks the song of
+an Apple Music storefront. Nothing takes its place while it is missing or does
+not answer: a search that loses an answer adds no recording to the track and is
+tried again after 15 minutes, and a storefront is asked about again at the next
+request. Two choices need no answer from it: a result with the same ISRC, and
+the YouTube upload of an Apple Music or Spotify track.
+
+The worker starts the program with itself and logs an error if it cannot run.
+`/health` says whether it runs, under `"recording_decider"`.
 
 ### Waiting for station material
 

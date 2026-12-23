@@ -37,6 +37,7 @@ let checkpoint ?(working_context = Some (`Assoc [])) messages =
 
 
 let unwrap = function Ok value -> value | Error _ -> failwith "unexpected error"
+let keeper_name = "approval-keeper"
 let input = Agent_core.Types.user_msg "Approval settled; effect receipt is durable."
 let identity fingerprint = Admission.identity ~approval_id:"approval-a" ~evidence_fingerprint:fingerprint |> unwrap
 let prepare ?(fingerprint = "receipt-a") checkpoint =
@@ -126,7 +127,7 @@ let with_directory f =
 let durable_restart () = with_directory (fun root ->
   let session_dir = Filename.concat root "session" in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit
-    ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
+    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
   let first = admit (checkpoint []) in
   let b = Agent_core.Types.user_msg "B progressed after approval input" in
   let newer = { first with messages = first.messages @ [b]; turn_count = 3 } in
@@ -159,7 +160,7 @@ let interrupted_tool_then_approval () = with_directory (fun root ->
   let request = Agent_core.Types.make_message ~role:Assistant
     [ToolUse { id = "interrupted-call"; name = "read"; input = `Assoc [] }] in
   let after = Masc.Keeper_approval_input_checkpoint.admit
-    ~session_dir ~identity:(identity "receipt-a") ~message:input (checkpoint [request]) |> unwrap in
+    ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input (checkpoint [request]) |> unwrap in
   (match after.messages with
    | first :: result :: approval :: [] ->
      Alcotest.(check bool) "original request preserved" true (first = request);
@@ -200,7 +201,7 @@ let gate_and_answer_co_admission () = with_directory (fun root ->
       ~evidence_fingerprint:"answer-v1" |> unwrap in
   let co_inputs = [ask_identity, answer] in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit ~co_inputs
-      ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
+      ~keeper_name ~session_dir ~identity:(identity "receipt-a") ~message:input cp |> unwrap in
   let first = admit (checkpoint []) in
   Alcotest.(check int) "Gate and Ask committed together, distinct typed identities" 2
     (List.length first.messages);
@@ -221,13 +222,13 @@ let gate_and_answer_co_admission () = with_directory (fun root ->
   let second_identity = Admission.answered_ask_identity ~ask_id:"new-ask"
       ~evidence_fingerprint:"answer-v2" |> unwrap in
   let after = Masc.Keeper_approval_input_checkpoint.admit
-      ~co_inputs:[second_identity, second] ~session_dir
+      ~co_inputs:[second_identity, second] ~keeper_name ~session_dir
       ~identity:(identity "receipt-a") ~message:input (checkpoint []) |> unwrap in
   Alcotest.(check int) "already admitted Gate admits new Ask once" 13 (List.length after.messages);
   let conflict = Admission.answered_ask_identity ~ask_id:"approval-a"
       ~evidence_fingerprint:"different-answer" |> unwrap in
   (match Masc.Keeper_approval_input_checkpoint.admit ~co_inputs:[conflict, second]
-      ~session_dir ~identity:(Admission.identity ~approval_id:"new-gate" ~evidence_fingerprint:"receipt-new" |> unwrap) ~message:input after with
+      ~keeper_name ~session_dir ~identity:(Admission.identity ~approval_id:"new-gate" ~evidence_fingerprint:"receipt-new" |> unwrap) ~message:input after with
    | Error _ -> () | Ok _ -> Alcotest.fail "conflicting co-input was accepted");
   let unchanged = Masc.Keeper_checkpoint_store.load_agent_core
       ~session_dir ~session_id:after.session_id |> unwrap in
@@ -419,7 +420,7 @@ let batched_replay_admission () = with_directory (fun root ->
     (first_identity = second_identity);
   let original = Agent_core.Types.user_msg "Original conversation" in
   let admit cp = Masc.Keeper_approval_input_checkpoint.admit
-    ~session_dir ~identity:first_identity ~message:first_message ~co_inputs:[ second ] cp
+    ~keeper_name ~session_dir ~identity:first_identity ~message:first_message ~co_inputs:[ second ] cp
     |> unwrap in
   let initial = admit (checkpoint [ original ]) in
   Alcotest.(check int) "original conversation plus both approval inputs" 3

@@ -2514,7 +2514,7 @@ let test_only_current_chat_child_can_claim use_retired =
     | Ok (Some _) -> Owner.Operation_succeeded {outcome_ref="current-chat-child"}
     | Ok None | Error _ ->
       Owner.Operation_failed {kind=Chat_operation.No_queued_operation;
-        detail="lost the selected row";outcome_ref=None}
+        detail="lost the selected row";issue = None; outcome_ref=None}
   in
   let name = if use_retired then "retired-chat-child" else "manual-chat-claim" in
   let owner =
@@ -2561,13 +2561,13 @@ let test_operation_executor_claims_latest_input_and_drains_fifo () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None ->
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "missing FIFO head"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       seen_inputs := operation.input :: !seen_inputs;
@@ -2785,7 +2785,7 @@ let test_operation_executor_exception_is_terminal_and_next_runs () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (operation : Chat_operation.t)) ->
@@ -2848,7 +2848,7 @@ let test_operator_interrupt_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3439,7 +3439,7 @@ let test_second_stop_during_teardown_still_signals () =
     Owner.Operation_failed
       { kind = Chat_operation.Turn_cancelled
       ; detail = Keeper_registry_types.operator_interrupt_detail
-      ; outcome_ref = None
+      ; issue = None; outcome_ref = None
       }
   in
   let owner = owner_ok (start_owner_with_executor ~sw
@@ -3515,7 +3515,7 @@ let run_observed_control_with_request_owned_stalled_http ~interactive =
     (* Mirror execute_keeper_stream_tool_streaming: an inner interruption can
        become a returned failure while the outer request waits for children. *)
     Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-      detail=Keeper_registry_types.operator_interrupt_detail;outcome_ref=None})
+      detail=Keeper_registry_types.operator_interrupt_detail;issue = None; outcome_ref=None})
   in
   let owner = owner_ok (start_owner_with_executor ~sw:outer
     ~store:{replace=(fun _ -> Ok ());remove=(fun _ -> Ok ())}
@@ -3595,7 +3595,7 @@ let test_operator_interrupt_combined_shape_settles_as_typed_cancel () =
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok None -> failwith "missing FIFO head"
     | Ok (Some (_ : Chat_operation.t)) ->
@@ -3721,7 +3721,7 @@ let test_pause_rechecks_pending_claim_admission () =
       Owner.Operation_failed
         { kind = Chat_operation.No_queued_operation
         ; detail = "pause closed chat-operation admission"
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Ok (Some (operation : Chat_operation.t)) ->
       Owner.Operation_failed
@@ -3729,13 +3729,13 @@ let test_pause_rechecks_pending_claim_admission () =
         ; detail =
             "paused owner incorrectly claimed "
             ^ Chat_operation.Operation_id.to_string operation.operation_id
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
     | Error error ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable
         ; detail = Owner.error_to_string error
-        ; outcome_ref = None
+        ; issue = None; outcome_ref = None
         }
   in
   let owner =
@@ -4096,12 +4096,12 @@ let test_a_failed_claim_closes_the_inherited_call_and_the_next_operation_runs ()
         Owner.Operation_failed
           { kind = Chat_operation.Turn_exception
           ; detail = "the inherited call's journal could not be read"
-          ; outcome_ref = None })
+          ; issue = None; outcome_ref = None })
       else Owner.Operation_succeeded { outcome_ref = "next" }
     | Ok (Some _), None | Ok None, _ | Error _, _ ->
       Owner.Operation_failed
         { kind = Chat_operation.Store_unavailable; detail = "claim did not yield an operation"
-        ; outcome_ref = None }
+        ; issue = None; outcome_ref = None }
   in
   let owner =
     Owner.start ~base_path:(Filename.dirname path) ~sw
@@ -4480,7 +4480,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
        let member_journal = Keeper_chat_event_log.open_journal ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id () in
        (match Keeper_chat_event_log.append_result member_journal ~seq:0 ~ts:9.0
-           (Keeper_chat_events.Event_error { message = "previous segment failure" }) with
+           (Keeper_chat_events.event_error "previous segment failure") with
         | Ok () -> () | Error detail -> fail detail);
        let member_path = Keeper_chat_event_log.journal_path ~base_dir:base_path
            ~keeper_name ~operation_id:member_operation_id in
@@ -4504,7 +4504,7 @@ let test_registry_start_leaves_a_failure_row_for_a_restart_interrupted_request (
         | Ok entries ->
           (match List.rev entries with
            | { Keeper_chat_event_log.event =
-                 Keeper_chat_events.Event_error { message }
+                 Keeper_chat_events.Event_error { message; _ }
              ; _ } :: _ ->
              check string "the journal ends with the restart cause"
                "the server restarted before this request finished." message;
@@ -6434,21 +6434,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
                ~config
                ~caller:"agent-operation-caller"
                (`Assoc [ "operations", `List [] ])));
-       let listed =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check bool "agent list reads queued operations" true
-         (Tool_result.is_success listed);
-       check int "agent list has one operation" 1
-         Yojson.Safe.Util.(Tool_result.data listed |> to_list |> List.length);
-       check bool "agent list keeps the queued input" true
-         (match Tool_result.data listed with
-          | `List [ `Assoc fields ] -> List.mem_assoc "input" fields
-          | _ -> false);
-       (* A caller that has not submitted yet reads the same queue first, and a
+       (* A caller that has not submitted yet reads the queue first, and a
           name the inventory does not hold answers with a reason, not facts. *)
        let read_targets extra =
          let args = `Assoc
@@ -6601,14 +6587,6 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        check string "agent cancel is terminal" "Cancelled"
          Yojson.Safe.Util.(Tool_result.data cancelled |> member "state" |> to_string);
        check_cancel_refused "Cancelled";
-       let listed_after_cancel =
-         Keeper_tool_surface_ops.keeper_delegate_list_body
-           ~config
-           ~caller:"agent-operation-caller"
-           (`Assoc [ "target", target ])
-       in
-       check int "cancelled operation leaves queued list" 0
-         Yojson.Safe.Util.(Tool_result.data listed_after_cancel |> to_list |> List.length);
        (* A Keeper that delegates is answered on its own event queue and woken
           for it, so a still-pending answer says so in the result it reads.
           The caller above watches a screen and is not told it. *)
@@ -6995,6 +6973,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
        let delivery : Gate_keeper_backend.connector_delivery =
          { continuation_channel = continuation
          ; fork_candidate = None
+         ; mention_source = Gate_keeper_backend.Recorded_mentions
+             (Keeper_lane_mentions.mention_ids_of_content "hello @teammate")
          ; surface =
              Surface_ref.Discord
                { guild_id = Some "guild-1"
@@ -7009,7 +6989,7 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          ; workspace_id = Some "guild-1"
          }
        in
-       let submit content =
+       let submit ?(delivery = delivery) ?(key = "discord-msg-message-1") content =
          Gate_keeper_backend.accept_connector
            ~delivery
            ~clock
@@ -7019,8 +6999,8 @@ let test_connector_submit_uses_owner_operation_idempotency () =
            ~channel_user_name:"User One"
            ~channel_workspace_id:"guild-1"
            ~keeper_name:meta.name
-           ~idempotency_key:"discord-msg-message-1"
-           ~metadata:[]
+           ~idempotency_key:key
+           ~metadata:[ "mentions_bound_keeper", "true" ]
            ~content
        in
        let accepted_request_id = function
@@ -7029,24 +7009,54 @@ let test_connector_submit_uses_owner_operation_idempotency () =
          | Keeper_error_result detail -> fail detail
          | Unavailable_result -> fail "owner unexpectedly unavailable"
        in
+       let display = "hello @teammate\n\n@caption" in
        check string
          "connector request id is operation id"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        check string
          "same connector retry deduplicates"
          "discord-msg-message-1"
-         (accepted_request_id (submit "hello"));
+         (accepted_request_id (submit display));
        (match submit "different" with
         | Gate_protocol.Keeper_error_result _ -> ()
         | Reply _ | Unavailable_result -> fail "different payload reused operation id");
-       let id = operation_id "discord-msg-message-1" in
-       match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name id with
-       | Ok (Some operation) ->
-         check bool "connector operation remains queued" true
-           (match operation.state with Chat_operation.Queued -> true | _ -> false)
-       | Ok None -> fail "connector operation disappeared"
-       | Error error -> fail (Owner_registry.command_error_to_string error))
+       let module Payload = Keeper_chat_operation_payload in
+       let queued_source key =
+         match Owner_registry.exact_operation ~base_path ~keeper_name:meta.name (operation_id key) with
+         | Ok (Some operation) ->
+           check bool "connector operation remains queued" true
+             (match operation.state with Chat_operation.Queued -> true | _ -> false);
+           (match Payload.source_of_json operation.source with
+            | Error detail -> fail detail
+            | Ok source -> source)
+         | Ok None -> fail "connector operation disappeared"
+         | Error error -> fail (Owner_registry.command_error_to_string error)
+       in
+       let key = "discord-msg-message-1" in
+       let source = queued_source key in
+       let names = List.map Keeper_identity.Keeper_id.to_string in
+       let expected = [ "connector-owner"; "teammate" ] in
+       check (list string) "queue carries authored and structured mentions" expected
+         (names source.extra_mentions);
+       let module Identity = Keeper_chat_delivery_identity in
+       let request = Identity.Request_id.of_string key |> Result.get_ok in
+       (match Keeper_chat_store.append_user_message_once ~base_dir:base_path ~keeper_name:meta.name
+                ~delivery_key:(Identity.Operation request) ~surface:source.surface ~content:display
+                ~mention_policy:(Payload.mention_policy source.surface) ~extra_mentions:source.extra_mentions () with
+        | Error detail -> fail detail
+        | Ok _ -> ());
+       (match Keeper_chat_store.load ~base_dir:base_path ~keeper_name:meta.name with
+        | [stored] ->
+          check string "queued rich content stays intact" display stored.content;
+          check (list string) "reading the row adds no caption mention" expected (names stored.mentions)
+        | _ -> fail "expected one persisted Discord message");
+       let key = "discord-msg-message-2" in
+       let delivery = { delivery with mention_source = Gate_keeper_backend.Message_body; external_message_id = Some "message-2" } in
+       check string "plain connector delivery accepted" key
+         (accepted_request_id (submit ~delivery ~key "hello @colleague"));
+       check (list string) "plain content still contributes mentions when no enrichment was provided"
+         [ "colleague"; "connector-owner" ] (names (queued_source key).extra_mentions))
 ;;
 
 let test_gate_dispatch_accepts_external_speaker_as_durable_operation () =
@@ -8098,7 +8108,7 @@ let test_run_next_revokes_an_unspent_claim () =
         Eio.Promise.await after_interrupt;
         Eio.Promise.resolve record_attempt (claim ()));
       Owner.Operation_failed {kind=Chat_operation.Turn_cancelled;
-        detail="interrupted before claim";outcome_ref=None})
+        detail="interrupted before claim";issue = None; outcome_ref=None})
     else (
       let row : Chat_operation.t = Option.get (owner_ok (claim ())) in
       order := Chat_operation.Operation_id.to_string row.operation_id :: !order;
@@ -8125,6 +8135,57 @@ let test_run_next_revokes_an_unspent_claim () =
   check (list string) "live children receive the priority and the original"
     ["kmsg-promoted";"kmsg-previous"] (List.rev !order)
 ;;
+
+(* The first executor has returned, but its adapter is still releasing.
+   A second ordinary chat must wait for that switch to finish. *)
+let test_next_chat_waits_for_child_release () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let releasing, mark_releasing = Eio.Promise.create () in
+  let finish, allow_finish = Eio.Promise.create () in
+  let settled, mark_settled = Eio.Promise.create () in
+  let released = ref false and second_started = ref None in
+  let first = "kmsg-release-first" and second = "kmsg-release-second" in
+  let execute ~sw:child_sw ~keeper_name:_ ~claim =
+    let after_release = !released in
+    let operation : Chat_operation.t = claim () |> owner_ok |> Option.get in
+    let id = Chat_operation.Operation_id.to_string operation.operation_id in
+    if String.equal id first then
+      Eio.Switch.on_release child_sw (fun () ->
+        Eio.Promise.resolve mark_releasing ();
+        Eio.Promise.await finish;
+        released := true)
+    else second_started := Some after_release;
+    Owner.Operation_succeeded { outcome_ref = id }
+  in
+  let on_execution_settled ~keeper_name:_ ~claimed_operation_id ~operations:_ ~execution =
+    if Option.equal Chat_operation.Operation_id.equal claimed_operation_id (Some (operation_id second))
+    then Eio.Promise.resolve mark_settled execution
+  in
+  let name = "chat-release" in
+  let owner =
+    start_owner_with_executor ~sw ~on_execution_settled
+      ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+      ~operation_executor:(Some execute) ~keeper_name:name
+      ~initial_meta:(Some (make_meta name)) () |> owner_ok
+  in
+  submit_message owner first;
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve allow_finish ()) (fun () ->
+    Eio.Promise.await releasing;
+    submit_message owner second;
+    let state id =
+      let row = Owner.exact_operation owner (operation_id id) |> owner_ok |> Option.get in
+      row.Chat_operation.state
+    in
+    match state first, state second with
+    | Chat_operation.Running _, Chat_operation.Queued -> ()
+    | _ -> fail "the second chat must remain queued while the first adapter releases");
+  (match Eio.Promise.await settled with
+   | Owner.Operation_succeeded { outcome_ref } -> check string "the next chat runs" second outcome_ref
+   | _ -> fail "the next chat did not finish successfully");
+  check (option bool) "child release precedes entry to the next executor" (Some true) !second_started
+;;
+
 
 let test_teardown_cannot_claim_work () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -8500,7 +8561,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
          | Error _ -> () | Ok _ -> fail "generic Config error gained preparation retry authority");
         if generic_failure then
           Owner.Operation_failed {kind=Chat_operation.Turn_exception;
-            detail=Agent_core.Error.to_string generic_config;outcome_ref=None}
+            detail=Agent_core.Error.to_string generic_config;issue = None; outcome_ref=None}
         else (
         Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit fault;
         let retained = Owner.wait_direct_preparation owner ~operation_id:id
@@ -8520,6 +8581,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
         (* This is the real stream projection that used to turn the rolled-back
            preparation wait into Owner.Operation_failed and erase original input. *)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
+          ~failure_issue:None
           ~operation_state ~pending_continuation
           ~outcome:(Some (Server_routes_http_keeper_stream.Failed
             {kind=Turn_failed;detail="typed preparation could not commit its wait"}))
@@ -9231,6 +9293,8 @@ let () =
             test_run_next_gives_chat_the_next_turn
         ; test_case "run-next revokes a protected claim before signaling" `Quick
             test_run_next_revokes_an_unspent_claim
+        ; test_case "a second chat waits for the first child switch to release" `Quick
+            test_next_chat_waits_for_child_release
         ; test_case "switch teardown cannot claim an operation" `Quick
             test_teardown_cannot_claim_work
         ; test_case

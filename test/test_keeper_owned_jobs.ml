@@ -918,7 +918,7 @@ let test_completion_delivery_failure_and_restart () =
   check bool "the wake carries original routing" true
     (Keeper_event_queue.continuation_channel_of_payload selection.source.payload = Some channel);
   check bool "actual single-source turn defaults route to the original conversation" true
-    (Masc.Keeper_unified_turn.continuation_channel_of_wake
+    (Masc.Keeper_unified_turn.continuation_channel_of_wake ~keeper_name:keeper
        (Masc.Keeper_registry.Woken [selection.source.payload]) = Some channel);
   let decoded = Keeper_event_queue.stimulus_of_yojson (Keeper_event_queue.stimulus_to_yojson selection.source)
     |> require "strict durable completion round trip" in

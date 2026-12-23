@@ -18,7 +18,7 @@ let to_json {completion;result} =
     "arguments", `Assoc ["job_id", `String (Store.Job_id.to_string completion.oj_job_id)]] in
   let fields = ["job_id", `String (Store.Job_id.to_string completion.oj_job_id);
     "source", Store.source_to_json completion.oj_source;
-    "channel", Keeper_continuation_channel.to_yojson completion.oj_channel;
+    "channel", Keeper_continuation_channel.public_yojson completion.oj_channel;
     "result_reference", reference] in
   match result with
   | Ok record -> `Assoc (fields @ ["result_available", `Bool true;"result", Store.result_json record])

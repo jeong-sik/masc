@@ -1,9 +1,20 @@
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../lib/format-time.ts'
 
-export function toolSeriesGqlBody(url: string | URL, calls = 0, failures = 0, deferred = 0, shiftSeconds = 0, until?: number) {
-  const raw = new URL(url, 'http://localhost').searchParams.get('variables')
-  if (!raw) throw new Error('Missing toolSeries variables')
-  const { sinceHours, bucket, utcOffsetMin } = JSON.parse(raw)
+type Variables = Record<string, unknown> | null | undefined
+
+export function modelWindow(variables: Variables) {
+  const { windowMinutes, bucketMinutes } = variables ?? {}
+  if (typeof windowMinutes !== 'number' || typeof bucketMinutes !== 'number') {
+    throw new Error('Expected the requested model window and bucket in minutes')
+  }
+  return { windowMinutes, bucketMinutes }
+}
+
+export function toolSeriesGqlBody(variables: Variables, calls = 0, failures = 0, deferred = 0, shiftSeconds = 0, until?: number) {
+  const { sinceHours, bucket, utcOffsetMin } = variables ?? {}
+  if (typeof sinceHours !== 'number' || typeof utcOffsetMin !== 'number' || (bucket !== 'HOUR' && bucket !== 'DAY')) {
+    throw new Error('Expected the requested tool series window, offset and bucket')
+  }
   const width = bucket === 'HOUR' ? SECONDS_PER_HOUR : SECONDS_PER_DAY
   const offset = utcOffsetMin * SECONDS_PER_MINUTE
   const span = sinceHours * SECONDS_PER_HOUR
@@ -35,9 +46,8 @@ export function toolSeriesGqlBody(url: string | URL, calls = 0, failures = 0, de
 }
 
 export function toolSeriesStreamBody(offset: number, calls: number, shiftSeconds: number, failures = 0, until?: number) {
-  const variables = JSON.stringify({ sinceHours: 24, bucket: 'HOUR', utcOffsetMin: offset })
-  const path = '/graphql?variables=' + encodeURIComponent(variables)
-  const { generatedAt, windowSince, buckets, total } = toolSeriesGqlBody(path, calls, failures, 0, shiftSeconds, until).data.toolSeries
+  const variables = { sinceHours: 24, bucket: 'HOUR', utcOffsetMin: offset }
+  const { generatedAt, windowSince, buckets, total } = toolSeriesGqlBody(variables, calls, failures, 0, shiftSeconds, until).data.toolSeries
   return {
     generated_at: generatedAt,
     tool: null,

@@ -95,7 +95,10 @@ let with_activity_scope scope request reqd use =
           denied ()
 
 type activity_kind = Traffic | Latest_traffic | Tool_decisions
-type traffic_selection = Visibility of External_activity.webhook_visibility | From_receipt of string
+type traffic_selection =
+  | Visibility of External_activity.webhook_visibility
+  | From_receipt of string
+  | Full_message of string
 
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
@@ -115,12 +118,16 @@ let activity scope kind state _actor request reqd =
         let base_path = config.base_path in
         let page = match kind with
           | Traffic ->
-              let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
+              let feed page =
+                let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
+                page
+                |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
+                |> Result.map (External_activity_message.enrich_page ~base_path)
+              in
               (match selection with
-               | Visibility webhooks -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
-               | From_receipt id -> A.from_receipt ~id ~base_path ~readers ~before)
-              |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
-              |> Result.map (External_activity_message.enrich_page ~base_path)
+               | Visibility webhooks -> feed (A.page_with_visibility ~webhooks ~base_path ~readers ~before)
+               | From_receipt id -> feed (A.from_receipt ~id ~base_path ~readers ~before)
+               | Full_message id -> External_activity_message.full_message ~id ~base_path ~readers)
           | Latest_traffic -> A.latest ~base_path ~readers
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
         match page with
@@ -140,7 +147,9 @@ let activity scope kind state _actor request reqd =
              | "hidden" -> parse before (Some (Visibility A.Hidden)) rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
-      parse None None (read_query request))
+      match read_query request with
+      | [ "message_for", [id] ] when kind = Traffic && id <> "" -> read (Full_message id) None
+      | query -> parse None None query)
 
 (* Fetch only on explicit expansion. The canonical fold resolves competing
    answers. Never echo free text, a responder's identity or a session id. *)

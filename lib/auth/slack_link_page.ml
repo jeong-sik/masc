@@ -23,6 +23,8 @@ let dashboard_path = "/dashboard#/account/slack"
 let return_path = function
   | T.Slack_link.Page -> page_path
   | T.Slack_link.Dashboard -> dashboard_path
+  | T.Slack_link.Keeper (name, _) ->
+    "/dashboard#/keepers/" ^ Uri.pct_encode (Authz_types.Engine_name.to_string name) ^ "/config?section=connections"
 ;;
 
 let html_type = "content-type", "text/html; charset=utf-8"
@@ -47,18 +49,38 @@ let formless_policy ~nonce ~script =
 ;;
 
 let refused ~back failure =
+  let title, heading, button, detail =
+    match back with
+    | T.Slack_link.Page | T.Slack_link.Dashboard ->
+      "Slack 계정 연결 실패", "Slack 계정을 연결하지 못했어요", "Slack 연결 화면으로",
+      Failure.sentence failure
+    | T.Slack_link.Keeper _ ->
+      (* A personal link may already be valid. Reconnecting it does not
+         change the Keeper's first registration. *)
+      let detail =
+        match failure with
+        | Failure.Not_allowed -> "이 Keeper의 관리 권한과 처음 등록한 Slack 계정을 확인해 주세요."
+        | Already_linked -> "이 Slack 계정의 기존 연결을 확인해 주세요."
+        | Not_finished -> "Slack 인증을 처음부터 다시 진행해 주세요."
+        | Bad_request | Keeper_app_unavailable | Keeper_login_unavailable | Workspace_differs
+        | Signed_out | Another_person | Several_sessions | Not_configured | Not_found
+        | Unlink_pending | Internal_error | Bad_gateway | Unavailable -> Failure.sentence failure
+      in
+      "Keeper의 Slack 주인 등록 실패", "이 Keeper의 Slack 주인 등록을 마치지 못했어요",
+      "Keeper 설정으로", detail
+  in
   let nonce = Csp_nonce.draw () in
   html
     ~status:(Failure.status failure)
     ~nonce
     ~policy:(formless_policy ~nonce ~script:false)
-    ~title:"Slack 계정 연결 실패"
+    ~title
     (R.card
-       [ "<h1>Slack 계정을 연결하지 못했어요</h1>"
-       ; "<p>" ^ Failure.sentence failure ^ "</p>"
+       [ "<h1>" ^ heading ^ "</h1>"
+       ; "<p>" ^ detail ^ "</p>"
        ; Printf.sprintf
-           "<p><a class=\"button primary block\" href=\"%s\">Slack 연결 화면으로</a></p>"
-           (R.escape (return_path back))
+           "<p><a class=\"button primary block\" href=\"%s\">%s</a></p>"
+           (R.escape (return_path back)) button
        ; "<ul class=\"notes\">"
        ; "<li>계속 안 되면 이 서버를 운영하는 사람에게 알려 주세요.</li>"
        ; "</ul>"
@@ -68,14 +90,19 @@ let refused ~back failure =
 (* The script reads the path from the link, so no request data is in the
    script, and a browser without scripts follows the link. *)
 let linked ~return_to =
+  let title, heading =
+    match return_to with
+    | T.Slack_link.Page | T.Slack_link.Dashboard -> "Slack 계정 연결 완료", "Slack 계정을 연결했어요"
+    | T.Slack_link.Keeper _ -> "Keeper의 Slack 주인 등록 완료", "이 Keeper의 Slack 주인 등록을 확인했어요"
+  in
   let nonce = Csp_nonce.draw () in
   html
     ~status:R.Ok_200
     ~nonce
     ~policy:(formless_policy ~nonce ~script:true)
-    ~title:"Slack 계정 연결 완료"
+    ~title
     (R.card
-       [ "<h1>Slack 계정을 연결했어요</h1>"
+       [ "<h1>" ^ heading ^ "</h1>"
        ; "<p>곧 이동해요. 이동하지 않으면 아래 단추를 눌러 주세요.</p>"
        ; Printf.sprintf
            "<p><a id=\"next\" class=\"button primary block\" href=\"%s\">계속하기</a></p>"
@@ -228,7 +255,7 @@ let page routes ~nonce =
            "\n"
            [ R.card
                [ "<h1>Slack 계정 연결</h1>"
-               ; "<p>Slack 계정을 내 계정에 연결하면, Slack에서 Keeper에게 말을 걸 때 내 계정으로 답해요.</p>"
+               ; "<p>Slack 계정을 내 계정에 연결합니다. Keeper 주인 인증은 해당 Keeper 설정에서 진행하세요.</p>"
                ; "<p id=\"none\" class=\"hint\">연결된 Slack 계정이 없어요.</p>"
                ; "<ul id=\"links\" class=\"notes\"></ul>"
                ; "<p><button id=\"connect\" type=\"button\" class=\"primary block\" hidden>Slack 계정 연결하기</button></p>"
@@ -236,7 +263,7 @@ let page routes ~nonce =
                ; "<p>위 버튼으로 연결되지 않는 워크스페이스라면, 코드를 받아 그 워크스페이스의 Keeper 앱에 DM으로 보내 주세요.</p>"
                ; "<p><button id=\"take-code\" type=\"button\" class=\"block\" hidden>연결 코드 받기</button></p>"
                ; "<div id=\"code-box\" hidden><p><code id=\"code\"></code></p>"
-               ; "<p class=\"hint\"><span id=\"code-until\"></span>까지 한 번 쓸 수 있어요. 이 코드를 남에게 주지 마세요. 받은 사람의 Slack 계정이 내 계정으로 Keeper에게 말하게 돼요.</p></div>"
+               ; "<p class=\"hint\"><span id=\"code-until\"></span>까지 한 번 쓸 수 있어요. 이 코드를 남에게 주지 마세요. 보낸 사람의 Slack 계정이 내 계정에 연결돼요. Keeper 사용 권한은 별도예요.</p></div>"
                ; "<p id=\"status\" class=\"hint\" role=\"status\"></p>"
                ]
            ; Printf.sprintf "<script %s>%s</script>" (Csp_nonce.attribute nonce) (script routes)

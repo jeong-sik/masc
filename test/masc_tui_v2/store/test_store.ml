@@ -639,7 +639,7 @@ let test_three_channel_separation () =
     (List.length m12.work.recent_decisions_24h);
   (* The fast approval of tool:ap-1 is still in flight. Its answer decides
      whether the item is resolved. *)
-  let tool_reply outcome =
+  let tool_result result =
     Msg.Http_reply
       {
         epoch = m12.epoch;
@@ -650,10 +650,36 @@ let test_three_channel_separation () =
               approval_id = "ap-1";
               attention_id = "tool:ap-1";
               decision = Wire_work.Tool_approve;
-              result = Ok outcome;
+              result;
             };
       }
   in
+  let tool_reply outcome = tool_result (Ok outcome) in
+  let review_refused status code =
+    let json = `Assoc [ "error", `String "refused"; "code", `String code ] in
+    let api_error =
+      match Wire_common.decode_api_error json with
+      | Ok error -> error
+      | Error message -> Alcotest.fail message
+    in
+    let err = Msg.Http_error { status; body = Yojson.Safe.to_string json; api_error = Some api_error } in
+    let refused, _ = Update.step ~now:t2 m12 (tool_result (Error err)) in
+    Alcotest.(check bool) "review refusal releases the submission" false
+      (Attention.is_in_flight ~id:"tool:ap-1" refused.attention);
+    Alcotest.(check int) "review refusal keeps the question" 2 (Attention.count refused.attention);
+    Alcotest.(check int) "review refusal records no decision" 1
+      (List.length refused.work.recent_decisions_24h);
+    match refused.toast with
+    | Some { level = Model.Toast_error; message; _ } ->
+        let ko = Say.resolve Say.Lang_ko message in
+        Alcotest.(check bool) "the refusal is localized" false
+          (String.equal ko (Say.resolve Say.Lang_en message));
+        ko
+    | _ -> Alcotest.fail "review refusal must produce an error"
+  in
+  let denied = review_refused 403 "tool_approval_reviewer_unauthorized" in
+  let pending = review_refused 503 "tool_approval_review_pending" in
+  Alcotest.(check bool) "unverified and unauthorized are distinct" false (String.equal denied pending);
   let m_unclaimed, cmds_unclaimed =
     Update.step ~now:t2 m12 (tool_reply Wire_work.Tool_approval_no_waiting_call)
   in

@@ -461,14 +461,17 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "lane_addons.control_command_timeout_sec", "5.1234567"
         ; "transport.rate_limit_per_sec", "10.1234567"
         ; "transport.agent_rate_limit_per_sec", "20.1234567"
+        ; "transport.connector_preview_interval_sec", "1.7234567"
         ; "transport.rate_limit_cleanup_interval_sec", "60.1234567"
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
-        ; "slack_socket.ping_interval_sec", "30.2234567"
+        ; "slack.ping_interval_sec", "30.2234567"
         ; "slack_socket.reconnect_first_wait_sec", "1.3234567"
         ; "slack_socket.reconnect_max_wait_sec", "31.2234567"
         ; "slack_files.download_deadline_sec", "40.1234567"
         ; "slack_files.upload_timeout_sec", "50.1234567"
+        ; "discord_files.download_deadline_sec", "41.1234567"
+        ; "discord_files.upload_timeout_sec", "51.1234567"
         ; "slack_events.read_before_ack_sec", "2.1234567"
         ; "slack_caches.user_info_ttl_sec", "3600.1234567"
         ; "slack_caches.user_info_failure_ttl_sec", "300.1234567"
@@ -541,6 +544,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         (Env_config_runtime.Lane_addon_control.command_timeout_sec ());
       exact "client address rate" 10.1234567 (Env_config_runtime.Rate_bucket.rate ());
       exact "agent rate" 20.1234567 (Env_config_runtime.Rate_bucket.agent_rate ());
+      exact "connector preview interval" 1.7234567
+        (Env_config_runtime.Transport.connector_preview_interval_sec ());
       exact "bucket cleanup interval" 60.1234567
         (Env_config_runtime_services.RateLimit.cleanup_interval_seconds ());
       exact "bucket max age" 300.1234567
@@ -555,6 +560,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "Slack file download deadline" 40.1234567
         (Env_config_slack.download_deadline_sec ());
       exact "Slack file upload time" 50.1234567 (Env_config_slack.upload_timeout_sec ());
+      exact "Discord file download deadline" 41.1234567
+        (Env_config_discord.download_deadline_sec ());
+      exact "Discord file upload time" 51.1234567 (Env_config_discord.upload_timeout_sec ());
       exact "Slack read before ack" 2.1234567 (Env_config_slack.read_before_ack_sec ());
       exact "Slack user info time" 3600.1234567 (Env_config_slack.user_info_ttl_sec ());
       exact "Slack user info failure time" 300.1234567

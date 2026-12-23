@@ -71,26 +71,48 @@ let handle_keeper_tool_approval ~actor state request reqd =
         respond_json_value_with_cors ~status:`Not_found request reqd
           (Stream.keeper_chat_stream_error_json "keeper not registered")
       else (
-        let settled =
-          Keeper_tool_approval_registry.settle
-            ~base_path
-            (Keeper_tool_approval_registry.shared ())
-            ~keeper_name ~tool_call_id ~approval_id decision
+        let reviewer =
+          match Server_auth_context.current () with
+          | None -> None
+          | Some { caller; _ } ->
+            match caller.Auth_gate.principal with
+            | Authz_types.Principal.Human person -> Some (Outside_text_laws.Masc_person person)
+            | Authz_types.Principal.Service _ -> None
         in
-        let remembered =
-          if settled then false
-          else
-            (* The wait is gone, but if it timed out here the answer still
-               descends from a question this operator was really shown, so it
-               stands for the identical retried call. *)
-            match
-              Keeper_late_approval.remember_late
-                (Keeper_late_approval.shared ())
-                ~base_path ~keeper_name ~tool_call_id ~approval_id ~actor decision ()
-            with
-            | Keeper_late_approval.Remembered _ -> true
-            | Keeper_late_approval.No_matching_ask -> false
+        let module Registry = Keeper_tool_approval_registry in
+        let refuse code message =
+          let status, json =
+            Server_refusal.(to_status_and_json (make (Code.Hitl code) message))
+          in
+          respond_json_value_with_cors ~status request reqd json
         in
+        let receipt =
+          match Registry.settle_reviewed ~claim:(fun () -> true) ~base_path ?reviewer
+                  (Registry.shared ()) ~keeper_name ~tool_call_id ~approval_id decision with
+          | Settled -> Ok `Settled
+          | Claim_lost | Question_obsolete -> Ok `Gone
+          | Reviewer_unauthorized -> Error `Unauthorized
+          | Review_pending -> Error `Pending
+          | No_waiter ->
+            (* A late answer is possible only after an actual timeout.
+               The journal checks the original registered reviewer too. *)
+            match Keeper_late_approval.remember_late
+                    (Keeper_late_approval.shared ()) ?reviewer ~base_path ~keeper_name
+                    ~tool_call_id ~approval_id ~actor decision () with
+            | Remembered _ -> Ok `Remembered
+            | No_matching_ask -> Ok `Gone
+            | Reviewer_unauthorized -> Error `Unauthorized
+            | Review_pending -> Error `Pending
+        in
+        match receipt with
+        | Error `Unauthorized ->
+          refuse Tool_approval_reviewer_unauthorized
+            "You do not have permission to decide this tool request."
+        | Error `Pending ->
+          refuse Tool_approval_review_pending
+            "Review authority could not be verified yet. Retry this answer shortly."
+        | Ok outcome ->
+        let settled = outcome = `Settled and remembered = outcome = `Remembered in
         Log.Keeper.info
           "keeper_tool_approval: keeper=%s tool_call_id=%s approval_id=%s decision=%s actor=%s settled=%b remembered=%b"
           keeper_name tool_call_id approval_id

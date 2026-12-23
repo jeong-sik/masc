@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -646,11 +647,12 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   it('renders the Hero Strip, the Quotas line, Attention Queue, Fleet Groups, and navigates on click with <1200 DOM nodes', async () => {
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {
@@ -688,7 +690,7 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         }))
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperCostsQuery')) {
+      if (operation === 'PulseDataKeeperCostsQuery') {
         return json({
           data: {
             keeperCosts: {
@@ -761,7 +763,7 @@ describe('PulseWorkspace DOM Integration', () => {
             },
           ], now - 3600))
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataRuntimeMetricsQuery')) {
+      if (operation === 'PulseDataRuntimeMetricsQuery') {
         return json({
           data: {
             runtimeMetrics: {
@@ -791,7 +793,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery')) {
+      if (operation === 'PulseDataWorldMemoryQuery') {
         return json({
           data: {
             worldMemory: {
@@ -803,7 +805,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+      if (operation === 'PulseDataBoardPostsQuery') {
         return json({
           data: {
             boardPosts: {
@@ -916,7 +918,7 @@ describe('PulseWorkspace DOM Integration', () => {
   it('keeps Pulse lists visible through retryable refresh failures and replaces them on recovery', async () => {
     let unavailable: 'none' | 'keepers' | 'all' = 'none'
     let revision = 'first'
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
       const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
         status,
@@ -928,7 +930,8 @@ describe('PulseWorkspace DOM Integration', () => {
           keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy', attention: { state: 'clear' } }],
         }))
       }
-      if (path.startsWith('/graphql') && path.includes('PulseDataBoardPostsQuery')) {
+      const operation = graphqlOperation(path, init)
+      if (operation === 'PulseDataBoardPostsQuery') {
         return unavailable === 'all' ? fail() : json({
           data: {
             boardPosts: {
@@ -947,7 +950,7 @@ describe('PulseWorkspace DOM Integration', () => {
         })
       }
       if (isKeeperToolApprovalsRead(path)) return json({ data: keeperToolApprovalsData() })
-      if (path.startsWith('/graphql') && path.includes('KeeperAsksOpenQuery')) {
+      if (operation === 'KeeperAsksOpenQuery') {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
       }
       if (isRuntimeResolvedGqlUrl(path)) {
@@ -964,7 +967,7 @@ describe('PulseWorkspace DOM Integration', () => {
       if (isRuntimeAccountsGqlUrl(path)) {
         return json(runtimeAccountsGqlBody([], 1_795_200_000))
       }
-      if (path.startsWith('/graphql') && path.includes('PulseDataRuntimeMetricsQuery')) {
+      if (operation === 'PulseDataRuntimeMetricsQuery') {
         return json({
           data: {
             runtimeMetrics: {
@@ -980,7 +983,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (path.startsWith('/graphql') && path.includes('PulseDataWorldMemoryQuery')) {
+      if (operation === 'PulseDataWorldMemoryQuery') {
         return json({
           data: {
             worldMemory: {
@@ -992,7 +995,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (path.startsWith('/graphql') && path.includes('PulseDataShellQuery')) {
+      if (operation === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {
@@ -1023,11 +1026,11 @@ describe('PulseWorkspace DOM Integration', () => {
         })
       }
       // The refresh button also asks the shell to read its three queues again.
-      if (path.startsWith('/graphql') && path.includes('DashboardGateQueueQuery')) {
+      if (operation === 'DashboardGateQueueQuery') {
         return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
       }
       if (path.startsWith('/graphql')) {
-        if (path.includes('PulseGoalsQuery')) {
+        if (operation === 'PulseGoalsQuery') {
           return unavailable === 'all' ? fail() : json({
             data: {
               goals: {
@@ -1115,7 +1118,7 @@ describe('PulseWorkspace DOM Integration', () => {
     )
 
     await loadPulseBundle('manual')
-    const costsReq = requestedUrls.find((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))
+    const costsReq = requestedUrls.find((u) => graphqlOperation(u) === 'PulseDataKeeperCostsQuery')
     expect(costsReq).toBeDefined()
     expect(JSON.parse(new URL(costsReq!, 'http://localhost').searchParams.get('variables') ?? '{}')).toEqual({
       windowMinutes: 1440,
@@ -1127,9 +1130,9 @@ describe('PulseWorkspace DOM Integration', () => {
     const keeperReads: string[] = []
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        const body = url.startsWith('/graphql') && url.includes('PulseDataKeepersQuery')
+        const body = graphqlOperation(url, init) === 'PulseDataKeepersQuery'
           ? (keeperReads.push(url), makeKeepersRosterGqlEnvelope({ keepers: [] }))
           : { keepers: [], pending: [], asks: [], tree: [], posts: [], data: {} }
         return new Response(JSON.stringify(body), {
@@ -1161,9 +1164,9 @@ describe('PulseWorkspace DOM Integration', () => {
     let costsDown = false
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.startsWith('/graphql') && url.includes('PulseDataKeeperCostsQuery')) {
+        if (graphqlOperation(url, init) === 'PulseDataKeeperCostsQuery') {
           if (costsDown) {
             return new Response(JSON.stringify({ error: 'costs computation timed out' }), {
               status: 504,
@@ -1216,12 +1219,12 @@ describe('PulseWorkspace DOM Integration', () => {
   it('loads all unified Pulse feeds for signed-in members, blocks player sessions, and surfaces partial missing sources honestly', async () => {
     const requestedUrls: string[] = []
     let keeperHealth: 'healthy' | 'failing' = 'failing'
-    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      if (graphqlOperation(url, init) === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {
@@ -1280,17 +1283,17 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(attn?.textContent).toContain('provider 429')
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
     })
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeepersQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataKeepersQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataShellQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataBoardPostsQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))).toBe(true)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataWorldMemoryQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataKeeperCostsQuery')).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataWorldMemoryQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataRuntimeMetricsQuery'))).toBe(false)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataRuntimeMetricsQuery')).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
     expect(requestedUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.includes('/api/v1/runtime/accounts'))).toBe(false)
@@ -1379,11 +1382,12 @@ describe('PulseWorkspace DOM Integration', () => {
     readonly shellStatus?: number
     readonly taskLoop?: Readonly<Record<string, unknown>>
   } = {}) =>
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PulseDataShellQuery') {
         if (own.shellStatus !== undefined) {
           return new Response(JSON.stringify({ error: 'shell unavailable' }), {
             status: own.shellStatus,
@@ -1411,18 +1415,18 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       if (isKeepersRosterGqlUrl(url)) return json(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
-      if (url.startsWith('/graphql') && url.includes('KeeperAsksOpenQuery')) {
+      if (operation === 'KeeperAsksOpenQuery') {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: own.asks ?? [] } } })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+      if (operation === 'PulseDataBoardPostsQuery') {
         return json({ data: { boardPosts: { posts: [] } } })
       }
       if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
-      if (url.startsWith('/graphql') && url.includes('DashboardGateQueueQuery')) {
+      if (operation === 'DashboardGateQueueQuery') {
         return json({ data: { dashboardGate: { approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: [] } } } })
       }
       if (url.includes('/graphql')) {
-        if (url.includes('pulseTaskLoopQuery')) {
+        if (operation === 'pulseTaskLoopQuery') {
           return json({ data: { taskLoop: own.taskLoop ?? QUIET_LOOP } })
         }
         return json({
@@ -1569,7 +1573,7 @@ describe('PulseWorkspace DOM Integration', () => {
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
     const others = queueFetch()
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) {
         return json(makeKeepersRosterGqlEnvelope({
@@ -1583,7 +1587,7 @@ describe('PulseWorkspace DOM Integration', () => {
           }],
         }))
       }
-      if (url.includes('pulseFailedTurnsQuery')) {
+      if (graphqlOperation(url, init) === 'pulseFailedTurnsQuery') {
         failedTurnsReads.push(url)
         return json({ data: { keeperFailedTurns: {
           windowStart, turns: [], unreadableRows: 0, failedRowsWithoutCause: 0, pulseFailedTurns: failed,
@@ -1683,7 +1687,7 @@ describe('PulseWorkspace DOM Integration', () => {
     // The request passes the closed TaskLoopWindow enum variable; the server has no default.
     const loopCalls = mockFetch.mock.calls
       .map(([input]) => String(input))
-      .filter((url) => url.includes('pulseTaskLoopQuery'))
+      .filter((url) => graphqlOperation(url) === 'pulseTaskLoopQuery')
     expect(loopCalls).toHaveLength(1)
     expect(JSON.parse(new URL(loopCalls[0]!, 'http://localhost').searchParams.get('variables') ?? '{}'))
       .toEqual({ window: 'DAY' })
@@ -1933,10 +1937,10 @@ describe('PulseWorkspace DOM Integration', () => {
 
   it('surfaces World Memory / Candle errors with alert role without claiming empty keepers on fleet failure', async () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-err', role: 'admin' })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (
-        (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery'))
+        (graphqlOperation(url, init) === 'PulseDataWorldMemoryQuery')
         || isPulseCandleLedgerRead(input)
         || isKeepersRosterGqlUrl(url)
       ) {
@@ -1962,12 +1966,13 @@ describe('PulseWorkspace DOM Integration', () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-gql', role: 'admin' })
     const requestedUrls: string[] = []
     let mode: 'ready' | 'unavailable_and_error' = 'ready'
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataRuntimeMetricsQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PulseDataRuntimeMetricsQuery') {
         if (mode === 'unavailable_and_error') {
           return json({
             data: {
@@ -2013,7 +2018,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery')) {
+      if (operation === 'PulseDataWorldMemoryQuery') {
         if (mode === 'unavailable_and_error') {
           return json({
             data: null,
@@ -2113,11 +2118,11 @@ describe('PulseWorkspace DOM Integration', () => {
     }
 
     let taskLoopCalls = 0
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/graphql') && url.includes('pulseTaskLoopQuery')) {
+      if (graphqlOperation(url, init) === 'pulseTaskLoopQuery') {
         taskLoopCalls += 1
         return json({
           data: {
@@ -2212,9 +2217,9 @@ describe('PulseWorkspace DOM Integration', () => {
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
     let taskLoopCalls = 0
     let resolveManualRead!: (res: Response) => void
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('pulseTaskLoopQuery')) {
+      if (graphqlOperation(url, init) === 'pulseTaskLoopQuery') {
         taskLoopCalls += 1
         // The third read is the refresh button's: it stays out until released.
         if (taskLoopCalls === 3) return new Promise<Response>((resolve) => { resolveManualRead = resolve })
@@ -2260,12 +2265,13 @@ describe('PulseWorkspace DOM Integration', () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-b2', role: 'admin' })
     const requestedUrls: string[] = []
     let boardDown = false
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       const json = (data: unknown, status = 200) =>
         new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {
@@ -2295,7 +2301,7 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+      if (operation === 'PulseDataBoardPostsQuery') {
         if (boardDown) return json({ error: 'board temporarily unavailable' }, 503)
         return json({
           data: {
@@ -2321,8 +2327,8 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
-    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataShellQuery')).toBe(true)
+    expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataBoardPostsQuery')).toBe(true)
 
     const bundle = readPulseBundle()
     expect(bundle.shell).toMatchObject({
@@ -2357,11 +2363,11 @@ describe('PulseWorkspace DOM Integration', () => {
   it('shows the attention summary bar only when items wait, jumps to the queue, and folds raw diagnostics with formatted timestamps', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     const lastFailureUnix = nowSec - 180
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      if (graphqlOperation(url, init) === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {
@@ -2469,11 +2475,11 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   it('hides the attention summary bar when zero attention items are pending', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+      if (graphqlOperation(url, init) === 'PulseDataShellQuery') {
         return json({
           data: {
             dashboardShell: {

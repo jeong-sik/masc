@@ -4898,7 +4898,7 @@ steps = [%s]
                                        ())
                                 else None
                               in
-                              let run () = Keeper_agent_run.run_turn ~keeper_turn_id
+                              let run () = Keeper_agent_run.run_turn ~keeper_turn_id ~chat_writer:(Lazy.from_val Slack_turn_admission_laws.Not_slack)
                                 ~history_user_source ~history_assistant_source
                                 ?on_produced_checkpoint
                                 ~approval_admission:Keeper_approval_origin.Unavailable

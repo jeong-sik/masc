@@ -24,6 +24,8 @@ end
     [Dos_audio.wav_header] writes it. *)
 module Wav : sig
   type t = private { rate : int; samples : int }
+  val header_bytes : int
+  val bytes_per_sample : int
   val read : string -> (t, string) result
   (** RIFF WAVE, one 16-byte PCM fmt chunk, mono, 16 bits, a positive rate
       with its byte rate, then a data chunk that holds the rest of the file in
@@ -74,6 +76,13 @@ module Sound_reference : sig
       [wav] names [lane-wav:] and a lowercase SHA-256. Any other shape is an
       error. *)
 end
+
+type encoded = private { packet : Yojson.Safe.t; live_bytes : int }
+
+val encode_measured :
+  screen:Screen.t option -> sound:Sound.t -> Yojson.Safe.t -> (encoded, string) result
+(** Like [encode], with the exact size of the serialized [machine_live]
+    before base64 encoding. This is measured while writing the artifact. *)
 
 val encode :
   screen:Screen.t option -> sound:Sound.t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result

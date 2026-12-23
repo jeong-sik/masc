@@ -33,7 +33,6 @@ module Graphql_api = Masc.Graphql_api
 module Types = Masc_domain
 module Tempo = Masc.Tempo
 module Board = Masc.Board
-module Board_curation = Masc.Board_curation
 module Board_dispatch = Masc.Board_dispatch
 module Task = Masc.Task
 module Http_negotiation = Mcp_transport_protocol.Http_negotiation

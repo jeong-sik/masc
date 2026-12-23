@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
+import { parseGraphqlRequest } from '../test-support/graphql-request'
 import {
   gqlDashboardGateData,
   gqlDashboardGateHitl,
   gqlDashboardGatePendingItem,
   gqlDashboardGateResolvedItem,
   gqlDashboardGateRule,
-  parseGateGraphqlRequest,
 } from '../test-support/gate-graphql'
 
 import { fetchDashboardExecutionTrust } from './dashboard-execution'
@@ -661,7 +661,7 @@ describe('fetchDashboardGate', () => {
     await fetchDashboardGate({ force: true })
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    const parsed = parseGateGraphqlRequest(
+    const parsed = parseGraphqlRequest(
       fetchMock.mock.calls[0]![0] as RequestInfo | URL,
       fetchMock.mock.calls[0]![1] as RequestInit | undefined,
     )

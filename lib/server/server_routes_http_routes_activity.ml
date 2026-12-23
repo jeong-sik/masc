@@ -616,12 +616,6 @@ let sub_board_owner_error ~owner ~sub_board_id (sb : Board.sub_board) =
              (Board.Agent_id.to_string sb.Board.owner)) )
     ]
 
-let board_curation_json ~reader () =
-  match Board_dispatch.latest_curation_snapshot ~reader () with
-  | Ok None | Error Board_dispatch.Curation_operator_required ->
-    `Assoc [ ("snapshot", `Null) ]
-  | Ok (Some snap) -> `Assoc [ ("snapshot", Board_curation.snapshot_to_yojson snap) ]
-
 let board_sub_boards_json ~reader () =
   Board_dispatch.list_sub_boards ~reader () |> Result.map (fun sub_boards ->
   `Assoc
@@ -715,6 +709,7 @@ let board_context_comment_json (comment : Board.comment) =
 let board_context_inference_surface_context (post : Board.post) comments =
   let post_id = Board.Post_id.to_string post.id in
   let author = Board.Agent_id.to_string post.author in
+  let page = Board.Comment_page.newest comments in
   `Assoc
     [
       ("label", `String "Board post context inference");
@@ -732,8 +727,9 @@ let board_context_inference_surface_context (post : Board.post) comments =
             board_context_field "hearth" (board_context_string_option_json post.hearth);
             board_context_field "thread_id" (board_context_string_option_json post.thread_id);
             board_context_field "reply_count" (`Int post.reply_count);
-            board_context_field "comment_count" (`Int (List.length comments));
-            board_context_field "comments" (`List (List.map board_context_comment_json comments));
+            board_context_field "comment_count" (`Int page.total);
+            board_context_field "older_comments_left_out" (`Int page.offset);
+            board_context_field "comments" (`List (List.map board_context_comment_json page.items));
           ] );
     ]
 
@@ -1166,11 +1162,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_human_member
            reqd
            ~on_member:(fun _ _ -> run ()))
-
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/board/curation" (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _board_reader_actor ->
-         respond_board_json reqd (board_curation_json ~reader ())
-       ))
 
   |> Server_route.get Server_route.Always_public "/api/v1/board/flairs" (fun _request reqd ->
        let flairs = List.map Board.flair_to_yojson Board.available_flairs in

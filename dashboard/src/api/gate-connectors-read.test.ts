@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../test-support/graphql-request'
 import { describe, expect, it, vi } from 'vitest'
 import gateConnectorsArtifact from '../__generated__/GateConnectorsReadQuery.graphql'
 import gateConnectorNamesArtifact from '../__generated__/GateConnectorNamesReadQuery.graphql'
@@ -387,13 +388,14 @@ describe('api/gate-connectors-read', () => {
 
   it('fetches gateConnectors and cursor-paginated gateConnectorNames via GET /graphql', async () => {
     const seenUrls: string[] = []
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.includes('GateConnectorsReadQuery')) {
+      const operation = graphqlOperation(url, init)
+      if (operation === 'GateConnectorsReadQuery') {
         return jsonResponse({ data: { gateConnectors: [DISCORD_GQL_ROW] } })
       }
-      if (url.includes('GateConnectorNamesReadQuery')) {
+      if (operation === 'GateConnectorNamesReadQuery') {
         const parsed = new URL(url, 'http://localhost')
         const vars = JSON.parse(parsed.searchParams.get('variables') ?? '{}') as {
           connector?: string

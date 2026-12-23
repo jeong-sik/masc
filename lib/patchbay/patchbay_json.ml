@@ -279,8 +279,21 @@ let trigger_fact_to_yojson (f : Patchbay_signal.trigger_fact) : Yojson.Safe.t =
           ("check", `String (Patchbay_first_class.slug_to_string check));
           ("ending", Keeper_check_ending.Event.to_yojson ending);
         ]
+  | Patchbay_signal.Connector_message writer ->
+      `Assoc [ ("kind", `String "connector_message");
+               ("writer", `String (Outside_text_vocabulary.standing writer)) ]
+  | Patchbay_signal.Connector_answer writer ->
+      `Assoc [ ("kind", `String "connector_answer");
+               ("writer", `String (Outside_text_vocabulary.standing writer)) ]
 
 let trigger_fact_of_yojson ~ctx j =
+  let connector fields make =
+    let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "writer" ] fields in
+    let* raw = require_string ~ctx fields "writer" in
+    match Outside_text_vocabulary.channel_writer_named raw with
+    | Some writer -> Ok (make writer)
+    | None -> Error (Printf.sprintf "%s.writer: unknown channel writer %S" ctx raw)
+  in
   let only_kind fields value =
     let+ () = check_allowed_fields ~ctx ~allowed:[ "kind" ] fields in
     value
@@ -456,6 +469,8 @@ let trigger_fact_of_yojson ~ctx j =
         within "ending" (Keeper_check_ending.Event.of_yojson ending_json)
       in
       Patchbay_signal.Check_ended { check; ending }
+  | "connector_message" -> connector fields (fun writer -> Patchbay_signal.Connector_message writer)
+  | "connector_answer" -> connector fields (fun writer -> Patchbay_signal.Connector_answer writer)
   | other ->
       Error (Printf.sprintf "%s.kind: unknown trigger_fact '%s'" ctx other)
 

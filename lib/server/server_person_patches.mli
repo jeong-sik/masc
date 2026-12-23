@@ -42,14 +42,21 @@ val save :
 
 (** Deletes patch [patch_id] and answers its id. A refusal answers 404 for a
     patch that is not stored, 403 for one the caller may not delete, 400 for
-    an id the grammar refuses, and 500 when the disk refused. *)
-val delete : base_path:string -> Auth_gate.authenticated -> patch_id:string -> Login_routes.answer
+    an id the grammar refuses, 409 for a different or unreadable revision
+    when [expected_revision] was supplied, and 500 when the disk refused. *)
+val delete :
+  base_path:string ->
+  Auth_gate.authenticated ->
+  patch_id:string ->
+  expected_revision:string option ->
+  Login_routes.answer
 
 (** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers
     them to the same caller ({!Patchbay_caller.read_access},
     {!Patchbay_offered_jacks}, {!Patchbay_offered_in_jacks}): each out jack
     with whether something sends on it, each jack with whether only a patch
-    with operator authority may name it, and each in port that takes a number
+    with operator authority may name it and whether a person's patch may name
+    it only at that person's own Keeper, and each in port that takes a number
     as a form.
 
     Without [module_], the modules in groups that have the same ports, with

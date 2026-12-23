@@ -12,7 +12,9 @@ the role ids members carry, and 'channels' lists the channels the bot can see \
 (threads are not included). With mode='emojis' and surface='slack', it lists \
 the emojis the workspace added: 'names', and 'aliases' with the emoji each \
 stands for, which is the one to react with. Slack's standard emojis are not \
-listed and need no lookup. With mode='thread' and surface='slack', it reads \
+listed and need no lookup. In a Slack turn, reading Slack requires the \
+original owner's registration or the original live invitation. Channel \
+observations alone do not authorize reads. With mode='thread' and surface='slack', it reads \
 one Slack thread live from Slack by channel_id and thread_ts, so a thread you \
 were called into shows what was said before the call. With mode='messages' \
 and surface='slack', it reads a Slack channel's or DM's recent messages live \

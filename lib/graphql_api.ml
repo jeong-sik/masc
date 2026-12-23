@@ -6974,9 +6974,6 @@ let mcp_client_source_typ =
            Schema.enum_value (graphql_mcp_client_source_name v) ~value:v)
          all_of_graphql_mcp_client_source)
 
-(* Only an Agent_record carries session and observation timestamps of its own;
-   Workspace_state holds workspace start time and Keeper_registry holds the read
-   time, so both project null for sessionBoundAt and lastSeen. *)
 let mcp_client_typ =
   Schema.obj (Graphql_node_ref.type_name Graphql_node_ref.Mcp_client_node)
     ~fields:
@@ -7020,17 +7017,13 @@ let mcp_client_typ =
       ; Schema.field "sessionBoundAt"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.session_bound_at
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.session_bound_at) (Workspace.recorded_agent row))
       ; Schema.field "lastSeen"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((a : Masc_domain.agent), (source : Workspace.agent_source)) ->
-            match source with
-            | Workspace.Agent_record -> Some a.last_seen
-            | Workspace.Workspace_state | Workspace.Keeper_registry -> None)
+          ~resolve:(fun _ row ->
+            Option.map (fun (agent : Masc_domain.agent) -> agent.last_seen) (Workspace.recorded_agent row))
       ; Schema.field "capabilities"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
@@ -15450,6 +15443,29 @@ let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
 let patchbay_caller_of_live (live : live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.caller
 
+(* Only an active OAuth owner can repair the path for a current guest. *)
+let guest_keepers_of_live (live : live_ctx) =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.Test_operator_access
+  | Runtime_account_access.No_keeper_access -> []
+  | Runtime_account_access.Multi_account_zone zone -> (
+      match Authz_zone.read zone with
+      | Error (_ : Authz_zone.uncertain) -> []
+      | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          let installation engine =
+            let keeper_name = Authz_types.Engine_name.to_string engine in
+            match Slack_apps.open_keeper_bot ~keeper_name with
+            | Some (bot, _) -> Some (bot.bot_app_id, bot.team_id)
+            | None -> None
+          in
+          Authz_slack_guest.current_keepers trusted ~principal:live.caller.principal ~installation
+          |> List.map Authz_types.Engine_name.to_string
+          |> List.filter (fun keeper ->
+                 Keeper_access.check ~state
+                   ~caller:(Keeper_access.Caller live.caller)
+                   ~scope:Keeper_access_scope.Private_mutate ~keeper))
+
 let patchbay_query_fields, patchbay_mutation_fields =
   Graphql_patchbay.make_fields
     ~authorize_read:(fun ctx ->
@@ -15457,7 +15473,8 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.workspace_config,
             patchbay_read_access_of_live live,
-            Keeper_access.Caller live.caller ))
+            Keeper_access.Caller live.caller,
+            guest_keepers_of_live live ))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
       Result.map

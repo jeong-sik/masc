@@ -114,7 +114,7 @@ afterEach(() => {
 })
 
 describe('connector-previews', () => {
-  it('switches SlackPolicyPreview cleanly across all 4 modes including user_only approval buttons', () => {
+  it('switches SlackPolicyPreview cleanly across all 4 modes and shows a user question without granting approval rights', () => {
     const view = render(html`<${SlackPolicyPreview} policyMode="mention_or_thread" />`)
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('답장 안 함')
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('PR 목록 조회 완료 · 3건')
@@ -128,12 +128,12 @@ describe('connector-previews', () => {
 
     view.rerender(html`<${SlackPolicyPreview} policyMode="user_only" operatorId="U0123ADMIN" />`)
     const userOnlyText = view.getByTestId('slack-policy-preview').textContent ?? ''
-    expect(userOnlyText).toContain('무시됨 (지정 관리자 아님)')
+    expect(userOnlyText).toContain('답장 안 함 (지정한 사용자만)')
     expect(userOnlyText).toContain('U0123ADMIN')
-    expect(userOnlyText).toContain('도구 실행 승인 요청')
-    expect(userOnlyText).toContain('✓ 승인')
-    expect(userOnlyText).toContain('✕ 거절')
-    expect(view.container.querySelector('.capprove-card')).not.toBeNull()
+    expect(userOnlyText).toContain('차트로 보기')
+    expect(userOnlyText).toContain('표로 보기')
+    expect(userOnlyText).not.toContain('도구 실행 승인 요청')
+    expect(view.container.querySelectorAll('.conn-preview-choices > span')).toHaveLength(2)
   })
 
   it('renders neutral DiscordPolicyPreview and DiscordStancePreview without fictional names', () => {
@@ -141,6 +141,7 @@ describe('connector-previews', () => {
     expect(discordPolicy.container.querySelectorAll('.cmsg-av.discord').length).toBeGreaterThan(0)
     const discordText = discordPolicy.getByTestId('discord-policy-preview').textContent ?? ''
     expect(discordText).toContain('998877')
+    expect(discordText).not.toContain('관리자')
     expect(discordText).toContain('# 채널')
     expect(discordText).toContain('@keeper')
     expect(discordText).not.toMatch(/sangsu|luna|sol|민수|지훈|MASC Lab|dev-masc/)
@@ -162,6 +163,24 @@ describe('connector-previews', () => {
 })
 
 describe('ConnectorPolicyEditor', () => {
+  it('requires a Discord snowflake before writing the user policy', async () => {
+    const view = render(html`
+      <${ConnectorPolicyEditor} connector="discord" currentPolicy="all" canAdmin=${true} onSaved=${vi.fn()} />
+    `)
+    fireEvent.click(view.getByTestId('policy-radio-user_only'))
+    const input = view.getByTestId('policy-operator-id-input')
+    const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    for (const value of ['0', 'U0123', '18446744073709551616']) {
+      fireEvent.change(input, { target: { value } })
+      expect(save.disabled).toBe(true)
+      fireEvent.submit(view.getByTestId('connector-policy-editor-discord'))
+      expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+    }
+    fireEvent.change(input, { target: { value: ' 18446744073709551615 ' } })
+    fireEvent.click(save)
+    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledWith('discord.trigger_policy', 'user_only:18446744073709551615'))
+  })
+
   it.each(['slack', 'discord'] as const)('updates a clean %s policy and preview on refresh', (connector) => {
     const onSaved = vi.fn()
     const editor = (policy: string) => html`
@@ -407,6 +426,126 @@ describe('ConnectorPolicyEditor', () => {
 })
 
 describe('SlackConnectorSection', () => {
+  const orphan = { keeper_name: 'orphan', file_name: 'orphan.toml' }
+  const cleanupView = (onMutated: () => void, canAdmin = true, refreshNonce = 0, row = sampleSlackRow()) =>
+    html`<${SlackConnectorSection} row=${row} canAdmin=${canAdmin} keeperNames=${['sangsu', 'luna']}
+      refreshNonce=${refreshNonce} onMutated=${onMutated} />`
+  const inspect = { name: '삭제 가능한 앱 설정 확인' }
+  const remove = { name: 'orphan.toml 삭제' }
+  const confirm = { name: '삭제 확인' }
+
+  it('allows only an admin to confirm a server-verified orphan that matches a listed file', async () => {
+    const onMutated = vi.fn()
+    const base = sampleSlackRow()
+    const row = sampleSlackRow({ gateway: { ...base.gateway!, slackApps: { ...base.gateway!.slackApps!,
+      stray_files: ['orphan.toml', 'notes.toml', 'sangsu.toml', 'folder', 'README'] } } })
+    const calls: { url: string; method: string; body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL, opts?: RequestInit) => {
+      calls.push({ url: String(url), method: opts?.method ?? 'GET', body: opts?.body && JSON.parse(String(opts.body)) })
+      return opts?.method === 'DELETE' ? jsonResponse({ channel: 'slack', status: 'connected' })
+        : jsonResponse({ orphan_apps: [orphan, { file_name: 'sangsu.toml', keeper_name: 'sangsu' },
+          { file_name: 'other.toml', keeper_name: 'other' }] })
+    }) as typeof fetch
+    const view = render(cleanupView(onMutated, false, 0, row))
+    expect(view.queryByRole('button', inspect)).toBeNull()
+    view.rerender(cleanupView(onMutated, true, 0, row))
+    expect(view.queryByRole('button', remove)).toBeNull()
+    expect(calls).toEqual([])
+    fireEvent.click(view.getByRole('button', inspect))
+    const candidate = await view.findByRole('button', remove)
+    expect(view.getAllByRole('button', { name: /삭제$/ })).toEqual([candidate])
+    fireEvent.click(candidate)
+    const detail = view.getByRole('region', { name: 'orphan.toml 삭제 확인' })
+    expect(detail.textContent).toContain('orphan.toml')
+    expect(detail.textContent).toContain('토큰')
+    fireEvent.click(view.getByRole('button', { name: '취소' }))
+    expect(view.queryByRole('button', confirm)).toBeNull()
+    const url = '/api/v1/gate/connector/slack/apps'
+    expect(calls).toEqual([{ url, method: 'GET', body: undefined }])
+    fireEvent.click(view.getByRole('button', remove))
+    fireEvent.click(view.getByRole('button', confirm))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(calls.slice(1)).toEqual([{ url, method: 'DELETE', body: { keeper_name: 'orphan', orphan_only: true } }])
+    expect(view.queryByRole('button', remove)).toBeNull()
+    expect(view.queryByRole('button', confirm)).toBeNull()
+  })
+
+  it('discards an orphan confirmation after a new read, session change or admin downgrade', async () => {
+    const onMutated = vi.fn()
+    globalThis.fetch = vi.fn(async () => jsonResponse({ orphan_apps: [orphan] })) as typeof fetch
+    const view = render(cleanupView(onMutated))
+    for (const reset of [
+      () => view.rerender(cleanupView(onMutated, true, 1)),
+      () => act(() => { bumpSessionEpoch() }),
+      () => view.rerender(cleanupView(onMutated, false, 1)),
+    ]) {
+      fireEvent.click(view.getByRole('button', inspect))
+      fireEvent.click(await view.findByRole('button', remove))
+      expect(view.getByRole('button', confirm)).toBeTruthy()
+      reset()
+      await waitFor(() => expect(view.queryByRole('button', confirm)).toBeNull())
+      expect(view.queryByRole('button', remove)).toBeNull()
+    }
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
+  it('requires a fresh check after an invalid read, a newly assigned Keeper or a missing receipt', async () => {
+    const onMutated = vi.fn()
+    const view = render(cleanupView(onMutated))
+    globalThis.fetch = vi.fn(async () => jsonResponse({ orphan_apps: [{ file_name: 'orphan.toml' }] })) as typeof fetch
+    fireEvent.click(view.getByRole('button', inspect))
+    await view.findByRole('alert')
+    expect(view.queryByRole('button', remove)).toBeNull()
+    for (const failure of [jsonResponse({ error: 'Keeper assigned' }, 409), jsonResponse({ channel: 'slack' }),
+      jsonResponse({ channel: 'slack', status: 'connected', ok: false })]) {
+      globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, opts?: RequestInit) =>
+        opts?.method === 'DELETE' ? failure : jsonResponse({ orphan_apps: [orphan] })) as typeof fetch
+      fireEvent.click(view.getByRole('button', inspect))
+      fireEvent.click(await view.findByRole('button', remove))
+      fireEvent.click(view.getByRole('button', confirm))
+      expect((await view.findByRole('alert')).textContent).toContain('orphan.toml')
+      expect(view.queryByRole('button', confirm)).toBeNull()
+      expect(view.queryByRole('button', remove)).toBeNull()
+    }
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
+  it('does not inspect an unreadable folder or offer a candidate for unrelated directory entries', async () => {
+    const base = sampleSlackRow()
+    const row = sampleSlackRow({ gateway: { ...base.gateway!, slackApps: { ...base.gateway!.slackApps!,
+      folder_error: 'unavailable' } } })
+    const onMutated = vi.fn()
+    const view = render(cleanupView(onMutated, true, 0, row))
+    expect(view.queryByRole('button', inspect)).toBeNull()
+    globalThis.fetch = vi.fn(async () => jsonResponse({ orphan_apps: [] })) as typeof fetch
+    view.rerender(cleanupView(onMutated))
+    fireEvent.click(view.getByRole('button', inspect))
+    await view.findByText('목록에 삭제 가능한 앱 설정이 없습니다.')
+    expect(view.queryByRole('button', remove)).toBeNull()
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('only refreshes the original session after leaving during deletion (same session %s)', async (same) => {
+    const onMutated = vi.fn()
+    let finish!: (response: Response) => void
+    globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, opts?: RequestInit) => opts?.method === 'DELETE'
+      ? new Promise<Response>(resolve => { finish = resolve })
+      : jsonResponse({ orphan_apps: [orphan] })) as typeof fetch
+    const view = render(cleanupView(onMutated))
+    fireEvent.click(view.getByRole('button', inspect))
+    fireEvent.click(await view.findByRole('button', remove))
+    fireEvent.click(view.getByRole('button', confirm))
+    const busy = view.getByRole('button', { name: '삭제 중…' }) as HTMLButtonElement
+    expect(busy.disabled).toBe(true)
+    fireEvent.click(busy)
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2)
+    view.unmount()
+    if (!same) bumpSessionEpoch()
+    await act(async () => { finish(jsonResponse({ channel: 'slack', status: 'connected' })) })
+    expect(onMutated).toHaveBeenCalledTimes(same ? 1 : 0)
+    expect(mockPushShellToast).not.toHaveBeenCalled()
+  })
+
   it('copies Slack Agent Manifest JSON with agent_view, agent_tasks_enabled, and file scopes', async () => {
     const view = render(
       html`
@@ -421,7 +560,8 @@ describe('SlackConnectorSection', () => {
     )
 
     expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('연결됨')
-    expect(view.getByTestId('slack-setup-guide').textContent).toContain('Slack Agent 앱(agent_view) 3단계 만들기 가이드')
+    const setup = view.getByTestId('slack-setup-guide')
+    expect(setup.textContent).toContain('https://<host>/auth/slack/link/callback')
     const agentNote = view.getByTestId('slack-agent-features-note').textContent ?? ''
     expect(agentNote).toContain('chat.startStream')
     expect(agentNote).toContain('plan')

@@ -9,9 +9,8 @@
 
 type in_jack_view = {
   in_jack : Patchbay_first_class.in_jack;
-  operator_only : bool;
-      (** {!Patchbay_first_class.requires_operator_authority_in_port}: only a
-          patch with operator authority saves a cable into it. *)
+  authority : Patchbay_first_class.port_authority;
+      (** Whose patch may save a cable into it. *)
 }
 
 (** An in port that takes a number the writer picks. *)
@@ -31,7 +30,7 @@ val out_port_to_string : Patchbay_first_class.out_port -> string
 val in_port_to_string : Patchbay_first_class.in_port -> string
 val in_port_form_to_string : in_jack_form -> string
 
-val in_jack_form_operator_only : in_jack_form -> bool
+val in_jack_form_authority : in_jack_form -> Patchbay_first_class.port_authority
 
 (** The constructors of {!Patchbay_first_class.in_port} without their
     parameters. The offer asks the grammar about each kind in
@@ -47,7 +46,8 @@ type in_port_kind =
   | Kind_addon_act
   | Kind_utility_trigger
   | Kind_walk_run
-  | Kind_guest_reply
+  | Kind_connector_turn
+  | Kind_connector_reply
 
 val all_of_in_port_kind : in_port_kind list
 (** Every kind, derived from the type ([ppx_enumerate]). The list has no

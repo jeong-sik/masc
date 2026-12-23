@@ -22,9 +22,7 @@ val keeper_image_read : Masc_domain.tool_schema
 val keeper_generate_image : Masc_domain.tool_schema
 val keeper_music_render : Masc_domain.tool_schema
 
-(* Provider Files tools. *)
-val file_upload : Masc_domain.tool_schema
-val file_delete : Masc_domain.tool_schema
+(* Provider Files tool. *)
 val file_list : Masc_domain.tool_schema
 
 val schemas : Masc_domain.tool_schema list

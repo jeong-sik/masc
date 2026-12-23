@@ -29,8 +29,12 @@ type slack_file =
   ; url : string option
   }
 
+type discord_file_scope =
+  | Supported_file
+  | Image_only  (** An already admitted image must still be an image on replay. *)
+
 type connector_attachment =
-  | Discord_image of { attachment_id : string }
+  | Discord_file of { attachment_id : string; scope : discord_file_scope }
   | Slack_file of slack_file
 
 type discord_selection =
@@ -66,6 +70,13 @@ type decoded_input =
   ; surface_context : Yojson.Safe.t option
   ; attachments : Keeper_chat_store.attachment list
   }
+
+let mention_policy = function
+  | Surface_ref.Discord _ | Surface_ref.Slack _ -> Keeper_chat_store.Supplied_mentions
+  | Surface_ref.Dashboard _ | Surface_ref.Gate _
+  | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Webhook _ ->
+    Keeper_chat_store.Parse_mentions
+;;
 
 let source_schema = "masc.keeper_chat_operation.source.v5"
 let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
@@ -456,12 +467,7 @@ let encode_source_to_json ~person_caller ~dashboard_sender ~submitted_by ~thread
          , match external_message_id with None -> `Null | Some value -> `String value )
        ; ( "workspace_id"
          , match workspace_id with None -> `Null | Some value -> `String value )
-       ; ( "extra_mentions"
-         , `List
-             (List.map
-                (fun keeper_id ->
-                   `String (Keeper_identity.Keeper_id.to_string keeper_id))
-                extra_mentions) )
+       ; "extra_mentions", Keeper_lane_mentions.ids_to_json extra_mentions
        ; ( "sender_keeper"
          , match sender_keeper with
            | None -> `Null
@@ -512,8 +518,18 @@ let source_to_json ~submitted_by ~thread_id ~continuation_channel ~surface
     ~user_row_origin
 ;;
 
-let canonical_discord_id id =
-  id <> "" && id.[0] <> '0' && String.for_all Char.Ascii.is_digit id
+let canonical_discord_id = Discord_wire.Snowflake.is_valid
+
+let discord_files ids =
+  let rec loop seen acc = function
+    | [] -> List.rev acc
+    | id :: rest ->
+      if not (canonical_discord_id id) || List.mem id seen then loop seen acc rest
+      else loop (id :: seen) (Discord_file { attachment_id = id; scope = Supported_file } :: acc) rest
+  in
+  loop [] [] ids
+
+let discord_file_kind = function Supported_file -> "discord_file" | Image_only -> "discord_image"
 
 let slack_file_kind = "slack_file"
 
@@ -545,9 +561,15 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
         ~expected:[ "kind"; "attachment_id" ] value in
       let* kind = string_field ~context:"Connector attachment" fields "kind" in
       let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
-      if kind <> "discord_image" || not (canonical_discord_id id) || List.mem id seen
-      then Error "Connector attachment kind or ID is invalid or duplicated"
-      else loop (id :: seen) (Discord_image { attachment_id = id } :: acc) rest
+      let* scope =
+        match List.find_opt (fun scope -> String.equal kind (discord_file_kind scope))
+                [ Supported_file; Image_only ] with
+        | Some scope -> Ok scope
+        | None -> Error "Unknown Discord attachment kind"
+      in
+      if not (canonical_discord_id id) || List.mem id seen
+      then Error "Connector attachment ID is invalid or duplicated"
+      else loop (id :: seen) (Discord_file { attachment_id = id; scope } :: acc) rest
     in
     loop [] [] values
   | Keeper_continuation_channel.Slack _, Some original, `List (_ :: _ as values)
@@ -650,23 +672,8 @@ let source_of_json json =
   let* external_message_id = optional_string "external_message_id" in
   let* workspace_id = optional_string "workspace_id" in
   let* extra_mentions =
-    match List.assoc "extra_mentions" fields with
-    | `List values ->
-      let rec loop seen mentions = function
-        | [] -> Ok (List.rev mentions)
-        | `String value :: rest ->
-          (match Keeper_identity.Keeper_id.of_string value with
-           | None -> Error "Keeper chat operation source extra mention must not be blank"
-           | Some keeper_id ->
-             let canonical = Keeper_identity.Keeper_id.to_string keeper_id in
-             if List.mem canonical seen
-             then Error "Keeper chat operation source extra mentions must be unique"
-             else loop (canonical :: seen) (keeper_id :: mentions) rest)
-        | _ :: _ ->
-          Error "Keeper chat operation source extra mentions must be strings"
-      in
-      loop [] [] values
-    | _ -> Error "Keeper chat operation source extra_mentions must be an array"
+    Keeper_lane_mentions.ids_of_json (List.assoc "extra_mentions" fields)
+    |> Result.map_error (fun detail -> context ^ " extra " ^ detail)
   in
   let* sender_keeper =
     match List.assoc "sender_keeper" fields with
@@ -797,8 +804,8 @@ let with_connector_attachments ~source attachments =
     let refs =
       List.map
         (function
-          | Discord_image { attachment_id } ->
-            `Assoc [ "kind", `String "discord_image"; "attachment_id", `String attachment_id ]
+          | Discord_file { attachment_id; scope } ->
+            `Assoc [ "kind", `String (discord_file_kind scope); "attachment_id", `String attachment_id ]
           | Slack_file { file_id; name; mimetype; size; url } ->
             let nullable = function None -> `Null | Some value -> `String value in
             `Assoc

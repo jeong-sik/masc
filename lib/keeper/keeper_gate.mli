@@ -101,6 +101,35 @@ val decide :
   request ->
   decision
 
+type human_authority = Eligible | Ineligible | Unverified
+
+type human_refusal =
+  | Wrong_operation
+  | Approval_not_applicable
+  | Authority_changed
+  | Authority_unverified
+
+val decide_human :
+  ?cycle_grant:cycle_grant ->
+  authorize:(reviewer:string -> approved_input:Yojson.Safe.t -> human_authority) ->
+  request ->
+  (decision, human_refusal) result
+(** Only for {!outside_text_gate_operation}. With no grant, park a request
+    for one human decision, including under Always Allow or Auto Judge.
+    Resubmission checks a matching unspent decision outside the queue lock.
+    [Unverified] leaves an unspent decision available and returns
+    [Authority_unverified] without asking again. Only [Ineligible] makes
+    the matching decision obsolete. Close that decision without running the tool
+    and request a new decision. A pending question remains a single question.
+    A Keeper asking for itself without a channel receives its own wake.
+    An explicitly unrouted request is refused. With a grant, bind the
+    original Keeper, workspace and exact continuation
+    route, then ask [authorize] to compare the approved call, effect, writers,
+    principal and reviewer with the live request. The callback runs outside
+    locks before consumption and immediately before returning the effect.
+    A refusal never creates another request. A grant spent before the second
+    check stays spent even if that check refuses or cannot verify the effect. *)
+
 (** {!decide} for an effect that leaves the workspace for an attached outside
     service. Identical evaluation — one-shot grants, the Keeper profile
     switch, and exact Always Allow rules all apply — except the mode comes

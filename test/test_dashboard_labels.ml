@@ -6,30 +6,10 @@ module Lib = Masc
 
 (* ===== Agent Status Translation ===== *)
 
-(** Helper: create an ISO timestamp string and matching [now] value.
-    Returns (now_float, iso_string) where now_float is [seconds_from_now] later
-    than the timestamp, using parse_iso_timestamp for consistency. *)
 let make_timestamp_pair seconds_ago =
-  let base = Unix.gettimeofday () in
-  let tm = Unix.localtime base in
-  let now_iso =
-    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
-      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
-      tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
-  in
-  (* Use parse_iso_timestamp for now to ensure consistent timezone handling *)
-  let now =
-    match Dashboard_labels.parse_iso_timestamp now_iso with
-    | Some t -> t
-    | None -> base
-  in
-  let past = Unix.localtime (base -. seconds_ago) in
-  let past_iso =
-    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
-      (past.Unix.tm_year + 1900) (past.Unix.tm_mon + 1) past.Unix.tm_mday
-      past.Unix.tm_hour past.Unix.tm_min past.Unix.tm_sec
-  in
-  (now, past_iso)
+  let observed = "2026-01-01T00:00:00Z" in
+  let start = Option.get (Dashboard_labels.parse_iso_timestamp observed) in
+  start +. seconds_ago, observed
 
 let with_dashboard_label_thresholds ?quiet ?stuck f =
   let set_or_fail param value =
@@ -323,6 +303,46 @@ let test_translate_unparseable_last_seen_does_not_read_working () =
 
 (* ===== Attention Items ===== *)
 
+let test_liveness_sources () =
+  with_dashboard_label_thresholds ~stuck:60. @@ fun () ->
+  let now, last_seen = make_timestamp_pair 61. in
+  let agent name status : Masc_domain.agent =
+    { id = None; name; agent_type = "test"; status; capabilities = []; current_task = None
+    ; session_bound_at = last_seen; last_seen; meta = None }
+  in
+  let rows =
+    [ agent "member" Active, Lib.Workspace.Workspace_state
+    ; agent "keeper" Listening, Lib.Workspace.Keeper_registry
+    ; agent "worker" Busy, Lib.Workspace.Agent_record
+    ]
+  in
+  let roster = Dashboard_labels.roster ~now rows in
+  Alcotest.(check (list string)) "name-only sources keep their order"
+    ["member"; "keeper"] roster.listed;
+  Alcotest.(check (list string)) "only the recorded worker is overdue"
+    ["worker"] (List.map (fun (o : Dashboard_labels.observation) -> o.agent.name) roster.stuck);
+  let attention incomplete_roster =
+    Dashboard_attention.collect_work ~roster ~incomplete_roster
+      ~tasks:(Dashboard_attention.Current { pending_count = 1; operator_tasks = [] })
+    |> List.map (fun (i : Dashboard_attention.attention_item) -> i.severity)
+  in
+  Alcotest.(check bool) "a roster entry does not imply idle capacity" true
+    (attention false = [Dashboard_attention.Critical]);
+  Alcotest.(check bool) "a missing source is visible alongside real alerts" true
+    (attention true = [Dashboard_attention.Critical; Dashboard_attention.Warning])
+
+let test_liveness_boundary () =
+  with_dashboard_label_thresholds ~stuck:60. @@ fun () ->
+  let now, last_seen = make_timestamp_pair 60. in
+  let agent : Masc_domain.agent =
+    { id = None; name = "working"; agent_type = "test"; status = Active
+    ; capabilities = []; current_task = None; session_bound_at = last_seen; last_seen; meta = None }
+  in
+  let roster = Dashboard_labels.roster ~now [agent, Lib.Workspace.Agent_record] in
+  Alcotest.(check int) "the threshold itself is not overdue" 1 (List.length roster.working);
+  Alcotest.(check bool) "same classification for the individual record" true
+    (Dashboard_labels.classify_agent ~now agent = Dashboard_labels.Working)
+
 let test_attention_empty () =
   let now = Unix.gettimeofday () in
   let items =
@@ -439,6 +459,8 @@ let () =
       ( "Agent Status",
         [
           ("working agent", `Quick, test_working_agent);
+          ("agent liveness sources", `Quick, test_liveness_sources);
+          ("agent liveness threshold", `Quick, test_liveness_boundary);
           ("quiet threshold override", `Quick, test_quiet_threshold_override);
           ("stuck agent", `Quick, test_stuck_agent);
           ("stuck threshold override", `Quick, test_stuck_threshold_override);

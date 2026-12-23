@@ -187,6 +187,7 @@ val keeper_context_direct_input_source : string
 val keeper_context_input_entry_tag : string
 val keeper_context_reply_delivery : string
 val keeper_context_slack_drawing : string
+val keeper_context_discord_drawing : string
 val keeper_context_wake_slack_drawing : string
 val keeper_context_wake_reply_delivery_operator_view : string
 val keeper_context_wake_reply_delivery_posts_to_origin : string
@@ -200,7 +201,6 @@ val keeper_context_librarian_preview : string
 val keeper_codex_native_read : string
 val keeper_antigravity_native_none : string
 val keeper_official_client_resume : string
-val keeper_slack_guest : string
 val keeper_fork : string
 val keeper_fork_panel : string
 val keeper_fork_channel : string

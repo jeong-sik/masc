@@ -26,7 +26,7 @@ type task_metric = {
   handoff_to: string option [@default None];    (* Next agent if handoff out *)
 } [@@deriving yojson, show]
 
-(** Aggregated metrics for fitness calculation *)
+(** Aggregated metrics of one agent *)
 type agent_metrics = {
   agent_id: string;
   period_start: float;      (* Start of measurement period *)
@@ -170,15 +170,6 @@ let check_store_layout config =
       (match inventory with
        | None | Some [] -> Ok false
        | Some (_ :: _) -> Error (Source_unavailable {path;message="nonempty metric store has no format binding"}))
-
-let read_store_inventory config =
-  let* bound = check_store_layout config in
-  if not bound then Ok None
-  else
-    let* inventory = read_inventory config (metrics_dir config) in
-    match inventory with
-    | Some names -> Ok (Some names)
-    | None -> Error (Source_unavailable {path=metrics_dir config;message="bound metric store disappeared"})
 
 let read_agent_identity config ~directory =
   let path = Filename.concat directory "identity.json" in
@@ -637,22 +628,3 @@ let calculate_agent_metrics config ~agent_id ~days =
       handoff_task_success_rate = outcome_ratio successful_handoff_tasks completed_handoff_tasks;
       unique_collaborators = Collaborators.elements collaborators;
     })
-
-(** Successful inventory includes only observed agent directories. *)
-let get_all_agents config =
-  let dir = metrics_dir config in
-  let* inventory = read_store_inventory config in
-  let rec directories acc = function
-    | [] -> Ok (List.sort_uniq String.compare acc)
-    | name :: rest ->
-        let path = Filename.concat dir name in
-        (match Fs_compat.exact_path_kind ~follow:false path with
-         | Exact_kind Unix.S_DIR ->
-             let* agent_id = read_agent_identity config ~directory:path in
-             directories (agent_id :: acc) rest
-         | Exact_kind (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK) ->
-             directories acc rest
-         | Exact_kind Unix.S_LNK | Exact_missing | Exact_unknown ->
-             Error (Source_unavailable { path; message = "metric directory identity unavailable" }))
-  in
-  match inventory with None -> Ok [] | Some names -> directories [] names

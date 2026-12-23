@@ -1615,6 +1615,16 @@ let test_antigravity_usage () =
     (refused Usage.decode_antigravity_usage
        (antigravity_answer
           [ {|{"id":"b","window":"5h","remaining_fraction":0.5,"reset_time":"tomorrow"}|} ]));
+  check string "first malformed bucket keeps both nonzero indices"
+    "antigravity-usage.command.data.groups[1].buckets[1].remaining_fraction must be within 0..1"
+    (refused Usage.decode_antigravity_usage
+       {|{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":[
+         {"name":"first","buckets":[{"id":"a","window":"5h","remaining_fraction":0.7}]},
+         {"name":"second","buckets":[
+           {"id":"b","window":"weekly","remaining_fraction":0.3},
+           {"id":"c","window":"5h","remaining_fraction":2},
+           {"id":"d","window":"daily","remaining_fraction":0.4}]}
+       ]}}}|});
   check string "one bucket id stated twice is refused"
     "antigravity-usage.command.data states the window (limit b, 5h) twice"
     (refused Usage.decode_antigravity_usage

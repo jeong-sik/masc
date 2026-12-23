@@ -43,22 +43,14 @@ let delivery ~target ~request_id ~seq ~content : Workspace_broadcast.broadcast_d
 ;;
 
 let with_workspace_env f =
-  let root = Filename.temp_file "broadcast-wakeup-" "" in
-  Sys.remove root;
-  Unix.mkdir root 0o755;
   Eio_main.run @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  (* The server projects fleet messages with the guard enabled; with it off,
-     guarded store mutexes are skipped and a wrong-context call passes. *)
+  Masc_test_deps.with_scratch_workspace ~fs:env#fs @@ fun config ->
+  let was_ready = Eio_guard.is_ready () in
   Eio_guard.enable ();
-  let config = Workspace.default_config root in
-  ignore (Workspace.init config ~agent_name:None);
-  Fun.protect
-    ~finally:(fun () ->
-      Eio_guard.disable ();
-      ignore (Workspace.reset config);
-      Unix.rmdir root)
-    (fun () -> f env config)
+  Fun.protect ~finally:(fun () -> if not was_ready then Eio_guard.disable ())
+    (fun () ->
+       ignore (Workspace.init config ~agent_name:None);
+       f env config)
 ;;
 
 let with_workspace f = with_workspace_env (fun _ config -> f config)
@@ -766,6 +758,66 @@ let broadcast config content =
   |> committed
 ;;
 
+let test_retry_between_outbox_and_message ~refuse () =
+  with_workspace @@ fun config ->
+  Eio.Switch.run @@ fun sw ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let entered, note_entered = Eio.Promise.create () in
+  let publish, allow_publish = Eio.Promise.create () in
+  let observed, observe = Eio.Promise.create () in
+  let finish, allow_finish = Eio.Promise.create () in
+  let release signal resolver =
+    if not (Eio.Promise.is_resolved signal) then Eio.Promise.resolve resolver () in
+  let writes = ref 0 and admissions = ref 0 in
+  let write = Workspace_broadcast.For_testing.replace_write_json_commit
+      (fun config path json ->
+        incr writes;
+        release entered note_entered;
+        Eio.Promise.await publish;
+        if refuse then Error "fixture row refused"
+        else Workspace_utils.write_json_commit_result config path json) in
+  let wait = Workspace_broadcast.For_testing.replace_on_exact_request_wait
+      (fun _ -> Eio.Promise.resolve observe `Waiting) in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ ->
+        incr admissions;
+        Eio.Promise.await finish;
+        Workspace_broadcast.Accepted) in
+  let send () =
+    Workspace_broadcast.broadcast_once ~request_id config ~from_agent:"sender"
+      ~content:"@alpha between writes" |> committed in
+  Fun.protect ~finally:(fun () ->
+    let (_ : Workspace_utils_backend_setup.config -> string -> Yojson.Safe.t ->
+        (Workspace_utils.write_json_commit, string) result) =
+      Workspace_broadcast.For_testing.replace_write_json_commit write in
+    let (_ : string -> unit) =
+      Workspace_broadcast.For_testing.replace_on_exact_request_wait wait in
+    Workspace_broadcast.set_on_broadcast_mention original;
+    release publish allow_publish;
+    release finish allow_finish)
+    (fun () ->
+      let first = Eio.Fiber.fork_promise ~sw send in
+      Eio.Promise.await entered;
+      let second = Eio.Fiber.fork_promise ~sw (fun () ->
+        Fun.protect ~finally:(fun () ->
+          if not (Eio.Promise.is_resolved observed) then Eio.Promise.resolve observe `Returned)
+          send) in
+      check bool "a committed outbox cannot hide an active producer" true
+        (Eio.Promise.await observed = `Waiting);
+      release publish allow_publish;
+      let receipt = Eio.Promise.await_exn second in
+      if refuse then
+        check bool "a failed owner leaves a durable deferred receipt" true
+          (receipt.mention_delivery = Deferred Workspace_status_unavailable)
+      else
+        check bool "the retry sees the committed row before intake finishes" true
+          (receipt.mention_delivery = Pending && receipt.fanout_state = Fanout_active);
+      release finish allow_finish;
+      check int "both calls identify one sequence" (Eio.Promise.await_exn first).seq receipt.seq;
+      check int "one publication attempt" 1 !writes;
+      check int "only the owner projects a committed mention" (if refuse then 0 else 1) !admissions)
+;;
+
 let test_addressed_broadcast_and_retry () =
   with_workspace @@ fun config ->
   configure_mention_targets config "alpha" [ "review" ];
@@ -790,6 +842,18 @@ let test_addressed_broadcast_and_retry () =
     (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id);
   check int "bystander has no queue entry" 0
     (List.length (queued_workspace_messages ~base_path ~keeper_name:"beta"));
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  check_effective_mention_targets config "beta" [ "review" ];
+  check bool "alias moved after acceptance" true
+    ((send ()).mention_delivery = Workspace_broadcast.Already_accepted);
+  check int "the new alias owner gets no historical intake" 0
+    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id);
+  check int "the new alias owner receives no wake" 0
+    (List.length (queued_workspace_messages ~base_path ~keeper_name:"beta"));
+  configure_mention_targets config "beta" [ "beta" ];
+  check bool "the receipt survives the alias" true
+    ((send ()).mention_delivery = Workspace_broadcast.Already_accepted);
   let records = Workspace.get_all_messages_raw config ~since_seq:(first.seq - 1) in
   check (list string) "workspace history retains the public message" [ request_id ]
     (List.map (fun (m : Masc_domain.message) -> m.request_id) records)
@@ -1532,6 +1596,783 @@ let test_hyphenated_names_do_not_collide_on_the_author () =
     (count_delivery_rows ~base_path:config.base_path ~keeper_name:author ~request_id)
 ;;
 
+let test_interrupted_acceptance_does_not_move_to_a_new_alias_owner () =
+  with_workspace @@ fun config ->
+  let listeners = ["alpha"; "beta"; "gamma"] in
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+        ~content:"@review @gamma review this" |> committed in
+  (* Interrupt after actual chat admission, before the workspace can
+     record the terminal result. The next process sees only pending rows. *)
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    let result = original delivery in
+    check bool "the first owner accepted" true (result = Workspace_broadcast.Accepted);
+    raise (Eio.Cancel.Cancelled Exit));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      match send () with
+      | exception Eio.Cancel.Cancelled Exit -> ()
+      | _ -> fail "the first admission was not interrupted");
+  let rows keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "one primary and one context copy" [1;0;1] (List.map rows listeners);
+  configure_mention_targets config "alpha" ["alpha"];
+  configure_mention_targets config "beta" ["review"];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check (list int) "recovery cannot transfer an accepted alias" [1;0;1] (List.map rows listeners);
+  check int "the original owner confirms its intake" 1 report.already_accepted;
+  let receipt = send () in
+  check bool "the producer can retry" true (receipt.mention_delivery = Already_accepted);
+  check (list int) "the retry cannot transfer it either" [1;0;1] (List.map rows listeners)
+;;
+
+let delivery_memory disk =
+  let backend = Backend.Memory.create () in
+  let config = { disk with Workspace_utils.backend = Workspace_utils.Memory backend } in
+  List.iter (fun path ->
+      let key = Workspace_utils.key_of_path config path |> Option.get in
+      let raw = In_channel.with_open_bin path In_channel.input_all in
+      Backend.Memory.set backend key raw |> Result.get_ok)
+    [Workspace_utils.state_path disk; Workspace_utils.backlog_path disk];
+  config
+
+let marker_file config request_id =
+  Filename.concat
+    (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+    (request_id ^ ".json")
+
+let receipt_file config request_id =
+  let dir = Workspace_utils.messages_dir config in
+  let suffix = request_id ^ Workspace_utils.committed_message_suffix in
+  let name = Sys.readdir dir |> Array.to_list
+      |> List.find (fun name -> Filename.check_suffix name suffix) in
+  Filename.concat dir name
+
+let with_intake_transform transform f =
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+      let result = original delivery in
+      transform result);
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original) f
+
+let test_replaced_owner_survives_terminal_cleanup ~marker () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let path () = if marker then marker_file config request_id else receipt_file config request_id in
+  let replace result =
+    let fields = Workspace_utils.read_json config (path ()) |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config (path ())
+      (`Assoc (("resolved_primary_keeper", `String "beta") ::
+             List.remove_assoc "resolved_primary_keeper" fields));
+    result in
+  let receipt = with_intake_transform replace
+      (fun () -> Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+           ~content:"@review original" |> committed) in
+  check int "the original Keeper received it" 1
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+  check bool "a changed owner cannot receive the terminal result" true
+    (receipt.mention_delivery = Deferred Workspace_status_unavailable);
+  let check_new () =
+    check bool "changed owner survives settlement" true (Sys.file_exists (path ()));
+    check string "replacement owner" "beta"
+      (Workspace_utils.read_json config (path ()) |> Yojson.Safe.Util.member "resolved_primary_keeper"
+        |> Yojson.Safe.Util.to_string)
+  in
+  check_new ();
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "one-sided ownership cannot authorize a new intake" 1 report.deferred;
+  check_new ();
+  check int "no transfer" 0
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"beta" ~request_id)
+;;
+
+let test_terminal_mirror_failure ~retry_memory () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let marker = marker_file disk request_id in
+  let restore = ref (fun () -> ()) in
+  let refuse result =
+    let path = receipt_file disk request_id in
+    let saved = path ^ ".held" in
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    restore := (fun () -> Unix.rmdir path; Unix.rename saved path);
+    result in
+  Fun.protect ~finally:(fun () -> !restore ()) (fun () ->
+      with_intake_transform refuse (fun () ->
+        ignore (Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+                  ~content:"@review hold until settled" |> committed));
+      check bool "a failed terminal mirror cannot retire the marker" true (Sys.file_exists marker);
+      ignore (Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok);
+      check bool "repeated failure keeps the recovery path" true (Sys.file_exists marker));
+  if retry_memory then ignore (Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok);
+  configure_mention_targets disk "alpha" [ "alpha" ];
+  configure_mention_targets disk "beta" [ "review" ];
+  with_broadcast_handler disk [ "alpha"; "beta" ] @@ fun () ->
+  ignore (Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok);
+  let stored = Workspace_utils.read_json disk (receipt_file disk request_id)
+      |> Masc_domain.message_of_yojson |> Result.get_ok in
+  check bool "disk has the accepted receipt" true (stored.mention_delivery = Mention_accepted);
+  check bool "the matching marker can now retire" false (Sys.file_exists marker);
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "only the first Keeper accepted" [ 1; 0 ] (List.map rows [ "alpha"; "beta" ])
+;;
+
+let test_pending_replacement_survives_notification () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let path = marker_file config request_id in
+  let replace config ~request_id ~mention_delivery =
+    if mention_delivery = Masc_domain.Mention_accepted then
+      Workspace_utils.write_json config (receipt_file config request_id)
+        (Workspace_utils.read_json config path) in
+  let observer = Workspace_hooks.on_workspace_message_mutation_fn in
+  let previous = Atomic.exchange observer replace in
+  Fun.protect ~finally:(fun () -> Atomic.set observer previous)
+    (fun () -> ignore (Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+          ~content:"@alpha interrupted notification" |> committed));
+  check bool "a pending replacement still needs the marker" true (Sys.file_exists path);
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the same Keeper can repair it" 1 report.already_accepted;
+  check bool "the repaired row is terminal" false (Sys.file_exists path)
+;;
+
+let test_divergent_receipt_mirror ~during_recovery () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@alpha preserve other evidence" |> committed in
+  let other = "different local obligation" in
+  let damage () = write_file (receipt_file disk request_id) other in
+  if during_recovery then (
+    let previous = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+        (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) in
+    Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention previous)
+      (fun () -> ignore (send ()));
+    let path = receipt_file disk request_id in
+    let key = Workspace_utils.key_of_path config path |> Option.get in
+    Workspace_utils.backend_delete config ~key |> Result.get_ok |> ignore;
+    damage ();
+    let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+    check int "a divergent mirror blocks reconstruction" 1 report.corrupt_rows)
+  else
+    ignore (with_intake_transform (fun result -> damage (); result) send);
+  check string "no overwrite of a divergent receipt" other
+    (In_channel.with_open_bin (receipt_file disk request_id) In_channel.input_all);
+  check bool "the recovery path is retained" true
+    (Sys.file_exists (marker_file disk request_id))
+;;
+
+let test_assigned_retry_preserves_current_mirrors () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review retry" |> committed in
+  with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) (fun () ->
+    ignore (send ());
+    let files = [marker_file disk request_id; receipt_file disk request_id] in
+    let held = List.map (fun path -> Unix.openfile path [Unix.O_RDONLY] 0) files in
+    Fun.protect ~finally:(fun () -> List.iter Unix.close held) (fun () ->
+      ignore (send ());
+      List.iter2 (fun fd path ->
+        check int "an unchanged obligation retains its file" (Unix.fstat fd).st_ino (Unix.stat path).st_ino)
+        held files))
+;;
+
+let test_reconstruct_an_assigned_memory_receipt () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review recover the assigned request" |> committed in
+  let receipt = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) send in
+  let key = Workspace_utils.key_of_path config (receipt_file disk request_id) |> Option.get in
+  Workspace_utils.backend_delete config ~key |> Result.get_ok |> ignore;
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the matching assigned mirror is usable" 0 report.corrupt_rows;
+  check int "recovery confirms the previous intake" 1 report.already_accepted;
+  check int "the receipt retains its sequence" receipt.seq (send ()).seq;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "no transfer on reconstruction" [1; 0] (List.map rows ["alpha"; "beta"])
+;;
+
+let test_empty_memory_cannot_republish_a_disk_request ~terminal () =
+  with_workspace @@ fun disk ->
+  let listeners = [ "alpha"; "beta" ] in
+  configure_mention_targets disk "alpha" [ "review" ];
+  with_broadcast_handler disk listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send config = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review do not switch" in
+  let first () = send disk |> committed in
+  if terminal then ignore (first ())
+  else (
+    match with_intake_transform (fun _ -> raise (Eio.Cancel.Cancelled Exit)) first with
+    | exception Eio.Cancel.Cancelled Exit -> ()
+    | _ -> fail "expected interruption before settlement");
+  let path = receipt_file disk request_id in
+  let read () = In_channel.with_open_bin path In_channel.input_all in
+  let before = read () in
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" [ "alpha" ];
+  configure_mention_targets config "beta" [ "review" ];
+  (* Restore the disk session's handler before resuming its work. *)
+  let result = with_broadcast_handler config listeners (fun () -> send config) in
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "a new backend cannot take over an existing request" [1; 0]
+    (List.map rows listeners);
+  (match result with
+   | Error (Workspace_broadcast.Broadcast_dependency_unavailable _) -> ()
+   | _ -> fail "the selected store must report the competing disk claim");
+  check string "the existing receipt survives" before (read ());
+  check int "no new publication" 0 (List.length (Workspace.get_all_messages_raw config ~since_seq:0));
+  if not terminal then (
+    let report = Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok in
+    check int "the original backend retains its obligation" 1 report.already_accepted)
+;;
+
+let test_assignment_mirror_failure () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  let backend = match config.Workspace_utils.backend with
+    | Memory backend -> backend | FileSystem _ -> fail "expected memory fixture" in
+  configure_mention_targets config "alpha" [ "review" ];
+  with_broadcast_handler config [ "alpha"; "beta" ] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+        ~content:"@review pending mirror" |> committed in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> fail "uninstalled handler") in
+  let directory = Filename.concat (Workspace_utils.masc_dir config)
+      Workspace_broadcast.mention_outbox_dirname in
+  let path = Filename.concat directory (request_id ^ ".json") in
+  let saved = path ^ ".saved" in
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    (* Keep an unassigned local mirror while preventing atomic replacement.
+       The Memory key remains available for the next attempt. *)
+    Unix.rename path saved;
+    Unix.mkdir path 0o700;
+    Fun.protect ~finally:(fun () -> Unix.rmdir path; Unix.rename saved path)
+      (fun () -> original delivery));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      for attempt = 1 to 2 do
+        if attempt = 2 then (
+          (* Reopen the window between committing the Memory key and the
+             failed disk replacement, even on a filesystem that rejected
+             the first write before its Memory commit. *)
+          let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+          let payload = `Assoc (("resolved_primary_keeper", `String "alpha") ::
+              List.remove_assoc "resolved_primary_keeper" fields) in
+          let key = Workspace_utils.key_of_path config path |> Option.get in
+          Backend.Memory.set backend key (Yojson.Safe.to_string payload) |> Result.get_ok);
+        let pending = send () in
+        check int "cannot append while the local marker still allows transfer" 0
+          (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+        check bool "a failed assignment mirror remains retryable" true
+          (pending.mention_delivery = Deferred Workspace_status_unavailable)
+      done);
+  Workspace_broadcast.set_on_broadcast_mention (fun delivery ->
+    let result = original delivery in
+    check bool "the repaired Memory intake succeeds" true (result = Workspace_broadcast.Accepted);
+    raise (Eio.Cancel.Cancelled Exit));
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      match send () with
+      | exception Eio.Cancel.Cancelled Exit -> ()
+      | _ -> fail "expected an interruption before recording the status");
+  configure_mention_targets disk "alpha" [ "alpha" ];
+  configure_mention_targets disk "beta" [ "review" ];
+  with_broadcast_handler disk [ "alpha"; "beta" ] @@ fun () ->
+  let report = Workspace_broadcast.reconcile_pending_mentions disk |> Result.get_ok in
+  check int "FileSystem confirms the previous intake" 1 report.already_accepted;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:disk.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "the mirror cannot give an accepted request to the new alias owner"
+    [ 1; 0 ] (List.map rows [ "alpha"; "beta" ])
+;;
+
+let test_exact_retry_preserves_assignment ~from () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" ["alpha"];
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@alpha held work" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content ~state:Masc_domain.Mention_pending in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  let initial = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) recover in
+  check int "keep this admission pending" 1 initial.deferred;
+  let assigned path =
+    Workspace_utils.read_json config path |> Yojson.Safe.Util.member "resolved_primary_keeper" in
+  check bool "the original owner is recorded" true
+    (assigned (receipt_file config request_id) = `String "alpha");
+  let marker = marker_file config request_id and receipt = receipt_file config request_id in
+  let extension = "external_metadata", `Assoc ["delivered", `Bool false] in
+  let retain path project =
+    let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config path (`Assoc (extension :: project fields)) in
+  retain marker Fun.id;
+  (match from with
+   | `Marker_only -> Sys.remove receipt
+   | `Interrupted -> retain receipt (List.remove_assoc "resolved_primary_keeper")
+   | `Both -> retain receipt Fun.id);
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content |> committed in
+  let result = retry () in
+  check int "retry retains the sequence" seq result.seq;
+  if from = `Marker_only then (
+    check bool "the outbox retains a bound Keeper" true
+      (assigned (marker_file config request_id) = `String "alpha");
+    check int "reconstruct the same intake" 1 (recover ()).already_accepted)
+  else check bool "an already admitted request can settle" true
+      (result.mention_delivery = Already_accepted);
+  check bool "unrelated envelope data is preserved" true
+    (Workspace_utils.read_json config receipt |> Yojson.Safe.Util.member (fst extension) = snd extension);
+  check bool "terminal row keeps the owner" true
+    (assigned (receipt_file config request_id) = `String "alpha");
+  check bool "no stale predecessor" false (Sys.file_exists (marker_file config request_id));
+  check int "one direct intake" 1
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id)
+;;
+
+let test_unrecorded_route_survives_receipt_loss ~marker () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let content = "artifact comment: @beta" and from_agent = "sender" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content
+      ~state:Masc_domain.Mention_pending in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "the old pair is pending without a chosen owner" 1 (recover ()).deferred;
+  let receipt = receipt_file config request_id and path = marker_file config request_id in
+  if marker <> `Present then Sys.remove path;
+  if marker = `Conflicting then (
+    let fields = Workspace_utils.read_json config receipt |> Yojson.Safe.Util.to_assoc in
+    Workspace_utils.write_json config receipt (`Assoc (("resolved_primary_keeper", `String "beta") :: fields)));
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  if marker = `Conflicting then (
+    check bool "no transfer on an exact retry" true (Result.is_error (retry ()));
+    check bool "no new outbox for a disputed target" false (Sys.file_exists path))
+  else (
+    let first = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable)
+        retry |> committed in
+    check int "same legacy request" seq first.seq;
+    check int "alpha already accepted" 1
+      (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+    Sys.remove receipt;
+    Keeper_meta_store.remove_snapshot config ~name:"alpha" |> Result.get_ok;
+    Sys.remove (keeper_toml_path config "alpha");
+    check int "the surviving marker identifies the original intake" 1 (recover ()).already_accepted;
+    let settled = Workspace_utils.read_json config receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+    check bool "recovered route and receipt" true
+      (settled.routing = Exact_keeper && settled.mention_delivery = Mention_accepted))
+;;
+
+let with_only_route_key config ~request_id ~keep f =
+  let marker = marker_file config request_id and receipt = receipt_file config request_id in
+  let key path = Workspace_utils.key_of_path config path |> Option.get in
+  let remove, surviving = match keep with
+    | `Marker -> receipt, marker
+    | `Receipt -> marker, receipt in
+  Workspace_utils.backend_delete config ~key:(key remove) |> Result.get_ok |> ignore;
+  f ~missing:remove ~surviving ~marker ~receipt
+;;
+
+let test_split_memory_route ~keep ~local () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "artifact comment: @beta" in
+  let seq = seed_unrecorded_route config ~request_id ~from_agent ~content
+      ~state:Masc_domain.Mention_pending in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "a legacy pair needs the producer" 1 (recover ()).deferred;
+  with_only_route_key config ~request_id ~keep @@ fun ~missing ~surviving ~marker ~receipt ->
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  let observed path = Workspace_utils.read_json disk path |> Yojson.Safe.Util.to_assoc in
+  let publish path fields = Workspace_utils.write_json disk path (`Assoc fields) in
+  let row_count () = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:"alpha" ~request_id in
+  (match local with
+   | `Legacy -> ()
+   | `Advanced | `Recovered | `Advanced_extension ->
+       let row = Workspace_utils.read_json disk receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+       let routing = Masc_domain.message_to_yojson {row with routing = Exact_keeper}
+          |> Yojson.Safe.Util.member "routing" in
+       let extra = if local = `Advanced_extension then ["other", `Bool true] else [] in
+       publish receipt (extra @ (("routing", routing) :: List.remove_assoc "routing" (observed receipt)))
+   | `Interrupted ->
+       let row = Workspace_utils.read_json config surviving |> Masc_domain.message_of_yojson |> Result.get_ok in
+       let routing = Masc_domain.message_to_yojson {row with routing = Exact_keeper}
+         |> Yojson.Safe.Util.member "routing" in
+       let bound = `Assoc (("routing", routing) :: List.remove_assoc "routing" (observed surviving)) in
+       let key = Workspace_utils.key_of_path config surviving |> Option.get in
+       Workspace_utils.backend_set config ~key ~value:(Workspace_utils.encode_json_pretty bound :> string)
+       |> Result.get_ok
+   | `Extension -> publish missing (("independent_extension", `Int 0) :: observed missing)
+   | `Terminal ->
+       publish missing (("mention_delivery", Masc_domain.message_mention_delivery_to_yojson Mention_accepted)
+           :: List.remove_assoc "mention_delivery" (observed missing))
+   | `Duplicate ->
+       let other = Filename.concat (Workspace_utils.messages_dir config)
+           (Printf.sprintf "%09d_other_%s%s" (seq+1) request_id Workspace_utils.committed_message_suffix) in
+       publish other (observed receipt));
+  let documents () =
+    let contents path = In_channel.with_open_bin path In_channel.input_all in
+    contents marker, contents receipt, Workspace_utils.read_json config surviving in
+  let before = documents () in
+  let result = if local = `Recovered then None else Some (retry ()) in
+  match local with
+  | `Legacy | `Interrupted | `Advanced | `Recovered ->
+      Option.iter (fun result -> check int "same sequence" seq (committed result : Workspace_broadcast.broadcast_delivery).seq) result;
+      ignore (recover ());
+      let committed = Workspace_utils.read_json disk receipt |> Masc_domain.message_of_yojson |> Result.get_ok in
+      check bool "exact disk receipt" true
+        (committed.routing = Exact_keeper && committed.mention_delivery = Mention_accepted);
+      check int "one direct intake" 1 (row_count ());
+      check bool "the matching disk marker is retired" false (Sys.file_exists marker)
+  | `Extension | `Terminal | `Duplicate | `Advanced_extension ->
+      ignore (recover ());
+      check int "a competing disk claim forbids intake" 0 (row_count ());
+      check bool "keep both stores unchanged on a conflict" true (before = documents ())
+;;
+
+let test_interrupted_route_mirror ~row () =
+  with_workspace @@ fun disk ->
+  let config = delivery_memory disk in
+  let backend = match config.Workspace_utils.backend with
+    | Memory backend -> backend | FileSystem _ -> fail "expected memory fixture" in
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@alpha route mirror" in
+  ignore (seed_unrecorded_route config ~request_id ~from_agent ~content ~state:Masc_domain.Mention_pending);
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  let deferred _ = Workspace_broadcast.Deferred Workspace_broadcast.Handler_unavailable in
+  let path =
+    match row with
+    | `Marker -> marker_file config request_id
+    | `Assigned ->
+        ignore (with_intake_transform deferred recover);
+        receipt_file config request_id
+    | `Unassigned | `Other_envelope ->
+        let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention deferred in
+        Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+          (fun () -> ignore (recover ()));
+        receipt_file config request_id in
+  (* Reopen the actual gap between writing the Memory key and replacing
+     its filesystem mirror. An unrelated local extension must survive. *)
+  let previous = Workspace_utils.read_json config path in
+  let message = Masc_domain.message_of_yojson previous |> Result.get_ok in
+  let route = Masc_domain.message_to_yojson {message with routing = Exact_keeper}
+      |> Yojson.Safe.Util.member "routing" in
+  let fields = List.remove_assoc "routing" (Yojson.Safe.Util.to_assoc previous) in
+  let key = Workspace_utils.key_of_path config path |> Option.get in
+  Backend.Memory.set backend key (Workspace_utils.encode_json_pretty (`Assoc (("routing", route) :: fields)) :> string)
+  |> Result.get_ok;
+  if row = `Other_envelope then
+    Workspace_utils.write_json disk path (`Assoc (("another_claim", `Bool true) :: fields));
+  let outcome = recover () in
+  let rows () = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:"alpha" ~request_id in
+  if row = `Other_envelope then (
+    check int "a conflicting mirror forbids chat intake" 0 (rows ());
+    check bool "the unrelated extension survives" true
+      (Workspace_utils.read_json disk path |> Yojson.Safe.Util.member "another_claim" = `Bool true))
+  else (
+    check int "route commit can finish after a failed mirror" 1
+        (outcome.accepted + outcome.already_accepted);
+    check int "one published user" 1 (rows ());
+    let installed = Workspace_utils.read_json disk (receipt_file disk request_id)
+        |> Masc_domain.message_of_yojson |> Result.get_ok in
+    check bool "a disk retry sees the same terminal exact row" true
+      (installed.routing = Exact_keeper && installed.mention_delivery = Mention_accepted);
+    check bool "the local marker is retired" false (Sys.file_exists (marker_file disk request_id)))
+;;
+
+let test_exact_retry_refuses_another_owner () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config ["alpha"; "beta"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@alpha held work" in
+  ignore (seed_unrecorded_route config ~request_id ~from_agent ~content ~state:Masc_domain.Mention_pending);
+  let path = marker_file config request_id in
+  let fields = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+  let original = `Assoc (("resolved_primary_keeper", `String "beta") :: fields) in
+  Workspace_utils.write_json config path original;
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let retry () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content in
+  let refuse () =
+    (match retry () with
+     | Error (Broadcast_dependency_unavailable _) -> ()
+     | Error error -> fail (Workspace.broadcast_error_to_string error)
+     | Ok _ -> fail "a retry reassigned an earlier request");
+    check bool "leave the outbox unchanged" true (Workspace_utils.read_json config path = original)
+  in
+  refuse ();
+  let file = Filename.concat (Workspace_utils.messages_dir config)
+      (Printf.sprintf "%09d_%s_%s%s" (Yojson.Safe.Util.member "seq" original |> Yojson.Safe.Util.to_int)
+         from_agent request_id Workspace_utils.committed_message_suffix) in
+  Workspace_utils.write_json config file original;
+  refuse ();
+  check bool "no route written on a conflict" true (Workspace_utils.read_json config file = original);
+  List.iter (fun keeper_name -> check int "no attempted intake" 0
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id)) ["alpha";"beta"]
+;;
+
+let test_removed_assignee_does_not_block_the_next_address ~accepted () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"; "beta"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@review original" in
+  let first () = Workspace_broadcast.broadcast_once ~request_id config ~from_agent ~content |> committed in
+  let deferred _ = Workspace_broadcast.Deferred Workspace_broadcast.Handler_unavailable in
+  if accepted then ignore (with_intake_transform deferred first)
+  else (
+    let prior = Workspace_broadcast.For_testing.replace_on_broadcast_mention (fun delivery ->
+      (match Workspace_mention_intake.pending config delivery with
+       | Ok (Unassigned assign) ->
+           assign (Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok) |> Result.get_ok
+       | _ -> fail "expected a new assignment");
+      deferred ()) in
+    Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention prior)
+      (fun () -> ignore (first ())));
+  Keeper_meta_store.remove_snapshot config ~name:"alpha" |> Result.get_ok;
+  Sys.remove (keeper_toml_path config "alpha");
+  configure_mention_targets config "beta" ["review"];
+  with_broadcast_handler config ["beta"] @@ fun () ->
+  let next = Workspace_broadcast.broadcast_once ~request_id:Workspace_request_id.(create () |> to_string)
+      config ~from_agent ~content:"@review next" |> committed in
+  check bool "a new request reaches the new owner" true (next.mention_delivery = Accepted);
+  let rows id keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id:id in
+  check (list int) "never transfer the earlier request" [Bool.to_int accepted; 0]
+    (List.map (rows request_id) ["alpha"; "beta"]);
+  check int "one new intake" 1 (rows next.request_id "beta");
+  let previous = Workspace_broadcast.find_broadcast ~request_id config ~from_agent ~content
+      |> Result.get_ok |> Option.get in
+  (match accepted, previous.mention_delivery with
+   | true, Already_accepted | false, Rejected _ -> ()
+   | _ -> fail "the first result must agree with direct intake");
+  check bool "the predecessor no longer needs a marker" false
+    (Sys.file_exists (marker_file config request_id))
+;;
+
+let test_recover_missing_assigned_marker () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "alpha" ["review"];
+  with_broadcast_handler config ["alpha"; "beta"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once ~request_id config ~from_agent:"sender"
+      ~content:"@review restore" |> committed in
+  let first = with_intake_transform (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) send in
+  Sys.remove (marker_file config request_id);
+  configure_mention_targets config "alpha" ["alpha"];
+  configure_mention_targets config "beta" ["review"];
+  let result = send () in
+  check bool "a recorded owner can finish a missing-marker retry" true
+    (result.mention_delivery = Already_accepted);
+  check int "no new sequence" first.seq result.seq;
+  let rows keeper_name =
+    count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name ~request_id in
+  check (list int) "only the recorded owner accepted" [1; 0] (List.map rows ["alpha"; "beta"])
+;;
+
+let test_pending_without_marker ~exact () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let from_agent = "sender" and content = "@alpha approved build" in
+  let recipient = Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok in
+  let send () =
+    if exact then Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+        ~from_agent ~content
+    else Workspace_broadcast.broadcast_once ~request_id config ~from_agent ~content in
+  let prior = Workspace_broadcast.For_testing.replace_on_broadcast_mention
+      (fun _ -> Workspace_broadcast.Deferred Handler_unavailable) in
+  let first = Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention prior)
+      (fun () -> send () |> committed) in
+  Sys.remove (marker_file config request_id);
+  if exact then (
+    let retry = send () |> committed in
+    check int "use the existing exact receipt" first.seq retry.seq;
+    check bool "replay with a known destination" true (retry.mention_delivery = Accepted))
+  else (
+    match send () with
+    | Error (Broadcast_dependency_unavailable _) -> ()
+    | _ -> fail "an alias with no surviving assignment is indeterminate");
+  check int "no speculative intake" (Bool.to_int exact)
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"alpha" ~request_id);
+  check bool "no stale marker" false (Sys.file_exists (marker_file config request_id))
+;;
+
+let test_removed_exact_destination ~intake () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config ["alpha"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let keeper_name = "alpha" and base_dir = config.Workspace.base_path in
+  let from_agent = "sender" and content = "scheduled" in
+  let recipient = Keeper_id.Keeper_name.of_string keeper_name |> Result.get_ok in
+  let send () = Workspace_broadcast.broadcast_once_to_keeper ~request_id ~recipient config
+      ~from_agent ~content |> committed in
+  ignore (interrupt_workspace_commit send);
+  Keeper_meta_store.remove_snapshot config ~name:keeper_name |> Result.get_ok;
+  Sys.remove (keeper_toml_path config keeper_name);
+  (match intake with
+   | `Direct -> seed_intake config ~keeper_name ~surface:Surface_ref.Agent ~request_id ~content
+   | `Context -> seed_intake config ~keeper_name ~surface:Surface_ref.Broadcast ~request_id ~content
+   | `Unreadable -> Fs_compat.mkdir_p (Keeper_chat_store.chat_path ~base_dir ~keeper_name));
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  let received = intake = `Direct in
+  check int "only direct intake counts" (Bool.to_int received) report.already_accepted;
+  check int "an uncertain intake remains pending" (Bool.to_int (not received)) report.deferred;
+  check bool "keep evidence until confirmed" (not received)
+    (Sys.file_exists (marker_file config request_id))
+;;
+
+let test_pending_owner_evidence () =
+  with_workspace @@ fun config ->
+  let listeners = [ "alpha"; "beta" ] in
+  configure_mention_targets config "beta" [ "review" ];
+  with_broadcast_handler config listeners @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@review held work" |> committed in
+  let first = interrupt_workspace_commit send in
+  let path = Filename.concat
+      (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+      (request_id ^ ".json") in
+  let old = Workspace_utils.read_json config path |> Yojson.Safe.Util.to_assoc in
+  let rows name = count_delivery_rows ~base_path:config.Workspace.base_path
+      ~keeper_name:name ~request_id in
+  let set owner =
+    Workspace_utils.write_json config path (`Assoc (("resolved_primary_keeper", owner) :: old)) in
+  let recover () = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  persist_meta config "absent";
+  write_file (Keeper_types_profile.keeper_meta_path config "absent") "{invalid snapshot";
+  List.iter (fun owner ->
+    set owner;
+    let report = recover () in
+    check int "damaged or unavailable owner keeps the work pending" 1
+      (report.corrupt_rows + report.deferred);
+    check (list int) "a fresh alias cannot take over" [ 0; 0 ] (List.map rows listeners))
+    [ `Int 9; `String ""; `String "absent" ];
+  set (`String "alpha");
+  check int "changing a valid assignment on only one side cannot transfer it" 1 (recover ()).deferred;
+  check (list int) "a conflicting repair still cannot deliver" [ 0; 0 ] (List.map rows listeners);
+  set (`String "absent");
+  persist_meta config "absent";
+  check int "restore the original owner before any chat append" 1 (recover ()).accepted;
+  check (list int) "only the recorded owner receives input" [ 0; 0; 1 ]
+    (List.map rows (listeners @ ["absent"]));
+  check int "the producer retries the same message" first.seq (send ()).seq
+;;
+
+let test_removed_assignment_does_not_block_later_alias_deliveries () =
+  with_workspace @@ fun config ->
+  configure_mention_targets config "beta" ["review"];
+  with_broadcast_handler config ["beta"] @@ fun () ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let handler (delivery : Workspace_broadcast.broadcast_delivery) =
+    let assign = match Workspace_mention_intake.pending config delivery with
+      | Ok (Unassigned assign) -> assign
+      | Ok (Assigned _) | Error _ -> fail "new mention must permit assignment" in
+    assign (Keeper_id.Keeper_name.of_string "absent" |> Result.get_ok) |> Result.get_ok;
+    Workspace_broadcast.Deferred Intake_store_unavailable in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+      let receipt = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+          ~content:"@review held work" |> committed in
+      check bool "old assignment was left pending" true
+        (receipt.mention_delivery = Deferred Intake_store_unavailable));
+  let report = Workspace_broadcast.reconcile_pending_mentions config |> Result.get_ok in
+  check int "missing assigned Keeper is terminal" 1 report.rejected;
+  check int "old work does not transfer to the current alias owner" 0
+    (count_delivery_rows ~base_path:config.Workspace.base_path ~keeper_name:"beta" ~request_id);
+  let next = broadcast config "@review new work" in
+  check bool "current alias can accept later work" true
+    (next.mention_delivery = Accepted)
+;;
+
+let test_changed_marker_during_resolution () =
+  with_workspace @@ fun config ->
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let handler (delivery : Workspace_broadcast.broadcast_delivery) =
+    let assign = match Workspace_mention_intake.pending config delivery with
+      | Ok (Unassigned assign) -> assign
+      | Ok (Assigned _) | Error _ -> fail "new mention must permit assignment" in
+    let path = Filename.concat
+        (Filename.concat (Workspace_utils.masc_dir config) Workspace_broadcast.mention_outbox_dirname)
+        (request_id ^ ".json") in
+    let replacement = `Assoc [ "replacement", `Bool true ] in
+    Workspace_utils.write_json config path replacement;
+    check bool "cannot bind over a replacement" true
+      (Result.is_error (assign (Keeper_id.Keeper_name.of_string "alpha" |> Result.get_ok)));
+    check bool "the replacement survives" true (Workspace_utils.read_json config path = replacement);
+    Workspace_broadcast.Deferred Workspace_status_unavailable in
+  let original = Workspace_broadcast.For_testing.replace_on_broadcast_mention handler in
+  Fun.protect ~finally:(fun () -> Workspace_broadcast.set_on_broadcast_mention original)
+    (fun () ->
+       let receipt = Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+           ~content:"@review still pending" |> committed in
+       check bool "unable to commit before append" true
+         (receipt.mention_delivery = Deferred Workspace_status_unavailable))
+;;
+
+let test_rejected_primary_stays_rejected_after_registration () =
+  with_workspace @@ fun config ->
+  with_broadcast_handler config [ "beta" ] @@ fun () ->
+  let base_path = config.Workspace.base_path in
+  let request_id = Workspace_request_id.(create () |> to_string) in
+  let send () =
+    Workspace_broadcast.broadcast_once config ~request_id ~from_agent:"sender"
+      ~content:"@alpha @beta please review" |> committed in
+  let receipt = send () in
+  check bool "primary was unregistered" true
+    (receipt.mention_delivery = Workspace_broadcast.Rejected Target_not_configured);
+  persist_meta config "alpha";
+  let replay = send () in
+  check bool "the stored rejection is final" true
+    (replay.mention_delivery = Workspace_broadcast.Rejected Invalid_request);
+  check int "no late admission to alpha" 0
+    (count_delivery_rows ~base_path ~keeper_name:"alpha" ~request_id);
+  check int "one copy for the context recipient" 1
+    (count_delivery_rows ~base_path ~keeper_name:"beta" ~request_id)
+;;
+
 let test_unknown_mention_does_not_widen () =
   with_workspace @@ fun config ->
   let listeners = [ "alpha"; "beta" ] in
@@ -1820,6 +2661,10 @@ let () =
             test_deferred_primary_refusal_wakes_precommit_retry
         ; test_case "deferred cancelled primary wakes a precommit Broadcast retry" `Quick
             test_deferred_cancelled_primary_wakes_precommit_retry
+        ; test_case "addressed retry waits for commit through the outbox" `Quick
+            (test_retry_between_outbox_and_message ~refuse:false)
+        ; test_case "addressed retry sees refusal after the outbox" `Quick
+            (test_retry_between_outbox_and_message ~refuse:true)
         ; test_case "addressed broadcast and retry reach only the alias owner" `Quick
             test_addressed_broadcast_and_retry
         ; test_case "multiple addresses narrow the context copies" `Quick
@@ -1880,6 +2725,104 @@ let () =
             test_hyphenated_names_do_not_collide_on_the_author
         ; test_case "unknown mention never widens the audience" `Quick
             test_unknown_mention_does_not_widen
+        ; test_case "interrupted acceptance keeps the first alias owner" `Quick
+            test_interrupted_acceptance_does_not_move_to_a_new_alias_owner
+        ; test_case "assigned mentions retain unavailable and damaged owners" `Quick
+            test_pending_owner_evidence
+        ; test_case "a removed assignment does not block later uses of the alias" `Quick
+            test_removed_assignment_does_not_block_later_alias_deliveries
+        ; test_case "an exact retry preserves the assigned pending receipt" `Quick
+            (test_exact_retry_preserves_assignment ~from:`Both)
+        ; test_case "an exact retry preserves the assigned marker" `Quick
+            (test_exact_retry_preserves_assignment ~from:`Marker_only)
+        ; test_case "an exact retry repairs a marker-only assignment" `Quick
+            (test_exact_retry_preserves_assignment ~from:`Interrupted)
+        ; test_case "exact intake survives loss of receipt and Keeper" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Present)
+        ; test_case "an exact retry supplies the missing legacy destination" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Absent)
+        ; test_case "a disputed owner cannot recreate the marker" `Quick
+            (test_unrecorded_route_survives_receipt_loss ~marker:`Conflicting)
+        ; test_case "resume local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Legacy)
+        ; test_case "complete interrupted local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Interrupted)
+        ; test_case "preserve a different local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Extension)
+        ; test_case "respect a terminal local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Terminal)
+        ; test_case "reject a duplicate local copy with only the marker key" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Duplicate)
+        ; test_case "resume local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Legacy)
+        ; test_case "complete interrupted local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Interrupted)
+        ; test_case "preserve a different local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Extension)
+        ; test_case "respect a terminal local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Terminal)
+        ; test_case "reject a duplicate local copy with only the receipt key" `Quick
+            (test_split_memory_route ~keep:`Receipt ~local:`Duplicate)
+        ; test_case "reuse an exact local receipt ahead of the surviving marker" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Advanced)
+        ; test_case "reconcile the exact local receipt without the original producer" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Recovered)
+        ; test_case "decline an unrelated envelope with an exact local route" `Quick
+            (test_split_memory_route ~keep:`Marker ~local:`Advanced_extension)
+        ; test_case "finish a route mirror after admission" `Quick
+            (test_interrupted_route_mirror ~row:`Assigned)
+        ; test_case "finish a route mirror before admission" `Quick
+            (test_interrupted_route_mirror ~row:`Unassigned)
+        ; test_case "finish a route mirror for an outbox-only row" `Quick
+            (test_interrupted_route_mirror ~row:`Marker)
+        ; test_case "preserve a disputed local envelope before intake" `Quick
+            (test_interrupted_route_mirror ~row:`Other_envelope)
+        ; test_case "an exact retry cannot displace another owner" `Quick
+            test_exact_retry_refuses_another_owner
+        ; test_case "restore a missing marker with a known exact destination" `Quick
+            (test_pending_without_marker ~exact:true)
+        ; test_case "do not guess an owner from an unassigned receipt" `Quick
+            (test_pending_without_marker ~exact:false)
+        ; test_case "acknowledge direct intake before removal" `Quick
+            (test_removed_exact_destination ~intake:`Direct)
+        ; test_case "context intake before removal remains unconfirmed" `Quick
+            (test_removed_exact_destination ~intake:`Context)
+        ; test_case "an unreadable intake before removal stays pending" `Quick
+            (test_removed_exact_destination ~intake:`Unreadable)
+        ; test_case "reject an unreceived assignment after Keeper removal" `Quick
+            (test_removed_assignee_does_not_block_the_next_address ~accepted:false)
+        ; test_case "honour prior intake after Keeper removal" `Quick
+            (test_removed_assignee_does_not_block_the_next_address ~accepted:true)
+        ; test_case "recover a lost marker from the assigned receipt" `Quick
+            test_recover_missing_assigned_marker
+        ; test_case "a replacement owner survives terminal cleanup" `Quick
+            (test_replaced_owner_survives_terminal_cleanup ~marker:true)
+        ; test_case "a replacement receipt cannot inherit a previous result" `Quick
+            (test_replaced_owner_survives_terminal_cleanup ~marker:false)
+        ; test_case "reopen a failed terminal mirror directly on disk" `Quick
+            (test_terminal_mirror_failure ~retry_memory:false)
+        ; test_case "repair a terminal mirror before retiring it in memory" `Quick
+            (test_terminal_mirror_failure ~retry_memory:true)
+        ; test_case "a current assignment mirror needs no write" `Quick
+            test_assigned_retry_preserves_current_mirrors
+        ; test_case "recheck terminal state after mutation observers" `Quick
+            test_pending_replacement_survives_notification
+        ; test_case "preserve a divergent local receipt on settlement" `Quick
+            (test_divergent_receipt_mirror ~during_recovery:false)
+        ; test_case "preserve a divergent local receipt on reconstruction" `Quick
+            (test_divergent_receipt_mirror ~during_recovery:true)
+        ; test_case "an unassigned mirror cannot publish a transferable intake" `Quick
+            test_assignment_mirror_failure
+        ; test_case "reconstruct a missing assigned Memory receipt" `Quick
+            test_reconstruct_an_assigned_memory_receipt
+        ; test_case "a disk marker blocks republication by empty Memory" `Quick
+            (test_empty_memory_cannot_republish_a_disk_request ~terminal:false)
+        ; test_case "a terminal disk receipt blocks republication by empty Memory" `Quick
+            (test_empty_memory_cannot_republish_a_disk_request ~terminal:true)
+        ; test_case "owner assignment cannot replace a changed outbox" `Quick
+            test_changed_marker_during_resolution
+        ; test_case "rejection is final across registration" `Quick
+            test_rejected_primary_stays_rejected_after_registration
         ; test_case "a public external notice stays out of transcripts on retry" `Quick
             test_external_public_notice_and_replay
         ; test_case "explicit fleet, Keeper and operator announcements stay ambient" `Quick

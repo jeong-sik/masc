@@ -13,6 +13,8 @@ module Request = Addon_records.Request
 module Source = Addon_records.Source
 open Operator_quiz_parts
 
+module Verified = Map.Make (String)
+
 type t = {
   log : Operator_quiz_log.t;
   pages : Blobs.t;
@@ -20,7 +22,9 @@ type t = {
   prompts : Bodies.prompts;
   fits : Yojson.Safe.t -> bool;
   reads : Pages.t;
-  mutable folded : int * Session.t list;  (* the fold of a log of that many events *)
+  writes : Addon_records.Writes.t option;
+  folded : (Event.t list * Session.t list) ref;
+  verified : string Verified.t ref;
 }
 
 type error = Addon_records.Errors.t
@@ -30,43 +34,101 @@ let ( let* ) = Result.bind
 let create ~state ~prompts ~fits =
   let pages = Operator_quiz_log.blobs state Operator_quiz_log.Pages in
   { log = Operator_quiz_log.create state; pages; requests = Operator_quiz_log.blobs state Operator_quiz_log.Requests;
-    prompts; fits; reads = Pages.create pages; folded = (-1, []) }
+    prompts; fits; reads = Pages.create pages; writes = None; folded = ref ([], []); verified = ref Verified.empty }
 
+let with_writes writes store = { store with writes = Some writes }
 let log_path store = Operator_quiz_log.path store.log
 let fits store = store.fits
 let events store = Operator_quiz_log.read store.log
-let append store events = Operator_quiz_log.append store.log events
+let append store events = Operator_quiz_log.append ?writes:store.writes store.log events
 
-let sessions store =
+let confirm store = Operator_quiz_log.confirm ?writes:store.writes store.log
+
+let snapshot store =
   let* events = events store in
-  let count = List.length events in
-  let folded, sessions = store.folded in
-  if folded = count then Ok sessions
+  let previous, sessions = !(store.folded) in
+  (* The log retains its immutable list until it decodes new data.
+     Equal lengths alone do not identify a recovered history. *)
+  if previous == events then Ok (events, sessions)
   else
     let* sessions = Session.fold events in
-    store.folded <- (count, sessions);
-    Ok sessions
+    store.verified := Verified.empty;
+    store.folded := (events, sessions);
+    Ok (events, sessions)
+
+let sessions store = Result.map snd (snapshot store)
 
 let digest value =
   match Json.digest value with
   | Ok digest -> Ok digest
   | Error problem -> Error (`Log_error ("a body that cannot be kept: " ^ Json.describe problem))
 
-let keep body blobs =
+let keep store body blobs =
   let* key = digest body in
-  let* () = Blobs.write blobs key body in
+  let* () = Blobs.write ?writes:store.writes blobs key body in
   Ok key
 
-let keep_page store entry = keep entry store.pages
-let request_body store key = Blobs.read store.requests key
+let keep_page store entry = keep store entry store.pages
 
-let digests (session : Session.t) = List.map (fun (read : Event.Material_read.t) -> read.digest) session.material
-let reads store (session : Session.t) = Pages.summaries store.reads (digests session) session.grants
+type retained = {
+  request_id : string;
+  output : Exact_output.t;
+  key : string;
+  encoded : Blobs.encoded;
+  fingerprint : string;
+  checked : string Verified.t ref;
+}
 
-(* The session's record-page reads alone, which is all the start of a later
-   session needs from it. Its file reads are not parsed. *)
+let load_request store request_id output key =
+  let* encoded = Blobs.load store.requests key in
+  Ok { request_id; output; key; encoded;
+       fingerprint = Blobs.fingerprint encoded; checked = store.verified }
+
+let load_grade store (requested : Event.Grade_requested.t) =
+  load_request store requested.request_id Exact_output.Grade requested.digest
+
+let identity retained =
+  retained.key, retained.request_id, retained.fingerprint
+
+let verified_body retained =
+  let* body = Blobs.decode retained.encoded in
+  let matches = match body with
+    | `Assoc fields ->
+      List.assoc_opt "kind" fields = Some (`String "exact_output")
+      && List.assoc_opt "request_id" fields = Some (`String retained.request_id)
+      && List.assoc_opt "output" fields = Some (`String (Exact_output.to_string retained.output))
+    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> false in
+  let mismatch () = Error (`Log_error ("retained body does not match request " ^ retained.request_id)) in
+  if not matches then mismatch ()
+  else
+    (* Keep at most one fingerprint per key in this log revision. Every
+       lookup still reads the file and checks its logical request identity.
+       Only a verified byte-for-byte repeat can skip canonical encoding. *)
+    match Verified.find_opt retained.key !(retained.checked) with
+    | Some fingerprint when String.equal retained.fingerprint fingerprint -> Ok body
+    | Some _ | None ->
+      let* () = Blobs.verify retained.encoded body in
+      retained.checked := Verified.add retained.key retained.fingerprint !(retained.checked);
+      Ok body
+
+let read_author store (requested : Event.Exact_requested.t) =
+  match requested.output with
+  | Exact_output.Author ->
+    let* retained = load_request store requested.request_id requested.output requested.digest in
+    verified_body retained
+  | Exact_output.Grade ->
+    Error (`Log_error ("expected an author request for " ^ requested.request_id))
+
+let references (session : Session.t) =
+  List.map (fun (read : Event.Material_read.t) -> read.request_id, read.digest) session.material
+
+let reads store (session : Session.t) =
+  Pages.recorded store.reads (references session) session.grants
+
+(* Select record reads only after deriving the route from verified bytes.
+   A file result is never interpreted to choose another session's cursor. *)
 let cursor_reads store (session : Session.t) =
-  Pages.summaries ~kinds:Read.cursor_reads store.reads (digests session) session.grants
+  Pages.recorded ~kinds:Read.cursor_reads store.reads (references session) session.grants
 
 let others (session : Session.t) sessions =
   List.filter (fun (other : Session.t) -> not (String.equal other.session_id session.session_id)) sessions
@@ -77,6 +139,9 @@ let rec before session_id = function
   | [] -> []
   | (session : Session.t) :: rest ->
     if String.equal session.session_id session_id then [] else session :: before session_id rest
+
+let next_read_id (session : Session.t) =
+  Printf.sprintf "%s-read-%d" session.session_id (List.length session.material)
 
 let next_read store (session : Session.t) sessions =
   (* A session reached asked when it posed questions, even if the host later
@@ -91,7 +156,7 @@ let next_read store (session : Session.t) sessions =
     | Some cursor -> Ok (Request.After (Some cursor))
     | None -> Ok (Request.Since first_opened) in
   let* reads = reads store session in
-  Read.next_read ~request_id:(Printf.sprintf "%s-read-%d" session.session_id (List.length session.material))
+  Read.next_read ~request_id:(next_read_id session)
     session.grants reads ~start
 
 let author_body store session ~history ~scope records =
@@ -120,7 +185,7 @@ let request_author store (session : Session.t) ~history ~scope records =
   let rec go records =
     let* body = author_body store session ~history ~scope records in
     if store.fits body then
-      let* key = keep body store.requests in
+      let* key = keep store body store.requests in
       Ok [ Event.Exact_requested { session_id = session.session_id; request_id; output = Exact_output.Author;
                                    digest = key };
            Event.Author_context_recorded { session_id = session.session_id; request_id; history_scope = scope } ]
@@ -136,7 +201,7 @@ let request_author store (session : Session.t) ~history ~scope records =
 
 let request_grade store session (posed : Event.Posed.t) response ~dispute =
   let* body = Bodies.grade_body ~prompt:store.prompts.grade session posed response ~dispute in
-  let* key = keep body store.requests in
+  let* key = keep store body store.requests in
   let request_id = Bodies.grade_request_id session posed in
   let requested = { Event.Grade_requested.ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                     digest = key } in
@@ -145,12 +210,6 @@ let request_grade store session (posed : Event.Posed.t) response ~dispute =
     Ok [ Event.Grading (Event.Grade_requested requested);
          Event.Grading (Event.Grade_failed { ask_id = posed.ask_id; question_id = posed.question_id; request_id;
                                              kind = Grade_failure.Request_exceeds_frame; detail = None }) ]
-
-let all read items =
-  let rec go done_ = function
-    | [] -> Ok (List.rev done_)
-    | item :: rest -> let* item = read item in go (item :: done_) rest in
-  go [] items
 
 let same_record (record : Material.t) (source : Source.t) =
   Pin.Kind.to_string (Material.kind record) = Pin.Kind.to_string (Source.kind source)
@@ -164,9 +223,9 @@ let record_texts store sessions (sources : Source.t list) =
     | Some (Read_result.Refused _) | None -> None in
   (* Newest first, so the record read last answers, as Python's dict kept
      the last assignment. *)
-  let* found = all (fun (session : Session.t) ->
+  let* found = Masc_result_list.map (fun (session : Session.t) ->
       let* reads = reads store session in
-      let* pages = all (fun read ->
+      let* pages = Masc_result_list.map (fun read ->
           match read_digest read with
           | Some sha256 when cited sha256 -> Pages.material store.reads read session.grants
           | Some _ | None -> Ok []) reads in

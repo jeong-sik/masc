@@ -166,6 +166,8 @@ module Code : sig
 
   type hitl =
     | Approval_not_found
+    | Tool_approval_reviewer_unauthorized
+    | Tool_approval_review_pending
     | Journal_corrupt
     | Journal_unavailable
     | Queue_unavailable

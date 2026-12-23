@@ -68,8 +68,8 @@ let leaf value =
 let act t _context ~request_id action : (Addon_worker.answer, string) result =
   let rows, coverage = output t in
   let refuse reason =
-    Ok { Addon_worker.status = Lane_action_wire.Package_failed_before_effect;
-         result = `Assoc [ "reason", `String reason ]; rows; coverage } in
+    Ok { Addon_worker.transfer = Lane_action_wire.Not_attempted;
+         result = Error (`Assoc [ "reason", `String reason ]); rows; coverage } in
   if Option.is_some t.pending || t.unobserved then refuse "Wait for the outstanding transfer."
   else
     let queued =
@@ -89,7 +89,7 @@ let act t _context ~request_id action : (Addon_worker.answer, string) result =
       t.pending <- Some read; t.target <- target; t.subject <- request_id;
       let* () = record t ~stage ~status:"queued" [] in
       let rows, coverage = output t in
-      Ok { Addon_worker.status = Lane_action_wire.Package_confirmed; result = `Assoc [ "queued", `Bool true ];
+      Ok { Addon_worker.transfer = Lane_action_wire.Completed; result = Ok (`Assoc [ "queued", `Bool true ]);
            rows; coverage }
 
 (* The bytes the host read, when they are what it says they are. *)

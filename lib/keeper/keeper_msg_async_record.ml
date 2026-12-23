@@ -535,13 +535,18 @@ let entry_of_record_json ~base_path ~request_id:expected_request_id json :
     }
 ;;
 
+let background_context_key = "execute_background"
+let background_origin_field = "origin"
+
 let entry_to_fields ~now (e : entry) : (string * Yojson.Safe.t) list =
   let fields =
     [ "request_id", `String e.request_id
     ; "keeper_name", `String e.keeper_name
     ; "submitted_by", `String e.submitted_by
     ; ( "request_context"
-      , Option.fold ~none:`Null ~some:(fun fields -> `Assoc fields)
+      , Option.fold ~none:`Null ~some:(fun fields ->
+          Keeper_continuation_channel.public_yojson_at
+            [ background_context_key; background_origin_field ] (`Assoc fields))
           e.request_context )
     ; "status", `String (status_to_string e.status)
     ; "submitted_at", `Float e.submitted_at

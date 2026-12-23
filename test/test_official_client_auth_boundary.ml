@@ -327,19 +327,28 @@ let acp_env driver posture =
 let test_acp_cwd_by_posture () =
   with_canary
   @@ fun canary ->
-  let cwd posture =
+  let temp_dir = Filename.temp_dir "acp-cwd-temp-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree temp_dir) @@ fun () ->
+  let cwd ~driver posture =
     match
       Keeper_acp_runtime.For_testing.native_cwd_of_posture
-        ~config_dir:(Some canary.config_dir) ~base_path:canary.base ~keeper_name
-        ~sandbox_profile:None posture
+        ~config_dir:(Some canary.config_dir) ~temp_dir ~base_path:canary.base ~keeper_name
+        ~sandbox_profile:None ~driver
+        ~posture_source:Runtime_native_tools.Declared_on_disk posture
     with
     | Ok cwd -> cwd
     | Error error -> fail (Agent_core.Error.to_string error)
   in
-  (match cwd Runtime_native_tools.Native_none with
+  (match cwd ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none with
    | Keeper_acp_pool.Isolated_per_spawn -> ()
    | Keeper_acp_pool.Keeper_folder dir ->
      fail ("none ran in a Keeper folder: " ^ dir));
+  (match cwd ~driver:Runtime_acp_client.Muse_code Runtime_native_tools.Native_none with
+   | Keeper_acp_pool.Isolated_per_spawn -> fail "Muse's none folder would go with its host"
+   | Keeper_acp_pool.Keeper_folder dir ->
+     check string "Muse's none folder is in the temporary folder" temp_dir
+       (Filename.dirname dir);
+     check bool "it does not hold the auth folder" false (within ~root:dir canary.auth_dir));
   (match
      Eio_main.run (fun _ ->
        Eio.Switch.run (fun sw ->
@@ -352,7 +361,7 @@ let test_acp_cwd_by_posture () =
      check bool "the none folder lies outside the base path" false under_base;
      check bool "the none folder does not hold the auth folder" false holds_auth
    | Error error -> fail (Runtime_acp_client.error_to_string error));
-  match cwd Runtime_native_tools.Native_read with
+  match cwd ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_read with
   | Keeper_acp_pool.Isolated_per_spawn -> fail "read ran in a new empty folder"
   | Keeper_acp_pool.Keeper_folder dir -> check_outside_the_base_path ~label:"the read folder" canary dir
 ;;

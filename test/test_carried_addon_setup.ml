@@ -126,7 +126,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
       check bool (Carried.name id ^ " folder is not written") true
         (match Carried.installed_manifest ~packages id with
          | Error (Carried.Not_installed _) -> true
-         | Ok _ | Error (Carried.Differs _ | Carried.Carried_package_invalid _) -> false))
+         | Ok _ | Error (Carried.Differs _ | Carried.Unverified _ | Carried.Carried_package_invalid _) -> false))
     on_request;
   let builds_before = builds state in
   let written = reports ~host_packages:Setup.Write_host_packages ~base_path ~docker () in
@@ -237,7 +237,7 @@ let a_relative_base_path_is_refused () =
   match Setup.run ~base_path:"relative/workspace" ~docker:"docker" ~scope:Setup.Every_carried
           ~host_packages:Setup.Skip_host_packages with
   | Error (Setup.Base_path_not_absolute _) -> ()
-  | Ok _ -> fail "a relative base path was used"
+  | Error (Setup.Setup_unavailable _) | Ok _ -> fail "a relative base path was used"
 
 let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state ->
   let home = Unix.realpath base_path in
@@ -359,6 +359,317 @@ let nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask () =
          in
          check_tree folder))
 
+(* Executed by the stand-in builder in a different process. The second
+   writer makes exactly one nonblocking attempt while installation is live. *)
+let () =
+  match Sys.argv with
+  | [| _; "--check-package-writer"; lock_path |] ->
+      (match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+       | Lock_held_elsewhere -> exit 0
+       | Lock_attempted _ -> exit 1)
+  | _ -> ()
+
+let excludes_another_installer ~linked () =
+  with_workspace (fun ~base_path ~docker ~state ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let shared_root =
+      if linked then (
+        let physical = Filename.concat base_path "other-installation" in
+        let target = Config_dir_resolver.packages_dir ~base_path:physical in
+        Fs_compat.mkdir_p target;
+        Fs_compat.mkdir_p (Filename.dirname packages);
+        Unix.symlink target packages;
+        target)
+      else packages in
+    let lock_path = File_lock_eio.lock_file_path shared_root in
+    let retained = Filename.concat shared_root "camera-0.2-abcdefabcdef" in
+    if linked then Fs_compat.mkdir_p retained;
+    let builder = Filename.concat base_path "builder" in
+    let blocked = Filename.concat state "competing-writer-blocked" in
+    let command = String.concat " " (List.map Filename.quote
+        [Unix.realpath Sys.executable_name; "--check-package-writer"; lock_path]) in
+    write builder (Printf.sprintf
+      "#!/bin/sh\nif [ \"$1\" = build ]; then %s && touch %s; fi\nexec %s \"$@\"\n"
+      command (Filename.quote blocked) (Filename.quote docker));
+    Unix.chmod builder 0o755;
+    let installed = reports ~base_path ~docker:builder () in
+    check bool "a successful install could exercise the builder" true
+      (List.for_all (fun (report : Setup.report) -> Result.is_ok report.result) installed);
+    check bool "the other process cannot own the package root concurrently" true
+      (Sys.file_exists blocked);
+    if linked then check bool "the referring workspace cannot retire a shared package" true
+        (Sys.file_exists retained);
+    match File_lock_eio.try_with_durable_lock_observed ~lock_path (fun () -> ()) with
+    | Lock_attempted (Body_completed {release_error = None; _}) -> ()
+    | _ -> fail "the package root must be available after cleanup")
+;;
+
+let rejects_a_replaced_installation_root ~linked () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let first = Filename.concat base_path "original" in
+    let next = Filename.concat base_path "next" in
+    Fs_compat.mkdir_p (Filename.dirname packages);
+    if linked then (
+      Fs_compat.mkdir_p first;
+      Fs_compat.mkdir_p next;
+      Unix.symlink first packages)
+    else Fs_compat.mkdir_p packages;
+    let builder = Filename.concat base_path "builder" in
+    let quote = Filename.quote in
+    let change =
+      if linked then Printf.sprintf "unlink %s && ln -s %s %s"
+          (quote packages) (quote next) (quote packages)
+      else Printf.sprintf "mv %s %s && mkdir %s"
+          (quote packages) (quote first) (quote packages) in
+    let mark = Filename.concat base_path "changed" in
+    write builder (Printf.sprintf
+      "#!/bin/sh
+if [ \"$1\" = build ] && [ ! -f %s ]; then %s && touch %s || exit 1; fi
+exec %s \"$@\"
+"
+      (quote mark) change (quote mark) (quote docker));
+    Unix.chmod builder 0o755;
+    let outcome = Setup.run ~base_path ~docker:builder ~scope:Setup.Every_carried
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "builder changed the installation root" true (Sys.file_exists mark);
+    check bool "the installation did not complete for this workspace" true
+      (match outcome with Error (Setup_unavailable _) -> true | _ -> false);
+    check int "no releases admitted into the replacement root" 0 (Array.length (Sys.readdir packages)))
+;;
+
+let refuses_a_dangling_package_root () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let missing = Filename.concat base_path "unmounted" in
+    Fs_compat.mkdir_p (Filename.dirname packages);
+    Unix.symlink missing packages;
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "no writer can be established for the link" true (Result.is_error result);
+    check bool "the target is not synthesized" false (Sys.file_exists missing))
+;;
+
+let refuses_setup_without_the_writer () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    Fs_compat.mkdir_p (File_lock_eio.lock_file_path packages);
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages in
+    check bool "setup refused" true (Result.is_error result);
+    check bool "no unlocked publication" false (Sys.file_exists packages))
+;;
+
+let retired_tree_replacement ~nested () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let changing = if nested then Filename.concat parent "schemas" else parent in
+    Fs_compat.mkdir_p changing;
+    let old = Filename.concat changing "input.json" in
+    write old "original";
+    let saved = Filename.concat packages "saved" in
+    let eligible _ =
+      Unix.rename changing saved;
+      Unix.mkdir changing 0o755;
+      write old "replacement";
+      true in
+    let removed = Lane_addon_package_files.retire ~packages ~name ~eligible in
+    check bool "a change after inspection cancels removal" false removed;
+    check string "replacement survives" "replacement" (read old);
+    check string "the displaced package is intact" "original" (read (Filename.concat saved "input.json")))
+;;
+
+let retained_package_after_capture ~reoccupied () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let file dir = Filename.concat dir "input.json" in
+    Fs_compat.mkdir_p parent;
+    Unix.chmod parent 0o755;
+    write (file parent) "original";
+    let original = (Unix.stat parent).st_ino in
+    let isolated = ref None in
+    let eligible stat =
+      if Sys.file_exists parent then true
+      else (
+        let held = Sys.readdir packages |> Array.to_list
+          |> List.find_map (fun entry ->
+               let candidate = Filename.concat packages entry in
+               if Sys.file_exists candidate && (Unix.stat candidate).st_ino = stat.Unix.st_ino
+               then Some candidate else None) in
+        Option.iter (fun path ->
+          check int "access is limited while held" 0o700 (Unix.stat path).st_perm) held;
+        isolated := held;
+        if reoccupied then (
+          Unix.mkdir parent 0o755;
+          write (file parent) "new occupant");
+        false) in
+    check bool "a new reference cancels retirement" false
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    let held = match !isolated with Some path -> path | None -> fail "expected a private capture" in
+    if reoccupied then (
+      check string "preserve new occupant" "new occupant" (read (file parent));
+      check string "retain original for inspection" "original" (read (file held));
+      check int "captured source identity" original (Unix.stat held).st_ino;
+      check int "the retained release recovers its mode" 0o755 (Unix.stat held).st_perm)
+    else (
+      check int "return the inspected directory" original (Unix.stat parent).st_ino;
+      check string "original contents survive" "original" (read (file parent));
+      check int "no empty staging area" 1 (Array.length (Sys.readdir packages))))
+;;
+
+let refuse_a_substituted_capture () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let original = Filename.concat packages name in
+    let moved = Filename.concat base_path "relocated" in
+    let contents path = Filename.concat path "item" in
+    Fs_compat.mkdir_p original;
+    write (contents original) "original";
+    Unix.chmod original 0o755;
+    let replaced = ref None in
+    let eligible _ =
+      if Sys.file_exists original then true
+      else (
+        let path = Filename.concat packages (Sys.readdir packages).(0) in
+        Unix.rename path moved;
+        Unix.mkdir path 0o755;
+        write (contents path) "replacement";
+        replaced := Some path;
+        false) in
+    check bool "retirement declined" false
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    check string "preserve the original package" "original" (read (contents moved));
+    check int "restore the original mode" 0o755 (Unix.stat moved).st_perm;
+    check bool "never publish a different package on rollback" false (Sys.file_exists original);
+    check string "never move the substitute" "replacement" (read (contents (Option.get !replaced))))
+;;
+
+let preserve_a_replacement_after_capture () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let folder = Filename.concat packages name in
+    let file = Filename.concat folder "input.json" in
+    Fs_compat.mkdir_p folder;
+    write file "previous";
+    let eligible _ =
+      if not (Sys.file_exists folder) then (
+        Unix.mkdir folder 0o755;
+        write file "new");
+      true in
+    check bool "remove only the observed release" true
+      (Lane_addon_package_files.retire ~packages ~name ~eligible);
+    check string "new release survives" "new" (read file))
+;;
+
+let retained_tree_keeps_permissions () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let name = "camera-previous-222222222222" in
+    let parent = Filename.concat packages name in
+    let folder = Filename.concat parent "schemas" in
+    Fs_compat.mkdir_p folder;
+    write (Filename.concat folder "input.json") "original";
+    Unix.chmod folder 0o555;
+    Fun.protect ~finally:(fun () -> Unix.chmod folder 0o755) (fun () ->
+      let retire eligible = Lane_addon_package_files.retire ~packages ~name ~eligible in
+      check bool "no removal when a reference appeared" false (retire (fun _ -> false));
+      Unix.symlink base_path (Filename.concat parent "link");
+      check bool "a linked child refuses the entire tree" false (retire (fun _ -> true));
+      check int "unchanged permissions" 0o555 (Unix.stat folder).st_perm;
+      check string "unchanged contents" "original" (read (Filename.concat folder "input.json"))))
+;;
+
+let referenced_link ~moved () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let declarations = Lane_addon_config.directory ~config_root in
+    let old = Filename.concat packages "camera-link-222222222222" in
+    let target = Filename.concat old "nested" in
+    let other = Filename.concat base_path "elsewhere" in
+    List.iter Fs_compat.mkdir_p [target; declarations; other];
+    List.iter (fun dir -> write (Filename.concat dir "lane.toml") "id = \"camera\"\n") [target; other];
+    let alias = Filename.concat base_path "alias" in
+    let bridge = Filename.concat declarations "bridge" in
+    Unix.symlink (if moved then other else target) alias;
+    Unix.symlink (alias ^ "/") bridge;
+    let manifest = Filename.concat bridge "lane.toml" in
+    write (Filename.concat declarations "camera.toml")
+      "manifest_path = \"bridge/lane.toml\"\n";
+    if moved then (
+      let protected = Lane_addon_package_files.referenced_directories ~manifests:[manifest] ~bindings:[] in
+      let candidate = Unix.stat old in
+      check bool "no reference yet" false (protected candidate);
+      Unix.unlink alias;
+      Unix.symlink target alias;
+      check bool "the same declaration now traverses this package" true (protected candidate))
+    else (
+      let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+          ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+      check (list string) "a nested target protects all package ancestors" [] result.pruned;
+      check bool "linked manifest still resolves" true (Sys.file_exists manifest)))
+;;
+
+let retains_unreplaced_families () =
+  with_workspace (fun ~base_path ~docker:_ ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let old name = Filename.concat packages (name ^ "-0.2-abcdefabcdef") in
+    let skipped = old (Carried.name Carried.Dos_machine_host) in
+    let failed = old (Carried.name Carried.Candle_appraiser) in
+    let replaced = old (Carried.name Carried.Operator_quiz) in
+    List.iter Fs_compat.mkdir_p [skipped; failed; replaced];
+    let outcome = Setup.run ~base_path ~docker:(Filename.concat base_path "missing-docker")
+      ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+    check bool "the replacement image failed" true
+      (List.exists (fun (report : Setup.report) ->
+          report.package = Carried.Candle_appraiser && Result.is_error report.result) outcome.reports);
+    check (list string) "only successful replacements supersede a family"
+      [replaced] outcome.pruned;
+    check bool "skipped worker remains available" true (Sys.file_exists skipped);
+    check bool "failed deployment keeps its previous package" true (Sys.file_exists failed))
+;;
+
+let retains_package_when_protection_is_uncertain condition () =
+  with_workspace (fun ~base_path ~docker ~state:_ ->
+    let packages = Config_dir_resolver.packages_dir ~base_path in
+    let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+    let declarations = Lane_addon_config.directory ~config_root in
+    let old = Filename.concat packages "camera-0.1.0-222222222222" in
+    Fs_compat.mkdir_p (Filename.concat old "schemas");
+    Fs_compat.mkdir_p declarations;
+    Fs_compat.mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+    let write_declaration source = write (Filename.concat declarations "camera.toml") source in
+    let binding fields =
+      let masc_dir = Common.masc_dir_from_base_path ~base_path in
+      let store = Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir) in
+      let json = `Assoc (("instance_id", `String "camera-inst") :: ("observation_seq", `Int 0) :: fields) in
+      Lane_addon_store.save_binding store ~instance_id:"camera-inst" json |> Result.get_ok in
+    let attached = "phase", Lane_addon_types.phase_to_json Attached in
+    let package dir = "package", `Assoc ["directory", `String dir] in
+    (match condition with
+     | `Unknown -> write_declaration "package = \"from-newer-binary\"\n"
+     | `Both -> write_declaration "package = \"camera\"\nmanifest_path = \"another/lane.toml\"\n"
+     | `Absent -> write_declaration "enabled = true\n"
+     | `Incomplete ->
+         Unix.symlink (Filename.concat old "schemas") (Filename.concat declarations "link");
+         write_declaration "manifest_path = \"link/../pending/lane.toml\"\n"
+     | `Phase -> binding ["phase", Lane_addon_types.phase_to_json Detached; attached; package old]
+     | `Package -> binding [attached; package base_path; package old]
+     | `Directory ->
+         binding [attached; "package", `Assoc ["directory", `String base_path; "directory", `String old]]
+     | `Relative -> binding [attached; package (Filename.basename old)]);
+    let result = Setup.run ~base_path ~docker ~scope:Setup.Declared
+        ~host_packages:Setup.Skip_host_packages |> Result.get_ok in
+    check (list string) "no destructive action without complete evidence" [] result.pruned;
+    check bool "the previous installation remains available" true (Sys.file_exists old))
+;;
+
 let prunes_superseded_carried_folders_and_fails_closed () =
   with_workspace (fun ~base_path ~docker ~state:_ ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
@@ -476,6 +787,45 @@ let () =
             nested_dirs_and_files_keep_readable_permissions_under_restrictive_umask;
           test_case "prunes superseded carried folders and fails closed" `Quick
             prunes_superseded_carried_folders_and_fails_closed;
+          test_case "retain a replacement package" `Quick (retired_tree_replacement ~nested:false);
+          test_case "retain a replaced subdirectory" `Quick (retired_tree_replacement ~nested:true);
+          test_case "validate the full tree before changing permissions" `Quick retained_tree_keeps_permissions;
+          test_case "restore the same release on a late refusal" `Quick
+            (retained_package_after_capture ~reoccupied:false);
+          test_case "preserve both releases on a conflicting restore" `Quick
+            (retained_package_after_capture ~reoccupied:true);
+          test_case "a substituted capture cannot become an installed package" `Quick
+            refuse_a_substituted_capture;
+          test_case "stop on a retargeted package link" `Quick
+            (rejects_a_replaced_installation_root ~linked:true);
+          test_case "stop on a replaced package root" `Quick
+            (rejects_a_replaced_installation_root ~linked:false);
+          test_case "isolate the released name during retirement" `Quick preserve_a_replacement_after_capture;
+          test_case "exclude a second process during setup" `Quick
+            (excludes_another_installer ~linked:false);
+          test_case "a package root alias shares its physical writer" `Quick
+            (excludes_another_installer ~linked:true);
+          test_case "a dangling package root cannot acquire a writer" `Quick refuses_a_dangling_package_root;
+          test_case "an inaccessible writer prevents installation" `Quick refuses_setup_without_the_writer;
+          test_case "protect a package through a trailing separator link" `Quick (referenced_link ~moved:false);
+          test_case "recheck a changed external link before removal" `Quick (referenced_link ~moved:true);
+          test_case "retire only a replaced package family" `Quick retains_unreplaced_families;
+          test_case "retain on a binding without an absolute package path" `Quick
+            (retains_package_when_protection_is_uncertain `Relative);
+          test_case "retain on conflicting binding directories" `Quick
+            (retains_package_when_protection_is_uncertain `Directory);
+          test_case "retain on conflicting binding packages" `Quick
+            (retains_package_when_protection_is_uncertain `Package);
+          test_case "retain on conflicting binding phases" `Quick
+            (retains_package_when_protection_is_uncertain `Phase);
+          test_case "retain on a missing manifest through an ancestor alias" `Quick
+            (retains_package_when_protection_is_uncertain `Incomplete);
+          test_case "retain on a declaration missing a package choice" `Quick
+            (retains_package_when_protection_is_uncertain `Absent);
+          test_case "retain on two package choices" `Quick
+            (retains_package_when_protection_is_uncertain `Both);
+          test_case "retain on a package this binary does not recognize" `Quick
+            (retains_package_when_protection_is_uncertain `Unknown);
           test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused;
           test_case "the installed binary refreshes its private registered workspace" `Quick
             operator_registration ] ) ]

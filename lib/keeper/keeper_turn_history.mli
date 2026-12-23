@@ -28,12 +28,15 @@ val first_message : t -> int
     reference, a preamble) is not counted. *)
 type front
 
-(** A list that starts at message 0, such as a whole history's, or a list
-    held apart from any stored history. *)
+(** A list that starts at message 0 and is held apart from any stored
+    history. *)
 val starts_whole : front
 
 (** [Full] starts at message 0; [Tail] at its base, read from [session_dir]
-    under its checkpoint's session id. *)
+    under its checkpoint's session id. Taken when the turn has its history
+    and before it dispatches: a [Full]'s proof is the one the turn keeps
+    then ({!Keeper_checkpoint_store.whole_history_proof}), and a later save
+    of the turn replaces it. *)
 val front : session_dir:string -> t -> front
 
 (** {!first_message} of the history the front was taken from. *)
@@ -62,6 +65,19 @@ val whole_for_eviction :
   Agent_core.Types.message list ->
   Keeper_compaction_atom.eviction ->
   (Agent_core.Types.message list * Keeper_compaction_atom.eviction, string) result
+
+(** The stored history the front's turn read, and the messages the turn's
+    checkpoint holds after it, such as turns an official client answered
+    ({!Keeper_turn_bridge}). The history is named by how many messages it
+    holds and the chain over them as stored, so a whole read and a read of
+    any tail name it alike. [None] for [starts_whole].
+
+    When the read proved nothing about the turn's checkpoint, only the
+    messages before the front are named, and every message the checkpoint
+    holds comes after them. No message is encoded and nothing is read, but
+    the proof is compared with every message the turn read. *)
+val stored_and_after :
+  front -> (Agent_core.Checkpoint_objects.tail_base * Agent_core.Types.message list) option
 
 (** [t] with [checkpoint] in place of its checkpoint. A tail keeps its base,
     so [checkpoint]'s messages are again the ones after it. *)

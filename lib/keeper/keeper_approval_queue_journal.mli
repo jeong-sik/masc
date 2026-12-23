@@ -20,6 +20,7 @@ open Keeper_approval_queue_result
 open Keeper_approval_queue_codec
 
 type resolve_error =
+  | Human_resolution_required of string
   | Not_found of string
   | Already_resolved of string
   | Delivery_failed of
@@ -51,11 +52,19 @@ type prepared_resolution =
   | Newly_journaled of persisted_delivery
   | Previously_journaled of persisted_delivery
 
+type resolution_origin =
+  | Reviewed_by of Authz_types.User_id.t
+  | Policy_decision of Keeper_approval_queue_rules_types.decision_source * string option
+
+val resolution_identity :
+  resolution_origin -> Keeper_approval_queue_rules_types.decision_source * string option
+
 val journal_resolution :
+  expected_keeper:string ->
+  origin:resolution_origin ->
   base_path:string ->
   id:string ->
   decision:Keeper_approval_queue_rules_types.decision ->
-  source:Keeper_approval_queue_rules_types.decision_source ->
   remember_rule:bool ->
   rule_expires_at:float option ->
-  created_by:string option -> (prepared_resolution, resolve_error) result
+  (prepared_resolution, resolve_error) result

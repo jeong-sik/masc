@@ -7,8 +7,7 @@ let unique fields =
   let names = List.map fst fields in
   if List.length names = List.length (List.sort_uniq String.compare names) then Ok ()
   else Error "duplicate object member"
-let traverse f values = List.fold_left (fun acc value ->
-  let* acc = acc in let* value = f value in Ok (value :: acc)) (Ok []) values |> Result.map List.rev
+let traverse = Masc_result_list.map
 (* Retained requests are already canonical. Strict key order proves both
    uniqueness and the final order without allocating names or sorting twice.
    Unordered input keeps the original duplicate check and child-error order. *)

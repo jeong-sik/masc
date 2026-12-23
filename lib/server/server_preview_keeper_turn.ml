@@ -170,8 +170,8 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
     (* None of these reaches a turn of the preview:
        - it publishes its access before it listens;
        - a turn is no operator call and no turn of an operator Keeper;
-       - [Runtime_lent] answers a guest walk, and the preview runs Keeper
-         turns;
+       - [Runtime_lent] answers a guest's turn, and the preview runs the
+         owner's Keeper turns;
        - an admission makes the membership;
        - the runtime declares its home;
        - [Account_unavailable] answers a check of a person's own account. A

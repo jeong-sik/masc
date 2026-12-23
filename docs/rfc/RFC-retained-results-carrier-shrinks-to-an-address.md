@@ -184,7 +184,7 @@ blob은 하나다. 바이트는 `Inline` 글 그대로다.
 
 ### 5.2 다시 보내기
 
-- Claude Code와 Codex의 `on_memory_retry`는 `resolve_input_rejected_for_shrink_retry`다(`keeper_claude_code_runtime.ml:681-710`).
+- Claude Code와 Codex의 `on_memory_retry`는 `Keeper_official_client_claim.restart_after_size_refusal`이다.
   - Claude Code의 크기 거절과 Codex의 `contextWindowExceeded`는 `Input_rejected Bootstrap_floor_exceeded`로 기록된다. `on_memory_retry`가 이것을 `Restart_fresh`로 푼다.
   - Codex의 `input_too_large`는 `Protocol_failed`로 기록된다(`keeper_codex_runtime.ml:826-828`). `on_memory_retry`는 아무것도 하지 않고, 다음 `plan_claim`이 fresh plan을 낸다(`keeper_official_client_session_store.ml:1520-1532`).
   - 어느 쪽이든 다시 보내는 요청은 fresh Start다.

@@ -93,7 +93,8 @@ let out_rows =
     out_row "keeper:alice.out.check_failed" keeper "CHECK_FAILED";
     out_row "group:builders.out.check_stopped" group "CHECK_STOPPED";
     out_row "keeper:alice.out.check_invalid" keeper "CHECK_INVALID";
-    out_row "keeper:alice.out.guest_message" keeper "GUEST_MESSAGE";
+    out_row "keeper:alice.out.connector_message" keeper "CONNECTOR_MESSAGE";
+    out_row "keeper:alice.out.connector_answer" keeper "CONNECTOR_ANSWER";
   ]
 
 type in_row = {
@@ -120,7 +121,8 @@ let in_rows =
       ~argument:"send";
     in_row "utility:pick.in.trigger" pick "UTILITY_TRIGGER";
     in_row "walk:imp-guest.in.run" imp_guest "WALK_RUN";
-    in_row "keeper:alice.in.guest_reply" keeper "GUEST_REPLY";
+    in_row "keeper:alice.in.connector_turn" keeper "CONNECTOR_TURN";
+    in_row "keeper:alice.in.connector_reply" keeper "CONNECTOR_REPLY";
   ]
 
 let parse_out raw =

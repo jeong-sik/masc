@@ -18,6 +18,7 @@ type refusal_outcome =
   | May_have_applied
 
 type error =
+  | Delivery_withdrawn
   | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
@@ -28,11 +29,16 @@ type error =
   | Other of string
 
 let pp_error fmt = function
+  | Delivery_withdrawn -> Format.pp_print_string fmt "Slack delivery no longer authorized"
   | Network failure ->
     Format.fprintf fmt "network: %s" (Masc_http_client.failure_to_string failure)
-  | Http_status { code; body } -> Format.fprintf fmt "http %d: %s" code body
+  | Http_status { code; _ } -> Format.fprintf fmt "http %d" code
   | Slack_api { error; _ } -> Format.fprintf fmt "slack api: %s" error
   | Other msg -> Format.fprintf fmt "other: %s" msg
+
+let block_refusal_code = function
+  | "invalid_blocks" | "invalid_blocks_format" | "msg_blocks_too_long" -> true
+  | _ -> false
 
 (* Slack's own rule: of all [ok=false] codes, only these two may leave a call
    partly applied. Of the rest, the codes below say what is wrong is the
@@ -46,13 +52,14 @@ let refusal_outcome_of_code = function
   | "fatal_error" | "internal_error" -> May_have_applied
   | "agent_prompt_display_not_allowed" | "attachment_payload_limit_exceeded"
   | "cannot_reply_to_message" | "invalid_arg_name" | "invalid_arguments"
-  | "invalid_array_arg" | "invalid_blocks" | "invalid_blocks_format"
+  | "invalid_array_arg"
   | "invalid_charset" | "invalid_form_data" | "invalid_metadata_format"
   | "invalid_metadata_schema" | "invalid_post_type" | "markdown_text_conflict"
   | "metadata_too_large" | "missing_argument" | "missing_post_type"
-  | "msg_blocks_too_long" | "no_text" | "too_many_attachments"
+  | "no_text" | "too_many_attachments"
   | "too_many_contact_cards" ->
     Refused_request
+  | code when block_refusal_code code -> Refused_request
   | _ -> Applied_nothing
 
 (* Slack's sentences add to its code and never replace it, so an answer
@@ -69,12 +76,37 @@ let response_messages json =
 let refusal_of_code ?(messages = []) code =
   Slack_api { error = code; messages; outcome = refusal_outcome_of_code code }
 
-(* An answer without Slack's code is not Slack's verdict: [Other], so a send
-   that may have landed is never reported as refused. *)
+(* Keep the set of identifiers and codes open. Only trust visible ASCII
+   tokens as evidence, never strip or repair padding into a retry instruction. *)
+let wire_value value =
+  value <> "" && String.for_all (fun c -> c >= '!' && c <= '~') value
+
 let refusal_of_answer json =
-  match Gate_rest_json.string_field "error" json with
-  | Some code -> refusal_of_code ~messages:(response_messages json) code
-  | None -> Other "ok=false without an error code"
+  match Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json with
+  | Some false, Some code when wire_value code ->
+    refusal_of_code ~messages:(response_messages json) code
+  | Some false, (None | Some _) -> Other "ok=false without a valid error code"
+  | (Some true | None), _ -> Other "missing Slack refusal"
+
+let ( let* ) = Result.bind
+
+let parse_web_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else if not (String.is_valid_utf_8 body) then Error (Other "invalid UTF-8 in Slack response")
+  else
+    match Gate_rest_json.parse ~context:"slack_rest_client" body with
+    | Error detail -> Error (Other detail)
+    | Ok json ->
+      (match Gate_rest_json.bool_field "ok" json with
+       | Some true ->
+         (match Gate_rest_json.to_yojson json with
+          | `Assoc fields when List.mem_assoc "error" fields ->
+            Error (Other "ok=true with an error")
+          | `Assoc _ -> Ok json
+          | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+            Error (Other "Slack response must be an object"))
+       | Some false -> Error (refusal_of_answer json)
+       | None -> Error (Other "Slack response requires a boolean 'ok'"))
 
 (* Default outbound-request timeout. [Masc_http_client.request] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
@@ -94,12 +126,6 @@ let user_agent =
 let auth_headers ~token =
   [ ("Authorization", "Bearer " ^ token); ("User-Agent", user_agent) ]
 
-(* [Safe_ops.parse_json_safe] is the parser for this shape: it trims, treats an
-   empty body as an empty object, repairs UTF-8, and hands back the decoder's
-   message. The copy that used to sit here did none of that and dropped the
-   message, so a malformed connector response arrived as a bare [None]. *)
-let parse_json_safe s = Gate_rest_json.parse ~context:"slack_rest_client" s
-
 (* ---- One way to send a Slack Web API call ----
    Slack refuses a call past its rate limit with HTTP 429 and a Retry-After
    header in whole seconds, and applies nothing of a call it refused
@@ -116,6 +142,7 @@ type send_effect =
   | Refused of { code : string }
 
 let send_effect = function
+  | Delivery_withdrawn -> Not_sent
   | Network failure ->
     (match Masc_http_client.reach_of_failure failure with
      | Masc_http_client.Not_sent -> Not_sent
@@ -127,6 +154,11 @@ let send_effect = function
   | Slack_api { outcome = Refused_request; error = code; messages = _ } -> Refused { code }
   | Slack_api { outcome = May_have_applied; _ } -> Maybe_sent
   | Other _ -> Maybe_sent
+
+let refused_blocks error =
+  match send_effect error with
+  | Refused { code } -> block_refusal_code code
+  | Not_sent | Maybe_sent -> false
 
 (* Retry-After holds whole seconds. *)
 let retry_after_sec headers =
@@ -148,14 +180,29 @@ type pause =
   ; sleep : float -> unit
   }
 
-let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
+type post_state = In_flight | Rejected_429
+
+let resend_after_rate_limit ?(on_post = fun _ -> ()) ?authorize ~wait ~pause ~timeout_sec post =
+  let rate_limited (response : Masc_http_client.response) =
+    response.status = http_too_many_requests
+  in
+  let post ~timeout_sec =
+    match authorize with
+    | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
+    | Some _ | None ->
+      on_post In_flight;
+      let answer = post ~timeout_sec in
+      (match answer with
+       | Ok response when rate_limited response -> on_post Rejected_429
+       | Ok _ | Error _ -> ());
+      answer
+  in
   match pause with
   | None -> post ~timeout_sec
   | Some pause ->
     let started = pause.now () in
     (match post ~timeout_sec with
-     | Ok (response : Masc_http_client.response)
-       when response.status = http_too_many_requests ->
+     | Ok response when rate_limited response ->
        (match wait, retry_after_sec response.headers with
         | Wait_once, Some seconds ->
           (* The second try gets what the first try and the wait left of the
@@ -173,24 +220,32 @@ let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
      | (Ok _ | Error _) as answer -> answer)
 ;;
 
-let send ?clock ~wait ~timeout_sec (url, headers, body) =
-  resend_after_rate_limit ~wait ~timeout_sec
+let send ?on_post ?authorize ?clock ~wait ~timeout_sec (url, headers, body) =
+  resend_after_rate_limit ?on_post ?authorize ~wait ~timeout_sec
     ~pause:
       (Option.map
          (fun clock ->
             { now = (fun () -> Eio.Time.now clock); sleep = Eio.Time.sleep clock })
          clock)
     (fun ~timeout_sec ->
-       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ())
-  |> Result.map_error (fun failure -> Network failure)
+       Masc_http_client.request ?clock ~timeout_sec ~method_:`POST ~url ~headers ~body ()
+       |> Result.map_error (fun failure -> Network failure))
 ;;
 
-(* Every method below waits once; a parse reads Slack's answer. *)
-let call ?clock ~timeout_sec ~parse request =
-  match send ?clock ~wait:Wait_once ~timeout_sec request with
+let call ?on_post ?authorize ?(wait = Wait_once) ?clock ~timeout_sec ~parse request =
+  match send ?on_post ?authorize ?clock ~wait ~timeout_sec request with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse ~status:response.status ~body:response.body
+;;
+
+(* Read responses can carry private data. [call] already checks before each
+   request, including a retry. Withhold a result if access changed in flight. *)
+let call_read ?authorize ?clock ~timeout_sec ~parse request =
+  let result = call ?authorize ?clock ~timeout_sec ~parse request in
+  match authorize with
+  | Some allowed when not (allowed ()) -> Error Delivery_withdrawn
+  | Some _ | None -> result
 ;;
 
 (* Slack fetches every link in a message an app posts unless the post says
@@ -203,9 +258,7 @@ let call ?clock ~timeout_sec ~parse request =
 let no_unfurl_fields =
   [ ("unfurl_links", `Bool false); ("unfurl_media", `Bool false) ]
 
-let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
-  let url = Slack_web_method.(url Chat_post_message) in
-  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+let markdown_body ~channel_id ~text ?thread_ts () =
   (* Slack owns Markdown parsing at this protocol boundary. Using its native
      [markdown_text] field preserves the authored document without a local,
      incomplete Markdown-to-mrkdwn heuristic. Slack rejects combining this
@@ -224,35 +277,34 @@ let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
     | None -> fields
     | Some ts -> ("thread_ts", `String ts) :: fields
   in
-  let body = Yojson.Safe.to_string (`Assoc fields) in
-  (url, headers, body)
+  Yojson.Safe.to_string (`Assoc fields)
 
-(* Slack returns HTTP 200 with [{ ok }] even on logical failure; after the
-   transport-level 2xx check, branch on Slack's [ok] flag. *)
-let parse_post_json_response ~body =
-  match parse_json_safe body with
-  | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-  | Ok json ->
-    let ok =
-      match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-    in
-    if not ok then
-      Error (refusal_of_answer json)
-    else
-      (match Gate_rest_json.string_field "ts" json with
-       | Some ts -> Ok ts
-       | None -> Error (Other "ok=true but missing 'ts'"))
+let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
+  let url = Slack_web_method.(url Chat_post_message) in
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  (url, headers, markdown_body ~channel_id ~text ?thread_ts ())
+
+let message_ts json =
+  match Gate_rest_json.string_field "ts" json with
+  | Some ts when wire_value ts -> Some ts
+  | Some _ | None -> None
+
+let parse_post_body_response ~status ~body =
+  Result.map message_ts (parse_web_response ~status ~body)
+
+let require_message_ts = function
+  | Some ts -> Ok ts
+  | None -> Error (Other "ok=true but missing 'ts'")
 
 let parse_post_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else parse_post_json_response ~body
+  Result.bind (parse_post_body_response ~status ~body) require_message_ts
 
-let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let send_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_message_request ~token ~channel_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
 
 let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
   let url = Slack_web_method.(url Chat_update) in
@@ -272,56 +324,31 @@ let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
   (url, headers, body)
 
 let parse_ok_unit_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if ok then Ok () else Error (refusal_of_answer json)
+  Result.map ignore (parse_web_response ~status ~body)
 
 let parse_edit_message_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
-(* A body its caller built, as the Keeper builds blocks with a text
-   fallback. Slack names the posted message by its [ts]. *)
-let parse_post_body_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      (match Gate_rest_json.bool_field "ok" json with
-       | Some true ->
-         Ok
-           (match Gate_rest_json.string_field "ts" json with
-            | Some ts when String.trim ts <> "" -> Some ts
-            | Some _ | None -> None)
-       | Some false -> Error (refusal_of_answer json)
-       | None -> Error (Other "missing ok in response"))
-
-let post_message_body ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
+let post_message_body ?on_post ?authorize ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
-  call ?clock ~timeout_sec ~parse:parse_post_body_response
+  call ?on_post ?authorize ?wait ?clock ~timeout_sec ~parse:parse_post_body_response
     (Slack_web_method.(url Chat_post_message), headers, body)
 
-let delete_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+let delete_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
     ~ts () =
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let body =
     Yojson.Safe.to_string (`Assoc [ ("channel", `String channel_id); ("ts", `String ts) ])
   in
-  call ?clock ~timeout_sec ~parse:parse_ok_unit_response
+  call ?authorize ?clock ~timeout_sec ~parse:parse_ok_unit_response
     (Slack_web_method.(url Chat_delete), headers, body)
 
-let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let edit_message ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~ts ~text ?blocks () =
   let (url, headers, body) =
     build_edit_message_request ~token ~channel_id ~ts ~text ?blocks ()
   in
-  call ?clock ~timeout_sec ~parse:parse_edit_message_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_edit_message_response (url, headers, body)
 
 let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts () =
   let url = Slack_web_method.(url Chat_post_ephemeral) in
@@ -343,12 +370,12 @@ let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
 let parse_post_ephemeral_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
-let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let post_ephemeral ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~user_id ~text ?thread_ts () =
   let (url, headers, body) =
     build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
   in
-  call ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
@@ -389,35 +416,26 @@ let build_auth_test_request ~token =
   (url, headers, "")
 
 let parse_auth_test_response ~status ~headers ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      match Gate_rest_json.bool_field "ok" json with
-      | None -> Error (Other "auth.test requires a boolean 'ok'")
-      | Some false ->
-        Error (refusal_of_answer json)
-      | Some true ->
-        (match Gate_rest_json.string_field "user_id" json with
-         | Some user_id ->
-           let team_id = Gate_rest_json.string_field "team_id" json in
-           let team_name =
-             match Gate_rest_json.string_field "team" json with
-             | Some name when String.trim name <> "" -> Some (String.trim name)
-             | Some _ | None -> None
-           in
-           Ok
-             { user_id
-             ; team_id
-             ; team_name
-             ; bot_id = Gate_rest_json.string_field "bot_id" json
-             ; granted_scopes = granted_scopes_of_headers headers
-             }
-         | None -> Error (Other "ok=true but missing 'user_id'"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.string_field "user_id" json with
+   | Some user_id when wire_value user_id ->
+     let team_id = Gate_rest_json.string_field "team_id" json in
+     let team_name =
+       match Gate_rest_json.string_field "team" json with
+       | Some name when String.trim name <> "" -> Some (String.trim name)
+       | Some _ | None -> None
+     in
+     Ok
+       { user_id
+       ; team_id
+       ; team_name
+       ; bot_id = Gate_rest_json.string_field "bot_id" json
+       ; granted_scopes = granted_scopes_of_headers headers
+       }
+   | Some _ | None -> Error (Other "ok=true but missing 'user_id'"))
 
-let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
-  match send ?clock ~wait:Wait_once ~timeout_sec (build_auth_test_request ~token) with
+let auth_test ?(wait = Wait_once) ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+  match send ?clock ~wait ~timeout_sec (build_auth_test_request ~token) with
   | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse_auth_test_response ~status:response.status ~headers:response.headers
@@ -466,42 +484,32 @@ let build_users_info_request ~token ~user_id =
   (url, headers, form_encode [ ("user", user_id) ])
 
 let parse_users_info_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if not ok then
-        Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.object_field "user" json with
-         | Some user ->
-           (match Gate_rest_json.string_field "id" user with
-            | Some user_id ->
-              (* Blank profile fields are represented as absent, not as empty
-                 labels a renderer would print verbatim. *)
-              let non_blank = function
-                | Some s when String.trim s <> "" -> Some s
-                | Some _ | None -> None
-              in
-              let profile = Gate_rest_json.object_field "profile" user in
-              let profile_field key =
-                Option.bind profile (fun p ->
-                  non_blank (Gate_rest_json.string_field key p))
-              in
-              Ok
-                { user_id
-                ; name = non_blank (Gate_rest_json.string_field "name" user)
-                ; real_name = profile_field "real_name"
-                ; display_name = profile_field "display_name"
-                ; team_id = non_blank (Gate_rest_json.string_field "team_id" user)
-                ; is_bot = Gate_rest_json.bool_field "is_bot" user
-                }
-            | None -> Error (Other "ok=true but missing user.id"))
-         | None -> Error (Other "ok=true but missing 'user'"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.object_field "user" json with
+   | Some user ->
+     (match Gate_rest_json.string_field "id" user with
+      | Some user_id ->
+        (* Blank profile fields are represented as absent, not as empty
+           labels a renderer would print verbatim. *)
+        let non_blank = function
+          | Some s when String.trim s <> "" -> Some s
+          | Some _ | None -> None
+        in
+        let profile = Gate_rest_json.object_field "profile" user in
+        let profile_field key =
+          Option.bind profile (fun p ->
+            non_blank (Gate_rest_json.string_field key p))
+        in
+        Ok
+          { user_id
+          ; name = non_blank (Gate_rest_json.string_field "name" user)
+          ; real_name = profile_field "real_name"
+          ; display_name = profile_field "display_name"
+          ; team_id = non_blank (Gate_rest_json.string_field "team_id" user)
+          ; is_bot = Gate_rest_json.bool_field "is_bot" user
+          }
+      | None -> Error (Other "ok=true but missing user.id"))
+   | None -> Error (Other "ok=true but missing 'user'"))
 
 type conversation_info_ok = {
   channel_id : string;
@@ -518,31 +526,21 @@ let build_conversations_info_request ~token ~channel_id =
   (url, headers, form_encode [ ("channel", channel_id) ])
 
 let parse_conversations_info_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if not ok then
-        Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.object_field "channel" json with
-         | Some channel ->
-           (match Gate_rest_json.string_field "id" channel with
-            | Some channel_id ->
-              (* A direct message has no [name]. Absent rather than blank, so a
-                 renderer never prints an empty label where a channel goes. *)
-              let channel_name =
-                match Gate_rest_json.string_field "name" channel with
-                | Some name when String.trim name <> "" -> Some name
-                | Some _ | None -> None
-              in
-              Ok { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel }
-            | None -> Error (Other "ok=true but missing channel.id"))
-         | None -> Error (Other "ok=true but missing 'channel'"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.object_field "channel" json with
+   | Some channel ->
+     (match Gate_rest_json.string_field "id" channel with
+      | Some channel_id ->
+        (* A direct message has no [name]. Absent rather than blank, so a
+           renderer never prints an empty label where a channel goes. *)
+        let channel_name =
+          match Gate_rest_json.string_field "name" channel with
+          | Some name when String.trim name <> "" -> Some name
+          | Some _ | None -> None
+        in
+        Ok { channel_id; channel_name; is_im = Gate_rest_json.bool_field "is_im" channel }
+      | None -> Error (Other "ok=true but missing channel.id"))
+   | None -> Error (Other "ok=true but missing 'channel'"))
 
 let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id () =
@@ -574,32 +572,25 @@ let custom_emoji_of_field (emoji_name, value) =
     Ok { emoji_name; alias_of = Some (String.sub value start (String.length value - start)) }
   | `String _ -> Ok { emoji_name; alias_of = None }
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
-    Error (Other (Printf.sprintf "ok=true but emoji %S is neither an image nor an alias" emoji_name))
+    Error (Other "ok=true but emoji entry is neither an image nor an alias")
 
 let parse_emoji_list_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
-    | Ok json ->
-      (match Gate_rest_json.bool_field "ok" json with
-       | Some true ->
-         (match
-            Option.map Gate_rest_json.to_yojson (Gate_rest_json.object_field "emoji" json)
-          with
-          | Some (`Assoc fields) ->
-            List.fold_right
-              (fun field rest ->
-                 Result.bind rest (fun rest ->
-                   Result.map (fun emoji -> emoji :: rest) (custom_emoji_of_field field)))
-              fields (Ok [])
-          | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None ->
-            Error (Other "ok=true but missing 'emoji'"))
-       | Some false | None -> Error (refusal_of_answer json))
+  let* json = parse_web_response ~status ~body in
+  (match
+     Option.map Gate_rest_json.to_yojson (Gate_rest_json.object_field "emoji" json)
+   with
+   | Some (`Assoc fields) ->
+     List.fold_right
+       (fun field rest ->
+          Result.bind rest (fun rest ->
+            Result.map (fun emoji -> emoji :: rest) (custom_emoji_of_field field)))
+       fields (Ok [])
+   | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) | None ->
+     Error (Other "ok=true but missing 'emoji'"))
 
-let emoji_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
+let emoji_list ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   let (url, headers, body) = build_emoji_list_request ~token in
-  call ?clock ~timeout_sec ~parse:parse_emoji_list_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_emoji_list_response (url, headers, body)
 
 let build_files_info_request ~token ~file_id =
   let url = Slack_web_method.(url Files_info) in
@@ -609,30 +600,24 @@ let build_files_info_request ~token ~file_id =
   in
   (url, headers, form_encode [ ("file", file_id) ])
 
-let parse_files_info_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
-    | Ok json ->
-      (match Gate_rest_json.bool_field "ok" json with
-       | Some true ->
-         (match Gate_rest_json.object_field "file" json with
-          | None -> Error (Other "ok=true but missing 'file'")
-          | Some file ->
-            (match Slack_file_object.decode (Gate_rest_json.to_yojson file) with
-             | Some file -> Ok file
-             | None -> Error (Other "ok=true but missing file.id")))
-       | Some false | None -> Error (refusal_of_answer json))
+let parse_files_info_response ~file_id ~status ~body =
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.object_field "file" json with
+   | None -> Error (Other "ok=true but missing 'file'")
+   | Some file ->
+     (match Slack_file_object.decode (Gate_rest_json.to_yojson file) with
+      | Some file when String.equal file.if_id file_id -> Ok file
+      | Some _ -> Error (Other "files.info returned a different file")
+      | None -> Error (Other "ok=true but missing file.id")))
 
-let files_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
+let files_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
   let (url, headers, body) = build_files_info_request ~token ~file_id in
-  call ?clock ~timeout_sec ~parse:parse_files_info_response (url, headers, body)
+  call ?authorize ?clock ~timeout_sec ~parse:(parse_files_info_response ~file_id) (url, headers, body)
 
-let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
+let users_info ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =
   let (url, headers, body) = build_users_info_request ~token ~user_id in
-  call ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
 
 type bots_info_ok = {
   app_id : string;
@@ -640,36 +625,26 @@ type bots_info_ok = {
 }
 
 let parse_bots_info_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if not ok then
-        Error (refusal_of_answer json)
-      else
-        let bot = Gate_rest_json.object_field "bot" json in
-        match Option.bind bot (Gate_rest_json.string_field "app_id") with
-        | Some app_id when not (String.equal (String.trim app_id) "") ->
-          let name =
-            match Option.bind bot (Gate_rest_json.string_field "name") with
-            | Some name when not (String.equal (String.trim name) "") -> Some (String.trim name)
-            | Some _ | None -> None
-          in
-          Ok { app_id; name }
-        | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
+  let* json = parse_web_response ~status ~body in
+  let bot = Gate_rest_json.object_field "bot" json in
+  match Option.bind bot (Gate_rest_json.string_field "app_id") with
+  | Some app_id when not (String.equal (String.trim app_id) "") ->
+    let name =
+      match Option.bind bot (Gate_rest_json.string_field "name") with
+      | Some name when not (String.equal (String.trim name) "") -> Some (String.trim name)
+      | Some _ | None -> None
+    in
+    Ok { app_id; name }
+  | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
 
-let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
+let bots_info ?wait ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
   let url = Slack_web_method.(url Bots_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
   in
   let body = form_encode [ ("bot", bot_id) ] in
-  call ?clock ~timeout_sec ~parse:parse_bots_info_response (url, headers, body)
+  call ?wait ?clock ~timeout_sec ~parse:parse_bots_info_response (url, headers, body)
 
 (* ── conversations.history and conversations.replies: one message ──── *)
 
@@ -681,6 +656,7 @@ type history_message = {
   subtype : string option;   (* Present for message_changed, joins, … *)
   thread_ts : string option; (* Present when this is a thread reply. *)
   text : string;
+  figures : string list;
 }
 
 type 'message messages_page = {
@@ -779,50 +755,40 @@ let messages_page fields messages =
   | _ -> Error (Other "invalid page continuation")
 
 let parse_messages_page ~decode ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok = Gate_rest_json.bool_field "ok" json in
-      if Option.is_none ok then
-        Error (Other "ok must be a boolean")
-      else if ok <> Some true then
-        Error (refusal_of_answer json)
-      else
-        match Gate_rest_json.to_yojson json with
-        | `Assoc fields ->
-          let parse_messages items =
-            let rec loop acc = function
-              | [] -> Ok (List.rev acc)
-              | item :: rest ->
-                (match yojson_string_field "ts" item with
-                 | Some ts when String.trim ts = "" ->
-                   Error (Other "message without ts")
-                 | Some ts ->
-                   let msg =
-                     { ts
-                     ; user_id = yojson_string_field "user" item
-                     ; team_id = Slack_writer_team.of_message item
-                     ; bot_id = yojson_string_field "bot_id" item
-                     ; subtype = yojson_string_field "subtype" item
-                     ; thread_ts = yojson_string_field "thread_ts" item
-                     ; text =
-                         Option.value ~default:"" (yojson_string_field "text" item)
-                     }
-                   in
-                   loop (decode item msg :: acc) rest
-                 | None -> Error (Other "message without ts"))
-            in
-            loop [] items
-          in
-          let messages_res =
-            match List.assoc_opt "messages" fields with
-            | Some (`List items) -> parse_messages items
-            | _ -> Error (Other "messages must be an array")
-          in
-          Result.bind messages_res (messages_page fields)
-        | _ -> Error (Other "ok=true but response is not an object")
+  let* json = parse_web_response ~status ~body in
+  match Gate_rest_json.to_yojson json with
+  | `Assoc fields ->
+    let parse_messages items =
+      let rec loop acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest ->
+          (match yojson_string_field "ts" item with
+           | Some ts when String.trim ts = "" ->
+             Error (Other "message without ts")
+           | Some ts ->
+             let msg =
+               { ts
+               ; user_id = yojson_string_field "user" item
+               ; team_id = Slack_writer_team.of_message item
+               ; bot_id = yojson_string_field "bot_id" item
+               ; subtype = yojson_string_field "subtype" item
+               ; thread_ts = yojson_string_field "thread_ts" item
+               ; text = Option.value ~default:"" (yojson_string_field "text" item)
+               ; figures = Slack_block_text.figures item
+               }
+             in
+             loop (decode item msg :: acc) rest
+           | None -> Error (Other "message without ts"))
+      in
+      loop [] items
+    in
+    let messages_res =
+      match List.assoc_opt "messages" fields with
+      | Some (`List items) -> parse_messages items
+      | _ -> Error (Other "messages must be an array")
+    in
+    Result.bind messages_res (messages_page fields)
+  | _ -> Error (Other "ok=true but response is not an object")
 
 (* conversations.history read for a Keeper: one page of a channel, each
    message with its files and reactions, continued only by cursor. *)
@@ -831,12 +797,12 @@ type channel_messages_ok = thread_message messages_page
 let parse_channel_messages_response ~status ~body =
   parse_messages_page ~decode:thread_message_of_item ~status ~body
 
-let channel_messages ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+let channel_messages ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
     ?limit ?cursor () =
   let (url, headers, body) =
     build_conversations_history_request ~token ~channel_id ?limit ?cursor ()
   in
-  call ?clock ~timeout_sec ~parse:parse_channel_messages_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_channel_messages_response (url, headers, body)
 
 (* ---- conversations.replies ----
    https://docs.slack.dev/reference/methods/conversations.replies — one thread,
@@ -863,12 +829,12 @@ let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cu
 let parse_conversations_replies_response ~status ~body =
   parse_messages_page ~decode:thread_message_of_item ~status ~body
 
-let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let conversations_replies ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~thread_ts ?limit ?cursor () =
   let (url, headers, body) =
     build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
   in
-  call ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
+  call_read ?authorize ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
 
 (* [ts] may be any message of a thread, and a message without one comes back
    alone. [oldest] and [latest] keep the rest of the thread out. *)
@@ -970,27 +936,18 @@ let parse_reaction_response ~already ~changed ~unchanged
     Rate_limited { retry_after_sec = retry_after_sec response.headers }
   in
   if response.status = http_too_many_requests then Error (rate_limited ())
-  else if response.status < 200 || response.status >= 300 then
-    Error (Transport (Http_status { code = response.status; body = response.body }))
   else
-    match parse_json_safe response.body with
-    | Error msg ->
-      Error
-        (Transport
-           (Other (Printf.sprintf "response rejected (%s): %s" msg response.body)))
-    | Ok json ->
-      (match
-         Gate_rest_json.bool_field "ok" json, Gate_rest_json.string_field "error" json
-       with
-       | Some true, _ -> Ok changed
-       | (Some false | None), Some code when String.equal code already -> Ok unchanged
-       | (Some false | None), Some "ratelimited" -> Error (rate_limited ())
-       | (Some false | None), Some error ->
-         (match refusal_outcome_of_code error with
-          | May_have_applied -> Error (Server_error { error })
-          | Applied_nothing | Refused_request ->
-            Error (Rejected { error; messages = response_messages json }))
-       | (Some false | None), None -> Error (Transport (Other "ok=false without an error code")))
+    match parse_web_response ~status:response.status ~body:response.body with
+    | Ok _ -> Ok changed
+    | Error (Slack_api { error; messages; outcome }) ->
+      if String.equal error already then Ok unchanged
+      else if String.equal error "ratelimited" then Error (rate_limited ())
+      else
+        (match outcome with
+         | May_have_applied -> Error (Server_error { error })
+         | Applied_nothing | Refused_request -> Error (Rejected { error; messages }))
+    | Error ((Delivery_withdrawn | Network _ | Http_status _ | Other _) as error) ->
+      Error (Transport error)
 
 let parse_add_reaction_response =
   parse_reaction_response ~already:"already_reacted" ~changed:Reaction_added
@@ -1002,20 +959,20 @@ let parse_remove_reaction_response =
 
 (* A second try that finds the message already as asked answers
    [already_reacted] or [no_reaction], so it cannot apply the change twice. *)
-let send_reaction_request ?clock ~timeout_sec ~parse request =
-  match send ?clock ~wait:Wait_once ~timeout_sec request with
+let send_reaction_request ?authorize ?clock ~timeout_sec ~parse request =
+  match send ?authorize ?clock ~wait:Wait_once ~timeout_sec request with
   | Error error -> Error (Transport error)
   | Ok response -> parse response
 
-let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let add_reaction ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~timestamp ~name () =
   build_add_reaction_request ~token ~channel_id ~timestamp ~name
-  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_add_reaction_response
+  |> send_reaction_request ?authorize ?clock ~timeout_sec ~parse:parse_add_reaction_response
 
-let remove_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let remove_reaction ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~timestamp ~name () =
   build_remove_reaction_request ~token ~channel_id ~timestamp ~name
-  |> send_reaction_request ?clock ~timeout_sec ~parse:parse_remove_reaction_response
+  |> send_reaction_request ?authorize ?clock ~timeout_sec ~parse:parse_remove_reaction_response
 
 (* ---- users.conversations ----
    https://docs.slack.dev/reference/methods/users.conversations — the
@@ -1056,39 +1013,33 @@ let build_users_conversations_request ~token ~types ~cursor =
   (url, headers, form_encode params)
 
 let parse_users_conversations_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.to_yojson json with
-         | `Assoc fields ->
-           (match List.assoc_opt "channels" fields with
-            | Some (`List items) ->
-              (* A channel without an id or a name cannot be named; its id
-                 keeps standing in, as before this read. *)
-              let channels =
-                List.filter_map
-                  (fun item ->
-                     match yojson_string_field "id" item, yojson_string_field "name" item with
-                     | Some id, Some name -> Some (id, name)
-                     | (Some _ | None), (Some _ | None) -> None)
-                  items
-              in
-              let next_cursor =
-                match
-                  Option.bind
-                    (Gate_rest_json.object_field "response_metadata" json)
-                    (Gate_rest_json.string_field "next_cursor")
-                with
-                | Some cursor when String.trim cursor <> "" -> Some cursor
-                | Some _ | None -> None
-              in
-              Ok { channels; next_cursor }
-            | Some _ | None -> Error (Other "channels must be an array"))
-         | _ -> Error (Other "ok=true but response is not an object"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.to_yojson json with
+   | `Assoc fields ->
+     (match List.assoc_opt "channels" fields with
+      | Some (`List items) ->
+        (* A channel without an id or a name cannot be named; its id
+           keeps standing in, as before this read. *)
+        let channels =
+          List.filter_map
+            (fun item ->
+               match yojson_string_field "id" item, yojson_string_field "name" item with
+               | Some id, Some name -> Some (id, name)
+               | (Some _ | None), (Some _ | None) -> None)
+            items
+        in
+        let next_cursor =
+          match
+            Option.bind
+              (Gate_rest_json.object_field "response_metadata" json)
+              (Gate_rest_json.string_field "next_cursor")
+          with
+          | Some cursor when String.trim cursor <> "" -> Some cursor
+          | Some _ | None -> None
+        in
+        Ok { channels; next_cursor }
+      | Some _ | None -> Error (Other "channels must be an array"))
+   | _ -> Error (Other "ok=true but response is not an object"))
 
 let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~types ~cursor () =
@@ -1112,38 +1063,32 @@ let build_usergroups_list_request ~token =
   (Slack_web_method.(url Usergroups_list), headers, form_encode [])
 
 let parse_usergroups_list_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s)" msg))
-    | Ok json ->
-      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.to_yojson json with
-         | `Assoc fields ->
-           (match List.assoc_opt "usergroups" fields with
-            | Some (`List items) ->
-              (* A group without an id cannot be looked up, so it is left out;
-                 its mention keeps standing as written. *)
-              (* A blank field is no field: an empty handle gives way to the
-                 group's name. *)
-              let field name item =
-                Option.bind (yojson_string_field name item) (fun value ->
-                  if String.equal (String.trim value) "" then None else Some value)
-              in
-              Ok
-                (List.filter_map
-                   (fun item ->
-                      Option.map
-                        (fun usergroup_id ->
-                           { usergroup_id
-                           ; handle = field "handle" item
-                           ; group_name = field "name" item
-                           })
-                        (field "id" item))
-                   items)
-            | Some _ | None -> Error (Other "usergroups must be an array"))
-         | _ -> Error (Other "ok=true but response is not an object"))
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.to_yojson json with
+   | `Assoc fields ->
+     (match List.assoc_opt "usergroups" fields with
+      | Some (`List items) ->
+        (* A group without an id cannot be looked up, so it is left out;
+           its mention keeps standing as written. *)
+        (* A blank field is no field: an empty handle gives way to the
+           group's name. *)
+        let field name item =
+          Option.bind (yojson_string_field name item) (fun value ->
+            if String.equal (String.trim value) "" then None else Some value)
+        in
+        Ok
+          (List.filter_map
+             (fun item ->
+                Option.map
+                  (fun usergroup_id ->
+                     { usergroup_id
+                     ; handle = field "handle" item
+                     ; group_name = field "name" item
+                     })
+                  (field "id" item))
+             items)
+      | Some _ | None -> Error (Other "usergroups must be an array"))
+   | _ -> Error (Other "ok=true but response is not an object"))
 
 let usergroups_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   build_usergroups_list_request ~token
@@ -1180,33 +1125,27 @@ let build_conversations_members_request ~token ~channel_id ~cursor =
   (url, headers, form_encode params)
 
 let parse_conversations_members_response ~status ~body =
-  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      if Gate_rest_json.bool_field "ok" json <> Some true then Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.string_list_field "members" json with
-         | None -> Error (Other "ok=true but members is not a list of strings")
-         | Some members ->
-           (* The documentation shows no last page; an empty or absent
-              cursor ends the read either way. *)
-           let next_cursor =
-             match
-               Option.bind
-                 (Gate_rest_json.object_field "response_metadata" json)
-                 (Gate_rest_json.string_field "next_cursor")
-             with
-             | Some cursor when String.trim cursor <> "" -> Some cursor
-             | Some _ | None -> None
-           in
-           Ok { members; next_cursor })
+  let* json = parse_web_response ~status ~body in
+  (match Gate_rest_json.string_list_field "members" json with
+   | None -> Error (Other "ok=true but members is not a list of strings")
+   | Some members ->
+     (* The documentation shows no last page; an empty or absent
+        cursor ends the read either way. *)
+     let next_cursor =
+       match
+         Option.bind
+           (Gate_rest_json.object_field "response_metadata" json)
+           (Gate_rest_json.string_field "next_cursor")
+       with
+       | Some cursor when String.trim cursor <> "" -> Some cursor
+       | Some _ | None -> None
+     in
+     Ok { members; next_cursor })
 
-let conversations_members ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+let conversations_members ~authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~cursor () =
   build_conversations_members_request ~token ~channel_id ~cursor
-  |> call ?clock ~timeout_sec ~parse:parse_conversations_members_response
+  |> call_read ~authorize ?clock ~timeout_sec ~parse:parse_conversations_members_response
 
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 
@@ -1314,7 +1253,7 @@ let normalize_content_type raw =
   let trimmed = String.lowercase_ascii (String.trim bare) in
   if String.equal trimmed "" then None else Some trimmed
 
-let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
+let download_private_file ?authorize ?clock ?(timeout_sec = default_http_timeout_sec)
     ~token ~url ~max_bytes () =
   if max_bytes <= 0 then Error (Other "max_bytes must be positive")
   else
@@ -1342,6 +1281,8 @@ let download_private_file ?clock ?(timeout_sec = default_http_timeout_sec)
         in
         match hop_timeout with
         | Error _ as err -> err
+        | Ok _ when not (Option.fold ~none:true ~some:(fun check -> check ()) authorize) ->
+          Error Delivery_withdrawn
         | Ok hop_timeout_sec ->
           (match
              Masc_http_client.request ?clock ~timeout_sec:hop_timeout_sec
@@ -1419,32 +1360,18 @@ let build_get_upload_url_request ~token ~filename ~length =
   (url, headers, body)
 
 let parse_get_upload_url_response ~status ~body =
-  if status < 200 || status >= 300 then
-    Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg ->
-      Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with
-        | Some b -> b
-        | None -> false
-      in
-      if not ok then
-        Error (refusal_of_answer json)
-      else
-        (match
-           Gate_rest_json.string_field "upload_url" json,
-           Gate_rest_json.string_field "file_id" json
-         with
-         | Some upload_url, Some file_id
-           when String.trim upload_url <> "" && String.trim file_id <> "" ->
-           (match validate_slack_file_url upload_url with
-            | Ok validated_url -> Ok { upload_url = validated_url; file_id }
-            | Error reason -> Error (Other ("invalid upload_url: " ^ reason)))
-         | Some _, (Some _ | None) | None, (Some _ | None) ->
-           Error (Other "ok=true but missing 'upload_url' or 'file_id'"))
+  let* json = parse_web_response ~status ~body in
+  (match
+     Gate_rest_json.string_field "upload_url" json,
+     Gate_rest_json.string_field "file_id" json
+   with
+   | Some upload_url, Some file_id
+     when String.trim upload_url <> "" && wire_value file_id ->
+     (match validate_slack_file_url upload_url with
+      | Ok validated_url -> Ok { upload_url = validated_url; file_id }
+      | Error reason -> Error (Other ("invalid upload_url: " ^ reason)))
+   | Some _, (Some _ | None) | None, (Some _ | None) ->
+     Error (Other "ok=true but missing 'upload_url' or 'file_id'"))
 
 let media_type_name_max_length = 127
 
@@ -1528,115 +1455,117 @@ let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
   let body = Yojson.Safe.to_string (`Assoc fields) in
   (url, headers, body)
 
-let parse_complete_upload_response ~status ~body =
-  if status < 200 || status >= 300 then
-    Error (Http_status { code = status; body })
-  else
-    match parse_json_safe body with
-    | Error msg ->
-      Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
-    | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with
-        | Some b -> b
-        | None -> false
-      in
-      if not ok then
-        Error (refusal_of_answer json)
-      else
-        (match Gate_rest_json.to_yojson json with
-         | `Assoc fields ->
-           (match List.assoc_opt "files" fields with
-            | Some (`List (_ :: _ as items)) ->
-              let rec collect acc = function
-                | [] -> Ok (List.rev acc)
-                | item :: rest ->
-                  (match yojson_string_field "id" item with
-                   | Some id when String.trim id <> "" ->
-                     collect (id :: acc) rest
-                   | Some _ | None ->
-                     Error (Other "completed file entry missing 'id'"))
-              in
-              collect [] items
-            | Some (`List []) -> Error (Other "ok=true but 'files' is empty")
-            | Some _ | None -> Error (Other "ok=true but missing 'files'"))
-         | _ -> Error (Other "ok=true but response is not an object"))
+module File_ids = Set.Make (String)
+
+let reserve_id ids file_id =
+  if not (wire_value file_id) || File_ids.mem file_id ids then
+    Error (Other "invalid or repeated Slack file reservation")
+  else Ok (File_ids.add file_id ids)
+
+let parse_complete_upload_response ~files ~status ~body =
+  let* json = parse_web_response ~status ~body in
+  let rec expected ids = function
+    | [] -> Ok ids
+    | (file : completed_file_ref) :: rest ->
+      let* ids = reserve_id ids file.file_id in
+      expected ids rest
+  in
+  let* ids = expected File_ids.empty files in
+  let mismatch = Error (Other "Slack did not confirm the requested file IDs") in
+  let rec confirm remaining = function
+    | [] when not (File_ids.is_empty ids) && File_ids.is_empty remaining ->
+      Ok (List.map (fun (file : completed_file_ref) -> file.file_id) files)
+    | [] -> mismatch
+    | item :: rest ->
+      (match yojson_string_field "id" item with
+       | Some id when File_ids.mem id remaining -> confirm (File_ids.remove id remaining) rest
+       | Some _ | None -> mismatch)
+  in
+  match Gate_rest_json.to_yojson json with
+  | `Assoc fields ->
+    (match List.assoc_opt "files" fields with
+     | Some (`List items) -> confirm ids items
+     | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _)
+     | None -> mismatch)
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> mismatch
 
 let validate_upload_spec (spec : upload_file_spec) =
   if String.equal (String.trim spec.filename) "" then
     Error (Other "Slack file upload requires a non-empty filename")
   else if String.length spec.bytes = 0 then
-    Error
-      (Other
-         (Printf.sprintf "Slack file upload %S must not be empty" spec.filename))
+    Error (Other "Slack file upload must not be empty")
   else
     match validate_upload_content_type spec.content_type with
     | Ok _ -> Ok ()
     | Error reason -> Error (Other ("invalid content_type: " ^ reason))
 
-let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?message ~files () =
-  if String.equal (String.trim channel_id) "" then
-    Error (Other "Slack file upload requires a non-empty channel_id")
-  else if files = [] then
-    Error (Other "Slack file upload requires at least one file")
-  else if List.length files > max_files_per_upload then
-    Error
-      (Other
-         (Printf.sprintf "Slack file upload supports at most %d files per batch"
-            max_files_per_upload))
-  else
-    let rec validate_all = function
-      | [] -> Ok ()
-      | spec :: rest ->
-        Result.bind (validate_upload_spec spec) (fun () -> validate_all rest)
-    in
-    Result.bind (validate_all files) (fun () ->
-      let upload_one (spec : upload_file_spec) =
-        let url, headers, body =
-          build_get_upload_url_request ~token ~filename:spec.filename
-            ~length:(String.length spec.bytes)
-        in
-        Result.bind
-          (call ?clock ~timeout_sec ~parse:parse_get_upload_url_response
-             (url, headers, body))
-          (fun { upload_url; file_id } ->
-             Result.bind
-               (build_upload_binary_request ~upload_url
-                  ~content_type:spec.content_type ~bytes:spec.bytes ())
-               (fun request ->
-                  (* The upload URL is not the Web API, whose rule that a
-                     429 applied nothing covers a second try, so a refused
-                     upload is not sent again. *)
-                  match send ?clock ~wait:Return_at_once ~timeout_sec request with
-                  | Error _ as error -> error
-                  | Ok (response : Masc_http_client.response) ->
-                    if response.status < 200 || response.status >= 300 then
-                      Error (Http_status { code = response.status; body = response.body })
-                    else Ok { file_id; title = spec.title }))
-      in
-      let rec upload_all acc = function
-        | [] -> Ok (List.rev acc)
-        | spec :: rest ->
-          Result.bind (upload_one spec) (fun completed ->
-            upload_all (completed :: acc) rest)
-      in
-      Result.bind (upload_all [] files) (fun completed ->
-        let url, headers, body =
-          build_complete_upload_request ~token ~files:completed ~channel_id
-            ?thread_ts ?message ()
-        in
-        call ?clock ~timeout_sec ~parse:parse_complete_upload_response
-          (url, headers, body)))
+type upload_failure = Staging_failed of error | Sharing_failed of error
 
-let upload_file ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?message ?title
-    ?(content_type = "application/octet-stream") ~filename ~bytes () =
-  Result.bind
-    (upload_files ?clock ~timeout_sec ~token ~channel_id ?thread_ts
-       ?message
-       ~files:[ { filename; title; content_type; bytes } ]
-       ())
-    (function
-      | file_id :: _ -> Ok file_id
-      | [] -> Error (Other "files.completeUploadExternal returned no file_id"))
+let validate_upload_batch = function
+  | [] -> Error (Other "Slack file upload requires at least one file")
+  | files ->
+    let rec check slots = function
+      | [] -> Ok ()
+      | _ :: _ when slots = 0 ->
+        Error (Other (Printf.sprintf "Slack upload batch exceeds %d files" max_files_per_upload))
+      | file :: rest ->
+        let* () = validate_upload_spec file in
+        check (slots - 1) rest
+    in
+    check max_files_per_upload files
+
+let upload_groups =
+  Connector_laws.group_uploads (fun first rest ->
+    match validate_upload_batch (first :: rest) with
+    | Ok () -> None
+    | Error err -> Some err)
+
+(* The binary POST and obtaining a URL can fail after Slack has received
+   bytes. Neither publishes the files. Only the last call can do that.
+   https://docs.slack.dev/reference/methods/files.completeUploadExternal/ *)
+let run_upload ~channel_id ~files ~reserve ~transfer ~complete =
+  let rec stage ids acc = function
+    | [] -> Ok (List.rev acc)
+    | (spec : upload_file_spec) :: rest ->
+      let* { upload_url; file_id } = reserve spec in
+      let* ids = reserve_id ids file_id in
+      let* () = transfer ~upload_url spec in
+      stage ids ({ file_id; title = spec.title } :: acc) rest
+  in
+  let prepare () =
+    if String.equal (String.trim channel_id) "" then
+      Error (Other "Slack file upload requires a non-empty channel_id")
+    else
+      let* () = validate_upload_batch files in
+      stage File_ids.empty [] files
+  in
+  match prepare () with
+  | Error err -> Error (Staging_failed err)
+  | Ok refs -> Result.map_error (fun err -> Sharing_failed err) (complete refs)
+
+let upload_files ?on_sharing ?authorize ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ?thread_ts ?message ~files () =
+  let reserve (spec : upload_file_spec) =
+    let request = build_get_upload_url_request ~token ~filename:spec.filename
+        ~length:(String.length spec.bytes) in
+    call ?authorize ?clock ~timeout_sec ~parse:parse_get_upload_url_response request
+  in
+  let transfer ~upload_url (spec : upload_file_spec) =
+    let* request = build_upload_binary_request ~upload_url
+        ~content_type:spec.content_type ~bytes:spec.bytes () in
+    (* A binary URL is outside the Web API's 429 retry contract. *)
+    let* response = send ?authorize ?clock ~wait:Return_at_once ~timeout_sec request in
+    if response.status < 200 || response.status >= 300 then
+      Error (Http_status { code = response.status; body = response.body })
+    else Ok ()
+  in
+  let complete files =
+    let request = build_complete_upload_request ~token ~files ~channel_id ?thread_ts ?message () in
+    call ?on_post:on_sharing ?authorize ?clock ~timeout_sec
+      ~parse:(parse_complete_upload_response ~files) request
+  in
+  run_upload ~channel_id ~files ~reserve ~transfer ~complete
+
+module For_testing = struct
+  let run_upload = run_upload
+end

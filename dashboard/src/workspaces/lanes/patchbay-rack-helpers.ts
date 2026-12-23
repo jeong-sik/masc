@@ -67,8 +67,8 @@ export const KEEPER_DEFAULT_OUT_PORTS: readonly string[] = [
 /** How a walk ends: with an answer, with its reviewer's refusal, or without either. */
 export const WALK_OUT_PORTS: readonly string[] = ['answered', 'blocked', 'failed']
 
-/** A Keeper sends this when a Slack guest writes to it. A Keeper lists it once a cable plugs either of its guest jacks. */
-export const GUEST_MESSAGE_PORT = 'guest_message'
+/** A channel message and the Keeper's answer to it. */
+export const CONNECTOR_OUT_PORTS: readonly string[] = ['connector_message', 'connector_answer']
 
 /** A check's endings. Only a group with check definitions, and its members, list these: a run starts nowhere else. */
 export const CHECK_OUT_PORTS: readonly string[] = ['check_passed', 'check_failed', 'check_stopped', 'check_invalid']
@@ -371,6 +371,7 @@ export function extractQuorumPorts(groupId: string, cables: readonly PatchbayCab
 export function clonePatch(patch: PatchbayPatch): PatchbayPatch {
   return {
     ...patch,
+    editBase: patch.editBase ?? { current: patch.revision ? patch : null },
     archetype: patch.archetype ?? null,
     cover: patch.cover ?? null,
     mounted: [...(patch.mounted ?? [])],

@@ -51,6 +51,9 @@ val app_file : base_path:string -> keeper_name:string -> string
 type keeper_start =
   | Not_starting of Slack_app.refusal
   | Starting of { bot_token : string }
+  | Bot_checked of { bot_token : string; bot : Slack_app.bot_identity }
+      (** [auth.test] and [bots.info] have completed for this exact token.
+          There is no socket authority until a matching hello. *)
 
 (** What reading the app folder found beside each Keeper's file (RFC
     a-keeper-has-its-own-slack-app §3.1). *)
@@ -65,9 +68,12 @@ val begin_keeper_app_load : unit -> unit
     startup error and every app's observation. Until {!set_keeper_apps}, no
     Keeper's app is known. *)
 
-val set_keeper_apps : folder_problems:folder_problem list -> (string * keeper_start) list -> unit
+val set_keeper_apps :
+  ?reservations:(string * string) list ->
+  folder_problems:folder_problem list -> (string * keeper_start) list -> unit
 (** Once, when the server starts, by Keeper name. Replaces every Keeper entry
-    and the folder problems, and announces. *)
+    and the folder problems, and announces. [reservations] pairs each Keeper
+    with its previously saved app ID. It cannot authorize a socket. *)
 
 val upsert_keeper_app : keeper_name:string -> keeper_start -> unit
 (** Atomically insert or replace [keeper_name]'s entry (starting
@@ -76,14 +82,36 @@ val upsert_keeper_app : keeper_name:string -> keeper_start -> unit
     ({!Gate_connector_announce.changed}). *)
 
 val remove_keeper_app : keeper_name:string -> unit
-(** Atomically remove [keeper_name]'s entry and its socket observation, so
-    the Keeper no longer reaches Slack, and announce when an entry was
-    present. *)
+(** Atomically remove [keeper_name]'s entry, its socket observation and the
+    corresponding stray-file warning. Announce when something changed. *)
 
 val duplicate_bot_token_owner :
   ?except_keeper:string -> bot_token:string -> unit -> string option
 (** The Keeper, other than [except_keeper], whose started app holds
     [bot_token] in memory. Never returns or logs any token value. *)
+
+val verify_file_bot :
+  keeper_name:string ->
+  bot_token:string ->
+  identify:(bot_token:string -> on_scopes:(string list option -> unit) ->
+            (Slack_app.bot_identity, Slack_app.slack_call_error) result) ->
+  (Slack_app.bot_identity, Slack_app.slack_call_error) result option
+(** Record scopes during identification and reserve the checked app ID
+    before starting its socket. Return [None] if this file's verifying slot
+    is no longer current or its saved app ID disagrees with Slack (closed
+    with [App_id_mismatch]). Only a matching hello can open the app. *)
+
+val app_claimant : except_keeper:string -> app_id:string -> string option
+(** An identified bot holds its app ID while awaiting hello. A missing
+    or mismatched socket ID releases only that provisional claim. A stale
+    hello cannot release another bot's claim. Saved IDs, established apps
+    and verified conflicts remain reserved until replacement or removal. *)
+
+type assignment = Available | Assigned of string | Identification_pending
+
+val check_assignment : keeper_name:string -> bot_token:string -> app_id:string -> assignment
+(** Compare in one snapshot. While an older file without an app ID awaits
+    identification, only an existing registration may rotate in place. *)
 
 val discovery_pending : unit -> bool
 (** [true] while the Slack connector is enabled, {!begin_keeper_app_load}
@@ -101,8 +129,9 @@ val claim_keeper_hello :
   (unit, Slack_app.identity_rejection) result
 (** A Keeper app received [hello] naming [app_id]. In one update, in order:
     no app id is [Hello_without_app_id]; an app id other than
-    [bot.bot_app_id] is [App_id_mismatch]; another open Keeper app's app id
-    is [Same_app_as] that app, and that app closes too. A rejection closes
+    [bot.bot_app_id] is [App_id_mismatch]; an app ID claimed by another
+    Keeper is [Same_app_as]. Both are closed until reconfigured. A third
+    claimant cannot use a conflict to become the sole open app. A rejection closes
     this app; otherwise it is [Open { bot; connected = true }]. An app
     another app already closed returns that reason. An entry that is
     [Not_started], [Closed (Rejected _ | Gateway_unavailable)] or missing is
@@ -153,17 +182,56 @@ val open_keeper_bot : keeper_name:string -> (Slack_app.bot_identity * string) op
 (** Verified identity and bot token of exactly this [Open] Keeper app, read
     atomically. Never expose to status readers. *)
 
+val watch_installations : (unit -> unit) -> 'a
+(** Run until cancelled. Call the reader in this fiber when Keeper apps are
+    added or removed, their open app or workspace changes, or startup changes
+    availability. Changes can coalesce. A reconnect of the same open app or a
+    new list of scopes needs no refresh. No reader runs on a socket writer. *)
+
+type socket_status = Current | Rechecking | Displaced
+
+val socket_status : keeper_name:string -> token:string -> team_id:string -> socket_status
+(** Compare with the currently configured Keeper app in one snapshot.
+    [Rechecking] requires the same token and no known workspace change.
+    Only [Current] may submit work. Do not await a hello on this socket. *)
+
+val permits_delivery :
+  keeper_name:string -> token:string -> (app_workspace:string -> bool) -> bool
+(** Check a pending delivery against the same Keeper's still-current
+    verified token. The caller decides using the installation workspace.
+    A token rotation prevents a write through the previous installation. *)
+
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it. Never in a status reader's
     view. *)
 
 val await_delivery_token :
-  keeper_name:string -> (string, Slack_app.token_error) result
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  (string, Slack_app.token_error) result
 (** For an admitted Slack continuation only. {!bot_token_for}, but it
-    suspends while discovery or verification is pending. Returns immediately
+    waits for discovery or verification for at most the Slack request
+    deadline. An expired wait returns [App_verifying]. Returns immediately
     on startup failure, a missing or refused app file, or closure.
     Interactive calls keep using the nonblocking {!bot_token_for}. *)
+
+val verification_pending : keeper_name:string -> bool
+(** An in-memory check for discovery or verification still in progress.
+    A disabled, closed or missing app has a decision and does not wait. *)
+
+type verification = App_ready | App_unavailable | Verification_timed_out
+
+val await_verified_app :
+  keeper_name:string ->
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  timeout_sec:float option ->
+  verification
+(** Wait only during discovery or a new hello. The Slack request limit
+    bounds the wait even if human approval has no deadline. [App_ready]
+    only means a bot is open. Recheck the original registration, token
+    and sender before using it. Keep this wait outside socket handlers,
+    registry locks and cancellation protection. *)
 
 val keeper_app_problems : unit -> string list
 (** The folder problems, then one line per Keeper app file that did not

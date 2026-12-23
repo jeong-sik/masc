@@ -11,7 +11,7 @@ proofs/chat_operation_reducer	MascChatOperationReducer	ChatOperationReducerLaws.
 proofs/keeper_heartbeat	MascKeeperHeartbeat	KeeperHeartbeatLaws.v	keeper_heartbeat_laws	lib/keeper_heartbeat_laws	19
 proofs/server_state_product	MascServerStateProduct	ServerStateProductLaws.v	server_state_product_laws	lib/server_state_product_laws	28
 proofs/tool_dispatch	MascToolDispatch	ToolDispatchLaws.v	tool_dispatch_laws	lib/tool_dispatch_laws	35
-proofs/tool_batch	MascToolBatch	ToolBatchLaws.v	tool_batch_laws	lib/tool_batch_laws	60
+proofs/tool_batch	MascToolBatch	ToolBatchLaws.v	tool_batch_laws	lib/tool_batch_laws	56
 proofs/tool_rank	MascToolRank	ToolRankLaws.v	tool_rank_laws	lib/sample_rank	39
 proofs/tool_async	MascToolAsync	ToolAsyncLaws.v	tool_async_laws	lib/tool_async_laws	12
 proofs/runtime_concurrency	MascRuntimeConcurrency	RuntimeConcurrencyLaws.v	runtime_concurrency_laws	lib/runtime_concurrency_laws	55
@@ -41,13 +41,13 @@ proofs/memory_support	MascMemorySupport	MemorySupportLaws.v	memory_support_laws	
 proofs/keeper_working_context	MascKeeperWorkingContext	WorkingContextLaws.v	keeper_working_context_laws	lib/keeper_event_queue_transition_laws	18
 proofs/compact_cancellation	MascCompactCancellation	CompactCancellationLaws.v	keeper_compact_cancellation_laws	lib/keeper_event_queue_transition_laws	9
 proofs/queue_operation	MascQueueOperation	QueueOperationLaws.v	keeper_queue_operation_laws	lib/keeper_event_queue_transition_laws	79
-proofs/patch_walk	MascPatchWalk	PatchWalkLaws.v	patch_walk_laws	lib/patch_walk_laws	93
+proofs/patch_walk	MascPatchWalk	PatchWalkLaws.v	patch_walk_laws	lib/patch_walk_laws	96
 proofs/keeper_fork	MascKeeperFork	KeeperForkLaws.v	keeper_fork_laws	lib/keeper_scheduling_laws	160
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
 proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	35
 proofs/group_membership	MascGroupMembership	GroupMembershipLaws.v	group_membership_laws	lib/group_membership_laws	17
-proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	67
-proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	8
+proofs/outside_text	MascOutsideText	OutsideTextLaws.v	outside_text_laws	lib/outside_text_laws	80
+proofs/lane_action	MascLaneAction	LaneActionLaws.v	lane_action_laws	lib/lane_action_laws	12
 proofs/lane_host_progress	MascLaneHostProgress	LaneHostProgressLaws.v	lane_host_progress_laws	lib/lane_host_progress_laws	18
 proofs/patchbay_addon_chain	MascPatchbayAddonChain	PatchbayAddonChainLaws.v	patchbay_addon_chain_laws	lib/patchbay_addon_chain_laws	24
 proofs/trpg_rules	MascTrpgRules	TrpgRulesLaws.v	trpg_rules_laws	proofs/trpg_rules	31
@@ -58,4 +58,4 @@ proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comp
 proofs/radio_recording	MascRadioRecording	RadioRecordingLaws.v	radio_recording_laws	lib/radio_recording_laws	30
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	12
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23
-proofs/keeper_knowledge	MascKeeperKnowledge	KeeperKnowledgeLaws.v	keeper_knowledge_laws	lib/keeper_knowledge	41
+proofs/connector	MascConnector	ConnectorLaws.v	connector_laws	lib/core	125

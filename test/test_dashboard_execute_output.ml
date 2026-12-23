@@ -123,6 +123,40 @@ let test_snapshot_tail_starts_on_a_character () =
     check int "the partial character counts as dropped" 7_857
       snapshot.bytes_dropped_stdout
 
+let test_capture_boundaries () =
+  (* Compare both streams with the same bytes laid out as a single
+     string. The cut falls between pieces of a four-byte character.
+     Later the task limit moves the cut past the long output, and then
+     past the start of another split character. *)
+  let recent = Queue.create () in
+  let check_bytes label pieces total dropped =
+    let bytes = String.concat "" pieces in
+    let tail = String_util.utf8_suffix ~max_bytes:EO.capture_stream_limit bytes in
+    check int (label ^ " total") (String.length bytes) total;
+    check int (label ^ " dropped") (String.length bytes - String.length tail) dropped in
+  let record stdout stderr =
+    Queue.push (stdout, stderr) recent;
+    if Queue.length recent > EO.capture_task_limit then ignore (Queue.pop recent);
+    EO.record_completed ~streamed:true ~keeper_name:"alpha" ~task_id:None
+      ~stdout ~stderr ~status:status_ok ();
+    match EO.snapshot ~keeper_name:"alpha" with
+    | None -> fail "expected completed captures"
+    | Some snapshot ->
+        let outs, errs = List.split (List.of_seq (Queue.to_seq recent)) in
+        check int "recent captures" (Queue.length recent) snapshot.task_count;
+        check_bytes "stdout" outs snapshot.since_stdout snapshot.bytes_dropped_stdout;
+        check_bytes "stderr" errs snapshot.since_stderr snapshot.bytes_dropped_stderr in
+  record "a\xf0" "\x80\x80";
+  record "\x9f" "";
+  record "" "\x80x";
+  record "\x98" "";
+  record ("\x80" ^ String.make (EO.capture_stream_limit - 3) 'x') "\xf0";
+  record "\xf0" "\x9f";
+  record "\x9f\x98\x80" "\x98\x80";
+  for _ = 1 to EO.capture_task_limit do record "" "" done;
+  record "a" (String.make (EO.capture_stream_limit + 1) '\x80');
+  record "\x80" "b"
+
 let test_live_tail_subscriber_receives_line_and_close () =
   Eio_main.run (fun env ->
     match EO.subscribe ~keeper_name:"alpha" with
@@ -972,6 +1006,8 @@ let () =
             "snapshot tail starts on a character"
             `Quick
             (with_fresh test_snapshot_tail_starts_on_a_character)
+        ; test_case "byte and task limits across captures" `Quick
+            (with_fresh test_capture_boundaries)
         ; test_case
             "live tail subscriber receives line and close"
             `Quick

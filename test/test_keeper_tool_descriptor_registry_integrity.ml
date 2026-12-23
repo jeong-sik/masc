@@ -279,8 +279,6 @@ let test_structurally_invalid_schema_is_excluded () =
 let descriptions_owned_elsewhere =
   [ (* Board: [masc_board_descriptor] carries the Keeper projection's own text *)
     "masc_board_comment"
-  ; "masc_board_curation_read"
-  ; "masc_board_curation_submit"
   ; "masc_board_list"
   ; "masc_board_post"
   ; "masc_board_search"
@@ -361,14 +359,6 @@ let test_registered_cluster_model_projections_are_explicit () =
          and the screen's only Keeper-specific line is a false "session is not
          bound" warning. The tool stays registered for MCP/HTTP consumers. *)
       "masc_status"
-      (* Completion-backed runtime verification and the native Ollama timing
-         probe are explicit Admin diagnostics, distinct from
-         [/api/v1/dashboard/runtime-probe], which reads metadata only. Both can
-         load a model or change warm/cache state. Registration is unchanged;
-         the metadata-only dashboard route owns separate [CanReadState]
-         authority. *)
-    ; "masc_runtime_verify"
-    ; "masc_runtime_ollama_probe"
       (* #29681 took these off the model surface after two months of zero
          Keeper calls. Pinned here so the surface cannot quietly regrow: the
          plan tools are an operator's editing surface, and heartbeat, check,
@@ -401,19 +391,6 @@ let test_registered_cluster_model_projections_are_explicit () =
     ]
 ;;
 
-let test_local_runtime_effect_metadata_is_explicit () =
-  let verify = required_internal_descriptor "masc_runtime_verify" in
-  Alcotest.(check (option bool))
-    "verify is not read-only"
-    (Some false)
-    verify.policy.readonly_hint;
-  let probe = required_internal_descriptor "masc_runtime_ollama_probe" in
-  Alcotest.(check (option bool))
-    "native probe is not read-only"
-    (Some false)
-    probe.policy.readonly_hint
-;;
-
 let test_keeper_management_projection_is_explicit () =
   let check_projection internal_name expected =
     let descriptor = required_internal_descriptor internal_name in
@@ -434,7 +411,6 @@ let test_keeper_management_projection_is_explicit () =
   List.iter
     (fun name -> check_projection name Descriptor.Operator_only)
     [ "masc_keeper_waiting_inventory"
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_clear"
     ; "masc_keeper_sandbox_start"
     ; "masc_keeper_sandbox_stop"
@@ -1428,7 +1404,6 @@ let test_masc_board_registry_has_descriptor_projection () =
     ; Board_vote
     ; Board_comment_vote
     ; Board_reaction
-    ; Board_curation_submit
     ; Board_delete
     ; Board_cleanup
     ; Board_close
@@ -1626,15 +1601,12 @@ let test_concurrent_execution_opt_ins_are_exact () =
     ; "keeper_wiki_search"
     ; "keeper_workspace_memory_read"
     ; "masc_agent_card"
-    ; "masc_agent_fitness"
     ; "masc_agent_timeline"
     (* Ask-store reads behind a mutex-guarded version cache. *)
     ; "masc_ask_status"
-    ; "masc_board_curation_read"
     ; "masc_board_hearths"
     ; "masc_board_list"
     ; "masc_board_post_get"
-    ; "masc_board_profile"
     ; "masc_board_search"
     ; "masc_board_stats"
     ; "masc_board_sub_board_get"
@@ -1654,7 +1626,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
     (* Keeper file reads plus pure check evaluation. *)
     ; "masc_keeper_audit"
     (* Owner-registry reads behind its Eio.Mutex. *)
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_delegate_status"
     ; "masc_keeper_delegate_status_many"
     (* An immutable lock-free operation inventory and a registry lookup. *)
@@ -1824,7 +1795,6 @@ let cluster_projection_table =
   ; "masc_keeper_delegate_status", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_status_many", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_cancel", "tool_masc_keeper_dispatch"
-  ; "masc_keeper_delegate_list", "tool_masc_keeper_dispatch"
   ; "masc_keeper_delegate_targets", "tool_masc_keeper_dispatch"
   ; "masc_keeper_clear", "tool_masc_keeper_dispatch"
   ; "masc_keeper_sandbox_start", "tool_masc_keeper_dispatch"
@@ -2127,45 +2097,6 @@ let test_surface_post_schema_copies_agree () =
     (surface_post_block_cap descriptor_schema = Some expected)
 ;;
 
-let test_probe_schema_declares_the_bounds_it_enforces () =
-  (* The probe refuses probe_runs/max_tokens/ps_timeout_sec outside their
-     ranges (#25006). A caller that cannot read those ranges off the schema
-     learns them from a rejection instead, one wasted round trip per knob,
-     and nothing in the type system ties the two together. *)
-  (* Not [tool_schema_for]: the probe is an operator diagnostic, so it is
-     registered but withheld from the keeper model projection that
-     [surface_tools] is. Read it where it is declared. *)
-  let schema =
-    match
-      List.find_opt
-        (fun (definition : Tool_schemas_local_runtime.definition) ->
-          String.equal definition.schema.name "masc_runtime_ollama_probe")
-        Tool_schemas_local_runtime.definitions
-    with
-    | Some definition -> definition.schema.input_schema
-    | None -> Alcotest.fail "masc_runtime_ollama_probe is not declared"
-  in
-  let bound field key expected =
-    let actual =
-      schema
-      |> Yojson.Safe.Util.member "properties"
-      |> Yojson.Safe.Util.member field
-      |> Yojson.Safe.Util.member key
-    in
-    Alcotest.(check string)
-      (Printf.sprintf "%s declares %s" field key)
-      (Yojson.Safe.to_string (`Int expected))
-      (Yojson.Safe.to_string actual)
-  in
-  bound "probe_runs" "minimum" 1;
-  bound "probe_runs" "maximum" 4;
-  bound "max_tokens" "minimum" 1;
-  bound "max_tokens" "maximum" 128;
-  bound "ps_timeout_sec" "minimum" 1;
-  bound "ps_timeout_sec" "maximum" 30;
-  bound "timeout_sec" "minimum" 1
-;;
-
 let () =
   Alcotest.run
     "keeper_tool_descriptor_registry_integrity"
@@ -2239,10 +2170,6 @@ let () =
             "registered cluster model projections are explicit"
             `Quick
             test_registered_cluster_model_projections_are_explicit
-        ; test_case
-            "local runtime effect metadata is explicit"
-            `Quick
-            test_local_runtime_effect_metadata_is_explicit
         ; test_case
             "Keeper management projection is explicit"
             `Quick
@@ -2396,10 +2323,5 @@ let () =
             "endpoint selection reaches the handler of every file tool"
             `Quick
             test_endpoint_selection_reaches_the_handler_of_every_file_tool
-
-        ; test_case
-            "ollama probe schema declares the bounds it enforces"
-            `Quick
-            test_probe_schema_declares_the_bounds_it_enforces
         ] )
     ]

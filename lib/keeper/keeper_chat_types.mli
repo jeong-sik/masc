@@ -241,9 +241,8 @@ type chat_message = {
           reads return them to the dashboard and the terminal UI. [None] on
           rows written before this field and on non-assistant rows. *)
   mentions : Keeper_identity.Keeper_id.t list;
-      (** Mention ids parsed once at append from the
-          persisted user content (plus connector-supplied explicit
-          mentions), unless the writer explicitly selected passive context.
+      (** Mention ids derived from the redacted authored text and explicit
+          connector mentions. Display-only additions are excluded.
           [[]] on passive context, tool/assistant lines, mention-free lines,
           and rows written before this field.  Malformed persisted entries
           are reported as persistence read drops and skipped; the row stays

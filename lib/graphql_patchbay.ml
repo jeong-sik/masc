@@ -107,7 +107,6 @@ let template_output_binding_name :
 let tool_category_name : Offered_jacks.tool_category -> string = function
   | Toolcat_plan -> "PLAN"
   | Toolcat_operator -> "OPERATOR"
-  | Toolcat_runtime -> "RUNTIME"
   | Toolcat_run -> "RUN"
   | Toolcat_agent -> "AGENT"
   | Toolcat_task -> "TASK"
@@ -161,6 +160,29 @@ type unresolved_keeper_view = {
   unresolved_detail : string option;
 }
 
+(* Why a guest's message opens no turn of the Keeper
+   ({!Patchbay_runtime.connector_path_shut}). *)
+type shut_guest_path_reason =
+  | Shut_not_wired
+  | Shut_turned_off
+  | Shut_not_vouched
+  | Shut_writer_filtered
+[@@deriving enumerate]
+
+let shut_guest_path_reason_name = function
+  | Shut_not_wired -> "NOT_WIRED"
+  | Shut_turned_off -> "TURNED_OFF"
+  | Shut_not_vouched -> "NOT_VOUCHED"
+  | Shut_writer_filtered -> "WRITER_FILTERED"
+
+(* A Keeper that someone let Slack guests in to and that answers none of them
+   now. *)
+type shut_guest_path_view = {
+  shut_keeper_name : string;
+  shut_reason : shut_guest_path_reason;
+  shut_patch_id : string option;
+}
+
 (* Why a line of the passage record delivered nothing. *)
 type undelivered_reason =
   | Reason_receiver_refused
@@ -179,6 +201,7 @@ type undelivered_reason =
   | Reason_quorum_short
   | Reason_gate_unread
   | Reason_gate_shut
+  | Reason_writer_filtered
 [@@deriving enumerate]
 
 let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
@@ -212,6 +235,7 @@ let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
   | Patchbay_passage.Withheld Patchbay_passage.Gate_unread ->
       Reason_gate_unread
   | Patchbay_passage.Withheld Patchbay_passage.Gate_shut -> Reason_gate_shut
+  | Patchbay_passage.Withheld Patchbay_passage.Writer_filtered -> Reason_writer_filtered
 
 let undelivered_reason_name = function
   | Reason_receiver_refused -> "RECEIVER_REFUSED"
@@ -230,6 +254,7 @@ let undelivered_reason_name = function
   | Reason_quorum_short -> "QUORUM_SHORT"
   | Reason_gate_unread -> "GATE_UNREAD"
   | Reason_gate_shut -> "GATE_SHUT"
+  | Reason_writer_filtered -> "WRITER_FILTERED"
 
 (* What became of one passage line. Why an undelivered line delivered
    nothing is [undelivered_reason]. *)
@@ -253,7 +278,10 @@ let passage_line_outcome_name = function
 
 let passage_line_keeper (line : Patchbay_passage.t) =
   match line.receiver with
-  | Patchbay_passage.Keeper { name; wake = _ } -> Some name
+  | Patchbay_passage.Keeper { name; wake = _ }
+  | Patchbay_passage.Connector_turn { keeper = name }
+  | Patchbay_passage.Connector_reply { keeper = name } ->
+      Some name
   | Patchbay_passage.Addon_refresh _
   | Patchbay_passage.Addon_act _
   | Patchbay_passage.Fusion _
@@ -446,6 +474,7 @@ type snapshot_view = {
   unresolved_keepers : unresolved_keeper_view list;
   patches : patch_view list;
   refused_patches : refused_file_view list;
+  shut_guest_paths : shut_guest_path_view list;
   templates : template_view list;
   refused_templates : refused_file_view list;
   available_tools : Offered_jacks.tool_port_view list;
@@ -455,6 +484,8 @@ type snapshot_view = {
   goal_throughput : goal_throughput_view;
   goal_producer : Patchbay_goal_producer.stopped option;
   configured_keeper_names : string list;
+  outside_text_readable : bool;
+  outside_text_problems : string list;
   walk_tool_names : string list;
   walk_memory_names : string list;
   walk_host_keeper_names : string list;
@@ -497,14 +528,14 @@ type walk_law =
   | Law_reviewer_sends_outside
   | Law_reviewer_wired
   | Law_unknown_walk
-  | Law_guest_message_not_to_walk
-  | Law_guest_message_twice
-  | Law_guest_walk_unreviewed
-  | Law_guest_walk_other_input
-  | Law_guest_answer_twice
-  | Law_guest_walk_unanswered
-  | Law_guest_answer_elsewhere
-  | Law_reply_not_from_guest_walk
+  | Law_connector_message_elsewhere
+  | Law_connector_turn_other_input
+  | Law_connector_answer_elsewhere
+  | Law_connector_reply_other_input
+  | Law_connector_reviewer_elsewhere
+  | Law_connector_message_twice
+  | Law_connector_answer_twice
+  | Law_connector_path_unpaired
 [@@deriving enumerate]
 
 let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
@@ -517,14 +548,14 @@ let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Reviewer_sends_outside _ -> Law_reviewer_sends_outside
   | Patch_walk_laws.Reviewer_wired _ -> Law_reviewer_wired
   | Patch_walk_laws.Unknown_walk _ -> Law_unknown_walk
-  | Patch_walk_laws.Guest_message_not_to_walk _ -> Law_guest_message_not_to_walk
-  | Patch_walk_laws.Guest_message_twice _ -> Law_guest_message_twice
-  | Patch_walk_laws.Guest_walk_unreviewed _ -> Law_guest_walk_unreviewed
-  | Patch_walk_laws.Guest_walk_other_input _ -> Law_guest_walk_other_input
-  | Patch_walk_laws.Guest_answer_twice _ -> Law_guest_answer_twice
-  | Patch_walk_laws.Guest_walk_unanswered _ -> Law_guest_walk_unanswered
-  | Patch_walk_laws.Guest_answer_elsewhere _ -> Law_guest_answer_elsewhere
-  | Patch_walk_laws.Reply_not_from_guest_walk _ -> Law_reply_not_from_guest_walk
+  | Patch_walk_laws.Connector_message_elsewhere _ -> Law_connector_message_elsewhere
+  | Patch_walk_laws.Connector_turn_other_input _ -> Law_connector_turn_other_input
+  | Patch_walk_laws.Connector_answer_elsewhere _ -> Law_connector_answer_elsewhere
+  | Patch_walk_laws.Connector_reply_other_input _ -> Law_connector_reply_other_input
+  | Patch_walk_laws.Connector_reviewer_elsewhere _ -> Law_connector_reviewer_elsewhere
+  | Patch_walk_laws.Connector_message_twice _ -> Law_connector_message_twice
+  | Patch_walk_laws.Connector_answer_twice _ -> Law_connector_answer_twice
+  | Patch_walk_laws.Connector_path_unpaired _ -> Law_connector_path_unpaired
 
 let walk_law_name = function
   | Law_duplicate_walk -> "DUPLICATE_WALK"
@@ -536,21 +567,21 @@ let walk_law_name = function
   | Law_reviewer_sends_outside -> "REVIEWER_SENDS_OUTSIDE"
   | Law_reviewer_wired -> "REVIEWER_WIRED"
   | Law_unknown_walk -> "UNKNOWN_WALK"
-  | Law_guest_message_not_to_walk -> "GUEST_MESSAGE_NOT_TO_WALK"
-  | Law_guest_message_twice -> "GUEST_MESSAGE_TWICE"
-  | Law_guest_walk_unreviewed -> "GUEST_WALK_UNREVIEWED"
-  | Law_guest_walk_other_input -> "GUEST_WALK_OTHER_INPUT"
-  | Law_guest_answer_twice -> "GUEST_ANSWER_TWICE"
-  | Law_guest_walk_unanswered -> "GUEST_WALK_UNANSWERED"
-  | Law_guest_answer_elsewhere -> "GUEST_ANSWER_ELSEWHERE"
-  | Law_reply_not_from_guest_walk -> "REPLY_NOT_FROM_GUEST_WALK"
+  | Law_connector_message_elsewhere -> "CONNECTOR_MESSAGE_ELSEWHERE"
+  | Law_connector_turn_other_input -> "CONNECTOR_TURN_OTHER_INPUT"
+  | Law_connector_answer_elsewhere -> "CONNECTOR_ANSWER_ELSEWHERE"
+  | Law_connector_reply_other_input -> "CONNECTOR_REPLY_OTHER_INPUT"
+  | Law_connector_reviewer_elsewhere -> "CONNECTOR_REVIEWER_ELSEWHERE"
+  | Law_connector_message_twice -> "CONNECTOR_MESSAGE_TWICE"
+  | Law_connector_answer_twice -> "CONNECTOR_ANSWER_TWICE"
+  | Law_connector_path_unpaired -> "CONNECTOR_PATH_UNPAIRED"
 
 (* One refusal as a client reads it: the law, and the walk or the Keeper it
    is about. A refusal names one of the two. *)
 type walk_refusal_view = {
   law : walk_law;
   refused_walk : string option;
-  refused_guest_keeper : string option;
+  refused_connector_keeper : string option;
 }
 
 let walk_refusal_view (refusal : Patchbay_walks.refusal) =
@@ -560,11 +591,11 @@ let walk_refusal_view (refusal : Patchbay_walks.refusal) =
       {
         law;
         refused_walk = Some (Patchbay_first_class.slug_to_string walk);
-        refused_guest_keeper = None;
+        refused_connector_keeper = None;
       }
-  | Patchbay_walks.Refused_guest_cable
-      { Patchbay_walks.guests_of; patch_id = (_ : string) } ->
-      { law; refused_walk = None; refused_guest_keeper = Some guests_of }
+  | Patchbay_walks.Refused_connector_cable
+      { Patchbay_walks.connector_keeper; patch_id = (_ : string) } ->
+      { law; refused_walk = None; refused_connector_keeper = Some connector_keeper }
 
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
@@ -970,6 +1001,8 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
   | Patchbay_passage.Addon_act _
   | Patchbay_passage.Fusion _
   | Patchbay_passage.Walk _
+  | Patchbay_passage.Connector_turn _
+  | Patchbay_passage.Connector_reply _
   | Patchbay_passage.Cable_end _ ->
       None
   | Patchbay_passage.Keeper { name; wake = _ } -> (
@@ -1238,7 +1271,7 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
 
 let collect_filter_goal_ids acc = function
   | Patchbay_signal.Filter_any
-  | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_verdict _
   | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_has_ref _ ->
       acc
@@ -1484,8 +1517,24 @@ let with_lane_cover_generator_for_test (gen : lane_cover_generator) f =
     ~finally:(fun () -> Atomic.set lane_cover_generator_override prev)
     f
 
+let shut_guest_path_of ~patches keeper_name =
+  let view shut_reason shut_patch_id =
+    { shut_keeper_name = keeper_name; shut_reason; shut_patch_id }
+  in
+  Patchbay_runtime.connector_path_shut ~keeper_name patches
+  |> Option.map (function
+       | Patchbay_runtime.Connector_path_not_wired -> view Shut_not_wired None
+       | Connector_path_unread -> view Shut_not_vouched None
+       | Connector_path_off { patch_id } -> view Shut_turned_off (Some patch_id)
+       | Connector_path_not_vouched { patch_id; reason } ->
+           let reason =
+             if reason = Patchbay_passage.Writer_filtered then Shut_writer_filtered
+             else Shut_not_vouched
+           in
+           view reason (Some patch_id))
+
 let load_snapshot ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~reader : snapshot_view =
+    ~(access : Lane_addon_sources.access) ~reader ~guest_keepers : snapshot_view =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   (* The add-ons, Keepers, groups, goals, sub-boards, schedules and Fusion
@@ -1575,7 +1624,9 @@ let load_snapshot ~(config : Workspace_utils.config)
         String.compare a.keeper_name b.keeper_name)
       unresolved_rev
   in
-  let patch_docs, refused_patches = scan_patches_dir ~config_root in
+  let scan, rules = Patchbay_toml.scan_with_rules ~config_root in
+  let patch_docs = scan.active_patches in
+  let refused_patches = List.map refused_file_of_patch scan.refused_patches in
   let patches =
     List.map
       (project_patch ~installed ~all_patches:patch_docs ~passages
@@ -1678,6 +1729,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
+    shut_guest_paths =
+      (* A Keeper's guests stay on record after its file is gone, and there is
+         no path to open for it. *)
+      List.filter (fun keeper -> List.mem keeper configured_keepers) guest_keepers
+      |> List.filter_map (shut_guest_path_of ~patches:patch_docs);
     templates =
       shipped_template_views
       @ List.map
@@ -1713,6 +1769,15 @@ let load_snapshot ~(config : Workspace_utils.config)
                Patchbay_goal_producer.Unreadable (sanitize detail))
          goal_producer);
     configured_keeper_names = configured_keepers;
+    outside_text_readable =
+      (match rules with
+       | Outside_text_laws.Rules_read _ -> true
+       | Outside_text_laws.Rules_unread -> false);
+    outside_text_problems =
+      (match rules with
+       | Outside_text_laws.Rules_read rows when is_operator_access access ->
+           Patch_store.outside_text_problems ~base_path rows
+       | Outside_text_laws.Rules_read _ | Outside_text_laws.Rules_unread -> []);
     walk_tool_names = Patchbay_walks.all_tool_names;
     walk_memory_names = Patchbay_walks.all_memory_names;
     walk_host_keeper_names =
@@ -1832,10 +1897,7 @@ let generate_lane_cover ~(config : Workspace_utils.config) ~title ~archetype :
 
 let save_patch ~(config : Workspace_utils.config)
     ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
-    ~create_only ~id ~toml : save_patch_outcome =
-  let replaces =
-    if create_only then Patch_store.Nothing else Patch_store.Whatever_is_stored
-  in
+    ~replaces ~id ~toml : save_patch_outcome =
   match Patch_store.save ~config ~caller ~replaces ~id ~toml with
   | Patch_store.Save_validation_failure reason
   | Patch_store.Save_jack_refused reason ->
@@ -1846,10 +1908,12 @@ let save_patch ~(config : Workspace_utils.config)
       Save_patch_authority_denied reason
   | Patch_store.Save_already_exists patch_id ->
       Save_patch_already_exists patch_id
-  (* [savePatch] names no revision, so the store never answers this. *)
   | Patch_store.Save_revision_conflict patch_id ->
       Save_patch_validation_failure
-        (Printf.sprintf "patch '%s' is stored at another revision" patch_id)
+        (Printf.sprintf
+           "Patch '%s' changed or is no longer available. Copy your edits, \
+            discard the draft and reload Rack before applying them again."
+           patch_id)
   | Patch_store.Save_storage_failure failure ->
       Save_patch_storage_failure failure
   | Patch_store.Saved normalized ->
@@ -1946,7 +2010,11 @@ let settled_draft ~caller ~existing (draft : Patchbay_toml.patch_doc) =
   match caller with
   | None -> stored_authority ()
   | Some caller -> (
-      match Patchbay_toml.authorize_write ~caller ~existing ~candidate:draft with
+      match
+        Patchbay_toml.authorize_write
+          ~receiver:Patchbay_runtime.keeper_receiver ~caller ~existing
+          ~candidate:draft
+      with
       | Ok (settled : Patchbay_toml.patch_doc) ->
           { draft with Patchbay_toml.authority = settled.authority }
       | Error (_ : Patchbay_toml.auth_error) -> stored_authority ())
@@ -2106,10 +2174,14 @@ let dock_targets ~(config : Workspace_utils.config)
            ~subject:drag.dragged ~targets:drag.targets ground.dock_draft)
 
 let delete_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id : delete_patch_outcome =
-  match Patch_store.delete ~config ~caller ~id with
+    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_patch_outcome =
+  match Patch_store.delete ~config ~caller ~id ~expected_revision with
   | Patch_store.Deleted patch_id -> Delete_patch_ok patch_id
   | Patch_store.Delete_not_found patch_id -> Delete_patch_not_found patch_id
+  | Patch_store.Delete_revision_conflict patch_id ->
+      Delete_patch_validation_failure
+        (Printf.sprintf "Patch '%s' changed. Reload it and review the changes before deleting."
+           patch_id)
   | Patch_store.Delete_authority_denied reason ->
       Delete_patch_authority_denied reason
   | Patch_store.Delete_validation_failure reason ->
@@ -2601,7 +2673,10 @@ let announce_stored () =
 let make_fields (type ctx)
     ~(authorize_read :
        ctx ->
-       ( Workspace_utils.config * Lane_addon_sources.access * Keeper_access.caller,
+       ( Workspace_utils.config
+         * Lane_addon_sources.access
+         * Keeper_access.caller
+         * string list,
          Gql_field_error.t )
        result)
     ~(authorize_patch_write :
@@ -3080,6 +3155,30 @@ let make_fields (type ctx)
             ~resolve:(fun _ (u : unresolved_keeper_view) -> u.unresolved_detail)
         ]
   in
+  let shut_guest_path_reason_typ =
+    Schema.enum "PatchbayShutGuestPathReason"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (shut_guest_path_reason_name v) ~value:v)
+           all_of_shut_guest_path_reason)
+  in
+  let shut_guest_path_typ =
+    Schema.obj "PatchbayShutGuestPath"
+      ~fields:
+        [ Schema.field "keeperName"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_keeper_name)
+        ; Schema.field "reason"
+            ~typ:(Schema.non_null shut_guest_path_reason_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_reason)
+        ; Schema.field "patchId"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : shut_guest_path_view) -> p.shut_patch_id)
+        ]
+  in
   let undelivered_reason_typ =
     Schema.enum "PatchbayUndeliveredReason"
       ~values:
@@ -3234,6 +3333,14 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.cable_gate)
+          (* The editor writes the patch back from these fields, so an answer
+             cable's reviewer must reach it or a save would drop the review. *)
+        ; Schema.field "review"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : cable_view) ->
+              Option.map Patchbay_first_class.slug_to_string
+                (Patchbay_first_class.connector_review c.from_jack))
         ; Schema.field "lastSubjectKey"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -3389,6 +3496,25 @@ let make_fields (type ctx)
                   None)
         ]
   in
+  let policy_typ =
+    Schema.obj "PatchbayOutsideTextRule"
+      ~fields:
+        [ Schema.field "keeper"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) -> r.rule_keeper)
+        ; Schema.field "writers"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) ->
+              List.map Outside_text_vocabulary.standing r.rule_writers)
+        ; Schema.field "ask"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : string Outside_text_laws.rule) ->
+              List.map Outside_text_vocabulary.effect_name r.rule_ask)
+        ]
+  in
   (* A walk the patch declares. What its runs did is not read here yet (RFC
      a-patch-cable-runs-a-named-keeper-walk §6 layer 4). *)
   let walk_typ =
@@ -3451,8 +3577,9 @@ let make_fields (type ctx)
         | Some caller ->
             let doc = doc_of source in
             Result.is_ok
-              (Patchbay_toml.authorize_write ~caller ~existing:(Some doc)
-                 ~candidate:doc))
+              (Patchbay_toml.authorize_write
+                 ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                 ~existing:(Some doc) ~candidate:doc))
   in
   let authority_typ : (ctx, [ `PatchbayPatchAuthority ]) Schema.abstract_typ =
     Schema.interface "PatchbayPatchAuthority" ~fields:(fun _ ->
@@ -3498,6 +3625,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.patch_id)
+        ; Schema.field "revision"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> Patch_store.revision_of_canonical_toml p.toml)
         ; Schema.field "name"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -3530,6 +3661,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null walk_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.walks)
+        ; Schema.field "outsideText"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null policy_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.patch_doc.outside_text)
         ; Schema.field "cables"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null cable_typ)))
             ~args:Arg.[]
@@ -3862,6 +3997,12 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.refused_patches)
+        ; Schema.field "shutGuestPaths"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null shut_guest_path_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.shut_guest_paths)
         ; Schema.field "templates"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null template_typ)))
             ~args:Arg.[]
@@ -3903,6 +4044,24 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.configured_keeper_names)
+        ; Schema.field "outsideTextWriters"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : snapshot_view) ->
+              List.map Outside_text_vocabulary.standing Outside_text_vocabulary.standings)
+        ; Schema.field "outsideTextEffects"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (_ : snapshot_view) ->
+              List.map Outside_text_vocabulary.effect_name Outside_text_vocabulary.outward_effects)
+        ; Schema.field "outsideTextReadable"
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.outside_text_readable)
+        ; Schema.field "outsideTextProblems"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.outside_text_problems)
         ; Schema.field "walkToolNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -3990,7 +4149,7 @@ let make_fields (type ctx)
         ; Schema.field "keeper"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_guest_keeper)
+            ~resolve:(fun _ (r : walk_refusal_view) -> r.refused_connector_keeper)
         ]
   in
   let patch_walk_law_failure_typ =
@@ -4282,10 +4441,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access, reader) ->
+        | Ok (config, access, reader, guest_keepers) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   load_snapshot ~config ~access ~reader)))
+                   load_snapshot ~config ~access ~reader ~guest_keepers)))
   in
   let dock_fields =
     Graphql_patchbay_dock.make_fields ~patch_typ
@@ -4545,21 +4704,27 @@ let make_fields (type ctx)
             ; arg "toml" ~typ:(non_null string)
             ; arg "createOnly"
                 ~doc:
-                  "True for a patch that was never saved: the save is refused \
-                   with PatchAlreadyExists when a patch file already holds \
-                   the id, readable or not. Left out or false, the save \
-                   replaces the patch with this id."
+                  "True to reserve an unused id. Incompatible with expectedRevision."
                 ~typ:bool
+            ; arg "expectedRevision"
+                ~doc:
+                  "Replace only the patch revision read by the editor. When omitted \
+                   or null, no revision is checked."
+                ~typ:string
             ]
-        ~resolve:(fun info () id toml create_only ->
+        ~resolve:(fun info () id toml create_only expected_revision ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller, access) ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
-                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () ->
-                    save_patch ~config ~caller ~access ~create_only ~id ~toml)
+                match Patch_store.replacement ~create_only ~expected_revision with
+                | None ->
+                    Save_patch_validation_failure
+                      "Use either createOnly or expectedRevision for a save."
+                | Some replaces ->
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () -> save_patch ~config ~caller ~access ~replaces ~id ~toml)
               in
               Ok
                 (match outcome with
@@ -4580,14 +4745,14 @@ let make_fields (type ctx)
                          ~outcome:`Saved failure)))
     ; Schema.io_field "deletePatch"
         ~typ:(Schema.non_null delete_patch_result_typ)
-        ~args:Arg.[ arg "id" ~typ:(non_null string) ]
-        ~resolve:(fun info () id ->
+        ~args:Arg.[ arg "id" ~typ:(non_null string); arg "expectedRevision" ~typ:string ]
+        ~resolve:(fun info () id expected_revision ->
           match authorize_patch_delete info.ctx with
           | Error msg -> Error msg
           | Ok (config, caller) ->
               let outcome =
                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                  (fun () -> delete_patch ~config ~caller ~id)
+                  (fun () -> delete_patch ~config ~caller ~id ~expected_revision)
               in
               Ok
                 (match outcome with

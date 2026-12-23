@@ -1,9 +1,11 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
 
 type Fixture = Record<string, unknown>
@@ -78,12 +80,11 @@ function text(element: Element | null): string {
 
 async function openGoal(goals: readonly Fixture[], goalId: string) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const body = typeof init?.body === 'string' ? init.body : ''
-    if (url.startsWith('/graphql') && (url.includes('GoalsTabGoalsQuery') || body.includes('GoalsTabGoalsQuery'))) {
+    const operation = graphqlOperation(input, init)
+    if (operation === 'GoalsTabGoalsQuery') {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
     }
-    if (url.startsWith('/graphql') && (url.includes('GoalsTabReadsVerificationRequestsQuery') || body.includes('GoalsTabReadsVerificationRequestsQuery'))) {
+    if (operation === 'GoalsTabReadsVerificationRequestsQuery') {
       return Response.json({
         data: {
           verificationRequests: {
@@ -100,7 +101,6 @@ async function openGoal(goals: readonly Fixture[], goalId: string) {
     return Response.json({})
   }))
   const onNavigate = vi.fn()
-  const { GoalsTab } = await import('./index')
   const view = render(routed(GoalsTab, { subroute: 'goals', entityId: goalId, onNavigate, onInspect: vi.fn() }))
   const measurement = await view.findByTestId('goal-latest-measurement')
   return { view, measurement, onNavigate }

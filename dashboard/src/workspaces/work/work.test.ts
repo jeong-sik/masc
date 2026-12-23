@@ -37,12 +37,12 @@ import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts, viewportWidth } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
+import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
   gqlCandleLedgerReady,
   gqlGoalCandleObserved,
   isCandleTabLedgerRead,
   isGoalCandleObservationRead,
-  parseCandleGraphqlRequest,
 } from '../../test-support/candle-graphql'
 import {
   gqlDashboardGateData,
@@ -59,7 +59,6 @@ import {
   isKeeperAsksOpenRead,
   isScheduledAutomationDetailRead,
   isScheduledAutomationPageRead,
-  parseGateGraphqlRequest,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { renderInShell as render } from '../../test-support/relay-shell'
@@ -89,6 +88,7 @@ import {
   type TaskItem,
   type WorkspacePreconditionSnapshot,
 } from './index'
+import { workTabs } from './subroutes'
 import { refreshGoalList } from './goals-tab-reads'
 import { loadTaskSources } from './task-sources'
 import { callMcpToolViaCore, filterTasksByChip, readWorkspacePrecondition } from './types'
@@ -176,27 +176,19 @@ function gqlPlanning(goals: unknown[] = []): Response {
 }
 
 function isGoalsVerificationRead(url: string, init?: RequestInit): boolean {
-  if (!url.startsWith('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('GoalsTabReadsVerificationRequestsQuery')
+  return graphqlOperation(url, init) === 'GoalsTabReadsVerificationRequestsQuery'
 }
 
 function isTasksVerificationEvidenceRead(url: string, init?: RequestInit): boolean {
-  if (!url.startsWith('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('TasksTabVerificationEvidenceQuery')
+  return graphqlOperation(url, init) === 'TasksTabVerificationEvidenceQuery'
 }
 
 function isTaskVerificationsRead(url: string, init?: RequestInit): boolean {
-  if (!url.startsWith('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('TaskVerificationsReadQuery')
+  return graphqlOperation(url, init) === 'TaskVerificationsReadQuery'
 }
 
 function isPublishedArtifactsRead(url: string, init?: RequestInit): boolean {
-  if (!url.startsWith('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('PublishedArtifactsListQuery')
+  return graphqlOperation(url, init) === 'PublishedArtifactsListQuery'
 }
 
 function gqlPublishedArtifacts() {
@@ -258,7 +250,7 @@ function gqlVerificationRequests(
 }
 
 function isTasksGql(url: string): boolean {
-  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')
+  return graphqlOperation(url) === 'TaskSourcesExecutionQuery'
 }
 
 function gqlTask(opts: {
@@ -360,19 +352,13 @@ async function flushUi(rounds = 6): Promise<void> {
   }
 }
 
+// Load the tab modules with this spec. The setup hook must not measure
+// cold source transforms or initiate authenticated reads while warming code.
+await Promise.all(Object.values(workTabs).map(tab => tab.preload()))
+
 describe('workspaces/work', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
-
-  beforeAll(async () => {
-    await Promise.all([
-      preloadWorkSubroute('goals'),
-      preloadWorkSubroute('tasks'),
-      preloadWorkSubroute('schedules'),
-      preloadWorkSubroute('inbox'),
-      preloadWorkSubroute('candle'),
-    ])
-  })
 
   beforeEach(() => {
     resetAuthStateForTests()
@@ -1551,8 +1537,8 @@ describe('workspaces/work', () => {
           return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
         }
         if (url.startsWith('/graphql')) {
-          const asked = typeof init?.body === 'string' ? init.body : url
-          if (asked.includes('GoalsTabGoalsQuery')) {
+          const asked = graphqlOperation(url, init)
+          if (asked === 'GoalsTabGoalsQuery') {
             return gqlGoals([
               gqlGoal({
                 id: 'goal-relayed',
@@ -1564,7 +1550,7 @@ describe('workspaces/work', () => {
               }),
             ])
           }
-          if (asked.includes('TaskSourcesExecutionQuery')) {
+          if (asked === 'TaskSourcesExecutionQuery') {
             return gqlTasks([gqlTask({ id: 'task-observed', title: 'Observed Task', status: 'todo' })])
           }
           return gqlPlanning()
@@ -1696,7 +1682,7 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
         ])
       }
-      const asked = parseGateGraphqlRequest(input, init)
+      const asked = parseGraphqlRequest(input, init)
       if (asked?.op === 'TaskHistorySectionQuery') {
         historyReads.push(asked)
         return jsonResponse(gqlTaskHistoryFirstRead('task-99', firstPages.shift()!))
@@ -1769,7 +1755,7 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-100', title: 'Second task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
         ])
       }
-      const asked = parseGateGraphqlRequest(input, init)
+      const asked = parseGraphqlRequest(input, init)
       if (asked?.op === 'TaskHistorySectionQuery') {
         return asked.vars.taskId === 'task-99'
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
@@ -2891,7 +2877,7 @@ describe('workspaces/work', () => {
         return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
       }
       if (isGoalCandleObservationRead(input, init)) {
-        const parsed = parseCandleGraphqlRequest(input, init)
+        const parsed = parseGraphqlRequest(input, init)
         expect(parsed?.vars.expectedMascRoot).toBe('/work/.masc')
         return jsonResponse({
           data: gqlGoalCandleObserved({
@@ -2991,7 +2977,7 @@ describe('workspaces/work', () => {
           ],
         })
       }
-      const parsed = parseGateGraphqlRequest(input, init)
+      const parsed = parseGraphqlRequest(input, init)
       if (parsed?.op === 'ScheduledAutomationPageQuery') {
         requestedScheduleVars.push(parsed.vars)
         if (parsed.vars.activeOnly === false) {
@@ -4069,7 +4055,7 @@ describe('workspaces/work', () => {
       let finishFirstRead: (() => void) | undefined
       const scheduleId = 'schedule-queue-refresh'
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const parsed = parseGateGraphqlRequest(input, init)
+        const parsed = parseGraphqlRequest(input, init)
         if (parsed?.op !== 'ScheduledAutomationPageQuery' && parsed?.op !== 'ScheduledAutomationDetailQuery') {
           return jsonResponse({ goals: [], tasks: [] })
         }
@@ -4181,8 +4167,8 @@ describe('workspaces/work', () => {
       const materialsHeld = new Promise<void>((resolve) => { releaseMaterials = resolve })
       const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        const asked = typeof init?.body === 'string' ? init.body : url
-        if (url.startsWith('/graphql') && asked.includes('GoalsTabGoalsQuery')) {
+        const asked = graphqlOperation(url, init)
+        if (asked === 'GoalsTabGoalsQuery') {
           await listsHeld
           return gqlGoals([gqlGoal({ id: 'goal-1', title: 'First goal' })])
         }
@@ -4194,7 +4180,7 @@ describe('workspaces/work', () => {
           await listsHeld
           return gqlTasks([gqlTask({ id: 'task-1', title: 'First task', status: 'in_progress' })])
         }
-        if (url.startsWith('/graphql') && url.includes('TaskSourcesPlanningQuery')) {
+        if (graphqlOperation(url, init) === 'TaskSourcesPlanningQuery') {
           await listsHeld
           return gqlPlanning([])
         }
@@ -4216,8 +4202,7 @@ describe('workspaces/work', () => {
       return {
         releaseLists, releaseMaterials,
         materialsReads: countOf(isPublishedArtifactsRead),
-        goalListReads: countOf((url, init) => url.startsWith('/graphql')
-          && (typeof init?.body === 'string' ? init.body : url).includes('GoalsTabGoalsQuery')),
+        goalListReads: countOf((url, init) => graphqlOperation(url, init) === 'GoalsTabGoalsQuery'),
       }
     }
 
@@ -4684,7 +4669,7 @@ describe('workspaces/work', () => {
   }
 
   function isTaskInspectionGql(url: string): boolean {
-    return url.startsWith('/graphql') && url.includes('operationName=TaskInspectionQuery')
+    return graphqlOperation(url) === 'TaskInspectionQuery'
   }
 
   const INSPECTION_TYPENAMES = {
@@ -4765,7 +4750,7 @@ describe('workspaces/work', () => {
       () => taskInspectionResponse('task-old', 'archive', {
         task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goalId: null }),
       }),
-      (url) => parseGateGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
+      (url) => parseGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
         ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
         : undefined,
     )
@@ -4798,7 +4783,7 @@ describe('workspaces/work', () => {
     // Its history and verdicts are read by id, like a listed task's.
     toggleTaskHistory(container)
     await flushUi()
-    expect(requestedUrls(fetchMock, '/graphql').map((url) => parseGateGraphqlRequest(url)))
+    expect(requestedUrls(fetchMock, '/graphql').map((url) => parseGraphqlRequest(url)))
       .toContainEqual({ op: 'TaskHistorySectionQuery', vars: { taskId: 'task-old' } })
     expect(shownTaskHistory(container)).toEqual(['step-1'])
     expect(requestedUrls(fetchMock, '/graphql').some((url) =>
@@ -5088,8 +5073,8 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      const asked = typeof init?.body === 'string' ? init.body : url
-      if (url.startsWith('/graphql') && url.includes('DashboardShellPathsQuery')) {
+      const asked = graphqlOperation(url, init)
+      if (graphqlOperation(url, init) === 'DashboardShellPathsQuery') {
         return jsonResponse({
           data: {
             dashboardShell: {
@@ -5110,10 +5095,10 @@ describe('workspaces/work', () => {
       }
       if (isScheduledAutomationPageRead(url)) return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
       if (url.startsWith('/graphql')) {
-        if (asked.includes('GoalsTabReadsVerificationRequestsQuery') || asked.includes('TaskVerificationsReadQuery')) {
+        if (asked === 'GoalsTabReadsVerificationRequestsQuery' || asked === 'TaskVerificationsReadQuery') {
           return gqlVerificationRequests()
         }
-        if (asked.includes('GoalsTabGoalsQuery')) {
+        if (asked === 'GoalsTabGoalsQuery') {
           return gqlGoals([
             gqlGoal({
               id: 'goal-rbac-1',
@@ -5127,7 +5112,7 @@ describe('workspaces/work', () => {
             }),
           ])
         }
-        if (asked.includes('TaskSourcesExecutionQuery')) return gqlTasks([])
+        if (asked === 'TaskSourcesExecutionQuery') return gqlTasks([])
         if (isCandleTabLedgerRead(input, init)) {
           return jsonResponse({
             data: gqlCandleLedgerReady({
@@ -5168,7 +5153,7 @@ describe('workspaces/work', () => {
       expect(workerPre.value.masc_root).toBe('/ws/worker/.masc')
       expect(workerPre.value.runtime_instance_id).toBeNull()
     }
-    expect(seenUrls.some((u) => u.startsWith('/graphql') && u.includes('DashboardShellPathsQuery'))).toBe(true)
+    expect(seenUrls.some((u) => graphqlOperation(u) === 'DashboardShellPathsQuery')).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
 
@@ -5572,12 +5557,15 @@ describe('workspaces/work', () => {
 
   it('supports goalless task evidence/verdict, on-demand verification runs, and Inbox gate mode/rule/retry controls', async () => {
     const calls: { method: string; url: string; body: unknown }[] = []
+    const operations: string[] = []
     const onInspect = vi.fn()
     const fingerprint = 'a'.repeat(64)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined
+      const operation = graphqlOperation(input, init)
+      if (operation) operations.push(operation)
       calls.push({ method, url, body })
       if (isTasksGql(url)) {
         return gqlTasks([
@@ -5591,7 +5579,7 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (url.startsWith('/graphql') && url.includes('TaskSourcesPlanningQuery')) {
+      if (operation === 'TaskSourcesPlanningQuery') {
         return gqlPlanning()
       }
       if (isTaskVerificationsRead(url, init)) {
@@ -5646,7 +5634,7 @@ describe('workspaces/work', () => {
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/graphql') && url.includes('DashboardVerificationRunsQuery')) {
+      if (operation === 'DashboardVerificationRunsQuery') {
         return jsonResponse({
           data: {
             verificationRuns: {
@@ -5748,16 +5736,20 @@ describe('workspaces/work', () => {
     render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-goalless-1" onNavigate=${vi.fn()} onInspect=${onInspect} />`, { container })
     await flushUi(12)
 
-    // Evidence + Runs are strictly on-demand (not fetched on mount)
-    expect(calls.some((c) => c.url.includes('DashboardVerificationRunsQuery'))).toBe(false)
+    // Verification history and evidence are requested independently.
+    expect(operations).not.toContain('DashboardVerificationRunsQuery')
+    expect(operations).not.toContain('TasksTabVerificationEvidenceQuery')
     const runsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('검증기 실행 기록 조회'))!
     runsBtn.click()
     await flushUi(8)
+    expect(operations.filter(op => op === 'DashboardVerificationRunsQuery')).toHaveLength(1)
+    expect(operations).not.toContain('TasksTabVerificationEvidenceQuery')
     expect(container.querySelector('[data-testid="task-verification-runs"]')?.textContent).toContain('verifier-bot')
 
     const evidenceBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '증거 조회')!
     evidenceBtn.click()
     await flushUi(8)
+    expect(operations.filter(op => op === 'TasksTabVerificationEvidenceQuery')).toHaveLength(1)
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'verification_evidence',
       data: expect.objectContaining({

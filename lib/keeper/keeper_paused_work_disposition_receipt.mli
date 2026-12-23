@@ -59,7 +59,10 @@ val store_version : string
 
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result
-(** Strict current codec used by both public surfaces and durable loads. *)
+(** Strict, lossless codec for durable records. *)
+
+val public_yojson : t -> Yojson.Safe.t
+(** Display the outcome without private continuation metadata. *)
 
 val load :
   Workspace.config ->

@@ -31,13 +31,6 @@ let field_text fields name =
   | Some (`String value) when String.trim value <> "" -> Ok value
   | _ -> Error ("workspace curator decision " ^ name ^ " must be nonblank text")
 
-let rec traverse f = function
-  | [] -> Ok []
-  | first :: rest ->
-    let* value = f first in
-    let* remaining = traverse f rest in
-    Ok (value :: remaining)
-
 module String_map = Map.Make (String)
 
 let local_map pairs =
@@ -72,7 +65,7 @@ let decode ~batch json =
       | "exclude" -> Ok (Ledger.Exclude value)
       | _ -> Error ("unknown workspace curator decision kind: " ^ kind) in
     Ok ({ fact; decision } : Ledger.assignment) in
-  let* assignments = traverse parse rows in
+  let* assignments = Masc_result_list.map parse rows in
   if List.length assignments <> List.length selected
   then Error "workspace curator answer must classify every selected fact once"
   else

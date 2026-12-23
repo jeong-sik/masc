@@ -53,7 +53,9 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; channel_id : string
       ; content : string
       ; mention_user_ids : string list
+      ; document : Discord_document.t option
       ; files : Keeper_surface_post.discord_files
+      ; approved : Keeper_post_uploads.t
       ; reply_to_message_id : string option
       }
   | Replay_discord_ask_post of
@@ -65,12 +67,14 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       }
   | Replay_slack_post of
       { input : Yojson.Safe.t
+      ; ask_id : string option
       ; channel_id : string
       ; thread_ts : string option
       ; content : string
       ; blocks : Yojson.Safe.t list
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.slack_files
+      ; approved : Keeper_post_uploads.t
       }
 
 val connector_post_replay_of_gate_input :
@@ -189,13 +193,26 @@ val handle_wiki_search_with_outcome
 val handle_wiki_read_with_outcome
   : config:Workspace.config -> meta:keeper_meta -> args:Yojson.Safe.t -> Keeper_tool_execution.t
 
+(** Destination from the handler's own argument, binding and channel checks,
+    before reaching the Gate or a remote service. Slack reactions address a
+    message rather than a thread. [Error] preserves the handler refusal. *)
+val surface_target :
+  config:Workspace.config -> meta:keeper_meta ->
+  continuation_channel:Keeper_continuation_channel.t option -> args:Yojson.Safe.t ->
+  [ `Post | `Reaction | `Slack_session ] ->
+  ([ `Target of Keeper_surface_post.post_target | `Slack_message of string * string ],
+    Keeper_tool_execution.t) result
+
 val handle_surface_read_with_outcome
   :  config:Workspace.config
   -> meta:keeper_meta
+  -> continuation_channel:Keeper_continuation_channel.t option
   -> principal:Outside_text_writer.principal
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
-(** [principal] is whom the turn works for: a Slack thread read marks each
+(** A Slack read from a Slack turn requires the original registration in
+    [continuation_channel] at each request and before returning the result.
+    [principal] is whom the turn works for: a Slack thread read marks each
     message with its writer's standing to it ({!Outside_text_writer}). A
     refusal is a failed outcome whose class comes from its error code
     ({!Tool_args.failure_class_of_error_code}); a lane label the caller can
@@ -330,8 +347,7 @@ val handle_masc_run_with_outcome
   -> Keeper_tool_execution.t
 
 (** [handle_masc_agent_with_outcome] is the descriptor-projection
-    cluster handler for [masc_get_metrics] / [masc_agent_fitness] /
-    [masc_agent_card].
+    cluster handler for [masc_get_metrics] / [masc_agent_card].
     Constructs a [Tool_agent.context] from [config + meta.name] and calls
     [Tool_agent.dispatch]. *)
 val handle_masc_agent_with_outcome
@@ -435,9 +451,8 @@ val handle_masc_fusion_with_outcome
   -> Keeper_tool_execution.t
 
 (** [handle_masc_file_with_outcome] is the in-process
-    handler for the [masc_file_{upload,delete}] provider Files tools: it
-    resolves the server root switch + net from {!Eio_context} (same reason as
-    fusion: the upload must not be tied to the keeper turn) and the API key
+    handler for the provider Files tool [masc_file_list]: it
+    resolves the server root switch + net from {!Eio_context} and the API key
     from the [DEEPSEEK_API_KEY] environment. The key is an account of the
     host, so a call whose [account_request] the access refuses
     ({!Runtime_account_access.authorize_host_for} [Files_api], plan D4b)
@@ -447,7 +462,6 @@ val handle_masc_fusion_with_outcome
 val handle_masc_file_with_outcome
   :  account_request:Runtime_account_access.request
   -> name:string
-  -> args:Yojson.Safe.t
   -> unit
   -> Keeper_tool_execution.t
 
@@ -524,17 +538,6 @@ val handle_masc_keeper_with_outcome
   -> unit
   -> Keeper_tool_execution.t
 
-val handle_masc_local_runtime_with_outcome
-  :  config:Workspace.config
-  -> meta:Keeper_meta_contract.keeper_meta
-  -> ?continuation_channel:Keeper_continuation_channel.t
-  -> ?gate_context:(unit -> Keeper_gate.causal_context)
-  -> ?gate_grant:Keeper_gate.cycle_grant
-  -> name:string
-  -> args:Yojson.Safe.t
-  -> unit
-  -> Keeper_tool_execution.t
-
 module For_testing : sig
   val discord_live_read_view :
     mode:string -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
@@ -577,6 +580,10 @@ module For_testing : sig
     meta:keeper_meta ->
     ?turn_ref:Ids.Turn_ref.t ->
     ?continuation_channel:Keeper_continuation_channel.t ->
+    ?gate_grant:Keeper_gate.cycle_grant ->
+    ?discord_document_send:
+      (on_file_post:(string Connector_laws.upload_status -> unit) ->
+       Discord_rest_client.document -> (string, Channel_gate_discord_state.send_error) result) ->
     ?discord_send:
       (channel_id:string ->
        content:string ->
@@ -584,6 +591,7 @@ module For_testing : sig
        mention_user_ids:string list ->
        attachments:Channel_gate_discord_state.post_attachments option ->
        on_posted:(string -> unit) ->
+       on_file_post:(string Connector_laws.upload_status -> unit) ->
        (string, Channel_gate_discord_state.post_error) result) ->
     ?slack_send:
       (thread_ts:string option ->
@@ -591,7 +599,8 @@ module For_testing : sig
        content:string ->
        blocks:Yojson.Safe.t list ->
        mention_user_ids:string list ->
-       (unit, Keeper_chat_slack.error) result) ->
+       (string option, Keeper_chat_slack.error) result) ->
+    ?slack_question_edit:Keeper_ask_slack_message.edit ->
     ?slack_files_send:
       (channel_id:string ->
        thread_ts:string option ->
@@ -600,6 +609,25 @@ module For_testing : sig
        (string list, Keeper_chat_slack.error) result) ->
     connector_post_replay ->
     Keeper_tool_execution.t
+  (** Discord senders report text chunks via [on_posted]. Only the final
+      document request calls [on_file_post], following the attempt and
+      response callbacks of {!Discord_rest_client.post_document}. *)
+
+  val replay_connector_reaction_with_sender :
+    config:Workspace.config ->
+    meta:keeper_meta ->
+    ?continuation_channel:Keeper_continuation_channel.t ->
+    ?gate_context:(unit -> Keeper_gate.causal_context) ->
+    ?gate_grant:Keeper_gate.cycle_grant ->
+    discord_react:(authorize:Discord_rest_client.authorization ->
+                   channel_id:Discord_rest_client.snowflake ->
+                   message_id:Discord_rest_client.snowflake ->
+                   emoji:Discord_rest_client.reaction_emoji ->
+                   (unit, Channel_gate_discord_state.send_error) result) ->
+    Keeper_surface_reaction.reaction ->
+    Keeper_tool_execution.t
+  (** Replay through the Gate with the Discord request replaced. The sender
+      receives the same per-attempt authorization as the REST client. *)
 
   val replay_connector_slack_session_with_exec :
     config:Workspace.config ->

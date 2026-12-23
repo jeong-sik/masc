@@ -1494,6 +1494,7 @@ let make_fields (type ctx)
         ; user_id
         ; sender_team_id
         ; direct_messages_team_id
+        ; registration = _
         } ->
       ch_as_slack
         { team_id

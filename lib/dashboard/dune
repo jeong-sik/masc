@@ -4,8 +4,11 @@
  (name masc_dashboard)
  (public_name masc.dashboard)
  (wrapped false)
+ (private_modules dashboard_execute_captures)
  (flags :standard -open Masc -w +33)
  (libraries
+  masc.byte_ring
+  masc.string_util
   masc.sample_rank
   masc.sse_wire
   masc.shared_types
@@ -25,6 +28,8 @@
   eio
   eio.unix
   masc.tool_types
+  masc.tool_schemas
+  masc.masc_tool_surface
   masc.time_codec
   masc.keeper_registry
   masc.keeper_metrics
@@ -52,6 +57,7 @@
   masc.board_tool_adapter
   masc.masc_tool_dispatch
   masc_workspace
+  masc_backend
   masc_goal
   masc.goal_measure
   masc.config

@@ -117,7 +117,7 @@ val dashboard_scheduled_automation_query_http_response :
 val dashboard_gate_resolve_http_json :
   ?workspace_config:Workspace.config ->
   base_path:string ->
-  created_by:string ->
+  reviewer:(keeper:string -> Authz_types.User_id.t option) ->
   args:Yojson.Safe.t ->
   unit ->
   (Yojson.Safe.t, approval_resolve_http_error) result

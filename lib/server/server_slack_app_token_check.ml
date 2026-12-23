@@ -7,22 +7,33 @@ type failure =
   | No_answer of { token : token; error : Slack_app.slack_call_error }
 
 type slack =
-  { ask_bot : bot_token:string -> (unit, Slack_app.slack_call_error) result
-  ; ask_app : app_token:string -> (unit, Slack_app.slack_call_error) result
+  { ask_bot : bot_token:string -> (Server_slack_open_call.checked_bot, Slack_app.slack_call_error) result
+  ; ask_app : app_token:string -> (string, Slack_app.slack_call_error) result
   }
 
+type checked =
+  { keeper_name : string
+  ; tokens : Server_slack_keeper_apps.tokens
+  ; bot : Server_slack_open_call.checked_bot
+  ; opening : Slack_socket_client.opening
+  }
+(** One assignment to save and start. Only the two supplied tokens and
+    the app ID verified by Slack belong in the private app file. *)
+
+type refusal =
+  | Token of failure
+  | Already_assigned of string
+  | Identification_pending
+
 let slack_api ~clock =
+  let once result = Result.map_error Slack_app.call_error_of_rest result in
   { ask_bot =
       (fun ~bot_token ->
-        match Slack_rest_client.auth_test ~clock ~token:bot_token () with
-        | Ok (_ : Slack_rest_client.auth_test_ok) -> Ok ()
-        | Error error -> Error (Slack_app.call_error_of_rest error))
-  ; ask_app =
-      (fun ~app_token ->
-        (* The URL is not used: it expires unopened. *)
-        match Slack_socket_client.fetch_wss_url ~clock ~app_token () with
-        | Ok (_ : string) -> Ok ()
-        | Error error -> Error error)
+        Server_slack_open_call.identify ~on_scopes:ignore
+          ~auth_test:(fun () -> once (Slack_rest_client.auth_test ~wait:Return_at_once ~clock ~token:bot_token ()))
+          ~bots_info:(fun ~bot_id ->
+            once (Slack_rest_client.bots_info ~wait:Return_at_once ~clock ~token:bot_token ~bot_id ())))
+  ; ask_app = (fun ~app_token -> Slack_socket_client.fetch_wss_url ~clock ~app_token ())
   }
 ;;
 
@@ -35,17 +46,32 @@ let failure_of ~token (error : Slack_app.slack_call_error) =
   match error with
   | Slack_api (Auth_rejected _ | Missing_scope | Unknown _) -> Refused { token; error }
   | Slack_api (Transient _)
-  | Network _ | Rate_limited | Server_error _ | Http_status _ | Malformed_response _ ->
+  | Call_withdrawn | Network _ | Rate_limited | Server_error _ | Http_status _ | Malformed_response _ ->
     No_answer { token; error }
 ;;
 
-let check slack ~app_token ~bot_token =
-  match slack.ask_bot ~bot_token with
-  | Error error -> Error (failure_of ~token:Bot_token error)
-  | Ok () ->
-    (match slack.ask_app ~app_token with
-     | Error error -> Error (failure_of ~token:App_token error)
-     | Ok () -> Ok ())
+let check ?(other_reservations = []) slack ~keeper_name (tokens : Server_slack_keeper_apps.tokens) =
+  let ( let* ) = Result.bind in
+  let of_call token result =
+    Result.map_error (fun error -> Token (failure_of ~token error)) result
+  in
+  let* bot = of_call Bot_token (slack.ask_bot ~bot_token:tokens.bot_token) in
+  let app_id = bot.identity.bot_app_id in
+  let* () =
+    match List.find_opt (fun (_, id) -> String.equal app_id id) other_reservations with
+    | Some (other, _) -> Error (Already_assigned other)
+    | None -> Ok ()
+  in
+  let available () =
+    match Slack_apps.check_assignment ~keeper_name ~bot_token:tokens.bot_token ~app_id with
+    | Slack_apps.Available -> Ok ()
+    | Assigned other -> Error (Already_assigned other)
+    | Identification_pending -> Error Identification_pending
+  in
+  let* () = available () in
+  let* url = of_call App_token (slack.ask_app ~app_token:tokens.app_token) in
+  let* () = available () in
+  Ok { keeper_name; tokens; bot; opening = Slack_socket_client.opening url }
 ;;
 
 let token_wire = function
@@ -65,7 +91,7 @@ let token_label = function
 let detail : Slack_app.slack_call_error -> string = function
   | Http_status { code; body = _ } -> Printf.sprintf "HTTP %d" code
   | Malformed_response (_ : string) -> "unreadable answer"
-  | (Network _ | Rate_limited | Server_error _ | Slack_api _) as error ->
+  | (Call_withdrawn | Network _ | Rate_limited | Server_error _ | Slack_api _) as error ->
     Slack_app.call_error_to_string error
 ;;
 

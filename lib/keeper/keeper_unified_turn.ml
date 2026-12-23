@@ -107,11 +107,12 @@ let turn_success_of_stop_reason ~meta = function
    channel and all of them are the same conversation; one channel-less member
    ([Board_signal], [Bootstrap], ...) routes the batch nowhere. The chosen
    member is the last in the wake's order, which is intake's selection order
-   over the queue's urgency-stable order rather than arrival order. The
-   members agree on the conversation, so the choice decides only the
-   per-message stamps a reply inherits. All Slack members already agree
-   on the workspace, channel, DM binding and thread root. *)
-let continuation_channel_of_wake = function
+   over the queue's urgency-stable order rather than arrival order. All Slack
+   members already agree on the workspace, channel, DM binding and thread
+   root, but not on who wrote. A post in the conversation reaches every one of
+   them, so a member whose writer the Keeper's own posts may not reach is
+   chosen over the last one. *)
+let wake_conversation = function
   | Keeper_registry.Woken (_ :: _ as payloads) ->
     let routable payload =
       match Keeper_event_queue.continuation_channel_of_payload payload with
@@ -119,20 +120,57 @@ let continuation_channel_of_wake = function
         Some channel
       | Some _ | None -> None
     in
-    (match List.rev_map routable payloads with
+    let members = List.rev_map routable payloads in
+    (match members with
      | Some newest :: older
        when List.for_all
               (function
                 | Some channel ->
                   Keeper_continuation_channel.same_conversation channel newest
                 | None -> false)
-              older -> Some newest
+              older ->
+       Some (newest, members)
      | Some _ :: _ | None :: _ | [] -> None)
   | Keeper_registry.Woken []
   | Keeper_registry.Proactive_tick
   | Keeper_registry.Chat_request -> None
 ;;
 
+let choose_continuation ~keeper_name = function
+  | None -> None
+  | Some (newest, members) ->
+    let takes_no_posts member =
+      Result.is_error (Keeper_chat_writer.takes_posts ~keeper_name member)
+    in
+    (match List.find_opt takes_no_posts members with
+     | Some member -> member
+     | None -> Some newest)
+;;
+
+let continuation_channel_of_wake ~keeper_name wake =
+  choose_continuation ~keeper_name (wake_conversation wake)
+;;
+
+(* A registered Slack conversation may wake before the app's hello. Wait once
+   for the whole conversation, then read every writer with the current app.
+   If verification is still pending, leave the batch for the next cycle. *)
+let await_continuation_channel_of_wake ~keeper_name ~clock wake =
+  let conversation = wake_conversation wake in
+  let choose () = Ok (choose_continuation ~keeper_name conversation) in
+  match conversation with
+  | Some (Keeper_continuation_channel.Slack { registration = Some _; _ }, _) ->
+    (match clock with
+     | Some clock ->
+       (match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+        | Verification_timed_out -> Error `Verification_pending
+        | App_ready | App_unavailable -> choose ())
+     | None ->
+       if Slack_apps.verification_pending ~keeper_name then Error `Verification_pending
+       else choose ())
+  | None | Some ((Slack { registration = None; _ } | Dashboard _ | Discord _
+                 | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _), _) ->
+    choose ()
+;;
 
 let run_keeper_cycle
       ~(before_dispatch_authority : unit -> (unit, string) result)
@@ -154,7 +192,12 @@ let run_keeper_cycle
   : (turn_success, turn_failure) result
   =
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
-  let continuation_channel = continuation_channel_of_wake wake in
+  match await_continuation_channel_of_wake ~keeper_name:meta.name
+          ~clock:(Eio_context.get_clock_opt ()) wake with
+  | Error `Verification_pending ->
+    Keeper_heartbeat_source_batch.verification_pending turn_input;
+    Ok (Turn_skipped meta)
+  | Ok continuation_channel ->
   match
     Keeper_publication_recovery_scope.resolve_turn_resources
       ~provider:publication_recovery_provider
@@ -382,7 +425,12 @@ let run_keeper_cycle
            with
            | Error err -> Error err
            | Ok execution ->
-             Keeper_tool_entry.record_input_writers ~config ~meta
+             let record_writers =
+               match deferred_runtime_lane, hitl_resolutions with
+               | None, None -> Keeper_tool_entry.record_turn_writers
+               | Some _, _ | None, Some _ -> Keeper_tool_entry.record_input_writers
+             in
+             record_writers ~config ~meta
                (Keeper_unified_prompt.autonomous_user_message_writers observation)
              |> Result.map (fun () -> entry_profile_defaults, execution)
          in
@@ -568,7 +616,10 @@ let run_keeper_cycle
                  Eio_guard.with_named_switch "turn:prompt" (fun () ->
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
-                     ~origin_channel:continuation_channel
+                     ~origin_channel:
+                       (Option.map
+                          (Keeper_wake_reply_delivery.origin ~keeper_name:meta.name)
+                          continuation_channel)
                      ~current_task
                      ~active_goal_summaries
                      ~workspace_memory

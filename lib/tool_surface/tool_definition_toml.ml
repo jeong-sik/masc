@@ -434,9 +434,9 @@ and typed_schema_json ~context pairs =
   let* fields = ordered_fields ~field pairs in
   (* An array must say what its elements are. Gemini refuses the whole request
      over one array property without [items] ("...items: missing field", HTTP
-     400); other providers accept it, so masc_board_curation_submit carried two
-     such arrays unnoticed while it was deferred, and once #38588 declared every
-     Antigravity tool eagerly, each Antigravity turn failed on it. *)
+     400); other providers accept it, so a deferred tool carried two such arrays
+     unnoticed, and once #38588 declared every Antigravity tool eagerly, each
+     Antigravity turn failed on it. *)
   let* () =
     match declared, List.mem_assoc "items" pairs with
     | Ptype_array, false ->

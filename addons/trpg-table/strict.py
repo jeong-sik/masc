@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TypeVar, cast
 
+from protocol import InvalidInput, number
 from records import LogError
 from rules import Abilities
 
@@ -34,10 +35,12 @@ def integer(value: object, label: str) -> int:
     return value
 
 
-def real(value: object, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise LogError(f"{label} must be a number")
-    return float(value)
+def real(value: object, label: str, *, refuse: type[Exception] = LogError) -> float:
+    """Parse a finite protocol number, preserving the reader's error type."""
+    try:
+        return number(value, label)
+    except InvalidInput as error:
+        raise refuse(str(error)) from error
 
 
 def boolean(value: object, label: str) -> bool:

@@ -352,7 +352,6 @@ let kind_of_row ~(handler : Keeper_tool_descriptor.runtime_handler) row =
   | Keeper_tool_descriptor.Tool_masc_fusion_decision
   | Keeper_tool_descriptor.Tool_masc_file_dispatch
   | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-  | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch
   | Keeper_tool_descriptor.Tool_browser_tabs
   | Keeper_tool_descriptor.Tool_browser_read
   | Keeper_tool_descriptor.Tool_browser_session

@@ -54,6 +54,12 @@ type prompt_result = { description : string option; messages : prompt_message li
 module Prompt_arguments : Map.S with type key = string
 (** A [prompts/get] request's arguments: one value per name. *)
 
+val read_rows_rev :
+  read:(Yojson.Safe.t -> ('a, string) result) ->
+  'a list -> Yojson.Safe.t list -> ('a list, string) result
+(** Validate every row in wire order. Prepend to the reversed rows of
+    earlier pages and stop at the first invalid value. *)
+
 val resource_of_json : Yojson.Safe.t -> (resource, string) result
 val contents_of_json : Yojson.Safe.t -> (contents, string) result
 (** Exactly one of [text] and [blob]. *)

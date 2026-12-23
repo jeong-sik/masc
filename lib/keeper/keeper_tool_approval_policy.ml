@@ -90,7 +90,6 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_masc_fusion_decision
   | Descriptor.Tool_masc_file_dispatch
   | Descriptor.Tool_masc_wiki_dispatch
-  | Descriptor.Tool_masc_local_runtime_dispatch
   | Descriptor.Tool_analyze_image
   | Descriptor.Tool_read_image
   | Descriptor.Tool_generate_image
@@ -105,6 +104,12 @@ let undescribed_kind ~identity_tool_index tool_name =
   else if Keeper_identity_tool_index.mem identity_tool_index ~tool_name
   then Attached_service
   else Unknown
+;;
+
+let undescribed_effect ~identity_tool_index ~tool_name =
+  match undescribed_kind ~identity_tool_index tool_name with
+  | Control -> Outside_text_laws.Within
+  | Attached_service | Unknown -> Outside_text_laws.Writes_outside
 ;;
 
 let verdict_for ~identity_tool_index ~tool_name ~input =

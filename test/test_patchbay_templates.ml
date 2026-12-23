@@ -140,17 +140,23 @@ let test_every_template_reads () =
     "this build ships a template" true (shipped_patches <> [])
 
 (* Saving runs the checks a patch gets before it lands: id, name, authority,
-   graph and a canonical round trip. The saved file reads back as the
-   template. *)
+   graph, walk laws and a canonical round trip. The saved file reads back as
+   the template. A template is installed off, and a patch that is off skips
+   the graph checks and the walk laws, so each one is saved switched on, alone
+   in its folder. A walk is lent only by an operator Keeper (RFC
+   a-patch-cable-runs-a-named-keeper-walk §3.1), so a template's Keeper seats
+   stand for operator Keepers. *)
 let test_every_template_saves_as_a_patch () =
   List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
+    (fun (installed : Patchbay_toml.patch_doc) ->
+      let template = { installed with enabled = true } in
       with_temp_dir (fun config_root ->
           (match
              Patchbay_toml.save_atomic ~config_root
+               ~receiver:(Alcotest.failf "asked whose Keeper %s is")
                ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator")) ~existing:None
                ~group_members:(fun (_ : FC.slug) -> [])
-               ~is_operator_keeper:(fun (_ : string) -> false)
+               ~is_operator_keeper:(fun (_ : string) -> true)
                template
            with
           | Ok () -> ()
@@ -189,11 +195,34 @@ let test_every_cable_starts_from_a_ringing_jack () =
                (FC.out_jack_to_string cable.from_jack))
             true
             (P.produces cable.from_jack
+             (* The host follows a guest path's cables itself, for each
+                guest message and answer (RFC
+                connector-requests-and-human-approval §3.1). *)
+             || FC.is_connector_source cable.from_jack.port
              || List.exists (fun (id, _) ->
                   FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
                   template.utilities))
         template.cables)
     shipped_patches
+
+let test_approval_template_keeps_the_existing_channel_routes () =
+  let module V = Outside_text_vocabulary in
+  let module T = Patchbay_toml in
+  match List.find_opt
+          (fun (patch : T.patch_doc) -> String.equal patch.id "outside-text-guard")
+          shipped_patches with
+  | Some ({ outside_text = [row]; _ } as patch) ->
+    let keeper = FC.Mod_keeper row.rule_keeper in
+    Alcotest.(check bool) "the rule follows the visible seat" true
+      (List.exists (FC.equal_module_addr keeper) patch.mounted);
+    Alcotest.(check bool) "no change to the channel wiring" true (List.is_empty patch.cables);
+    let names project values = List.map project values |> List.sort String.compare in
+    Alcotest.(check (list string)) "all outward effects" (names V.effect_name V.outward_effects)
+      (names V.effect_name row.rule_ask);
+    Alcotest.(check (list string)) "channel, web and add-on writers"
+      (names V.standing (Outside_text_laws.Web :: Addon_outside :: V.channel_writers))
+      (names V.standing row.rule_writers)
+  | Some _ | None -> Alcotest.fail "expected the standalone approval template with one row"
 
 (* A template names roles, not the modules of a workspace. *)
 let test_every_template_ships_turned_off () =
@@ -978,6 +1007,8 @@ let () =
             test_every_template_saves_as_a_patch;
           Alcotest.test_case "every cable starts from a jack a producer rings"
             `Quick test_every_cable_starts_from_a_ringing_jack;
+          Alcotest.test_case "approval without changing channel wiring" `Quick
+            test_approval_template_keeps_the_existing_channel_routes;
           Alcotest.test_case "every template ships turned off" `Quick
             test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick

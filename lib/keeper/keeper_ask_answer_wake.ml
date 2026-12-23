@@ -275,12 +275,15 @@ type answer_failure =
 (* The pointer becomes durable before the answer is appended, and both happen
    inside the Keeper's queue owner lock: an answer never exists without its
    pointer, and no ACK of that pointer lands between them. *)
-let answer ~base_path ~keeper_name ~ask_id ~submissions ~responder ~now =
+let answer_when ~authorize ~base_path ~keeper_name ~ask_id ~submissions ~responder ~now =
   let admitted =
     Keeper_registry_event_queue.with_stimulus_admission ~base_path keeper_name (fun admit ->
       Keeper_ask_store.answer ~base_path ~keeper_name ~ask_id ~submissions ~responder ~now
         ~admit:(fun ask ->
+          let open Result.Syntax in
+          let* () = authorize ask in
           admit (ask_pointer ~now ask)
+          |> Result.map_error (fun reason -> Keeper_ask_store.Queue_unavailable reason)
           |> Result.map (fun (_ : Keeper_event_queue_persistence.enqueue_stimulus_result) -> ())))
   in
   match admitted with
@@ -292,3 +295,5 @@ let answer ~base_path ~keeper_name ~ask_id ~submissions ~responder ~now =
   | Keeper_registry_event_queue.Admission_completed (Ok answers) ->
       wake_hint ~base_path ~keeper_name ~ask_id;
       Ok answers
+
+let answer = answer_when ~authorize:(fun _ -> Ok ())

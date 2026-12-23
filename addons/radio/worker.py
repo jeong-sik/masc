@@ -45,6 +45,7 @@ from programme_briefs import ACTIONS as BRIEF_ACTIONS
 from models import (
     AIR_TICK_SECONDS,
     LISTENER_REPORT_SECONDS_MIN,
+    PRIVATE_NOTE_MAX,
     AskState,
     BreakState,
     ChannelConfig,
@@ -157,16 +158,17 @@ ALLOW_STATION_MUSIC = {
     ),
 }
 BREAK_NOTE = {
-    **STR, "maxLength": 600,
+    **STR, "maxLength": PRIVATE_NOTE_MAX,
     "description": "Private note to the script reviewer. What changed in the conversation, "
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SELF_REVIEW = closed({
     "voice_segment_id": {**STR, "description": "Use recent_host_lines.lines for a host, last_reply_review "
                          "for a guest or my_aircheck.lines for reflect."},
-    "observation": {**STR, "maxLength": 240, "description": "What did the actual aired line or reply reveal? "
+    "observation": {**STR, "maxLength": PRIVATE_NOTE_MAX,
+                    "description": "What did the actual aired line or reply reveal? "
                     "A strength counts. Do not confuse a draft with what you said."},
-    "change": {**STR, "maxLength": 240, "description": "What will you keep or change next time and why?"},
+    "change": {**STR, "maxLength": PRIVATE_NOTE_MAX, "description": "What will you keep or change next time and why?"},
 }, ("voice_segment_id", "observation", "change"))
 PANEL_REPORT = closed({
     "publisher": {**STR, "maxLength": 80},
@@ -225,7 +227,7 @@ TOOL_SPECS = {
         "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "
         "A pass cannot be revised. Only approval accepts the proposal. Do not write dialogue.",
         closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
-                "feedback": {**STR, "maxLength": 600, "description": (
+                "feedback": {**STR, "maxLength": PRIVATE_NOTE_MAX, "description": (
                     "For approval explain what this turn adds or why it should be silent. For revise or hold "
                     "give a reason. For redirect explain the handoff privately. Only the selected source is shared.")},
                 "verdict": {**STR, "enum": list(StudioVerdict)},
@@ -309,7 +311,7 @@ TOOL_SPECS = {
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "verified_excerpt_id": {**STR, "maxLength": 64},
                 "verified_source": BOOL,
-                "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
+                "feedback": {**STR, "maxLength": PRIVATE_NOTE_MAX}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
     "radio_script_redispatch": (
@@ -2870,12 +2872,14 @@ class RadioWorker:
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
         report = fields(args["panel_report"], PANEL_REPORT["required"]) if "panel_report" in args else None
-        break_note = require_str(args["break_note"], "break_note", max_len=600) if "break_note" in args else None
+        break_note = (require_str(args["break_note"], "break_note", max_len=PRIVATE_NOTE_MAX)
+                      if "break_note" in args else None)
         self_review = None
         if "self_review" in args:
             note = fields(args["self_review"], SELF_REVIEW["required"])
             self_review = {"voice_segment_id": token(note["voice_segment_id"]),
-                           "observation": plain(note["observation"]), "change": plain(note["change"])}
+                           **{key: plain(require_str(note[key], key, max_len=PRIVATE_NOTE_MAX), PRIVATE_NOTE_MAX)
+                              for key in ("observation", "change")}}
         allow_station_music: bool | None = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
@@ -2917,7 +2921,7 @@ class RadioWorker:
                 verdict = Verdict(require_enum(args["decision"], "decision", set(Verdict)))
                 return await self.air.scripts.review(
                     actor, sid, revision, verdict,
-                    require_str(args["feedback"], "feedback", max_len=600) if "feedback" in args else None,
+                    require_str(args["feedback"], "feedback", max_len=PRIVATE_NOTE_MAX) if "feedback" in args else None,
                     require_str(args["suggestion"], "suggestion", max_len=600) if "suggestion" in args else None,
                     grant, mark_effect,
                     verified_excerpt_id=token(args["verified_excerpt_id"]) if "verified_excerpt_id" in args else None,
@@ -4077,6 +4081,7 @@ async def run_station(args, sock):
             apple_origin=apple_origin,
             recording_bin=args.recording,
         )
+        search.start_recording_decider()
         if args.music_dir:
             await search.scan_local_music_async()
 

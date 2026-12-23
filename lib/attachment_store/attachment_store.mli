@@ -112,6 +112,11 @@ val mime_of_string : string -> supported_mime option
 (** The inverse of {!mime_to_string}, after trimming, lowercasing and dropping
     parameters. It also reads the aliases clients send ([image/jpg],
     [audio/mp3], ...). *)
+
+val is_canonical_mime : string -> bool
+(** Exactly a stored MIME type from {!mime_to_string} or the opaque binary
+    type from {!put_opaque}. Client aliases and parameters are excluded. *)
+
 val media_kind_of_mime : supported_mime -> media_kind
 val extension_of_mime : supported_mime -> string
 

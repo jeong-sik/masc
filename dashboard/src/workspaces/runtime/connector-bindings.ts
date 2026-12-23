@@ -4,6 +4,7 @@
 // channel id. Slack keeps no rows: each Keeper answers through its own app.
 
 import { html } from '../../lib/html'
+import { isDiscordSnowflake } from '../../lib/discord-wire'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { fetchGateConnectorNamesPageGql } from '../../api/gate-connectors-read'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
@@ -89,8 +90,11 @@ export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targ
 }
 
 export function canSubmitBind(form: BindForm): boolean {
-  if (form.trigger === 'user_only' && form.triggerUserId.trim() === '') return false
-  return form.targetId.trim() !== '' && form.keeperName.trim() !== ''
+  if (form.keeperName.trim() === '') return false
+  const id = form.targetId.trim()
+  if (form.shape === 'channel_only') return id !== ''
+  return isDiscordSnowflake(id)
+    && (form.trigger !== 'user_only' || isDiscordSnowflake(form.triggerUserId.trim()))
 }
 
 // The trigger as the server reads it, or null when the row inherits the
@@ -138,6 +142,13 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
 export function unbindRequestBody(row: GateConnectorBinding | GateConnectorTarget): Record<string, string> {
   if ('target_kind' in row) return { target_kind: row.target_kind, target_id: row.target_id, keeper_name: row.keeper_name }
   return { channel_id: row.channel_id, keeper_name: row.keeper_name }
+}
+
+// Keep otherwise invisible differences visible when choosing a row to remove.
+// Only the label is escaped. The request always carries the stored target_id.
+export function discordBindingIdLabel(id: string): string {
+  if (isDiscordSnowflake(id)) return id
+  return JSON.stringify(id).replace(/\s/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
 export function targetLabel(kind: TargetKind, id: string): string {
@@ -356,7 +367,7 @@ export function ConnectorBindingRows(
   }[] = targets !== null
     ? targets.map((t) => ({
         key: `${t.target_kind}:${t.target_id}`,
-        label: targetLabel(t.target_kind, t.target_id),
+        label: targetLabel(t.target_kind, discordBindingIdLabel(t.target_id)),
         keeper: t.keeper_name,
         stance: stanceLabel(t),
         source: t,

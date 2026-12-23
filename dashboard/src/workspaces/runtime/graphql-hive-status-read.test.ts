@@ -1,3 +1,4 @@
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +24,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isHiveStatusUrl(url: string): boolean {
-  return url.includes('/graphql') && url.includes(OP)
+  return graphqlOperation(url) === OP
 }
 
 const USAGE_OFF = { __typename: 'GraphqlHiveUsageOff', offReason: 'SETTINGS' } as const

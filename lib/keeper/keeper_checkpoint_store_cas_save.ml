@@ -2,6 +2,7 @@ module Objects = Agent_core.Checkpoint_objects
 open Keeper_checkpoint_store_history_files
 open Keeper_checkpoint_store_decode
 open Keeper_checkpoint_store_summary
+open Keeper_checkpoint_store_proofs
 open Keeper_checkpoint_store_session
 open Keeper_checkpoint_store_canonical
 open Keeper_checkpoint_store_ref_errors
@@ -238,8 +239,23 @@ let install_plan_if_source
             (Post_commit_unwind_interrupted (exn, backtrace))
         | None -> Printexc.raise_with_backtrace exn backtrace))
 
+(* The turn that goes on from an installed candidate holds its messages, so
+   the plan proves them for that turn as a save of its own would. A proof is
+   a claim about one head, so it is kept after the lock is released: a head
+   written since makes it stale, which the turn's next save sees. *)
+let keep_proof_for_turn ~keeper_name ~session_dir ~(plan : Objects.plan) installation =
+  (match keeper_name, installation with
+   | Some keeper_name, Installed (_ : installed_checkpoint) ->
+     let session_id = plan.head.header.session_id in
+     keep_turn_proof
+       ~canonical_path:(agent_core_checkpoint_path ~session_dir ~session_id)
+       ~keeper_name plan.written
+   | Some _, Not_installed _ | None, (Installed _ | Not_installed _) -> ());
+  installation
+
 let save_agent_core_if_source_with
     ?(require_absent = false)
+    ?keeper_name
     ~with_checkpoint_cas_lock
     ~write_checkpoint_bytes
     ~(on_checkpoint_commit_observer : Keeper_checkpoint_ref.t -> unit)
@@ -273,7 +289,8 @@ let save_agent_core_if_source_with
          ~require_absent ~with_checkpoint_cas_lock ~write_checkpoint_bytes
          ~on_checkpoint_commit_observer ~session_dir ~expected_source_ref ~candidate_ref
          ~summary_objects:Objects_seen ~objects:plan.objects ~head_bytes:plan.head_bytes
-         plan.head)
+         plan.head
+       |> keep_proof_for_turn ~keeper_name ~session_dir ~plan)
 
 let write_checkpoint_bytes
     ~on_durable_commit
@@ -287,8 +304,9 @@ let write_checkpoint_bytes
     bytes
 ;;
 
-let save_agent_core_if_source ~session_dir ~expected_source_ref ~boundary candidate =
+let save_agent_core_if_source ?keeper_name ~session_dir ~expected_source_ref ~boundary candidate =
   save_agent_core_if_source_with
+    ?keeper_name
     ~with_checkpoint_cas_lock
     ~write_checkpoint_bytes
     ~on_checkpoint_commit_observer:(fun _ -> ())
@@ -298,7 +316,7 @@ let save_agent_core_if_source ~session_dir ~expected_source_ref ~boundary candid
     candidate
 ;;
 
-let save_agent_core_if_absent ~session_dir ~boundary candidate =
+let save_agent_core_if_absent ?keeper_name ~session_dir ~boundary candidate =
   match plan_for_session ~session_dir ~boundary candidate with
   | Error error -> not_installed (Candidate_unencodable error)
   | Ok plan ->
@@ -310,7 +328,8 @@ let save_agent_core_if_absent ~session_dir ~boundary candidate =
          ~on_checkpoint_commit_observer:(fun _ -> ())
          ~session_dir ~expected_source_ref:candidate_ref ~candidate_ref
          ~summary_objects:Objects_seen ~objects:plan.objects ~head_bytes:plan.head_bytes
-         plan.head)
+         plan.head
+       |> keep_proof_for_turn ~keeper_name ~session_dir ~plan)
 ;;
 
 let trace_of_head (head : Objects.head) =

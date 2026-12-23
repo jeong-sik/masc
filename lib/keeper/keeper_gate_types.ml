@@ -31,6 +31,11 @@ let network_read_gate_operation = "network_read"
 
 let connector_post_gate_operation = "connector_post"
 
+(* This opaque operation survives persistence in the pending row's tool_name.
+   Its caller supplies the complete input and checks its meaning at use. *)
+let outside_text_gate_operation = "outside_text"
+let requires_human = String.equal outside_text_gate_operation
+
 let connector_reaction_gate_operation = "connector_reaction"
 
 let connector_thread_gate_operation = "connector_thread"
@@ -158,6 +163,7 @@ type deferred_reason =
   | Mode_state_invalid of string
 
 type unavailable_reason =
+  | Human_review_required
   | Queue_storage_unavailable of Keeper_approval_queue_result.storage_error
   | Approval_grant_unavailable of Keeper_approval_queue_result.grant_error
   | Approval_grant_consumption_in_progress of string

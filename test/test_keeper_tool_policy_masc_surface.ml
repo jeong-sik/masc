@@ -92,7 +92,6 @@ let test_model_surface_exposes_delegation_not_keeper_administration () =
   List.iter
     (fun name -> check_member (name ^ " is operator-only") name false names)
     [ "masc_keeper_waiting_inventory"
-    ; "masc_keeper_delegate_list"
     ; "masc_keeper_clear"
     ; "masc_keeper_sandbox_start"
     ; "masc_keeper_sandbox_stop"

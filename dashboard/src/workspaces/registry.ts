@@ -9,7 +9,8 @@
 
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch } from '../core/auth'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
-import { KEEPER_TIMELINE } from '../routes/router'
+import { KEEPER_TIMELINE, type ResolvedRoute } from '../routes/router'
+import { addonView } from './lanes/addon-route'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
 import { preloadObservabilitySubroute } from './observability/subroutes'
 import { preloadWorkSubroute } from './work/subroutes'
@@ -129,8 +130,17 @@ export function registerSubroutePreloader(
   subroutePreloaders.set(id, preloader)
 }
 
+type Entry = Pick<ResolvedRoute, 'workspace' | 'subroute' | 'entityId' | 'entityTab'>
+
+/** Resolve the actual chunk before importing the workspace. Studio and
+ * the rack share a subroute, but only one is about to render. */
+export function entryPreloader(target: Entry): WorkspaceLoaderEntry['preloadSubroute'] {
+  if (target.workspace === 'lanes' && target.subroute === 'addons') return addonView(target).preload
+  return WORKSPACE_LOADERS[target.workspace].preloadSubroute
+}
+
 export function preloadEntrySubroute(id: WorkspaceId, subroute: string, cause: SubroutePreloadCause): void {
-  void WORKSPACE_LOADERS[id].preloadSubroute?.(subroute, cause).catch(() => {})
+  void entryPreloader({ workspace: id, subroute })?.(subroute, cause).catch(() => {})
 }
 
 /** A pointer or the keyboard focus reached a link to the subroute. */

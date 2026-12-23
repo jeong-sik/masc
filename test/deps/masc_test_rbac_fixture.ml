@@ -152,6 +152,26 @@ let register_operator_keeper_on zone name =
 
 let register_operator_keeper t name = register_operator_keeper_on t.zone name
 
+let slack_owner_link t ~keeper =
+  let engine = get_id ~label:"keeper" (Engine_name.of_string keeper) in
+  match Authz_state.slack_owner (Authz_zone.snapshot t.zone).state engine with
+  | Some (binding, _) -> binding.owner_link
+  | None -> failwith "expected an active Slack owner"
+;;
+
+let register_slack_owner t ~keeper ~owner ~team ~user ~app_id =
+  let app_id = get_id ~label:"app" (Slack_app_id.of_string app_id) in
+  let engine_name = get_id ~label:"keeper" (Engine_name.of_string keeper) in
+  let team_id = get_id ~label:"team" (Slack_team_id.of_string team) in
+  let slack_user_id = get_id ~label:"user" (Slack_user_id.of_string user) in
+  let link_id = get_id ~label:"link" (Slack_link_id.of_string ("link-" ^ String.lowercase_ascii user)) in
+  let event = Authz_slack_link_event.Registered { engine_name; app_id; link_id; user_id = owner; team_id; slack_user_id } in
+  let label = "Slack owner" in
+  commit_exn ~label t.zone ~author:(Author.Authenticated (Principal.Human owner))
+    ~kind:Authz_record.Kind.Slack_link (get_body ~label (Authz_slack_link_event.to_body event));
+  link_id
+;;
+
 let create_person_keeper t ~owner ~keeper_id ~engine_name =
   let keeper_id = get_id ~label:"keeper_id" (Keeper_id.of_string keeper_id) in
   let turn_scope =
@@ -372,6 +392,31 @@ let with_fixture ?base_path ?(now_ms = fun () -> default_now_ms) ?(operator_keep
           { zone; base_path; now = (fun () -> Float.of_int (now_ms ()) /. 1000.) }
       in
       Runtime_account_access.For_testing.with_published access (fun () -> f fixture))
+;;
+
+let grant_worker_admin (installation : t) =
+  let author =
+    Authz_records.Author.Authenticated (Authz_types.Principal.Human installation.admin_user_id)
+  in
+  let body =
+    Authz_admin_event.to_body (Granted { user_id = installation.worker_user_id }) |> Result.get_ok
+  in
+  Authz_zone.commit installation.zone { Authz_zone.author; kind = Authz_record.Kind.Admin_assignment; body }
+;;
+
+(* The next append observes another writer's bytes and stops the log.
+   Publishing this zone for the check leaves the original fixture intact. *)
+let with_unreadable_zone f =
+  with_fixture @@ fun stopped ->
+  Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 stopped.log_path
+    (fun out -> Out_channel.output_string out "{}\n");
+  (match grant_worker_admin stopped with
+   | Ok _ -> failwith "the moved log accepted a commit"
+   | Error _ -> ());
+  (match Authz_zone.read stopped.zone with
+   | Ok _ -> failwith "the stopped log remained readable"
+   | Error _ -> ());
+  f ()
 ;;
 
 let with_fixture_eio ?base_path ?now_ms ?operator_keepers f =

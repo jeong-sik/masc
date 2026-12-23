@@ -5,7 +5,6 @@ type component =
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
-  | Slack_guest_runner
   | Slack_gateway
   | Imessage_gateway
   | Telegram_gateway
@@ -24,7 +23,6 @@ type starts =
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit
-  ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
   ; imessage_gateway : unit -> unit
   ; telegram_gateway : unit -> unit
@@ -53,17 +51,16 @@ module Components = Map.Make (struct
     | Heap_roots -> 3
     | Owner_lanes -> 4
     | Discord_gateway -> 5
-    | Slack_guest_runner -> 6
-    | Slack_gateway -> 7
-    | Imessage_gateway -> 8
-    | Telegram_gateway -> 9
-    | Startup_banner -> 10
-    | Execution_refresh -> 11
-    | Transport_health_refresh -> 12
-    | Execution_trust_refresh -> 13
-    | Operator_snapshot_refresh -> 14
-    | Operator_digest_refresh -> 15
-    | Shell_prewarm -> 16
+    | Slack_gateway -> 6
+    | Imessage_gateway -> 7
+    | Telegram_gateway -> 8
+    | Startup_banner -> 9
+    | Execution_refresh -> 10
+    | Transport_health_refresh -> 11
+    | Execution_trust_refresh -> 12
+    | Operator_snapshot_refresh -> 13
+    | Operator_digest_refresh -> 14
+    | Shell_prewarm -> 15
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -78,7 +75,6 @@ let component_name = function
   | Heap_roots -> "heap_roots"
   | Owner_lanes -> "owner_lanes"
   | Discord_gateway -> "discord_gateway"
-  | Slack_guest_runner -> "slack_guest_runner"
   | Slack_gateway -> "slack_gateway"
   | Imessage_gateway -> "imessage_gateway"
   | Telegram_gateway -> "telegram_gateway"
@@ -97,7 +93,6 @@ let bindings starts =
   ; Heap_roots, starts.heap_roots
   ; Owner_lanes, starts.owner_lanes
   ; Discord_gateway, starts.discord_gateway
-  ; Slack_guest_runner, starts.slack_guest_runner
   ; Slack_gateway, starts.slack_gateway
   ; Imessage_gateway, starts.imessage_gateway
   ; Telegram_gateway, starts.telegram_gateway

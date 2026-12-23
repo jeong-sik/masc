@@ -26,9 +26,10 @@ type sent = {
   operator : Authz_types.User_id.t option;
   content : string;
   blocks : Keeper_chat_blocks.chat_block list option;
+  uploads : string Connector_laws.upload_status -> Connector_upload.t list;
 }
 
-type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
+type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
 type outcome = Delivered of string | Refused of refusal | Unknown
 
 type admission = {
@@ -47,9 +48,7 @@ let unavailable = "Discord reply receipt is unavailable"
 let invalid_receipt = Error unavailable
 let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)
 
-let canonical_snowflake value =
-  not (String.starts_with ~prefix:"0" value)
-  && Result.is_ok (Discord_rest_client.snowflake_of_string value)
+let canonical_snowflake = Discord_rest_client.is_canonical_snowflake
 
 let string_field name fields =
   match List.assoc_opt name fields with
@@ -133,7 +132,8 @@ let origin_from_chat ~chat_id (row : Keeper_chat_store.chat_message) =
         | None -> thread_id = None
         | Some parent -> canonical_snowflake parent && parent <> channel_id && thread_id = Some channel_id
       in
-      if canonical_snowflake channel_id && canonical_snowflake message_id && valid_thread
+      if canonical_snowflake channel_id && canonical_snowflake message_id
+         && Option.for_all canonical_snowflake guild_id && valid_thread
       then
         Some
           ( { channel_id; message_id; parent_channel_id }
@@ -157,16 +157,8 @@ let observe_origin ~(config : Workspace.config) (request : request) =
 (* [guild_id] is the observed row's server, so a server binding answers. The
    receipt does not keep it: only a fresh observation is checked and sent. *)
 let binding_allows ~(config : Workspace.config) ~keeper_name ~guild_id origin =
-  let same_workspace =
-    try String.equal (Unix.realpath config.base_path) (Unix.realpath (Env_config_core.base_path ()))
-    with Unix.Unix_error _ -> false
-  in
-  same_workspace
-  && match Channel_gate_discord_state.resolve_keeper_for_recorded_channel_result
-             ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id
-             ~guild_id with
-     | Ok (Some binding) -> String.equal binding.keeper_name keeper_name
-     | Ok None | Error _ -> false
+  Channel_gate_discord_state.check_recipient ~base_path:config.base_path ~keeper_name
+    ~channel_id:origin.channel_id ~parent_channel_id:origin.parent_channel_id ~guild_id
 
 let field name value = name, `String value
 let line fields = Yojson.Safe.to_string (`Assoc fields) ^ "\n"
@@ -182,6 +174,7 @@ let admission_line admitted =
 let refusal_code = function
   | Binding_changed -> "binding_changed"
   | Discord_unconfigured -> "discord_unconfigured"
+  | Local_request_refused -> "local_request_refused"
   | Discord_rejected -> "discord_rejected"
 
 let terminal_line = function
@@ -219,6 +212,8 @@ let decode_outcome = function
     Ok (Refused Binding_changed)
   | `Assoc [ "state", `String "refused"; "reason", `String "discord_unconfigured" ] ->
     Ok (Refused Discord_unconfigured)
+  | `Assoc [ "state", `String "refused"; "reason", `String "local_request_refused" ] ->
+    Ok (Refused Local_request_refused)
   | `Assoc [ "state", `String "refused"; "reason", `String "discord_rejected" ] ->
     Ok (Refused Discord_rejected)
   | `Assoc [ "state", `String "outcome_unknown" ] -> Ok Unknown
@@ -299,6 +294,9 @@ let public_receipt operation_id { admission; outcome } =
 
 let outcome_of_send = function
   | Ok id when canonical_snowflake id -> Delivered id
+  | Error Discord_rest_client.Delivery_withdrawn -> Refused Binding_changed
+  | Error Discord_rest_client.Delivery_unverified -> Refused Local_request_refused
+  | Error (Discord_rest_client.Request_refused _) -> Refused Local_request_refused
   | Error error when Discord_rest_client.rejected_before_effect error ->
     Refused Discord_rejected
   | Ok _
@@ -312,8 +310,8 @@ let settle ~root ~path worker outcome =
       Some (terminal_line outcome), Ok ()
     | Ok (Some _ | None) | Error _ -> None, invalid_receipt)
 
-(* One reply is one Discord message. A file upload takes no request timeout,
-   as in the Keeper's post. *)
+(* One request for the whole operator reply. A timeout after dispatch
+   leaves its outcome unknown, so an operator refresh cannot send it again. *)
 let send_once ~clock ~content ~attachments origin =
   match Env_config_discord.bot_token_opt () with
     | None -> Refused Discord_unconfigured
@@ -324,19 +322,35 @@ let send_once ~clock ~content ~attachments origin =
          Discord_rest_client.send_message ~clock ~token ~channel_id
            ~reply_to_message_id ~content ~nonce:(Discord_rest_client.fresh_nonce ()) ()
        | Some (Uploads (first, rest)) ->
-         Discord_rest_client.send_files ~token ~channel_id ~reply_to_message_id
+         Discord_rest_client.send_files ~clock ~token ~channel_id ~reply_to_message_id
            ?content:(if content = "" then None else Some content)
            ~nonce:(Discord_rest_client.fresh_nonce ()) ~files:(first, rest) ()
        | Some (Voice clip) ->
-         Discord_rest_client.send_voice_message ~token ~channel_id
+         Discord_rest_client.send_voice_message ~clock ~token ~channel_id
            ~reply_to_message_id ~clip ())
       |> outcome_of_send
 
 (* The same files the Keeper may post: each readable by the Keeper whose
    conversation is answered, and read before the reply is admitted. *)
-let prepare_files ~base_path ~keeper files =
-  let* () = Keeper_discord_post_files.held ~base_path ~keeper files in
-  Keeper_discord_post_files.prepare ~base_path files
+let prepare_files ~base_path ~reply_to_message_id (request : request) =
+  let files = request.files in
+  let* () = Keeper_discord_post_files.held ~base_path ~keeper:request.keeper_name files in
+  let* approved =
+    match Keeper_post_uploads.discord_ids files with
+    | [] -> Ok Keeper_post_uploads.positional
+    | ids ->
+      let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:request.keeper_name in
+      Keeper_post_uploads.capture ~base_path ~redact:(Keeper_secret_redaction.redact_text redaction) ids
+  in
+  let* () = Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:request.content
+    ~reply_to_message_id ~mention_user_ids:[] files in
+  let* attachments = Keeper_discord_post_files.prepare ~approved ~base_path files in
+  let* () = match attachments with
+    | Some (Channel_gate_discord_state.Voice clip) ->
+      Discord_rest_client.preflight_voice_message ~reply_to_message_id clip
+    | Some (Uploads _) | None -> Ok ()
+  in
+  Ok attachments
 
 (* The files a reply uploads, as its conversation row keeps them. *)
 let sent_file_blocks attachments =
@@ -395,7 +409,11 @@ let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id ~place ~sent adm
         | Refused _ -> None, Not_sent
         | Unknown -> None, Unconfirmed
       in
-      notify ?source (External_activity.Reply result);
+      let uploads = sent.uploads (match outcome with
+        | Delivered id -> Connector_laws.Shared id
+        | Refused _ -> Unshared
+        | Unknown -> Share_unknown) in
+      notify ?source ~uploads (External_activity.Reply result);
       match settle ~root ~path worker outcome with
       | Ok () -> ()
       | Error _ -> Log.Server.warn "Discord operator reply terminal receipt unavailable"
@@ -444,23 +462,37 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
     | Error _ -> storage_error
     | Ok (Some receipt) -> existing receipt
     | Ok None ->
-      (match resolve_origin request with
+      let check ((origin, guild_id, _) as where) =
+        is_current ~keeper_name:request.keeper_name ~guild_id origin, where in
+      (match Result.map check (resolve_origin request) with
        | Error detail -> error `Conflict detail
-       | Ok (origin, guild_id, _)
-         when not (is_current ~keeper_name:request.keeper_name ~guild_id origin) ->
+       | Ok (Error Discord_rest_client.Unverifiable, _) -> storage_error
+       | Ok (Error Withdrawn, _) ->
          error `Conflict "The original Discord conversation is no longer bound to this Keeper"
-       | Ok (origin, guild_id, place) ->
+       | Ok (Ok (), (origin, guild_id, place)) ->
          (* A file that cannot be sent is refused here, so nothing is recorded
             and the operation ID can be sent again. A known operation never
             reaches this: its files are not read twice. *)
-         match prepare_files ~base_path ~keeper:request.keeper_name request.files with
+         match prepare_files ~base_path ~reply_to_message_id:origin.message_id request with
          | Error detail -> error `Bad_request detail
          | Ok attachments ->
+         (* The operation digest and history keep the operator's source.
+            A single receipt must still correspond to one Discord message. *)
+         let wire_content, wire_attachments =
+           let content, files =
+             Keeper_discord_post_files.with_figures ~reply_to_message_id:origin.message_id
+               ~content:request.content attachments in
+           if String_util.utf8_length content > Discord_rest_client.message_content_limit
+           then request.content, attachments else content, files
+         in
+         let files = Option.fold ~none:[] ~some:sent_file_blocks wire_attachments in
          let sent =
            { operator; content = request.content
+           ; uploads = Connector_upload.discord_reports ~required:true ~files
            ; blocks =
-               Keeper_chat_blocks.with_sent_files request.content
-                 (Option.fold ~none:[] ~some:sent_file_blocks attachments) }
+               Keeper_chat_blocks.with_sent_files
+                 ~attachment_ids:(Keeper_post_uploads.discord_ids request.files) request.content
+                 files }
          in
          let admission =
            { actor; keeper_name = request.keeper_name; chat_id = request.chat_id
@@ -494,9 +526,10 @@ let send_response ~sw ~root ~base_path ~actor ~operator ~resolve_origin ~is_curr
              | Ok None ->
                if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id
                     ~place ~sent admission (fun () ->
-                    if is_current ~keeper_name:request.keeper_name ~guild_id origin
-                    then send ~content:request.content ~attachments origin
-                    else Refused Binding_changed)
+                    match is_current ~keeper_name:request.keeper_name ~guild_id origin with
+                    | Ok () -> send ~content:wire_content ~attachments:wire_attachments origin
+                    | Error Withdrawn -> Refused Binding_changed
+                    | Error Unverifiable -> outcome_of_send (Error Discord_rest_client.Delivery_unverified))
                then `Accepted, public_receipt request.operation_id receipt
                else (
                  ignore (settle ~root ~path admission.worker Unknown);
@@ -603,7 +636,7 @@ module For_testing = struct
         { channel_id; message_id; parent_channel_id }, None, { surface; conversation_id })
     in
     let is_current ~keeper_name ~guild_id:_ origin =
-      binding_allows ~keeper_name ~channel_id:origin.channel_id
+      Discord_rest_client.permission (binding_allows ~keeper_name ~channel_id:origin.channel_id)
     in
     let send ~content ~attachments origin =
       send ~channel_id:origin.channel_id ~message_id:origin.message_id ~content ~attachments

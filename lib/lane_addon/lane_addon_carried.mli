@@ -69,6 +69,10 @@ val needs_host_packages : id -> bool
     signal-triggers packages run on [masc-addon-worker], which every install
     puts beside masc from the same build, so they need no request. *)
 
+val package_of_folder : string -> id option
+(** Recognize a single folder name written by {!folder}, including older
+    revisions. This alone establishes neither ownership nor removability. *)
+
 val folder : packages:string -> id -> (string, string) result
 (** [<packages>/<name>-<revision>-<digest>], where [digest] is the first 12
     hex digits of {!package_digest} (RFC
@@ -79,8 +83,15 @@ type installation_error =
   | Not_installed of { folder : string }
   | Differs of { folder : string; detail : string }
       (** The folder exists and holds other files or other bytes. *)
+  | Unverified of { folder : string; detail : string }
+      (** I/O or a concurrent edit prevented a comparison. *)
   | Carried_package_invalid of string
       (** This binary's own copy has no usable revision. *)
+
+val observe_manifest :
+  packages:string -> id -> (Lane_addon_manifest.observation, Lane_addon_manifest.refusal) result
+(** Check the entire installed worker and load its manifest as one package.
+    Setup and declarations share this validation. *)
 
 val installed_manifest : packages:string -> id -> (string, installation_error) result
 (** The {!manifest_name} path in {!folder} when the folder holds the carried

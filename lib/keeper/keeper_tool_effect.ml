@@ -19,13 +19,16 @@ let nothing = Before_call []
 let unknown = Before_call [ L.Unknown_writer ]
 let workspace = Before_call [ L.Workspace ]
 
-let of_call ~sandbox:(profile, mode) (descriptor : D.t) input =
+type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
+
+type handling = Fixed of t | Addressed of destination
+
+let classify ~command_writers (descriptor : D.t) input =
+  let known kind writers = Fixed (known kind writers) in
   let name = descriptor.D.internal_name in
   match descriptor.D.runtime_handler with
   | D.Tool_lane_addon (_ : Lane_addon_tool_export.t) -> known L.Writes_outside unknown
-  | D.Tool_execute ->
-    known L.Runs_code
-      (Before_call (L.command_writers (Keeper_types_profile_sandbox.command_is_offline profile mode)))
+  | D.Tool_execute -> known L.Runs_code (command_writers ())
   | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
   | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
@@ -36,10 +39,10 @@ let of_call ~sandbox:(profile, mode) (descriptor : D.t) input =
   | D.Tool_identity_resource -> known L.Sends_to_network At_handler
   (* The listing describes the skills Keepers published, too. *)
   | D.Tool_tools_list | D.Tool_capability_search -> known L.Within unknown
-  | D.Tool_peer_artifact -> V.peer_artifact input
+  | D.Tool_peer_artifact -> Fixed (V.peer_artifact input)
   (* The blob store keeps no producer of a file. *)
   | D.Tool_artifact_read -> known L.Within unknown
-  | D.Tool_artifact_draft -> V.artifact_draft input
+  | D.Tool_artifact_draft -> Fixed (V.artifact_draft input)
   | D.Tool_artifact_publish -> known L.Posts_elsewhere nothing
   | D.Tool_skill_publish | D.Tool_skill_update | D.Tool_memory_retract
   | D.Tool_memory_write | D.Tool_constitution_write | D.Tool_constitution_remove
@@ -51,45 +54,67 @@ let of_call ~sandbox:(profile, mode) (descriptor : D.t) input =
     known L.Within unknown
   (* Each message of a thread read carries its writer. *)
   | D.Tool_surface_read -> known L.Within At_handler
-  | D.Tool_surface_post | D.Tool_surface_react | D.Tool_surface_slack_session ->
-    Known { effect_kind = At_handler; writers = nothing }
+  | D.Tool_surface_post -> Addressed (Surface `Post)
+  | D.Tool_surface_react -> Addressed (Surface `Reaction)
+  | D.Tool_surface_slack_session -> Addressed (Surface `Slack_session)
   (* A new thread is a new conversation. *)
   | D.Tool_surface_start_thread -> known L.Posts_elsewhere nothing
-  | D.Tool_voice_dispatch -> V.voice name
-  | D.Tool_task_dispatch -> V.task name
-  | D.Tool_board_dispatch -> V.board name
-  | D.Tool_masc_task_dispatch -> V.masc_task name
-  | D.Tool_masc_plan_dispatch -> V.plan name
-  | D.Tool_masc_run_dispatch -> V.run name
-  | D.Tool_masc_agent_dispatch -> V.agent name
-  | D.Tool_masc_workspace_dispatch -> V.workspace name
-  | D.Tool_masc_misc_dispatch -> V.misc descriptor input
-  | D.Tool_web_search -> V.web_search
-  | D.Tool_web_fetch -> V.web_fetch
-  | D.Tool_browser_tabs | D.Tool_browser_read -> V.browser_read
-  | D.Tool_browser_session -> V.browser_session
-  | D.Tool_browser_goto -> V.browser_goto
-  | D.Tool_browser_act -> V.browser_act input
-  | D.Tool_browser_interact -> V.browser_interact
-  | D.Tool_masc_agent_timeline_dispatch -> V.agent_timeline name
-  | D.Tool_masc_schedule_dispatch -> V.schedule name
-  | D.Tool_keeper_fork_dispatch -> V.fork name
-  | D.Tool_keeper_check_dispatch -> V.check name
-  | D.Tool_keeper_job_dispatch -> V.job name
+  | D.Tool_voice_dispatch -> Fixed (V.voice name)
+  | D.Tool_task_dispatch -> Fixed (V.task name)
+  | D.Tool_board_dispatch -> Fixed (V.board name)
+  | D.Tool_masc_task_dispatch -> Fixed (V.masc_task name)
+  | D.Tool_masc_plan_dispatch -> Fixed (V.plan name)
+  | D.Tool_masc_run_dispatch -> Fixed (V.run name)
+  | D.Tool_masc_agent_dispatch -> Fixed (V.agent name)
+  | D.Tool_masc_workspace_dispatch -> Fixed (V.workspace name)
+  | D.Tool_masc_misc_dispatch ->
+    (* The miscellaneous vocabulary leaves the question's destination to
+       its handler. Its other operations already have a kind. *)
+    (match V.misc descriptor input with
+     | Known { effect_kind = At_handler; _ } -> Addressed Question
+     | (Known { effect_kind = Before_call _; _ } | Unresolved) as res -> Fixed res)
+  | D.Tool_web_search -> Fixed (V.web_search)
+  | D.Tool_web_fetch -> Fixed (V.web_fetch)
+  | D.Tool_browser_tabs | D.Tool_browser_read -> Fixed (V.browser_read)
+  | D.Tool_browser_session -> Fixed (V.browser_session)
+  | D.Tool_browser_goto -> Fixed (V.browser_goto)
+  | D.Tool_browser_act -> Fixed (V.browser_act input)
+  | D.Tool_browser_interact -> Fixed (V.browser_interact)
+  | D.Tool_masc_agent_timeline_dispatch -> Fixed (V.agent_timeline name)
+  | D.Tool_masc_schedule_dispatch -> Fixed (V.schedule name)
+  | D.Tool_keeper_fork_dispatch -> Fixed (V.fork name)
+  | D.Tool_keeper_check_dispatch -> Fixed (V.check name)
+  | D.Tool_keeper_job_dispatch -> Fixed (V.job name)
   (* A language server bounded to the sandbox root. *)
   | D.Tool_keeper_code_query_dispatch -> known L.Runs_code workspace
   (* The awaited call's writers. *)
   | D.Tool_receipt_wait -> known L.Within At_handler
-  | D.Tool_masc_keeper_dispatch -> V.keeper name
+  | D.Tool_masc_keeper_dispatch -> Fixed (V.keeper name)
   (* The panel's answer comes back later as a Board post. *)
   | D.Tool_masc_fusion_dispatch -> known L.Sends_to_network nothing
-  | D.Tool_masc_file_dispatch -> V.file name
-  | D.Tool_masc_wiki_dispatch -> V.wiki name
-  | D.Tool_masc_local_runtime_dispatch -> V.local_runtime name
-  | D.Tool_analyze_image | D.Tool_read_image -> V.image_read input
+  | D.Tool_masc_file_dispatch -> Fixed (V.file name)
+  | D.Tool_masc_wiki_dispatch -> Fixed (V.wiki name)
+  | D.Tool_analyze_image | D.Tool_read_image -> Fixed (V.image_read input)
   (* The operator's image model, and a renderer on the host. Both keep what
      they made as an attachment. *)
   | D.Tool_generate_image | D.Tool_music_render -> known L.Persists nothing
+;;
+
+let of_call ~sandbox:(profile, mode) descriptor input =
+  let command_writers () =
+    Before_call (L.command_writers (Keeper_types_profile_sandbox.command_is_offline profile mode))
+  in
+  match classify ~command_writers descriptor input with
+  | Fixed res -> res
+  | Addressed _ -> Known { effect_kind = At_handler; writers = nothing }
+;;
+
+let with_destination ~fixed ~resolve descriptor input =
+  (* Reading just the kind needs no sandbox facts about command output. *)
+  match classify ~command_writers:(fun () -> At_handler) descriptor input with
+  | Addressed destination -> resolve destination
+  | Fixed (Known { effect_kind = Before_call kind; _ }) -> fixed kind
+  | Fixed (Known { effect_kind = At_handler; _ } | Unresolved) -> fixed (L.tool_effect L.Unresolved)
 ;;
 
 let same_thread a b = Option.equal String.equal a b

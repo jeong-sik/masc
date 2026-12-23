@@ -283,7 +283,7 @@ let test_checkpoint_compaction_and_digest_and_fts () =
     (String.length d_bounded.rendered <= max_bytes);
   check bool "bounded digest includes overflow search pointer" true
     (String_util.string_contains_substring ~needle:"keeper_memory_search" d_bounded.rendered);
-  check bool "bounded digest prioritizes Derived fact first" true
+  check bool "bounded digest gives the fact made last" true
     (String_util.string_contains_substring ~needle:"lossless non-blocking loop" d_bounded.rendered);
   let config = Masc.Workspace.default_config root in
   let observed =

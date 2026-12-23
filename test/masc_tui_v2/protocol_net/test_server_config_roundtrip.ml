@@ -78,7 +78,7 @@ let test_config_schema_server_to_tui_roundtrip () =
          "[runtime]\n\
           default = \"lane.primary\"\n\
           [runtime.media]\n\
-          vision_reader = \"vision.a\"\n\
+          vision_reader = { service = \"vision\", model = \"a\" }\n\
           [runtime.assignments]\n\
           code_reviewer = \"lane.review\"\n\
           [runtime.lanes.primary]\n\
@@ -919,19 +919,14 @@ let test_runtime_editor_after_boot () =
         write_file_raw
           (Filename.concat base_path ".masc/config/runtime.toml")
           {|[runtime]
-default = "deepseek.test_model"
+default = "main"
 [providers.deepseek]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
-[models.test_model]
-api-name = "deepseek-v4-pro"
-max-context = 8192
-tools-support = true
-streaming = true
-[deepseek.test_model]
-is-default = true
 max-concurrent = 1
+[runtime.orders.main]
+steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
 [transport]
 tcp_listen_backlog = 321
 |};
@@ -1003,22 +998,16 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          write_file_raw
            runtime_toml_path
            "[runtime]\n\
-            default = \"deepseek.test_model\"\n\
+            default = \"main\"\n\
             \n\
             [providers.deepseek]\n\
             display-name = \"Test Provider\"\n\
             protocol = \"openai-compatible-http\"\n\
             endpoint = \"http://127.0.0.1:1\"\n\
+            max-concurrent = 1\n\
             \n\
-            [models.test_model]\n\
-            api-name = \"deepseek-v4-pro\"\n\
-            max-context = 8192\n\
-            tools-support = true\n\
-            streaming = true\n\
-            \n\
-            [deepseek.test_model]\n\
-            is-default = true\n\
-            max-concurrent = 1\n";
+            [runtime.orders.main]\n\
+            steps = [{ service = \"deepseek\", model = \"deepseek-v4-pro\" }]\n";
          let initial = Fs_compat.load_file runtime_toml_path in
          let raw_schema =
            Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
@@ -1047,6 +1036,21 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            | Some f -> f
            | None -> Alcotest.fail ("missing connector schema field " ^ key)
          in
+         List.iter
+           (fun key ->
+             let field = find_field key in
+             Alcotest.(check bool) (key ^ " is a writable file deadline") true
+               (field.writable && field.env = None && field.reload_scope = Wc.Restart_required
+                && field.kind = Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None });
+             match field.default_value with
+             | Some (Wc.Val_float seconds) when Float.is_finite seconds && seconds > 0. -> ()
+             | Some Wc.(Val_float _ | Val_bool _ | Val_int _ | Val_string _ | Val_string_list _
+                        | Val_structured _ | Val_secret _ | Val_null)
+             | None -> Alcotest.fail ("missing positive default for " ^ key))
+           [ "slack_files.download_deadline_sec"
+           ; "slack_files.upload_timeout_sec"
+           ; "discord_files.download_deadline_sec"
+           ; "discord_files.upload_timeout_sec" ];
          let slack_enabled = find_field "slack.enabled" in
          Alcotest.(check bool) "slack.enabled default is true" true
            (slack_enabled.value = Wc.Val_bool true

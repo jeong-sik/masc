@@ -6,7 +6,7 @@ type origin = {
 
 type target = { keeper : string; chat_id : string; origin : origin }
 
-type refusal = Binding_changed | Discord_unconfigured | Discord_rejected
+type refusal = Binding_changed | Discord_unconfigured | Local_request_refused | Discord_rejected
 type state = Sending | Delivered of string | Refused of refusal | Outcome_unknown
 
 val max_files : int

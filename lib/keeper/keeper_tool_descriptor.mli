@@ -146,7 +146,6 @@ type runtime_handler =
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_analyze_image
   | Tool_read_image
   | Tool_generate_image

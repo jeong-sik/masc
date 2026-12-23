@@ -114,7 +114,7 @@ let read_regular_file path =
 
 type patch_read_error =
   | Patch_io_error of string
-  | Patch_parse_error of Patchbay_toml.parse_error
+  | Patch_parse_error of string  (* Original contents for the independent rule check. *)
 
 let load_patch_one ~config_root ~id :
     (Patchbay_toml.patch_doc option, patch_read_error) result =
@@ -123,9 +123,9 @@ let load_patch_one ~config_root ~id :
   | File_absent -> Ok None
   | File_read_error msg -> Error (Patch_io_error msg)
   | File_contents content -> (
-      match Patchbay_toml.parse_toml ~id content with
+      match Patchbay_toml.parse_stored ~id content with
       | Ok doc -> Ok (Some doc)
-      | Error err -> Error (Patch_parse_error err))
+      | Error _ -> Error (Patch_parse_error content))
 
 (* The Keepers of a group as the routing engine's rosters name them now. *)
 let group_members_now ~(config : Workspace_utils.config) ~config_root =
@@ -166,10 +166,10 @@ let unparsable_stored_patch_reason ~id ~action =
 
 (* A Keeper's draft that [Patchbay_toml.parse_toml] refuses for what only an
    Operator declares answers as an authority refusal: read from the raw TOML,
-   any [[walks]] table or any cable into an operator port
+   any [[walks]] or [[outside_text]] table or any cable into an operator port
    ([Patchbay_toml.needs_operator_authority] on the parsed patch). *)
-let pairs_declare_walks pairs =
-  match List.assoc_opt "walks" pairs with
+let pairs_declare_tables key pairs =
+  match List.assoc_opt key pairs with
   | Some (Otoml.TomlTableArray (_ :: _) | Otoml.TomlArray (_ :: _)) -> true
   | Some
       ( Otoml.TomlTableArray [] | Otoml.TomlArray [] | Otoml.TomlString _
@@ -180,10 +180,23 @@ let pairs_declare_walks pairs =
   | None ->
       false
 
+let root_pairs content =
+  match Otoml_strings.parse content with
+  | Ok (Otoml.TomlTable pairs) -> Some pairs
+  | Ok
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
+      | Otoml.TomlTableArray _ )
+  | Error _ ->
+      None
+
 let toml_declares_operator_parts toml =
-  match Otoml.Parser.from_string_result toml with
-  | Ok (Otoml.TomlTable pairs) -> (
-      pairs_declare_walks pairs
+  match root_pairs toml with
+  | None -> false
+  | Some pairs -> (
+      pairs_declare_tables "walks" pairs || pairs_declare_tables "outside_text" pairs
       ||
       match List.assoc_opt "cables" pairs with
       | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
@@ -219,14 +232,6 @@ let toml_declares_operator_parts toml =
           | Otoml.TomlLocalTime _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ )
       | None ->
           false)
-  | Ok
-      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
-      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
-      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
-      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
-      | Otoml.TomlTableArray _ )
-  | Error _ ->
-      false
 
 let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
   let open Result.Syntax in
@@ -248,13 +253,70 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
-let revision doc =
-  Agent_core_sha256.(to_hex (digest_string (Patchbay_toml.to_toml_string doc)))
+let inspect_outside_text ~base_path rows =
+  let notices = ref [] in
+  let keeper keeper_name : Patchbay_toml.outside_text_keeper =
+    (* The operator can install a policy before the first launch. The owner
+       registry is authoritative in account mode, even for a stopped Keeper. *)
+    let registered =
+      match Runtime_account_access.keeper_access_environment () with
+      | Multi_account_zone _ ->
+        (match Runtime_account_access.engine_keeper_admission keeper_name with
+         | Registered_operator_keeper | Active_person_keeper _ -> true
+         | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> false)
+      | Test_operator_access | No_keeper_access ->
+        Keeper_registry.is_registered ~base_path keeper_name
+    in
+    if not registered then Not_registered
+    else if Option.is_none (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name) then
+      (* No client yet. Keeper_native_posture rechecks the patch at launch. *)
+      Registered Outside_text_laws.No_client
+    else
+      match Keeper_effective_tool_surface.approval_surface ~base_path ~keeper_name with
+      | Error _ -> Posture_unavailable
+      | Ok { strongest_posture; direct_mcp } ->
+        if direct_mcp then
+          notices :=
+            Printf.sprintf
+              "%s의 Claude Code가 외부 MCP 서버에 직접 보내는 요청은 MASC에서 승인할 수 없습니다. \
+               승인 규칙이 켜져 있는 동안 직접 연결을 끕니다. MASC를 거치는 도구는 계속 사용할 수 있습니다."
+              keeper_name :: !notices;
+        Registered (match strongest_posture with
+          | Runtime_native_tools.Native_none -> Outside_text_laws.Native_none
+          | Native_read -> Outside_text_laws.Native_read
+          | Native_full -> Outside_text_laws.Native_full)
+  in
+  let errors = Patchbay_toml.outside_text_problems ~keeper rows in
+  errors, List.rev !notices
+
+let outside_text_problems ~base_path rows =
+  let errors, notices = inspect_outside_text ~base_path rows in
+  errors @ notices
+
+let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
+  (* Turning a patch off must still work after a Keeper changes or leaves. *)
+  if not doc.enabled then Ok ()
+  else
+    match inspect_outside_text ~base_path doc.outside_text with
+    | [], _ -> Ok ()
+    | first :: _, _ -> Error first
+
+let revision_of_canonical_toml toml =
+  Agent_core_sha256.(to_hex (digest_string toml))
+
+let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
 
 type replaces =
   | Whatever_is_stored
   | Nothing
   | Revision of string
+
+let replacement ~create_only ~expected_revision =
+  match create_only, expected_revision with
+  | true, Some _ -> None
+  | true, None -> Some Nothing
+  | false, Some value -> Some (Revision value)
+  | false, None -> Some Whatever_is_stored
 
 type save_outcome =
   | Saved of Patchbay_toml.patch_doc
@@ -293,24 +355,28 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
       | Ok () -> (
           let write_res =
             with_patches_lock ~config_root (fun () ->
+                let replacing (doc : Patchbay_toml.patch_doc) =
+                  Ok (Some doc, not (List.is_empty doc.outside_text))
+                in
                 let existing_res =
                   match load_patch_one ~config_root ~id:valid_id, replaces with
                   | Error (Patch_io_error detail), (Whatever_is_stored | Nothing | Revision _) ->
                       Error (`Storage (storage Read_patch_file detail))
-                  | Ok None, (Whatever_is_stored | Nothing) -> Ok None
+                  | Ok None, (Whatever_is_stored | Nothing) -> Ok (None, false)
                   | Ok None, Revision _ -> Error `Revision_conflict
                   | (Ok (Some _) | Error (Patch_parse_error _)), Nothing ->
                       Error `Already_exists
-                  | Ok (Some existing), Whatever_is_stored -> Ok (Some existing)
+                  | Ok (Some existing), Whatever_is_stored -> replacing existing
                   | Ok (Some existing), Revision read ->
                       if String.equal (revision existing) read then
-                        Ok (Some existing)
+                        replacing existing
                       else Error `Revision_conflict
                   | Error (Patch_parse_error _), Revision _ ->
                       Error `Revision_conflict
-                  | Error (Patch_parse_error _), Whatever_is_stored -> (
+                  | Error (Patch_parse_error contents), Whatever_is_stored -> (
                       match caller with
-                      | Patchbay_toml.Operator _ -> Ok None
+                      | Patchbay_toml.Operator _ ->
+                          Ok (None, Patchbay_toml.refused_patch_may_have_rules contents)
                       | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                           Error
                             (`Authority
@@ -326,8 +392,8 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                     Error (Save_storage_failure failure)
                 | Error (`Authority reason) ->
                     Error (Save_authority_denied reason)
-                | Ok existing -> (
-                    match Patchbay_toml.parse_toml ~id:valid_id toml with
+                | Ok (existing, had_rules) -> (
+                    match Patchbay_toml.parse_submission ~id:valid_id toml with
                     | Error
                         (( Patchbay_toml.Invalid_schema _
                          | Patchbay_toml.Unknown_jack _ ) as err) -> (
@@ -345,24 +411,35 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
                         (( Patchbay_toml.Invalid_toml _
                          | Patchbay_toml.Invalid_graph _ ) as err) ->
                         Error (refused_document err)
-                    | Ok candidate -> (
+                    | Ok (candidate, rule_input) -> (
                         match
-                          Patchbay_toml.authorize_write ~caller ~existing
-                            ~candidate
+                          Patchbay_toml.authorize_write
+                            ~receiver:Patchbay_runtime.keeper_receiver ~caller
+                            ~existing ~candidate
                         with
                         | Error auth_err ->
                             Error
                               (Save_authority_denied
                                  (Patchbay_toml.auth_error_to_string auth_err))
+                        | Ok _ when had_rules && rule_input = Patchbay_toml.Rules_omitted ->
+                            Error
+                              (Save_validation_failure
+                                 "The stored approval rules are missing from this edit or could not be read. \
+                                  Copy your edits, discard the draft and reload Rack to review the stored patch. \
+                                  To remove all rules in TOML, put outside_text = [] before [patch].")
                         | Ok candidate -> (
-                            let checked = check_enabled_fusion_wiring ~base_path:config.base_path candidate
+                            let checked =
+                              Result.bind (check_outside_text ~base_path:config.base_path candidate)
+                                (fun () -> check_enabled_fusion_wiring ~base_path:config.base_path candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
                               Patchbay_toml.save_atomic ~config_root ~caller
                                 ~existing
                                 ~group_members:
                                   (group_members_now ~config ~config_root)
-                                ~is_operator_keeper candidate)
+                                ~is_operator_keeper
+                                ~receiver:Patchbay_runtime.keeper_receiver
+                                candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_validation_failure reason)
@@ -398,6 +475,7 @@ let save ~(config : Workspace_utils.config) ~(caller : Patchbay_toml.caller)
 type delete_outcome =
   | Deleted of string
   | Delete_not_found of string
+  | Delete_revision_conflict of string
   | Delete_authority_denied of string
   | Delete_validation_failure of string
   | Delete_storage_failure of storage_failure
@@ -418,7 +496,7 @@ let unlink_patch_file ~config_root ~id : delete_outcome =
           }
 
 let delete ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~id : delete_outcome =
+    ~(caller : Patchbay_toml.caller) ~id ~expected_revision : delete_outcome =
   let config_root = config_root_of config in
   match Patchbay_toml.validate_patch_id id with
   | Error reason -> Delete_validation_failure reason
@@ -439,13 +517,19 @@ let delete ~(config : Workspace_utils.config)
       | (_ : Unix.stats) -> (
           match
             with_patches_lock ~config_root (fun () ->
+                let remove existing =
+                  match expected_revision, existing with
+                  | None, _ -> unlink_patch_file ~config_root ~id:valid_id
+                  | Some read, Some doc when String.equal read (revision doc) ->
+                      unlink_patch_file ~config_root ~id:valid_id
+                  | Some _, _ -> Delete_revision_conflict valid_id
+                in
                 match load_patch_one ~config_root ~id:valid_id with
                 | Ok None -> Delete_not_found valid_id
                 | Error (Patch_io_error detail) -> storage Read_patch_file detail
                 | Error (Patch_parse_error _) -> (
                     match caller with
-                    | Patchbay_toml.Operator _ ->
-                        unlink_patch_file ~config_root ~id:valid_id
+                    | Patchbay_toml.Operator _ -> remove None
                     | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                         Delete_authority_denied
                           (unparsable_stored_patch_reason ~id:valid_id
@@ -455,7 +539,7 @@ let delete ~(config : Workspace_utils.config)
                     | Error auth_err ->
                         Delete_authority_denied
                           (Patchbay_toml.auth_error_to_string auth_err)
-                    | Ok () -> unlink_patch_file ~config_root ~id:valid_id))
+                    | Ok () -> remove (Some existing)))
           with
           | Error lock_err -> storage Take_patches_lock lock_err
           | Ok outcome -> outcome))

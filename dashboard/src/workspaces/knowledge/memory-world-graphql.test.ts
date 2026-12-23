@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { graphqlOperation } from '../../test-support/graphql-request'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
@@ -185,7 +186,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
 
     // Verify GraphQL read happened (and zero REST /api/v1/memory/world calls)
     expect(requested.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
-    expect(requested.some((u) => u.includes('operationName=MemoryTabWorldMemoryQuery'))).toBe(true)
+    expect(requested.some((u) => graphqlOperation(u) === 'MemoryTabWorldMemoryQuery')).toBe(true)
 
     // Verify cached bundle preserves all MVCC, provenance, edge, conflict, log, and writer details
     const cached = resourceCache.observe<{

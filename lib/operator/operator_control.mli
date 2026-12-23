@@ -36,12 +36,6 @@ val action_json :
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
 
-val judgment_write_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-
-val judgment_latest_json :
-  'a context -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-
 val confirm_json :
   ?actor:actor ->
   ?keeper_caller:Keeper_access.caller ->

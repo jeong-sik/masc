@@ -24,12 +24,6 @@ end)
 
 open Result.Syntax
 
-let map_result f values =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | value :: rest -> let* value = f value in loop (value :: acc) rest in
-  loop [] values
-
 let index ~id values =
   List.fold_left (fun acc value ->
     let* known = acc in
@@ -69,7 +63,7 @@ let checked provider_ids bindings =
 let of_config (config : Runtime_schema.config) =
   let* providers = index ~id:(fun (p : Runtime_schema.provider) -> p.id) config.providers in
   let* models = index ~id:(fun (m : Runtime_schema.model_spec) -> m.id) config.models in
-  let* bindings = map_result (fun (b : Runtime_schema.binding) ->
+  let* bindings = Masc_result_list.map (fun (b : Runtime_schema.binding) ->
     let declared = match b.spec with
       | Some _ as stated -> stated
       | None -> Names.find_opt b.model_id models in
@@ -115,7 +109,7 @@ let number = function
   | _ -> Error "expected projected number"
 let get parse key json = let* value = field key json in parse value
 let nullable parse = function `Null -> Ok None | value -> Result.map Option.some (parse value)
-let list parse = function `List rows -> map_result parse rows | _ -> Error "expected projected array"
+let list parse = function `List rows -> Masc_result_list.map parse rows | _ -> Error "expected projected array"
 let effort json =
   let* text = string json in
   match Llm_provider.Reasoning_effort.of_string text with

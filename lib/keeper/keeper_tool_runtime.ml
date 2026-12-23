@@ -168,7 +168,6 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -270,7 +269,6 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_masc_fusion_decision
   | Tool_masc_file_dispatch
   | Tool_masc_wiki_dispatch
-  | Tool_masc_local_runtime_dispatch
   | Tool_lane_addon _
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
@@ -423,6 +421,7 @@ let handle_in_process ctx descriptor args =
     Some
       (Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
          ~config:ctx.config
+         ~continuation_channel:ctx.continuation_channel
          ~meta:ctx.meta
          ~principal:
            (match ctx.principal with
@@ -676,14 +675,12 @@ let handle_in_process ctx descriptor args =
             ~args
             ()))
   | Tool_masc_file_dispatch ->
-    (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다
-       — fusion과 같은 이유로 업로드가 턴 스코프에 묶이면 안 된다. *)
+    (* sw/net는 핸들러가 Eio_context(서버 root switch + net)에서 직접 해석한다. *)
     Some
       (Keeper_tool_in_process_runtime.handle_masc_file_with_outcome
          ~account_request:
            (Runtime_account_access.keeper_tool_request ~keeper_name:ctx.meta.name)
          ~name
-         ~args
          ())
   | Tool_masc_wiki_dispatch ->
     Keeper_tool_registered_runtime.handle_registered_tool_with_outcome
@@ -691,17 +688,6 @@ let handle_in_process ctx descriptor args =
       ~keeper_name:ctx.meta.name
       ~name
       ~args
-  | Tool_masc_local_runtime_dispatch ->
-    Some
-      (Keeper_tool_in_process_runtime.handle_masc_local_runtime_with_outcome
-         ~config:ctx.config
-         ~meta:ctx.meta
-         ?continuation_channel:ctx.continuation_channel
-         ?gate_context:ctx.gate_context
-         ?gate_grant:ctx.gate_grant
-         ~name
-         ~args
-         ())
   | Tool_read_image ->
     Some (Keeper_image_read.handle
       ?turn_sandbox_factory:ctx.turn_sandbox_factory

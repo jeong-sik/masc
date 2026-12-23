@@ -35,7 +35,8 @@ let referenced_by ~author_id ~content =
     ; "author", `Assoc [ "id", `String author_id; "global_name", `String "민수" ]
     ; "content", `String content
     ; "mentions", `List []
-    ; "attachments", `List [ `Assoc [ "filename", `String "plan.pdf" ] ]
+    ; "attachments", `List [ `Assoc [ "id", `String "1"; "filename", `String "plan.pdf"
+                                  ; "url", `String "https://cdn.example/plan.pdf" ] ]
     ]
 ;;
 
@@ -45,7 +46,7 @@ let recall (scope : Keeper_connector_names.scope) ~id =
   | Keeper_connector_names.Channel, "200" -> Some "general"
   | Keeper_connector_names.Role, "600" -> Some "ops"
   | ( ( Keeper_connector_names.Server | Keeper_connector_names.Channel
-      | Keeper_connector_names.Role | Keeper_connector_names.Person )
+      | Keeper_connector_names.Role | Keeper_connector_names.Person | Keeper_connector_names.Slack_guest )
     , _ ) -> None
 ;;
 
@@ -61,9 +62,120 @@ let read_json json =
 
 let read ?referenced ?kind () = read_json (message ?kind ?referenced ())
 
-let lines = function
-  | Ok read -> List.map Entry.quoted_text (Context.message_lines ~message_id read)
+let quoted_lines = function
+  | Ok read -> Context.message_lines ~message_id read
   | Error _ -> fail "expected a readable message"
+;;
+
+let lines read = List.map Entry.quoted_text (quoted_lines read)
+
+let test_omitted_reply_media () =
+  let quote fields =
+    let referenced = `Assoc (("author", `Assoc [ "id", `String "5" ]) :: fields) in
+    List.drop 1 (quoted_lines (read ~referenced ()))
+  in
+  let sticker = "sticker_items", `List [ `Assoc [ "name", `String "private sticker" ] ] in
+  let snapshot = "message_snapshots", Yojson.Safe.from_string {|[
+    {"message":{"content":"<@900000000000000009> private text",
+                "attachments":[{"filename":"private.png","url":"https://cdn.example/private"}]}}
+  ]|} in
+  let notice field =
+    match quote [ field ] with
+    | [ Entry.Host_note line ] -> line
+    | _ -> fail "an omitted item alone needs a host notice"
+  in
+  let stickers = notice sticker and forwards = notice snapshot in
+  check bool "the two omissions are distinguishable" true (stickers <> forwards);
+  check (list string) "no sticker name, snapshot text or URL in a notice"
+    [ stickers; forwards ]
+    (List.map Entry.quoted_text
+       (quote [ "sticker_items", `List [ `Assoc [] ]; "message_snapshots", `List [ `Assoc [] ] ]));
+  (match quote [ "content", `String "visible"; sticker; snapshot ] with
+   | [ Entry.Written_by (L.Discord_account "5", "> visible")
+     ; Entry.Host_note a; Entry.Host_note b ] ->
+     check (list string) "omissions accompany visible text" [ stickers; forwards ] [ a; b ]
+   | _ -> fail "keep the text and both omissions");
+  check (list string) "empty arrays mean no omissions"
+    (List.map Entry.quoted_text (quote []))
+    (List.map Entry.quoted_text (quote [ "sticker_items", `List []; "message_snapshots", `List [] ]))
+;;
+
+let test_reply_media_writers () =
+  let quote ?(author = []) fields =
+    let referenced =
+      `Assoc ([ "author", `Assoc (("id", `String "5") :: author)
+              ; "content", `String "https://example.com"
+              ; "embeds", Yojson.Safe.from_string {|[
+                  {"type":"rich","description":"preview\n<@900000000000000009>"}
+                ]|} ] @ fields)
+    in
+    List.drop 1 (quoted_lines (read ~referenced ()))
+  in
+  let files = Yojson.Safe.from_string {|[
+    {"id":"1","filename":"pic.png","description":"caption","url":"https://cdn.example/pic.png"}
+  ]|} in
+  (match quote [ "attachments", files ] with
+   | Entry.Written_by (L.Discord_account "5", "> https://example.com")
+     :: Entry.Host_note _ :: rest ->
+     let display = List.filter_map (function
+       | Entry.Written_by (L.Unknown_writer, line) -> Some line
+       | _ -> None) rest
+     in
+     check (list string) "rich previews and captions have no confirmed writer"
+       [ "> preview"; "> <@900000000000000009>"; "> "; "> caption" ] display
+   | _ -> fail "distinguish authored content from Discord displays");
+  let app lines =
+    match List.rev lines with
+    | Entry.Written_by (L.Bot_app "5", "> <@900000000000000009>")
+      :: Entry.Written_by (L.Bot_app "5", "> preview") :: _ -> ()
+    | _ -> fail "explicit app embeds belong to the app"
+  in
+  app (quote ~author:[ "bot", `Bool true ] []);
+  app (quote [ "webhook_id", `String "7" ])
+;;
+
+let test_components_in_quoted_reply () =
+  let display referenced =
+    match List.drop 1 (quoted_lines (read ~referenced ())) with
+    | Entry.Host_note _ :: lines -> List.map Entry.quoted_text lines
+    | _ -> fail "the host should distinguish the display from the person's text"
+  in
+  let referenced = `Assoc
+      [ "id", `String target_id
+      ; "author", `Assoc [ "id", `String "500000000000000005" ]
+      ; "flags", `Int Discord_message_body.components_v2
+      ; "components", `List [
+          `Assoc [ "type", `Int 10; "content", `String "요약\n다음 줄" ];
+          `Assoc [ "type", `Int 2; "custom_id", `String "hidden" ];
+          `Assoc [ "type", `Int 13; "file", `Assoc [ "attachment_id", `String "1" ] ];
+          `Assoc [ "type", `Int 13; "spoiler", `Bool true; "file", `Assoc [ "attachment_id", `String "2" ] ] ]
+      ; "attachments", Yojson.Safe.from_string {|[
+          {"id":"1","filename":"plan.pdf","description":"회의 자료","url":"https://cdn.example/plan.pdf"},
+          {"id":"2","filename":"hidden.pdf","description":"숨김","url":"https://cdn.example/hidden.pdf"},
+          {"id":"3","filename":"extra.pdf","description":"미표시","url":"https://cdn.example/extra.pdf"}
+        ]|} ]
+  in
+  check (list string) "only exposed captions and filenames accompany the quoted text"
+    [ "> 요약"; "> 다음 줄"; "> "; "> 회의 자료";
+      "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: plan.pdf]" ]
+    (display referenced);
+  let component = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"channel_id":"300000000000000001",
+    "attachments":[],"flags":32768,"components":[{"type":12,"items":[
+      {"media":{"attachment_id":"49","content_type":"image/png",
+        "url":"https://cdn.discordapp.com/attachments/300000000000000001/49/pic.png?hm=temporary"},
+       "description":"저녁 풍경"}]}]
+  }|} in
+  check (list string) "component media quote retains name and text only"
+    [ "> 저녁 풍경"; "> [attached: pic.png]" ] (display component);
+  let referenced = Yojson.Safe.from_string {|{
+    "author":{"id":"500000000000000005"},"attachments":[
+      {"id":"1","filename":"public.png","description":"보임","url":"https://cdn.example/public.png"},
+      {"id":"2","filename":"secret.png","description":"비공개","flags":8,"url":"https://cdn.example/secret.png"}]
+  }|} in
+  check (list string) "a regular attachment spoiler has no quote or filename, but is counted"
+    [ "> 보임"; "> [스포일러로 가린 파일 1개는 읽지 않았습니다]"; "> [attached: public.png]" ]
+    (display referenced)
 ;;
 
 let test_reply_is_quoted_line_by_line () =
@@ -748,14 +860,22 @@ module Inbox = Masc.Keeper_discord_passive_inbox
 
 let ok = function Ok value -> value | Error detail -> fail detail
 
-let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = fun ~content:_ -> ()) ~base_path ~message_id content =
+let try_retain_passive ?(current_owner = fun () -> true) ?(record_attention = Result.ok)
+      ?(confirm_attention = fun () -> Ok ())
+      ~base_path ~message_id content =
   let source = discord_source ~trigger_message_id:message_id in
   let conversation_id =
     match source.conversation_id with
     | Some id -> id
     | None -> fail "Discord source has no conversation"
   in
-  Inbox.retain ~base_path ~keeper_name ~current_owner ~record_attention
+  let attention : Inbox.attention =
+    { author_is_user_message = true
+    ; prepare = (fun ~redact:_ message ~refresh:_ -> record_attention message)
+    ; reauthorize = (fun () -> Ok ())
+    ; confirm = confirm_attention }
+  in
+  Inbox.retain ~base_path ~keeper_name ~current_owner ~attention
     ~conversation_id ~message_id
     ~surface:source.surface ~author_id:"500000000000000005"
     ~display_name:(Some "speaker") ~content
@@ -818,7 +938,7 @@ let admit_in_child ~base_path mode =
     Unix.create_process exe [| exe; "--passive-inbox-fixture"; base_path; mode |]
       Unix.stdin Unix.stdout Unix.stderr
   in
-  match Unix.waitpid [] pid with
+  match Safe_ops.waitpid_nointr pid with
   | _, Unix.WEXITED 0 -> ()
   | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
     fail "passive inbox fixture process failed"
@@ -869,19 +989,56 @@ let test_purge_removes_retained_receipts () =
       (List.length (Store.load ~base_dir:base_path ~keeper_name)))
 ;;
 
+let test_passive_requires_original_attention () =
+  with_transcript "discord-passive-attention" (fun base_path ->
+    let admit = try_retain_passive ~base_path ~message_id:"102" in
+    let stale = admit ~current_owner:(fun () -> false)
+        ~record_attention:(fun _ -> fail "a stale owner attempted admission") "stale" in
+    check bool "a stale owner cannot claim attention" true (Result.is_error stale);
+    let refused = admit ~record_attention:(fun _ -> Error (Inbox.Incompatible "wrong route")) "retry" in
+    check bool "the attention failure is returned" true (Result.is_error refused);
+    check (list string) "no durable or waiting payload without attention" []
+      (ok (Inbox.pending_keepers ~base_path));
+    let surface = Masc.Surface_ref.Discord
+        { guild_id = Some "100"; channel_id; channel_name = Some "original room"
+        ; parent_channel_id = None; thread_id = None } in
+    let record_attention _ =
+      Ok { Inbox.surface; display_name = Some "first speaker"; content = "first body" }
+    in
+    ignore (ok (admit ~record_attention "edited body") : Inbox.receipt);
+    ok (Inbox.replay ~base_path ~keeper_name ~scope:All);
+    match Store.load ~base_dir:base_path ~keeper_name with
+    | [stored] ->
+      check string "the first body reached the transcript" "first body" stored.content;
+      check bool "the first room was retained" true (stored.surface = Some surface);
+      check (option string) "the first speaker was retained" (Some "first speaker")
+        (Option.bind stored.speaker (fun speaker -> speaker.speaker_name))
+    | _ -> fail "expected a single passive message")
+;;
+
 let test_admission_retries_after_storage_recovers () =
   with_transcript "discord-passive-admission-retry" (fun base_path ->
     let inbox = Inbox.For_testing.path ~base_path in
     Fs_compat.mkdir_p inbox;
     let attention = ref [] in
-    let admit text = try_retain_passive ~base_path ~message_id:"102"
-        ~record_attention:(fun ~content -> attention := content :: !attention) text in
+    let record_attention (message : Inbox.message) =
+      attention := message.content :: !attention;
+      Ok message
+    in
+    let admit text = try_retain_passive ~base_path ~message_id:"102" ~record_attention text in
     check bool "the unavailable database cannot confirm admission" true
       (Result.is_error (admit "original payload"));
     check bool "a duplicate cannot confirm it either" true
       (Result.is_error (admit "different duplicate"));
     check (list string) "attention recorded once while SQLite is unavailable" ["original payload"] !attention;
     Unix.rmdir inbox;
+    let refused =
+      try_retain_passive ~base_path ~message_id:"102"
+        ~record_attention:(fun _ -> fail "a waiting message was readmitted")
+        ~confirm_attention:(fun () -> Error "original no longer matches") "mismatched retry"
+    in
+    check bool "a waiting receipt requires confirmation" true (Result.is_error refused);
+    check bool "failed confirmation leaves the receipt unstored" false (Sys.file_exists inbox);
     check (list string) "maintenance discovers the unstored message" [keeper_name]
       (ok (Inbox.pending_keepers ~base_path));
     ok (Inbox.replay ~base_path ~keeper_name ~scope:(Before { conversation_id; trigger_message_id = "101" }));
@@ -983,6 +1140,7 @@ let test_only_a_succeeded_operation_counts_as_read () =
   let failure =
     { Keeper_chat_operation.kind = Keeper_chat_operation.Delivery_failed
     ; detail = "the reply was written and not delivered"
+    ; issue = None
     ; outcome_ref = None
     }
   in
@@ -1053,6 +1211,108 @@ let test_a_channel_name_cannot_open_a_host_line () =
                                        && not (String.starts_with ~prefix:(host ^ "channel_name:") line))
                 lines))
       [ "\n"; "\r\n"; "\r"; "\x0b"; "\x0c"; "\xc2\x85"; "\xe2\x80\xa8"; "\xe2\x80\xa9" ])
+;;
+
+let test_connector_replay_uses_the_accepted_files () =
+  let module Payload = Masc.Keeper_chat_operation_payload in
+  let module Contract = Masc.Keeper_invocation_contract in
+  let module Stream = Server_routes_http_keeper_stream in
+  with_transcript "discord-accepted-attachments" (fun base_path ->
+    with_env "DISCORD_BOT_TOKEN" "" @@ fun () ->
+    Adopted_workspace.with_adopted (Some base_path) @@ fun () ->
+    Eio_main.run @@ fun env ->
+    let request = "kmsg-accepted-files" in
+    let operation_id = ok (Keeper_chat_operation.Operation_id.of_string request) in
+    let original = discord_source_json ~trigger_message_id:"200" () in
+    let source = ok (Payload.source_of_json original) in
+    let old_secret = "masked-on-first-delivery" and later_secret = "masked-on-replay" in
+    let input = Payload.input_to_json ~message:("unprojected operation caption " ^ old_secret)
+        ~user_blocks:[] ~turn_instructions:None ~surface_context:None ~attachments:[] in
+    let replay admissions =
+      Stream.For_testing.connector_turn_payload ~base_path ~keeper_name
+        ~operation_id ~clock:(Eio.Stdenv.clock env) ~received_at:1_766_000_000.
+        ~source:(ok (Payload.with_connector_attachments ~source:original admissions)) ~input
+    in
+    let admitted = Payload.discord_files [ "201"; "202" ] in
+    let read () =
+      match replay admitted with
+      | Ok (payload, Store.Already_persisted_upstream) -> payload
+      | Ok (_, Store.Needs_append) -> fail "replay would append another user row"
+      | Error (_, detail) -> fail detail
+    in
+    let unavailable = function
+      | Error (Keeper_chat_operation.Store_unavailable, detail) ->
+        check bool "no private store path" false (Astring.String.is_infix ~affix:base_path detail)
+      | Error (_, detail) -> failf "wrong failure kind: %s" detail
+      | Ok _ -> fail "the accepted files must be available and admitted"
+    in
+    let store = Attachment_store.create ~base_path in
+    let put name bytes =
+      match Attachment_store.put ~origin:Connector_inbound ~created_by:"500000000000000005"
+              ~retention:Durable ~filename:"earlier-upload" store ~bytes with
+      | Error e -> fail (Attachment_store.put_error_to_string e)
+      | Ok meta -> Masc.Keeper_chat_attachment.of_meta ~name:(Some name) meta, meta
+    in
+    let secret_dir = Filename.concat
+      (Masc.Keeper_secret_projection.secret_root ~base_path ~keeper_name) "env" in
+    Fs_compat.mkdir_p secret_dir;
+    let set_secret value =
+      Out_channel.with_open_text (Filename.concat secret_dir "TOKEN")
+        (fun file -> output_string file value)
+    in
+    set_secret old_secret;
+    (match replay admitted with
+     | Ok (fresh, Store.Needs_append) ->
+       check bool "first delivery masks the caption without appending" false
+         (Astring.String.is_infix ~affix:old_secret (Contract.direct_message_prompt fresh.direct_message))
+     | Ok (_, Store.Already_persisted_upstream) -> fail "prematurely accepted the user message"
+     | Error (_, detail) -> fail detail);
+    check int "no user row before the writer runs" 0
+      (List.length (Store.load ~base_dir:base_path ~keeper_name));
+    let title = old_secret ^ "-" ^ later_secret in
+    let clip = "\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom" ^ String.make 16 '\x00' in
+    let video, video_meta = put "recording.mp4" clip in
+    let document, document_meta = put (title ^ ".txt") "document contents" in
+    let content, attachments = Store.project_user_input ~base_dir:base_path ~keeper_name
+        ~content:("caption " ^ title) ~attachments:[ video; document ] in
+    let contains secret = Astring.String.is_infix ~affix:secret in
+    let contains_secret secret text files =
+      contains secret text ||
+      List.exists (fun (file : Store.attachment) -> contains secret file.name) files
+    in
+    check bool "initial caption and names use the writer's policy" false
+      (contains_secret old_secret content attachments);
+    check bool "a later secret was not yet private" true
+      (contains_secret later_secret content attachments);
+    ignore (ok (Store.append_user_message_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(operation request) ~content ~attachments ~surface:source.surface
+      ~conversation_id ~external_message_id:"200" ()));
+    let first = read () in
+    check string "replay uses the accepted caption" content first.message;
+    check bool "the accepted names and order reach the request" true (attachments = first.attachments);
+    check bool "the accepted caption reaches the prompt" true
+      (contains content (Contract.direct_message_prompt first.direct_message));
+    check bool "the stored media reach the model" true
+      (Option.is_some (Contract.direct_message_user_agent_core_blocks first.direct_message));
+    unavailable (replay
+      [ Payload.Discord_file { attachment_id = "201"; scope = Image_only }
+      ; Payload.Discord_file { attachment_id = "202"; scope = Supported_file } ]);
+    set_secret later_secret;
+    let rotated = read () in
+    List.iter (fun secret ->
+      check bool "no previously or currently masked value is exposed" false
+        (contains_secret secret rotated.message rotated.attachments)) [ old_secret; later_secret ];
+    let remove (meta : Attachment_store.meta) =
+      let blobs = Filename.concat (Attachment_store.root_dir store) "blobs" in
+      Sys.remove (Filename.concat (Filename.concat blobs (String.sub meta.sha256 0 2)) meta.sha256)
+    in
+    remove video_meta;
+    unavailable (replay admitted);
+    ignore (put "recording.mp4" clip);
+    ignore (read ());
+    remove document_meta;
+    unavailable (replay admitted);
+    check int "one accepted user row" 1 (List.length (Store.load ~base_dir:base_path ~keeper_name)))
 ;;
 
 let test_the_operation_prompt_carries_the_quote () =
@@ -1161,7 +1421,10 @@ let () =
   run
     "discord turn context"
     [ ( "reply"
-      , [ test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
+      , [ test_case "components in a quoted reply" `Quick test_components_in_quoted_reply
+        ; test_case "quoted sticker and forward omissions" `Quick test_omitted_reply_media
+        ; test_case "quoted display writers" `Quick test_reply_media_writers
+        ; test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
         ; test_case "quoted lines carry their writers" `Quick
             test_quoted_lines_carry_their_writers
         ; test_case "reply to the bot account" `Quick
@@ -1174,6 +1437,8 @@ let () =
         ; test_case "different message refused" `Quick test_a_different_message_is_refused
         ] )
     ; "mentions", [ test_case "ids kept" `Quick test_mentions_carry_their_ids ]
+    ; "attachments", [ test_case "accepted file replay, redaction and missing bytes" `Quick
+                         test_connector_replay_uses_the_accepted_files ]
     ; ( "passive"
       , [ test_case "quoted as data" `Quick test_passive_rows_are_quoted_as_data
         ; test_case "a reaction is quoted and cannot be typed" `Quick
@@ -1198,6 +1463,8 @@ let () =
         ; test_case "failed batches resume without losing or duplicating payloads" `Quick
             test_failed_batches_resume_without_losing_or_duplicating_payloads
         ; test_case "purge invalidates an unstored admission" `Quick test_purge_invalidates_an_unstored_admission
+        ; test_case "passive retention requires the original attention" `Quick
+            test_passive_requires_original_attention
         ; test_case "admission retries after storage recovers" `Quick test_admission_retries_after_storage_recovers
         ; test_case "passive receipt survives process exit" `Quick
             test_passive_receipt_survives_process_exit

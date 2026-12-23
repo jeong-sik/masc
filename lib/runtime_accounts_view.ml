@@ -12,6 +12,7 @@ type account =
   ; credential_source : Runtime_quota_window.source
   ; runtime_ids : string list
   ; credential_state : Runtime_credential_state.t
+  ; declared_credential : Runtime_standing.declared_credential
   ; providers : provider_ref list
   ; usage : Usage.scope_state
   ; standing : Runtime_standing.standing option

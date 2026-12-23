@@ -68,6 +68,7 @@ the product.
 
 | Suite | Consumer or comparison |
 | --- | --- |
+| [`connector`](connector/) | Slack registration, invitation admission, message routing, grant rechecks, Slack stop and feedback authority, Slack/Discord question controls, Discord document layout, link placement and ordered upload groups, stream pacing, retirement and public effect notices at operation settlement and recovery in `lib/auth`, `lib/gate`, `lib/keeper` and `lib/server`. |
 | [`goal_phase`](goal_phase/) | `lib/goal/goal_phase.ml` |
 | [`sandbox_profile`](sandbox_profile/) | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` |
 | [`task_lifecycle`](task_lifecycle/) | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` |
@@ -119,16 +120,15 @@ the product.
 | [`shadow_comparison`](shadow_comparison/) | `Radio_clock_wire.assess_with_material` replays a recorded candidate before considering the observed choice or its explanations. A timed match also needs the material due in that occurrence. `addons/radio/clock-material.toml` classifies starts for the worker and report. |
 | [`radio_recording`](radio_recording/) | Pure radio recording decision laws (edition compatibility, pure-noise YouTube repair, cross-script channel alias capping, ISRC/preferred-ISRC promotion, `has_isrc` tie-break, and deterministic winner selection) extracted to `lib/radio_recording_laws/radio_recording_laws.{ml,mli}`. |
 | [`group_membership`](group_membership/) | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock |
-| [`outside_text`](outside_text/) | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. [Composition.v](outside_text/Composition.v) connects the admitted sandbox network to Execute writers and their retention across compaction in the same session. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it |
-| [`lane_action`](lane_action/) | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` names each outcome |
+| [`outside_text`](outside_text/) | `lib/outside_text_writer.ml` judges where a writer stands in relation to the turn's principal. `Keeper_tool_approval_registry` uses the same suite to decide whether to claim an answer, wait for verification or look for a timeout. [Composition.v](outside_text/Composition.v) connects the admitted sandbox network to Execute writers and their retention across compaction in the same session. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it |
+| [`lane_action`](lane_action/) | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` uses `worker_status` to report transfers and their results |
 | [`lane_host_progress`](lane_host_progress/) | [The installation loop](../lib/lane_addon/lane_addon_runtime.ml) uses `advance` for events, `take` for dispatch and `refresh_dependents` before reading. A streaming walk owes publication of accepted results until the owner takes them or retires. Only the last read triggers automatic downstream refresh. A worker that can sample batches reads. The [host cycle tests](../test/test_lane_addon_host_cycle.ml) check committed rows and the Patchbay callback with a blocked peer, including a sampling reader joining during a read. Worker acceptance, durable writes and fiber scheduling are outside the proof. |
 | [`patchbay_addon_chain`](patchbay_addon_chain/) | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to |
 | [`trpg_rules`](trpg_rules/) | [TRPG rulesets](#trpg-rulesets) compares the extracted decisions with `rules.py`, `rulesets.py` and `rounds.py` in `addons/trpg-table`. |
 | [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
 | [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
 | [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
-| [`slack_turn_admission`](slack_turn_admission/) | RFC `a-slack-guest-speaks-in-the-keepers-chat-queue` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
-| [`keeper_knowledge`](keeper_knowledge/) | `lib/keeper_knowledge/keeper_knowledge.ml` decides with the extraction what an answer changes, and `keeper_knowledge_store.ml` keeps the result in one SQLite file per Keeper. The server does not open the file before [layer 5 of the RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md#7-단계와-확인). |
+| [`slack_turn_admission`](slack_turn_admission/) | RFC `connector-requests-and-human-approval` §3.4: whether a direct chat turn runs, and as whom, judged per Keeper kind from the writer the access judgment reads when the turn starts, extracted to `lib/keeper/slack_turn_admission_laws.{ml,mli}`. The suite also writes down the tables it replaces and proves which cells change. |
 
 ### Keeper fork
 
@@ -323,88 +323,6 @@ keep them:
 The suite proves safety, not progress. A claim of an old lifetime stays
 until its branch is done, so a current main turn can wait for it. Taking
 each row to `J` is the runner's job.
-
-### Keeper knowledge
-
-`proofs/keeper_knowledge` models what a Keeper keeps in long-term memory,
-when an item stops applying, and what a turn receives
-([knowledge RFC](../docs/rfc/RFC-a-keeper-keeps-knowledge-until-its-source-ends.md)).
-The extraction is private to `lib/keeper_knowledge`, which offers
-`commit_answer`, `recall`, `valid` and `in_effect` with names in place of
-numbers. `test_keeper_knowledge_store` gives random answers to the SQLite
-store and to `Keeper_knowledge.commit`, which runs the extraction on the
-whole store in memory, and compares the two after each.
-[Lifecycle composition](keeper_knowledge/Composition.v) connects recall to
-the decisions that complete, return or cancel a Task and reopen a Goal.
-It assumes the host uses the resulting state for the right source. A
-reopened Goal still needs an active item, an admitted audience and enough
-room for its bound items.
-
-The same source read governs a whole answer. `closed_answer` lifts the
-single-operation write rule through every committed operation. If the
-source ended or cannot be read, every active item bound to it after the
-answer already existed unchanged before it. This permits retraction.
-The statement assumes the same source snapshot throughout the answer.
-The following inputs come from the host.
-
-- `src` reports what the store that owns each source says now. A Task in
-  Done or Cancelled, a Goal in Completed or Dropped, and a deleted source
-  read as `Ended`. A failed read reads as `Unreadable`.
-- The question builder marks each evidence unit with the one actor it was
-  private to, or none, and lists each row once. A question holds one
-  actor's private material at most: `writes_within_question` says a write
-  from such a question is scoped to that actor, `shared_turn_unchanged`
-  says the answer changes nothing a turn heard by anyone else receives,
-  and `two_actors_write_nothing` says a question with two actors'
-  material writes nothing. The writer copies each mark onto the
-  item's evidence, so the stored item carries its own privacy and the
-  reader asks nothing else.
-- `heard_by` is `Alone_with a` only when `a` is the one person who can see
-  the turn.
-- The host renders an item to `kbytes` bytes and gives each new item the
-  store's `next_id`. Ids are not reused.
-- One writer applies one answer at a time, and a commit is durable before
-  the next question is built. The theorems hold for the states this serial
-  run reaches. An answer commits whole or not at all
-  (`answer_all_or_nothing`); a refused answer leaves the read position, so
-  the host asks again.
-- `ranked` comes from a search engine and may name any id, in any order,
-  any number of times. `recall` keeps the first occurrence of each id and
-  drops unknown ids and items that are not in effect. The search engine
-  decides which non-core items are offered and in what order, never the
-  core.
-- The question builder decides what goes into `shown` and `units`.
-  `only_shown_changes` and `evidence_from_question` say the writer uses
-  nothing outside them, not that the model was shown enough.
-- The store reads for one answer the items its question shows and the
-  items of every core, not the whole file. `answer_needs_part` says the
-  refusals, the new items and the changed items are then those of the whole
-  store. `core_must_be_read` shows an answer that takes the core over its
-  capacity when the core is left out as well.
-- A question's units are every row after the read position up to `upto`.
-  Nothing in the writer checks that a question skipped no row.
-- Callers pass nonnegative integers; nothing in the extraction checks it.
-  `apply_op`, `run` and `resolve` skip the strict checks when called
-  directly, so callers use `commit_answer`, `recall`, `valid` and
-  `in_effect`.
-
-Each writer check is needed. `shown_guard_needed`, `evidence_guard_needed`,
-`active_guard_needed`, `source_guard_needed`, `privacy_guard_needed` and
-`capacity_guard_needed` each turn one check off and break a theorem the
-strict writer keeps.
-
-Only `Retract` ignores the state of an item's source. `Merge` needs every
-item it replaces to have an open source (`merge_targets_open`), so a merge
-cannot carry knowledge past the end of its source.
-
-Capacity is not part of `valid`, so lowering a capacity never stops a store
-from opening. `core_step` says no step grows a core past both its capacity
-and its size before the step, and `retract_not_full` says a retraction is
-never refused for capacity. `recall_bounded` assumes the core already fits
-its capacities.
-
-The suite proves safety, not quality. Whether the model proposes the right
-operations is measured by the RFC's evaluation contract.
 
 ### Verification reports
 

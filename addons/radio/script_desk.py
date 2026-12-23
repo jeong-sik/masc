@@ -21,8 +21,8 @@ import airplay
 import reserve_desk
 from inputs import NoAirtime, Refusal, SpeechUnavailable, fields
 from models import (
-    AIR_TICK_SECONDS, LIVE_QUEUE, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue, PlaybackMode,
-    QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, LIVE_QUEUE, PRIVATE_NOTE_MAX, AskState, Delivery, NewsroomKind, NewsroomStatus, PanelQueue,
+    PlaybackMode, QueueRemoval, ReplyDecision, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import active_sources, selected_article
@@ -804,8 +804,6 @@ class ScriptDesk:
                 raise ValueError("The delivery does not identify a current script revision")
             script_id = authorized
         if script_id is not None:
-            if before is not None or include_closed:
-                raise ValueError("Use before and include_closed only for the list")
             row = self._get(script_id)
             if channel is not None and channel != row["channel"]:
                 raise ValueError("Script belongs to another channel")
@@ -1347,7 +1345,7 @@ class ScriptDesk:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:
                 raise ValueError("A private break_note requires a song introduction")
-            note = plain(break_note, 600) if break_note is not None else copy.get("break_note")
+            note = plain(break_note, PRIVATE_NOTE_MAX) if break_note is not None else copy.get("break_note")
             # A presenter can first designate the original during revision.
             # Keep an omitted choice distinct from an explicit refusal of music.
             prior = copy.get("allow_station_music")
@@ -1938,7 +1936,7 @@ class ScriptDesk:
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             self._reviewed_origin(row, submitted, actor, now)
-            note = plain(feedback, 600) if feedback is not None else None
+            note = plain(feedback, PRIVATE_NOTE_MAX) if feedback is not None else None
             self._check_panel_feedback(submitted, note or row["feedback"])
             expected = submitted.get("excerpt_id") if verdict == Verdict.APPROVE else None
             if verified_excerpt_id != expected:

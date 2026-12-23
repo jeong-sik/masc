@@ -7,12 +7,15 @@ round's picture came to by the lines read by then (frames.py, watch.py)."""
 from __future__ import annotations
 
 import http.client
+import errno
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 from typing import Any
 import unittest
+from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 sys.path.insert(0, str(PACKAGE))
@@ -261,6 +264,36 @@ class Pictures(unittest.TestCase):
         self.assertEqual((table.table().campaign_id != old.campaign_id, table.outputs()), (True, ["narrate"]))
         self.assertFalse(table.flow.deliver(late, answered(DRAWN), 9.0))
 
+    def test_unconfirmed_late_picture_cannot_disappear_from_the_host_on_recovery(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        ended = table.flow.end(6.0)
+        assert not isinstance(ended, Refused)
+        table.flow.write(ended)
+        request = str(table.request(pictures.OUTPUT)["request_id"])
+        opened = table.flow.open("next", "다음", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0)
+        assert not isinstance(opened, Refused)
+        table.flow.write(opened)
+        previous = table.flow.campaigns.log(1).path.stat()
+        sync = os.fsync
+
+        def fail(fd):
+            now = os.fstat(fd)
+            if os.path.samestat(previous, now) and now.st_size > previous.st_size:
+                raise OSError(errno.EIO, "earlier campaign cannot sync")
+            return sync(fd)
+
+        with patch("os.fsync", fail):
+            with self.assertRaises(OSError):
+                table.flow.deliver(request, answered(DRAWN), 8.0)
+            self.assertGreater(table.flow.campaigns.log(1).path.stat().st_size, previous.st_size)
+            for flow in (table.flow, Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)):
+                with self.subTest(restarted=flow is not table.flow), self.assertRaises(OSError):
+                    flow.listing()
+        self.assertEqual(table.outputs(), ["narrate"])
+        self.assertFalse(table.flow.deliver(request, answered(DRAWN), 9.0))
+        self.assertEqual(sum(isinstance(item, e.PictureDrawn) for item in Campaigns(self.state).log(1).read()), 1)
+
     def test_an_earlier_campaigns_picture_comes_before_the_next_ones(self):
         table = Harness(self.state)
         table.narrate(written())
@@ -374,7 +407,7 @@ class Screen(unittest.TestCase):
 
     def test_a_frame_names_the_round_of_its_scenes_picture_and_none_in_a_campaign_that_draws_none(self):
         table = Harness(self.state)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         self.assertEqual([frame["picture"] for frame in self.read(frames).frames], [{"round": None}])
         table.narrate(written())
         table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
@@ -383,11 +416,11 @@ class Screen(unittest.TestCase):
                          [{"round": 1}, {"round": 1}, {"round": 2}])
         plain = Path(self.temp.name) / "plain"
         Harness(plain, pictures=False).narrate(written())
-        self.assertEqual({str(frame["picture"]) for frame in self.read(Frames(plain, "t")).frames}, {"None"})
+        self.assertEqual({str(frame["picture"]) for frame in self.read(Frames(Campaigns(plain), "t")).frames}, {"None"})
 
     def test_a_picture_that_comes_after_the_next_scene_is_still_the_picture_of_its_own(self):
         table = Harness(self.state)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         table.narrate(written())
         edition = self.read(frames).edition
         self.assertEqual(frames.picture(edition, 1), Drawing())
@@ -412,7 +445,7 @@ class Screen(unittest.TestCase):
         opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
         assert not isinstance(opened, Refused)
         table.flow.write(opened)
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         first = self.read(frames, 1)
         self.assertEqual(frames.picture(first.edition, 1), Drawing())
         # The replay of campaign 1 is kept while the picture is drawn; its log gains the answer.
@@ -425,7 +458,7 @@ class Screen(unittest.TestCase):
     def test_the_screen_answers_a_rounds_picture_by_the_edition_its_frames_came_in(self):
         table = Harness(self.state)
         table.narrate(written())
-        frames = Frames(self.state, "t")
+        frames = Frames(Campaigns(self.state), "t")
         edition = self.read(frames).edition
         watch = Watch(frames, 0, lambda: 100.0)
         watch.start()

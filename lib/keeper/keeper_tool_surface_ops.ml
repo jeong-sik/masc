@@ -1136,25 +1136,6 @@ let operation_reference_arg args =
   Result.map_error invalid_operation_input (operation_reference_of_json args)
 ;;
 
-let operation_target_arg args =
-  match args with
-  | `Assoc [ ("target", target) ] ->
-    Keeper_invocation_contract.target_of_json target
-    |> Result.map Keeper_invocation_contract.target_name_of_target
-    |> Result.map_error (fun error ->
-      `Assoc
-        [ "error", `String Keeper_chat_public_error.(code Invalid_input)
-        ; "message",
-          `String (Keeper_invocation_contract.request_error_to_string error)
-        ])
-  | _ ->
-    Error
-      (`Assoc
-         [ "error", `String Keeper_chat_public_error.(code Invalid_input)
-         ; "message", `String "operation list requires exactly target"
-         ])
-;;
-
 let owner_command_error_data error =
   let class_ =
     match error with
@@ -1510,47 +1491,6 @@ let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~cal
           tool_result_ok_data (Keeper_owner.Chat_operation.to_json operation)))
 ;;
 
-(* The list keeps each operation's input because it is how the caller tells its
-   own queued operations apart. The status reply names one operation the caller
-   already chose, so it leaves the input out. *)
-let keeper_delegate_list_body ?judged_keeper ~(config : Workspace.config) ~caller args =
-  let args =
-    match judged_keeper with
-    | Some k -> Keeper_tool_access.with_judged_keeper_arg ~argument:"target" ~keeper_name:k args
-    | None -> args
-  in
-  match operation_target_arg args with
-  | Error json -> tool_result_error_data ~class_:Tool_result.Policy_rejection json
-  | Ok keeper_name ->
-    (match
-       Keeper_owner_registry.list_queued_operations
-         ~base_path:config.base_path
-         ~keeper_name
-         ~after_sequence:None
-         ~limit:100
-     with
-     | Error error -> owner_command_error_result error
-     | Ok operations ->
-       let rec owned acc = function
-         | [] -> Ok (List.rev acc)
-         | operation :: rest ->
-           (match Keeper_delegate_own_operation.is_submitted_by ~caller operation with
-            | Error detail -> Error detail
-            | Ok false -> owned acc rest
-            | Ok true ->
-              owned
-                (Keeper_owner.Chat_operation.to_json operation :: acc)
-                rest)
-       in
-       (match owned [] operations with
-        | Ok operations -> tool_result_ok_data (`List operations)
-        | Error detail ->
-          tool_result_error_data ~class_:Tool_result.Dependency_unavailable
-            (`Assoc
-               [ "error", `String Keeper_chat_public_error.(code Store_unreadable)
-               ; "message", `String detail
-               ])))
-;;
 let complete_keeper_msg_stream_result : Turn.dispatch -> Turn.dispatch = function
   | Turn.Turn_failed _ as dispatch -> dispatch
   | Turn.Turn_settled { result; _ } as dispatch when not (tool_result_success result) ->
@@ -1575,6 +1515,7 @@ let handle_keeper_msg_stream_admitted
       ?on_tool_result_ready
       ?approval_gate
       ?continuation_channel
+      ~chat_writer
       ctx
       message
   =
@@ -1614,6 +1555,7 @@ let handle_keeper_msg_stream_admitted
       ?approval_gate
       ?event_bus
       ?continuation_channel
+      ~chat_writer
       ctx
       message
     |> complete_keeper_msg_stream_result

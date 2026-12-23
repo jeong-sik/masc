@@ -221,7 +221,6 @@ let create_with_descriptors_policy
       | Keeper_tool_descriptor.Tool_masc_fusion_decision
       | Keeper_tool_descriptor.Tool_masc_file_dispatch
       | Keeper_tool_descriptor.Tool_masc_wiki_dispatch
-      | Keeper_tool_descriptor.Tool_masc_local_runtime_dispatch
       | Keeper_tool_descriptor.Tool_analyze_image | Keeper_tool_descriptor.Tool_read_image | Keeper_tool_descriptor.Tool_generate_image
       | Keeper_tool_descriptor.Tool_music_render -> None
   in

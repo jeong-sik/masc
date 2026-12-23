@@ -682,14 +682,16 @@ let test_discord_surface_read_remains_available_during_inbox_failure () =
       in
       let retain message_id content =
         Inbox.retain ~base_path ~keeper_name:meta.name ~current_owner:(fun () -> true)
-          ~record_attention:(fun ~content:_ -> ())
+          ~attention:{ author_is_user_message = true; prepare = (fun ~redact:_ message ~refresh:_ -> Ok message)
+                     ; reauthorize = (fun () -> Ok ()); confirm = (fun () -> Ok ()) }
           ~conversation_id ~message_id ~surface ~author_id:"500000000000000005"
           ~display_name:None ~content
       in
       let handled () =
         let result =
           Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-            ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
+            ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
+            ~args:(`Assoc [ "surface", `String "discord"; "mode", `String "local" ])
         in
         (match result.disposition with
          | Tool_result.Completed () -> ()
@@ -790,7 +792,7 @@ let test_discord_surface_read_channel_selection_causes () =
       let path = discord_bindings_file ~base_path:config.base_path in
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~principal:Outside_text_laws.Nobody
+          ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
           ~args:(`Assoc (("surface", `String "discord") :: ("mode", `String "channel") :: fields))
       in
       let check_failure label fields expected_code expected_class =
@@ -834,7 +836,8 @@ let test_slack_thread_read_refuses_bad_input_before_any_io () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let run fields =
         Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
-          ~config ~meta ~principal:Outside_text_laws.Nobody ~args:(`Assoc (("mode", `String "thread") :: fields))
+          ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
+          ~args:(`Assoc (("mode", `String "thread") :: fields))
       in
       let check_refused label fields =
         let result = run fields in
@@ -866,7 +869,8 @@ let test_emoji_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal surface =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta ~principal:Outside_text_laws.Nobody
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+            ~continuation_channel:None ~config ~meta ~principal:Outside_text_laws.Nobody
             ~args:
               (`Assoc [ "mode", `String "emojis"; "surface", `String surface; "query", `Int 1 ])
         in
@@ -886,7 +890,8 @@ let test_messages_read_goes_to_the_surface_it_names () =
     (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
       let refusal fields =
         let result =
-          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome ~config ~meta
+          Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+            ~continuation_channel:None ~config ~meta
             ~principal:Outside_text_laws.Nobody
             ~args:(`Assoc (("mode", `String "messages") :: fields))
         in
@@ -915,6 +920,7 @@ let test_slack_thread_read_rest_errors_map_to_codes () =
       , "external_service_unavailable" )
     ; "HTTP 429", Rest.Http_status { code = 429; body = "" }, "rate_limited"
     ; "HTTP 500", Rest.Http_status { code = 500; body = "" }, "external_service_unavailable"
+    ; "access withdrawn", Rest.Delivery_withdrawn, "precondition_failed"
     ; "Slack refusal", Rest.refusal_of_code "not_in_channel", "precondition_failed"
     ; "unusable response", Rest.Other "body", "internal_error"
     ]
@@ -7773,12 +7779,6 @@ let test_metric_observation_through_dispatch () =
          | None -> fail "metric producer returned no data"
          | Some data -> data in
        let open Yojson.Safe.Util in
-       let missing = success_data "masc_agent_fitness" in
-       let row = missing |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "missing named observation lost its exact row" in
-       check string "unobserved exact identity" name (row |> member "agent_id" |> to_string);
-       check bool "missing observation keeps both nested values null" true
-         (member "metrics" row = `Null && member "components" row = `Null);
        let missing_metrics = invoke "masc_get_metrics" in
        check bool "missing metrics is a tool failure, not a success-schema value" true
          (outcome_label missing_metrics.KTE.disposition <> "success");
@@ -7791,13 +7791,7 @@ let test_metric_observation_through_dispatch () =
        check int "actual pending observation emitted" 1 (observed |> member "record_count" |> to_int);
        List.iter (fun field -> check bool (field ^ " remains null without an outcome") true
          (member field observed = `Null))
-         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ];
-       let fitness = success_data "masc_agent_fitness" in
-       let row = fitness |> member "agents" |> to_list |> function
-         | [ row ] -> row | _ -> fail "observed named pool changed cardinality" in
-       check bool "recorded fitness uses an object rather than missing observation" true
-         (match member "metrics" row, member "components" row with
-          | `Assoc _, `Assoc _ -> true | _ -> false))
+         [ "avg_completion_time_s"; "task_success_rate"; "error_rate"; "handoff_task_success_rate" ])
 ;;
 
 let test_native_filesystem_approval_preserves_producer_boundary () =
@@ -7990,7 +7984,7 @@ max-context = 400000
         ~config:native_config ()) in
   run, capture, executions
 
-let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?(one_shot=false) ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
+let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_producer=false) ?(source_unavailable=false) ?(retention_rollover=false) ?(advance_native=false) ?(recover_binding=false) ?(recover_retention=false) ?one_shot ?(native_output_rejected=false) ?(native_resume_refused=false) ?(native_blocks=false) ?(native=false) ?(checkpoint_failure=false) ?(runtime_failure=false) ?(binding_failure=false) decision () =
   with_exec_fixture ~process:native ~bind_eio_context:native "direct_gate_current_history"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
       let require label = function Ok value -> value | Error _ -> fail (label ^ " failed") in
@@ -8013,13 +8007,22 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       check bool "non-Gate errors do not require a fabricated producer receipt" false
         (Gate.suspend ~source:(Error "no checkpoint was produced") ~config ~keeper_name ~operation_id
           ~session_dir:"unused-with-no-gate" ~session_id:"unused-with-no-gate" ~approval_ids:[] () |> require "no Gate transition");
+      let human_review = match one_shot with Some `Human_review -> true | Some `Ordinary | None -> false in
+      let one_shot = Option.is_some one_shot in
+      let operation = if human_review then Masc.Keeper_gate.outside_text_gate_operation else "unreplayed_operation" in
       let one_shot_request : Masc.Keeper_gate.request =
-        {keeper_name; operation="unreplayed_operation"; call_summary=None;
+        {keeper_name; operation; call_summary=None;
          input=`Assoc ["message", `String "Exact one-shot input"];
          base_path; sandbox_profile=None; causal_context=None; task_id=None;
          continuation_channel=None} in
+      let request_review () =
+        let authorize ~reviewer ~approved_input =
+          if String.equal reviewer "reviewer" && Yojson.Safe.equal approved_input one_shot_request.input
+          then Masc.Keeper_gate.Eligible else Masc.Keeper_gate.Ineligible in
+        Masc.Keeper_gate.decide_human ~authorize one_shot_request |> require "request human review" in
       let deferred = if one_shot then (
-        let decision = Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
+        let decision = if human_review then request_review ()
+          else Masc.Keeper_gate.decide ~keeper_always_allow:false one_shot_request in
         match decision with
         | Masc.Keeper_gate.Deferred {approval_id; _} ->
           Masc.Keeper_tool_execution.deferred_external_effect_data ~approval_id
@@ -8203,8 +8206,14 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
       if not recover_retention && not recover_binding then (
         check bool "no resolution invented" true
           ((Masc.Keeper_owner.claim_next_operation owner |> require "still pending") = None);
-        Masc.Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id ~decision
-          ~source:Keeper_approval_queue_rules_types.Auto_judge () |> require "authoritative resolution" |> ignore)
+        (if human_review then
+           let reviewer ~keeper =
+             check string "review names the suspended Keeper" keeper_name keeper;
+             Some (Authz_types.User_id.of_string "reviewer" |> require "reviewer identity") in
+           Masc.Keeper_approval_queue.resolve_as_reviewer ~base_path ~id:approval_id ~decision ~reviewer ()
+         else Masc.Keeper_approval_queue.resolve_with_policy ~base_path ~id:approval_id ~decision
+           ~source:Keeper_approval_queue_rules_types.Auto_judge ())
+        |> require "authoritative resolution" |> ignore)
       else if recover_retention then (
         check bool "confirmed recovery leaves unresolved binding state" true
           ((Registry.direct_gate_binding ~base_path ~keeper_name ~operation_id |> require "reconciled binding") = None);
@@ -8361,7 +8370,7 @@ tools-support = false
               | [] | _ :: _ :: _ -> fail "replay evidence is not singular" in
             let identity, message = Masc.Keeper_gate_replay.approval_input evidence |> require "evidence identity" in
             if native then checkpoint else
-            Masc.Keeper_approval_input_checkpoint.admit ~session_dir ~identity ~message checkpoint |> require "durable model evidence" in
+            Masc.Keeper_approval_input_checkpoint.admit ~keeper_name:meta.name ~session_dir ~identity ~message checkpoint |> require "durable model evidence" in
       (match native_fixture with
        | Some (run, capture, executions) ->
          let check_runtime_selection () =
@@ -8483,9 +8492,16 @@ tools-support = false
            | Error _ -> ()
            | Ok () -> fail "structured input repeating the original was admitted");
          let goal_blocks = if native_blocks then Some (original_blocks @ model.resolution_blocks) else None in
+         let check_review label expected =
+           if human_review then (
+             let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
+               |> require label in
+             check bool label true (delivery.state = expected && delivery.replay_outcome = None)) in
          let resumed = run ~continuation ~goal_blocks ~goal:model.text ~on_transmitted:(fun _ ->
            Gate.observe_native_input ?blocks:goal_blocks ~prepared:model ~config ~user_message:"Finish the original research" admission ~transmitted:model.text
-             |> require "actual native input transmission") () in
+             |> require "actual native input transmission";
+           check_review "transmission leaves the review usable in the resumed turn"
+             Masc.Keeper_approval_queue_result.Resolution_unconsumed) () in
          if native_resume_refused then (
            (* The app-server refuses the resumed Gate input for size (#50398).
               Nothing can carry the continuation, so the operation ends with
@@ -8520,6 +8536,8 @@ tools-support = false
              (Gate.finish_run ~config ~keeper_name ~operation_id admission rejected = rejected))
          else Gate.finish_run ~config ~keeper_name ~operation_id admission (Ok ())
            |> require "settled native replay evidence";
+         check_review "the settled turn closes its unused review without a host replay"
+           Masc.Keeper_approval_queue_result.Resolution_consumed;
          check int "original deferred effect call is never rerun" 1 !executions;
          let requests = In_channel.with_open_bin capture In_channel.input_lines |> List.map Yojson.Safe.from_string in
          let request name = List.filter (fun row -> Yojson.Safe.Util.member "method" row = `String name) requests in
@@ -8575,7 +8593,12 @@ tools-support = false
          | Masc.Keeper_heartbeat_stimulus_intake.Spent_grant_replay_acknowledged -> ()
          | Masc.Keeper_heartbeat_stimulus_intake.Selection_actionable
          | Masc.Keeper_heartbeat_stimulus_intake.Absent_grant_retired _ -> fail "completed Gate requested another model turn");
-      if one_shot then (
+      if human_review then (
+        match request_review () with
+        | Masc.Keeper_gate.Deferred {approval_id=next; reason=Human_requested; _} ->
+          check bool "the next identical call asks for a new review" true (next <> approval_id)
+        | _ -> fail "the next call reused approval from a completed turn")
+      else if one_shot then (
         (match Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
            |> require "one-shot grant after delivery" with
          | {state=Masc.Keeper_approval_queue_result.Resolution_unconsumed; replay_outcome=None; _} -> ()
@@ -9042,7 +9065,9 @@ let () =
       test_case "retention IO repair recovers exact original history before replay" `Quick
         (test_direct_gate_current_history_resume ~checkpoint_failure:true ~recover_retention:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native one-shot approval delivers input and preserves exact grant" `Quick
-        (test_direct_gate_current_history_resume ~native:true ~one_shot:true Keeper_approval_queue_rules_types.Decision.Approve);
+        (test_direct_gate_current_history_resume ~native:true ~one_shot:`Ordinary Keeper_approval_queue_rules_types.Decision.Approve);
+      test_case "native Gate expires an unused human review only when the resumed turn settles" `Quick
+        (test_direct_gate_current_history_resume ~native:true ~one_shot:`Human_review Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "native Gate input settles despite rejected output" `Quick
         (test_direct_gate_current_history_resume ~native:true ~native_output_rejected:true Keeper_approval_queue_rules_types.Decision.Approve);
       test_case "official-client Gate resume refused for input size ends with that refusal" `Quick

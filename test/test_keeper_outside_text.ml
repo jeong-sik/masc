@@ -1,0 +1,722 @@
+open Alcotest
+open Masc
+module L = Outside_text_laws
+module Outside = Keeper_outside_text
+module Gate = Keeper_tool_approval_gate
+module Mode = Keeper_tool_approval_mode
+module Record = Keeper_session_record
+module Registry = Keeper_tool_approval_registry
+module F = Masc_test_rbac_fixture
+
+let keeper_name = "luna"
+let tool_name = "Execute"
+let input = `Assoc ["argv", `List [`String "ls"]; "cwd", `String "."]
+let identity_tool_index = Keeper_identity_tool_index.empty
+let ok = function Ok x -> x | Error detail -> fail detail
+
+let with_session ?(source = fun _ -> None) ?(persist = false) run =
+  Eio_main.run @@ fun env ->
+  let restore = Fs_compat.get_fs_opt () in
+  Fun.protect ~finally:(fun () ->
+    match restore with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  F.with_fixture ~operator_keepers:[keeper_name] @@ fun installation ->
+  let base_path = installation.base_path in
+  let config = Workspace.default_config base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
+  if persist then ok (Keeper_meta_store.replace_snapshot config meta);
+  let session_dir = Keeper_tool_entry.session_dir ~config ~meta in
+  ok (Record.append ~session_dir Started);
+  let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
+  let path = Patchbay_toml.patch_file_path ~config_root ~id:"ask" in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  let write ~enabled =
+    Out_channel.with_open_text path (fun out ->
+      Printf.fprintf out {|[patch]
+name = "Review"
+operator_authority = true
+enabled = %b
+[[outside_text]]
+keeper = %S
+writers = ["web", "bot", "guest"]
+ask = ["runs_code"]
+|} enabled keeper_name)
+  in
+  write ~enabled:true;
+  let continuation = source installation in
+  let restart ?(continuation = continuation) ?(current_task_id = meta.current_task_id)
+      ?before_create () =
+    let meta = { meta with current_task_id } in
+    let chat_writer = lazy (Keeper_chat_writer.of_route ~keeper_name continuation) in
+    Option.iter (fun f -> f (Lazy.force chat_writer)) before_create;
+    Outside.create ~config ~config_root ~meta ~continuation ~chat_writer ~principal:L.Nobody
+  in
+  run ~clock:(Eio.Stdenv.clock env) ~installation ~turn:(restart ()) ~restart ~session_dir ~write
+;;
+
+let invocation () =
+  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"call" ~turn:1
+    ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1
+              ; execution_mode = Agent_core.Tool_contract.Serial }
+    ~completion:Agent_core.Tool_contract.Continue_after_success
+;;
+
+let test_policy () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write ->
+  let check_call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  check bool "no outside writer" true (check_call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Workspace]);
+  check bool "not selected" true (check_call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  let review = match check_call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "a web author must ask" in
+  check bool "the question names the host-observed source" true
+    (String_util.contains_substring (Outside.because review) "docs.example.org");
+  let scope = Outside.scope review in
+  check bool "the queue gets only a binding for the private context" true
+    (match scope with `String _ -> true | _ -> false);
+  let admin = L.Masc_person installation.admin_user_id in
+  check bool "a current manager can review" true (Outside.accepts review admin);
+  check bool "the worker cannot review" false
+    (Outside.accepts review (L.Masc_person installation.worker_user_id));
+  check bool "reading is unaffected" true
+    (Outside.check turn ~identity_tool_index ~tool_name:"Read"
+       ~input:(`Assoc ["file_path", `String "a.ml"]) = Outside.Run);
+  ok (Record.enter ~session_dir [L.Bot_app "another"]);
+  check bool "an arriving writer invalidates a live approval" false (Outside.accepts review admin);
+  (match check_call () with
+   | Ask changed -> check bool "new writers have a different binding" false
+                      (Yojson.Safe.equal scope (Outside.scope changed))
+   | Run | Reject _ -> fail "the updated request needs its own decision");
+  write ~enabled:false;
+  check bool "no lingering policy" true (check_call () = Outside.Run);
+  write ~enabled:true;
+  Sys.remove (Record.path ~session_dir);
+  match check_call () with
+  | Ask _ -> fail "a missing session has no possible reviewer"
+  | Reject _ -> ()
+  | Run -> fail "a missing session cannot clear the rule"
+;;
+
+let check_chat_question ?(before_request = fun call -> call ())
+    ?(before_answer = fun ~registry:_ ~approval_id:_ ~tool_call_id:_ answer -> answer ())
+    ?(accepted = true) ?(timeout_sec = 1.) ~origin ~clock ~(installation : F.t) ~turn () =
+  let base_path = installation.base_path and registry = Registry.create () in
+  let modes = Mode.shared () in
+  let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
+  let before = Mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set before) @@ fun () ->
+  set Mode.Yolo;
+  let publish = function
+    | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+      let answer person =
+        Registry.settle ~base_path ~reviewer:(L.Masc_person person) registry
+          ~keeper_name ~approval_id ~tool_call_id Registry.Approve in
+      check bool "a different person leaves the question pending" false
+        (answer installation.worker_user_id);
+      let settled = before_answer ~registry ~approval_id ~tool_call_id
+          (fun () -> answer installation.admin_user_id) in
+      check bool "only the original current scope can be answered" accepted settled
+    | _ -> ()
+  in
+  let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(Some timeout_sec)
+    ~late_approvals:(Keeper_late_approval.create ()) ~publish ~redact_text:Fun.id in
+  let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
+  let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+  match before_request (fun () -> gate.pre_tool_use ~identity_tool_index event) with
+  | ElicitToolApproval prompt ->
+    let expected = if accepted then Agent_core.Hooks.Approved else Agent_core.Hooks.Denied in
+    check bool "the decision stays with the original question" true
+      (gate.tool_approval { prompt; invocation; tool_name; input } = expected)
+  | _ -> fail "Yolo cannot replace the selected human"
+;;
+
+let grant_admin installation =
+  match F.grant_worker_admin installation with
+  | Ok (_ : Authz_zone.committed) -> ()
+  | Error why -> fail (Authz_zone.error_detail why)
+;;
+
+let with_slack f =
+  let previous = Env_config_slack.connector_state () in
+  Fun.protect ~finally:(fun () ->
+    Slack_apps.set_keeper_apps ~folder_problems:[] [];
+    Env_config_slack.configure_connector previous)
+  @@ fun () ->
+  Env_config_slack.configure_connector Env_config_slack.Enabled;
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  f ()
+;;
+
+let verifying () =
+  Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token = "xoxb-fixture" })
+;;
+
+let hello ~team ~app_id =
+  let bot : Slack_app.bot_identity =
+    { bot_user_id = "U0LUNABOT"; bot_app_id = app_id; team_id = team
+    ; bot_name = None; team_name = None }
+  in
+  ignore (Result.get_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some app_id)))
+;;
+
+let register_owner (installation : F.t) ~team ~owner =
+  let app_id = "A0LUNA" in
+  verifying ();
+  hello ~team ~app_id;
+  ignore (F.register_slack_owner installation ~keeper:keeper_name
+    ~owner:installation.admin_user_id ~team ~user:owner ~app_id)
+;;
+
+let test_slack_observation () =
+  with_slack @@ fun () ->
+  let team = "T0TEAM1" and owner = "U0OWNER" in
+  let source (installation : F.t) =
+    register_owner installation ~team ~owner;
+    let environment = Runtime_account_access.Multi_account_zone installation.zone in
+    let place = Slack_sender_access.Channel { team_id = Some team; channel_id = "C0CHAT" } in
+    let route = ok (Keeper_continuation_channel.slack ~sender_team_id:None
+      ~team_id:(Some team) ~channel_id:"C0CHAT" ~thread_ts:None ~user_id:owner) in
+    match Slack_sender_access.decide_with_registration environment
+            ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:owner ~place with
+    | Linked_and_allowed _, Some reference ->
+      Some (ok (Keeper_continuation_channel.with_slack_registration route reference))
+    | _ -> fail "expected an owner registration"
+  in
+  with_session ~source @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  ok (Record.enter ~session_dir [L.Workspace]);
+  check bool "unmatched observation" true (call () = Outside.Run);
+  ok (Record.enter ~session_dir [L.Web_domain "docs.example.org"]);
+  let review = match call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "the web author still counts"
+  in
+  let admin = L.Masc_person installation.admin_user_id in
+  check bool "review by the registered owner" true (Outside.accepts review admin);
+  F.with_unreadable_zone (fun () ->
+    check bool "an observation keeps its pending review" true
+      (Outside.check_reviewer review admin = Registry.Verification_pending Registry.Authority_snapshot));
+  check bool "the verified owner can answer again" true (Outside.accepts review admin);
+  Slack_apps.set_keeper_apps ~folder_problems:[] [];
+  check bool "the same observation needs the same app" true
+    (Outside.check_reviewer review admin = Registry.Obsolete)
+;;
+
+(* This ordinary Auto question is outside the fixture's runs_code rule. *)
+let check_auto ~origin ~clock ~(installation : F.t) ~turn ~other_task =
+  let module Late = Keeper_late_approval in
+  let tool_name = "keeper_artifact_transfer" in
+  let input = `Assoc ["action", `String "to_storage"; "storage", `String "team"; "path", `String "take.wav"] in
+  let base_path = installation.base_path and registry = Registry.create () in
+  let modes = Mode.shared () in
+  let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
+  let before = Mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set before) @@ fun () ->
+  set Mode.Auto;
+  let late_approvals = Late.create () in
+  let owner = L.Masc_person installation.admin_user_id in
+  let manager = L.Masc_person installation.worker_user_id in
+  let call turn respond =
+    let published = ref None in
+    let publish = function
+      | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; because; _ } ->
+        published := Some (approval_id, tool_call_id, because);
+        let answer ?reviewer decision =
+          Registry.settle ~base_path ?reviewer registry ~keeper_name ~approval_id ~tool_call_id decision in
+        respond answer
+      | _ -> ()
+    in
+    let base = Gate.create ~origin ~registry ~base_path ~keeper_name ~clock ~timeout_sec:(Some 0.02)
+      ~late_approvals ~publish ~redact_text:Fun.id in
+    let gate = Gate.attach base turn ~identity_tool_index and invocation = invocation () in
+    let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+    match gate.pre_tool_use ~identity_tool_index event with
+    | ElicitToolApproval prompt ->
+      let result = gate.tool_approval { prompt; invocation; tool_name; input } in
+      let approval_id, tool_call_id, because =
+        match !published with
+        | Some question -> question
+        | None -> fail "the approval gate ended without asking the registered reviewer"
+      in
+      check string "the public reason stays with Auto" prompt.because because;
+      result, approval_id, tool_call_id
+    | _ -> fail "Auto must ask before publishing to the shared folder"
+  in
+  let decide turn reviewer decision =
+    let result, _, _ = call turn (fun answer ->
+      (match origin with
+       | Gate.Non_slack -> ()
+       | Slack _ ->
+         check bool "no anonymous Slack decision" false (answer Registry.Deny);
+         List.iter (fun rejected ->
+           check bool "a second administrator cannot decide" false (answer ~reviewer:manager rejected))
+           [Registry.Approve; Registry.Deny];
+         check int "only the owner can close the question" 1 (List.length (Registry.pending registry)));
+      check bool "the current reviewer can decide" true (answer ~reviewer decision))
+    in
+    result
+  in
+  match origin with
+  | Gate.Non_slack ->
+    check bool "other channels keep ordinary approval" true
+      (decide turn manager Registry.Approve = Agent_core.Hooks.Approved)
+  | Slack _ ->
+    check bool "owner approval releases the call" true
+      (decide turn owner Registry.Approve = Agent_core.Hooks.Approved);
+    let expired, approval_id, tool_call_id = call turn ignore in
+    check bool "the unanswered question timed out" true (expired = Agent_core.Hooks.Timed_out);
+    check bool "the owner's late decision was saved" true
+      (Late.remember_late late_approvals ~base_path ~keeper_name ~approval_id ~tool_call_id
+         ~actor:"owner" ~reviewer:owner Registry.Approve () = Late.Remembered { tool_name });
+    check bool "an unrelated task asks independently" true
+      (decide other_task owner Registry.Deny = Agent_core.Hooks.Denied);
+    let replay, _, _ = call turn (fun _ ->
+      check int "replay opens no waiter" 0 (List.length (Registry.pending registry))) in
+    check bool "only the original task consumes the answer" true (replay = Agent_core.Hooks.Approved)
+;;
+
+let another_task = Some (ok (Keeper_id.Task_id.of_string "task-0042"))
+
+let test_auto_owner ~rechecking () =
+  with_slack @@ fun () ->
+  let team = "T0TEAM1" and owner = "U0OWNER" in
+  let route (installation : F.t) =
+    let registration = Authz_record.Hash.to_hex (F.slack_owner_link installation ~keeper:keeper_name) in
+    let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0OWNER"
+      ~thread_ts:None ~user_id:owner) in
+    ok (Keeper_continuation_channel.with_slack_registration dm registration)
+  in
+  let source installation =
+    register_owner installation ~team ~owner;
+    grant_admin installation;
+    Some (route installation)
+  in
+  with_session ~source @@ fun ~clock ~installation ~turn ~restart ~session_dir ~write ->
+  write ~enabled:false;
+  ok (Record.enter ~session_dir [L.Slack_account (Some team, owner)]);
+  let turn =
+    if not rechecking then turn
+    else (
+      let before_create writer =
+        check bool "the turn opened for the owner" true
+          (writer = Slack_turn_admission_laws.Allowed installation.admin_user_id);
+        verifying ()
+      in
+      let pending = restart ~before_create () in
+      hello ~team ~app_id:"A0LUNA";
+      pending)
+  in
+  check_auto ~origin:(Gate.origin_of_channel ~keeper_name (route installation))
+    ~clock ~installation ~turn ~other_task:(restart ~current_task_id:another_task ())
+;;
+
+let test_slack_sender () =
+  with_slack @@ fun () ->
+  let team = "T0TEAM1" and user = "U0GUEST1" and owner = "U0OWNER" in
+  let grant (installation : F.t) id =
+    let subject = Authz_slack_guest_event.By_code
+      { owner_link = F.slack_owner_link installation ~keeper:keeper_name
+      ; team_id = Result.get_ok (Authz_types.Slack_team_id.of_string team)
+      ; slack_user_id = Result.get_ok (Authz_types.Slack_user_id.of_string user) } in
+    Authz_slack_guest.grant installation.zone ~author:installation.admin_user_id
+      ~engine_name:(Result.get_ok (Authz_types.Engine_name.of_string keeper_name))
+      ~subject ~draw:(fun () -> id)
+    |> Result.map_error Authz_slack_guest.error_to_string |> ok
+  in
+  let route (installation : F.t) expected =
+    let environment = Runtime_account_access.Multi_account_zone installation.zone in
+    let reference =
+      match Slack_sender_access.decide_with_registration environment
+              ~keeper:keeper_name ~sender_team_id:(Some team) ~sender_user_id:user
+              ~place:(Slack_sender_access.Direct_message (Some team)) with
+      | Guest { grant; _ }, Some reference
+        when Authz_types.Slack_guest_grant_id.equal grant expected -> reference
+      | _ -> fail "the admitted guest needs the current invitation"
+    in
+    let dm = ok (Keeper_continuation_channel.slack_direct_message ~sender_team_id:(Some team)
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0GUEST1"
+      ~thread_ts:None ~user_id:user) in
+    ok (Keeper_continuation_channel.with_slack_registration dm reference)
+  in
+  let original = "slack-grant-first" in
+  let source (installation : F.t) =
+    register_owner installation ~team ~owner;
+    grant_admin installation;
+    Some (route installation (grant installation original))
+  in
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart ~session_dir ~write:_ ->
+  let first = Result.get_ok (Authz_types.Slack_guest_grant_id.of_string original) in
+  let channel = route installation first in
+  let environment = Runtime_account_access.Multi_account_zone installation.zone in
+  check bool "the guest never receives the approval buttons" false
+    (Slack_sender_access.may_post_approval environment ~keeper:keeper_name
+       ~app_workspace:(Some team) channel);
+  ok (Record.enter ~session_dir [L.Slack_account (Some team, owner); L.Slack_account (Some team, user)]);
+  let call () = Outside.check turn ~identity_tool_index ~tool_name ~input in
+  let review = match call () with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "the admitted guest's request needs the registered owner" in
+  let reviewer = L.Masc_person installation.admin_user_id in
+  check bool "the registered owner can review despite earlier messages" true
+    (Outside.accepts review reviewer);
+  check bool "a second administrator cannot decide for the owner" false
+    (Outside.accepts review (L.Masc_person installation.worker_user_id));
+  check bool "the guest cannot approve the request" false
+    (Outside.accepts review (L.Slack_account (Some team, user)));
+  let on_check = ref Fun.id in
+  let observed_origin route =
+    match Gate.origin_of_channel ~keeper_name route with
+    | Non_slack -> fail "the guest's Slack route must be retained"
+    | Slack { registration; authorize } ->
+      Gate.Slack { registration; authorize = (fun () ->
+        let result = authorize () in
+        if not result then !on_check ();
+        result) }
+  in
+  let origin = observed_origin channel in
+  check_auto ~origin ~clock ~installation ~turn ~other_task:(restart ~current_task_id:another_task ());
+  check_chat_question ~origin ~clock ~installation ~turn ();
+  let during_outage ~registry ~approval_id ~tool_call_id answer =
+    F.with_unreadable_zone (fun () ->
+      (match Outside.check (restart ()) ~identity_tool_index ~tool_name ~input with
+       | Reject _ -> ()
+       | Run | Ask _ -> fail "an unreadable zone cannot establish a new sender");
+      check bool "a failed snapshot is distinct from a changed registration" true
+        (Outside.check_reviewer review reviewer = Registry.Verification_pending Registry.Authority_snapshot);
+      List.iter (fun decision ->
+        let actual = Registry.settle_reviewed ~base_path:installation.base_path ~reviewer
+            ~claim:(fun () -> fail "an unreadable zone cannot claim the prompt")
+            registry ~keeper_name ~approval_id ~tool_call_id decision in
+        check bool "the same wait is retryable" true (actual = Registry.Review_pending);
+        check int "an uncertain decision leaves the question open" 1
+          (List.length (Registry.pending registry)))
+        [ Registry.Approve; Registry.Deny ]);
+    answer ()
+  in
+  check_chat_question ~before_answer:during_outage ~origin ~clock ~installation ~turn ();
+  let across_hello ?(replace = Fun.id) run =
+    Eio.Switch.run @@ fun sw ->
+    let checked, signal = Eio.Promise.create () in
+    on_check := (fun () -> if not (Eio.Promise.is_resolved checked) then Eio.Promise.resolve signal ());
+    Fun.protect ~finally:(fun () -> on_check := Fun.id) @@ fun () ->
+    let pending = Eio.Fiber.fork_promise ~sw run in
+    Eio.Fiber.first
+      (fun () -> Eio.Promise.await checked)
+      (fun () -> ignore (Eio.Promise.await_exn pending); fail "the app check was skipped");
+    check bool "the app check did not close the question" false (Eio.Promise.is_resolved pending);
+    replace ();
+    hello ~team ~app_id:"A0LUNA";
+    Eio.Promise.await_exn pending
+  in
+  let before_request call = verifying (); across_hello call in
+  check_chat_question ~before_request ~origin ~clock ~installation ~turn ();
+  let before_answer ~registry ~approval_id ~tool_call_id answer =
+    verifying ();
+    (* Socket Mode owes an ACK. It must neither wait for its own hello
+       nor claim the prompt while its workspace cannot be verified. *)
+    let result = Registry.settle_reviewed ~base_path:installation.base_path
+        ~reviewer:(L.Slack_account (Some team, owner)) registry
+        ~claim:(fun () -> fail "a pending check cannot claim the Slack card")
+        ~keeper_name ~approval_id ~tool_call_id Registry.Approve in
+    check bool "the click can be retried" true (result = Registry.Review_pending);
+    let still_open () =
+      check int "the mutex is free and the question still open" 1
+        (List.length (Registry.pending registry))
+    in
+    still_open ();
+    Eio.Fiber.first (fun () -> ignore (answer ()); fail "a cancelled request cannot settle")
+      (fun () -> Eio.Fiber.yield ());
+    still_open ();
+    across_hello ~replace:still_open answer
+  in
+  check_chat_question ~before_answer ~origin ~clock ~installation ~turn ();
+  let after_timeout ~registry ~approval_id ~tool_call_id answer =
+    verifying ();
+    check bool "a dashboard deadline leaves the answer retryable" true
+      (Registry.settle_reviewed ~base_path:installation.base_path ~reviewer registry
+         ~claim:(fun () -> fail "the check has no verified sender")
+         ~keeper_name ~approval_id ~tool_call_id Registry.Approve = Registry.Review_pending);
+    check int "the request is still pending" 1 (List.length (Registry.pending registry));
+    hello ~team ~app_id:"A0LUNA";
+    answer ()
+  in
+  check_chat_question ~before_answer:after_timeout ~timeout_sec:0.01
+    ~origin ~clock ~installation ~turn ();
+  check bool "the grant is absent from the human question" false
+    (String_util.contains_substring (Outside.because review) original);
+  let scope = Outside.scope review in
+  check bool "the approval exposes only the fingerprint" false
+    (String_util.contains_substring (Yojson.Safe.to_string scope) original);
+  let setup_during_hello () =
+    restart ~before_create:(fun writer ->
+      check bool "the turn already admitted this invitation" true
+        (writer = Slack_turn_admission_laws.Guest);
+      verifying ()) ()
+  in
+  let pending = setup_during_hello () in
+  let checks = ref 0 in
+  let before_review () =
+    incr checks;
+    hello ~team ~app_id:"A0LUNA";
+    Ok ()
+  in
+  (match Outside.check pending ~identity_tool_index ~tool_name ~input ~before_review with
+   | Ask recovered ->
+     check int "wait for the original app once" 1 !checks;
+     check bool "the retry kept the exact invitation in its scope" true
+       (Yojson.Safe.equal scope (Outside.scope recovered));
+     check bool "the registered owner can still decide" true (Outside.accepts recovered reviewer)
+   | Reject detail -> fail detail
+   | Run -> fail "a pending sender cannot skip its configured review");
+  let delayed = setup_during_hello () in
+  hello ~team ~app_id:"A0LUNA";
+  let obsolete () =
+    check bool "the original request expired" true
+      (Outside.check_reviewer review reviewer = Registry.Obsolete);
+    (match call () with
+     | Reject _ -> ()
+     | Ask _ | Run -> fail "a stale guest request cannot be reclassified or requeued");
+    match Outside.gate review ~causal_context:None
+            ~on_deferred:(fun ~approval_id:_ -> fail "the guest no longer has this grant") () with
+    | Block _ -> ()
+    | _ -> fail "the gate must refuse this sender"
+  in
+  Authz_slack_guest.revoke installation.zone ~author:installation.admin_user_id
+    first
+  |> Result.map_error Authz_slack_guest.error_to_string |> ok;
+  obsolete ();
+  let next_route = route installation (grant installation "slack-grant-next") in
+  obsolete ();
+  (match Outside.check delayed ~identity_tool_index ~tool_name ~input with
+   | Reject _ -> ()
+   | Run | Ask _ -> fail "a new invitation cannot complete a pending setup");
+  (match Outside.check (restart ()) ~identity_tool_index ~tool_name ~input with
+   | Reject _ -> ()
+   | Ask _ | Run -> fail "restarting cannot revive an expired Slack route");
+  let restarted = restart ~continuation:(Some next_route) () in
+  (match Outside.check restarted ~identity_tool_index ~tool_name ~input with
+   | Ask next -> check bool "reinviting the same sender changes the approval"
+                   false (Yojson.Safe.equal scope (Outside.scope next))
+   | Reject detail -> fail detail
+   | Run -> fail "the new grant needs its own decision");
+  let replace () =
+    List.iter (fun app_id ->
+      ignore (F.register_slack_owner installation ~keeper:keeper_name
+        ~owner:installation.admin_user_id ~team ~user:owner ~app_id))
+      [ "AREPLACEMENT"; "A0LUNA" ]
+  in
+  let before_answer ~registry:_ ~approval_id:_ ~tool_call_id:_ answer =
+    verifying ();
+    across_hello ~replace answer
+  in
+  check_chat_question ~before_answer ~accepted:false ~clock ~installation ~turn:restarted
+    ~origin:(observed_origin next_route) ()
+;;
+
+let test_discord_sender () =
+  let source _ =
+    Some (ok (Keeper_continuation_channel.discord ~guild_id:None ~channel_id:"42"
+      ~parent_channel_id:None ~thread_id:None ~user_id:"99" ())) in
+  with_session ~source @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  grant_admin installation;
+  check_auto ~origin:Gate.Non_slack ~clock ~installation ~turn ~other_task:turn;
+  ok (Record.enter ~session_dir
+    [L.Bot_app "B1"; L.Slack_account (Some "T0TEAM1", "U0PREVIOUS")]);
+  match Outside.check turn ~identity_tool_index ~tool_name ~input with
+  | Ask review ->
+    check bool "Discord accepts a Keeper manager without Slack" true
+      (Outside.accepts review (L.Masc_person installation.worker_user_id))
+  | Reject detail -> fail detail
+  | Run -> fail "the bot's contribution requires review"
+;;
+
+let test_chat () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  check_chat_question ~origin:Gate.Non_slack ~clock ~installation ~turn ()
+;;
+
+let test_mixed_user () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let team = "T0TEAM1" and user = "U0PRIOR" in
+  ignore (F.register_slack_owner installation ~keeper:keeper_name
+    ~owner:installation.admin_user_id ~team ~user ~app_id:"A0LUNA");
+  grant_admin installation;
+  ok (Record.enter ~session_dir [L.Slack_account (Some team, user); L.Bot_app "B1"]);
+  match Outside.check turn ~identity_tool_index ~tool_name ~input with
+  | Ask review ->
+    check bool "a linked writer is still a writer without an installed app" false
+      (Outside.accepts review (L.Masc_person installation.admin_user_id));
+    check bool "a disconnected Slack account cannot decide" false
+      (Outside.accepts review (L.Slack_account (Some team, user)));
+    check bool "an independent manager can decide" true
+      (Outside.accepts review (L.Masc_person installation.worker_user_id))
+  | Run | Reject _ -> fail "the bot's text requires review"
+;;
+
+let test_changed_review timing () =
+  with_session @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let module Late = Keeper_late_approval in
+  let base_path = installation.base_path and registry = Registry.create () in
+  let reviewer = L.Masc_person installation.admin_user_id in
+  let late_approvals = Late.create () in
+  ok (Record.enter ~session_dir [L.Bot_app "B1"]);
+  let review = match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Run | Reject _ -> fail "expected human review" in
+  if timing = `Remembered then (
+    let now = Eio.Time.now clock and approval_id = Random_id.uuid_v7 () in
+    Late.note_timed_out late_approvals ~now ~scope:(Outside.scope review)
+      ~base_path ~keeper_name ~approval_id ~tool_call_id:"old" ~tool_name ~args:input ();
+    check bool "original review remembered" true
+      (Late.remember_late late_approvals ~now ~base_path ~keeper_name ~reviewer
+         ~approval_id ~tool_call_id:"old" ~actor:"manager" Registry.Approve ()
+       = Late.Remembered { tool_name }));
+  let fresh = ref false in
+  let publish = function
+    | Keeper_chat_events.Tool_approval_requested { approval_id; tool_call_id; _ } ->
+      let answer () =
+        Registry.settle ~base_path ~reviewer registry ~keeper_name
+          ~approval_id ~tool_call_id Registry.Approve
+      in
+      if !fresh || timing = `Settlement then
+        check bool "the current question can be answered" true (answer ())
+      else (
+        ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"]);
+        if timing = `Pending then (
+          check bool "an obsolete approval was not accepted" false (answer ());
+          check int "obsolete wait removed" 0 (List.length (Registry.pending registry))))
+    | Keeper_chat_events.Tool_approval_settled _ when timing = `Settlement && not !fresh ->
+      ok (Record.enter ~session_dir [L.Web_domain "changed.example.org"])
+    | _ -> ()
+  in
+  let base = Gate.create ~origin:Gate.Non_slack ~registry ~base_path ~keeper_name ~clock ~timeout_sec:None
+    ~late_approvals ~publish ~redact_text:Fun.id in
+  let gate = Gate.attach base turn ~identity_tool_index in
+  let call () =
+    let invocation = invocation () in
+    let event = Agent_core.Hooks.PreToolUse { invocation; tool_name; input; usage = None } in
+    match gate.pre_tool_use ~identity_tool_index event with
+    | ElicitToolApproval prompt ->
+      Eio.Time.with_timeout_exn clock 2. (fun () ->
+        gate.tool_approval { prompt; invocation; tool_name; input })
+    | _ -> fail "the current writers require approval"
+  in
+  check bool "the old answer cannot run this call" true (call () = Agent_core.Hooks.Denied);
+  fresh := true;
+  check bool "next attempt asks about the new writers" true (call () = Agent_core.Hooks.Approved)
+;;
+
+let test_approved_review_waits_for_accounts ~resuming () =
+  with_session ~persist:true @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Result_row = Keeper_approval_queue_result in
+  let base_path = installation.base_path in
+  let install () =
+    Queue.For_testing.reset_runtime_state ();
+    ignore (Queue.install_persistence ~base_path
+            |> Result.map_error Result_row.install_error_to_string |> ok)
+  in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  install ();
+  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let run ?cycle_grant () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review ->
+      Outside.gate review ?cycle_grant ~causal_context:None
+        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ()
+    | Reject detail -> fail detail
+    | Run -> fail "a web source requires human approval"
+  in
+  let id =
+    let outcome = run () in
+    match outcome, !ids with
+    | Block _, [Some id] -> id
+    | _ -> fail "expected one initial question"
+  in
+  ignore (Queue.resolve_as_reviewer ~base_path ~id ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+      ~reviewer:(fun ~keeper ->
+        check string "the manager reviews the right Keeper" keeper_name keeper;
+        Some installation.admin_user_id) ()
+    |> Result.map_error Queue.resolve_error_to_string |> ok);
+  let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
+  let cycle_grant =
+    Keeper_gate.cycle_grant_of_resolution { approval_id = id; channel; decision = Hitl_approved }
+    |> Option.get
+  in
+  let state () = Queue.approved_resolution_state ~base_path ~id
+    |> Result.map_error Result_row.grant_error_to_string |> ok in
+  check bool "the approved call is ready" true (state () = Result_row.Resolution_unconsumed);
+  F.with_unreadable_zone (fun () ->
+    let cycle_grant = if resuming then Some cycle_grant else None in
+    match run ?cycle_grant () with
+    | Block _ -> ()
+    | _ -> fail "the tool must wait for the reviewer check");
+  install ();
+  check bool "the same durable grant remains" true (state () = Result_row.Resolution_unconsumed);
+  check int "the caller received no replacement question" 1 (List.length !ids);
+  check int "there is no new question after restart" 0
+    (Queue.list_pending_entries_for_workspace ~base_path
+       |> Result.map_error Result_row.storage_error_to_string |> ok |> List.length);
+  (match run ~cycle_grant () with
+   | Continue -> ()
+   | _ -> fail "the original wake should release the reviewed call after recovery");
+  install ();
+  check bool "the original grant is spent once" true (state () = Result_row.Resolution_consumed)
+;;
+
+let test_no_chat () =
+  with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~session_dir ~write:_ ->
+  let base_path = installation.base_path in
+  let module Queue = Keeper_approval_queue in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter ~session_dir [L.Web_domain "news.example.org"]);
+  let ids = ref [] in
+  let on_review review =
+    Outside.gate review ~causal_context:None
+      ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
+  let hook = Outside.before_call turn ~identity_tool_index ~on_review in
+  let event = Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None } in
+  let held () =
+    match hook event with
+    | Block _ -> ()
+    | _ -> fail "there is no chat to wait on, so the call must park"
+  in
+  held ();
+  held ();
+  match !ids with
+  | [Some a; Some b] -> check string "only one pending call" a b
+  | _ -> fail "the two holds need durable approvals"
+;;
+
+let () =
+  run "Keeper approvals for outside text"
+    [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "verified operator observation" `Quick test_slack_observation
+                ; test_case "ordinary Slack owner approvals" `Quick (test_auto_owner ~rechecking:false)
+                ; test_case "the app rechecks between admission and tool setup" `Quick
+                    (test_auto_owner ~rechecking:true)
+                ; test_case "Slack grant ended or replaced" `Quick test_slack_sender
+                ; test_case "Discord uses its own admission" `Quick test_discord_sender
+                ; test_case "a past Slack writer still needs another manager" `Quick test_mixed_user ]
+    ; "host", [ test_case "Yolo still waits" `Quick test_chat
+              ; test_case "writer joins a pending review" `Quick (test_changed_review `Pending)
+              ; test_case "writer joins a remembered review" `Quick (test_changed_review `Remembered)
+              ; test_case "writer joins during settlement" `Quick (test_changed_review `Settlement)
+              ; test_case "a folded decision survives an account outage" `Quick
+                  (test_approved_review_waits_for_accounts ~resuming:false)
+              ; test_case "a wake survives an account outage" `Quick
+                  (test_approved_review_waits_for_accounts ~resuming:true)
+              ; test_case "no chat parks the call" `Quick test_no_chat ]
+    ]

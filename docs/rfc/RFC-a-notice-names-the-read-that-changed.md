@@ -472,6 +472,7 @@ TUI:
   | Runtime → Tools 커넥터 캐시(`dashboard/src/workspaces/runtime/tools-tab.ts:1086`, 구독 `:1146-1159`) | `connectors`, `gate`, `gate_connector_changed` | 커넥터 변경 전부. 지금 살아 있는 길은 `Connector → gate` 하나다(`server_dashboard_observation_broadcast.ml:36`) | `gate_connector` |
   | Inbox 의 Channel Gate 대기열(`dashboard/src/workspaces/work/inbox-tab.ts:590`) | `gate`, `approval:*` | 승인 감사와 외부 활동 Gate 라벨. 둘은 `gate` 로만 온다 | `gate_queue` |
   | 커넥터 결정 패널의 Gate(`dashboard/src/workspaces/keepers/connector-decision-read.ts:23`) | `gate`, `approval:*` | 위와 같다 | `gate_queue` |
+  | 커넥터 결정 패널의 도구 승인과 결정 이력(`dashboard/src/workspaces/keepers/connector-decision-read.ts`) | `tool_approval`, 날 사건 둘 | 없다. `tool_approval` 은 `keeper_waiting_inventory_changed` 의 별칭이기도 해서 Keeper 대기열이 바뀔 때마다 헛되이 읽었다 | `tool_approval_waits` |
   | Inbox 의 도구 승인(`inbox-tab.ts:572`) | `approval`, `tool_approval`, 날 사건 둘 | 없다. `approval` 은 `gate` 별칭(`observer.ts:137`)에서도 나오지만 필요한 알림은 날 사건 별칭으로 온다 | `tool_approval_waits` |
 
   - 목록은 `a7c0ffdd42b` 에서 센 것이다. PR 은 `gate` 와 그 별칭 출력 `approval` 을 듣는 곳을 다시 센다.

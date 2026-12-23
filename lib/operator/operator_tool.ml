@@ -156,8 +156,6 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
          (Yojson.Safe.to_string data))
 ;;
 
-let judgment_write_schema = Operator_tool_toml.judgment_write
-
 let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   Log.Misc.debug "operator_dispatch: tool=%s agent=%s" name ctx.agent_name;
@@ -183,7 +181,6 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
     | O.Operator_action -> `Action
     | O.Operator_task_recovery_resolve -> `Task_recovery
     | O.Operator_confirm -> `Confirm
-    | O.Operator_judgment_write -> `Judgment_write
   in
   match Option.map operator_name_arm (O.of_string name) with
   | Some `Snapshot ->
@@ -236,10 +233,6 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
              (Yojson.Safe.to_string data)
          | (Ok _ | Error _) as result ->
            result_of_json ~tool_name:name ~start_time:start result)
-  | Some `Judgment_write ->
-      Some
-        (result_of_json ~tool_name:name ~start_time:start
-           (Operator_control.judgment_write_json control_ctx args))
   | None ->
       Log.Misc.warn "operator_dispatch_unknown: tool=%s agent=%s" name ctx.agent_name;
       None
@@ -293,13 +286,6 @@ let tool_def : Operator_name.t -> tool_def = function
   | Operator_name.Operator_action ->
     { schema = action_schemas.local
     ; remote = Some action_schemas.remote
-    ; read_only = false
-    ; hidden = true
-    ; allow_direct_call_when_hidden = true
-    }
-  | Operator_name.Operator_judgment_write ->
-    { schema = judgment_write_schema
-    ; remote = None
     ; read_only = false
     ; hidden = true
     ; allow_direct_call_when_hidden = true

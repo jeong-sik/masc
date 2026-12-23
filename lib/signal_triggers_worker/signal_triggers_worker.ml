@@ -20,8 +20,8 @@ let observe (context : Addon_worker.context) ~binding sources =
 (* A cable makes the host deliver; a direct call has no grant. The answer
    names the request and the reason, never the action's contents. *)
 let send _context ~request_id _action =
-  Ok { Addon_worker.status = Lane_action_wire.Package_failed_before_effect;
-       result = `Assoc [ "request_id", `String request_id; "reason", `String no_grant ];
+  Ok { Addon_worker.transfer = Lane_action_wire.Not_attempted;
+       result = Error (`Assoc [ "request_id", `String request_id; "reason", `String no_grant ]);
        rows = []; coverage = [] }
 
 let server () =

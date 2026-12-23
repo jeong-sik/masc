@@ -22,8 +22,8 @@ open Alcotest
 
 
 (* name, description, input_schema (keys sorted), in the order
-   Keeper_runtime_schemas_toml.schemas publishes. The three provider Files
-   tools are #33639; keeper_analyze_image carries the
+   Keeper_runtime_schemas_toml.schemas publishes. The provider Files
+   tool is #33639; keeper_analyze_image carries the
    runtime_id parameter #34561 added. *)
 let expected =
   [ "keeper_artifact_transfer"
@@ -38,8 +38,6 @@ let expected =
   ; "masc_fusion"
   ; "masc_fusion_decision"
   ; "masc_fusion_status"
-  ; "masc_file_upload"
-  ; "masc_file_delete"
   ; "masc_file_list"
   ; "keeper_analyze_image"
   ; "keeper_image_read"

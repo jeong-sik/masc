@@ -273,17 +273,17 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
-(** The Keeper a guest walk borrows its persona and its Runtime from.
-    [Person_host]: a person's Keeper, by its owner, its id and the engine
-    name it runs as. [Operator_host]: a Keeper of the operator, by the name
-    of its TOML. *)
-type guest_host =
-  | Person_host of
-      { owner : Authz_types.User_id.t
-      ; keeper_id : Authz_types.Keeper_id.t
-      ; engine_name : string
-      }
-  | Operator_host of { keeper_name : string }
+(** A person's Keeper turn that a Slack guest of its owner opened (RFC
+    connector-requests-and-human-approval §3.4). It is that
+    Keeper's turn as {!Person_keeper_turn} is, but for three things: it asks
+    for its accounts as {!Runtime_account_access.Guest_turn}, which runs only
+    on the owner's own Runtime; a reading it makes on no Runtime asks the
+    same way; and its principal is nobody, whatever the guest's link. *)
+type person_guest_turn =
+  { owner : Authz_types.User_id.t
+  ; keeper_id : Authz_types.Keeper_id.t
+  ; engine_name : string
+  }
 
 type fork_owner
 (** Constructed only inside [run_fork]. A caller cannot pass a fork owner
@@ -299,21 +299,10 @@ type patch_walk_owner = private
   ; host : string
   }
 
-(** [Guest_walk host]: a walk that answers a Slack guest of [host]. It is no
-    turn of [host]: like [One_shot_walk] it records no failed-attempt mark,
-    while its 429 and 402 evidence is recorded as any walk's. It asks for its
-    accounts as [host], never by the name the walk runs under: a person's
-    Keeper as {!Runtime_account_access.Guest_walk}, which runs only on the
-    owner's own Runtime, and an operator's Keeper as
-    {!Runtime_account_access.Operator_keeper_turn}. It starts with no tools:
-    {!run_named} empties both [tools] and [agent_core_tools] for it, so the
-    tools an operator gives the guests of its Keeper (RFC guest walk §3.7)
-    must change that gate for [Operator_host]. {!run_named} refuses it on any
-    input but [Keeper_request_source.Sessionless Slack_guest], and refuses
-    that input to every other owner. *)
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Person_keeper_guest_turn of person_guest_turn
   | Fork_walk of fork_owner
       (** A sessionless computation of a registered operator Keeper.
           The assignment and account belong to this Keeper. The request
@@ -328,18 +317,18 @@ type walk_owner =
           declaration. {!run_named} refuses it on any input but
           [Keeper_request_source.Sessionless Patch_walk], and refuses that
           input to every other owner. *)
-  | Guest_walk of guest_host
   | One_shot_walk
 
 (** Whether the walk goes on into [\[runtime\].spare]: an operator Keeper's own
-    turn does; a person's Keeper turn, a guest walk (whoever hosts it) and a
-    one-shot walk keep to their assignment. *)
+    turn does; a person's Keeper turn, a guest's turn of one, a fork walk, a
+    patch walk and a one-shot walk keep to their assignment. *)
 val spill_of_walk_owner : walk_owner -> Runtime.spill
 
 val delivers_masc_tools : walk_owner -> Keeper_masc_tools.t -> bool
 (** Whether {!run_named} hands this walk the tools it was given, which were
     built for that set. A person's Keeper turn gets them only when the set is
-    [Board_reads] and the request's scope has [read_state]. *)
+    [Board_reads] and the request's scope has [read_state]. A turn that a
+    guest of its owner opened has no scope and gets none. *)
 
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
 (** Converts an account authorization refusal to the non-rotating driver error. *)
@@ -352,7 +341,8 @@ val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
     the fallback kept answering and the head never came back until restart
     (#38174). Failed attempts other Keepers recorded still demote.
     [Every_mark_demotes]: a failed turn's deferred suffix, a rotation inside a
-    walk, a guest walk, or a one-shot walk. Every failed attempt demotes. *)
+    walk, a fork or patch walk, or a one-shot walk. Every failed attempt
+    demotes. *)
 type walk_start = Runtime_candidate_standing.walk_start =
   | Fresh_walk_by of Runtime_candidate_backpressure.recorder
   | Every_mark_demotes
@@ -646,11 +636,13 @@ val run_named :
   ?required_native_posture:Runtime_native_tools.posture ->
   ?initial_messages:Agent_core.Types.message list ->
   ?history_front:Keeper_turn_history.front ->
-  (* Where [initial_messages]' first message stands in the stored history:
-     message 0, the default, for a whole history, a checkpoint tail's base
-     for a tail. Its message number names the atoms the turn counts, and a
+  (* The stored history [initial_messages] goes on from
+     ({!Keeper_turn_history.front}). The default is for a list no history is
+     stored for: a turn on the Keeper's history hands its own front, whole
+     or a tail. Its first message number names the atoms the turn counts, a
      compaction producer reads the messages before it to commit over the
-     whole history. *)
+     whole history, and an ACP session is resumed by the chain its read
+     proved ({!Keeper_canonical_source}). *)
   ?argument_demotion_seed:Agent_core.Types.message list ->
   (* Raw pre-admission history; native continuations supply their retained
      initial seed. Absence leaves ToolUse inputs verbatim. *)
@@ -796,8 +788,8 @@ val run_named :
     final model-input projection. Agent Core acknowledges the exact snapshot
     only after an accepted, newly observed completed response and a successful
     caller-owned assistant checkpoint save. With no checkpoint sink the
-    results stay retained. Sessionless requests (a completion review, a Slack
-    guest walk) do not consume them.
+    results stay retained. Sessionless requests (a completion review, a fork
+    or patch walk) do not consume them.
     MASC drives the runtime FSM directly: resolves runtime providers,
     resolves each candidate's model temperature before trying it with AGENT_CORE, and
     asks [Runtime_attempt_fsm.should_try_next] on failure.

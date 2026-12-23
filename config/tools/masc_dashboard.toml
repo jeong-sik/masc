@@ -4,7 +4,7 @@ description = """
 Return a workspace dashboard summary for the current project.
 
 The full view lists attention items, agents, keepers, tasks and messages.
-Set compact to true for a four-line count summary instead."""
+The compact view summarizes the same workspace in four lines."""
 
 defer_loading = true
 
@@ -12,4 +12,4 @@ defer_loading = true
 name = "compact"
 type = "boolean"
 default = false
-description = "true returns the four-line count summary instead of the full dashboard. Defaults to false."
+description = "Use the compact count summary when true. Use the full dashboard when false."

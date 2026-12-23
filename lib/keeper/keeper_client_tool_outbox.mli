@@ -235,8 +235,9 @@ val summary_reader :
 val developer_context : snapshot -> string list
 (** The retained receipts as model-facing text, in snapshot order. Base64
     media in a response is shown by its identity
-    ({!Keeper_client_tool_outbox_media.carrier_row}); every other receipt value
-    is carried losslessly. *)
+    ({!Keeper_client_tool_outbox_media.carrier_row}). The origin omits the
+    private Slack registration. {!receipt_origin} still reads the stored
+    route. Every other receipt value is carried losslessly. *)
 
 type media_reader =
   Keeper_client_tool_outbox_media.attachment ->

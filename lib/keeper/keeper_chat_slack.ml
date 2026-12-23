@@ -1,6 +1,7 @@
 (** Keeper_chat_slack — Slack delivery adapter for keeper chat events. *)
 
 type error = Slack_rest_client.error =
+  | Delivery_withdrawn
   | Network of Masc_http_client.failure
   | Http_status of { code : int; body : string }
   | Slack_api of
@@ -12,10 +13,10 @@ type error = Slack_rest_client.error =
 
 (* One line, code only: log lines and delivery records read this. *)
 let pp_error fmt = function
+  | Delivery_withdrawn -> Slack_rest_client.pp_error fmt Delivery_withdrawn
   | Network failure ->
     Format.fprintf fmt "Network: %s" (Masc_http_client.failure_to_string failure)
-  | Http_status { code; body } ->
-      Format.fprintf fmt "HTTP %d: %s" code body
+  | Http_status { code; _ } -> Format.fprintf fmt "HTTP %d" code
   | Slack_api { error; _ } -> Format.fprintf fmt "Slack API error: %s" error
   | Other msg -> Format.fprintf fmt "Other: %s" msg
 
@@ -32,7 +33,7 @@ let keeper_reason = function
         [ "Slack says part of the call may have been applied." ]
     in
     String.concat "\n" ((Format.asprintf "%a" pp_error error :: messages) @ outcome_line)
-  | (Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
+  | (Delivery_withdrawn | Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
 
 (* [Other] carries two facts the wire type does not separate: a non-JSON
    response (nothing proven) and [ok=true] with no [ts] (the message was
@@ -46,14 +47,14 @@ let effect_disposition error =
   | Slack_rest_client.Maybe_sent -> Tool_result.Effect_outcome_unknown
 ;;
 
-let slack_message_limit = 4000
-let slack_max_blocks = 50
+(* chat.postMessage recommends 4,000 characters and truncates above 40,000.
+   An accessible fallback includes every table row, even for a short post.
+   https://docs.slack.dev/reference/methods/chat.postMessage/ *)
+let slack_post_text_limit = 40_000
+let slack_status_limit = 4_000
+let slack_max_blocks = Tool_shard_types.max_rich_blocks
 
-(* Minimum seconds between live [chat.appendStream] markdown flushes.
-   Slack Tier 4 allows ~100 calls/min per channel with ~1 req/s burst
-   guidance; pacing live text appends at 1.0s coalesces token bursts cleanly
-   without heuristic character-count thresholds. *)
-let min_stream_append_interval_s = 1.0
+module Pacing = Keeper_chat_reply_draft.Pacing
 
 let redact content = Observability_redact.redact_text content
 
@@ -80,20 +81,6 @@ let without_trailing_space content =
   in
   String.sub content 0 (trim_end (String.length content - 1))
 
-(* Flush only up to the last completed word (terminated by ASCII whitespace),
-   with trailing whitespace trimmed. This prevents splitting secrets or
-   [<@U...>] / [<!...>] mentions across live chunks and prevents trailing
-   whitespace from diverging from a trimmed [Reply_details.reply]. *)
-let flushable_prefix content =
-  let len = String.length content in
-  let rec last_space i =
-    if i < 0 then -1
-    else if is_ascii_space content.[i] then i
-    else last_space (i - 1)
-  in
-  let space_idx = last_space (len - 1) in
-  if space_idx < 0 then "" else without_trailing_space (String.sub content 0 space_idx)
-
 let split_at_codepoint s ~limit =
   let len = String.length s in
   if limit <= 0 || len = 0 then ("", s)
@@ -112,16 +99,7 @@ let split_at_codepoint s ~limit =
 
 let truncate_to_limit s limit = fst (split_at_codepoint s ~limit)
 
-let escape_mrkdwn_text s =
-  let buf = Buffer.create (String.length s) in
-  String.iter
-    (function
-      | '&' -> Buffer.add_string buf "&amp;"
-      | '<' -> Buffer.add_string buf "&lt;"
-      | '>' -> Buffer.add_string buf "&gt;"
-      | c -> Buffer.add_char buf c)
-    s;
-  Buffer.contents buf
+let escape_mrkdwn_text = Slack_wire_text.escape
 
 let truncate_block_text s = truncate_to_limit s Slack_limits.section_text_chars
 
@@ -133,18 +111,8 @@ let redacted_http_url_opt url =
         (Keeper_chat_blocks.dropped_http_url_reason_to_string reason))
     url
 
-(* Same rule as the Discord adapter, reached the same way: resolve first, then
-   fold. This file used to strip one trailing slash off the argument and leave
-   the configured value alone, so the same server produced a different link depending
-   on which branch ran (#30476). *)
-let public_voice_audio_url ?base_url token =
-  let base =
-    match base_url with
-    | Some b -> b
-    | None -> Env_config_core.masc_http_base_url ()
-  in
-  Host_address.normalize_loopback_base_url base
-  ^ Voice_bridge_core.voice_audio_path token
+module Reply_media = Keeper_chat_reply_media
+module Left_out = Keeper_chat_left_out
 
 (* ── Rich block builders ─────────────────────────────────────────── *)
 
@@ -176,18 +144,6 @@ let image_block_json ~url ~caption =
     ; ("alt_text", `String alt_text)
     ]
 
-let audio_block_json ~base_url ~token ~message_text =
-  let url = public_voice_audio_url ?base_url token |> escape_mrkdwn_text in
-  let message_text = redact message_text |> escape_mrkdwn_text in
-  let text =
-    Printf.sprintf "🎙 <%s|Voice message> (%s)" url message_text
-    |> truncate_block_text
-  in
-  `Assoc
-    [ ("type", `String "section")
-    ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String text) ])
-    ]
-
 let code_block_json ~source ~caption =
   let language = Option.value caption ~default:"code" in
   let body =
@@ -206,9 +162,9 @@ let mermaid_block_json ~source =
     ; ("text", `Assoc [ ("type", `String "mrkdwn"); ("text", `String body) ])
     ]
 
-let status_block_json ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
+let status_block_json ~has_files ({ Keeper_chat_blocks.kind } : Keeper_chat_blocks.status_block) =
   let body =
-    Keeper_chat_blocks.status_kind_connector_text kind
+    Reply_media.status_text ~has_files kind
     |> redact
     |> escape_mrkdwn_text
     |> truncate_block_text
@@ -320,14 +276,27 @@ let markdown_of_text ?(allow_subteam = false) ~mentionable text =
   |> escape_keeping_mentions ~allow_subteam ~mentionable
        ~escape:Slack_wire_text.without_mentions
 
+let fallback_chars text = utf8_codepoint_count (escape_mrkdwn_text text)
+
+let draw_reply ?block_budget ~open_fence text =
+  let fits prose =
+    utf8_codepoint_count (markdown_of_text ~mentionable:[] prose) <= Slack_limits.markdown_text_chars
+  in
+  Keeper_chat_slack_chart.split ?block_budget ~fits ~open_fence text
+
+let accessible_reply =
+  Keeper_chat_slack_chart.fallback_text ~fits:(fun text -> fallback_chars text <= slack_post_text_limit)
+
 let markdown_wire ?(allow_subteam = false) ~mentionable text =
   truncate_to_limit
     (markdown_of_text ~allow_subteam ~mentionable text)
     Slack_limits.markdown_text_chars
 
-let markdown_block_json ?(allow_subteam = false) ~mentionable text =
-  let text = markdown_wire ~allow_subteam ~mentionable text in
+let markdown_block text =
   `Assoc [ "type", `String "markdown"; "text", `String text ]
+
+let markdown_block_json ?(allow_subteam = false) ~mentionable text =
+  markdown_block (markdown_wire ~allow_subteam ~mentionable text)
 
 (* An answer that is only charts has no text to stream. *)
 let text_chunks wire =
@@ -379,13 +348,16 @@ let slack_block_of_chat_block = function
 
 (* The images a reply's text names, as blocks of their own: a markdown block
    or chunk shows the link, not the picture. *)
-let media_blocks_of_text text =
-  if String.trim text = "" then []
+let media_blocks_of_text ?base_url ?(expand_images = true) text =
+  if not expand_images || String.trim text = "" then []
   else
     text
     |> Keeper_chat_blocks.parse_text_to_blocks
     |> List.filter_map (function
-      | Keeper_chat_blocks.Image _ as block -> slack_block_of_chat_block block
+      | Keeper_chat_blocks.Image { src; _ } as block ->
+        (match Reply_media.extract_local_media_token_from_url ?base_url src with
+         | Some _ -> None
+         | None -> slack_block_of_chat_block block)
       | Keeper_chat_blocks.Text _
       | Keeper_chat_blocks.Heading _
       | Keeper_chat_blocks.Unordered_list _
@@ -405,17 +377,20 @@ let media_blocks_of_text text =
 
 (* The answer's text, then its pictures, then the charts Slack draws
    (RFC a-keeper-uses-slack-to-the-full §3.6 R2). *)
-let content_blocks_of_text ?(allow_subteam = true) ~mentionable text =
+let content_blocks_of_text ?base_url ?(expand_images = true) ?(allow_subteam = true)
+    ?(reserved = 0) ~mentionable text =
   if String.trim text = "" then []
   else
-    let { Keeper_chat_slack_chart.text = drawn; charts } =
-      Keeper_chat_slack_chart.split ~open_fence:Keep text
+    let media = media_blocks_of_text ?base_url ~expand_images text in
+    let block_budget = slack_max_blocks - reserved - List.length media - 1 in
+    let { Keeper_chat_slack_chart.text = drawn; visuals; _ } =
+      draw_reply ~block_budget ~open_fence:Keep text
     in
     let text_blocks =
       if String.trim drawn = "" then []
       else [ markdown_block_json ~allow_subteam ~mentionable drawn ]
     in
-    text_blocks @ media_blocks_of_text text @ charts
+    text_blocks @ media @ visuals
 
 let message_blocks_of_text ~mention_user_ids text =
   let mention_blocks =
@@ -423,7 +398,7 @@ let message_blocks_of_text ~mention_user_ids text =
     | [] -> []
     | user_ids -> [ mention_block_json user_ids ]
   in
-  mention_blocks @ content_blocks_of_text ~mentionable:mention_user_ids text
+  mention_blocks @ content_blocks_of_text ~reserved:(List.length mention_blocks) ~mentionable:mention_user_ids text
 
 let file_comment_text ~mention_user_ids content =
   let text =
@@ -436,8 +411,9 @@ let file_comment_text ~mention_user_ids content =
   | user_ids ->
     (user_ids |> List.map mention_of_slack_id |> String.concat " ") ^ "\n" ^ text
 
-let final_message_blocks ~mentionable ~content ~event_blocks =
-  content_blocks_of_text ~mentionable content @ event_blocks
+let final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable ~content ~event_blocks =
+  content_blocks_of_text ?base_url ~expand_images ~allow_subteam
+    ~reserved:(List.length event_blocks) ~mentionable content @ event_blocks
 
 (* ── HTTP delivery ───────────────────────────────────────────────── *)
 
@@ -467,7 +443,33 @@ let limit_blocks_for_slack blocks =
     let keep = max 0 (slack_max_blocks - 1) in
     take keep blocks @ [ omitted_blocks_notice (count - keep) ]
 
-let build_message_body ~channel ~content ~blocks ?thread_ts () =
+let with_figures ~figures text =
+  (* Only authored text can redeem a code. A code quoted in a figure
+     cannot enter the conversation either. *)
+  let public figure =
+    not (Slack_guest_codes.is_invitation figure || Slack_account.Link_codes.is_link_code figure)
+  in
+  match List.filter public figures with
+  | [] -> text
+  | details ->
+    let rendered = String.concat "\n\n" details in
+    if text = "" || String.equal text rendered then rendered
+    else text ^ "\n\n" ^ rendered
+
+let posted_document blocks =
+  let blocks = limit_blocks_for_slack blocks in
+  (* Slack needs a separate image block for pictures in Markdown. Chat
+     draws them inline. Match the generated picture including its caption
+     so a second use of the URL with a different caption still survives. *)
+  let inline_images = List.concat_map (fun block ->
+    match Json_util.assoc_string_opt "type" block, Json_util.assoc_string_opt "text" block with
+    | Some "markdown", Some text -> media_blocks_of_text text
+    | _ -> []) blocks in
+  blocks
+  |> List.filter (fun block -> not (List.exists (Yojson.Safe.equal block) inline_images))
+  |> Slack_block_text.document
+
+let message_body_json ~channel ~content ~blocks ?thread_ts () =
   let fields =
     [ ("channel", `String channel); ("text", `String content) ]
     @ Slack_rest_client.no_unfurl_fields
@@ -511,80 +513,32 @@ let error_of_stream = function
   | Slack_chat_stream.Rejected { error; messages } ->
     Slack_rest_client.refusal_of_code ~messages error
 
-let set_session_status ?clock
+let set_session_status ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?title ~token ~channel ~thread_ts ~status () =
-  Slack_chat_stream.set_session_status ?clock ~timeout_sec
+  Slack_chat_stream.set_session_status ?authorize ?clock ~timeout_sec
     ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id:channel
     ~thread_ts ?title ~status ()
   |> Result.map_error error_of_stream
-
-module Closed_session_key = struct
-  type t = string * string * string
-
-  let compare (k1, c1, t1) (k2, c2, t2) =
-    match String.compare k1 k2 with
-    | 0 ->
-      (match String.compare c1 c2 with
-       | 0 -> String.compare t1 t2
-       | c -> c)
-    | c -> c
-end
-
-module Closed_session_map = Map.Make (Closed_session_key)
-
-let max_closed_session_markers = 256
-let closed_sessions_mu = Mutex.create ()
-let closed_sessions : int Closed_session_map.t ref = ref Closed_session_map.empty
-let closed_sessions_seq = ref 0
-
-let mark_session_closed ~keeper_name ~channel_id ~thread_ts =
-  let key = (keeper_name, channel_id, thread_ts) in
-  Mutex.protect closed_sessions_mu (fun () ->
-    if not (Closed_session_map.mem key !closed_sessions)
-       && Closed_session_map.cardinal !closed_sessions >= max_closed_session_markers
-    then begin
-      let oldest =
-        Closed_session_map.fold
-          (fun k seq best ->
-             match best with
-             | None -> Some (k, seq)
-             | Some (_, best_seq) when seq < best_seq -> Some (k, seq)
-             | Some _ -> best)
-          !closed_sessions None
-      in
-      match oldest with
-      | Some (victim, _) ->
-        closed_sessions := Closed_session_map.remove victim !closed_sessions
-      | None -> ()
-    end;
-    incr closed_sessions_seq;
-    closed_sessions := Closed_session_map.add key !closed_sessions_seq !closed_sessions)
-
-let is_session_closed ~keeper_name ~channel_id ~thread_ts =
-  Mutex.protect closed_sessions_mu (fun () ->
-    Closed_session_map.mem (keeper_name, channel_id, thread_ts) !closed_sessions)
-
-let clear_session_closed ~keeper_name ~channel_id ~thread_ts =
-  Mutex.protect closed_sessions_mu (fun () ->
-    closed_sessions :=
-      Closed_session_map.remove (keeper_name, channel_id, thread_ts) !closed_sessions)
 
 let merge_mentionable base extra =
   match extra with
   | [] -> base
   | _ :: _ -> List.sort_uniq String.compare (base @ extra)
 
-let send_message_with_blocks ?clock
-    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+let build_message_body
     ?thread_ts ?(allow_subteam = false) ?(mention_user_ids = []) ?(mentionable = [])
-    ~token ~channel ~content ~blocks () =
-  let effective_mentionable = merge_mentionable mentionable mention_user_ids in
+    ~channel ~content ~blocks () =
   let fallback_content =
-    redact content
-    |> escape_keeping_mentions ~allow_subteam ~mentionable:effective_mentionable
-         ~escape:escape_mrkdwn_text
-    |> fun s -> truncate_to_limit s slack_message_limit
+    let plain = redact content in
+    (* A chart label can be a literal Slack id. The fallback combines
+       data with prose. Only the authored block can address a reader. *)
+    if List.exists (fun block ->
+        Json_util.assoc_string_opt "type" block = Some "data_visualization") blocks
+    then escape_mrkdwn_text plain
+    else
+      let mentionable = merge_mentionable mentionable mention_user_ids in
+      escape_keeping_mentions ~allow_subteam ~mentionable ~escape:escape_mrkdwn_text plain
   in
   let content =
     match mention_user_ids with
@@ -593,54 +547,57 @@ let send_message_with_blocks ?clock
       let mentions =
         user_ids |> List.map mention_of_slack_id |> String.concat " "
       in
-      truncate_to_limit (mentions ^ "\n" ^ fallback_content) slack_message_limit
+      mentions ^ "\n" ^ fallback_content
   in
+  let content = truncate_to_limit content slack_post_text_limit in
   let blocks = limit_blocks_for_slack blocks in
-  let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
-  | Ok (Some _ | None) -> Ok ()
+  message_body_json ~channel ~content ~blocks ?thread_ts ()
+
+let send_message_with_blocks ?on_post ?authorize ?clock
+    ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
+    ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
+    ~token ~channel ~content ~blocks () =
+  let body_json =
+    build_message_body ?thread_ts ?allow_subteam ?mention_user_ids ?mentionable
+      ~channel ~content ~blocks ()
+  in
+  match Slack_rest_client.post_message_body ?on_post ?authorize ?clock ~timeout_sec ~token body_json with
+  | Ok ts -> Ok ts
   | Error error ->
       Log.Keeper.warn "keeper_chat_slack: post failed: %s"
         (Format.asprintf "%a" pp_error error);
       Error error
 
-let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
-  send_message_with_blocks ?clock ?timeout_sec ?thread_ts
+let send_message ~on_post ?authorize ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
+  send_message_with_blocks ~on_post ?authorize ?clock ?timeout_sec ?thread_ts
     ~token ~channel ~content ~blocks:[] ()
+  |> Result.map ignore
 
-let post_message_with_blocks_ts ?clock
+let post_message_with_blocks_ts ?on_post ?authorize ?wait ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ?thread_ts ~token ~channel ~content ~blocks () =
-  let content =
-    redact content |> escape_mrkdwn_text |> fun s ->
-    truncate_to_limit s slack_message_limit
-  in
-  let blocks = limit_blocks_for_slack blocks in
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
-  | Ok (Some ts) -> Ok ts
-  | Ok None ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";
-      Error (Other "ok=true but missing 'ts'")
+  match Slack_rest_client.post_message_body ?on_post ?authorize ?wait ?clock ~timeout_sec ~token body_json with
+  | Ok ts -> Slack_rest_client.require_message_ts ts
   | Error error ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt %s"
+      Log.Keeper.warn "keeper_chat_slack: interactive message %s"
         (Format.asprintf "%a" pp_error error);
       Error error
 
-let edit_message_with_blocks ?clock
+let edit_message_with_blocks ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~ts ~content ~blocks () =
   let content =
-    redact content |> fun s -> truncate_to_limit s slack_message_limit
+    redact content |> fun s -> truncate_to_limit s slack_status_limit
   in
   let blocks = limit_blocks_for_slack blocks in
-  Slack_rest_client.edit_message ?clock ~timeout_sec ~token ~channel_id:channel
+  Slack_rest_client.edit_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel
     ~ts ~text:content ~blocks ()
 
-let delete_message ?clock
+let delete_message ?authorize ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~message_id () =
-  Slack_rest_client.delete_message ?clock ~timeout_sec ~token ~channel_id:channel
+  Slack_rest_client.delete_message ?authorize ?clock ~timeout_sec ~token ~channel_id:channel
     ~ts:message_id ()
 
 (* ── Adapter loop ────────────────────────────────────────────────── *)
@@ -656,20 +613,30 @@ type stream_refusal =
   | Ended_by_slack
       (* Slack ends a stream 10 minutes after it starts, however often it was
          appended to. *)
+  | Method_paused
+      (* Slack applied nothing and a smaller payload cannot lift a 429. *)
   | Applied_nothing
       (* Slack refused the call and applied none of it, so what it carried can
          still go out another way. *)
+  | Stop_delivery of error
+      (* Rechecking access has already stopped this delivery. *)
   | Maybe_applied of error
       (* Slack may have applied part of the call, so it is not sent again. *)
 
 let stream_refusal = function
   | Slack_chat_stream.Not_in_streaming_state -> Ended_by_slack
+  | Slack_chat_stream.Rate_limited _ -> Method_paused
   | Slack_chat_stream.Stopped_by_user
   | Slack_chat_stream.Streaming_mode_mismatch
-  | Slack_chat_stream.Rate_limited _
   | Slack_chat_stream.Rejected _ -> Applied_nothing
-  | (Slack_chat_stream.Server_error _ | Slack_chat_stream.Transport _) as error ->
-    Maybe_applied (error_of_stream error)
+  | Slack_chat_stream.Transport (Slack_rest_client.Delivery_withdrawn as error) ->
+    Stop_delivery error
+  | Slack_chat_stream.Transport
+      ((Slack_rest_client.Network _ | Http_status _ | Slack_api _ | Other _) as error) ->
+    (match Slack_rest_client.send_effect error with
+     | Not_sent | Refused _ -> Applied_nothing
+     | Maybe_sent -> Maybe_applied error)
+  | Slack_chat_stream.Server_error _ as error -> Maybe_applied (error_of_stream error)
 
 type stream_transport =
   { start_stream :
@@ -696,11 +663,13 @@ type stream_transport =
 type plan_phase =
   | Plan_working
   | Plan_awaiting_approval
+  | Plan_awaiting_dashboard_approval
   | Plan_completed
 
 let plan_title = function
   | Plan_working -> "Working on tools"
   | Plan_awaiting_approval -> "Waiting for approval"
+  | Plan_awaiting_dashboard_approval -> "Waiting for approval in the dashboard"
   | Plan_completed -> "Completed"
 
 type stream_text_state =
@@ -709,7 +678,12 @@ type stream_text_state =
       { response : Keeper_chat_events.text_response
       ; wire : string
       }
-  | Text_uncertain
+  | Text_uncertain of
+      { response : Keeper_chat_events.text_response
+      ; wire : string
+      ; confirmed : string option
+      ; error : error
+      }
 
 type open_stream =
   { ts : string
@@ -732,16 +706,29 @@ type stream =
          the stream still works; it carries no card (RFC §3.3). *)
   | Finished
       (* The run ended its stream, or deleted it. *)
+  | Unconfirmed_preview of
+      { response : Keeper_chat_events.text_response option
+      ; wire : string
+      ; before_append : string option
+      ; error : error
+      }
+      (* The text may remain in Slack after a lost start or failed deletion.
+         Retiring a response removes its claim to a prefix. If Slack did
+         not acknowledge the append, either version may still be visible. *)
   | Unavailable
       (* Slack refused to start a stream, or the turn has no thread or
          recipient to stream to: the reply goes out as a plain message. *)
 
-let stream_has_markdown = function
-  | Open { text_state = Streaming_text _ | Text_uncertain; _ }
-  | Stopped_by_user { text_state = Streaming_text _ | Text_uncertain; _ } -> true
+let stream_response = function
+  | Unconfirmed_preview { response; _ } -> response
+  | Open { text_state = Streaming_text { response; _ } | Text_uncertain { response; _ }; _ }
+  | Stopped_by_user { text_state = Streaming_text { response; _ } | Text_uncertain { response; _ }; _ } ->
+    Some response
   | Open { text_state = No_text; _ }
   | Stopped_by_user { text_state = No_text; _ }
-  | Not_started | Finished | Unavailable -> false
+  | Not_started | Finished | Unavailable -> None
+
+let stream_has_markdown stream = Option.is_some (stream_response stream)
 
 let same_text_response (a : Keeper_chat_events.text_response)
     (b : Keeper_chat_events.text_response) =
@@ -754,12 +741,38 @@ let same_text_response (a : Keeper_chat_events.text_response)
   | Keeper_chat_events.Server_text, Keeper_chat_events.Observed_response _ ->
     false
 
+let same_preview_wire ~target_wire wire =
+  String.equal wire (without_trailing_space target_wire)
+
+(* Capture both possible renderings before file transfer or retirement.
+   A confirmed deletion retracts the provisional evidence at the call site. *)
+let preview_observation stream ~target_wire ~same_wire =
+  let prefix wire = String.starts_with ~prefix:wire target_wire in
+  let uncertain wire before_append =
+    let accepted_prefix = Option.exists prefix before_append in
+    let accepted_exact = Option.exists same_wire before_append in
+    Connector_laws.Uncertain_preview (accepted_prefix, prefix wire, accepted_exact, same_wire wire)
+  in
+  match stream with
+  | Open { text_state = Streaming_text { wire; _ }; _ }
+  | Stopped_by_user { text_state = Streaming_text { wire; _ }; _ } ->
+    Connector_laws.Accepted_preview (prefix wire, same_wire wire)
+  | Unconfirmed_preview { wire; before_append; _ } -> uncertain wire before_append
+  | Open { text_state = Text_uncertain { wire; confirmed; _ }; _ }
+  | Stopped_by_user { text_state = Text_uncertain { wire; confirmed; _ }; _ } ->
+    uncertain wire confirmed
+  | Open { text_state = No_text; _ }
+  | Stopped_by_user { text_state = No_text; _ }
+  | Not_started | Finished | Unavailable -> No_preview
+
 (* How the run's last call on its stream went. *)
 type stream_end =
   | Ended_as_asked
   | Refused
-      (* Slack took none of what the call carried; the stream ended without
-         it where Slack let it. *)
+      (* None of the final payload landed. The transport tracks closure. *)
+  | Withdrawn of error
+      (* The rest cannot be sent. Cleanup has accounted for any preview
+         that may still be visible. *)
   | Failed of error
 
 (* Whether the reply's first piece went out on the stream. *)
@@ -772,12 +785,13 @@ type plain_reason =
 
 type head_delivery =
   | Head_sent of (unit, error) result
+  | Head_unconfirmed of error
+      (* The preview may have delivered the first piece. Independent
+         blocks and later pieces have not been attempted yet. *)
   | Head_not_sent of plain_reason
 
 (* A notice masc wrote mentions nobody. *)
-let notice_chunk text =
-  Slack_chat_stream.Markdown_text
-    (markdown_wire ~allow_subteam:false ~mentionable:[] text)
+let notice_wire text = markdown_wire ~allow_subteam:false ~mentionable:[] text
 
 (* The most [markdown_of_text] makes of the byte at [pos]: [<] before [@] or
    [!] becomes [&lt;], unless it opens a mention that is kept as written. *)
@@ -788,6 +802,13 @@ let escaped_width text pos =
     && (text.[pos + 1] = '@' || text.[pos + 1] = '!')
   then String.length escaped_angle
   else 1
+
+(* The accessible text of a block post escapes every control character,
+   including ampersands that cost just one character in Markdown. *)
+let fallback_width =
+  let width c = fallback_chars (String.make 1 c) in
+  let amp = width '&' and lt = width '<' and gt = width '>' in
+  function '&' -> amp | '<' -> lt | '>' -> gt | _ -> 1
 
 (* A fenced code block's opening line, as the reply wrote it, where that
    line ends, and the fence that closes the block. *)
@@ -859,8 +880,7 @@ let reply_blocks text =
    most [markdown_wire] makes of them. The escaping each piece gets later cuts
    nothing off; the pieces themselves stay unescaped for the fallback text,
    which escapes them its own way. *)
-let reply_pieces text =
-  let text = redact text in
+let markdown_pieces text =
   let length = String.length text in
   let blocks = reply_blocks text in
   let step_in value pos =
@@ -885,15 +905,17 @@ let reply_pieces text =
       0 blocks
   in
   let codepoint_step pos = step_in text pos in
-  (* The furthest end from [start] whose text takes at most [room]. *)
-  let piece_end start ~room =
-    let rec walk pos width =
+  (* Both fields of a block post must fit the same page. *)
+  let piece_end start ~room ~fallback_room =
+    let rec walk pos width fallback =
       if pos >= length then pos
       else
         let width = width + escaped_width text pos in
-        if width > room then pos else walk (pos + codepoint_step pos) width
+        let fallback = fallback + fallback_width text.[pos] in
+        if width > room || fallback > fallback_room then pos
+        else walk (pos + codepoint_step pos) width fallback
     in
-    walk start 0
+    walk start 0 0
   in
   let block_around pos = List.find_opt (fun block -> block.first < pos && pos < block.stop) blocks in
   let fence_around pos =
@@ -915,8 +937,8 @@ let reply_pieces text =
     | None -> (max_end, max_end)
     | Some block ->
       let fits_a_piece () =
-        width_of (String.sub text block.first (block.stop - block.first)) + closing_room
-        <= Slack_limits.markdown_text_chars
+        piece_end block.first ~room:(Slack_limits.markdown_text_chars - closing_room)
+          ~fallback_room:(slack_post_text_limit - closing_room) >= block.stop
       in
       if block.first > start && fits_a_piece () then (block.first, block.first)
       else
@@ -937,11 +959,14 @@ let reply_pieces text =
         | Some fence -> fence.opening_line ^ "\n"
       in
       let room = Slack_limits.markdown_text_chars - width_of prefix in
-      if piece_end start ~room >= length then
+      let fallback_room = slack_post_text_limit - fallback_chars prefix in
+      if piece_end start ~room ~fallback_room >= length then
         List.rev ((prefix ^ String.sub text start (length - start)) :: pieces)
       else
         let max_end =
-          Int.max (piece_end start ~room:(room - closing_room)) (start + codepoint_step start)
+          Int.max
+            (piece_end start ~room:(room - closing_room) ~fallback_room:(fallback_room - closing_room))
+            (start + codepoint_step start)
         in
         let stop, next = cut_point ~start ~max_end in
         let body = prefix ^ String.sub text start (stop - start) in
@@ -951,6 +976,49 @@ let reply_pieces text =
         | None -> cut ~start:next ~reopen:None (body :: pieces)
   in
   cut ~start:0 ~reopen:None []
+
+(* Tables use a separate cell allowance. A chart's accessible description
+   can exceed its source when the renderer supplies point labels. Measure
+   the projected message before separating visuals from their prose. *)
+let reply_pieces ~expand_images ~reserved text =
+  let visuals =
+    Keeper_chat_blocks.visual_spans text
+    |> List.filter_map (function
+      | Keeper_chat_blocks.Pipe_table { first; stop; table = Some table } ->
+        let source = String.sub text first (stop - first) in
+        Keeper_chat_slack_chart.table_pages ~fallback_chars ~fallback_limit:slack_post_text_limit
+          ~source table
+        |> Option.map (fun pages -> first, stop, pages)
+      | Closed_chart { first; stop; chart = Some chart }
+        when Result.is_ok (Keeper_chat_slack_chart.data_visualization chart) ->
+        Some (first, stop, [String.sub text first (stop - first)])
+      | Pipe_table { table = None; _ } | Closed_chart _ | Open_chart _ -> None)
+  in
+  let fits_one_message () =
+    let block_budget = slack_max_blocks - reserved - List.length (media_blocks_of_text ~expand_images text) - 1 in
+    let drawn = draw_reply ~block_budget ~open_fence:Keep text in
+    utf8_codepoint_count (markdown_of_text ~mentionable:[] drawn.text)
+    <= Slack_limits.markdown_text_chars
+    && fallback_chars drawn.visual_fallback <= slack_post_text_limit
+    && fallback_chars (accessible_reply text) <= slack_post_text_limit
+  in
+  match visuals with
+  | [] -> markdown_pieces text
+  | _ when List.for_all (function _, _, [_] -> true | _ -> false) visuals
+           && fits_one_message () -> [text]
+  | _ ->
+    let add_prose rev first stop =
+      let prose = String.sub text first (stop - first) in
+      (* The next message starts a new paragraph. Its separator would
+         otherwise be an empty final update to an acknowledged preview. *)
+      let prose = if stop < String.length text then without_trailing_space prose else prose in
+      if String.trim prose = "" then rev else List.rev_append (markdown_pieces prose) rev
+    in
+    let cursor, rev =
+      List.fold_left (fun (cursor, rev) (first, stop, pages) ->
+        stop, List.rev_append pages (add_prose rev cursor first)) (0, []) visuals
+    in
+    List.rev (add_prose rev cursor (String.length text))
 
 let task_chunks tasks =
   List.map (fun task -> Slack_chat_stream.Task_update task) tasks
@@ -964,144 +1032,6 @@ let card_id (task : Slack_chat_stream.task) = task.id
 
 let closed_cards tasks = List.filter (fun task -> not (card_is_open task)) tasks
 
-type pending_media_upload =
-  { dedup_key : string
-  ; filename : string
-  ; title : string option
-  ; content_type : string
-  ; bytes : string
-  ; fallback_block : Yojson.Safe.t option
-  }
-
-let local_media_url_prefix = "/api/v1/media/"
-let max_pending_media_uploads = Slack_rest_client.max_files_per_upload
-
-(* Why a file the reply could carry stays behind. *)
-type withheld =
-  | Not_an_attachment of string
-  | Kept_for_explicit_post of Attachment_store.origin
-  | Empty_file
-  | Too_large of { bytes : int; limit : int }
-  | Not_readable_by_keeper
-  | Store_failed of string
-  | Not_stored
-
-let log_withheld ~keeper_name ~token = function
-  | Kept_for_explicit_post origin ->
-    (* Tool captures, uploads and inbound files leave only through an
-       explicit keeper_surface_post. *)
-    Log.Keeper.info
-      "keeper_chat_slack: %s reply keeps %s behind: a %s file is sent only by keeper_surface_post"
-      keeper_name token (Attachment_store.origin_to_string origin)
-  | Not_an_attachment detail ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: not an attachment id: %s"
-      keeper_name token detail
-  | Empty_file ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is empty" keeper_name token
-  | Too_large { bytes; limit } ->
-    Log.Keeper.warn
-      "keeper_chat_slack: %s reply skips %s: %d bytes is over the %d byte reply limit"
-      keeper_name token bytes limit
-  | Not_readable_by_keeper ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the Keeper may not read it"
-      keeper_name token
-  | Store_failed detail ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: %s" keeper_name token detail
-  | Not_stored ->
-    Log.Keeper.warn "keeper_chat_slack: %s reply skips %s: the file is no longer stored"
-      keeper_name token
-
-let is_valid_audio_token token =
-  let len = String.length token in
-  len > 0 && len <= 128
-  && String.for_all
-       (function
-         | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
-         | _ -> false)
-       token
-
-let load_bounded_regular_file ~max_bytes path =
-  let rec stat_fd fd =
-    match Unix.fstat fd with
-    | stat -> Some stat
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> stat_fd fd
-    | exception Unix.Unix_error (_, _, _) -> None
-  in
-  match
-    Fs_compat.with_regular_file_opt path (fun fd ->
-      match stat_fd fd with
-      | None -> None
-      | Some stat ->
-        if stat.Unix.st_size <= 0 || stat.Unix.st_size > max_bytes then None
-        else
-          let buf = Buffer.create stat.Unix.st_size in
-          let chunk = Bytes.create (min 65536 (max 1 (max_bytes + 1))) in
-          let rec drain total =
-            let remaining = max_bytes + 1 - total in
-            if remaining <= 0 then None
-            else
-              let to_read = min (Bytes.length chunk) remaining in
-              match Unix.read fd chunk 0 to_read with
-              | 0 -> if total = 0 then None else Some (Buffer.contents buf)
-              | n ->
-                if total + n > max_bytes then None
-                else (
-                  Buffer.add_subbytes buf chunk 0 n;
-                  drain (total + n))
-              | exception Unix.Unix_error (Unix.EINTR, _, _) -> drain total
-              | exception Unix.Unix_error (_, _, _) -> None
-          in
-          drain 0)
-  with
-  | Ok (Some (Some bytes)) -> Some bytes
-  | Ok (Some None) | Ok None | Error _ -> None
-
-let resolved_env_base_url_opt () =
-  match Env_config_core.masc_http_base_url_result () with
-  | Ok env_base when String.trim env_base <> "" -> Some (String.trim env_base)
-  | Ok _ | Error _ -> None
-  | exception Env_config_core.Config_error _ -> None
-
-let resolved_base_url_opt ?base_url () =
-  match base_url with
-  | Some b when String.trim b <> "" -> Some (String.trim b)
-  | Some _ | None -> resolved_env_base_url_opt ()
-
-let fallback_audio_block_opt ~base_url ~token ~message_text =
-  let trimmed = String.trim token in
-  if (not (is_valid_audio_token trimmed))
-     || Result.is_ok (Attachment_store.parse_id trimmed)
-  then None
-  else
-    match resolved_base_url_opt ?base_url () with
-    | Some resolved ->
-      Some
-        (audio_block_json ~base_url:(Some resolved) ~token:trimmed ~message_text)
-    | None -> None
-
-let effective_port uri =
-  match Uri.port uri with
-  | Some _ as p -> p
-  | None ->
-    (match Option.map String.lowercase_ascii (Uri.scheme uri) with
-     | Some "http" -> Some 80
-     | Some "https" -> Some 443
-     | Some _ | None -> None)
-
-let opt_string_ci_eq a b =
-  match a, b with
-  | Some x, Some y ->
-    String.equal (String.lowercase_ascii x) (String.lowercase_ascii y)
-  | Some _, None | None, (Some _ | None) -> false
-
-let same_url_origin a b =
-  opt_string_ci_eq (Uri.scheme a) (Uri.scheme b)
-  && opt_string_ci_eq (Uri.host a) (Uri.host b)
-  &&
-  match effective_port a, effective_port b with
-  | Some pa, Some pb -> Int.equal pa pb
-  | Some _, None | None, (Some _ | None) -> false
-
 let is_https_url url =
   let uri = Uri.of_string (String.trim url) in
   match Uri.scheme uri, Uri.host uri with
@@ -1110,172 +1040,24 @@ let is_https_url url =
     && String.trim host <> ""
   | (Some _ | None), (Some _ | None) -> false
 
-let resolve_https_image_url ~base_url raw_url =
-  let trimmed = String.trim raw_url in
-  let candidate =
-    if String.starts_with ~prefix:"/" trimmed
-       && not (String.starts_with ~prefix:"//" trimmed)
-    then
-      match resolved_base_url_opt ?base_url () with
-      | Some base ->
-        let base = Env_config_core.strip_trailing_slashes base in
-        if String.equal base "" then None else Some (base ^ trimmed)
-      | None -> None
-    else Some trimmed
-  in
-  Option.bind candidate (fun url ->
-    match redacted_http_url_opt url with
-    | Some safe_url when is_https_url safe_url -> Some safe_url
-    | Some _ | None -> None)
+(* Retain both delivery and review views from the same selected event. *)
+type described_block =
+  { wire : Yojson.Safe.t
+  ; shown : Keeper_chat_review.block
+  }
 
-let fallback_image_block_opt ~base_url ~url ~caption =
-  Option.map
-    (fun url -> image_block_json ~url ~caption)
-    (resolve_https_image_url ~base_url url)
-
-let extract_local_media_token_from_url ?base_url raw_url =
-  let trimmed = String.trim raw_url in
-  if String.equal trimmed "" then None
-  else
-    let uri = Uri.of_string trimmed in
-    let origin_allowed =
-      match Uri.scheme uri, Uri.host uri with
-      | None, None ->
-        String.starts_with ~prefix:"/" trimmed
-        && not (String.starts_with ~prefix:"//" trimmed)
-      | Some _, Some _ ->
-        (match resolved_base_url_opt ?base_url () with
-         | Some raw_base ->
-           let normalized_uri =
-             Uri.of_string (Host_address.normalize_loopback_base_url trimmed)
-           in
-           let normalized_base =
-             Uri.of_string (Host_address.normalize_loopback_base_url raw_base)
-           in
-           same_url_origin uri (Uri.of_string raw_base)
-           || same_url_origin normalized_uri normalized_base
-         | None -> false)
-      | Some _, None | None, Some _ -> false
-    in
-    if not origin_allowed then None
-    else
-      let path = Uri.path uri in
-      let strip_exact_segment prefix =
-        if String.starts_with ~prefix path then
-          let rest =
-            String.sub path (String.length prefix)
-              (String.length path - String.length prefix)
-          in
-          if String.contains rest '/' then None
-          else
-            let token = String.trim rest in
-            if String.equal token "" then None else Some token
-        else None
-      in
-      match strip_exact_segment Attachment_store.url_prefix with
-      | Some token when Result.is_ok (Attachment_store.parse_id token) ->
-        Some token
-      | Some _ | None ->
-        (match strip_exact_segment local_media_url_prefix with
-         | Some token when Result.is_ok (Attachment_store.parse_id_or_sha256 token) ->
-           Some token
-         | Some _ | None -> None)
-
-let load_local_attachment ~base_path ~keeper_name ~title token =
-  match Attachment_store.parse_id_or_sha256 (String.trim token) with
-  | Error detail -> Error (Not_an_attachment detail)
-  | Ok sha256 ->
-    let store = Attachment_store.create ~base_path in
-    (match Attachment_store.get_meta_by_sha256 store ~sha256 with
-     | Ok (Some (meta : Attachment_store.meta)) ->
-       (* Implicit reply-stream uploads may only ship model-generated artifacts
-          readable by this keeper. Tool captures, user uploads, and inbound
-          connector images stay behind explicit gated [connector_post] calls so
-          private screenshots and inbound images are never silently uploaded. *)
-       (match meta.origin with
-        | (Attachment_store.User_upload
-          | Attachment_store.Tool_capture
-          | Attachment_store.Connector_inbound) as origin ->
-          Error (Kept_for_explicit_post origin)
-        | Attachment_store.Model_generated ->
-          let limit = Attachment_store.max_video_bytes () in
-          if meta.bytes <= 0 then Error Empty_file
-          else if meta.bytes > limit then Error (Too_large { bytes = meta.bytes; limit })
-          else
-            (match
-               Attachment_store.can_keeper_read store ~keeper:keeper_name
-                 ~id_or_sha256:meta.sha256
-             with
-             | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-             | Ok false -> Error Not_readable_by_keeper
-             | Ok true ->
-               (match Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256 with
-                | Error error ->
-                  Error (Store_failed (Attachment_store.get_error_to_string error))
-                | Ok None -> Error Not_stored
-                | Ok (Some bytes) when String.length bytes = 0 -> Error Empty_file
-                | Ok (Some bytes) ->
-                  let filename =
-                    match meta.filename with
-                    | Some name when String.trim name <> "" -> name
-                    | Some _ | None ->
-                      meta.sha256
-                      ^ (match Attachment_store.mime_of_string meta.mime_type with
-                         | Some mime -> Attachment_store.extension_of_mime mime
-                         | None -> "")
-                  in
-                  Ok
-                    { dedup_key = "att:" ^ meta.sha256
-                    ; filename
-                    ; title
-                    ; content_type = meta.mime_type
-                    ; bytes
-                    ; fallback_block = None
-                    })))
-     | Error error -> Error (Store_failed (Attachment_store.get_error_to_string error))
-     | Ok None -> Error Not_stored)
-
-(* The file the reply carries, or [None] with the reason logged. *)
-let reply_attachment ~base_path ~keeper_name ~title token =
-  match load_local_attachment ~base_path ~keeper_name ~title token with
-  | Ok item -> Some item
-  | Error withheld ->
-    log_withheld ~keeper_name ~token withheld;
-    None
-
-let load_local_audio_clip ~base_path ~keeper_name ~message_text token =
-  let token = String.trim token in
-  if not (is_valid_audio_token token) then None
-  else
-    let title =
-      let trimmed = String.trim message_text in
-      if String.equal trimmed "" then None else Some (redact trimmed)
-    in
-    let dir =
-      Filename.concat
-        (Common.masc_dir_from_base_path ~base_path)
-        Voice_bridge_core.audio_dirname
-    in
-    match Voice_bridge_core.find_clip ~dir ~token with
-    | Some (path, format) ->
-      (match load_bounded_regular_file ~max_bytes:(Attachment_store.max_bytes ()) path with
-       | Some bytes ->
-         Some
-           { dedup_key = "audio:" ^ token
-           ; filename = Filename.basename path
-           ; title
-           ; content_type = Voice_bridge_core.clip_content_type format
-           ; bytes
-           ; fallback_block = None
-           }
-       | None -> None)
-    | None -> reply_attachment ~base_path ~keeper_name ~title token
+let external_image_block ~url ~caption =
+  match redacted_http_url_opt url with
+  | Some url when is_https_url url ->
+    Some { wire = image_block_json ~url ~caption; shown = Image { destination = Keeper_chat_review.destination url; caption } }
+  | Some _ | None -> None
 
 module String_map = Map.Make (String)
 
 type approval_context =
   { channel_id : string
   ; thread_ts : string option
+  ; registration : string option
   }
 
 type posted_approval =
@@ -1288,10 +1070,43 @@ let approval_settlement_label = function
   | Keeper_chat_events.Answered_deny -> "거절됨"
   | Keeper_chat_events.Remembered_approve -> "이전 승인으로 자동 승인됨"
   | Keeper_chat_events.Remembered_deny -> "이전 거절로 자동 거절됨"
+  | Keeper_chat_events.Remembered_withheld -> "권한 재확인 중 실행 중단 · 이전 결정은 재사용 불가"
   | Keeper_chat_events.Timed_out -> "시간 초과로 거절됨"
   | Keeper_chat_events.Displaced -> "대체되어 취소됨"
   | Keeper_chat_events.Cancelled -> "취소됨"
   | Keeper_chat_events.Failed -> "실패로 중단됨"
+
+type outgoing_file =
+  { filename : string
+  ; title : string option
+  ; content_type : string
+  ; size_bytes : int
+  ; stand_in : Keeper_chat_review.block option
+  }
+
+type outgoing_reply =
+  { text : string
+  ; blocks : Keeper_chat_review.block list
+  ; files : outgoing_file list
+  }
+
+let outgoing_file hide (item : Reply_media.item) : outgoing_file =
+  { filename = hide item.filename; title = Option.map hide item.title; content_type = item.content_type
+  ; size_bytes = String.length item.bytes; stand_in = None }
+
+(* Catch only the review callback. The ordinary refusal path settles the
+   delivery once, even when the review fails after yielding. *)
+let request_release release (reply : outgoing_reply) =
+  match release reply with
+  | result -> result
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Error "Slack reply review failed"
+
+let approval_pending registry ~base_path ~keeper_name ~tool_call_id ~approval_id =
+  Option.exists (fun base_path ->
+    Keeper_tool_approval_registry.is_pending registry ~base_path ~keeper_name
+      ~tool_call_id ~approval_id) base_path
+;;
 
 let adapter_loop_with_transport
     ~keeper_name
@@ -1299,22 +1114,203 @@ let adapter_loop_with_transport
     ?(extra_mentionable = fun () -> [])
     ~(events : Keeper_chat_events.t)
     ?stream_transport
-    ~(send_plain : content:string -> (unit, error) result)
-    ~(send_blocks :
-       content:string -> blocks:Yojson.Safe.t list -> (unit, error) result)
-    ?post_approval
+    ~send_plain ~send_blocks
+    ~approval_pending ~post_approval
     ?update_approval
     ?approval_context
     ?set_activity_status
-    ?(session_closed = fun () -> false)
-    (* NDT-OK: wall time only paces live [chat.appendStream] coalescing;
-       tests inject [now]. *)
-    ?(now = Unix.gettimeofday)
+    ?session_turn
+    ?now
     ?base_path
-    ?upload_file
+    ?upload_files
     ?base_url
-    ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
-  let tool_trail = ref (Keeper_chat_tool_trail.create ()) in
+    ?release_reply
+    ?(on_upload = fun _ -> ()) ?(on_visible_reply = fun ~answer:_ _ -> ()) ?(on_send_result = fun _ -> ()) () =
+  (* Patchbay sees the complete public answer once. No draft, session
+     metadata, tool prompt or progress can precede that decision. *)
+  let reviewing = Option.is_some release_reply in
+  let stream_transport, set_activity_status, session_turn,
+      post_approval, update_approval, approval_context, mentionable, extra_mentionable =
+    if reviewing then
+      None, None, None, (fun ~pending:_ -> None), None, None, [], (fun () -> [])
+    else
+      stream_transport, set_activity_status, session_turn,
+      post_approval, update_approval, approval_context, mentionable, extra_mentionable
+  in
+  (* Only explicit media events appear in a review. A URL inside
+     the prose cannot opt the recipient into fetching an extra image. *)
+  let expand_images = not reviewing and allow_subteam = not reviewing in
+  (* Evidence is for the complete conversation write, not just the final
+     request. Session status, approval controls and cleanup have their own
+     results. A rejected second page cannot retract a first page. *)
+  let evidence = ref Connector_laws.No_evidence in
+  let remember current = evidence := Connector_laws.combine_effect !evidence current in
+  let observe ?(acknowledge = fun () -> remember Connector_laws.Committed) classify result =
+    (match result with
+     | Ok _ -> acknowledge ()
+     | Error failure -> remember (classify failure));
+    result
+  in
+  let set_flight flag = function
+    | Slack_rest_client.In_flight -> flag := true
+    | Rejected_429 -> flag := false
+  in
+  (* Authorization, pacing, and a rejected 429 do not publish an answer.
+     A lost response to a request already issued might. Track only the
+     final payload. A card or empty stop is not a reply. *)
+  let in_flight = ref false in
+  let on_post = set_flight in_flight in
+  let writing request =
+    in_flight := false;
+    match request () with
+    | result -> result
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      if !in_flight then remember Connector_laws.Uncertain;
+      Printexc.raise_with_backtrace exn backtrace
+  in
+  let observe_post request =
+    observe (fun error ->
+      match Slack_rest_client.send_effect error with
+      | Not_sent | Refused _ -> Connector_laws.No_evidence
+      | Maybe_sent -> Uncertain) (writing request)
+  in
+  (* Only final text, media and status writes are evidence for the reply.
+     A preview, a card and an empty cleanup do not deliver a later notice. *)
+  let observe_stream ?acknowledge ~chunks ~blocks request =
+    let carries_text = List.exists (function
+      | Slack_chat_stream.Markdown_text text -> text <> ""
+      | Task_update _ | Plan_update _ -> false) chunks in
+    if not carries_text && blocks = [] then request ()
+    else observe ?acknowledge (fun error ->
+      match stream_refusal error with
+      | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ ->
+        Connector_laws.No_evidence
+      | Maybe_applied _ -> Uncertain) (writing request)
+  in
+  (* A remark beside the reply. It is no evidence that the reply arrived. *)
+  let remark ~content = send_plain ~on_post:ignore ~content in
+  let send_plain ~content = observe_post (fun () -> send_plain ~on_post ~content) in
+  let send_blocks ~content ~blocks =
+    observe_post (fun () -> send_blocks ~on_post ~content ~blocks) in
+  (* Arm the visible receipt only for a terminal answer or an actual file
+     result. A matching draft can still be retracted by a confirmed delete. *)
+  let pending_reply = ref Connector_laws.No_pending_reply in
+  let arm_reply preview = pending_reply := Connector_laws.await_reply preview !pending_reply in
+  let confirm_reply answer = pending_reply := Connector_laws.confirm_reply answer !pending_reply in
+  let retract_preview () = pending_reply := Connector_laws.retract_preview !pending_reply in
+  let report_interrupted_reply () =
+    let result = Connector_laws.interrupt_reply !evidence !pending_reply in
+    pending_reply := Connector_laws.No_pending_reply;
+    match result with
+    | Silent -> ()
+    | Completed answer -> on_visible_reply ~answer (Ok ())
+    | Incomplete reason -> on_visible_reply ~answer:None (Error reason)
+  in
+  let on_visible_reply ~answer result =
+    pending_reply := Connector_laws.No_pending_reply;
+    on_visible_reply ~answer
+      (Result.map_error (fun _ -> Connector_laws.failure_after !evidence) result)
+  in
+  let pacing = Pacing.create ?now () in
+  let start_pacing = Pacing.create ?now () in
+  let stop_pacing = Pacing.create ?now () in
+  (* NDT-OK: durable approval timestamps use wall time. Tests can inject
+     both the pacing clock and this one. *)
+  let now = Option.value now ~default:Unix.gettimeofday in
+  (* Slack limits each method independently across messages. Wait_once
+     already consumed the REST client's retry, so remember any 429 it
+     returned without renewing the deadline on a local refusal. *)
+  let with_pause pacing request =
+    let remaining = Pacing.remaining pacing in
+    if remaining > 0. then
+      Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some remaining })
+    else
+      let result = request () in
+      (match result with
+       | Error (Slack_chat_stream.Rate_limited { retry_after_sec = Some seconds }) ->
+         Pacing.defer pacing ~seconds
+       | Ok _ | Error (Rate_limited { retry_after_sec = None }
+                       | Not_in_streaming_state | Stopped_by_user
+                       | Streaming_mode_mismatch | Rejected _
+                       | Server_error _ | Transport _) -> ());
+      result
+  in
+  (* A replacement can deliver the full answer while the original draft
+     remains on Slack. Keep its deletion failure separate from primary
+     delivery until the adapter knows whether the answer is complete. *)
+  let cleanup = ref (Ok ()) in
+  let remember_cleanup result = if Result.is_ok !cleanup then cleanup := result in
+  (* Each open message needs its own confirmation. A later successful
+     close or deletion of the same message resolves the earlier failure. *)
+  let unclosed = ref String_map.empty in
+  let closed ts = unclosed := String_map.remove ts !unclosed in
+  let settle_delivery ?(complete_answer = false) result =
+    let cleanup_failed method_name error =
+      if complete_answer then (
+        on_send_result (Ok ());
+        let disposition = match Slack_rest_client.send_effect error with
+          | Not_sent -> "not sent"
+          | Refused _ -> "refused"
+          | Maybe_sent -> "unconfirmed"
+        in
+        Log.Keeper.warn ~keeper_name
+          "keeper_chat_slack: answer delivered, cleanup %s %s" method_name disposition)
+      else on_send_result (Error error)
+    in
+    match result with
+    | Error _ as failure -> on_send_result failure
+    | Ok () ->
+      (match !cleanup, String_map.choose_opt !unclosed with
+       | Error error, _ -> cleanup_failed "chat.delete" error
+       | Ok (), Some (_, error) -> cleanup_failed "chat.stopStream" error
+       | Ok (), None -> on_send_result (Ok ()))
+  in
+  (* Before the POST the stream can still be stopped by protected cleanup.
+     During a request or a 429 wait, cancellation can bypass the result.
+     Keep the POST state until the call returns. *)
+  let pending_stop_post = ref None in
+  let last_activity_status = ref None in
+  let stream_transport =
+    Option.map (fun make ->
+        let on_stop_post state =
+          pending_stop_post := Some state;
+          on_post state
+        in
+        let transport = make ~on_post ~on_stop_post in
+        let start_stream ~chunks =
+          with_pause start_pacing (fun () -> transport.start_stream ~chunks)
+        and append_stream ~ts ~chunks =
+          with_pause pacing (fun () -> transport.append_stream ~ts ~chunks)
+        and stop_stream ~wait ~ts ~chunks ~blocks ~session_status =
+          let result =
+            with_pause stop_pacing (fun () ->
+              Slack_session_turn.stop session_turn ~requested:session_status (fun ~status ->
+                let result =
+                  transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status:status
+                in
+                Result.iter (fun () -> last_activity_status := Some status) result;
+                result))
+          in
+          pending_stop_post := None;
+          (match result with
+           | Ok () -> closed ts
+           | Error error ->
+             match stream_refusal error with
+             | Ended_by_slack -> closed ts
+             | Method_paused | Applied_nothing | Stop_delivery _ | Maybe_applied _ ->
+               unclosed := String_map.add ts (error_of_stream error) !unclosed);
+          result
+        and delete_stream ~ts =
+          let result = transport.delete_stream ~ts in
+          Result.iter (fun () -> closed ts) result;
+          remember_cleanup result;
+          result
+        in
+        { start_stream; append_stream; stop_stream; delete_stream })
+      stream_transport
+  in
+  let tool_trail = ref (Keeper_chat_tool_trail.for_channel ()) in
   let cards = ref (Keeper_chat_slack_cards.create ()) in
   let initial_stream =
     match stream_transport with
@@ -1323,10 +1319,7 @@ let adapter_loop_with_transport
   in
   let stream = ref initial_stream in
   let stream_mentionable = ref mentionable in
-  let refresh_mentionable_if_idle () =
-    if not (stream_has_markdown !stream) then
-      stream_mentionable := merge_mentionable mentionable (extra_mentionable ())
-  in
+  let current_mentions () = merge_mentionable mentionable (extra_mentionable ()) in
   (* The stream messages this run ended before the one it writes to now: past
      50 cards, or when Slack ended one. Newest first. *)
   let earlier_streams = ref [] in
@@ -1336,134 +1329,157 @@ let adapter_loop_with_transport
   (* The cards whose latest state Slack has not taken, because the append
      that carried it failed. The next call on their message carries them. *)
   let unsent = ref [] in
-  let last_text_flush_time = ref None in
   let draft = ref Keeper_chat_reply_draft.empty in
-  (* The turn Reply_details names: the feedback buttons rate it. *)
-  let answer_turn = ref None in
   let acc_blocks = ref [] in
-  let acc_media : pending_media_upload list ref = ref [] in
-  (* Files no reply will carry are named in the log, never dropped unseen. *)
+  let private_refs = ref [] in
+  let protect token = if reviewing then private_refs := token :: !private_refs in
+  let acc_media = ref Reply_media.empty in
+  let media_error = ref None in
+  let remember_media_error error =
+    if Option.is_none !media_error then media_error := Some error
+  in
+  (* Files that only supplement a text. The channel hears which are missing,
+     and the first failure counts only when it cannot be told. *)
+  let left_out = ref Left_out.empty in
+  let untold_error = ref None in
+  let remember_file_error ~required error =
+    if required then remember_media_error error
+    else if Option.is_none !untold_error then untold_error := Some error
+  in
   let drop_pending_media ~because =
-    List.iter
-      (fun (item : pending_media_upload) ->
-         Log.Keeper.warn "keeper_chat_slack: %s reply drops %s: %s" keeper_name
-           item.filename because)
-      !acc_media;
-    acc_media := []
+    let count = Reply_media.count !acc_media in
+    if count > 0 then
+      Log.Keeper.info "keeper_chat_slack: %s drops %d reply files: %s" keeper_name count because;
+    acc_media := Reply_media.empty;
+    media_error := None
   in
-  let merge_pending (existing : pending_media_upload)
-      (incoming : pending_media_upload) =
-    { existing with
-      title =
-        (match existing.title with
-         | Some _ as t -> t
-         | None -> incoming.title)
-    ; fallback_block =
-        (match existing.fallback_block with
-         | Some _ as b -> b
-         | None -> incoming.fallback_block)
-    }
+  let resolve_file ~token load =
+    protect token;
+    let resolution = match base_path with
+      | None -> Reply_media.Unavailable "reply attachment store unavailable"
+      | Some base_path -> load ~base_path in
+    acc_media := Reply_media.collect !acc_media ~token resolution
   in
-  let queue_media (item : pending_media_upload) =
-    let found = ref false in
-    let updated =
-      List.map
-        (fun (existing : pending_media_upload) ->
-           if String.equal existing.dedup_key item.dedup_key then (
-             found := true;
-             merge_pending existing item)
-           else existing)
-        !acc_media
-    in
-    if !found then acc_media := updated
-    else
-      let current_bytes =
-        List.fold_left
-          (fun acc (existing : pending_media_upload) ->
-             acc + String.length existing.bytes)
-          0 !acc_media
-      in
-      let next_bytes = current_bytes + String.length item.bytes in
-      if
-        List.length !acc_media >= max_pending_media_uploads
-        || next_bytes > Attachment_store.max_video_bytes ()
-      then (
-        Log.Keeper.warn
-          "keeper_chat_slack: skipping queued media %s (count=%d bytes=%d)"
-          item.filename (List.length !acc_media) next_bytes;
-        Option.iter
-          (fun block -> acc_blocks := add_block !acc_blocks block)
-          item.fallback_block)
-      else acc_media := item :: !acc_media
+  let attachment ~title token =
+    resolve_file ~token (fun ~base_path ->
+      Reply_media.reply_attachment ~batch:!acc_media ~base_path ~keeper_name ~title token)
   in
-  let queue_or_emit_media_url ~url ~title ~fallback_block =
-    match extract_local_media_token_from_url ?base_url url with
+  let queue_media_url ~url ~title ~external_block =
+    match Reply_media.extract_local_media_token_from_url ?base_url url with
+    | Some token -> attachment ~title token
     | None ->
-      Option.iter
-        (fun block -> acc_blocks := add_block !acc_blocks block)
-        fallback_block
-    | Some token ->
-      (match base_path with
-       | Some bp ->
-         (match reply_attachment ~base_path:bp ~keeper_name ~title token with
-          | Some item ->
-            (match upload_file with
-             | Some _ -> queue_media { item with fallback_block }
-             | None ->
-               Option.iter
-                 (fun block -> acc_blocks := add_block !acc_blocks block)
-                 fallback_block)
-          | None -> ())
-       | None ->
-         Option.iter
-           (fun block -> acc_blocks := add_block !acc_blocks block)
-           fallback_block)
+      Option.iter (fun block -> acc_blocks := add_block !acc_blocks block)
+        (external_block ())
   in
-  let flush_pending_media () =
-    let items = List.rev !acc_media in
-    acc_media := [];
-    match upload_file, items with
-    | None, _ | Some _, [] -> ([], false, None)
-    | Some upload, _ :: _ ->
-      let rev_fallbacks, uploaded_any, first_error =
-        List.fold_left
-          (fun (fallbacks, uploaded_any, first_error) (item : pending_media_upload) ->
-             match
-               upload ~filename:item.filename ~title:item.title
-                 ~content_type:item.content_type ~bytes:item.bytes
-             with
-             | Ok _ -> (fallbacks, true, first_error)
-             | Error err ->
-               Log.Keeper.warn
-                 "keeper_chat_slack: file upload failed for %s (%s); falling \
-                  back to block"
-                 item.filename (Format.asprintf "%a" pp_error err);
-               let fallbacks =
-                 match item.fallback_block with
-                 | Some block -> add_block fallbacks block
-                 | None -> fallbacks
-               in
-               let first_error =
-                 match first_error with
-                 | Some _ -> first_error
-                 | None -> Some err
-               in
-               (fallbacks, uploaded_any, first_error))
-          ([], false, None) items
-      in
-      (List.rev rev_fallbacks, uploaded_any, first_error)
+  let flush_pending_media ~(prepared : Reply_media.preparation Lazy.t) ~required ~preview ~before_send =
+    let module Upload = Connector_upload in
+    let record report =
+      arm_reply preview;
+      evidence := Upload.record_visibility !evidence report;
+      on_upload report
+    in
+    List.iter (fun reason ->
+      remember_file_error ~required (Other reason);
+      left_out := Left_out.unread !left_out;
+      record (Upload.refused Slack ~required)) (Reply_media.refusals !acc_media);
+    let items =
+      match Lazy.force prepared with
+      | Ok ready -> ready
+      | Error failure ->
+        remember_file_error ~required (Other failure.detail);
+        Upload.unprepared_slack ~required ~count:failure.count
+        |> List.iter (fun (report : Upload.t) ->
+          record report;
+          left_out := Left_out.files !left_out report.status ~count:report.count);
+        []
+      | exception exn ->
+        let backtrace = Printexc.get_raw_backtrace () in
+        Eio.Cancel.protect (fun () ->
+          Upload.unprepared_slack ~required ~count:(Reply_media.count !acc_media)
+          |> List.iter record);
+        Printexc.raise_with_backtrace exn backtrace
+    in
+    acc_media := Reply_media.empty;
+    let spec (item : Reply_media.item) : Slack_rest_client.upload_file_spec =
+      { filename = item.filename; title = item.title
+      ; content_type = item.content_type; bytes = item.bytes }
+    in
+    let interrupted ~in_flight = function
+      | Connector_laws.Upload_refused _ -> record (Upload.refused Slack ~required)
+      | Upload_batch (first, rest) ->
+        record (Upload.interrupted Slack ~required ~files:(first, rest) ~in_flight)
+    in
+    let send in_flight = function
+      | Connector_laws.Upload_refused (file, error) ->
+        (file, []), Error (Slack_rest_client.Staging_failed error)
+      | Upload_batch (first, rest) ->
+        let outcome =
+          match upload_files with
+          | None -> Error (Slack_rest_client.Staging_failed (Other "upload transport unavailable"))
+          | Some share ->
+            share ~on_sharing:(set_flight in_flight) (first :: rest)
+        in
+        (first, rest), outcome
+    in
+    let rec dispatch uploaded = function
+      | [] -> uploaded
+      | group :: rest ->
+        let in_flight = ref false in
+        match send in_flight group with
+        | files, outcome ->
+          let report = Upload.slack ~required ~files outcome in
+          record report;
+          left_out := Left_out.files !left_out report.status ~count:report.count;
+          (match outcome with
+           | Ok _ -> dispatch true rest
+           | Error (Slack_rest_client.Staging_failed error | Sharing_failed error) ->
+             Log.Keeper.warn "keeper_chat_slack: file delivery failed (%s)"
+               (Format.asprintf "%a" pp_error error);
+             remember_file_error ~required error;
+             dispatch uploaded rest)
+        | exception exn ->
+          let backtrace = Printexc.get_raw_backtrace () in
+          Eio.Cancel.protect (fun () ->
+            interrupted ~in_flight:!in_flight group;
+            List.iter (interrupted ~in_flight:false) rest);
+          Printexc.raise_with_backtrace exn backtrace
+    in
+    let groups = List.map spec items |> Slack_rest_client.upload_groups in
+    match before_send () with
+    | () -> dispatch false groups
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Eio.Cancel.protect (fun () -> List.iter (interrupted ~in_flight:false) groups);
+      Printexc.raise_with_backtrace exn backtrace
   in
   let ownership = ref (Keeper_chat_response_ownership.create ()) in
-  (* Reply_details said an external effect settled the turn: the effect
-     delivered it, so the links, images and audio the turn produced stay out
-     of this channel too. *)
-  let settled_by_effect = ref false in
   let awaiting_approval = ref false in
   let open_approvals = ref [] in
   let approval_messages : posted_approval String_map.t ref =
     ref String_map.empty
   in
   let registered_approval_ids : string list ref = ref [] in
+  (* A button answers only its own question. Posting it or editing a
+     previous card can suspend while another question is answered. Keep
+     the card until its settlement event, but title only live questions. *)
+  let approval_phase () =
+    let receipt (approval_id, tool_call_id) =
+      if approval_pending ~tool_call_id ~approval_id then
+        Some (String_map.mem approval_id !approval_messages)
+      else None
+    in
+    match Connector_laws.approval_hint_for (List.filter_map receipt !open_approvals) with
+    | None -> None
+    | Some On_dashboard -> Some Plan_awaiting_dashboard_approval
+    | Some On_cards -> Some Plan_awaiting_approval
+  in
+  let owns_card_update = function
+    | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } -> false
+    | Some { Slack_tool_approval.settlement = Open | Timed_out_pending_late _; _ } -> true
+    (* A gateway that claimed a stale question may already have consumed
+       the prompt. Only transports without a registry still own such a card. *)
+    | None -> Option.is_none approval_context
+  in
   let update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor =
     match update_approval with
     | None -> ()
@@ -1482,65 +1498,55 @@ let adapter_loop_with_transport
            "keeper_chat_slack: approval message chat.update failed ts=%s: %s" ts
            (Format.asprintf "%a" pp_error error))
   in
-  let settle_open_approval_messages ~outcome_label () =
-    let pending_messages = String_map.bindings !approval_messages in
+  (* Retire every local control before the first chat.update can suspend.
+     Only the optional visual updates are left to perform on the wire. *)
+  let retire_approval_messages ~outcome_label =
+    let pending = String_map.bindings !approval_messages in
     approval_messages := String_map.empty;
     open_approvals := [];
-    let remaining_registered = !registered_approval_ids in
-    registered_approval_ids := [];
-    List.iter
-      (fun (approval_id, { ts; tool_call_name }) ->
-         let global_prompt =
-           match approval_context with
-           | Some _ -> Slack_tool_approval.take_prompt ~approval_id
-           | None -> None
-         in
-         let skip_update =
-           match global_prompt with
-           | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } ->
-             true
-           | Some
-               { Slack_tool_approval.settlement =
-                   Open | Timed_out_pending_late _
-               ; _ }
-           | None -> false
-         in
-         if not skip_update then
-           update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor:None)
-      pending_messages;
+    let to_update = List.filter_map (fun (approval_id, message) ->
+        let prompt = match approval_context with
+          | None -> None
+          | Some _ -> Slack_tool_approval.take_prompt ~approval_id
+        in
+        if owns_card_update prompt then Some message else None) pending
+    in
     (match approval_context with
-     | Some _ ->
-       List.iter
-         (fun approval_id -> Slack_tool_approval.remove_prompt ~approval_id)
-         remaining_registered
-     | None -> ())
+     | Some _ -> List.iter (fun approval_id ->
+         Slack_tool_approval.remove_prompt ~approval_id) !registered_approval_ids
+     | None -> ());
+    registered_approval_ids := [];
+    fun () ->
+      List.iter (fun { ts; tool_call_name } ->
+        update_posted_approval ~ts ~tool_call_name ~outcome_label ~actor:None) to_update
   in
   let clear_approval_waits ~outcome_label () =
     awaiting_approval := false;
-    settle_open_approval_messages ~outcome_label ()
+    retire_approval_messages ~outcome_label ()
   in
+  (* The close decision is made at each write, including stream
+     replacements, after pacing and under the thread's status lock. *)
   let terminal_session_status () =
-    if session_closed () then Session_closed
-    else if !awaiting_approval then Session_suspended
-    else Session_active
+    if !awaiting_approval then Session_suspended else Session_active
   in
   let activity_error_logged = ref false in
-  let last_activity_status = ref None in
-  let update_activity status =
-    if !last_activity_status <> Some status then begin
-      last_activity_status := Some status;
-      match set_activity_status with
-      | None -> ()
-      | Some set_status ->
-          (match set_status ~status with
-           | Ok () -> ()
-           | Error error when not !activity_error_logged ->
-               activity_error_logged := true;
-               Log.Keeper.warn
-                 "keeper_chat_slack: agent session status update failed: %s"
-                 (Format.asprintf "%a" pp_error error)
-           | Error _ -> ())
-    end
+  let update_activity requested =
+    let result =
+      Slack_session_turn.update session_turn ~previous:!last_activity_status ~requested
+        (fun ~status ->
+          last_activity_status := Some status;
+          match set_activity_status with
+          | None -> Ok ()
+          | Some set_status -> set_status ~status)
+    in
+    match result with
+    | Ok () -> ()
+    | Error error when not !activity_error_logged ->
+      activity_error_logged := true;
+      Log.Keeper.warn
+        "keeper_chat_slack: agent session status update failed: %s"
+        (Format.asprintf "%a" pp_error error)
+    | Error _ -> ()
   in
   (* The session stays [processing], and its stop button shown, until the
      turn ends: Slack does not end it when a reply arrives. While a mid-turn
@@ -1554,8 +1560,6 @@ let adapter_loop_with_transport
       update_activity (terminal_session_status ())
     | Some (Session_active | Session_closed) | None -> ()
   in
-  (* [chat.stopStream] left the session in [status]. *)
-  let stopped_as status = last_activity_status := Some status in
   let stream_failed ~call error =
     Log.Keeper.warn "keeper_chat_slack: %s failed: %s" call
       (Format.asprintf "%a" Slack_chat_stream.pp_error error)
@@ -1622,42 +1626,53 @@ let adapter_loop_with_transport
          List.mem id open_ids || List.mem id kept_closed_ids)
       all_cards
   in
-  (* Discard the currently open/stopped stream so pre-tool narration, a
-     retired attempt's text, or a diverged prefix never survives in the
-     channel. Keeps the session [processing] and remembers any cards that were
-     on the deleted stream so the replacement stream carries them on. *)
+  (* Keep the stream available to [close_interrupted] while its stop is
+     waiting for a session write or authorization. Once the POST starts,
+     an interrupted discard must not repeat a possibly applied stop or
+     bypass Retry-After. A returned refusal still proceeds to deletion. *)
+  let stop_before_delete transport ~ts ~session_status ~next =
+    match
+      transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
+        ~blocks:[] ~session_status
+    with
+    | result ->
+      stream := next;
+      Result.iter_error (stream_failed ~call:"chat.stopStream") result
+    | exception exn when Option.is_some !pending_stop_post ->
+      stream := next;
+      raise exn
+  in
+  (* Retire the current stream before showing the next response or tool
+     cards. Only an acknowledged deletion rules out a surviving copy.
+     Keep the session [processing] and carry cards to the replacement. *)
   let discard_stream_for_replacement () =
-    last_text_flush_time := None;
+    Pacing.restart pacing;
+    let not_deleted text_state failure =
+      let retain wire before_append error =
+        stream := Unconfirmed_preview { response = None; wire; before_append; error }
+      in
+      match text_state with
+      | No_text -> ()
+      | Streaming_text { wire; _ } -> retain wire None failure
+      | Text_uncertain { wire; confirmed; error; _ } -> retain wire confirmed error
+    in
+    let discard transport ts text_state =
+      stop_before_delete transport ~ts ~session_status:Session_processing ~next:Not_started;
+      match transport.delete_stream ~ts with
+      | Ok () -> retract_preview ()
+      | Error error ->
+        not_deleted text_state error;
+        Log.Keeper.warn
+          "keeper_chat_slack: chat.delete of replaced stream %s failed: %s" ts
+          (Format.asprintf "%a" pp_error error)
+    in
     match stream_transport, !stream with
-    | Some transport, Open { ts; card_ids; _ } ->
+    | Some transport, Open { ts; card_ids; text_state; _ } ->
       remember_recarry card_ids;
-      stream := Not_started;
-      (match
-         transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-           ~blocks:[] ~session_status:Session_processing
-       with
-       | Ok () -> ()
-       | Error error -> stream_failed ~call:"chat.stopStream" error);
-      (match transport.delete_stream ~ts with
-       | Ok () -> ()
-       | Error error ->
-         Log.Keeper.warn
-           "keeper_chat_slack: chat.delete of replaced stream %s failed: %s" ts
-           (Format.asprintf "%a" pp_error error))
-    | Some transport, Stopped_by_user { ts; _ } ->
-      stream := Not_started;
-      (match
-         transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-           ~blocks:[] ~session_status:Session_processing
-       with
-       | Ok () -> ()
-       | Error error -> stream_failed ~call:"chat.stopStream" error);
-      (match transport.delete_stream ~ts with
-       | Ok () -> ()
-       | Error error ->
-         Log.Keeper.warn
-           "keeper_chat_slack: chat.delete of stopped stream %s failed: %s" ts
-           (Format.asprintf "%a" pp_error error))
+      discard transport ts text_state
+    | Some transport, Stopped_by_user { ts; text_state; _ } -> discard transport ts text_state
+    | Some _, Unconfirmed_preview preview ->
+      stream := Unconfirmed_preview { preview with response = None }
     | None, _
     | Some _, (Not_started | Finished | Unavailable) -> ()
   in
@@ -1689,7 +1704,7 @@ let adapter_loop_with_transport
               | Slack_chat_stream.Transport _ ) as error) ->
            stream_failed ~call:"chat.appendStream" error)
     | None, _
-    | Some _, (Not_started | Finished | Unavailable | Stopped_by_user _) -> ()
+    | Some _, (Not_started | Finished | Unavailable | Unconfirmed_preview _ | Stopped_by_user _) -> ()
   in
   (* A new stream carries every card still open, then [also] (or chronologically
      ordered recarried + open cards after a narration replacement). With none
@@ -1703,10 +1718,8 @@ let adapter_loop_with_transport
     match carried with
     | [] -> stream := Not_started
     | carried ->
-      let phase =
-        if !open_approvals <> [] || !awaiting_approval then Plan_awaiting_approval
-        else Plan_working
-      in
+      let phase = Option.value (approval_phase ())
+          ~default:(if !awaiting_approval then Plan_awaiting_approval else Plan_working) in
       let chunks =
         Slack_chat_stream.Plan_update { title = plan_title phase }
         :: task_chunks carried
@@ -1736,7 +1749,7 @@ let adapter_loop_with_transport
     | None, _ | Some _, [] -> ()
     | Some transport, _ :: _ ->
       (match !stream with
-       | Unavailable | Finished | Stopped_by_user _ ->
+       | Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _ ->
          (* The person stopped the stream: masc writes no more cards on it
             (RFC §3.3). *)
          ()
@@ -1776,7 +1789,6 @@ let adapter_loop_with_transport
                ~session_status:rollover_status
            with
            | Ok () ->
-             stopped_as rollover_status;
              mark_sent held;
              roll_over ~also:[]
            | Error Slack_chat_stream.Stopped_by_user ->
@@ -1787,12 +1799,12 @@ let adapter_loop_with_transport
                  ; plan_phase = st.plan_phase
                  ; text_state = st.text_state
                  }
-           | Error (Slack_chat_stream.Not_in_streaming_state as error) ->
+           | Error ((Slack_chat_stream.Not_in_streaming_state
+                    | Slack_chat_stream.Rate_limited _) as error) ->
              stream_failed ~call:"chat.stopStream" error;
              roll_over ~also:(closed_cards held)
            | Error
                (( Slack_chat_stream.Streaming_mode_mismatch
-                | Slack_chat_stream.Rate_limited _
                 | Slack_chat_stream.Rejected _ ) as error) ->
              (* Slack took none of it: a stop with no card still ends the
                 message, which would show streaming until Slack ends it. *)
@@ -1801,7 +1813,7 @@ let adapter_loop_with_transport
                 transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
                   ~chunks:[] ~blocks:[] ~session_status:rollover_status
               with
-              | Ok () -> stopped_as rollover_status
+              | Ok () -> ()
               | Error error -> stream_failed ~call:"chat.stopStream" error);
              roll_over ~also:(closed_cards held)
            | Error
@@ -1861,81 +1873,98 @@ let adapter_loop_with_transport
              mark_unsent shown;
              stream := Open { st with card_ids = card_ids @ added })
   in
-  (* Stream completed words of the open provider response live via
-     [chat.startStream] / [chat.appendStream], coalesced by
-     [min_stream_append_interval_s]. *)
+  (* The first preview and the one after a card stream expires have the
+     same delivery semantics. A lost start cannot be appended to or deleted. *)
+  let failed_append st ~response ~wire ~confirmed failure =
+    stream_failed ~call:"chat.appendStream" failure;
+    Pacing.sent pacing;
+    match stream_refusal failure with
+    | Maybe_applied error ->
+      stream := Open { st with text_state = Text_uncertain { response; wire; confirmed; error } }
+    | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ -> ()
+  in
+  let start_preview transport ~response ~wire ~carried ~phase =
+    let text = Slack_chat_stream.Markdown_text wire in
+    let chunks, plan_phase =
+      match carried with
+      | [] -> [ text ], None
+      | _ :: _ ->
+        let phase = Option.value (approval_phase ()) ~default:phase in
+        ( Slack_chat_stream.Plan_update { title = plan_title phase }
+          :: task_chunks carried @ [ text ]
+        , Some phase )
+    in
+    match transport.start_stream ~chunks with
+    | Ok ts ->
+      recarry_card_ids := [];
+      mark_sent carried;
+      Pacing.sent pacing;
+      stream :=
+        Open
+          { ts
+          ; card_ids = List.map card_id carried
+          ; has_plan = Option.is_some plan_phase
+          ; plan_phase
+          ; text_state = Streaming_text { response; wire }
+          }
+    | Error error ->
+      stream_failed ~call:"chat.startStream" error;
+      stream :=
+        (match stream_refusal error with
+         | Maybe_applied error ->
+           Unconfirmed_preview { response = Some response; wire; before_append = None; error }
+         | Ended_by_slack | Method_paused | Applied_nothing | Stop_delivery _ -> Unavailable)
+  in
+  (* Check the budget before rendering the growing draft, resolving
+     mentions or parsing chart fences. The final write has its own path. *)
   let flush_live_text ~response () =
-    match stream_transport with
-    | None -> ()
-    | Some transport ->
-      let preview = Keeper_chat_reply_draft.preview !draft in
-      let flushable = flushable_prefix preview in
+    match stream_transport, !stream with
+    | None, _ | Some _, (Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _
+                          | Open { text_state = Text_uncertain _; _ }) -> ()
+    | Some transport, (Not_started | Open { text_state = No_text | Streaming_text _; _ }) ->
+      let method_pacing =
+        match !stream with
+        | Not_started -> start_pacing
+        | Open _ | Finished | Unavailable | Unconfirmed_preview _ | Stopped_by_user _ -> pacing
+      in
+      match Pacing.plan method_pacing Preview with
+      | Merge | Wait _ -> ()
+      | Send ->
+      let flushable = without_trailing_space (Keeper_chat_reply_draft.stable_preview !draft) in
       if String.equal flushable "" then ()
       else
-        let () = refresh_mentionable_if_idle () in
+        let () =
+          if not (stream_has_markdown !stream) then stream_mentionable := current_mentions ()
+        in
         (* A chart fence streams only once it is whole, and then as a chart
            at the end, not as code. *)
+        let drawn = draw_reply ~open_fence:Hold flushable in
+        let preview = without_trailing_space drawn.text in
         let candidate_wire =
-          markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable
-            (without_trailing_space
-               (Keeper_chat_slack_chart.split ~open_fence:Hold flushable).text)
+          markdown_of_text ~allow_subteam:true ~mentionable:!stream_mentionable preview
         in
         (* The limit as [reply_pieces] counts it, every mention escaped: text
            past the answer's first piece would not be its prefix. *)
         if String.equal candidate_wire ""
+           || fallback_chars preview + fallback_chars drawn.visual_fallback > slack_post_text_limit
            || utf8_codepoint_count
-                (markdown_of_text ~allow_subteam:false ~mentionable:[] flushable)
+                (markdown_of_text ~allow_subteam:false ~mentionable:[] preview)
               > Slack_limits.markdown_text_chars
         then ()
         else
-          let cadence_ready =
-            match !last_text_flush_time with
-            | None -> true
-            | Some last_t -> now () -. last_t >= min_stream_append_interval_s
-          in
-          if not cadence_ready then ()
-          else
             match !stream with
-            | Unavailable | Finished | Stopped_by_user _ -> ()
+            | Unavailable | Unconfirmed_preview _ | Finished | Stopped_by_user _ -> ()
             | Not_started ->
               let recarried = cards_for_fresh_stream ~also:[] in
-              let chunks, has_plan, plan_phase =
-                match recarried with
-                | [] ->
-                  [ Slack_chat_stream.Markdown_text candidate_wire ], false, None
-                | _ :: _ ->
-                  let phase =
-                    if Keeper_chat_slack_cards.open_cards !cards = []
-                       && !open_approvals = []
-                    then Plan_completed
-                    else Plan_working
-                  in
-                  ( Slack_chat_stream.Plan_update { title = plan_title phase }
-                    :: task_chunks recarried
-                    @ [ Slack_chat_stream.Markdown_text candidate_wire ]
-                  , true
-                  , Some phase )
+              let phase =
+                if Keeper_chat_slack_cards.open_cards !cards = [] && !open_approvals = []
+                then Plan_completed
+                else Plan_working
               in
-              (match transport.start_stream ~chunks with
-               | Ok ts ->
-                 recarry_card_ids := [];
-                 mark_sent recarried;
-                 last_text_flush_time := Some (now ());
-                 stream :=
-                   Open
-                     { ts
-                     ; card_ids = List.map card_id recarried
-                     ; has_plan
-                     ; plan_phase
-                     ; text_state =
-                         Streaming_text { response; wire = candidate_wire }
-                     }
-               | Error error ->
-                 stream_failed ~call:"chat.startStream" error;
-                 stream := Unavailable)
+              start_preview transport ~response ~wire:candidate_wire ~carried:recarried ~phase
             | Open st ->
               (match st.text_state with
-               | Text_uncertain -> ()
+               | Text_uncertain _ -> ()
                | No_text ->
                  let plan_chunks, next_plan_phase =
                    if st.has_plan
@@ -1954,7 +1983,7 @@ let adapter_loop_with_transport
                  in
                  (match transport.append_stream ~ts:st.ts ~chunks with
                   | Ok () ->
-                    last_text_flush_time := Some (now ());
+                    Pacing.sent pacing;
                     stream :=
                       Open
                         { st with
@@ -1974,48 +2003,18 @@ let adapter_loop_with_transport
                     let carried = closed_cards (unsent_cards st.card_ids) in
                     earlier_streams := st.ts :: !earlier_streams;
                     stream := Not_started;
-                    let start_chunks, has_plan, plan_phase =
-                      match carried with
-                      | [] ->
-                        ( [ Slack_chat_stream.Markdown_text candidate_wire ]
-                        , false
-                        , None )
-                      | _ :: _ ->
-                        ( Slack_chat_stream.Plan_update
-                            { title = plan_title Plan_completed }
-                          :: task_chunks carried
-                          @ [ Slack_chat_stream.Markdown_text candidate_wire ]
-                        , true
-                        , Some Plan_completed )
-                    in
-                    (match transport.start_stream ~chunks:start_chunks with
-                     | Ok ts ->
-                       mark_sent carried;
-                       last_text_flush_time := Some (now ());
-                       stream :=
-                         Open
-                           { ts
-                           ; card_ids = List.map card_id carried
-                           ; has_plan
-                           ; plan_phase
-                           ; text_state =
-                               Streaming_text { response; wire = candidate_wire }
-                           }
-                     | Error error ->
-                       stream_failed ~call:"chat.startStream" error;
-                       stream := Unavailable)
+                    start_preview transport ~response ~wire:candidate_wire ~carried
+                      ~phase:Plan_completed
                   | Error
                       (( Slack_chat_stream.Rate_limited _
                        | Slack_chat_stream.Rejected _
                        | Slack_chat_stream.Streaming_mode_mismatch ) as error) ->
                     stream_failed ~call:"chat.appendStream" error;
-                    last_text_flush_time := Some (now ())
+                    Pacing.sent pacing
                   | Error
                       (( Slack_chat_stream.Server_error _
                        | Slack_chat_stream.Transport _ ) as error) ->
-                    stream_failed ~call:"chat.appendStream" error;
-                    last_text_flush_time := Some (now ());
-                    stream := Open { st with text_state = Text_uncertain })
+                    failed_append st ~response ~wire:candidate_wire ~confirmed:None error)
                | Streaming_text { response = streamed_response; wire = streamed_wire } ->
                  if not (same_text_response streamed_response response) then ()
                  else if
@@ -2032,7 +2031,7 @@ let adapter_loop_with_transport
                         ~chunks:[ Slack_chat_stream.Markdown_text delta ]
                     with
                     | Ok () ->
-                      last_text_flush_time := Some (now ());
+                      Pacing.sent pacing;
                       stream :=
                         Open
                           { st with
@@ -2050,10 +2049,15 @@ let adapter_loop_with_transport
                     | Error Slack_chat_stream.Not_in_streaming_state ->
                       remember_recarry st.card_ids;
                       stream := Not_started;
-                      last_text_flush_time := None;
+                      Pacing.restart pacing;
                       (match transport.delete_stream ~ts:st.ts with
                        | Ok () -> ()
                        | Error error ->
+                         (* Slack refused the delta. Only the last acknowledged
+                            prefix may remain, owned by its original response. *)
+                         stream := Unconfirmed_preview
+                           { response = Some streamed_response; wire = streamed_wire
+                           ; before_append = None; error };
                          Log.Keeper.warn
                            "keeper_chat_slack: chat.delete of expired text stream %s failed: %s"
                            st.ts (Format.asprintf "%a" pp_error error))
@@ -2062,13 +2066,11 @@ let adapter_loop_with_transport
                          | Slack_chat_stream.Rejected _
                          | Slack_chat_stream.Streaming_mode_mismatch ) as error) ->
                       stream_failed ~call:"chat.appendStream" error;
-                      last_text_flush_time := Some (now ())
+                      Pacing.sent pacing
                     | Error
                         (( Slack_chat_stream.Server_error _
                          | Slack_chat_stream.Transport _ ) as error) ->
-                      stream_failed ~call:"chat.appendStream" error;
-                      last_text_flush_time := Some (now ());
-                      stream := Open { st with text_state = Text_uncertain }))
+                      failed_append st ~response ~wire:candidate_wire ~confirmed:(Some streamed_wire) error))
   in
   let current_stream () =
     match !stream with
@@ -2076,30 +2078,25 @@ let adapter_loop_with_transport
     | Stopped_by_user { ts; _ } ->
       (* No card goes on a stream the person stopped. *)
       Some (ts, [])
-    | Not_started | Finished | Unavailable -> None
+    | Not_started | Finished | Unavailable | Unconfirmed_preview _ -> None
   in
   (* The run leaves no message: every stream message it made goes. Each
      failure is logged; the first settles the run. *)
   let discard_streams () =
     recarry_card_ids := [];
-    last_text_flush_time := None;
+    Pacing.restart pacing;
     match stream_transport with
     | None -> Ok ()
     | Some transport ->
       let current =
         match current_stream () with
         | Some (ts, _) ->
-          stream := Finished;
           (* Slack refuses to delete a message that is still streaming
              ([cant_delete_message]) and deletes it once the stream stops,
              right after (RFC §6). The messages before it were stopped when
              the run moved on from them. *)
-          (match
-             transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-               ~blocks:[] ~session_status:(terminal_session_status ())
-           with
-           | Ok () -> stopped_as (terminal_session_status ())
-           | Error error -> stream_failed ~call:"chat.stopStream" error);
+          stop_before_delete transport ~ts ~session_status:(terminal_session_status ())
+            ~next:Finished;
           [ ts ]
         | None -> []
       in
@@ -2122,13 +2119,21 @@ let adapter_loop_with_transport
   let finish_stream transport ~ts ~card_ids ~chunks ~blocks =
     let held = task_chunks (unsent_cards card_ids) in
     let final_status = terminal_session_status () in
+    let end_with chunks =
+      match
+        transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
+          ~chunks ~blocks:[] ~session_status:final_status
+      with
+      | Ok () -> stream := Finished
+      | Error error -> stream_failed ~call:"chat.stopStream" error
+    in
     match
-      transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
-        ~chunks:(held @ chunks) ~blocks ~session_status:final_status
+      observe_stream ~chunks ~blocks (fun () ->
+        transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
+          ~chunks:(held @ chunks) ~blocks ~session_status:final_status)
     with
     | Ok () ->
       stream := Finished;
-      stopped_as final_status;
       Ended_as_asked
     | Error error ->
       stream_failed ~call:"chat.stopStream" error;
@@ -2136,33 +2141,57 @@ let adapter_loop_with_transport
        | Ended_by_slack ->
          stream := Finished;
          Refused
+       | Method_paused -> Refused
        | Applied_nothing ->
          (* What the call carried goes out another way. The stream still
             ends, with its cards as they now are, or it would show streaming
             until Slack ends it. *)
-         (match
-            transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
-              ~chunks:held ~blocks:[] ~session_status:final_status
-          with
-          | Ok () ->
-            stream := Finished;
-            stopped_as final_status
-          | Error error -> stream_failed ~call:"chat.stopStream" error);
+         end_with held;
          Refused
+       | Stop_delivery error ->
+         (* A complete text survives a refused feedback block. A draft
+            stays provisional until the last piece has been confirmed. *)
+         let withdraw preview =
+           (match discard_streams () with
+            | Ok () -> retract_preview ()
+            | Error _ -> remember preview);
+           Withdrawn error
+         in
+         (match !pending_reply with
+          | Confirmed_reply _ -> end_with []; Failed error
+          | Awaiting_reply preview -> withdraw preview
+          | No_pending_reply -> withdraw No_evidence)
        | Maybe_applied error -> Failed error)
   in
-  let post_piece ~mentionable result piece =
-    match result with
-    | Error _ -> result
-    | Ok () ->
-      send_blocks
-        ~content:(Keeper_chat_slack_chart.fallback_text piece)
-        ~blocks:(content_blocks_of_text ~mentionable piece)
+  let post_piece ~mentionable ~event_blocks piece =
+    let content = accessible_reply piece in
+    let blocks =
+      final_message_blocks ~base_url ~expand_images ~allow_subteam ~mentionable
+        ~content:piece ~event_blocks
+    in
+    match send_blocks ~content ~blocks with
+    | Error error
+      when reviewing && event_blocks = [] && content <> "" && Slack_rest_client.refused_blocks error ->
+      (* The text contains every cell and point. An event block has no
+         equivalent here. [send_plain] checks the live grant again. *)
+      send_plain ~content
+    | (Ok () | Error _) as result -> result
   in
   let terminal_plan_chunks ~has_plan ~plan_phase ~target_phase =
     if has_plan && plan_phase <> Some target_phase then
       [ Slack_chat_stream.Plan_update { title = plan_title target_phase } ]
     else []
+  in
+  (* A successful terminal start leaves a real stream until stop succeeds.
+     Keep its identity while the final stop is pending, even for cards alone. *)
+  let opened_terminal ~ts ~plan_phase ~wire recarried =
+    recarry_card_ids := [];
+    mark_sent recarried;
+    let text_state =
+      if wire = "" then No_text
+      else Streaming_text { response = Keeper_chat_events.Server_text; wire } in
+    stream := Open { ts; card_ids = List.map card_id recarried
+                   ; has_plan = Option.is_some plan_phase; plan_phase; text_state }
   in
   (* A reply with no text: a status, or the links and media the turn made. *)
   let deliver_blocks ~blocks =
@@ -2176,13 +2205,13 @@ let adapter_loop_with_transport
       (match finish_stream transport ~ts ~card_ids ~chunks ~blocks with
        | Ended_as_asked -> Ok ()
        | Refused -> send_blocks ~content:"" ~blocks
-       | Failed error -> Error error)
+       | Withdrawn error | Failed error -> Error error)
     | Some transport, Stopped_by_user { ts; has_plan; plan_phase; text_state = _ } ->
       let chunks = terminal_plan_chunks ~has_plan ~plan_phase ~target_phase in
       (match finish_stream transport ~ts ~card_ids:[] ~chunks ~blocks with
        | Ended_as_asked -> Ok ()
        | Refused -> send_blocks ~content:"" ~blocks
-       | Failed error -> Error error)
+       | Withdrawn error | Failed error -> Error error)
     | Some transport, Not_started ->
       (match cards_for_fresh_stream ~also:[] with
        | [] -> send_blocks ~content:"" ~blocks
@@ -2193,91 +2222,128 @@ let adapter_loop_with_transport
          in
          (match transport.start_stream ~chunks:start_chunks with
           | Ok ts ->
-            recarry_card_ids := [];
-            mark_sent recarried;
+            opened_terminal ~ts ~plan_phase:(Some target_phase) ~wire:"" recarried;
             (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks with
              | Ended_as_asked -> Ok ()
              | Refused -> send_blocks ~content:"" ~blocks
-             | Failed error -> Error error)
+             | Withdrawn error | Failed error -> Error error)
           | Error error ->
             stream_failed ~call:"chat.startStream" error;
             send_blocks ~content:"" ~blocks))
-    | None, _ | Some _, (Finished | Unavailable) -> send_blocks ~content:"" ~blocks
+    | None, _ | Some _, (Finished | Unavailable | Unconfirmed_preview _) ->
+      send_blocks ~content:"" ~blocks
   in
   (* [feedback] goes under the answer's last piece. *)
-  let deliver_reply ~reply ~event_blocks ~feedback =
-    match reply_pieces reply with
-    | [] -> deliver_blocks ~blocks:event_blocks
+  let deliver_reply ~reply ~event_blocks ~feedback ~answer ~selected ~upload =
+    match reply_pieces ~expand_images ~reserved:(List.length event_blocks + List.length feedback) reply with
+    | [] ->
+      upload Connector_laws.No_evidence;
+      deliver_blocks ~blocks:event_blocks
     | head :: rest ->
-      refresh_mentionable_if_idle ();
-      let turn_mentionable = !stream_mentionable in
-      let drawn = Keeper_chat_slack_chart.split ~open_fence:Keep head in
-      let target_wire =
-        markdown_wire ~allow_subteam:true ~mentionable:turn_mentionable drawn.text
+      let preview_mentions = !stream_mentionable in
+      let selected_preview =
+        match stream_response !stream with
+        | Some owner -> Option.exists (same_text_response owner) selected
+        | None -> false
       in
-      let blocks = media_blocks_of_text head @ drawn.charts @ event_blocks in
+      let turn_mentionable = if selected_preview then preview_mentions else current_mentions () in
       let head_feedback =
         match rest with
         | [] -> feedback
         | _ :: _ -> []
       in
+      let media = media_blocks_of_text ?base_url ~expand_images head in
+      let block_budget =
+        slack_max_blocks - List.length media - List.length event_blocks - List.length head_feedback - 1
+      in
+      let drawn = draw_reply ~block_budget ~open_fence:Keep head in
+      (* Moving a trailing table into a separate block leaves its paragraph
+         separator behind. Match the preview so the separator cannot turn
+         a refused block into a retry of already delivered answer text. *)
+      let prose =
+        match drawn.visuals with
+        | [] -> drawn.text
+        | _ :: _ -> without_trailing_space drawn.text
+      in
+      let render mentionable = markdown_wire ~allow_subteam ~mentionable prose in
+      let target_wire = render turn_mentionable in
+      (* A surviving preview may have escaped different people. Its original
+         roster is evidence for comparison only. A replacement uses its own. *)
+      let same_wire wire =
+        same_preview_wire ~target_wire wire
+        || (not (List.equal String.equal turn_mentionable preview_mentions)
+            && same_preview_wire ~target_wire:(render preview_mentions) wire)
+      in
+      let preview =
+        Connector_laws.plan_preview selected_preview
+          (preview_observation !stream ~target_wire ~same_wire)
+      in
+      upload preview.on_upload;
+      let blocks = media @ drawn.visuals @ event_blocks in
+      let post_missing_blocks () =
+        match blocks with
+        | [] -> Ok ()
+        | _ :: _ -> send_blocks ~content:drawn.visual_fallback ~blocks
+      in
+      (* A chart or table replaces part of the text. Acknowledging the
+         prose cannot confirm those values, even on a one-page answer. *)
+      let has_prose = target_wire <> "" in
+      let remainder = Connector_laws.after_prose has_prose (drawn.visuals <> []) (rest <> []) in
+      let confirm_head () =
+        match remainder with
+        | Head_complete -> confirm_reply answer
+        | Pending_blocks | Pending_pages -> ()
+      in
+      let finish_after_text outcome =
+        let delivered block_result =
+          if has_prose then remember Connector_laws.Committed;
+          match remainder with
+          | Pending_blocks -> Head_sent block_result
+          | Pending_pages | Head_complete ->
+            Result.iter_error remember_media_error block_result;
+            Head_sent (Ok ())
+        in
+        match outcome with
+        | Withdrawn error -> Head_sent (Error error)
+        | Ended_as_asked -> delivered (Ok ())
+        | Refused -> delivered (post_missing_blocks ())
+        | Failed error -> delivered (if blocks = [] then Ok () else Error error)
+      in
       let deliver_on_fresh_stream transport =
         let recarried = cards_for_fresh_stream ~also:[] in
-        let start_chunks, has_plan, plan_phase =
+        let start_chunks, plan_phase =
           match recarried with
-          | [] -> text_chunks target_wire, false, None
+          | [] -> text_chunks target_wire, None
           | _ :: _ ->
             ( Slack_chat_stream.Plan_update { title = plan_title Plan_completed }
               :: task_chunks recarried
               @ text_chunks target_wire
-            , true
             , Some Plan_completed )
         in
         match start_chunks with
         | [] -> Head_not_sent No_stream
         | _ :: _ ->
-          (match transport.start_stream ~chunks:start_chunks with
+          (match observe_stream ~chunks:start_chunks ~blocks:[]
+                   ~acknowledge:(fun () -> arm_reply Connector_laws.Committed)
+                   (fun () -> transport.start_stream ~chunks:start_chunks) with
           | Ok ts ->
-            recarry_card_ids := [];
-            mark_sent recarried;
-            stream :=
-              Open
-                { ts
-                ; card_ids = List.map card_id recarried
-                ; has_plan
-                ; plan_phase
-                ; text_state =
-                    Streaming_text
-                      { response = Keeper_chat_events.Server_text
-                      ; wire = target_wire
-                      }
-                };
-            (match
-               finish_stream transport ~ts ~card_ids:[] ~chunks:[]
-                 ~blocks:(blocks @ head_feedback)
-             with
-             | Ended_as_asked -> Head_sent (Ok ())
-             | Refused ->
-               (* The answer is on the message; the blocks Slack did not
-                  take go on their own, without the buttons it may have
-                  refused. *)
-               (match blocks with
-                | [] -> Head_sent (Ok ())
-                | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
-             | Failed error ->
-               (* The answer is on the message already, and the blocks may
-                  be too: they are not sent again. Slack ends the stream
-                  within 10 minutes. *)
-               Log.Keeper.warn
-                 "keeper_chat_slack: the answer's stream did not stop: %s"
-                 (Format.asprintf "%a" pp_error error);
-               Head_sent (Ok ()))
+            confirm_head ();
+            opened_terminal ~ts ~plan_phase ~wire:target_wire recarried;
+            finish_after_text
+              (finish_stream transport ~ts ~card_ids:[] ~chunks:[]
+                 ~blocks:(blocks @ head_feedback))
           | Error error ->
             (match stream_refusal error with
-             | Ended_by_slack | Applied_nothing ->
+             | Ended_by_slack | Method_paused | Applied_nothing ->
                stream_failed ~call:"chat.startStream" error;
                Head_not_sent No_stream
-             | Maybe_applied error -> Head_sent (Error error)))
+             | Stop_delivery error | Maybe_applied error -> Head_sent (Error error)))
+      in
+      let avoid_duplicate ~error otherwise =
+        if preview.may_repeat then (
+          remember Connector_laws.Uncertain;
+          Head_unconfirmed error)
+        else otherwise ()
       in
       let finish_existing transport ~ts ~card_ids ~has_plan ~plan_phase ~text_state =
         let plan_chunks =
@@ -2292,41 +2358,54 @@ let adapter_loop_with_transport
            with
            | Ended_as_asked -> Head_sent (Ok ())
            | Refused -> Head_not_sent After_refusal
-           | Failed error -> Head_sent (Error error))
-        | Streaming_text { wire; response = _ }
-          when String.starts_with ~prefix:wire target_wire ->
+           | Withdrawn error | Failed error -> Head_sent (Error error))
+        | Streaming_text { wire; _ }
+          when selected_preview && String.starts_with ~prefix:wire target_wire ->
           let suffix =
-            String.sub target_wire (String.length wire)
-              (String.length target_wire - String.length wire)
+            if same_preview_wire ~target_wire wire then ""
+            else
+              String.sub target_wire (String.length wire)
+                (String.length target_wire - String.length wire)
           in
           let text_chunks =
             if String.equal suffix "" then []
             else [ Slack_chat_stream.Markdown_text suffix ]
           in
-          (match
-             finish_stream transport ~ts ~card_ids
-               ~chunks:(plan_chunks @ text_chunks)
-               ~blocks:(blocks @ head_feedback)
-           with
-           | Ended_as_asked -> Head_sent (Ok ())
-           | Refused ->
-             if String.equal suffix "" then
-               (match blocks with
-                | [] -> Head_sent (Ok ())
-                | _ :: _ -> Head_sent (send_blocks ~content:"" ~blocks))
-             else begin
+          if String.equal suffix "" then confirm_head ();
+          let outcome =
+            finish_stream transport ~ts ~card_ids
+              ~chunks:(plan_chunks @ text_chunks)
+              ~blocks:(blocks @ head_feedback)
+          in
+          let prefix_visible () =
+            if wire <> "" then remember Connector_laws.Committed
+          in
+          if String.equal suffix "" then finish_after_text outcome
+          else
+            (match outcome with
+             | Ended_as_asked -> Head_sent (Ok ())
+             | Refused ->
                (match transport.delete_stream ~ts with
-                | Ok () -> ()
+                | Ok () -> retract_preview ()
                 | Error error ->
+                  prefix_visible ();
                   Log.Keeper.warn
                     "keeper_chat_slack: chat.delete of partial stream %s failed: %s"
                     ts (Format.asprintf "%a" pp_error error));
                Head_not_sent After_refusal
-             end
-           | Failed error -> Head_sent (Error error))
-        | Streaming_text _ | Text_uncertain ->
+             | Withdrawn error -> Head_sent (Error error)
+             | Failed error ->
+               prefix_visible ();
+               Head_sent (Error error))
+        | Text_uncertain _ | Streaming_text _ ->
+          arm_reply preview.on_removal;
           discard_stream_for_replacement ();
-          deliver_on_fresh_stream transport
+          (match !stream with
+           | Unconfirmed_preview { error; _ } ->
+             remember preview.on_upload;
+             avoid_duplicate ~error (fun () -> deliver_on_fresh_stream transport)
+           | Not_started | Open _ | Stopped_by_user _ | Finished | Unavailable ->
+             deliver_on_fresh_stream transport)
       in
       let head_delivery =
         match stream_transport, !stream with
@@ -2335,64 +2414,68 @@ let adapter_loop_with_transport
         | Some transport, Stopped_by_user { ts; has_plan; plan_phase; text_state } ->
           finish_existing transport ~ts ~card_ids:[] ~has_plan ~plan_phase ~text_state
         | Some transport, Not_started -> deliver_on_fresh_stream transport
-        | None, _ | Some _, (Finished | Unavailable) ->
-          Head_not_sent No_stream
+        | Some _, Unconfirmed_preview { error; _ } ->
+          avoid_duplicate ~error (fun () ->
+            remember preview.on_upload;
+            Head_not_sent No_stream)
+        | None, _ | Some _, (Finished | Unavailable) -> Head_not_sent No_stream
       in
       let kept_feedback =
         match head_delivery with
         | Head_sent _ | Head_not_sent No_stream -> feedback
-        | Head_not_sent After_refusal -> []
+        | Head_unconfirmed _ | Head_not_sent After_refusal -> []
       in
-      let rec post_rest result = function
-        | [] -> result
-        | [ last ] ->
-          (match result with
-           | Error _ -> result
-           | Ok () ->
-             send_blocks
-               ~content:(Keeper_chat_slack_chart.fallback_text last)
-               ~blocks:
-                 (content_blocks_of_text ~mentionable:turn_mentionable last
-                  @ kept_feedback))
-        | piece :: more ->
-          post_rest (post_piece ~mentionable:turn_mentionable result piece) more
+      let post_piece = post_piece ~mentionable:turn_mentionable in
+      let rec post_rest result pieces =
+        match result, pieces with
+        | Error _, _ | Ok (), [] -> result
+        | Ok (), [ last ] -> post_piece ~event_blocks:kept_feedback last
+        | Ok (), piece :: more -> post_rest (post_piece ~event_blocks:[] piece) more
       in
       (match head_delivery with
        | Head_sent result -> post_rest result rest
+       | Head_unconfirmed error ->
+         (* Carry only the missing writes through the usual stop-on-error
+            path. Their success cannot confirm the first piece. *)
+         Result.iter_error remember_media_error (post_rest (post_missing_blocks ()) rest);
+         Error error
        | Head_not_sent reason ->
          let head_feedback =
            match reason, rest with
            | No_stream, [] -> feedback
            | No_stream, _ :: _ | After_refusal, ([] | _ :: _) -> []
          in
-         post_rest
-           (send_blocks ~content:(Keeper_chat_slack_chart.fallback_text head)
-              ~blocks:
-                (final_message_blocks ~mentionable:turn_mentionable
-                   ~content:head
-                   ~event_blocks:(event_blocks @ head_feedback)))
-           rest)
+         post_rest (post_piece ~event_blocks:(event_blocks @ head_feedback) head) rest)
+  in
+  let tell_left_out ~content =
+    let result = remark ~content in
+    Result.iter_error (fun error ->
+      Log.Keeper.warn "keeper_chat_slack: could not tell the channel of missing files: %s"
+        (Format.asprintf "%a" pp_error error)) result;
+    result
   in
   let deliver_notice notice =
+    let wire = notice_wire notice in
+    let chunk = Slack_chat_stream.Markdown_text wire in
     mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
     if stream_has_markdown !stream then discard_stream_for_replacement ();
     match stream_transport, !stream with
     | Some transport, Open { ts; card_ids; _ } ->
       (match
-         finish_stream transport ~ts ~card_ids ~chunks:[ notice_chunk notice ]
+         finish_stream transport ~ts ~card_ids ~chunks:[ chunk ]
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
        | Refused -> send_plain ~content:notice
-       | Failed error -> Error error)
+       | Withdrawn error | Failed error -> Error error)
     | Some transport, Stopped_by_user { ts; _ } ->
       (match
-         finish_stream transport ~ts ~card_ids:[] ~chunks:[ notice_chunk notice ]
+         finish_stream transport ~ts ~card_ids:[] ~chunks:[ chunk ]
            ~blocks:[]
        with
        | Ended_as_asked -> Ok ()
        | Refused -> send_plain ~content:notice
-       | Failed error -> Error error)
+       | Withdrawn error | Failed error -> Error error)
     | Some transport, Not_started ->
       (match cards_for_fresh_stream ~also:[] with
        | [] -> send_plain ~content:notice
@@ -2400,20 +2483,24 @@ let adapter_loop_with_transport
          let start_chunks =
            Slack_chat_stream.Plan_update { title = plan_title Plan_working }
            :: task_chunks recarried
-           @ [ notice_chunk notice ]
+           @ [ chunk ]
          in
-         (match transport.start_stream ~chunks:start_chunks with
+         (match observe_stream ~chunks:start_chunks ~blocks:[]
+                   (fun () -> transport.start_stream ~chunks:start_chunks) with
           | Ok ts ->
-            recarry_card_ids := [];
-            mark_sent recarried;
-            (match finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks:[] with
-             | Ended_as_asked -> Ok ()
-             | Refused -> send_plain ~content:notice
-             | Failed error -> Error error)
+            opened_terminal ~ts ~plan_phase:(Some Plan_working) ~wire recarried;
+            (* startStream already contained the notice. The empty stop is
+               cleanup only, even on a 429 or a lost acknowledgement. *)
+            confirm_reply None;
+            ignore (finish_stream transport ~ts ~card_ids:[] ~chunks:[] ~blocks:[] : stream_end);
+            Ok ()
           | Error error ->
             stream_failed ~call:"chat.startStream" error;
-            send_plain ~content:notice))
-    | None, _ | Some _, (Finished | Unavailable) -> send_plain ~content:notice
+            (match stream_refusal error with
+             | Stop_delivery failure | Maybe_applied failure -> Error failure
+             | Ended_by_slack | Method_paused | Applied_nothing -> send_plain ~content:notice)))
+    | None, _ | Some _, (Finished | Unavailable | Unconfirmed_preview _) ->
+      send_plain ~content:notice
   in
   (* An interrupted turn -- the session's stop button, a dashboard stop, a
      Steer -- fails the switch this fiber runs on, so it leaves mid-wait
@@ -2427,6 +2514,7 @@ let adapter_loop_with_transport
     clear_approval_waits ~outcome_label:"중단됨" ();
     let final_status = terminal_session_status () in
     (match stream_transport, current_stream () with
+     | Some _, Some _ when !pending_stop_post = Some Slack_rest_client.Rejected_429 -> ()
      | Some transport, Some (ts, card_ids) ->
        mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
        (match
@@ -2435,8 +2523,7 @@ let adapter_loop_with_transport
             ~blocks:[] ~session_status:final_status
         with
         | Ok () ->
-          stream := Finished;
-          stopped_as final_status
+          stream := Finished
         | Error error -> stream_failed ~call:"chat.stopStream" error)
      | None, _ | Some _, None -> ());
     end_activity ()
@@ -2494,14 +2581,10 @@ let adapter_loop_with_transport
          | Keeper_chat_response_ownership.Stale -> ()
          | Admitted admitted | Server_written admitted ->
            ownership := admitted;
-           (match !stream with
-            | Open { text_state = Streaming_text { response = prev; _ }; _ }
-            | Stopped_by_user { text_state = Streaming_text { response = prev; _ }; _ }
-              when not (same_text_response prev response) ->
+           (match stream_response !stream with
+            | Some prev when not (same_text_response prev response) ->
               discard_stream_for_replacement ()
-            | Open { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
-            | Stopped_by_user { text_state = Streaming_text _ | No_text | Text_uncertain; _ }
-            | Not_started | Finished | Unavailable -> ());
+            | Some _ | None -> ());
            draft := Keeper_chat_reply_draft.append_text !draft ~response text;
            flush_live_text ~response ());
         loop ()
@@ -2509,41 +2592,97 @@ let adapter_loop_with_transport
         (* The reply is settled once, at Run_finished, from Reply_details. *)
         loop ()
     | Reply_details details ->
-        (settled_by_effect :=
-           match details.turn_outcome with
-           | Keeper_turn_outcome.Terminal_effect_settled -> true
-           | Keeper_turn_outcome.Visible_reply
-           | Keeper_turn_outcome.No_visible_reply
-           | Keeper_turn_outcome.Continuation_checkpoint
-           | Keeper_turn_outcome.Input_restart
-           | Keeper_turn_outcome.Awaiting_gate_approval -> false);
-        (awaiting_approval :=
-           match details.turn_outcome with
-           | Keeper_turn_outcome.Awaiting_gate_approval -> true
-           | Keeper_turn_outcome.Terminal_effect_settled
-           | Keeper_turn_outcome.Visible_reply
-           | Keeper_turn_outcome.No_visible_reply
-           | Keeper_turn_outcome.Continuation_checkpoint
-           | Keeper_turn_outcome.Input_restart -> false);
         draft := Keeper_chat_reply_draft.settle !draft details;
-        answer_turn := Some details.turn_ref;
+        let settled = Keeper_chat_reply_draft.delivery !draft in
+        (* The final response can be selected without a delta of its own. *)
+        (match !stream, details.terminal_stream_scope with
+         | Unconfirmed_preview { response = Some response; _ }, Some _ ->
+           if not (Option.exists (same_text_response response) settled.selected_response)
+           then discard_stream_for_replacement ()
+         | Unconfirmed_preview { response = None; _ }, _
+         | Unconfirmed_preview _, None
+         | (Not_started | Open _ | Stopped_by_user _ | Finished | Unavailable), _ -> ());
+        (* Approval waits can also end on cancellation or a closed bus. *)
+        awaiting_approval :=
+          (match settled.projection with
+           | Some (Keeper_chat_blocks.Connector_status { kind = Awaiting_gate_approval }) -> true
+           | None | Some (Connector_text _ | Connector_no_visible_reply
+                        | Connector_status { kind = Continuation_checkpoint }) -> false);
         loop ()
     | Run_finished { run_id = _ } ->
-        settle_open_approval_messages ~outcome_label:"실행 종료로 취소됨" ();
-        let media_fallbacks, uploaded_media, first_media_error =
-          if !settled_by_effect then (
-            drop_pending_media
-              ~because:"keeper_surface_post ended the turn; that post names the files it sends";
-            ([], false, None))
-          else flush_pending_media ()
+        let before_send = retire_approval_messages ~outcome_label:"실행 종료로 취소됨" in
+        let final = Keeper_chat_reply_draft.delivery !draft in
+        (* A server reconciliation without settled reply details, or a
+           status for a waiting turn, belongs to the operator. A checkpoint
+           can still carry files that only this attempt knows about. *)
+        let projection =
+          match final.projection with
+          | Some (Keeper_chat_blocks.Connector_status _ | Connector_text _)
+            when reviewing && Option.is_none final.answer_turn -> None
+          | Some (Connector_text text) -> Some (Keeper_chat_blocks.Connector_text (redact text))
+          | Some (Connector_status _ | Connector_no_visible_reply) | None -> final.projection
         in
-        let event_blocks = List.rev !acc_blocks @ media_fallbacks in
-        let result, visible =
-          match Keeper_chat_reply_draft.final !draft with
-          | Some (Keeper_chat_blocks.Connector_text reply) ->
+        let has_files = Reply_media.has_files !acc_media in
+        let selected_blocks =
+          match final.media with
+          | Connector_laws.Omit_media ->
+            drop_pending_media ~because:"this outcome carries no reply media";
+            []
+          | Include_media -> List.rev !acc_blocks
+        in
+        (* Resolve and mask the file set once. The release callback can
+           suspend, so the upload must reuse the exact reviewed snapshot. *)
+        let prepared = lazy (
+          match base_path, final.media with
+          | Some base_path, Connector_laws.Include_media ->
+            Reply_media.prepare ~base_path ~keeper_name !acc_media
+          | None, _ | Some _, Omit_media -> Ok [])
+        in
+        let release =
+          match release_reply with
+          | None -> Ok ()
+          | Some review ->
+            let text = match projection with
+              | Some (Keeper_chat_blocks.Connector_text text) -> text
+              | None | Some (Connector_status _ | Connector_no_visible_reply) -> ""
+            in
+            let items = Result.value ~default:[] (Lazy.force prepared) in
+            match text, selected_blocks, items with
+            | "", [], [] -> Ok ()
+            | _ ->
+              let hide = Keeper_chat_review.hide_refs !private_refs in
+              request_release review
+                { text = hide text
+                ; blocks =
+                    List.map (fun block -> Keeper_chat_review.map_block hide block.shown)
+                      selected_blocks
+                ; files = List.map (outgoing_file hide) items
+                }
+        in
+        let event_blocks = List.map (fun block -> block.wire) selected_blocks in
+        let upload preview =
+          (match projection, event_blocks with
+           | Some (Keeper_chat_blocks.Connector_text _ | Connector_status _), _
+           | (Some Connector_no_visible_reply | None), _ :: _ -> arm_reply preview
+           | (Some Connector_no_visible_reply | None), [] -> ());
+          match final.media with
+          | Connector_laws.Omit_media -> before_send (); false
+          | Include_media ->
+            let required = match projection with
+              | None | Some Keeper_chat_blocks.Connector_no_visible_reply -> true
+              | Some (Connector_text _ | Connector_status _) -> false in
+            flush_pending_media ~prepared ~required ~preview ~before_send
+        in
+        let result, receipt =
+          match release, projection with
+          | Error detail, _ ->
+            drop_pending_media ~because:"the answer was not released";
+            Error (Other detail), `Silent
+          | Ok (), Some (Keeper_chat_blocks.Connector_text reply) ->
             (* The answer, and only the answer, can be rated. *)
             let feedback =
-              match !answer_turn with
+              match final.answer_turn with
+              | Some _ when reviewing -> []
               | None -> []
               | Some turn ->
                 (match Slack_feedback.buttons_block ~keeper_name ~turn with
@@ -2554,48 +2693,81 @@ let adapter_loop_with_transport
                      (Ids.Turn_ref.to_string turn);
                    [])
             in
-            deliver_reply ~reply ~event_blocks ~feedback, true
-          | Some (Keeper_chat_blocks.Connector_status status) ->
+            deliver_reply ~reply ~event_blocks ~feedback ~answer:final.answer_turn
+              ~selected:final.prefix_response
+              ~upload:(fun preview -> ignore (upload preview : bool)), `Text
+          | Ok (), Some (Keeper_chat_blocks.Connector_status status) ->
             (* The status stands in for the turn's text as a block of its
                own. *)
-            deliver_blocks ~blocks:(event_blocks @ [ status_block_json status ]), true
-          | Some Keeper_chat_blocks.Connector_no_visible_reply | None ->
-            (match !settled_by_effect, event_blocks, uploaded_media, first_media_error with
-             | false, _ :: _, _, _ ->
-               (* Links, images and audio the turn produced still go out,
-                  as Discord sends them when they arrive. *)
-               deliver_blocks ~blocks:event_blocks, true
-             | false, [], true, _ ->
-               (* Local media files were already uploaded directly into the
-                  thread; remove any empty tool-card stream. *)
-               discard_streams (), true
-             | false, [], false, Some err ->
-               (* Every queued media upload failed with no fallback block and no
-                  reply text: clean up any open stream and propagate the upload
-                  failure instead of silently settling [Ok ()]. *)
+            ignore (upload Connector_laws.No_evidence : bool);
+            deliver_blocks ~blocks:(event_blocks @ [ status_block_json ~has_files status ]), `Status
+          | Ok (), (Some Keeper_chat_blocks.Connector_no_visible_reply | None) ->
+            let uploaded_media = upload Connector_laws.No_evidence in
+            (match event_blocks, uploaded_media, !media_error with
+             | _ :: _, _, _ ->
+               (* Media-only turns carry their own visible receipt. *)
+               deliver_blocks ~blocks:event_blocks, `Media
+             | [], true, None ->
+               (* Every requested file is visible. An interruption while
+                  removing the card stream cannot retract this receipt. *)
+               on_visible_reply ~answer:None (Ok ());
+               remember_cleanup (discard_streams ());
+               Ok (), `Files_reported
+             | [], _, Some err ->
+               (* Keep the media failure even if cleanup also fails. *)
                (match discard_streams () with
                 | Ok () -> ()
                 | Error cleanup_err ->
                   Log.Keeper.warn
                     "keeper_chat_slack: stream cleanup failed after media upload error: %s"
                     (Format.asprintf "%a" pp_error cleanup_err));
-               Error err, true
-             | true, _, _, _ | false, [], false, None ->
+               Error err, `Media
+             | [], false, None ->
                (* The turn left no answer here: an external effect
                   delivered it, the Keeper chose silence, or the run ended
                   without one. The stream messages and their cards go away. *)
-               discard_streams (), false)
+               discard_streams (), `Silent)
         in
-        on_send_result result;
+        (* Only a settled text or the media itself can be the answer.
+           A file receipt may already have been sent before stream cleanup. *)
+        let needs_receipt, carries_answer =
+          match receipt with
+          | `Text -> true, Option.is_some final.answer_turn
+          | `Status -> true, false
+          | `Media -> true, true
+          | `Files_reported -> false, true
+          | `Silent -> false, false
+        in
+        let delivery =
+          match result, !media_error with
+          | Ok (), Some error -> Error error
+          | Error _, _ | Ok (), None -> result
+        in
+        (* A media-only answer needs all its files. For a text answer keep
+           the text receipt independent of any missing supplementary file.
+           A text that did not arrive says more than its missing files. *)
+        let result, files_only =
+          match projection with
+          | Some Keeper_chat_blocks.Connector_no_visible_reply | None -> delivery, true
+          | Some (Connector_text _ | Connector_status _) -> result, false
+        in
         (* Only text the channel received in full names the answer; a failed
            or partial send reports its result without it. *)
-        (if visible then
+        (if needs_receipt then
            let answer =
              match result with
-             | Ok () -> Keeper_chat_reply_draft.answer_turn !draft
+             | Ok () -> final.answer_turn
              | Error _ -> None
            in
            on_visible_reply ~answer result);
+        (* An unreviewed missing-file notice cannot follow a reviewed reply.
+           Preserve the failure for the operator, including supplementary files.
+           Even a successful missing-file notice leaves the answer incomplete. *)
+        settle_delivery
+          ~complete_answer:(carries_answer && Option.is_none !untold_error)
+          (Left_out.settle !left_out ~reviewed:reviewing ~files_only
+             ~body_complete:(Result.is_ok result) ~untold_error:!untold_error
+             ~tell:tell_left_out delivery);
         end_activity ();
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
@@ -2603,10 +2775,15 @@ let adapter_loop_with_transport
            nothing for this channel; a checkpoint that also posted still
            leaves its status here. *)
         loop ()
-    | Event_error { message } ->
+    | Event_error _ when reviewing ->
+        drop_pending_media ~because:"the reviewed turn failed";
+        settle_delivery (Error (Other "Slack turn ended before releasing an answer"));
+        Keeper_chat_events.reader_gone events
+    | Event_error { issue; _ } ->
+        arm_reply Connector_laws.No_evidence;
         clear_approval_waits ~outcome_label:"오류로 취소됨" ();
-        let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
-        on_send_result result;
+        let result = deliver_notice (Keeper_chat_run_signal.failure_notice issue) in
+        settle_delivery result;
         on_visible_reply ~answer:None result;
         end_activity ();
         Keeper_chat_events.reader_gone events
@@ -2620,15 +2797,14 @@ let adapter_loop_with_transport
         stream := initial_stream;
         unsent := [];
         recarry_card_ids := [];
-        last_text_flush_time := None;
-        settled_by_effect := false;
+        Pacing.restart pacing;
         update_activity Session_processing;
         (* A new run's work is its own. *)
-        tool_trail := Keeper_chat_tool_trail.create ();
+        tool_trail := Keeper_chat_tool_trail.for_channel ();
         cards := Keeper_chat_slack_cards.create ();
         draft := Keeper_chat_reply_draft.empty;
-        answer_turn := None;
         acc_blocks := [];
+        private_refs := [];
         drop_pending_media ~because:"a new run started before this one finished";
         ownership := Keeper_chat_response_ownership.create ();
         loop ()
@@ -2639,11 +2815,11 @@ let adapter_loop_with_transport
         (match !last_activity_status with
          | Some Session_suspended -> update_activity Session_processing
          | Some (Session_processing | Session_active | Session_closed) | None -> ());
-        settled_by_effect := false;
-        last_text_flush_time := None;
+        Pacing.restart pacing;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
         acc_blocks := [];
+        private_refs := [];
         drop_pending_media ~because:"the runtime attempt restarted";
         loop ()
     | Tool_call_start _ | Native_tool_start _ ->
@@ -2666,18 +2842,19 @@ let adapter_loop_with_transport
     | (Agent_core_thinking_delta _ | Agent_core_thinking_snapshot _)
     | Agent_core_thinking_signature_delta _ ->
         loop ()
-    | Agent_core_media_delta { media_type; media_ref; _ } ->
-        let fallback_block =
-          match
-            Option.map Attachment_store.media_kind_of_mime
-              (Attachment_store.mime_of_string media_type)
-          with
-          | Some Attachment_store.Image ->
-            fallback_image_block_opt ~base_url ~url:media_ref ~caption:None
-          | Some (Attachment_store.Audio | Attachment_store.Video | Attachment_store.Document)
-          | None -> None
-        in
-        queue_or_emit_media_url ~url:media_ref ~title:None ~fallback_block;
+    | Agent_core_media_delta { media_type; media_ref; response; _ } ->
+        (match Keeper_chat_response_ownership.admit !ownership (Observed_response response) with
+         | Stale -> ()
+         | Admitted admitted | Server_written admitted ->
+           ownership := admitted;
+           let external_block () =
+             match Option.map Attachment_store.media_kind_of_mime
+                     (Attachment_store.mime_of_string media_type) with
+             | Some Attachment_store.Image ->
+               external_image_block ~url:media_ref ~caption:None
+             | Some (Audio | Video | Document) | None -> None
+           in
+           queue_media_url ~url:media_ref ~title:None ~external_block);
         loop ()
     | Agent_core_stream_protocol_error error ->
         (* Interim stream diagnostics belong in the operator event journal /
@@ -2692,18 +2869,24 @@ let adapter_loop_with_transport
     | Native_tool_progress _ ->
         (* The task cards took these above. *)
         loop ()
+    (* The journal also records attempts answered from memory. The adapter
+       may read a request after cancellation, settlement or displacement. *)
+    | Tool_approval_requested { tool_call_id; approval_id; _ }
+      when not (approval_pending ~tool_call_id ~approval_id) -> loop ()
+    | Tool_approval_settled { approval_id; _ }
+      when not (List.mem_assoc approval_id !open_approvals) -> loop ()
     (* Move the agent session to [suspended] on [Tool_approval_requested].
-       Only when [post_approval] is enabled (an Operator Keeper) post an interactive Approve/Deny Block Kit
-       prompt into the thread; otherwise approval falls back to Dashboard/TUI.
+       Recheck [post_approval] before handling any arguments or registering
+       the prompt. Shared conversations use the dashboard or TUI.
        Replace the buttons via [chat.update] once settled unless the Slack
        gateway already claimed the single settlement update. *)
     | Tool_approval_requested
         { tool_call_id; approval_id; tool_call_name; args; question; because } ->
-        if not (List.mem approval_id !open_approvals) then
-          open_approvals := approval_id :: !open_approvals;
-        emit_plan_update Plan_awaiting_approval;
+        if not (List.mem_assoc approval_id !open_approvals) then
+          open_approvals := (approval_id, tool_call_id) :: !open_approvals;
+        let pending () = approval_pending ~tool_call_id ~approval_id in
         if not (String_map.mem approval_id !approval_messages) then begin
-          match post_approval with
+          match post_approval ~pending with
           | None -> ()
           | Some post ->
             let redacted_args = redact args in
@@ -2720,9 +2903,9 @@ let adapter_loop_with_transport
                  approval_id
              | Some blocks ->
                (match approval_context with
-                | Some { channel_id; thread_ts } ->
+                | Some { channel_id; thread_ts; registration } ->
                   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id
-                    ~keeper_name ~tool_call_name ~channel_id ?thread_ts
+                    ~keeper_name ~tool_call_name ~channel_id ?registration ?thread_ts
                     ~now:(now ()) ();
                   registered_approval_ids :=
                     approval_id :: !registered_approval_ids
@@ -2731,7 +2914,9 @@ let adapter_loop_with_transport
                  Slack_tool_approval.prompt_fallback_text ~tool_call_name
                    ~question:redacted_question
                in
-               (match post ~content ~blocks with
+               (* This authorization covers one attempt. A 429 leaves the
+                  request available through the Dashboard or TUI. *)
+               (match post ~wait:Slack_rest_client.Return_at_once ~content ~blocks with
                 | Ok ts ->
                   approval_messages :=
                     String_map.add approval_id { ts; tool_call_name }
@@ -2754,11 +2939,11 @@ let adapter_loop_with_transport
                     "keeper_chat_slack: failed to post tool approval prompt approval_id=%s: %s"
                     approval_id (Format.asprintf "%a" pp_error error)))
         end;
-        update_activity Session_suspended;
+        Option.iter emit_plan_update (approval_phase ());
+        if pending () then update_activity Session_suspended;
         loop ()
     | Tool_approval_settled { tool_call_id = _; approval_id; outcome } ->
-        open_approvals :=
-          List.filter (fun id -> not (String.equal id approval_id)) !open_approvals;
+        open_approvals := List.remove_assoc approval_id !open_approvals;
         let global_prompt =
           match approval_context with
           | Some _ ->
@@ -2774,6 +2959,7 @@ let adapter_loop_with_transport
              | Keeper_chat_events.Answered_deny
              | Keeper_chat_events.Remembered_approve
              | Keeper_chat_events.Remembered_deny
+             | Keeper_chat_events.Remembered_withheld
              | Keeper_chat_events.Displaced
              | Keeper_chat_events.Cancelled
              | Keeper_chat_events.Failed ->
@@ -2784,77 +2970,49 @@ let adapter_loop_with_transport
          | None -> ()
          | Some { ts; tool_call_name } ->
            approval_messages := String_map.remove approval_id !approval_messages;
-           let skip_update =
-             match global_prompt with
-             | Some { Slack_tool_approval.settlement = Settled_via_slack _; _ } ->
-               true
-             | Some
-                 { Slack_tool_approval.settlement =
-                     Open | Timed_out_pending_late _
-                 ; _ }
-             | None -> false
-           in
-           if not skip_update then
+           if owns_card_update global_prompt then
              update_posted_approval ~ts ~tool_call_name
                ~outcome_label:(approval_settlement_label outcome) ~actor:None);
-        (match !open_approvals with
-         | [] ->
+        (match approval_phase () with
+         | None ->
            emit_plan_update Plan_working;
            (match !last_activity_status with
             | Some Session_suspended -> update_activity Session_processing
             | Some (Session_processing | Session_active | Session_closed) | None -> ())
-         | _ :: _ -> ());
+         | Some phase -> emit_plan_update phase);
         loop ()
     | Tool_transcript_committed _ ->
         loop ()
     | Link_block { url; title; description; image = _ } ->
-        acc_blocks := add_block !acc_blocks (link_block_json ~url ~title ~description);
+        acc_blocks :=
+          add_block !acc_blocks
+            { wire = link_block_json ~url ~title ~description
+            ; shown = Link { destination = Keeper_chat_review.destination url; title; description }
+            };
         loop ()
     | Attachment_emitted { attachment_id; role; tool_call_id = _; caption } ->
         (* A tool's files come from the call's own record of what it stored,
            so the reply carries the images, voice and music this turn made.
            The asker's upload is never sent back. *)
         (match role with
-         | Keeper_chat_events.Attachment_user -> ()
+         | Keeper_chat_events.Attachment_user -> protect attachment_id
          | Keeper_chat_events.Attachment_tool
          | Keeper_chat_events.Attachment_assistant ->
-           (match upload_file, base_path with
-            | Some _, Some bp ->
-              let title = Option.map redact caption in
-              (match
-                 reply_attachment ~base_path:bp ~keeper_name ~title
-                   attachment_id
-               with
-               | Some item -> queue_media item
-               | None -> ())
-            | Some _, None | None, (Some _ | None) -> ()));
+           attachment ~title:caption attachment_id);
         loop ()
     | Image_block { url; caption } ->
-        let fallback_block = fallback_image_block_opt ~base_url ~url ~caption in
-        let title = Option.map redact caption in
-        queue_or_emit_media_url ~url ~title ~fallback_block;
+        queue_media_url ~url ~title:caption
+          ~external_block:(fun () -> external_image_block ~url ~caption);
         loop ()
     | Status_block { kind = _ } ->
         (* The server sends a status block only after Reply_details with the
            same outcome, and Run_finished delivers that outcome's status from
            {!Keeper_chat_blocks.connector_projection}. *)
         loop ()
-    | Audio_block { token; mime = _; message_text; duration_sec = _ } ->
-        let fallback_block =
-          fallback_audio_block_opt ~base_url ~token ~message_text
-        in
-        let local_item =
-          match upload_file, base_path with
-          | Some _, Some bp ->
-            load_local_audio_clip ~base_path:bp ~keeper_name ~message_text token
-          | Some _, None | None, (Some _ | None) -> None
-        in
-        (match local_item with
-         | Some item -> queue_media { item with fallback_block }
-         | None ->
-           Option.iter
-             (fun block -> acc_blocks := add_block !acc_blocks block)
-             fallback_block);
+    | Audio_block { token; message_text; _ } ->
+        resolve_file ~token (fun ~base_path ->
+          Reply_media.load_local_audio_clip ~batch:!acc_media ~base_path ~keeper_name
+            ~message_text token);
         loop ()
     | Tool_context_block _ -> loop ()
   in
@@ -2862,7 +3020,8 @@ let adapter_loop_with_transport
   | () -> ()
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    Eio.Cancel.protect close_interrupted;
+    Eio.Cancel.protect (fun () ->
+      Fun.protect ~finally:close_interrupted report_interrupted_reply);
     Printexc.raise_with_backtrace exn backtrace
 
 let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
@@ -2876,7 +3035,7 @@ let initial_session_title_of_turn ~direct_messages_team_id ~thread_ts
     ~external_message_id ~prompt =
   match direct_messages_team_id, thread_ts, external_message_id with
   | Some _, Some t_ts, Some msg_ts when String.equal t_ts msg_ts ->
-    Slack_chat_stream.session_title_of_prompt prompt
+    Slack_chat_stream.session_title_of_prompt (redact prompt)
   | (Some _ | None), (Some _ | None), (Some _ | None) -> None
 
 let task_display_mode_of_chunks chunks =
@@ -2903,30 +3062,69 @@ let make_initial_title_status_sender ?initial_session_title ~send () =
     in
     send ?title ~status ()
 
-let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
-    ?initial_session_title ?(interactive_tool_approval = false) ~keeper_name
+(* A prompt can arrive while the app is checking its credentials again.
+   Wait only before preparing a new card. Never wait in an HTTP retry or
+   redeliver a prompt when the result of posting it is unknown. *)
+let approval_poster ~keeper_name ~clock ~token ~pending ~permitted =
+  let authorize () =
+    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace:_ ->
+      permitted () && pending ())
+  in
+  if not (pending ()) then None
+  else
+    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec:None with
+    | App_ready when authorize () -> Some authorize
+    | App_ready | App_unavailable | Verification_timed_out -> None
+;;
+
+(* The gateway owns this FIFO beyond the turn's cancellation scope.
+   A socket ACK and protected adapter cleanup only hand off the edit.
+   No worker may claim, settle or re-register a prompt. *)
+let enqueue_approval_update ~ingress ~keeper_name ~clock ~token ~opaque_id ~authorize ~edit =
+  let lane = Connector_ingress_lane.Keeper_lane keeper_name in
+  let event_id = Connector_ingress_lane.{ source = "slack_tool_approval"; opaque_id } in
+  let permitted () =
+    Slack_apps.permits_delivery ~keeper_name ~token (fun ~app_workspace:_ -> authorize ())
+  in
+  let deadline = Eio.Time.now clock +. Slack_rest_client.default_http_timeout_sec in
+  Connector_ingress_lane.submit ingress ~lane ~event_id (fun () ->
+    let timeout_sec = Some (deadline -. Eio.Time.now clock) in
+    match Slack_apps.await_verified_app ~keeper_name ~clock ~timeout_sec with
+    | App_ready when permitted () ->
+      (match edit ~authorize:permitted with
+       | Ok () -> ()
+       | Error _ -> Log.Keeper.warn ~keeper_name "Slack approval card edit failed")
+    | App_ready | App_unavailable ->
+      Log.Keeper.warn ~keeper_name "Slack approval card edit no longer authorized"
+    | Verification_timed_out ->
+      Log.Keeper.warn ~keeper_name "Slack approval card edit timed out during verification")
+;;
+
+let adapter_loop ~authorize ~clock ~token ~channel ?thread_ts ?recipient
+    ?initial_session_title ?approval_registration ?(interactive_tool_approval = fun () -> false)
+    ?approval_ingress ~keeper_name
     ~mentionable ?(extra_mentionable = fun () -> []) ~events ?base_path
-    ?base_url ?on_visible_reply ?on_send_result () =
+    ?base_url ~release_reply ?on_upload ?on_visible_reply ?on_send_result () =
   let current_mentionable () =
     merge_mentionable mentionable (extra_mentionable ())
   in
-  let session_closed, clear_closed =
-    match thread_ts with
-    | Some thread_ts ->
-      clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts;
-      ( (fun () -> is_session_closed ~keeper_name ~channel_id:channel ~thread_ts)
-      , fun () -> clear_session_closed ~keeper_name ~channel_id:channel ~thread_ts )
-    | None -> (fun () -> false), fun () -> ()
+  (* Saving the app's settings again verifies it again, also while an answer
+     is being written. What the reader is owed waits for that, as the turn's
+     start did: refused, the answer would stay half written. A call that may
+     not wait is refused, and a later one carries what it held. *)
+  let once_verified permitted () =
+    match Slack_apps.await_delivery_token ~clock ~keeper_name with
+    | Ok live when String.equal live token -> permitted ()
+    | Ok _ | Error _ -> false
   in
-  let upload_file =
+  let upload_files =
     match base_path with
     | None -> None
     | Some _ ->
-      Some
-        (fun ~filename ~title ~content_type ~bytes ->
-           Slack_rest_client.upload_file ~clock
-             ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
-             ~channel_id:channel ?thread_ts ?title ~content_type ~filename ~bytes ())
+      Some (fun ~on_sharing files ->
+        Slack_rest_client.upload_files ~on_sharing ~authorize:(once_verified authorize) ~clock
+          ~timeout_sec:(Env_config_slack.upload_timeout_sec ()) ~token
+          ~channel_id:channel ?thread_ts ~files ())
   in
   let set_activity_status =
     match thread_ts with
@@ -2934,7 +3132,7 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         Some
           (make_initial_title_status_sender ?initial_session_title
              ~send:(fun ?title ~status () ->
-               set_session_status ~clock ~token ~channel ~thread_ts ?title ~status ())
+               set_session_status ~authorize ~clock ~token ~channel ~thread_ts ?title ~status ())
              ())
     | None ->
         Log.Keeper.debug
@@ -2944,23 +3142,44 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
   let stream_transport =
     match thread_ts, recipient with
     | Some thread_ts, Some recipient ->
-      Some
+      Some (fun ~on_post ~on_stop_post ->
+        (* Empty stops and deletes only retire this turn's own streams.
+           Even cleanup requires the original verified installation. *)
+        let installation () =
+          match Slack_apps.open_keeper_bot ~keeper_name with
+          | Some (bot, live) when String.equal token live -> Some (bot.bot_app_id, bot.team_id)
+          | Some _ | None -> None
+        in
+        let original = installation () in
+        let same_app () = Option.is_some original && installation () = original in
         { start_stream =
             (fun ~chunks ->
               let task_display_mode = task_display_mode_of_chunks chunks in
-              Slack_chat_stream.start ~clock ~wait:Slack_chat_stream.Wait_once ~token
+              Slack_chat_stream.start ~on_post ~authorize:(once_verified authorize) ~clock
+                ~wait:Slack_chat_stream.Wait_once ~token
                 ~channel_id:channel ~thread_ts ~recipient ?task_display_mode ~chunks ())
         ; append_stream =
             (fun ~ts ~chunks ->
-              Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Wait_once
+              Slack_chat_stream.append ~authorize ~clock ~wait:Slack_chat_stream.Return_at_once
                 ~token ~channel_id:channel ~ts ~chunks ())
         ; stop_stream =
             (fun ~wait ~ts ~chunks ~blocks ~session_status ->
-              Slack_chat_stream.stop ~clock ~wait ~token ~channel_id:channel ~ts
+              let permitted =
+                match chunks, blocks with
+                | [], [] -> same_app
+                | _ :: _, _ | [], _ :: _ -> authorize
+              in
+              let authorize =
+                match (wait : Slack_chat_stream.rate_limit_wait) with
+                | Wait_once -> once_verified permitted
+                | Return_at_once -> permitted
+              in
+              Slack_chat_stream.stop ~on_post:on_stop_post ~authorize ~clock ~wait ~token ~channel_id:channel ~ts
                 ~chunks ~blocks:(limit_blocks_for_slack blocks) ~session_status ())
         ; delete_stream =
-            (fun ~ts -> delete_message ~clock ~token ~channel ~message_id:ts ())
-        }
+            (fun ~ts ->
+              delete_message ~authorize:(once_verified same_app) ~clock ~token ~channel ~message_id:ts ())
+        })
     | None, _ | Some _, None ->
       (* Slack streams only as a reply in a thread, and a channel stream
          names its recipient; without them the reply is a plain message. *)
@@ -2968,35 +3187,62 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
         "keeper_chat_slack: no stream without a thread_ts and a recipient";
       None
   in
-  let post_approval, update_approval, approval_context =
-    if interactive_tool_approval then
-      ( Some
-          (fun ~content ~blocks ->
-             post_message_with_blocks_ts ~clock ?thread_ts ~token ~channel
-               ~content ~blocks ())
-      , Some
-          (fun ~ts ~content ~blocks ->
-             edit_message_with_blocks ~clock ~token ~channel ~ts ~content
-               ~blocks ())
-      , Some { channel_id = channel; thread_ts } )
-    else (None, None, None)
+  let post_approval ~pending =
+    match approval_registration, approval_ingress with
+    | None, _ | Some _, None -> None
+    | Some _, Some _ ->
+      Option.map (fun authorize ~wait ~content ~blocks ->
+        post_message_with_blocks_ts ~authorize ~wait ~clock ?thread_ts ~token ~channel ~content ~blocks ())
+        (approval_poster ~keeper_name ~clock ~token ~pending ~permitted:interactive_tool_approval)
   in
-  Fun.protect ~finally:clear_closed (fun () ->
+  let update_approval ~ts ~content ~blocks =
+    match approval_ingress with
+    | None -> Error Delivery_withdrawn
+    | Some ingress ->
+      enqueue_approval_update ~ingress ~keeper_name ~clock ~token ~opaque_id:ts
+        ~authorize:interactive_tool_approval
+        ~edit:(fun ~authorize ->
+          edit_message_with_blocks ~authorize ~clock ~token ~channel ~ts ~content ~blocks ())
+      |> Result.map_error (fun reason -> Other (Connector_ingress_lane.submit_error_to_string reason))
+  in
+  let run session_turn =
+    (* A reload can put the app back into verification after token lookup.
+       A later hello can authorize replies, but close cannot retire a turn
+       that missed registration. Keep both session writers off for it. *)
+    let set_activity_status, stream_transport =
+      match session_turn with
+      | Some _ -> set_activity_status, stream_transport
+      | None -> None, None
+    in
     adapter_loop_with_transport ?stream_transport
-      ~send_plain:(fun ~content ->
-        send_message ~clock ?thread_ts ~token ~channel ~content ())
-      ~send_blocks:(fun ~content ~blocks ->
-        send_message_with_blocks ~clock ?thread_ts ~allow_subteam:true
-          ~mentionable:(current_mentionable ()) ~token ~channel ~content
-          ~blocks ())
-      ?post_approval
-      ?update_approval
-      ?approval_context
+      ~send_plain:(fun ~on_post ~content ->
+        send_message ~on_post ~authorize:(once_verified authorize) ~clock ?thread_ts ~token ~channel
+          ~content ())
+      ~send_blocks:(fun ~on_post ~content ~blocks ->
+        (* Only a generated Markdown block can contain authored mentions.
+           A detached figure's notification text comes from data cells. *)
+        let prose =
+          List.exists (fun block -> Json_util.assoc_string_opt "type" block = Some "markdown") blocks
+        in
+        let prose = prose && Option.is_none release_reply in
+        let mentionable = if prose then current_mentionable () else [] in
+        send_message_with_blocks ~on_post ~authorize:(once_verified authorize) ~clock ?thread_ts
+          ~allow_subteam:prose ~mentionable ~token ~channel ~content
+          ~blocks () |> Result.map ignore)
+      ~approval_pending:(approval_pending (Keeper_tool_approval_registry.shared ()) ~base_path ~keeper_name)
+      ~post_approval ~update_approval
+      ~approval_context:{ channel_id = channel; thread_ts; registration = approval_registration }
       ~keeper_name ~mentionable ~extra_mentionable ~events ?set_activity_status
-      ~session_closed
-      ?base_path ?upload_file ?base_url ?on_visible_reply ?on_send_result ())
+      ?session_turn
+      ?base_path ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
+  in
+  match release_reply with
+  | Some _ -> run None
+  | None -> Slack_session_turn.with_turn ~keeper_name ~token ~channel_id:channel ~thread_ts run
 
 module For_testing = struct
+  let approval_poster = approval_poster
+
   type nonrec stream_transport = stream_transport =
     { start_stream :
         chunks:Slack_chat_stream.chunk list -> (string, Slack_chat_stream.error) result
@@ -3017,34 +3263,50 @@ module For_testing = struct
   let escape_mrkdwn_text = escape_mrkdwn_text
   let truncate_to_limit = truncate_to_limit
   let limit_blocks_for_slack = limit_blocks_for_slack
-  let public_voice_audio_url = public_voice_audio_url
   let link_block_json = link_block_json
   let image_block_json = image_block_json
-  let audio_block_json = audio_block_json
   let content_blocks_of_text ?(allow_subteam = true) ?(mentionable = []) text =
     content_blocks_of_text ~allow_subteam ~mentionable text
   let message_blocks_of_text = message_blocks_of_text
-  let final_message_blocks = final_message_blocks ~mentionable:[]
+  let final_message_blocks =
+    final_message_blocks ~base_url:None ~expand_images:true ~allow_subteam:true ~mentionable:[]
   let build_session_status_body = build_session_status_body
   let task_display_mode_of_chunks = task_display_mode_of_chunks
   let make_initial_title_status_sender = make_initial_title_status_sender
-  let build_message_body = build_message_body
-  let is_session_closed = is_session_closed
-  let clear_session_closed = clear_session_closed
+  let build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts () =
+    build_message_body ?allow_subteam ?mentionable ~channel ~content ~blocks ?thread_ts ()
 
   let adapter_loop ~keeper_name ?(mentionable = []) ?extra_mentionable ~events
-      ?stream_transport ~send_plain
-      ~send_blocks ?post_approval ?update_approval ?approval_channel_id
-      ?set_activity_status ?session_closed ?now ?base_path ?upload_file
-      ?base_url ?on_visible_reply ?on_send_result () =
+      ?stream_transport ?(begin_post = fun signal -> signal Slack_rest_client.In_flight) ~send_plain
+      ~send_blocks ?post_approval ?update_approval ?approval_registry
+      ?approval_channel_id ?approval_registration
+      ?set_activity_status ?session_turn ?now ?base_path ?upload_files
+      ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result () =
     let approval_context =
       Option.map
-        (fun channel_id -> { channel_id; thread_ts = None })
+        (fun channel_id -> { channel_id; thread_ts = None; registration = approval_registration })
         approval_channel_id
     in
+    let stream_transport = Option.map (fun transport ~on_post ~on_stop_post ->
+        let start_stream ~chunks =
+          begin_post on_post;
+          transport.start_stream ~chunks
+        and stop_stream ~wait ~ts ~chunks ~blocks ~session_status =
+          begin_post on_stop_post;
+          transport.stop_stream ~wait ~ts ~chunks ~blocks ~session_status
+        in
+        { transport with start_stream; stop_stream }) stream_transport in
+    let send_plain ~on_post ~content = begin_post on_post; send_plain ~content in
+    let send_blocks ~on_post ~content ~blocks = begin_post on_post; send_blocks ~content ~blocks in
+    let pending =
+      match approval_registry with
+      | None -> (fun ~tool_call_id:_ ~approval_id:_ -> true)
+      | Some registry -> approval_pending registry ~base_path ~keeper_name
+    in
     adapter_loop_with_transport ~keeper_name ~mentionable ?extra_mentionable
-      ~events ?stream_transport
-      ~send_plain ~send_blocks ?post_approval ?update_approval
-      ?approval_context ?set_activity_status ?session_closed ?now ?base_path
-      ?upload_file ?base_url ?on_visible_reply ?on_send_result ()
+      ~events ?stream_transport ~approval_pending:pending
+      ~send_plain ~send_blocks
+      ~post_approval:(fun ~pending -> if pending () then post_approval else None)
+      ?update_approval ?approval_context ?set_activity_status ?session_turn ?now ?base_path
+      ?upload_files ?base_url ?release_reply ?on_upload ?on_visible_reply ?on_send_result ()
 end

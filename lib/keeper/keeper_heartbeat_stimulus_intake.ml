@@ -230,6 +230,8 @@ type heartbeat_event_intake = {
   diagnostic_selection : Keeper_event_queue_state.pending_selection option;
   event_queue_intake_error : event_queue_intake_error option;
   event_queue_triggers : Keeper_world_observation.event_queue_trigger list;
+  waiting_for_slack : bool;
+      (** This snapshot held work pending app verification. *)
 }
 
 let recorded_attention_item_by_event_id ~base_path ~keeper_name ~event_id =
@@ -492,6 +494,36 @@ let observe_single_heartbeat_stimulus
     intake_result
 ;;
 
+module Slack_locations = Set.Make (struct
+  type t = Keeper_continuation_channel.slack_location
+  let compare = Stdlib.compare
+end)
+
+(* The queue already ranked these rows. Hold a verifying conversation before
+   it can claim an approval batch or a turn, including older rows without a
+   registration at that same destination. No row moves or receives an ACK. *)
+let available_rows ~keeper_name ~source rows =
+  let scope row =
+    let (item : Keeper_event_queue.stimulus) = source row in
+    match Keeper_event_queue.continuation_channel_of_payload item.payload with
+    | Some (Slack { registration; _ } as route) ->
+      Option.map
+        (fun location ->
+          location, Option.is_some registration && Keeper_event_queue_time.finite item)
+        (Keeper_continuation_channel.slack_location route)
+    | None | Some (Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _
+                  | Unrouted _) -> None
+  in
+  Connector_laws.available_wakes scope Slack_locations.empty Slack_locations.add
+    Slack_locations.mem (Slack_apps.verification_pending ~keeper_name) rows
+;;
+
+let available_selections ~base_path ~keeper_name =
+  Keeper_registry_event_queue.intake_selections_result ~base_path keeper_name
+  |> Result.map (available_rows ~keeper_name
+        ~source:(fun (s : Keeper_event_queue_state.pending_selection) -> s.source))
+;;
+
 let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus) =
   (* Check before opening a HITL batch or promoting a scheduled wake.
      Damaged historical rows remain in the queue for inspection. *)
@@ -590,6 +622,7 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
   match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
   | Error _ -> None
   | Ok pending ->
+    let pending, _ = available_rows ~keeper_name ~source:Fun.id (Keeper_event_queue.to_list pending) in
     List.find_map
       (fun (stimulus : Keeper_event_queue.stimulus) ->
          match stimulus.payload with
@@ -616,7 +649,7 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Fork_completed _
          | Keeper_event_queue.Task_outcome _
          | Keeper_event_queue.Patchbay_event _ -> None)
-      (Keeper_event_queue.to_list pending)
+      pending
 ;;
 
 (* A selection can be ready to intake and still have nothing left for a turn to
@@ -1452,21 +1485,18 @@ let intake
       , observed_selections
       , first_withdrawn
       , hard_error
-      , connector_items )
+      , connector_items
+      , waiting_for_slack )
     =
-    match
-      Keeper_registry_event_queue.intake_selections_result
-        ~base_path
-        keeper_name
-    with
+    match available_selections ~base_path ~keeper_name with
     | Error message ->
       Log.Keeper.error
         "turn entry: event queue selection failed keeper=%s: %s"
         keeper_name
         message;
       [], [], None
-      , Some (None, Pending_selection_failed message), []
-    | Ok pending ->
+      , Some (None, Pending_selection_failed message), [], false
+    | Ok (pending, waiting) ->
       let batch = ready_batch pending in
       let observations, selections, withdrawn, error, connector_items =
         observe_batch batch
@@ -1475,7 +1505,8 @@ let intake
       , selections
       , withdrawn
       , Option.map (fun (selection, error) -> Some selection, error) error
-      , connector_items )
+      , connector_items
+      , waiting )
   in
   let source_batch =
     Keeper_heartbeat_source_batch.of_selections ~connector_items observed_selections
@@ -1556,6 +1587,7 @@ let intake
   ; diagnostic_selection
   ; event_queue_intake_error
   ; event_queue_triggers
+  ; waiting_for_slack
   }
 ;;
 

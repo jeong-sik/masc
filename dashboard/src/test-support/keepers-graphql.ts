@@ -3,44 +3,20 @@
  * `KeeperRosterNamesQuery`, and `KeepersApiTurnsQuery` responses from REST-shaped
  * `/api/v1/gate/keepers` and `/api/v1/keepers/turns` test fixtures.
  */
+import { isRecord } from '../lib/type-guards'
+import { parseGraphqlRequest } from './graphql-request'
 
 export function isKeepersRosterGqlUrl(url: string, init?: RequestInit): boolean {
-  if (!url.includes('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('KeepersApiRosterQuery')
-    || asked.includes('PulseDataKeepersQuery')
-    || asked.includes('KeeperRosterNamesQuery')
+  const op = parseGraphqlRequest(url, init)?.op
+  return op === 'KeepersApiRosterQuery' || op === 'PulseDataKeepersQuery' || op === 'KeeperRosterNamesQuery'
 }
 
 export function isKeepersTurnsGqlUrl(url: string, init?: RequestInit): boolean {
-  if (!url.includes('/graphql')) return false
-  const asked = typeof init?.body === 'string' ? init.body : url
-  return asked.includes('KeepersApiTurnsQuery')
+  return parseGraphqlRequest(url, init)?.op === 'KeepersApiTurnsQuery'
 }
 
 export function parseKeepersGqlVariables(url: string, init?: RequestInit): Record<string, unknown> {
-  if (typeof init?.body === 'string') {
-    try {
-      const parsed = JSON.parse(init.body) as { variables?: unknown }
-      if (isRecord(parsed.variables)) return parsed.variables
-    } catch {
-      // fall through to URL search params
-    }
-  }
-  const qIdx = url.indexOf('?')
-  if (qIdx < 0) return {}
-  const raw = new URLSearchParams(url.slice(qIdx + 1)).get('variables')
-  if (!raw) return {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    return isRecord(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
+  return parseGraphqlRequest(url, init)?.vars ?? {}
 }
 
 function toOwnership(raw: Record<string, unknown>): { readonly kind: string; readonly ownerAccountId: string | null } {

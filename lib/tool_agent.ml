@@ -1,4 +1,4 @@
-(** Tool_agent - Agent metrics, fitness, and card handlers. *)
+(** Tool_agent - Agent metrics and card handlers. *)
 
 open Tool_args
 
@@ -94,91 +94,6 @@ let handle_get_metrics ?(tool_name = Tool_schemas_agent.tool_name Get_metrics) ~
            error_result_typed ~tool_name ~start_time ~code:Not_found
              (Tool_guidance.to_string (Tool_guidance.No_metrics_found_for_agent { agent = target })))
 
-(** Positive observed averages define the pool-relative speed benchmark. *)
-let min_avg_time metrics_list =
-  metrics_list
-  |> List.filter_map (fun (_, metrics) ->
-      Option.bind metrics (fun m -> m.Metrics_store_eio.avg_completion_time_s))
-  |> List.filter (fun time -> time > 0.0)
-  |> List.fold_left (fun minimum time -> match minimum with
-      | None -> Some time
-      | Some previous -> Some (Float.min previous time)) None
-
-(** These are Task lifecycle components, not external result quality. Missing
-    outcomes and undefined speed ratios remain null. Handoff is Task success
-    with an observed handoff reference, not a delivery receipt. *)
-let components_for ~min_avg metrics =
-  let speed = match min_avg, metrics.Metrics_store_eio.avg_completion_time_s with
-    | Some minimum, Some average when average > 0.0 -> Some (Float.min 1.0 (minimum /. average))
-    | None, (None | Some _) | Some _, None | Some _, Some _ -> None in
-  let number = function None -> `Null | Some value -> `Float value in
-  `Assoc [
-    "completion", `Float metrics.Metrics_store_eio.task_completion_rate;
-    "task_lifecycle_success", number metrics.Metrics_store_eio.task_success_rate;
-    "speed", number speed;
-    "handoff_task_success", number metrics.Metrics_store_eio.handoff_task_success_rate;
-  ]
-
-(** Handle masc_agent_fitness. Missing observations remain in the named pool
-    with null metrics/components; they never contribute fabricated zero scores. *)
-let handle_agent_fitness ?(tool_name = Tool_schemas_agent.tool_name Agent_fitness) ~start_time ctx args
-  : Tool_result.result =
-  let read () =
-    let* agent_opt, days =
-      metric_query args
-      |> Result.map_error (fun message ->
-          error_result_typed ~tool_name ~start_time ~code:Validation_error message)
-    in
-    let* agents =
-      match agent_opt with
-      | Some name -> Ok [name]
-      | None ->
-          let* metric_agents =
-            Metrics_store_eio.get_all_agents ctx.config
-            |> Result.map_error (metric_read_failure ~tool_name ~start_time)
-          in
-          let* workspace_agents =
-            try Ok (Workspace.get_agents_raw ctx.config) with
-            | Workspace.Not_initialized ->
-                Error (error_result_typed ~tool_name ~start_time ~code:Internal_error
-                  "Workspace agent listing is not initialized.")
-            | (Unix.Unix_error _ | Sys_error _ | Eio.Io _) as error ->
-                Log.Metrics.error "workspace agent listing failed: %s" (Printexc.to_string error);
-                Error (error_result_typed ~tool_name ~start_time ~code:Internal_error
-                  "Workspace agent listing could not be read.")
-          in
-          let names = List.map (fun (agent : Masc_domain.agent) -> agent.name) workspace_agents in
-          Ok (List.sort_uniq String.compare (metric_agents @ names))
-    in
-    let rec read_metrics acc = function
-      | [] -> Ok (List.rev acc)
-      | agent_id :: rest ->
-          let* metrics =
-            Metrics_store_eio.calculate_agent_metrics ctx.config ~agent_id ~days
-            |> Result.map_error (metric_read_failure ~tool_name ~start_time)
-          in
-          read_metrics ((agent_id, metrics) :: acc) rest
-    in
-    let* metrics_list = read_metrics [] agents in
-    let min_avg = min_avg_time metrics_list in
-    let agents_json = List.map (fun (agent_id, observation) ->
-      let components, metrics = match observation with
-        | None -> `Null, `Null
-        | Some metrics ->
-            components_for ~min_avg metrics,
-            Metrics_store_eio.agent_metrics_to_yojson metrics
-      in
-      `Assoc [ "agent_id", `String agent_id; "components", components; "metrics", metrics ]
-    ) metrics_list in
-    Ok (`Assoc [
-      "count", `Int (List.length agents_json);
-      "agents", `List agents_json;
-    ])
-  in
-  match read () with
-  | Error result -> result
-  | Ok json -> json_ok ~tool_name ~start_time json
-
 (** Handle masc_agent_card *)
 let handle_agent_card ?(tool_name = Tool_schemas_agent.tool_name Agent_card) ~start_time ctx args
 
@@ -227,8 +142,6 @@ let dispatch ctx ~name ~args : Tool_result.result option =
   | None -> None
   | Some Tool_schemas_agent.Get_metrics ->
       Some (handle_get_metrics ~tool_name:name ~start_time:start ctx args)
-  | Some Tool_schemas_agent.Agent_fitness ->
-      Some (handle_agent_fitness ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_agent.Agent_card ->
       Some (handle_agent_card ~tool_name:name ~start_time:start ctx args)
 
@@ -238,7 +151,7 @@ let dispatch ctx ~name ~args : Tool_result.result option =
 
 let is_read_only = function
   | Tool_schemas_agent.Agent_card -> true
-  | Tool_schemas_agent.Agent_fitness | Tool_schemas_agent.Get_metrics -> false
+  | Tool_schemas_agent.Get_metrics -> false
 
 (* Registration walks the same list [dispatch] matches, so this surface cannot
    advertise a name it does not route. *)

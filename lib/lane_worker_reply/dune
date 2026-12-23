@@ -1,0 +1,5 @@
+(include_subdirs no)
+(library
+ (name lane_worker_reply)
+ (public_name masc.lane_worker_reply)
+ (libraries mcp_protocol yojson))

@@ -135,10 +135,9 @@ type covered_request_history =
   | Covered_behind
   | Covered_source_changed
 
-let table_column_counts =
-  [ "metadata", 3; "operations", 13; "semantic_executions", 4
-  ; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
-
+let next_batch_read_fault = Atomic.make false
+let next_inventory_read_fault = Atomic.make false
+let next_recovery_commit_fault = Atomic.make None
 let next_runtime_retry_read_fault = Atomic.make false
 let next_preparation_retry_read_fault = Atomic.make false
 
@@ -287,6 +286,11 @@ let operations_beginning_with store ~prefix ~counted =
 ;;
 let batch_operations store ~operation_id =
   let* () = ensure_open store in
+  let* () =
+    if Atomic.get next_batch_read_fault && Atomic.exchange next_batch_read_fault false
+    then Error (Store_unavailable "injected batch read failure")
+    else Ok ()
+  in
   let* execution_id = batch_execution_with_db store.db operation_id in
   match execution_id with
   | None -> let* operation = get store operation_id in
@@ -349,23 +353,35 @@ let queued_inventory db =
              Error (Integrity_error "queued operation count and oldest creation disagree"))
 ;;
 
-let inventory store =
-  let* () = ensure_open store in
-  let* queued, oldest_queued_created_at = queued_inventory store.db in
-  let* running_operation_id =
+let running_id db =
+  let* value =
     optional_text
-      store.db
+      db
       ~operation:"read running operation"
       "SELECT operation_id FROM operations WHERE state = 'running'"
   in
-  let* running_operation_id =
-    match running_operation_id with
-    | None -> Ok None
-    | Some value ->
-      Id.of_string value
-      |> Result.map Option.some
-      |> Result.map_error (fun detail -> Integrity_error detail)
+  match value with
+  | None -> Ok None
+  | Some value ->
+    Id.of_string value
+    |> Result.map Option.some
+    |> Result.map_error (fun detail -> Integrity_error detail)
+;;
+
+let running_operation_id store =
+  let* () = ensure_open store in
+  running_id store.db
+;;
+
+let inventory store =
+  let* () = ensure_open store in
+  let* () =
+    if Atomic.get next_inventory_read_fault && Atomic.exchange next_inventory_read_fault false
+    then Error (Store_unavailable "injected operation inventory failure")
+    else Ok ()
   in
+  let* queued, oldest_queued_created_at = queued_inventory store.db in
+  let* running_operation_id = running_id store.db in
   let* terminal =
     single_int64
       store.db
@@ -1387,16 +1403,26 @@ let readback_exact store expected original_error =
   | Ok _ | Error _ -> Error original_error
 ;;
 
-let persist_and_readback store expected persist =
-  match with_transaction store persist with
-  | Ok () ->
+let persist_and_readback store persist =
+  (* Settlement can depend on a native receipt read under BEGIN IMMEDIATE.
+     Keep that exact prediction for readback if COMMIT loses its reply. *)
+  let attempted = ref None in
+  let transaction = with_transaction store (fun () ->
+    let* expected = persist () in
+    attempted := Some expected;
+    Ok expected) in
+  match transaction with
+  | Ok expected ->
     (match get store expected.Operation.operation_id with
      | Ok (Some observed) when observed = expected -> Ok observed
      | Ok _ -> Error (Integrity_error "committed operation does not match reducer transition")
      | Error _ as error -> error)
   | Error error ->
     (match error with
-     | Store_unavailable _ -> readback_exact store expected error
+     | Store_unavailable _ ->
+       (match !attempted with
+        | Some expected -> readback_exact store expected error
+        | None -> Error error)
      | ( Invalid_input _
        | Unknown_operation _
        | Not_queued _
@@ -1774,7 +1800,7 @@ let edit_queued store ~operation_id ~input =
     Reducer.apply operation (Edit_queued { input; execution_digest })
     |> Result.map_error (reducer_error operation_id)
   in
-  persist_and_readback store expected (fun () ->
+  persist_and_readback store (fun () ->
     let* executions = semantic_rows store.db ~active_only:true in
     if List.exists (fun (execution : Semantic.t) ->
         Keeper_execution_scope_id.equal execution.id (Keeper_execution_scope_id.direct_operation operation_id)) executions
@@ -1788,7 +1814,7 @@ let edit_queued store ~operation_id ~input =
          let* () = bind_text store.db stmt ~operation:"bind edited digest" 2 execution_digest in
          let* () = bind_text store.db stmt ~operation:"bind edited operation" 3 (Id.to_string operation_id) in
          let* () = expect_done store.db stmt ~operation:"edit queued operation" in
-         if Sqlite3.changes store.db = 1 then Ok () else Error (Not_queued operation_id)))
+         if Sqlite3.changes store.db = 1 then Ok expected else Error (Not_queued operation_id)))
 ;;
 
 let move_queued_to_end store ~now ~operation_id =
@@ -2977,11 +3003,15 @@ let confirm_semantic_transition store expected result =
   | Error (Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
       | Idempotency_conflict _ | Integrity_error _ | Native_call_unsettled) -> result
 
+let native_call_of_execution = function
+  | None -> Keeper_native_call.No_native_call
+  | Some (execution : Semantic.t) -> execution.native_call
+
 let direct_native_call store ~operation_id =
   let* () = ensure_open store in
   let* operation = operation_or_unknown store.db operation_id in
   let* execution = direct_execution_with_db store.db operation in
-  Ok (match execution with None -> Keeper_native_call.No_native_call | Some execution -> execution.native_call)
+  Ok (native_call_of_execution execution)
 
 let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest change =
     let* operation = operation_or_unknown store.db operation_id in
@@ -3136,8 +3166,7 @@ let reconcile_direct_gate_binding store ~now ~operation_id ~binding ~waiting =
       Error (Not_queued operation_id)) in
   confirm_semantic_transition store expected_commit result
 
-let settle_direct_semantic store current command =
-  let* execution = direct_execution_with_db store.db current in
+let settle_direct_semantic store execution command =
   match execution with
   | None -> Ok ()
   | Some {Semantic.phase = (Semantic.Preparing | Semantic.Ready | Semantic.Settled _
@@ -3185,9 +3214,20 @@ let settle_direct_semantic store current command =
     update_semantic store ~expected next
 ;;
 
-let settle_batch_members_with_db db ~execution_id =
+let settle_batch_members_with_db ?issue db ~execution_id =
+  let copy_issue = match issue with
+    | None -> ""
+    | Some _ -> ", failure_issue = leader.failure_issue"
+  in
   let* () = with_statement db ~operation:"settle shared execution members"
-    "UPDATE operations SET state = leader.state, input_json = NULL, started_at = leader.started_at, completed_at = leader.completed_at, outcome_ref = leader.outcome_ref, failure_kind = leader.failure_kind, failure_detail = leader.failure_detail FROM operations AS leader WHERE leader.operation_id = ? AND leader.state IN ('succeeded', 'failed', 'cancelled') AND operations.state = 'queued' AND operations.operation_id IN (SELECT operation_id FROM operation_batch_members WHERE execution_id = leader.operation_id AND operation_id <> execution_id)" (fun stmt ->
+    ("UPDATE operations SET state = leader.state, input_json = NULL, started_at = leader.started_at, \
+      completed_at = leader.completed_at, outcome_ref = leader.outcome_ref, \
+      failure_kind = leader.failure_kind, failure_detail = leader.failure_detail"
+     ^ copy_issue
+     ^ " FROM operations AS leader WHERE leader.operation_id = ? \
+         AND leader.state IN ('succeeded', 'failed', 'cancelled') AND operations.state = 'queued' \
+         AND operations.operation_id IN (SELECT operation_id FROM operation_batch_members \
+           WHERE execution_id = leader.operation_id AND operation_id <> execution_id)") (fun stmt ->
       let* () = bind_text db stmt ~operation:"bind settled batch" 1 (Id.to_string execution_id) in
       expect_done db stmt ~operation:"settle shared execution members") in
   with_statement db ~operation:"release settled batch input"
@@ -3196,76 +3236,90 @@ let settle_batch_members_with_db db ~execution_id =
       expect_done db stmt ~operation:"release settled batch input")
 ;;
 
-let persist_terminal store current command sql bind_terminal =
-  let operation_id = current.Operation.operation_id in
-  let* expected =
-    Reducer.apply current command |> Result.map_error (reducer_error operation_id)
+let failure_command ~now native_call (failure : Operation.failure) =
+  let unresolved =
+    match native_call with
+    | Keeper_native_call.Terminal_unacknowledged (_, disposition) ->
+      (match disposition.Agent_core.Agent.recovery with
+       | Agent_core.Agent.Operator_repair_required Agent_core.Agent.Effect_outcome_unknown -> true
+       | Agent_core.Agent.Retire -> false)
+    | Keeper_native_call.No_native_call | Keeper_native_call.Active _ -> false
   in
-  persist_and_readback store expected (fun () ->
-    let* () = settle_direct_semantic store current command in
-    let* () = with_statement store.db ~operation:"terminalize operation" sql (fun stmt ->
+  let issue = Connector_laws.settlement_issue failure.issue unresolved in
+  Reducer.Fail_running { completed_at = now; failure = { failure with issue } }
+;;
+
+let write_terminal_with_db db ~operation_id =
+  let write ?issue sql bind_terminal =
+    let* () = match issue with
+      | None -> Ok ()
+      | Some _ -> Schema.ensure_failure_issue db
+    in
+    let* () = with_statement db ~operation:"terminalize operation" sql (fun stmt ->
       let* () = bind_terminal stmt in
-      let* () = expect_done store.db stmt ~operation:"terminalize operation" in
-      if Sqlite3.changes store.db = 1
-      then Ok ()
-      else
-        match current.state with
-        | Queued -> Error (Not_queued operation_id)
-        | Running _ -> Error (Not_running operation_id)
-        | Succeeded _ | Failed _ | Cancelled _ ->
-          Error (Integrity_error "terminal operation changed")) in
-    settle_batch_members_with_db store.db ~execution_id:operation_id)
+      let* () = expect_done db stmt ~operation:"terminalize operation" in
+      if Sqlite3.changes db = 1 then Ok ()
+      else Error (Integrity_error "terminal operation changed during settlement")) in
+    settle_batch_members_with_db ?issue db ~execution_id:operation_id
+  in
+  function
+  | Reducer.Cancel_queued { completed_at } ->
+    write
+      "UPDATE operations SET state = 'cancelled', input_json = NULL, completed_at = ? WHERE operation_id = ? AND state = 'queued'"
+      (fun stmt ->
+        let* () = bind_float db stmt ~operation:"bind cancellation time" 1 completed_at in
+        bind_text db stmt ~operation:"bind cancelled operation" 2 (Id.to_string operation_id))
+  | Reducer.Succeed_running { completed_at; outcome_ref } ->
+    write
+      "UPDATE operations SET state = 'succeeded', input_json = NULL, completed_at = ?, outcome_ref = ? WHERE operation_id = ? AND state = 'running'"
+      (fun stmt ->
+        let* () = bind_float db stmt ~operation:"bind success time" 1 completed_at in
+        let* () = bind_text db stmt ~operation:"bind outcome reference" 2 outcome_ref in
+        bind_text db stmt ~operation:"bind succeeded operation" 3 (Id.to_string operation_id))
+  | Reducer.Fail_running { completed_at; failure = { kind; detail; outcome_ref; issue } } ->
+    let set_issue = match issue with None -> "" | Some _ -> ", failure_issue = ?6" in
+    write ?issue
+      ("UPDATE operations SET state = 'failed', input_json = NULL, completed_at = ?1, \
+        outcome_ref = ?2, failure_kind = ?3, failure_detail = ?4"
+       ^ set_issue ^ " WHERE operation_id = ?5 AND state = 'running'")
+      (fun stmt ->
+        let* () = bind_float db stmt ~operation:"bind failure time" 1 completed_at in
+        let* () = bind_optional_text db stmt ~operation:"bind failure outcome" 2 outcome_ref in
+        let* () = bind_text db stmt ~operation:"bind failure kind" 3 (Operation.failure_kind_to_string kind) in
+        let* () = bind_text db stmt ~operation:"bind failure detail" 4 detail in
+        let* () = bind_text db stmt ~operation:"bind failed operation" 5 (Id.to_string operation_id) in
+        match issue with
+        | None -> Ok ()
+        | Some issue -> bind_text db stmt ~operation:"bind failure issue" 6 (Connector_notice.to_wire issue))
+  | Reducer.Start _ | Requeue_continuation | Edit_queued _ | Move_queued _ ->
+    Error (Integrity_error "nonterminal command cannot settle an operation")
+;;
+
+let persist_terminal store ~operation_id make_command =
+  persist_and_readback store (fun () ->
+    let* current = operation_or_unknown store.db operation_id in
+    let* execution = direct_execution_with_db store.db current in
+    let command = make_command (native_call_of_execution execution) in
+    let* expected =
+      Reducer.apply current command |> Result.map_error (reducer_error operation_id)
+    in
+    let* () = settle_direct_semantic store execution command in
+    let* () = write_terminal_with_db store.db ~operation_id command in
+    Ok expected)
 ;;
 
 let cancel_queued store ~now ~operation_id =
-  let* () = ensure_open store in
-  let* current = operation_or_unknown store.db operation_id in
-  persist_terminal
-    store
-    current
-    (Cancel_queued { completed_at = now })
-    "UPDATE operations SET state = 'cancelled', input_json = NULL, completed_at = ? WHERE operation_id = ? AND state = 'queued'"
-    (fun stmt ->
-       let* () = bind_float store.db stmt ~operation:"bind cancellation time" 1 now in
-       bind_text store.db stmt ~operation:"bind cancelled operation" 2 (Id.to_string operation_id))
+  persist_terminal store ~operation_id (fun _ -> Reducer.Cancel_queued { completed_at = now })
 ;;
 
 let succeed_running store ~now ~operation_id ~outcome_ref =
-  let* () = ensure_open store in
-  let* current = operation_or_unknown store.db operation_id in
-  persist_terminal
-    store
-    current
-    (Succeed_running { completed_at = now; outcome_ref })
-    "UPDATE operations SET state = 'succeeded', input_json = NULL, completed_at = ?, outcome_ref = ? WHERE operation_id = ? AND state = 'running'"
-    (fun stmt ->
-       let* () = bind_float store.db stmt ~operation:"bind success time" 1 now in
-       let* () = bind_text store.db stmt ~operation:"bind outcome reference" 2 outcome_ref in
-       bind_text store.db stmt ~operation:"bind succeeded operation" 3 (Id.to_string operation_id))
+  persist_terminal store ~operation_id (fun _ ->
+    Reducer.Succeed_running { completed_at = now; outcome_ref })
 ;;
 
-let fail_running store ~now ~operation_id ~kind ~detail ~outcome_ref =
-  let* () = ensure_open store in
-  let* current = operation_or_unknown store.db operation_id in
-  let failure : Operation.failure = { kind; detail; outcome_ref } in
-  persist_terminal
-    store
-    current
-    (Fail_running { completed_at = now; failure })
-    "UPDATE operations SET state = 'failed', input_json = NULL, completed_at = ?, outcome_ref = ?, failure_kind = ?, failure_detail = ? WHERE operation_id = ? AND state = 'running'"
-    (fun stmt ->
-       let* () = bind_float store.db stmt ~operation:"bind failure time" 1 now in
-       let* () = bind_optional_text store.db stmt ~operation:"bind failure outcome" 2 outcome_ref in
-       let* () =
-         bind_text
-           store.db
-           stmt
-           ~operation:"bind failure kind"
-           3
-           (Operation.failure_kind_to_string kind)
-       in
-       let* () = bind_text store.db stmt ~operation:"bind failure detail" 4 detail in
-       bind_text store.db stmt ~operation:"bind failed operation" 5 (Id.to_string operation_id))
+let fail_running ?issue store ~now ~operation_id ~kind ~detail ~outcome_ref =
+  persist_terminal store ~operation_id (fun native_call ->
+    failure_command ~now native_call { kind; detail; outcome_ref; issue })
 ;;
 
 let reconcile_semantic_running store ~now =
@@ -3394,11 +3448,21 @@ let settle_running_without_executor_with_journal_terminal
        After store recovery this process is the one that ran the call, and the
        commit the outage refused may be the Owner closing it, so it is closed
        as an unknown effect, not run again. *)
+    let kind, detail = running_settlement_failure cause in
+    let failure : Operation.failure = { kind; detail; outcome_ref = None; issue = None } in
     let* interrupted = List.fold_left (fun result (operation : Operation.t) ->
       let* interrupted = result in
+      let interrupt native_call =
+        Ok ((operation, failure_command ~now native_call failure) :: interrupted)
+      in
+      let fail_call expected ~detail =
+        let* next = semantic_transition ~now (Semantic.Settle (Semantic.Failed detail)) expected in
+        let* () = update_semantic store ~expected next in
+        interrupt next.native_call
+      in
       let* execution = direct_execution_with_db store.db operation in
-      match Option.map (fun (execution : Semantic.t) -> execution.native_call) execution with
-      | Some (Keeper_native_call.Active call) ->
+      match execution with
+      | Some { Semantic.native_call = Keeper_native_call.Active call; _ } ->
         (* Record the call's terminal first, then settle. Settling an active
            receipt directly is refused with [Native_call_unsettled]: the
            receipt must name its disposition before the semantic layer accepts
@@ -3412,9 +3476,7 @@ let settle_running_without_executor_with_journal_terminal
                  ; disposition
                  })
           in
-          let* next = semantic_transition ~now (Semantic.Settle (Semantic.Failed detail)) closed in
-          let* () = update_semantic store ~expected:closed next in
-          Ok (operation :: interrupted)
+          fail_call closed ~detail
         in
         (match cause with
          | After_process_restart ->
@@ -3441,19 +3503,11 @@ let settle_running_without_executor_with_journal_terminal
            close_and_fail ~disposition:Keeper_native_call.unknown_effect_disposition
              ~detail:"the operation store became unavailable while its native call was active; \
                       its effect is unknown")
-      | Some (Keeper_native_call.Terminal_unacknowledged _) ->
+      | Some ({ Semantic.native_call = Keeper_native_call.Terminal_unacknowledged _; _ } as expected) ->
         (* A committed Core terminal is not an Owner response receipt. Keep
            its identity, report interruption, and never resume its journal. *)
-        let* () = match execution with
-          | None -> Error (Integrity_error "native terminal lost its execution")
-          | Some expected ->
-            let* next = semantic_transition ~now
-              (Semantic.Settle
-                 (Semantic.Failed (running_settlement_unacknowledged_detail cause)))
-              expected in
-            update_semantic store ~expected next in
-        Ok (operation :: interrupted)
-      | None | Some Keeper_native_call.No_native_call ->
+        fail_call expected ~detail:(running_settlement_unacknowledged_detail cause)
+      | None | Some { Semantic.native_call = Keeper_native_call.No_native_call; _ } ->
         let* blocked = block_preparing_with_db store ~now
             ~detail:"official checkpoint preparation interrupted before dispatch admission" operation execution in
         (match blocked with
@@ -3465,44 +3519,21 @@ let settle_running_without_executor_with_journal_terminal
               instead of failing the operation under a live restart row. *)
            if Receipt_wait_state.requeue_on_restart ~now execution
            then requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted)
-           else Ok (operation :: interrupted))) (Ok []) running in
+           else interrupt Keeper_native_call.No_native_call)) (Ok []) running in
     let interrupted = List.rev interrupted in
     let* _reconciled = reconcile_semantic_running store ~now in
-    let* count = List.fold_left (fun result (operation : Operation.t) ->
-      let* total = result in
-      let* count = with_statement
-      store.db
-      ~operation:"settle interrupted operations"
-      "UPDATE operations SET state = 'failed', input_json = NULL, completed_at = ?, failure_kind = ?, failure_detail = ? WHERE state = 'running' AND operation_id = ?"
-      (fun stmt ->
-         let failure_kind, failure_detail = running_settlement_failure cause in
-         let* () = bind_float store.db stmt ~operation:"bind settlement time" 1 now in
-         let* () =
-           bind_text
-             store.db
-             stmt
-             ~operation:"bind settlement failure kind"
-             2
-             (Operation.failure_kind_to_string failure_kind)
-         in
-         let* () =
-           bind_text store.db stmt ~operation:"bind settlement failure detail" 3 failure_detail
-         in
-         let* () = bind_text store.db stmt ~operation:"bind interrupted operation" 4
-             (Operation.Operation_id.to_string operation.operation_id) in
-         let* () = expect_done store.db stmt ~operation:"settle interrupted operations" in
-         Ok (Sqlite3.changes store.db)) in
-      Ok (total + count)) (Ok 0) interrupted in
-    let* () = List.fold_left (fun result (operation : Operation.t) -> let* () = result in
-      settle_batch_members_with_db store.db ~execution_id:operation.operation_id) (Ok ()) interrupted in
-    let* () =
-      if count = List.length interrupted then Ok ()
-      else Error (Integrity_error (Printf.sprintf
-        "restart settlement failed %d row(s) for %d interrupted operation(s)" count (List.length interrupted))) in
+    let* () = List.fold_left (fun result ((operation : Operation.t), command) ->
+      let* () = result in
+      write_terminal_with_db store.db ~operation_id:operation.operation_id command)
+      (Ok ()) interrupted in
     (* The failed rows as they were read, still [Running]: the caller needs
        their identity and source to leave an operator-visible failure row,
        which the store cannot write itself. *)
-    Ok interrupted)
+    (match cause with
+     | After_process_restart -> ()
+     | After_store_recovery ->
+       Option.iter Transaction.fail_next_commit (Atomic.exchange next_recovery_commit_fault None));
+    Ok (List.map fst interrupted))
 ;;
 
 let settle_running_without_executor store ~cause ~now =
@@ -3521,7 +3552,15 @@ module For_testing = struct
     | Fail_after_commit
 
   let fail_next_commit = Transaction.fail_next_commit
-  let clear_commit_fault = Transaction.clear_commit_fault
+  let fail_next_recovery_commit fault = Atomic.set next_recovery_commit_fault (Some fault)
+  let fail_next_batch_read () = Atomic.set next_batch_read_fault true
+  let fail_next_inventory_read () = Atomic.set next_inventory_read_fault true
+  let clear_commit_fault () =
+    Transaction.clear_commit_fault ();
+    Atomic.set next_recovery_commit_fault None;
+    Atomic.set next_batch_read_fault false;
+    Atomic.set next_inventory_read_fault false
+  ;;
   let fail_next_runtime_retry_read () = Atomic.set next_runtime_retry_read_fault true
   let clear_runtime_retry_read_fault () = Atomic.set next_runtime_retry_read_fault false
   let fail_next_preparation_retry_read () = Atomic.set next_preparation_retry_read_fault true
@@ -3531,5 +3570,4 @@ module For_testing = struct
   let owning_semantic_executions store =
     let* () = ensure_open store in
     owning_semantic_rows store.db
-  let table_column_counts = table_column_counts
 end

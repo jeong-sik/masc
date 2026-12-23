@@ -1295,6 +1295,27 @@ Skill receiving-turn evidence is read through
 Its coverage describes the retained trace snapshot, not all historical activity.
 Original invocation and later receipt or action remain separate facts.
 
+## Use a Keeper from Slack or Discord
+
+Follow [the Slack installation and guest guide](guides/slack-keeper-app.ko.md)
+to connect one Slack app to one Keeper and register its owner. An unused
+invitation and an active guest grant are different entries. Withdraw a code
+before redemption or revoke the grant afterward. On Discord, check the
+[server or channel binding](CONNECTOR-CONFIG-SCHEMA.md#discord-in-process-gateway).
+
+| Task | Slack | Discord |
+|---|---|---|
+| Answer one supported question from an operator Keeper | The registered owner uses a button or dropdown. Confirm multiple choices with **답 보내기**. | The person who made the request uses buttons, an overflow menu, a select or a text modal. |
+| Approve an operation | Only an operator Keeper can ask in its registered owner's DM. The Dashboard and TUI also handle approval. | Review on the Dashboard or TUI. |
+| Compare values | Ask for a table and chart. Slack can display native tables and plots. | The reply can contain aligned rows, a chart image with text values, or a text file for large tables. |
+| Inspect a long thread | Open the connector timeline and select **원문 전체 보기** on a message. | Use the same control. A missing record is left unavailable. |
+
+Ordinary channel members may see questions, choices and answers. Keep
+private decisions in a private conversation. Check the original message
+when a delivery is incomplete. A timeout can occur after an action has
+taken effect. See [delivery status](CONNECTOR-CONFIG-SCHEMA.md#delivery-status-and-the-connector-timeline)
+before asking the Keeper to repeat it.
+
 ## Pick a model for one Discord question
 
 A regular mention still starts a question as usual. To choose a model first,
@@ -1494,11 +1515,15 @@ send it. A Keeper's unposted attachments share one temporary budget and the
 oldest is dropped when it overflows, so the Keeper attaches right before
 posting.
 
-In a Slack reply, the images, voice clips and music a Keeper makes in that
-turn go with its reply without a post. A turn that ends with
+In Slack and Discord, eligible media generated in the selected response
+can accompany the final answer. `keeper_voice_clip` creates an attachment
+without playing it on the host. A turn that ends with
 `keeper_surface_post` has no reply, so that post must name them in
 `attachment_ids`. Screenshots, sandbox files and files people sent stay behind
-until the Keeper posts them with `keeper_surface_post`.
+until the Keeper posts them with `keeper_surface_post`. Keep the
+attachment ID and request only the destination you intend to share it with.
+See the [Slack](../skills/slack-keeper/SKILL.md) and
+[Discord](../skills/discord-keeper/SKILL.md) examples.
 
 ## Publish a report as an artifact
 

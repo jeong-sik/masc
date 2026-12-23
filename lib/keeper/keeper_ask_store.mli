@@ -13,6 +13,12 @@
     confirms the requested outcome, without identifying which append won;
     a different competing winner or an unconfirmed append remains explicit. *)
 
+type admission_failure =
+  | Queue_unavailable of string
+  | Permission_denied
+  | Source_changed
+  | Cannot_verify
+
 type answer_failure =
   | Ask_not_found of { ask_id : string }
   | Already_answered of {
@@ -25,7 +31,7 @@ type answer_failure =
   | Already_withdrawn of { reason : string; withdrawn_at : float }
   | Rejected of Keeper_ask.invalid_answer list
   | Store_failed of string
-  | Admission_failed of string
+  | Admission_failed of admission_failure
       (** [admit] refused the validated ask; nothing was appended. *)
   | Answer_recorded_unconfirmed of { detail : string }
       (** The answer append committed, but its canonical first-winner read
@@ -84,7 +90,7 @@ val record_ask : base_path:string -> Keeper_ask.ask -> (unit, string) result
     suspends its lane nor blocks its turn. *)
 
 val answer :
-  admit:(Keeper_ask.ask -> (unit, string) result) ->
+  admit:(Keeper_ask.ask -> (unit, admission_failure) result) ->
   base_path:string ->
   keeper_name:string ->
   ask_id:string ->
@@ -140,7 +146,7 @@ val open_ask_count : base_path:string -> keeper_name:string -> int
 module For_testing : sig
   val answer_with_interleaving :
     before_append:(unit -> unit) -> after_append:(unit -> unit) ->
-    admit:(Keeper_ask.ask -> (unit, string) result) ->
+    admit:(Keeper_ask.ask -> (unit, admission_failure) result) ->
     base_path:string -> keeper_name:string -> ask_id:string ->
     submissions:(string * Keeper_ask.response) list ->
     responder:Keeper_ask.responder -> now:float ->
@@ -157,3 +163,14 @@ end
 
 val dirname : string
 (** The directory asks sit in below [<base>/.masc]. *)
+
+(** A control accepts clicks only on the provider message actually sent
+    for this Keeper and ask. Only the opaque message ID is stored here.
+    Routing, questions, origins and answers stay in the question log. *)
+val remember_delivery :
+  base_path:string -> keeper_name:string -> ask_id:string -> message_id:string ->
+  (unit, string) result
+
+val same_delivery :
+  base_path:string -> keeper_name:string -> ask_id:string -> message_id:string ->
+  (bool, string) result

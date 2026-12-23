@@ -874,6 +874,25 @@ let test_apply_rows_of_a_started_keeper () =
         (ok "subscriptions" (Masc.Lane_addon_subscription.configured ~config)
          |> List.map (fun (row : Masc.Lane_addon_subscription.subscription) ->
            row.installation_id));
+      let add_over replaces =
+        ok
+          "subscription"
+          (Masc.Lane_addon_subscription.add
+             ~access:Masc.Lane_addon_sources.Operator_configuration
+             ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+             ~config
+             ~caller:"operator"
+             ~replaces
+             { (subscription "clock") with wake = true })
+      in
+      Alcotest.(check bool)
+        "a row that came after the preview is not replaced"
+        false
+        (add_over None);
+      Alcotest.(check bool)
+        "nor one that changed since"
+        false
+        (add_over (Some { (subscription "clock") with wake = true }));
       (match Schedule_store.get_schedule config ~schedule_id:"daily" with
        | None -> Alcotest.fail "the schedule is not in the ledger"
        | Some request ->

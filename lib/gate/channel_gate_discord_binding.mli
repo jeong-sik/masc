@@ -81,13 +81,16 @@ val read :
   (row list, Channel_gate_binding_store.binding_store_error) result
 
 val bind :
+  ?still:(row option -> bool) ->
   Channel_gate_binding_store.t ->
   target:target ->
   keeper_name:string ->
   stance:stance ->
   actor_name:string ->
   (unit, Channel_gate_binding_store.mutation_error) result
-(** Create or replace the target's row and append its audit record. *)
+(** Create or replace the target's row and append its audit record. [still] is
+    asked about the row that is there, as
+    {!Channel_gate_binding_store.mutate_document} asks. *)
 
 val unbind :
   Channel_gate_binding_store.t ->

@@ -65,6 +65,7 @@ type audit_append_error =
 
 type mutation_error =
   | Mutation_rejected of string
+  | Mutation_superseded  (** The document is not the one [still] asked for. *)
   | Mutation_read_failed of binding_store_error
   | Mutation_write_failed of string
   | Mutation_audit_failed of {
@@ -108,6 +109,7 @@ val read_document_result :
     [empty]. *)
 
 val mutate_document :
+  ?still:('document -> bool) ->
   t ->
   decode:(Yojson.Safe.t -> ('document, binding_decode_error) result) ->
   empty:'document ->
@@ -116,14 +118,18 @@ val mutate_document :
   ('a, mutation_error) result
 (** The durable change every store makes: read under the lock, write the
     decided document atomically, append the decided audit row, and restore the
-    previous document if the audit append fails. *)
+    previous document if the audit append fails. With [still], a document it
+    answers [false] for is {!Mutation_superseded}: it is asked under the lock,
+    before [decide], and nothing is written. *)
 
 val mutate_bindings :
+  ?still:(binding list -> bool) ->
   t ->
   decide:(binding list -> (binding list * audit_event * 'a, string) result) ->
   ('a, mutation_error) result
 
 val bind :
+  ?still:(binding option -> bool) ->
   t ->
   channel_id:string ->
   keeper_name:string ->
@@ -133,7 +139,8 @@ val bind :
     channel's binding and append its audit record. Validation precedes store
     reads; the channel error precedes the Keeper error. The previous owner and
     wall-clock audit timestamp are observed inside the durable transaction.
-    Each store retains its own paths and [guild_id_field] serialization. *)
+    Each store retains its own paths and [guild_id_field] serialization.
+    [still] is asked about the channel's row, as {!mutate_document} asks. *)
 
 val unbind :
   t ->

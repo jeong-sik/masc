@@ -330,39 +330,70 @@ let write_approval_mode { config; agent; _ } { name; text; here } =
           Ok Written))
 ;;
 
-let write_subscription { config; agent; keeper_caller; _ } { text; _ } =
+let write_subscription { config; agent; keeper_caller; _ } { text; here; name = _ } =
   let store () =
-    let* subscription =
+    let row text =
       Lane_addon_subscription.decode (Yojson.Safe.from_string text) |> refuse
     in
-    let* () =
+    let* subscription = row text in
+    let* replaces =
+      match here with
+      | None -> Ok None
+      | Some judged -> row judged |> Result.map Option.some
+    in
+    let* added =
       Lane_addon_subscription.add
         ~access:Lane_addon_sources.Operator_configuration
         ~keeper_caller
         ~config
         ~caller:agent
+        ~replaces
         subscription
       |> refuse
     in
-    Ok Written
+    Ok (if added then Written else Conflict)
   in
   settled (store ())
 ;;
 
-let write_channel_binding { agent = actor_name; _ } { name; text; here = _ } =
+let write_channel_binding { agent = actor_name; _ } { name; text; here } =
+  let judged row =
+    Option.map (fun row -> snd (Capture.channel_binding_document row)) row
+    |> fun now -> Option.equal String.equal now here
+  in
   let store () =
     let* binding = Capture.channel_binding_of_document ~name text |> refuse in
-    let* (_ : Yojson.Safe.t) =
-      (match binding with
-       | Capture.Discord_row { target; keeper_name; stance } ->
-         Channel_gate_discord_state.bind_target ~target ~keeper_name ~stance ~actor_name
-       | Capture.Telegram_row { channel_id; keeper_name } ->
-         Channel_gate_telegram_state.bind ~channel_id ~keeper_name ~actor_name
-       | Capture.Imessage_row { channel_id; keeper_name } ->
-         Channel_gate_imessage_state.bind ~channel_id ~keeper_name ~actor_name)
-      |> refuse
-    in
-    Ok Written
+    (match binding with
+     | Capture.Discord_row { target; keeper_name; stance } ->
+       Channel_gate_discord_state.bind_target_if
+         ~still:(fun row -> judged (Option.map (fun row -> Capture.Discord_row row) row))
+         ~target
+         ~keeper_name
+         ~stance
+         ~actor_name
+     | Capture.Telegram_row { channel_id; keeper_name } ->
+       Channel_gate_telegram_state.bind_if
+         ~still:(fun row -> judged (Option.map (fun row -> Capture.Telegram_row row) row))
+         ~channel_id
+         ~keeper_name
+         ~actor_name
+     | Capture.Imessage_row { channel_id; keeper_name } ->
+       Channel_gate_imessage_state.bind_if
+         ~still:(fun row -> judged (Option.map (fun row -> Capture.Imessage_row row) row))
+         ~channel_id
+         ~keeper_name
+         ~actor_name)
+    |> Result.map (fun () -> Written)
+    |> Result.map_error (fun error ->
+      let reason = Channel_gate_binding_store.mutation_error_to_string error in
+      match error with
+      | Channel_gate_binding_store.Mutation_superseded -> Conflict
+      | Channel_gate_binding_store.Mutation_audit_failed { binding_rollback_error = Some _; _ } ->
+        Unconfirmed reason
+      | Channel_gate_binding_store.Mutation_audit_failed { binding_rollback_error = None; _ }
+      | Channel_gate_binding_store.Mutation_rejected _
+      | Channel_gate_binding_store.Mutation_read_failed _
+      | Channel_gate_binding_store.Mutation_write_failed _ -> Refused reason)
   in
   settled (store ())
 ;;

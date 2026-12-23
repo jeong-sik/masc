@@ -41,10 +41,11 @@ val dispatch : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
 val add : access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config ->
-  caller:string -> subscription -> (unit, string) result
+  caller:string -> replaces:subscription option -> subscription -> (bool, string) result
 (** {!dispatch} with [Save] of the rows [Inspect] shows this caller and this
-    one, in place of the row of the same {!key}. A file that changes in
-    between is a revision conflict. *)
+    one, in place of the row of the same {!key}. [Ok false]: that row is not
+    [replaces], and nothing was saved. A file that changes in between is a
+    revision conflict. *)
 val observe : config:Workspace.config -> keeper_name:string -> (Yojson.Safe.t, string) result
 val unread_wake_candidates : config:Workspace.config -> (wake_candidate list, string) result
 (** Unread observations for subscriptions with [wake = true], evaluated under

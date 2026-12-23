@@ -2351,6 +2351,24 @@
   border-bottom-style: dashed;
 }
 
+/* At work: a running turn took a row this cable added. The band and the ring at the receiving end stay still
+   until that turn ends. They wear the colour of a busy Keeper's dot. */
+.pb-wire-work {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 15;
+  stroke-linecap: round;
+  opacity: 0.24;
+  pointer-events: none;
+}
+
+.pb-wire-work-end {
+  fill: none;
+  stroke: var(--pb-orange);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
 .pb-pulse-packet {
   pointer-events: none;
   offset-anchor: 0 0;

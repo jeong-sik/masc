@@ -23,6 +23,7 @@ export function cablesWithActivity(
       lastFiredAt: read?.lastFiredAt ?? null,
       lastSubjectKey: read?.lastSubjectKey ?? null,
       waiting: read?.waiting,
+      turns: read?.turns,
       undelivered: read?.undelivered,
     }
   })

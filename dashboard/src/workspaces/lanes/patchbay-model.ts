@@ -26,6 +26,7 @@ import {
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
 import { COMMON_COPY } from '../../lib/copy'
+import { formatDurationCompound } from '../../lib/format-time'
 
 export type { LaneArchetype }
 
@@ -224,6 +225,11 @@ export interface PatchbayCable {
    */
   readonly waiting?: PatchbayCableWaiting | null
   /**
+   * The running turns that took a row this cable added. Empty when no turn did, and when the server could not
+   * tell (`waiting` is null then). Absent on a cable not saved yet.
+   */
+  readonly turns?: readonly PatchbayCableTurn[]
+  /**
    * The deliveries the cable did not make, as the passage record has them: one entry for each reason that has a
    * line. Null when the server could not read the record. Absent on a cable not saved yet.
    */
@@ -247,6 +253,13 @@ export interface PatchbayCableWaiting {
   readonly rowCount: number
   /** Unix seconds: when the oldest of them was added. Null when none waits. */
   readonly oldestAt: number | null
+}
+
+/** A running turn that took a row a cable added. */
+export interface PatchbayCableTurn {
+  readonly keeperName: string
+  /** Unix seconds. */
+  readonly startedAt: number
 }
 
 /** A stage the operator pinned: one `[[bays]]` table of the patch TOML. */
@@ -2289,6 +2302,15 @@ export function formatLastActivityKo(
   if (rel === null) return null
   const subject = cable.lastSubjectKey?.trim() ?? ''
   return subject.length > 0 ? `마지막 통과: ${subject} · ${rel}` : `마지막 통과: ${rel}`
+}
+
+/** `지금 작업 중: builder(12분째)`. Null when no running turn took a row the cable added. */
+export function formatCableWorkKo(cable: Pick<PatchbayCable, 'turns'>, nowSec: number): string | null {
+  const turns = cable.turns ?? []
+  if (turns.length === 0) return null
+  const workers = turns.map((turn) =>
+    `${turn.keeperName}(${formatDurationCompound(Math.max(0, nowSec - turn.startedAt))}째)`)
+  return `지금 작업 중: ${workers.join(', ')}`
 }
 
 /**

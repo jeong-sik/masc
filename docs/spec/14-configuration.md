@@ -88,10 +88,11 @@ network is deprioritized behind remaining healthy candidates until it answers
 until the time the provider stated, or the fallback floor (429) or cap (quota)
 when it stated none (RFC-provider-path-rest §3.3); an answer ends a rate limit
 or an unstated quota sooner. Keyed HTTP providers must
-declare `[providers.<id>.credentials]` explicitly (`#42927`, `#42933`). An
-assignment pointing at a slot the lane does not list falls back to declaration
-order (`#39037`). Provider outcomes are recorded and returned to the
-Keeper/LLM; MASC does not turn them into cooldown or admission policy.
+declare `[providers.<id>.credentials]` explicitly (`#42927`, `#42933`); a turn
+goes past one that declares none. An assignment pointing at a slot the lane does
+not list falls back to declaration order (`#39037`). Provider outcomes are
+recorded and returned to the Keeper/LLM; MASC does not turn them into cooldown
+or admission policy.
 
 Per-Keeper deployment files live at `<base-path>/.masc/config/keepers/<name>.toml`
 and declare `[keeper]` (`instructions`, `mention_targets`, `board_interests`,

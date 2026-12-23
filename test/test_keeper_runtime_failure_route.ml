@@ -1103,8 +1103,9 @@ let test_model_absent_classifier () =
        (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired
            { status = 402; retry_after = None; message = "402" })))
 
-(* No request goes out without the key, and the next candidate has an account of
-   its own. *)
+(* No request goes out without a key, whether this host lacks the one the
+   account declares or the account declares none, and the next candidate has an
+   account of its own. *)
 let test_missing_key_failover_vs_last_candidate () =
   let missing =
     Agent_core.Error.Config (Agent_core.Error.MissingEnvVar { var_name = "PROVIDER_KEY" })
@@ -1114,25 +1115,24 @@ let test_missing_key_failover_vs_last_candidate () =
       (Agent_core.Error.CredentialUnavailable
          { provider_id = "keyed"; carrier = Agent_core.Error.UndeclaredCredential })
   in
-  let stops = KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch } in
   List.iter
-    (fun (label, boundary) ->
-       let routes ~has_backup_candidates error =
+    (fun (label, boundary, error) ->
+       let routes ~has_backup_candidates =
          KFR.route_of_error ~has_backup_candidates ~boundary error
        in
        Alcotest.check route
          (label ^ ": with backup candidates -> Rotate_now Admission")
          (KFR.Rotate_now { rotate = KFR.Admission })
-         (routes ~has_backup_candidates:true missing);
+         (routes ~has_backup_candidates:true);
        Alcotest.check route
          (label ^ ": last candidate -> Exhausted_visible_alive Config_mismatch")
-         stops
-         (routes ~has_backup_candidates:false missing);
-       Alcotest.check route
-         (label ^ ": an account that declares no key -> Exhausted_visible_alive Config_mismatch")
-         stops
-         (routes ~has_backup_candidates:true undeclared))
-    [ "agent_core", KFR.Agent_core_execution; "masc", KFR.Masc_execution ]
+         (KFR.Exhausted_visible_alive { terminal = KFR.Config_mismatch })
+         (routes ~has_backup_candidates:false))
+    [ "agent_core, a key that is not here", KFR.Agent_core_execution, missing
+    ; "agent_core, no key declared", KFR.Agent_core_execution, undeclared
+    ; "masc, a key that is not here", KFR.Masc_execution, missing
+    ; "masc, no key declared", KFR.Masc_execution, undeclared
+    ]
 ;;
 
 (* P1-5: Retry-After hints above max_retry_after_s (including misparsed Unix

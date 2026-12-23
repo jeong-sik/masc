@@ -377,8 +377,9 @@ let cause_text = function
   | Credential_rejected -> "the provider refused its credential"
   | Every_request_refused -> "the provider refused even the smallest request"
   | Key_unreadable ->
-    "its key cannot be read. The server reads it again when it starts, and a key file also when \
-     the model settings are saved"
+    "there is no key for it: the settings declare none, or the one they declare cannot be read. \
+     The server reads it again when it starts, and a key file also when the model settings are \
+     saved"
   | Home_unusable ->
     "the config.toml of its Codex home cannot be used. The server reads it again when it starts \
      and when the model settings are saved"

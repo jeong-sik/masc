@@ -13,7 +13,9 @@ type account_cause =
   | Every_request_refused
       (** the smallest request was refused too: a spend-limit 400 lands here,
           a single malformed request does not *)
-  | Key_unreadable  (** the account's configured key cannot be read *)
+  | Key_unreadable
+      (** there is no key for the account: the settings declare none, or the one
+          they declare cannot be read *)
   | Home_unusable
       (** MASC cannot use the [config.toml] of the account's Codex home *)
 

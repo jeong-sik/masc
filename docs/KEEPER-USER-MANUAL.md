@@ -1041,7 +1041,8 @@ A new workspace has one order of models, `main`, and a Keeper without a line in
 that table follows it. To have some Keepers call other models, make another order
 and name it as their assignment. Any keyed HTTP provider declared in
 `runtime.toml` must include an explicit `[providers.<id>.credentials]` block
-(`type = "env", key = "..."`); omitting it fails runtime config load at startup.
+(`type = "env", key = "..."`). Without one the account gets no call: a turn goes
+on to the next account of its order, and an alert names the account.
 See [reviewer quota recovery](operations/reviewer-quota-recovery.md)
 for safe application and verification.
 

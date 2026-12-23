@@ -1,5 +1,5 @@
 (** Shared pure Memory Explorer renderer for both [3 -> 기억]
-    ([Screen_knowledge]) and [4 -> Keeper -> 기억] ([Keeper_dive]).
+    ([Screen_knowledge]) and [4 -> Keeper -> 기억] ([Keeper_memory_view]).
 
     Renders:
     - Mode switch bar ([변천 과정 (Evolution)] · [전체 기억 (Facts)] · [기간 Diff])

@@ -2187,11 +2187,11 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   in
   Alcotest.(check bool) "inline origin mode still carries the peer's name" true
     (contains_sub ~needle:"leader-1" (render_dive_body m_inline));
-  (* [Keeper_dive.peer_label] decides the route part of that header: a direct
+  (* [Keeper_history_rows.peer_label] decides the route part of that header: a direct
      message is headed by its author alone, and a broadcast by the same author
      with a route after it. *)
   let label surface =
-    Keeper_dive.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
+    Keeper_history_rows.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
       (Some surface)
   in
   Alcotest.(check string) "a direct row is headed by its author alone"
@@ -2729,7 +2729,7 @@ let draw_chat ?history_rows ~cols ~name model =
 let test_chat_history_rows_kept_draw_a_fresh_layout () =
   let name = "e-masc-the-leader" in
   let m = make_history_model ~n:24 [ name ] in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   let fresh = draw_chat ~cols:140 ~name m in
   Alcotest.(check bool) "the stored history is on screen" true
     (contains_sub ~needle:"항목 둘" (grid_all_text fresh));
@@ -2739,7 +2739,7 @@ let test_chat_history_rows_kept_draw_a_fresh_layout () =
     true (grids_draw_the_same fresh first);
   Alcotest.(check bool) "second draw from the kept rows draws the fresh layout"
     true (grids_draw_the_same fresh second);
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "history laid out once" 1 s.misses;
   Alcotest.(check int) "second draw reused the rows" 1 s.hits;
   Alcotest.(check int) "one keeper kept" 1 s.entries
@@ -2756,7 +2756,7 @@ let stored_history (model : Model.t) keeper =
 let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
   let name = "e-masc-the-leader" in
   let m = make_history_model ~n:12 [ name ] in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   ignore (draw_chat ~history_rows:kept ~cols:140 ~name m);
   let with_one_more_message =
     {
@@ -2803,7 +2803,7 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
         (Printf.sprintf "%s: kept rows draw the fresh layout" what)
         true (grids_draw_the_same fresh from_kept))
     changed;
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "every changed input laid the history out again" 10
     s.misses;
   Alcotest.(check int) "no changed input reused rows laid out for another" 0 s.hits
@@ -2811,17 +2811,17 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
 let test_chat_history_rows_keep_the_keepers_drawn_last () =
   let names = [ "e-masc-the-leader"; "code-reviewer"; "wkbl-growth" ] in
   let m = make_history_model ~n:4 names in
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let draw name = ignore (draw_chat ~history_rows:kept ~cols:140 ~name m) in
   List.iter draw
     [ "e-masc-the-leader"; "code-reviewer"; "e-masc-the-leader"; "wkbl-growth" ];
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "two keepers kept" 2 s.entries;
   Alcotest.(check int) "three histories laid out" 3 s.misses;
   Alcotest.(check int) "the keeper drawn again reused its rows" 1 s.hits;
   Alcotest.(check int) "the keeper drawn longest ago was dropped" 1 s.evictions;
   draw "code-reviewer";
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "a dropped keeper is laid out again" 4 s.misses;
   Alcotest.(check int) "the keeper now drawn longest ago was dropped" 2 s.evictions
 
@@ -2829,7 +2829,7 @@ let test_chat_history_rows_keep_one_slot_per_keeper () =
   let first = "e-masc-the-leader" in
   let second = "code-reviewer" in
   let m = make_history_model ~n:4 [ first; second ] in
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let draw name model =
     ignore (draw_chat ~history_rows:kept ~cols:140 ~name model)
   in
@@ -2851,7 +2851,7 @@ let test_chat_history_rows_keep_one_slot_per_keeper () =
   let m2 = with_one_more_message m1 in
   draw first m2;
   draw second m;
-  let s = Keeper_dive.History_rows.stats kept in
+  let s = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "two keepers kept" 2 s.entries;
   Alcotest.(check int) "four histories laid out" 4 s.misses;
   Alcotest.(check int) "the other keeper still has its rows" 1 s.hits;
@@ -2886,7 +2886,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let base_model =
     { m0 with fleet; keeper_context = Keeper_context_store.empty }
   in
-  let kept = Keeper_dive.History_rows.create () in
+  let kept = Keeper_history_rows.History_rows.create () in
   let check_step ~label ~expect_misses ~expect_hits ~prev_grid model =
     let fresh = draw_chat ~cols:140 ~name:keeper model in
     let from_kept = draw_chat ~history_rows:kept ~cols:140 ~name:keeper model in
@@ -2897,14 +2897,14 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
         Alcotest.(check bool) (label ^ ": layout updated from previous state")
           false (grids_draw_the_same prev from_kept)
     | None -> ());
-    let s = Keeper_dive.History_rows.stats kept in
+    let s = Keeper_history_rows.History_rows.stats kept in
     Alcotest.(check int) (label ^ ": misses") expect_misses s.misses;
     Alcotest.(check int) (label ^ ": hits") expect_hits s.hits;
     (* Repeat unchanged frame: must hit with zero additional misses. *)
     let repeat = draw_chat ~history_rows:kept ~cols:140 ~name:keeper model in
     Alcotest.(check bool) (label ^ ": repeated unchanged frame matches") true
       (grids_draw_the_same from_kept repeat);
-    let s2 = Keeper_dive.History_rows.stats kept in
+    let s2 = Keeper_history_rows.History_rows.stats kept in
     Alcotest.(check int) (label ^ ": repeated unchanged frame adds 0 misses")
       expect_misses s2.misses;
     Alcotest.(check int) (label ^ ": repeated unchanged frame records hit")
@@ -2919,7 +2919,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let g0_again = draw_chat ~history_rows:kept ~cols:140 ~name:keeper base_model in
   Alcotest.(check bool) "baseline third unchanged frame matches" true
     (grids_draw_the_same g0 g0_again);
-  let s0 = Keeper_dive.History_rows.stats kept in
+  let s0 = Keeper_history_rows.History_rows.stats kept in
   Alcotest.(check int) "baseline still 1 miss across repeated unchanged frames"
     1 s0.misses;
   Alcotest.(check int) "baseline recorded 2 hits" 2 s0.hits;
@@ -3432,7 +3432,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
       ("Tools_full", Slash.Tools_full);
     ];
   (* History_rows cache invalidates immediately when /tool-result arrives *)
-  let kept = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let m_before =
     {
       m0 with
@@ -3446,7 +3446,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
   Alcotest.(check bool) "History_rows cache invalidates when /tool-result arrives"
     false (grids_draw_the_same g_before g_after);
   Alcotest.(check int) "History_rows recorded 2 misses across tool-result arrival" 2
-    (Keeper_dive.History_rows.stats kept).misses;
+    (Keeper_history_rows.History_rows.stats kept).misses;
   (* Continuation failure invalidates History_rows, preserves page content,
      and maintains 1:1 count_transcript_rows vs Keeper_dive parity *)
   let kc_parity_err =
@@ -3478,7 +3478,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     in
     m_home
   in
-  let kept_err = Keeper_dive.History_rows.create ~capacity:2 () in
+  let kept_err = Keeper_history_rows.History_rows.create ~capacity:2 () in
   let g_top_ok = draw_chat ~history_rows:kept_err ~cols:120 ~name:keeper m_top_base in
   let m_err_home = { m_top_base with keeper_context = kc_parity_err } in
   let g_top_err = draw_chat ~history_rows:kept_err ~cols:120 ~name:keeper m_err_home in
@@ -3487,7 +3487,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     (grids_draw_the_same g_top_ok g_top_err);
   Alcotest.(check int)
     "History_rows recorded 2 misses across continuation error" 2
-    (Keeper_dive.History_rows.stats kept_err).misses;
+    (Keeper_history_rows.History_rows.stats kept_err).misses;
   let txt_top_err = grid_all_text g_top_err in
   Alcotest.(check bool)
     "Keeper_chat continuation error preserves page content"
@@ -3558,17 +3558,17 @@ let test_keeper_dive_peer_label_sanitizes_controls () =
   in
   Alcotest.(check string) "strips ANSI/C0/bidi controls and omits control-only channel"
     "minsu · Discord · 연구실"
-    (Keeper_dive.peer_label Say.Lang_ko
+    (Keeper_history_rows.peer_label Say.Lang_ko
        (Peer_external "\x1b[31mminsu\x1b[0m\r\n")
        (discord ~server_name:"\x1b]0;evil\x07연구실\u{202E}"
           ~channel_name:"\x1b[31m\x00\x1f" ()));
   (* The label must tell an agent session apart from a Keeper of the same
      name; the words that mark it are screen text and stay unpinned. *)
   let session_label lang name =
-    Keeper_dive.peer_label lang (Peer_agent_session name) (Some Surface_agent)
+    Keeper_history_rows.peer_label lang (Peer_agent_session name) (Some Surface_agent)
   in
   let keeper_label lang name =
-    Keeper_dive.peer_label lang (Peer_keeper name) (Some Surface_agent)
+    Keeper_history_rows.peer_label lang (Peer_keeper name) (Some Surface_agent)
   in
   List.iter
     (fun lang ->
@@ -3810,7 +3810,7 @@ let () =
           Alcotest.test_case
             "Chat rows from another Keeper carry their author and are counted for scrolling"
             `Quick test_chat_peer_rows_carry_their_author_and_count_for_scrolling;
-          Alcotest.test_case "Keeper_dive.peer_label sanitizes controls"
+          Alcotest.test_case "Keeper_history_rows.peer_label sanitizes controls"
             `Quick test_keeper_dive_peer_label_sanitizes_controls;
           Alcotest.test_case "kept chat history rows draw what a fresh layout draws"
             `Quick test_chat_history_rows_kept_draw_a_fresh_layout;

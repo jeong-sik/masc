@@ -1207,7 +1207,7 @@ let draw_rowless_keepers grid ~(rect : Rect.t) ~(theme : Theme.t)
       rows
 
 let render_with_history_rows
-    ~(history_rows : Keeper_dive.History_rows.t option)
+    ~(history_rows : Keeper_history_rows.History_rows.t option)
     ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
@@ -1512,7 +1512,7 @@ let render ~(model : Model.t) ~cache ~rect grid =
   render_with_history_rows ~history_rows:None ~model ~cache ~rect grid
 
 let render_dive_with_history_rows
-    ~(history_rows : Keeper_dive.History_rows.t option)
+    ~(history_rows : Keeper_history_rows.History_rows.t option)
     ~name ~tab ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   Keeper_dive.render_tabs_body ?history_rows ~embedded:false ~name ~tab ~model
     ~cache ~rect grid

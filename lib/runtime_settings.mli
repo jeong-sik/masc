@@ -71,9 +71,6 @@ val keeper_chat_redact_identity_scalars : bool Runtime_params.param
 
 (** {1 Dashboard rendering} *)
 
-val dashboard_max_path_length : int Runtime_params.param
-(** Path truncation cap (chars).  Range \[10, 200\].  Default 30. *)
-
 val dashboard_max_message_length : int Runtime_params.param
 (** Message-body truncation cap (chars).  Range \[10, 500\].
     Default 35. *)
@@ -86,10 +83,6 @@ val dashboard_max_recent_messages : int Runtime_params.param
 
 val dashboard_min_border_length : int Runtime_params.param
 (** Section-border minimum length.  Range \[20, 200\].  Default 45. *)
-
-val dashboard_agent_quiet_threshold_sec : float Runtime_params.param
-(** Quiet-agent-warning threshold (seconds).
-    Range \[30.0, 1 day\]. *)
 
 val dashboard_agent_stuck_threshold_sec : float Runtime_params.param
 (** Stuck-agent-warning threshold (seconds).

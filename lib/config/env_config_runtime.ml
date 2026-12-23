@@ -790,9 +790,6 @@ end
     centralized here to eliminate scattered magic 300.0/3600.0 literals. *)
 
 module InternalTimers = struct
-  (** Dashboard label "quiet" threshold (seconds, 5 min). *)
-  let label_quiet_threshold_sec = 300.0
-
   (** Dashboard label "stuck" threshold (seconds, 15 min). *)
   let label_stuck_threshold_sec = 900.0
 

@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 (** Dashboard Labels unit tests *)
 
 module Lib = Masc
@@ -11,74 +9,25 @@ let make_timestamp_pair seconds_ago =
   let start = Option.get (Dashboard_labels.parse_iso_timestamp observed) in
   start +. seconds_ago, observed
 
-let with_dashboard_label_thresholds ?quiet ?stuck f =
-  let set_or_fail param value =
-    match Runtime_params.set param value with
-    | Ok () -> ()
-    | Error msg -> Alcotest.fail msg
-  in
+let with_stuck_threshold seconds f =
+  let param = Lib.Runtime_settings.dashboard_agent_stuck_threshold_sec in
   Fun.protect
-    ~finally:(fun () ->
-      Option.iter
-        (fun _ ->
-          Runtime_params.clear
-            Lib.Runtime_settings.dashboard_agent_quiet_threshold_sec)
-        quiet;
-      Option.iter
-        (fun _ ->
-          Runtime_params.clear
-            Lib.Runtime_settings.dashboard_agent_stuck_threshold_sec)
-        stuck)
+    ~finally:(fun () -> Runtime_params.clear param)
     (fun () ->
-      Option.iter
-        (set_or_fail Lib.Runtime_settings.dashboard_agent_quiet_threshold_sec)
-        quiet;
-      Option.iter
-        (set_or_fail Lib.Runtime_settings.dashboard_agent_stuck_threshold_sec)
-        stuck;
-      f ())
+      match Runtime_params.set param seconds with
+      | Ok () -> f ()
+      | Error msg -> Alcotest.fail msg)
 
-let test_working_agent () =
-  let (now, recent_iso) = make_timestamp_pair 60.0 in
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Active recent_iso
-  in
-  Alcotest.(check string) "active+recent = working" "working" result
-
-let test_quiet_threshold_override () =
-  with_dashboard_label_thresholds ~quiet:30.0 ~stuck:900.0 @@ fun () ->
-  let (now, quiet_iso) = make_timestamp_pair 60.0 in
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Active quiet_iso
-  in
-  Alcotest.(check bool) "override surfaces quiet warning" true
-    (try
-       ignore (Str.search_forward (Str.regexp_string "quiet") result 0);
-       true
-     with Not_found -> false)
-
-let test_stuck_agent () =
-  let (now, old_iso) = make_timestamp_pair 1200.0 in (* 20 minutes ago *)
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Active old_iso
-  in
-  Alcotest.(check bool) "stuck agent contains STUCK" true
-    (try
-       ignore (Str.search_forward (Str.regexp_string "STUCK") result 0);
-       true
-     with Not_found -> false)
-
-let test_stuck_threshold_override () =
-  with_dashboard_label_thresholds ~quiet:300.0 ~stuck:60.0 @@ fun () ->
-  let (now, stuck_iso) = make_timestamp_pair 120.0 in
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Busy stuck_iso
-  in
-  Alcotest.(check bool) "override surfaces stuck warning" true
-    (try
-       ignore (Str.search_forward (Str.regexp_string "STUCK") result 0);
-       true
-     with Not_found -> false)
+(* The roster group one recorded agent lands in. *)
+let group_of ~now agent =
+  let roster = Dashboard_labels.roster ~now [ agent, Lib.Workspace.Agent_record ] in
+  List.filter_map
+    (fun (label, rows) -> if List.is_empty rows then None else Some label)
+    [ "working", roster.working
+    ; "stuck", roster.stuck
+    ; "idle", roster.idle
+    ; "offline", roster.offline
+    ]
 
 let test_parse_iso_timestamp_matches_canonical_utc () =
   let ts = "2026-04-08T12:38:15Z" in
@@ -147,22 +96,6 @@ let test_parse_iso_timestamp_partial_rejected () =
   Alcotest.(check (option (float 0.001))) "partial timestamps are rejected" None
     (Dashboard_labels.parse_iso_timestamp "2026-04-08")
 
-let test_idle_agent () =
-  let now = Unix.gettimeofday () in
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Listening
-      "2026-01-01T00:00:00Z"
-  in
-  Alcotest.(check string) "listening = idle" "idle" result
-
-let test_offline_agent () =
-  let now = Unix.gettimeofday () in
-  let result =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Inactive
-      "2026-01-01T00:00:00Z"
-  in
-  Alcotest.(check string) "inactive = offline" "offline" result
-
 (* ===== Agent Classification ===== *)
 
 let test_classify_inactive_is_offline () =
@@ -180,9 +113,8 @@ let test_classify_inactive_is_offline () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "inactive = Offline, not Idle" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Offline)
+  Alcotest.(check (list string)) "inactive = Offline, not Idle"
+    [ "offline" ] (group_of ~now agent)
 
 let test_classify_listening_is_idle () =
   let now = Unix.gettimeofday () in
@@ -199,12 +131,11 @@ let test_classify_listening_is_idle () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "listening = Idle" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Idle)
+  Alcotest.(check (list string)) "listening = Idle"
+    [ "idle" ] (group_of ~now agent)
 
 let test_classify_uses_stuck_threshold_override () =
-  with_dashboard_label_thresholds ~stuck:60.0 @@ fun () ->
+  with_stuck_threshold 60.0 @@ fun () ->
   let (now, stuck_iso) = make_timestamp_pair 120.0 in
   let agent : Masc_domain.agent =
     {
@@ -219,9 +150,8 @@ let test_classify_uses_stuck_threshold_override () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "active can classify as Stuck via override" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "active can classify as Stuck via override"
+    [ "stuck" ] (group_of ~now agent)
 
 (* An agent that claims to be Active or Busy while carrying a last_seen the
    codec cannot parse has produced no liveness evidence. #9751 settled the
@@ -246,9 +176,8 @@ let test_classify_unparseable_last_seen_is_stuck () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "active with unparseable last_seen = Stuck" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "active with unparseable last_seen = Stuck"
+    [ "stuck" ] (group_of ~now agent)
 
 let test_classify_unparseable_last_seen_busy_is_stuck () =
   let now = Unix.gettimeofday () in
@@ -265,9 +194,8 @@ let test_classify_unparseable_last_seen_busy_is_stuck () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "busy with unparseable last_seen = Stuck" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "busy with unparseable last_seen = Stuck"
+    [ "stuck" ] (group_of ~now agent)
 
 (* Offline and Idle do not claim liveness, so an unparseable timestamp must
    not promote them out of their status-derived group. *)
@@ -286,25 +214,13 @@ let test_classify_unparseable_last_seen_keeps_offline () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "inactive stays Offline" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Offline)
-
-let test_translate_unparseable_last_seen_does_not_read_working () =
-  let now = Unix.gettimeofday () in
-  let label =
-    Dashboard_labels.translate_agent_status ~now Masc_domain.Active
-      unparseable_last_seen
-  in
-  Alcotest.(check bool) "label must not claim the agent is working" false
-    (label = "working");
-  Alcotest.(check bool) "label names the missing evidence" true
-    (label = "STUCK (no liveness evidence)")
+  Alcotest.(check (list string)) "inactive stays Offline"
+    [ "offline" ] (group_of ~now agent)
 
 (* ===== Attention Items ===== *)
 
 let test_liveness_sources () =
-  with_dashboard_label_thresholds ~stuck:60. @@ fun () ->
+  with_stuck_threshold 60. @@ fun () ->
   let now, last_seen = make_timestamp_pair 61. in
   let agent name status : Masc_domain.agent =
     { id = None; name; agent_type = "test"; status; capabilities = []; current_task = None
@@ -332,21 +248,21 @@ let test_liveness_sources () =
     (attention true = [Dashboard_attention.Critical; Dashboard_attention.Warning])
 
 let test_liveness_boundary () =
-  with_dashboard_label_thresholds ~stuck:60. @@ fun () ->
+  with_stuck_threshold 60. @@ fun () ->
   let now, last_seen = make_timestamp_pair 60. in
   let agent : Masc_domain.agent =
     { id = None; name = "working"; agent_type = "test"; status = Active
     ; capabilities = []; current_task = None; session_bound_at = last_seen; last_seen; meta = None }
   in
   let roster = Dashboard_labels.roster ~now [agent, Lib.Workspace.Agent_record] in
-  Alcotest.(check int) "the threshold itself is not overdue" 1 (List.length roster.working);
-  Alcotest.(check bool) "same classification for the individual record" true
-    (Dashboard_labels.classify_agent ~now agent = Dashboard_labels.Working)
+  Alcotest.(check int) "the threshold itself is not overdue" 1 (List.length roster.working)
 
 let test_attention_empty () =
-  let now = Unix.gettimeofday () in
   let items =
-    Dashboard_attention.collect ~now ~operator_tasks:[] []
+    Dashboard_attention.collect_work
+      ~roster:(Dashboard_labels.roster ~now:0. [])
+      ~incomplete_roster:false
+      ~tasks:(Dashboard_attention.Current { pending_count = 0; operator_tasks = [] })
   in
   Alcotest.(check int) "no items" 0 (List.length items)
 
@@ -458,12 +374,8 @@ let () =
     [
       ( "Agent Status",
         [
-          ("working agent", `Quick, test_working_agent);
           ("agent liveness sources", `Quick, test_liveness_sources);
           ("agent liveness threshold", `Quick, test_liveness_boundary);
-          ("quiet threshold override", `Quick, test_quiet_threshold_override);
-          ("stuck agent", `Quick, test_stuck_agent);
-          ("stuck threshold override", `Quick, test_stuck_threshold_override);
           ("utc parser matches canonical", `Quick, test_parse_iso_timestamp_matches_canonical_utc);
           ("fractional utc normalizes", `Quick, test_parse_iso_timestamp_fractional_utc_normalizes);
           ("numeric offset normalizes", `Quick, test_parse_iso_timestamp_offset_matches_utc);
@@ -477,8 +389,6 @@ let () =
             test_parse_iso_timestamp_garbage_rejected);
           ("partial timestamp rejected", `Quick,
             test_parse_iso_timestamp_partial_rejected);
-          ("idle agent", `Quick, test_idle_agent);
-          ("offline agent", `Quick, test_offline_agent);
         ] );
       ( "Agent Classification",
         [
@@ -491,8 +401,6 @@ let () =
           , `Quick, test_classify_unparseable_last_seen_busy_is_stuck );
           ( "unparseable last_seen keeps Offline"
           , `Quick, test_classify_unparseable_last_seen_keeps_offline );
-          ( "unparseable last_seen label does not read working"
-          , `Quick, test_translate_unparseable_last_seen_does_not_read_working );
         ] );
       ( "Attention",
         [

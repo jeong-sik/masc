@@ -445,7 +445,6 @@ end
 (** {1 Internal timers / cache TTLs} *)
 
 module InternalTimers : sig
-  val label_quiet_threshold_sec : float
   val label_stuck_threshold_sec : float
   val sse_buffer_ttl_sec : float
 end

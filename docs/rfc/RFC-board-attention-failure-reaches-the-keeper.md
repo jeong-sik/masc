@@ -23,7 +23,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
 - 이 RFC 는 실패를 이미 있는 typed 값으로 세 갈래로 나눈다(R1).
   - lane 사정이면 지금처럼 `Ready` 에서 기다린다. Keeper 에게는 아무것도 가지 않는다.
   - 입력 탓일 수 있으면 판단 실패다. 그 사실이 그 Keeper 에게 한 번 간다. 그 글을 읽을지는 Keeper 가 정한다.
-  - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다. 서버나 그 Keeper 가 다시 시작하면 `Ready` 로 돌아가 한 번 더 판단한다(R7).
+  - masc 기록이 고장 났으면 파티션이 `Blocked` 로 남는다. 운영자가 읽기 전용 보기로 본다. 그 Keeper 가 다시 시작하면 `Ready` 로 돌아가 한 번 더 판단한다(R7).
 - 운영자가 다시 넣는 명령은 지운다. 서버는 실패한 후보를 다시 판단하지 않는다. 숫자 상한이나 cooldown 없이 상태로 멈춘다.
 - 이 RFC 는 #57726 과 main 에 병합된 #57728 위에 선다(§1.4). 두 변경이 자리가 찬 slot 을 lane 사정으로 다룬다.
 - Board 판단 lane 을 공용 walker(`Exact_lane_walk`)로 옮기는 일을 이 RFC 의 구현과 같은 stack 에서 한다. 세 저장 모양 변경은 hard cut 한 번으로 한다(D4, §5).
@@ -211,7 +211,7 @@ related: ["exact-request-waits-only-for-a-seat", "one-slot-fault-judgment-for-ev
   - 파티션은 후보가 `Consumed` 가 된 뒤 `Failed` 에서 `Settled` 로 간다. 성공 길의 `Completed` → `Settled` 와 같다.
 - **R5. Keeper context 에는 typed 표지 하나만 싣는다.** 사건과 Board Activity 행이 「판단 실패」를 닫힌 합으로 가진다. 원인과 출처는 원장에만 둔다(D2).
 - **R6. 운영자는 읽기만 한다.** 다시 넣는 길을 지운다. 명령 모듈, 운영자 도구, HTTP POST, TUI 명령, `Partition.requeue_blocked`, `Restored_candidate_quarantine` 다. 격리 목록 대신 세 갈래의 수와 시각을 읽기 전용으로 보인다(D6).
-- **R7. 재시작 복구가 `Blocked` 파티션을 `Ready` 로 돌린다.** (2026-12-23 에 더했다.) `recover_for_process_start` 가 `Running` 을 돌리는 자리에서 같이 한다. 이 복구는 Keeper 의 판단 작업자가 뜰 때마다 돈다. 서버가 뜰 때와, 같은 서버에서 그 Keeper 의 lane 이 다시 시작할 때다.
+- **R7. 재시작 복구가 `Blocked` 파티션을 `Ready` 로 돌린다.** (2026-12-23 에 더했다.) `recover_for_process_start` 가 `Running` 을 돌리는 자리에서 같이 한다. 이 복구는 Keeper 의 판단 작업자가 뜰 때마다 돈다. 서버가 뜨면서 그 Keeper 를 시작할 때와, 같은 서버에서 그 Keeper 의 lane 이 다시 시작할 때다. 멈춰 둔 Keeper 의 글은 그 Keeper 가 시작할 때까지 `Blocked` 다.
   - 판단은 읽기만 하는 모델 호출이고, 새로 잡을 때마다 걸음을 처음부터 걷는다. 재시작이 끊은 걸음을 다시 걷는 까닭과 같다.
   - 전에는 원장이 계속 안 써지면 `Blocked` 도 못 써서 `Running` 으로 남았다가 재시작 때 돌아왔다. 한 번만 안 써진 글은 `Blocked` 로 적혀 영영 남았다. 12-22~23 에 원장 잠금이 한 번씩 겹쳐 13건이 그렇게 남았다.
   - reason 은 가르지 않는다. 두 원장이 아직 어긋나 있으면 다음에 잡을 때 모델을 부르지 않고 다시 `Blocked` 가 된다.
@@ -395,7 +395,7 @@ type state =
 +        <invariant>판단 또는 판단 실패 사실이 owner lane 을 넘는 것은 owner 가 그것을
 +                   durable 하게 적용하고 소비했을 때뿐이다.</invariant>
 +        <invariant>masc 기록이 맞지 않아 멈춘 파티션은 Blocked 로 남고 후보는 Pending 이다.
-+                   Keeper 에게 넘기지 않는다. 서버나 그 Keeper 가 다시 시작하면 Ready 로 돌아가 다시 판단한다.
++                   Keeper 에게 넘기지 않는다. 그 Keeper 가 다시 시작하면(서버 재시작 포함) Ready 로 돌아가 다시 판단한다.
 +                   운영자는 읽기 전용 보기로 보고, 다시 넣는 명령은 없다.</invariant>
          <invariant>전달 실패는 최신 실패 증거를 남기고 후보를 소비하지 않는다.</invariant>
          <invariant>Pending 에는 wall-clock 만료가 없다.</invariant>

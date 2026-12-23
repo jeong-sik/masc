@@ -898,7 +898,8 @@ status: reference
   - `Settled`: **판정이나 판정 실패의 전달이 원장에 기록된 끝 상태**. `Settled`를
     떠나는 전이는 없다. 판정 기록이나 소비된 실패 없이는 이 상태에 올 수 없다.
   - `Blocked`: masc가 자기 기록을 남기지 못해 멈춘 상태. 후보 상태는 그대로다.
-    서버나 그 Keeper가 다시 시작할 때 `Ready`로만 떠난다. 운영자가 다시 넣는 명령은 없다.
+    그 Keeper가 다시 시작할 때(서버 재시작 포함) `Ready`로만 떠난다. 운영자가 다시 넣는
+    명령은 없다.
     `Failed`와 `Blocked` 루트는 후보를 붙잡으므로 `ensure_roots`가 그 후보에 새 루트를
     만들지 않는다.
   - `Running`에서 `Ready`로 돌아가는 길은 둘이다. 재시작 복구는 진행 정도와 상관없이
@@ -926,7 +927,8 @@ status: reference
     상태 그대로다. 원인은 `Candidate_membership_conflict`·`Durable_partition_invariant`·
     `Exact_flow_replayed`·`Exact_flow_bookkeeping_failed`·`Exact_completion_failed`·
     `Unexpected_worker_failure`·`Exact_execution_quarantined`(호출 단계 미기록)의 닫힌 값이다.
-    서버나 그 Keeper가 다시 시작하면 파티션이 `Ready`로 돌아가 한 번 더 판정한다.
+    그 Keeper가 다시 시작하면 파티션이 `Ready`로 돌아간다. 후보가 `Pending`이면 한 번 더
+    판정하고, 후보가 원장에 없거나 맞지 않으면 판정 없이 다시 `Blocked`가 된다.
   - 어느 갈래도 운영자가 다시 넣는 명령은 없다.
   → [Keeper_board_attention_worker](../../lib/keeper/keeper_board_attention_worker.mli)
 

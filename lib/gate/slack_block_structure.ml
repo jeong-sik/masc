@@ -7,7 +7,7 @@ type t =
 type group = Grid | Panel
 type position = Root | Child of group | Grandchild of group
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let error path detail = Error (path ^ " " ^ detail)
 let index path i = Printf.sprintf "%s[%d]" path i
 

@@ -161,7 +161,7 @@ let plausible action family (move : string Memory_balance_laws.Stock.movement) r
 ;;
 
 let restore (c : Row.commit) (d : detail) =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* edit = Inventory.attach c d.edit in
   let family = d.source.family in
   let consistent = d.valid && List.equal ( = ) (List.map snd c.removed) d.replacements

@@ -15,7 +15,7 @@ let to_yojson (usage : t) =
 ;;
 
 let of_yojson json : (t, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* fields =
     Json_decode_fields.object_fields
       ~context:"usage"

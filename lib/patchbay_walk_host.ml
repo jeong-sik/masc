@@ -7,7 +7,7 @@ module Rc = Patch_walk_receipt
 module Rs = Patch_walk_restart
 module Run = Keeper_patch_walk_run
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let stored result = Result.map_error Patch_walk_store_error.to_string result
 
 type reading = {

@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 type error =
   | Negative_planned_index

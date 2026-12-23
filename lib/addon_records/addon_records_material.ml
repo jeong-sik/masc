@@ -13,7 +13,7 @@ type t = {
   text : string;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let kind record = Pin.kind record.pin
 
 let at_json = function

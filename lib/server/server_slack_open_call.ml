@@ -21,7 +21,7 @@ type checked_bot = {
 }
 
 let identify ~auth_test ~bots_info ~on_scopes =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* (auth : Slack_rest_client.auth_test_ok) = auth_test () in
   on_scopes auth.granted_scopes;
   let identifier source name = function

@@ -16,7 +16,7 @@ let skip_space text =
    character. Objects and arrays may nest [max_depth] deep. *)
 let scan text start =
   let length = String.length text in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let fail at what = Error (Printf.sprintf "%s at byte %d" what at) in
   let spaces = skip_space text in
   let rec digits at = if at < length && is_digit text.[at] then digits (at + 1) else at in

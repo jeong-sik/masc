@@ -4,7 +4,7 @@ open Operator_quiz_parts
 
 type fields = (string * Yojson.Safe.t) list
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let invalid text = Error (`Invalid_result text)
 let invalidf format = Printf.ksprintf invalid format
 let get fields key = Option.value (List.assoc_opt key fields) ~default:`Null

@@ -3,7 +3,7 @@
 module String_set = Set.Make (String)
 module String_map = Map.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type glm_code_class =
   | Glm_auth_error

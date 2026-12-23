@@ -15,7 +15,7 @@ type t =
 
 let metadata t = t.meta
 let description t = match t.source with Listed caption -> caption | Component -> None
-let ( let* ) = Option.bind
+open Option.Syntax
 
 let merge_references left right =
   let combine equal a b =

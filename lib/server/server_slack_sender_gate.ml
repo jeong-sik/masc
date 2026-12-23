@@ -289,7 +289,7 @@ let link_by_code
     -> (Authz_types.User_id.t * (Authz_types.Slack_link_id.t, Authz_slack_link.error) result) option
   =
   fun path environment decision ~place ~text ~sender_team_id ~user_id ->
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* () =
     match path, place with
     | Turn, Access.Direct_message _ -> if has_no_live_link decision then Some () else None
@@ -336,7 +336,7 @@ let owner_by_code
     -> (Authz_types.User_id.t * (Authz_types.Slack_link_id.t, Slack_link_flow.callback_error) result) option
   =
   fun path environment ~keeper_name ~place ~text ~sender_team_id ~user_id ->
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* received_in =
     match path, place with
     | Turn, Access.Direct_message team -> team
@@ -413,7 +413,7 @@ let guest_by_code
     -> (Authz_types.User_id.t * (Authz_types.Slack_guest_grant_id.t, not_let_in) result) option
   =
   fun path environment decision ~keeper_name ~place ~text ~sender_team_id ~user_id ~base_path ->
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* () =
     match path, place with
     | Turn, Access.Direct_message _ -> if takes_guest_code decision then Some () else None
@@ -452,7 +452,7 @@ let guest_by_code
       | Some _ | None -> Error Slack_guest_routes.Not_the_granter
   in
   let open_path () =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = current () in
     let* () = Server_slack_guest_patch.open_path ~base_path ~zone ~author engine_name in
     current ()

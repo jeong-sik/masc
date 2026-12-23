@@ -47,7 +47,7 @@ let auth_scheme_of_selection (identity : PC.provider_identity) =
 let transport_for_call ~injected = if injected then Injected else Http
 
 let of_provider_config ~transport config =
-  let open Result_syntax in
+  let open Result.Syntax in
   let provider = provider_of_config config in
   let auth_scheme, credential_scope =
     match PC.selected_provider_identity config with
@@ -226,7 +226,7 @@ module Redacted_snapshot = struct
   ;;
 
   let provider_of_yojson json =
-    let open Result_syntax in
+    let open Result.Syntax in
     let* fields =
       Execution_json.object_fields
         ~context:"binding redacted snapshot provider"
@@ -292,7 +292,7 @@ module Redacted_snapshot = struct
   ;;
 
   let of_yojson json =
-    let open Result_syntax in
+    let open Result.Syntax in
     let* fields =
       Execution_json.object_fields
         ~context:"binding redacted snapshot"

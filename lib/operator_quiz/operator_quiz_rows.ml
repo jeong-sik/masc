@@ -9,7 +9,7 @@ open Operator_quiz_parts
 
 type error = Addon_records.Errors.log_error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type attempt_state = Open | Verdict of Grading.verdict
 

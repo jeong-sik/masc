@@ -546,7 +546,7 @@ let workspace_save_registry publication_recovery =
 
 let save_workspace_file_before_publication ~before_publication
     ~publication_recovery ~base ~path ~expected_revision ~content =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* _ = Tool_output.validate_sha256 expected_revision
     |> Result.map_error (fun _ -> Save_invalid_revision) in
   let* () = if String.length content > workspace_file_read_max_bytes ()
@@ -1218,7 +1218,7 @@ let vetted_regular_file ?max_bytes ~base ~root repo_relative =
         | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> None
 
 let workspace_file_catalog ~base ~path =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   try
     let* root =
       checkout_of_directory ~base ~path
@@ -1412,7 +1412,7 @@ let rec take_first count = function
   | _ :: _ | [] -> []
 
 let workspace_search ~base ~path ~query ~ignore_case =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   if not (search_query_is_valid query) then Error Search_invalid_query
   else
     let* directory =
@@ -1649,7 +1649,7 @@ let sandbox_git_rel (answer : Keeper_sandbox_tree_search.git_answer) file_name =
   String.concat "/" (below @ [ file_name ])
 
 let sandbox_branches ~state ~name ~base ~path =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* host_dir = sandbox_directory ~base path in
   let* answer =
     sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
@@ -1660,7 +1660,7 @@ let sandbox_branches ~state ~name ~base ~path =
   | Error detail -> Error (Sandbox_unreadable detail)
 
 let sandbox_worktrees ~state ~name ~base ~path =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* host_dir = sandbox_directory ~base path in
   let* answer =
     sandbox_git ~state ~name ~host_dir ~pathspec:Keeper_sandbox_tree_search.No_path
@@ -1672,7 +1672,7 @@ let sandbox_worktrees ~state ~name ~base ~path =
 
 (* A view of one file: Git's lines and the file's path below the checkout. *)
 let sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes args =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* host_dir, file_name = sandbox_file ~base path in
   let* answer =
     sandbox_git ~state ~name ~host_dir
@@ -1688,7 +1688,7 @@ let history_missing lines = List.exists (fun line -> String.starts_with ~prefix:
 (* A view of one file that first lists the earlier contents it reads
    ([history]), and does not run when the checkout lacks any of them. *)
 let sandbox_file_view_with_history ~state ~name ~base ~path ~must_exist ~max_bytes ~history args =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* held, _ =
     sandbox_file_view ~state ~name ~base ~path ~must_exist ~max_bytes:sandbox_git_list_max_bytes
       history

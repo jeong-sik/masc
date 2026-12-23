@@ -135,7 +135,7 @@ let map_all f xs =
   in
   loop [] xs
 
-let ( let* ) = Option.bind
+open Option.Syntax
 
 (* Slack's data is labelled. Order each series by the categories, never
    silently zip differently ordered observations onto the wrong labels. *)

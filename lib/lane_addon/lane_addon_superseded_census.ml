@@ -6,7 +6,7 @@ type report = {
   observations_bytes : int64;
 }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let sum bytes items =
   List.fold_left

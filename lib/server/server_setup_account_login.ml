@@ -646,7 +646,7 @@ let account_template (account : Authz_provider_account_state.account) =
     Authz_types.Integration_id.to_string integration_id
 
 let person_image_identity ~config ~(state : Authz_state.t) ~owner ~keeper_id =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* keeper = Authz_keeper_state.find state.keepers ~owner keeper_id in
   let* runtime_id = keeper.runtime in
   let* runtime = Authz_runtime_state.find state.runtimes runtime_id in

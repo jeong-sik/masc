@@ -661,7 +661,7 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
               (Patchbay_first_class.jack_error_to_string first)))
 
 let parse_fusion_utility ~ctx ~kind entries =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let field key =
     match List.filter (fun (k, _) -> String.equal key k) entries with
     | [] -> Ok None
@@ -1120,7 +1120,7 @@ let outside_text_problems ~keeper rows =
   List.filter_map problem rows |> List.sort_uniq String.compare
 
 let parse_outside_text idx entries =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let ctx = Printf.sprintf "[[outside_text]][%d]" idx in
   let invalid detail = Error (Invalid_schema (ctx ^ ": " ^ detail)) in
   let required key =
@@ -1156,7 +1156,7 @@ let parse_outside_text idx entries =
 (* Split out the policy independently of the graph. A bad cable cannot
    erase a request for human approval in the same file. *)
 let take_outside_text pairs =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match List.partition (fun (k, _) -> String.equal k "outside_text") pairs with
   | [], rest -> Ok (None, rest)
   | [ (_, value) ], rest ->
@@ -1174,7 +1174,7 @@ let parse_submission ~id content =
       match Otoml_strings.parse content with
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
-          let ( let* ) = Result.bind in
+          let open Result.Syntax in
           let* rules, pairs = take_outside_text pairs in
           let outside_text = Option.value ~default:[] rules in
           let rec walk header utilities walks cables bays = function
@@ -1953,7 +1953,7 @@ let as_table = function
 (* The normal path reuses the file cache. Only a document rejected as a
    graph needs a second look at its header and policy in isolation. *)
 let rejected_header content =
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* parsed = Result.to_option (Otoml_strings.parse content) in
   let* pairs = as_table parsed in
   let* entries = Option.bind (List.assoc_opt "patch" pairs) as_table in
@@ -1972,7 +1972,7 @@ let refused_patch_may_have_rules content =
 
 let rejected_table content =
   let open Outside_text_laws in
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let read () =
     let* enabled, authority, pairs = rejected_header content in
     if not enabled then Some Table_disabled
@@ -2093,7 +2093,7 @@ let scan_read = function
    gate, reviewer and authority are never used to open a path. *)
 let rejected_cables_concern ~concerns content =
   let field entries key parse =
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     let* raw = List.assoc_opt key entries in
     let* text = Result.to_option (expect_string ~ctx:key raw) in
     Result.to_option (parse text)

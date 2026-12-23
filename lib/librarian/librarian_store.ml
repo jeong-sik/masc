@@ -190,7 +190,7 @@ let append_at ?prior_facts ~path ~at_end ~previous ~row_sha ~observed line =
 ;;
 
 let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* start = turn_log_start turn_log_path in
   let* memory, digest =
     match read_snapshot snapshot_path with
@@ -608,7 +608,7 @@ let compact_log t ~at =
   | Error stop -> Error stop
   | Ok () ->
     (* A rejected checkpoint must not publish an archive or a formation segment. *)
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = Commit_time.clock at |> Result.map_error (fun _ -> Store_unwritable) in
     Librarian_archive.with_path_lock ~log_path:t.log_path (fun () ->
       let* make = prepare t.tail Stays in
@@ -685,7 +685,7 @@ type skipped =
    ([Envelope.next] gives [Unchanged] for every Skip): steps 2 to 4 of §8.2,
    and the line on disk is the whole commit. *)
 let skip t ~at ~hole ~reading =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* make = prepare t.tail reading in
   match snapshot_held t with
   | Error stop -> Error stop
@@ -723,7 +723,7 @@ type adoption_refusal =
    now. A last line that decodes still says where reading was. Without one
    that place is not known, and reading starts over. *)
 let adopt ~memory_dir ~turns_dir ~keeper_id ~at ~by ~observed =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let log_path = Log_store.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id in
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id

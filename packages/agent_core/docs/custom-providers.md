@@ -84,7 +84,7 @@ errors:
 ```ocaml
 open Agent_core
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let resolve_catalog_provider ~path ~provider_id ~model ~api_key =
   let* models = Llm_provider.Model_catalog.load_file path in

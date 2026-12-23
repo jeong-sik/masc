@@ -56,7 +56,7 @@ let read_node writer node =
 let parent_node view = Event.parent_node_id view.Journal.node
 
 let rebind ~writer ~invocation_node =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* invocation_view = read_node writer invocation_node in
   let* provider_attempt, run_id, tool_use_id, schedule, completion, tool_name, input =
     match
@@ -199,7 +199,7 @@ let settle authority attempt result =
 ;;
 
 let execute_with_attempt_phased_internal authority ~after_attempt_committed ~invoke =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* current = status authority in
   match current with
   | Settled result -> Ok (Replayed result)
@@ -218,7 +218,7 @@ let execute_with_attempt_phased authority ~invoke =
 ;;
 
 let settle_unreturned authority ~result terminal =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* current = status authority in
   match current with
   | Ready_to_execute | Outcome_unknown | Settled _ -> Ok Not_unreturned

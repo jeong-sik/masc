@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type arguments =
   | Known of Yojson.Safe.t

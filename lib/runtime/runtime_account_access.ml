@@ -766,7 +766,7 @@ let check_operator_keeper ?home ~keeper_name ~runtime_id zone =
 (* The account a decided turn runs on: the one the log gives the turn, under
    the root of the person whose Runtime it is. *)
 let decided_turn_account ~base_path state (turn : Authz_keeper_turn.turn) claim =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let owner = turn.Authz_keeper_turn.runtime_owner in
   let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
   let* runtime_root = person_root ~base_path state owner in
@@ -787,7 +787,7 @@ let multi_account ~zone ~base_path ~now request claim =
     on_trusted (fun (_ : Authz_zone.trusted) state ->
       if principal_active_and_unheld state user_id
       then (
-        let ( let* ) = Result.bind in
+        let open Result.Syntax in
         let* runtime_root = person_root ~base_path state user_id in
         let* () = own_home ~runtime_root provider_account_id claim in
         let* () = asks_for_nothing provider_account_id claim in
@@ -929,7 +929,7 @@ let capture_person_account
            { provider_account_id; expected = integration_id; claimed = person.integration_id })
   in
   let capture_login () =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () =
       match person.person_client with
       | Runtime_official_account.Claude_code -> Ok ()
@@ -952,7 +952,7 @@ let capture_person_account
        | (_ : string) :: (_ : string list) ->
          Error (Home_asks_for_environment provider_account_id))
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match person.person_client, kind with
   | ( (Runtime_official_account.Claude_code | Runtime_official_account.Codex)
     , Authz_provider_account_state.Login { integration_id } ) ->
@@ -988,7 +988,7 @@ let decided_turn_person_account
       (turn : Authz_keeper_turn.turn)
       (person : _ person_sealed)
   =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let owner = turn.Authz_keeper_turn.runtime_owner in
   let provider_account_id = turn.Authz_keeper_turn.provider_account_id in
   let* runtime_root = person_root ~base_path state owner in
@@ -1029,7 +1029,7 @@ let authorize_person request (person : _ person_sealed) =
        on_trusted zone (fun (_ : Authz_zone.trusted) state ->
          if principal_active_and_unheld state user_id
          then (
-           let ( let* ) = Result.bind in
+           let open Result.Syntax in
            let* runtime_root = person_root ~base_path state user_id in
            let* expected_home = person_expected_home ~runtime_root provider_account_id person in
            let* () =
@@ -1213,7 +1213,7 @@ let inject_person_api_key (template_config : Llm_provider.Provider_config.t) key
    recorded in the log, and reads it via [Runtime_api_key_file.read]. Never
    exposes filesystem paths in any refusal. *)
 let read_person_api_key ~base_path (state : Authz_state.t) ~owner provider_account_id =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* runtime_root = person_root ~base_path state owner in
   match Authz_provider_account_state.find state.Authz_state.provider_accounts provider_account_id with
   | Some
@@ -1249,7 +1249,7 @@ let decided_turn_api_key ~base_path state (turn : Authz_keeper_turn.turn) ~provi
 ;;
 
 let authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id request =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match request with
   | Operator_call -> Error No_operator
   | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)

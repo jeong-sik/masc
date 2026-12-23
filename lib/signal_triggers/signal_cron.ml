@@ -21,7 +21,7 @@ type error =
   | Range_out_of_bounds of string
   | Too_many_digits of string
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let sunday_alias = 7
 
 type bounds = { low : int; high : int; seven_is_sunday : bool }

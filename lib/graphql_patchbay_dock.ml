@@ -570,7 +570,7 @@ let make_fields (type ctx patch)
   let as_targets_invalid_draft =
     Schema.add_type targets_result_typ invalid_draft_typ
   in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   [ Schema.io_field "patchbayDock"
       ~doc:
         "What dropping a module or a cable would do to the editor's unsaved \

@@ -1,5 +1,7 @@
 (* See .mli. *)
 
+open Result.Syntax
+
 module Partition_generation = Keeper_board_attention_partition_generation
 
 type delivery_failure_kind = Keeper_board_attention_candidate_wire.delivery_failure_kind =

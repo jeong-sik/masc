@@ -15,7 +15,7 @@ let to_yojson input =
 ;;
 
 let of_yojson json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields = Execution_json.object_fields ~context:"execution prompt"
       ~required:["index"; "sha256"] ~optional:[] json in
   let* index = Execution_json.int_field "index" fields in

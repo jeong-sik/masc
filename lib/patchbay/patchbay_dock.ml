@@ -2,7 +2,7 @@ module FC = Patchbay_first_class
 module BL = Patchbay_bay_layout
 module SD = Patchbay_sticky_dock
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type catalog =
   { addons : SD.addon_catalog_entry list

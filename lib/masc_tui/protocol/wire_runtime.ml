@@ -2,7 +2,7 @@ open Masc_tui_core
 open Json_decode_fields
 open Wire_common
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let runtime_resolved_path = Runtime_resolved_graphql_query.get_path
 let runtime_accounts_path = Runtime_accounts_graphql_query.get_path

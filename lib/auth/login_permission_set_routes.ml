@@ -6,7 +6,7 @@ module Pss = Authz_permission_set_state
 module R = Login_routes
 module S = Authz_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let path = "/api/v1/auth/permission-sets"
 let refused status text = R.json status [ "error", `String text ]
 

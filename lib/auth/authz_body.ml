@@ -23,7 +23,7 @@ let error_to_string = function
   | Repeated_name name -> Printf.sprintf "the member name %S appears twice in one object" name
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* 2^53 - 1: the upper end of the range [-(2^53) + 1, 2^53 - 1], in which
    implementations that read numbers as doubles agree on every integer

@@ -44,7 +44,7 @@ let not_defined =
   "The Keeper is recorded, but the server could not confirm the definition it starts the Keeper from. Make it again with the same name. If that fails too, ask the operator of this server."
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let json_of body =
   match Yojson.Safe.from_string body with

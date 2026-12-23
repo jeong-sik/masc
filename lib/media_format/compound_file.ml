@@ -37,7 +37,7 @@ type t =
   ; streams : entry list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* [MS-CFB] §2.1 sector numbers. *)
 let max_regular_sector = 0xFFFFFFFA

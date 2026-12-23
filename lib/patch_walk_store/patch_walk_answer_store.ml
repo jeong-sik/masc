@@ -2,7 +2,7 @@ module E = Patch_walk_store_error
 module J = Patch_walk_store_json
 module K = Patch_walk_key
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let schema_version = 1
 

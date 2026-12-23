@@ -4,7 +4,7 @@
    are plain text here; the file boundary wraps them as
    [Patch_walk_store_error.Corrupt]. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let is_blank s = String.equal (String.trim s) ""
 

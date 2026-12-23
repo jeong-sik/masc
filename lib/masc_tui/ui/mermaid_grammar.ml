@@ -121,7 +121,7 @@ type failure =
       turning_it_fits : direction option;
     }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type undrawn =
   | Source_fragment of int * int

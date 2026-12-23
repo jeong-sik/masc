@@ -19,7 +19,7 @@ let decision = Yojson.Safe.to_string (`Assoc ["decision",`String "reply";"text",
 (* The model request is the only nondeterministic step. The supervisor's
    checks before it still run, through [recheck]. *)
 let walk ~before_attempt ~attempted ~requests ~base_path:_ ~recheck (_ : Keeper_fork.input) =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () = before_attempt ~recheck in
   attempted := true;
   let* () = recheck () in

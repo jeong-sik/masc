@@ -1400,7 +1400,7 @@ let default_has_image_generator () =
 
 let parse_cover_execution_outcome (exec : Keeper_tool_execution.t) :
     (string * string, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match exec.disposition with
   | Tool_result.Completed _ ->
       let* json =
@@ -2103,7 +2103,7 @@ let view_draft ~(config : Workspace_utils.config)
 let reseat_draft ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~caller ~seat ~occupant
     (draft : Graphql_patchbay_dock.draft) : (patch_view, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let config_root = Patch_store.config_root_of config in
   let* seat = Patchbay_first_class.parse_module_addr seat in
   let* occupant = Patchbay_first_class.parse_module_addr occupant in

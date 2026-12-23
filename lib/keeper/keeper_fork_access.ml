@@ -10,7 +10,7 @@ type t =
   ; basis : string option
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let one_destination channels =
   let module C = Keeper_continuation_channel in

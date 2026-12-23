@@ -139,7 +139,7 @@ let source_to_wire store = function
    [content_blocks] included, left to right, stopping at the first error. The
    two conversions below are this traversal with the two source maps. *)
 let rec map_block_sources f (block : _ P.content_block_with) =
-  let open Result_syntax in
+  let open Result.Syntax in
   match block with
   | P.Text text -> Ok (P.Text text)
   | P.Thinking { content; signature } -> Ok (P.Thinking { content; signature })
@@ -514,7 +514,7 @@ let optional_string ~at field fields =
 ;;
 
 let required_identifier ~at field fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = required_string ~at field fields in
   if String.trim value = ""
   then wrong_kind ~at:(field_path at field) Json_non_blank_string
@@ -522,7 +522,7 @@ let required_identifier ~at field fields =
 ;;
 
 let required_bool ~at field fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = required ~at field fields in
   match value with
   | `Bool value -> Ok value
@@ -531,7 +531,7 @@ let required_bool ~at field fields =
 ;;
 
 let required_int ~at field fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = required ~at field fields in
   match value with
   | `Int value -> Ok value
@@ -540,7 +540,7 @@ let required_int ~at field fields =
 ;;
 
 let required_array ~at field fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* value = required ~at field fields in
   match value with
   | `List items -> Ok items
@@ -551,7 +551,7 @@ let required_array ~at field fields =
 (* The provider decoder derives [text] from the raw detail the same way: a
    non-blank string [text] member, otherwise [None]. *)
 let reasoning_detail_of_json ~at json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields = unique_object ~at json in
   let+ text =
     match List.assoc_opt "text" fields with
@@ -564,7 +564,7 @@ let reasoning_detail_of_json ~at json =
 ;;
 
 let reference_source_of_fields ~at ~make fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () =
     exact_fields ~at ~required:[ "type"; "media_type"; "data" ] ~optional:[] fields
   in
@@ -574,7 +574,7 @@ let reference_source_of_fields ~at ~make fields =
 ;;
 
 let stored_source_of_fields ~at fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () =
     exact_fields
       ~at
@@ -591,7 +591,7 @@ let stored_source_of_fields ~at fields =
 ;;
 
 let media_source_of_json ~at json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields = unique_object ~at json in
   let* source_type = required_string ~at "type" fields in
   match source_type with
@@ -606,7 +606,7 @@ let media_source_of_json ~at json =
 ;;
 
 let media_block_of_fields ~at ~make fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* () = exact_fields ~at ~required:[ "type"; "source" ] ~optional:[] fields in
   let* source_json = required ~at "source" fields in
   let+ media_type, source =
@@ -625,7 +625,7 @@ let optional_typed ~at field fields ~decode ~error =
 ;;
 
 let tool_result_outcome_of_fields ~at fields =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* is_error = required_bool ~at "is_error" fields in
   let* failure_kind =
     optional_typed
@@ -655,7 +655,7 @@ let tool_result_outcome_of_fields ~at fields =
 ;;
 
 let rec content_block_of_json_at ~at json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let* fields = unique_object ~at json in
   let* block_type = required_string ~at "type" fields in
   let exact ~required ~optional = exact_fields ~at ~required ~optional fields in
@@ -768,7 +768,7 @@ let metadata_of_json ~at fields =
 ;;
 
 let message_of_json json =
-  let open Result_syntax in
+  let open Result.Syntax in
   let at = root_path in
   let* fields = unique_object ~at json in
   let* () =

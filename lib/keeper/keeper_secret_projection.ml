@@ -386,7 +386,7 @@ type scope_contents =
   }
 
 let scope_contents ~base_path ~keeper_name scope =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
   if not (path_exists root)
   then Ok { env = []; files = []; references = None }
@@ -709,7 +709,7 @@ let set_env_entry = write_env_entry ~create_only:false
 let create_env_entry = write_env_entry ~create_only:true
 
 let save_references ?(create_only = false) ~base_path ~keeper_name ~scope text =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () = reject_base_keeper_scope_mutation ~keeper_name ~scope in
   let root = (secret_root_info_for_scope ~base_path ~keeper_name scope).root in
   let* refs = Keeper_secret_ref.parse_refs_file text in

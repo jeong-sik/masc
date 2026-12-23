@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let issuer = "https://slack.com"
 let authorization_endpoint = "https://slack.com/openid/connect/authorize"
 let token_endpoint = "https://slack.com/api/openid.connect.token"

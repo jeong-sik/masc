@@ -3,7 +3,7 @@
     Normalizes [Eio.Io], [Unix.Unix_error], [Sys_error], and [Failure]
     into [Error.Io (FileOpFailed ...)]. *)
 
-open Result_syntax
+open Result.Syntax
 
 let io_error_of_exn ~op ~path = function
   | Eio.Io _ as exn ->

@@ -5,7 +5,7 @@
 module Persistence = Keeper_turn_up_config_persistence
 module Profile = Keeper_types_profile
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type activation_mode =
   | On_demand

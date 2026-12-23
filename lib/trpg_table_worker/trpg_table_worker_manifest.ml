@@ -2,7 +2,7 @@ open Trpg_table
 
 type t = { revision : string; max_reply_bytes : int; narrate : Prompt.t; draw : string; package : Package.t }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let file path = match Trpg_table_worker_files.read path with
   | Some text -> Ok text

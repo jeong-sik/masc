@@ -3,7 +3,7 @@
    to add those bytes to the destination. The next observation reports the
    last result. It is the shape addons/shared-folders/server.py had. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let text = `Assoc [ "type", `String "string"; "minLength", `Int 1 ]
 
 type request =

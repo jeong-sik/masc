@@ -86,7 +86,7 @@ let parse_capabilities ~(path : string) (tbl : Otoml.t)
   then Error unknown_key_errors
   else (
     let b key = typed_find_or "a boolean" path tbl key Otoml.get_boolean ~default:false in
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* supports_inline_tools = b "supports-inline-tools" in
     let* argv_prompt_preflight = b "argv-prompt-preflight" in
     let* uses_anthropic_caching = b "uses-messages-caching" in
@@ -660,7 +660,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
   : (Runtime_schema.provider, parse_error list) result
   =
   let path = Ns.(path Providers) id in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* () =
     match tbl with
     | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
@@ -845,7 +845,7 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
                       "truncation must be \"auto\" or \"disabled\"; got %S"
                       raw)))
        in
-       (let ( let* ) = Result.bind in
+       (let open Result.Syntax in
         let max_context_key = Runtime_number_key.(name Max_context) in
         let* max_context = positive_int_opt_field ~path ~key:max_context_key tbl in
         (* Said here, a window the client does not take is wrong with one account

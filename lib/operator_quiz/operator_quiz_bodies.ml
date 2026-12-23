@@ -9,7 +9,7 @@ open Operator_quiz_parts
 
 type prompts = { author : string; grade : string }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refusef format = Printf.ksprintf (fun text -> Error (`Log_error text)) format
 
 let sha256_hex text = Digestif.SHA256.(to_hex (digest_string text))

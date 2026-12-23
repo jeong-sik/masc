@@ -1,3 +1,5 @@
+open Result.Syntax
+
 module Grapheme = Masc_tui_term.Grapheme
 
 let display_width = Grapheme.display_width

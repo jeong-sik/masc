@@ -6,7 +6,7 @@ end
 
 module Make (E : Error) = struct
   let protocol_error stage detail = Error (E.protocol ~stage ~detail)
-  let ( let* ) result f = Result.bind result f
+  open Result.Syntax
   exception Idle_timeout of float
 
   (* A wire line that arrived as the idle window passed is the line, not an

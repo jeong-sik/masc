@@ -14,7 +14,7 @@ type t = { at : float; channel : string; event : event }
 
 module D = Radio_clock_wire.Input
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let unavailable_name = function
   | Starting -> "starting"

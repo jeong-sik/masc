@@ -17,7 +17,7 @@ module Store = Lane_addon_store
 module Fake = Lane_addon_fake_engine
 module Lifecycle = Lane_addon_lifecycle
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let unwrap = function Ok value -> value | Error message -> fail message
 let member key json = Yojson.Safe.Util.member key json
 let text key json = member key json |> Yojson.Safe.Util.to_string

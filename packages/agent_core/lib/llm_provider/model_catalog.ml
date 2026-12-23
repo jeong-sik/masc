@@ -1,10 +1,6 @@
 (** Dynamic Model Catalog TOML loader. *)
 
-module Result_syntax = struct
-  let ( let* ) = Result.bind
-end
-
-open Result_syntax
+open Result.Syntax
 
 type suggested_client = Claude_code | Codex
 

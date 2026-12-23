@@ -195,6 +195,10 @@ let with_lanes f =
       Llm_provider.Catalog_snapshot.publish catalog;
       Fs_compat.remove_tree root)
     (fun () ->
+       (* Claude Code runs in a folder under the user's MASC config directory,
+          and a test may not write under the real HOME. *)
+       Masc_test_deps.with_process_env "XDG_CONFIG_HOME" (Some (Filename.concat root "config"))
+       @@ fun () ->
        Eio_main.run (fun env ->
          Eio.Switch.run (fun sw ->
            Masc_test_deps.init_eio_clock ~sw env;

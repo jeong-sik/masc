@@ -1955,21 +1955,21 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
       let ksv = model.knowledge.keeper_memory_subview in
       let shown subview =
         Option.is_none personal
-        && Knowledge_store.equal_keeper_memory_subview ksv subview
+        && Knowledge_state.equal_keeper_memory_subview ksv subview
       in
       let sub_pills =
         [
           ( Ops_common.say model ~ko:"[v] 탐색·Diff" ~en:"[v] Explorer & Diff"
-          , shown Knowledge_store.Kmem_diff_flow
+          , shown Knowledge_state.Kmem_diff_flow
           , Some Theme.Status_active );
           ( Ops_common.say model ~ko:"헬스" ~en:"Health"
-          , shown Knowledge_store.Kmem_health
+          , shown Knowledge_state.Kmem_health
           , Some Theme.Status_ok );
           ( Ops_common.say model ~ko:"팩트 트리" ~en:"Facts Tree"
-          , shown Knowledge_store.Kmem_facts_tree
+          , shown Knowledge_state.Kmem_facts_tree
           , Some Theme.Status_ai );
           ( Ops_common.say model ~ko:"저널" ~en:"Journal"
-          , shown Knowledge_store.Kmem_journal
+          , shown Knowledge_state.Kmem_journal
           , Some Theme.Status_attention );
           ( Ops_common.say model ~ko:"[E] 개인 기억" ~en:"[E] Personal"
           , Option.is_some personal
@@ -1984,7 +1984,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
     | None ->
     match model.knowledge.memory_diagram with
     | Some diagram
-      when Knowledge_store.memory_diagram_matches_scope
+      when Knowledge_memory_store.memory_diagram_matches_scope
              ~keeper_opt:(Some name) diagram ->
         let content = Card.pad_inner ~pad_x rect in
         Masc_tui_screens_core.Memory_explorer.render_memory_diagram ~grid
@@ -1992,8 +1992,8 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
     | Some _ | None ->
     if
       not
-        (Knowledge_store.equal_keeper_memory_subview
-           model.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow)
+        (Knowledge_state.equal_keeper_memory_subview
+           model.knowledge.keeper_memory_subview Knowledge_state.Kmem_diff_flow)
     then begin
       let content = Card.pad_inner ~pad_x rect in
       if not (Rect.is_empty content) then begin
@@ -2004,8 +2004,8 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
         let line_count = List.length lines in
         let chart_rows =
           if
-            Knowledge_store.equal_keeper_memory_subview
-              model.knowledge.keeper_memory_subview Knowledge_store.Kmem_health
+            Knowledge_state.equal_keeper_memory_subview
+              model.knowledge.keeper_memory_subview Knowledge_state.Kmem_health
           then
             (* Charts use the rows left after the scrollable diagnostics. *)
             let chart_space, _ =
@@ -2172,7 +2172,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
     let writer_status_opt =
       match
         Observed.to_option
-          (Knowledge_store.memory_diff_for ~keeper:(Some name)
+          (Knowledge_memory_store.memory_diff_for ~keeper:(Some name)
              ~window:model.knowledge.memory_diff_window model.knowledge)
       with
       | Some
@@ -2372,7 +2372,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     let keeper_posts =
       List.filter
         (fun (p : Wire_board.board_post) -> String.equal p.author name)
-        (Knowledge_store.filtered_posts model.knowledge)
+        (Knowledge_board_store.filtered_posts model.knowledge)
     in
     let rows_acc = ref [] in
     let push_hairline label = rows_acc := `Hairline label :: !rows_acc in

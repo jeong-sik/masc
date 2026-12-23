@@ -1704,7 +1704,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
           let content_opt =
             Option.map
               (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
-              (Knowledge_store.artifact_detail_for_entry art m.knowledge)
+              (Knowledge_documents_store.artifact_detail_for_entry art m.knowledge)
           in
           Some
             ( Model.with_toast ~now ~level:Model.Toast_info
@@ -1796,7 +1796,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
     match printable_char with
     | Some "." when Option.is_some (Memory_diagram.active_memory_scope_rect m) ->
         Update_nav.open_memory_diagram ~now
-          ~kind:Knowledge_store.Diagram_pele_card m
+          ~kind:Knowledge_state.Diagram_pele_card m
     | Some _ | None -> (
         match Model.active_inspector m with
         | Some (Nav.Skill_inspector ref_s) -> (
@@ -2974,7 +2974,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
               else
                 let already_matched =
                   Option.is_some
-                    (Knowledge_store.wiki_search_matching_query
+                    (Knowledge_documents_store.wiki_search_matching_query
                        next_m.knowledge)
                 in
                 if already_matched then (next_m, cmds)
@@ -4156,7 +4156,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                       m.knowledge.active_tab
                                       Nav.Knowledge_board -> (
                               let board_imgs =
-                                match Knowledge_store.board_detail_post m.knowledge with
+                                match Knowledge_board_store.board_detail_post m.knowledge with
                                 | None -> []
                                 | Some p ->
                                     let comment_atts =
@@ -4834,7 +4834,7 @@ let apply_paste ~now (m : Model.t) text =
           let norm_prev = String.lowercase_ascii (String.trim prev_q) in
           let already_matched =
             Option.is_some
-              (Knowledge_store.wiki_search_matching_query next_m.knowledge)
+              (Knowledge_documents_store.wiki_search_matching_query next_m.knowledge)
           in
           if
             Nav.equal_workspace next_m.nav.workspace Nav.Knowledge

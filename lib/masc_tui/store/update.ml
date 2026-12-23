@@ -599,7 +599,7 @@ let step_raw ~now (m : Model.t) = function
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
         let knowledge =
-          Knowledge_store.apply_memory_diagram_progress ~request_id phase
+          Knowledge_memory_store.apply_memory_diagram_progress ~request_id phase
             m.knowledge
         in
         ({ m with knowledge }, [])
@@ -608,7 +608,7 @@ let step_raw ~now (m : Model.t) = function
       if not (Epoch.is_current ~current:m.epoch ~reply:epoch) then (m, [])
       else
         let knowledge =
-          Knowledge_store.apply_memory_diagram_result
+          Knowledge_memory_store.apply_memory_diagram_result
             ~request_id ~keeper ~event_identity ~kind ~mode result m.knowledge
         in
         ({ m with knowledge }, [])
@@ -878,8 +878,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
     let knowledge =
       let k0 =
         match after.knowledge.memory_diagram with
-        | Some { render = Knowledge_store.Diagram_rendering _; _ } ->
-            Knowledge_store.close_memory_diagram after.knowledge
+        | Some { render = Knowledge_state.Diagram_rendering _; _ } ->
+            Knowledge_memory_store.close_memory_diagram after.knowledge
         | Some
             { render =
                 Knowledge_store.(Diagram_rendered _ | Diagram_render_failed _);
@@ -887,8 +887,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         | None -> after.knowledge
       in
       k0
-      |> Knowledge_store.clear_pending_wiki_edit
-      |> Knowledge_store.clear_pending_artifact_revision
+      |> Knowledge_documents_store.clear_pending_wiki_edit
+      |> Knowledge_documents_store.clear_pending_artifact_revision
     in
     let infra = Infra_store.forget_log_cursor after.infra in
     let code = infra.code in
@@ -1149,13 +1149,13 @@ let reserve_wiki_page_reads ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
   | _ :: _ ->
-      let reserve (k : Knowledge_store.t) cmd =
+      let reserve (k : Knowledge_state.t) cmd =
         (match cmd with
         | Cmd.Http_get { epoch; req = Cmd.Get_wiki_page { page } as req }
           when Epoch.equal epoch m.epoch ->
-            Knowledge_store.set_wiki_page ~slug:page
+            Knowledge_documents_store.set_wiki_page ~slug:page
               (Observed.reserve (Cmd.read_of_get ~epoch ~now req)
-                 (Knowledge_store.wiki_page_for ~slug:page k))
+                 (Knowledge_documents_store.wiki_page_for ~slug:page k))
               k
         | _ -> k)
         [@warning "-4"]

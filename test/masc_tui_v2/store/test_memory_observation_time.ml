@@ -21,12 +21,12 @@ let order () =
         ; facts = [ hot; valid; last ]; support_invalidations = [] }
     ; events_unreadable_lines = 0; search_history = None; events_read_error = None }
   in
-  let state = Knowledge_store.apply_keeper_memory_facts ~observed_at:Clock.Mono.zero
-      facts Knowledge_store.empty in
+  let state = Knowledge_memory_store.apply_keeper_memory_facts ~observed_at:Clock.Mono.zero
+      facts Knowledge_state.empty in
   let ranked state =
-    Knowledge_store.filtered_memory_fact_rows ~keeper:"alpha" state
+    Knowledge_memory_store.filtered_memory_fact_rows ~keeper:"alpha" state
     |> List.filter_map (function
-      | Knowledge_store.Fact_ordinary { fact; _ } -> Some (fact.memory_id, fact.last_seen_unix)
+      | Knowledge_state.Fact_ordinary { fact; _ } -> Some (fact.memory_id, fact.last_seen_unix)
       | _ -> None)
   in
   check (list (pair string (float 0.))) "unknown dates rank last and retain their raw time"
@@ -34,7 +34,7 @@ let order () =
     (ranked state);
   check (list string) "retrieval counts remain available"
     ["old"; "end"; "seen"]
-    (List.map fst (ranked (Knowledge_store.toggle_memory_facts_sort state)))
+    (List.map fst (ranked (Knowledge_memory_store.toggle_memory_facts_sort state)))
 ;;
 
 let timeline () =
@@ -90,7 +90,7 @@ let removals () =
                         added = 0; removed = 2; invalidated = 1}]
         ; added = []; updated = []; retracted = []; invalidated = []; writer_status = None } }
   in
-  let input = Knowledge_store.memory_flow_input_of_diff diff
+  let input = Knowledge_memory_store.memory_flow_input_of_diff diff
       (Window_revs { from_rev = 1; to_rev = 2 }) in
   check int "loss of support counted once" 2 (List.hd input.revisions).removed
 ;;
@@ -110,7 +110,7 @@ let world_flow () =
         ; revisions = [row 1 "2026-01-02T00:00:00Z"; row 2 "bad"; row 3 "2026-01-03T00:00:00Z"]
         ; added = []; updated = []; retracted = [] } }
   in
-  let input = Knowledge_store.memory_flow_input_of_diff diff
+  let input = Knowledge_memory_store.memory_flow_input_of_diff diff
       (Window_revs { from_rev = 1; to_rev = 3 }) in
   check int "preserve every delta before reconstruction" 3 (List.length input.revisions);
   let dated (row : Masc_tui_ui.Memory_flow.revision_tick) =
@@ -142,7 +142,7 @@ let endpoint () =
        "added", `List []; "updated", `List []; "retracted", `List []; "invalidated", `List []])
   in
   let input ?(to_rev = 2) data =
-    Knowledge_store.memory_flow_input_of_diff data (Window_revs {from_rev = 1; to_rev}) in
+    Knowledge_memory_store.memory_flow_input_of_diff data (Window_revs {from_rev = 1; to_rev}) in
   let diff = Result.get_ok (decode ["end_total", `Int 2]) in
   let past = input diff in
   check (option int) "use the past endpoint" (Some 2) past.end_total;
@@ -181,7 +181,7 @@ let world_endpoint () =
        "revisions", `List [tick 1 "2026-01-01T00:00:00Z" "added"; tick 2 second op];
        "added", `List []; "updated", `List []; "retracted", `List []])
       |> Result.get_ok in
-    Knowledge_store.memory_flow_input_of_diff diff (Window_revs {from_rev = 1; to_rev = 2})
+    Knowledge_memory_store.memory_flow_input_of_diff diff (Window_revs {from_rev = 1; to_rev = 2})
   in
   check (option int) "zero is a verified endpoint" (Some 0) (project ()).end_total;
   check int "two transitions end at zero" 2 (flow_count Net_total (project ()));

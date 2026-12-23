@@ -67,7 +67,7 @@ type get_request =
   | Get_world_memory
   | Get_memory_diff of {
       keeper : string option;
-      window : Knowledge_store.memory_diff_window;
+      window : Knowledge_state.memory_diff_window;
     }
   | Get_keeper_memory_os_internals of { keeper : string }
   | Get_keeper_memory_facts of { keeper : string }
@@ -711,8 +711,8 @@ type t =
       request_id : int;
       keeper : string;
       event_identity : string;
-      kind : Knowledge_store.memory_diagram_kind;
-      mode : Knowledge_store.memory_diagram_mode;
+      kind : Knowledge_state.memory_diagram_kind;
+      mode : Knowledge_state.memory_diagram_mode;
       theme_preset : Masc_tui_core.Theme.preset;
       ko : bool;
       tz_offset_sec : int;
@@ -834,12 +834,12 @@ let get_request_path = function
   | Get_world_memory -> Wire_world_memory.world_memory_path
   | Get_memory_diff { keeper; window } -> (
       match window with
-      | Knowledge_store.Window_revs { from_rev; to_rev } ->
+      | Knowledge_state.Window_revs { from_rev; to_rev } ->
           Wire_memory_diff.memory_diff_path ~keeper ~from_rev ~to_rev ()
-      | Knowledge_store.Window_24h
-      | Knowledge_store.Window_7d
-      | Knowledge_store.Window_30d ->
-          let window = Knowledge_store.memory_diff_window_query window in
+      | Knowledge_state.Window_24h
+      | Knowledge_state.Window_7d
+      | Knowledge_state.Window_30d ->
+          let window = Knowledge_state.memory_diff_window_query window in
           Wire_memory_diff.memory_diff_path ~keeper ?window ())
   | Get_keeper_memory_os_internals { keeper } ->
       Wire_keeper_memory_journal.keeper_memory_os_internals_path ~keeper

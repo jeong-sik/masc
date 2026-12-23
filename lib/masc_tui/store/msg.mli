@@ -282,7 +282,7 @@ type http_reply =
   | Reply_world_memory of (Wire_world_memory.world_memory, http_error) result
   | Reply_memory_diff of {
       keeper : string option;
-      window : Knowledge_store.memory_diff_window;
+      window : Knowledge_state.memory_diff_window;
       result : (Wire_memory_diff.memory_diff, http_error) result;
     }
   | Reply_keeper_memory_os_internals of {
@@ -896,16 +896,16 @@ type t =
   | Memory_diagram_progressed of {
       epoch : Epoch.t;
       request_id : int;
-      phase : Knowledge_store.memory_diagram_phase;
+      phase : Knowledge_state.memory_diagram_phase;
     }
   | Memory_diagram_rendered of {
       epoch : Epoch.t;
       request_id : int;
       keeper : string;
       event_identity : string;
-      kind : Knowledge_store.memory_diagram_kind;
-      mode : Knowledge_store.memory_diagram_mode;
-      result : (Knowledge_store.memory_diagram_payload, string) result;
+      kind : Knowledge_state.memory_diagram_kind;
+      mode : Knowledge_state.memory_diagram_mode;
+      result : (Knowledge_state.memory_diagram_payload, string) result;
     }
   | Voice_event of voice_event
   | Stream_gap of int

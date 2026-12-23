@@ -11,7 +11,7 @@ let copy_selected ~now (m : Model.t) =
       | `Html -> "HTML"
       | `Markdown -> "Markdown"
     in
-    match Knowledge_store.artifact_detail_for_entry a m.knowledge with
+    match Knowledge_documents_store.artifact_detail_for_entry a m.knowledge with
     | Some detail ->
         ( Model.with_toast ~now ~level:Model.Toast_info
             (Say.make
@@ -62,7 +62,7 @@ let copy_selected ~now (m : Model.t) =
               && Nav.equal_knowledge_tab m.knowledge.active_tab
                    Nav.Knowledge_artifacts
             then
-              match Knowledge_store.selected_artifact m.knowledge with
+              match Knowledge_documents_store.selected_artifact m.knowledge with
               | Some a -> `Artifact a
               | None -> `Other
             else `Other)
@@ -188,7 +188,7 @@ let copy_selected ~now (m : Model.t) =
           | None -> (
               match active_memory_reading m with
           | None -> None
-          | Some (Knowledge_store.Reading_activity { event; _ }) ->
+          | Some (Knowledge_state.Reading_activity { event; _ }) ->
               let claims =
                 List.filter_map
                   (fun (f : Wire_keeper_memory.memory_activity_fact) -> f.claim)
@@ -203,26 +203,26 @@ let copy_selected ~now (m : Model.t) =
               in
               if parts <> [] then Some (String.concat "\n" parts)
               else Some event.identity
-          | Some (Knowledge_store.Reading_ordinary_fact { fact; _ }) ->
+          | Some (Knowledge_state.Reading_ordinary_fact { fact; _ }) ->
               Some fact.claim
-          | Some (Knowledge_store.Reading_source_fact { fact; _ }) ->
+          | Some (Knowledge_state.Reading_source_fact { fact; _ }) ->
               Some (fact.path ^ "\n" ^ fact.claim)
           | Some
-              (Knowledge_store.Reading_source_invalidation
+              (Knowledge_state.Reading_source_invalidation
                  { invalidation; _ }) ->
               Some invalidation.source_path
-          | Some (Knowledge_store.Reading_diff_item { item; _ }) -> (
+          | Some (Knowledge_state.Reading_diff_item { item; _ }) -> (
               match item with
-              | Knowledge_store.Keeper_added f -> Some f.text
-              | Knowledge_store.Keeper_updated u ->
+              | Knowledge_state.Keeper_added f -> Some f.text
+              | Knowledge_state.Keeper_updated u ->
                   Some ("- " ^ u.before.text ^ "\n+ " ^ u.after.text)
-              | Knowledge_store.Keeper_retracted r -> Some r.text
-              | Knowledge_store.Keeper_invalidated inv -> Some inv.text
-              | Knowledge_store.World_current c -> Some c.claim
-              | Knowledge_store.World_added e
-              | Knowledge_store.World_retracted e ->
+              | Knowledge_state.Keeper_retracted r -> Some r.text
+              | Knowledge_state.Keeper_invalidated inv -> Some inv.text
+              | Knowledge_state.World_current c -> Some c.claim
+              | Knowledge_state.World_added e
+              | Knowledge_state.World_retracted e ->
                   Some (Option.value ~default:e.summary e.claim_text)
-              | Knowledge_store.World_updated u -> Some u.summary))
+              | Knowledge_state.World_updated u -> Some u.summary))
         in
         match reading_copy_opt with
         | Some txt -> Some txt
@@ -246,27 +246,27 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Knowledge -> (
                 match m.knowledge.active_tab with
                 | Nav.Knowledge_board -> (
-                    match Knowledge_store.board_detail_post m.knowledge with
+                    match Knowledge_board_store.board_detail_post m.knowledge with
                     | None -> None
                     | Some p ->
                         if
                           Model.is_board_detail_active m
                           && m.knowledge.thread_view
-                             = Knowledge_store.Thread_comments
+                             = Knowledge_state.Thread_comments
                         then
                           Option.map
-                            (fun (tc : Knowledge_store.threaded_comment) ->
+                            (fun (tc : Knowledge_state.threaded_comment) ->
                               tc.comment.body)
-                            (Knowledge_store.selected_thread_comment
+                            (Knowledge_board_store.selected_thread_comment
                                ~post_id:p.id m.knowledge)
                         else Some p.body)
                 | Nav.Knowledge_wiki -> (
-                    match Knowledge_store.selected_wiki_slug m.knowledge with
+                    match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                     | None -> None
                     | Some slug -> (
                         match
                           Observed.to_option
-                            (Knowledge_store.wiki_page_for ~slug
+                            (Knowledge_documents_store.wiki_page_for ~slug
                                m.knowledge)
                         with
                         | Some detail
@@ -522,7 +522,7 @@ let open_external ~now (m : Model.t) =
     let content_opt =
       Option.map
         (fun (d : Wire_artifacts.published_artifact_detail) -> d.content)
-        (Knowledge_store.artifact_detail_for_entry a m.knowledge)
+        (Knowledge_documents_store.artifact_detail_for_entry a m.knowledge)
     in
     ( Model.with_toast ~now ~level:Model.Toast_info
         (Say.make
@@ -628,7 +628,7 @@ let open_external ~now (m : Model.t) =
       let wiki_external_url ~expected_slug () =
         match
           Observed.to_option
-            (Knowledge_store.wiki_page_for ~slug:expected_slug m.knowledge)
+            (Knowledge_documents_store.wiki_page_for ~slug:expected_slug m.knowledge)
         with
         | Some detail -> (
             match
@@ -669,11 +669,11 @@ let open_external ~now (m : Model.t) =
           | Nav.Knowledge -> (
               match m.knowledge.active_tab with
               | Nav.Knowledge_artifacts -> (
-                  match Knowledge_store.selected_artifact m.knowledge with
+                  match Knowledge_documents_store.selected_artifact m.knowledge with
                   | Some a -> export_and_open_artifact a
                   | None -> open_url_or_notice None)
               | Nav.Knowledge_wiki -> (
-                  match Knowledge_store.selected_wiki_slug m.knowledge with
+                  match Knowledge_documents_store.selected_wiki_slug m.knowledge with
                   | Some slug ->
                       open_url_or_notice
                         (wiki_external_url ~expected_slug:slug ())
@@ -681,7 +681,7 @@ let open_external ~now (m : Model.t) =
               | Nav.Knowledge_board ->
                   let url_opt =
                     Option.bind
-                      (Knowledge_store.board_detail_post m.knowledge)
+                      (Knowledge_board_store.board_detail_post m.knowledge)
                       (fun (p : Wire_board.board_post) ->
                         extract_first_http_url p.body)
                   in
@@ -835,7 +835,7 @@ let toggle_artifact_share ~now (m : Model.t) =
   | Some art -> (
       match
         ( m.server_identity.workspace
-        , Knowledge_store.artifact_detail_for_entry art m.knowledge )
+        , Knowledge_documents_store.artifact_detail_for_entry art m.knowledge )
       with
       | Some ws, Some ({ sharing = Some sharing; _ } as detail) ->
           let operation_id = Random_id.uuid_v7 () in
@@ -899,7 +899,7 @@ let copy_hash ~now (m : Model.t) =
   match active_artifact_target m with
   | Some list_art ->
       let art =
-        match Knowledge_store.artifact_detail_for_entry list_art m.knowledge with
+        match Knowledge_documents_store.artifact_detail_for_entry list_art m.knowledge with
         | Some d -> d.artifact
         | None -> list_art
       in
@@ -932,7 +932,7 @@ let copy_public_url ~now (m : Model.t) =
   | Some art ->
       let url =
         let id =
-          match Knowledge_store.artifact_detail_for_entry art m.knowledge with
+          match Knowledge_documents_store.artifact_detail_for_entry art m.knowledge with
           | Some d -> d.artifact.id
           | None -> art.id
         in

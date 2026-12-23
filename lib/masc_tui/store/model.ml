@@ -300,7 +300,7 @@ type t = {
   fleet : Fleet_state.t;
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
-  knowledge : Knowledge_store.t;
+  knowledge : Knowledge_state.t;
   studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
@@ -840,7 +840,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     fleet = Fleet_roster.set_wall_unix last_wall_unix Fleet_state.empty;
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;
-    knowledge = Knowledge_store.empty;
+    knowledge = Knowledge_state.empty;
     studio = Tui_studio.init_default ~bpm:120 ();
     runtime = Runtime_store.empty;
     infra = Infra_store.empty;
@@ -1737,7 +1737,7 @@ let has_active_memory_reading m =
   in
   match scope_opt, m.knowledge.memory_reading with
   | Some keeper_opt, Some entry ->
-      Knowledge_store.memory_reading_matches_scope ~keeper_opt entry
+      Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt entry
   | (Some _ | None), (Some _ | None) -> false
 
 let focusable_pane_count m =
@@ -2857,11 +2857,11 @@ let is_memory_diff_pin_surface m =
   | Some _ -> false
   | None ->
       if Nav.equal_workspace m.nav.workspace Nav.Knowledge then
-        Knowledge_store.equal_memory_subview m.knowledge.memory_subview
-          Knowledge_store.Mem_diff_flow
+        Knowledge_state.equal_memory_subview m.knowledge.memory_subview
+          Knowledge_state.Mem_diff_flow
       else
-        Knowledge_store.equal_keeper_memory_subview
-          m.knowledge.keeper_memory_subview Knowledge_store.Kmem_diff_flow
+        Knowledge_state.equal_keeper_memory_subview
+          m.knowledge.keeper_memory_subview Knowledge_state.Kmem_diff_flow
 
 let is_artifact_dive_search_active m =
   is_artifact_doc_search_active m
@@ -4756,7 +4756,7 @@ let is_viewing_wiki_slug ~slug m =
       && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_wiki
       &&
       Option.equal String.equal
-        (Knowledge_store.selected_wiki_slug m.knowledge) (Some slug))
+        (Knowledge_documents_store.selected_wiki_slug m.knowledge) (Some slug))
 
 let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
   let modal : inline_modal_state =
@@ -4821,7 +4821,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
     }
   in
   let drafts = Drafts.set_focus false m.drafts in
-  let knowledge = Knowledge_store.begin_wiki_edit d m.knowledge in
+  let knowledge = Knowledge_documents_store.begin_wiki_edit d m.knowledge in
   { m with nav; drafts; knowledge; inline_modal = Some modal }
 
 let with_toast ~now ?duration_s ?(tag = Toast_generic) ~level message m =
@@ -5415,12 +5415,12 @@ let active_view_ssot_mode m =
                         latest_observed_at
                           [
                             observed_at_opt
-                              (Knowledge_store.memory_diff_for
+                              (Knowledge_memory_store.memory_diff_for
                                  ~keeper:(Some name)
                                  ~window:m.knowledge.memory_diff_window
                                  m.knowledge);
                             observed_at_opt
-                              (Knowledge_store.memory_os_internals_for
+                              (Knowledge_memory_store.memory_os_internals_for
                                  ~keeper:name m.knowledge);
                           ];
                     }
@@ -5511,9 +5511,9 @@ let active_view_ssot_mode m =
                 }
           | Nav.Knowledge_wiki ->
               let page_obs =
-                Option.bind (Knowledge_store.selected_wiki_slug m.knowledge)
+                Option.bind (Knowledge_documents_store.selected_wiki_slug m.knowledge)
                   (fun slug ->
-                    observed_at_opt (Knowledge_store.wiki_page_for ~slug m.knowledge))
+                    observed_at_opt (Knowledge_documents_store.wiki_page_for ~slug m.knowledge))
               in
               Synced_snapshot
                 {
@@ -5544,7 +5544,7 @@ let active_view_ssot_mode m =
                       [
                         observed_at_opt m.knowledge.world_memory;
                         observed_at_opt
-                          (Knowledge_store.current_memory_diff m.knowledge);
+                          (Knowledge_memory_store.current_memory_diff m.knowledge);
                       ];
                 })
       | Nav.Runtime -> (
@@ -5708,7 +5708,7 @@ let build_commit_mismatch m =
         not (String.equal (String.sub a 0 n) (String.sub b 0 n))
   | (Some _ | None), (Some _ | None) -> false
 
-let focused_artifact m = Knowledge_store.selected_artifact m.knowledge
+let focused_artifact m = Knowledge_documents_store.selected_artifact m.knowledge
 
 type keeper_banner_row = {
   tone : Theme.status_token;

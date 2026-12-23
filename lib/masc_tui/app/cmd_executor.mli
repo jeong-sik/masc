@@ -248,15 +248,15 @@ val render_memory_diagram_payload :
   term_program:string option ->
   palette:Masc_tui_term.Palette.t option ->
   keeper:string ->
-  kind:Knowledge_store.memory_diagram_kind ->
-  mode:Knowledge_store.memory_diagram_mode ->
+  kind:Knowledge_state.memory_diagram_kind ->
+  mode:Knowledge_state.memory_diagram_mode ->
   ko:bool ->
   tz_offset_sec:int ->
   now_unix:float ->
   max_width:int ->
   chart:Masc_tui_ui.Memory_lineage.multi_diagram ->
   unit ->
-  Knowledge_store.memory_diagram_payload
+  Knowledge_state.memory_diagram_payload
 (** Resolve a memory diagram render request according to [kind], [mode],
     observed terminal graphics capabilities, and observed terminal palette (with
     automatic {!Masc_tui_term.Palette.of_theme} fallback from [theme_preset]

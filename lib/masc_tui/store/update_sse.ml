@@ -306,9 +306,9 @@ let invalidate_memory_health ?keeper (m : Model.t) =
   let ws = m.nav.workspace in
   let mark_scoped slots =
     match keeper with
-    | None -> Knowledge_store.String_map.map Observed.invalidate slots
+    | None -> Knowledge_state.String_map.map Observed.invalidate slots
     | Some target ->
-        Knowledge_store.String_map.update target
+        Knowledge_state.String_map.update target
           (Option.map Observed.invalidate)
           slots
   in
@@ -919,7 +919,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m
   | `Published_artifacts | `Artifact_checks ->
-      let knowledge = Knowledge_store.invalidate_artifacts m.knowledge in
+      let knowledge = Knowledge_documents_store.invalidate_artifacts m.knowledge in
       let cmds =
         match m.nav.workspace with
         | Nav.Knowledge ->
@@ -1545,12 +1545,12 @@ let apply_observer_event ~now (m : Model.t) = function
       keeper_turns_changed ~keeper ~preview_only m
   | Wire_observer.Keeper_memory_journal_appended { keeper; _ } ->
       let mark_keeper_slot slots =
-        Knowledge_store.String_map.update keeper
+        Knowledge_state.String_map.update keeper
           (Option.map Observed.invalidate)
           slots
       in
       let memory_diffs =
-        Knowledge_store.Memory_diff_map.mapi
+        Knowledge_state.Memory_diff_map.mapi
           (fun (scope_keeper, _) obs ->
             match scope_keeper with
             | None -> Observed.invalidate obs

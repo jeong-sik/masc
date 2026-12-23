@@ -655,24 +655,24 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     }
   in
   let knowledge =
-    Knowledge_store.empty
-    |> Knowledge_store.apply_board ~observed_at:t0
+    Knowledge_state.empty
+    |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts;
            count = List.length posts;
            sort_by = "recent";
            signal_only = true;
          }
-    |> Knowledge_store.apply_wiki_index ~observed_at:t0
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
          {
            pages_total = 2;
            pages = wiki_pages;
            lint = empty_wiki_lint;
          }
-    |> Knowledge_store.apply_artifacts ~observed_at:t0 artifacts
-    |> Knowledge_store.apply_world_memory ~observed_at:t0 world_memory
-    |> Knowledge_store.set_memory_diff ~keeper:None
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 artifacts
+    |> Knowledge_memory_store.apply_world_memory ~observed_at:t0 world_memory
+    |> Knowledge_memory_store.set_memory_diff ~keeper:None
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:t0 memory_diff)
   in
   let usage_windows : Wire_runtime.provider_usage_windows =
@@ -2163,7 +2163,7 @@ let test_journeys_tab_multipane_dives_safety () =
           Nav.Knowledge_board
      && p_thread_jump.nav.workspace_return_stack <> []
      &&
-     match Knowledge_store.selected_post p_thread_jump.knowledge with
+     match Knowledge_board_store.selected_post p_thread_jump.knowledge with
      | Some p -> String.equal p.id "post-1"
      | None -> false);
 
@@ -2420,7 +2420,7 @@ let test_journeys_tab_multipane_dives_safety () =
       nav = { base.nav with workspace = Nav.Knowledge };
       knowledge =
         base.knowledge
-        |> Knowledge_store.set_wiki_page ~slug:long_wiki.slug
+        |> Knowledge_documents_store.set_wiki_page ~slug:long_wiki.slug
              (Observed.known ~observed_at:t0 long_wiki)
         |> Knowledge_store.set_tab Nav.Knowledge_wiki;
     }
@@ -2458,7 +2458,7 @@ let test_journeys_tab_multipane_dives_safety () =
     {
       m_kw_dn with
       knowledge =
-        Knowledge_store.set_wiki_page ~slug:"runbook"
+        Knowledge_documents_store.set_wiki_page ~slug:"runbook"
           (Observed.known ~observed_at:t0
              (mk_wiki_detail ~slug:"runbook" ~title:"Operations Runbook"))
           m_kw_dn.knowledge;
@@ -3094,7 +3094,7 @@ let test_journeys_tab_multipane_dives_safety () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
              ~to_rev:2;
     }
   in
@@ -3223,7 +3223,7 @@ let test_journeys_tab_multipane_dives_safety () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.set_wiki_page ~slug:stale_page.slug
+        |> Knowledge_documents_store.set_wiki_page ~slug:stale_page.slug
              (Observed.known ~observed_at:t0 stale_page);
     }
   in
@@ -4057,10 +4057,10 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         };
       knowledge =
         base.knowledge
-        |> Knowledge_store.set_memory_diff_keeper (Some "alpha")
-        |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
-        |> Knowledge_store.set_memory_diff ~keeper:(Some "alpha")
-             ~window:Knowledge_store.Window_24h
+        |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
+        |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
+        |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
+             ~window:Knowledge_state.Window_24h
              (Observed.known ~observed_at:t0 big_diff);
     }
   in
@@ -4114,7 +4114,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
              { goals = Work_store.goals base.work; tasks = many_alpha_tasks }
         |> Work_store.apply_schedules ~observed_at:t0 (many_alpha_scheds, None);
       knowledge =
-        Knowledge_store.apply_board ~observed_at:t0
+        Knowledge_board_store.apply_board ~observed_at:t0
           {
             posts = many_alpha_posts;
             count = List.length many_alpha_posts;
@@ -4184,8 +4184,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       nav = { base.nav with workspace = Nav.Knowledge; pane_index = 1 };
       knowledge =
         base.knowledge
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 many_artifacts
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t0 first_art_detail
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 many_artifacts
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 first_art_detail
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts;
     }
   in
@@ -4225,7 +4225,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       nav = { base.nav with workspace = Nav.Knowledge; pane_index = 1 };
       knowledge =
         base.knowledge
-        |> Knowledge_store.set_wiki_page ~slug:long_wiki_toc.slug
+        |> Knowledge_documents_store.set_wiki_page ~slug:long_wiki_toc.slug
              (Observed.known ~observed_at:t0 long_wiki_toc)
         |> Knowledge_store.set_tab Nav.Knowledge_wiki;
     }
@@ -4323,7 +4323,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   in
   Alcotest.(check int)
     "filtered_memory_diff_items matches inv.missing_premise_ids" 1
-    (List.length (Knowledge_store.filtered_memory_diff_items k_prem));
+    (List.length (Knowledge_memory_store.filtered_memory_diff_items k_prem));
   let many_writers =
     List.init 35 (fun i : Wire_world_memory.librarian_writer_row ->
         {
@@ -4361,7 +4361,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.apply_world_memory ~observed_at:t0 wm;
+        |> Knowledge_memory_store.apply_world_memory ~observed_at:t0 wm;
     }
   in
   let m_mem_w_end, _ = step m_mem_w (mk_key Keymap.Input.End) in
@@ -4900,9 +4900,9 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       base with
       nav = { base.nav with overlay = Some (Nav.System_gate Nav.Media_viewer) };
       knowledge =
-        Knowledge_store.empty
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ mv_art ]
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t0 mv_detail;
+        Knowledge_state.empty
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ mv_art ]
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 mv_detail;
     }
   in
   assert_scroll_exact ~label:"Overlay/Media_viewer"
@@ -5044,7 +5044,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                     ~keeper:"alpha")
              , None);
       knowledge =
-        Knowledge_store.apply_board ~observed_at:t0
+        Knowledge_board_store.apply_board ~observed_at:t0
           {
             posts =
               List.init 8 (fun i ->
@@ -5087,7 +5087,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_board
-        |> Knowledge_store.apply_board ~observed_at:t0
+        |> Knowledge_board_store.apply_board ~observed_at:t0
              {
                posts = [ long_board_post ];
                count = 1;
@@ -5162,10 +5162,10 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       knowledge =
         base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_memory
-        |> Knowledge_store.set_memory_diff ~keeper:None
-             ~window:Knowledge_store.Window_24h
+        |> Knowledge_memory_store.set_memory_diff ~keeper:None
+             ~window:Knowledge_state.Window_24h
              (Observed.known ~observed_at:t0 world_diff_40)
-        |> Knowledge_store.cycle_world_chart;
+        |> Knowledge_memory_store.cycle_world_chart;
     }
   in
   assert_scroll_exact ~label:"Knowledge > Memory pane 1 (World_diff)"
@@ -5178,10 +5178,10 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       nav = { m_mem_world.nav with zoomed = true; pane_index = 0 };
       knowledge =
         m_mem_world.knowledge
-        |> Knowledge_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
+        |> Knowledge_memory_store.pin_memory_diff_revs ~keeper:None ~from_rev:1
              ~to_rev:40
-        |> Knowledge_store.set_memory_diff ~keeper:None
-             ~window:(Knowledge_store.Window_revs { from_rev = 1; to_rev = 40 })
+        |> Knowledge_memory_store.set_memory_diff ~keeper:None
+             ~window:(Knowledge_state.Window_revs { from_rev = 1; to_rev = 40 })
              (Observed.known ~observed_at:t0 world_diff_40);
     }
   in
@@ -5568,7 +5568,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   in
   let post1 =
     let base_post =
-      match Knowledge_store.selected_post base.knowledge with
+      match Knowledge_board_store.selected_post base.knowledge with
       | Some p -> p
       | None -> mk_post ~id:"post-1" ~title:"Post 1" ~author:"alpha" ~signal:true
     in
@@ -5644,11 +5644,11 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         |> Work_store.apply_verifications ~observed_at:t0 [ dive_verif ];
       knowledge =
         base.knowledge
-        |> Knowledge_store.apply_thread ~observed_at:t0 (post1, long_comments)
-        |> Knowledge_store.set_wiki_page ~slug:long_wiki_toc.slug
+        |> Knowledge_board_store.apply_thread ~observed_at:t0 (post1, long_comments)
+        |> Knowledge_documents_store.set_wiki_page ~slug:long_wiki_toc.slug
              (Observed.known ~observed_at:t0 long_wiki_toc)
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 many_artifacts
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t0
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 many_artifacts
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0
              first_art_detail;
       runtime = m_lanes.runtime;
       infra = Infra_store.apply_log_snapshot dive_logs base.infra;
@@ -5692,7 +5692,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
                 if String.equal p.id "post-1" then post1 else p)
               feed.posts
           in
-          Knowledge_store.apply_board ~observed_at:t0 { feed with posts }
+          Knowledge_board_store.apply_board ~observed_at:t0 { feed with posts }
             m_dives_base.knowledge
       | None -> m_dives_base.knowledge
     in
@@ -5707,15 +5707,15 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         };
       knowledge =
         board_with_long_post1
-        |> Knowledge_store.select_post_by_id ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~post_id:"post-1"
-        |> Knowledge_store.apply_thread ~observed_at:t0 (post1, long_comments);
+        |> Knowledge_board_store.select_post_by_id ~read:(Observed.read ~epoch:Epoch.initial ~since_ns:t0 ~deadline_ns:t0) ~post_id:"post-1"
+        |> Knowledge_board_store.apply_thread ~observed_at:t0 (post1, long_comments);
     }
   in
   let m_know_board_post_only =
     {
       m_know_board_z with
       knowledge =
-        Knowledge_store.apply_thread ~observed_at:t0 (post1, [])
+        Knowledge_board_store.apply_thread ~observed_at:t0 (post1, [])
           m_know_board_z.knowledge;
     }
   in
@@ -5737,7 +5737,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           pane_index = 0;
         };
       knowledge =
-        Knowledge_store.select_wiki_slug ~slug:"arch-overview"
+        Knowledge_documents_store.select_wiki_slug ~slug:"arch-overview"
           m_dives_base.knowledge;
     }
   in
@@ -5755,7 +5755,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           pane_index = 0;
         };
       knowledge =
-        Knowledge_store.select_artifact_by_id
+        Knowledge_documents_store.select_artifact_by_id
           ~id_or_sha:(List.hd many_artifacts).id m_dives_base.knowledge;
     }
   in
@@ -6216,7 +6216,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
       nav = { base.nav with workspace = Nav.Knowledge };
       knowledge =
         Knowledge_store.set_tab Nav.Knowledge_board base.knowledge
-        |> Knowledge_store.apply_board_hearths ~observed_at:t0
+        |> Knowledge_board_store.apply_board_hearths ~observed_at:t0
              [ { name = "ops"; count = 3 }; { name = "goals"; count = 2 } ];
     }
   in
@@ -6246,7 +6246,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
   let m_mem_w, _ = step m_mem (char_key "w") in
   Alcotest.(check bool) "Memory [w] cycles window (24h -> 7d)" true
     (not
-       (Knowledge_store.equal_memory_diff_window
+       (Knowledge_state.equal_memory_diff_window
           m_mem.knowledge.memory_diff_window m_mem_w.knowledge.memory_diff_window));
   let m_mem_m, _ = step m_mem (char_key "m") in
   Alcotest.(check bool) "Memory [m] toggles World vs Keeper scope" true
@@ -6322,7 +6322,7 @@ let test_wave2_100pct_menu_reachability_matrix () =
 
   (* 5c. Artifact checks keyed by (id, revision) *)
   let k_chks =
-    Knowledge_store.apply_artifact_checks ~observed_at:t0
+    Knowledge_documents_store.apply_artifact_checks ~observed_at:t0
       [
         {
           id = "artifact-00112233445566778899aabbccddeeff";
@@ -6338,11 +6338,11 @@ let test_wave2_100pct_menu_reachability_matrix () =
   in
   Alcotest.(check bool) "artifact check matches revision 2" true
     (Option.is_some
-       (Knowledge_store.artifact_check_for
+       (Knowledge_documents_store.artifact_check_for
           ~id:"artifact-00112233445566778899aabbccddeeff" ~revision:2 k_chks));
   Alcotest.(check bool) "artifact check does NOT match revision 1" true
     (Option.is_none
-       (Knowledge_store.artifact_check_for
+       (Knowledge_documents_store.artifact_check_for
           ~id:"artifact-00112233445566778899aabbccddeeff" ~revision:1 k_chks));
 
   (* 5d. 404 absence caching prevents re-fetch loops on Keeper Context *)
@@ -7156,10 +7156,10 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let m_kmem_ctx, _ = step m_kmem_hl (char_key "v") in
   Alcotest.(check bool) "Knowledge > Memory [v] cycles Diff->Health/Ledger->Context"
     true
-    (Knowledge_store.equal_memory_subview m_kmem_hl.knowledge.memory_subview
-       Knowledge_store.Mem_health_ledger
-     && Knowledge_store.equal_memory_subview m_kmem_ctx.knowledge.memory_subview
-          Knowledge_store.Mem_context);
+    (Knowledge_state.equal_memory_subview m_kmem_hl.knowledge.memory_subview
+       Knowledge_state.Mem_health_ledger
+     && Knowledge_state.equal_memory_subview m_kmem_ctx.knowledge.memory_subview
+          Knowledge_state.Mem_context);
   let m_kpmem =
     {
       base with
@@ -7174,7 +7174,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
           zoomed = true;
         };
       knowledge =
-        Knowledge_store.apply_keeper_memory_facts ~observed_at:t0 ~keeper:"alpha"
+        Knowledge_memory_store.apply_keeper_memory_facts ~observed_at:t0 ~keeper:"alpha"
           {
             keeper = "alpha";
             ordinary =
@@ -7217,7 +7217,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let m_kpm_f, _ = step m_kpm_h (char_key "v") in
   let m_kpm_f_tog, _ = step m_kpm_f (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "Keeper > Memory Facts Tree Enter collapses category" true
-    (Knowledge_store.String_set.mem "architecture"
+    (Knowledge_state.String_set.mem "architecture"
        m_kpm_f_tog.knowledge.collapsed_fact_categories);
 
   (* 5. Surface 5: Keeper_identity masked GitHub PAT NEVER echoed/leaked in grid or toast *)
@@ -7911,46 +7911,46 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     }
   in
   let ks_beta =
-    Knowledge_store.empty
-    |> Knowledge_store.set_memory_diff_keeper (Some "beta")
-    |> Knowledge_store.apply_keeper_memory_facts ~observed_at:t0 ~keeper:"beta"
+    Knowledge_state.empty
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "beta")
+    |> Knowledge_memory_store.apply_keeper_memory_facts ~observed_at:t0 ~keeper:"beta"
          beta_facts
-    |> Knowledge_store.apply_keeper_memory_journal ~observed_at:t0 ~keeper:"beta"
+    |> Knowledge_memory_store.apply_keeper_memory_journal ~observed_at:t0 ~keeper:"beta"
          beta_journal
-    |> Knowledge_store.apply_memory_health_keeper ~observed_at:t0 ~keeper:"beta"
+    |> Knowledge_memory_store.apply_memory_health_keeper ~observed_at:t0 ~keeper:"beta"
          None
-    |> Knowledge_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
-    |> Knowledge_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"alpha" ~reason:"403" ~retryable:false ~auth_denied:true
-    |> Knowledge_store.mark_memory_health_keeper_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_memory_health_keeper_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"alpha" ~reason:"500" ~retryable:true
   in
   Alcotest.(check bool) "stale keeper alpha failure does NOT overwrite active beta memory slots"
     true
-    (Option.is_some (Knowledge_store.memory_facts_for_keeper ~keeper:"beta" ks_beta)
-     && Option.is_some (Knowledge_store.memory_journal_for_keeper ~keeper:"beta" ks_beta)
+    (Option.is_some (Knowledge_memory_store.memory_facts_for_keeper ~keeper:"beta" ks_beta)
+     && Option.is_some (Knowledge_memory_store.memory_journal_for_keeper ~keeper:"beta" ks_beta)
      && (match ks_beta.memory_health_keeper with
         | Observed.Value { data = "beta", _; _ } -> true
         | _ -> false)
-     && Knowledge_store.String_set.mem "alpha" ks_beta.keeper_memory_facts_auth_denied);
+     && Knowledge_state.String_set.mem "alpha" ks_beta.keeper_memory_facts_auth_denied);
   let ks_beta_failed_then_switched =
     ks_beta
-    |> Knowledge_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_facts_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false
-    |> Knowledge_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"beta" ~reason:"500" ~retryable:false ~auth_denied:false
-    |> Knowledge_store.mark_memory_health_keeper_failed ~at:t0 ~active_keeper:"beta"
+    |> Knowledge_memory_store.mark_memory_health_keeper_failed ~at:t0 ~active_keeper:"beta"
          ~keeper:"beta" ~reason:"500" ~retryable:false
-    |> Knowledge_store.set_memory_diff_keeper (Some "gamma")
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "gamma")
   in
   Alcotest.(check bool) "set_memory_diff_keeper resets Failed slots and isolates per-keeper facts"
     true
     (is_unreported
-       (Knowledge_store.keeper_memory_facts_for ~keeper:"gamma"
+       (Knowledge_memory_store.keeper_memory_facts_for ~keeper:"gamma"
           ks_beta_failed_then_switched)
      && (match
-           Knowledge_store.keeper_memory_facts_for ~keeper:"beta"
+           Knowledge_memory_store.keeper_memory_facts_for ~keeper:"beta"
              ks_beta_failed_then_switched
          with
         | Observed.Failed _ -> true
@@ -9594,8 +9594,8 @@ let test_p1_shortcut_and_classifier_regressions () =
   in
   let m_kmem_d, _ = step m_kmem (char_key "d") in
   Alcotest.(check bool) "[d] on Keeper_memory switches to View_diff" true
-    (Knowledge_store.equal_memory_view_mode m_kmem_d.knowledge.memory_view_mode
-       Knowledge_store.View_diff);
+    (Knowledge_state.equal_memory_view_mode m_kmem_d.knowledge.memory_view_mode
+       Knowledge_state.View_diff);
   Alcotest.(check bool) "[d] on Keeper_memory does not open Keeper_purge_confirm"
     true (Option.is_none m_kmem_d.nav.overlay);
 
@@ -9608,8 +9608,8 @@ let test_p1_shortcut_and_classifier_regressions () =
   in
   let m_know_d, _ = step m_know_mem (char_key "d") in
   Alcotest.(check bool) "[d] on Knowledge_memory switches to View_diff" true
-    (Knowledge_store.equal_memory_view_mode m_know_d.knowledge.memory_view_mode
-       Knowledge_store.View_diff);
+    (Knowledge_state.equal_memory_view_mode m_know_d.knowledge.memory_view_mode
+       Knowledge_state.View_diff);
 
   (* 2. [D] on Kmem_diff_flow disarms stale keeper_stop_armed and pins diff range. *)
   let m_diff_armed =
@@ -9619,7 +9619,7 @@ let test_p1_shortcut_and_classifier_regressions () =
       knowledge =
         {
           m_kmem.knowledge with
-          keeper_memory_subview = Knowledge_store.Kmem_diff_flow;
+          keeper_memory_subview = Knowledge_state.Kmem_diff_flow;
         };
     }
   in
@@ -9665,7 +9665,7 @@ let test_p1_shortcut_and_classifier_regressions () =
       m0 with
       knowledge =
         m0.knowledge
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
                pages = [ mk_wiki_summary ~slug:"handbook" ~title:"Handbook" ];
@@ -9883,7 +9883,7 @@ let test_batch_d_toast_tag_ime_and_keymap_ssot () =
       knowledge =
         {
           m_kmem.knowledge with
-          keeper_memory_subview = Knowledge_store.Kmem_diff_flow;
+          keeper_memory_subview = Knowledge_state.Kmem_diff_flow;
         };
     }
   in
@@ -9964,7 +9964,7 @@ let test_batch_f2_live_contextual_hotkeys_preserved () =
       m0 with
       knowledge =
         m0.knowledge
-        |> Knowledge_store.apply_wiki_index ~observed_at:t0
+        |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
              {
                pages_total = 1;
                pages = [ mk_wiki_summary ~slug:"handbook" ~title:"Handbook" ];
@@ -10210,7 +10210,7 @@ let test_r2_pr6_styled_lines_zoom_and_dispatch () =
       knowledge =
         {
           m0.knowledge with
-          armed_vote = Some (Knowledge_store.Vote_post "post-1", `Up);
+          armed_vote = Some (Knowledge_state.Vote_post "post-1", `Up);
         };
     }
   in
@@ -10269,11 +10269,11 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
     }
   in
   let k_wiki =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_wiki
-    |> Knowledge_store.apply_wiki_index ~observed_at:t0 wiki_idx
-    |> Knowledge_store.select_wiki_slug ~slug:"alpha-doc"
-    |> Knowledge_store.select_wiki_slug ~slug:"beta-doc"
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0 wiki_idx
+    |> Knowledge_documents_store.select_wiki_slug ~slug:"alpha-doc"
+    |> Knowledge_documents_store.select_wiki_slug ~slug:"beta-doc"
   in
   let m_wiki =
     {
@@ -10293,8 +10293,8 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let m_prev, cmds_prev = step m_wiki (char_key "(") in
   Alcotest.(check (option string)) "'(' cycles active Wiki tab to alpha-doc"
     (Some "alpha-doc")
-    (Option.map Knowledge_store.doc_tab_id
-       (Knowledge_store.active_doc_tab_for Nav.Knowledge_wiki m_prev.knowledge));
+    (Option.map Knowledge_state.doc_tab_id
+       (Knowledge_documents_store.active_doc_tab_for Nav.Knowledge_wiki m_prev.knowledge));
   Alcotest.(check bool) "'(' emits Get_wiki_page for alpha-doc" true
     (has_cmd
        (function
@@ -10305,8 +10305,8 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let m_next, cmds_next = step m_prev (char_key ")") in
   Alcotest.(check (option string)) "')' cycles active Wiki tab back to beta-doc"
     (Some "beta-doc")
-    (Option.map Knowledge_store.doc_tab_id
-       (Knowledge_store.active_doc_tab_for Nav.Knowledge_wiki m_next.knowledge));
+    (Option.map Knowledge_state.doc_tab_id
+       (Knowledge_documents_store.active_doc_tab_for Nav.Knowledge_wiki m_next.knowledge));
   Alcotest.(check bool) "')' emits Get_wiki_page for beta-doc" true
     (has_cmd
        (function
@@ -10317,8 +10317,8 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let m_close_w, cmds_close_w = step m_next (char_key "w") in
   Alcotest.(check (list string)) "'w' closes active Wiki tab beta-doc"
     [ "alpha-doc" ]
-    (List.map Knowledge_store.doc_tab_id
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+    (List.map Knowledge_state.doc_tab_id
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_close_w.knowledge));
   Alcotest.(check bool) "'w' fallback emits Get_wiki_page for alpha-doc" true
     (has_cmd
@@ -10332,25 +10332,25 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   in
   Alcotest.(check int) "'Ctrl+W' closes final Wiki tab" 0
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_close_ctrl_w.knowledge));
   Alcotest.(check int) "closing final Wiki tab emits 0 fetch cmds" 0
     (List.length (Cmd.flatten cmds_close_last));
   (* 3. Artifacts doc tabs: ( / Ctrl+W cycle, close, and emit Get_artifact_detail *)
   let k_art =
-    Knowledge_store.empty
+    Knowledge_state.empty
     |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-    |> Knowledge_store.apply_artifacts ~observed_at:t0
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:t0
          [ mk_art "art-1" "First Report" 1; mk_art "art-2" "Second Report" 2 ]
-    |> Knowledge_store.select_artifact_by_id ~id_or_sha:"art-1"
-    |> Knowledge_store.select_artifact_by_id ~id_or_sha:"art-2"
+    |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:"art-1"
+    |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:"art-2"
   in
   let m_art = { m_wiki with knowledge = k_art } in
   let m_art_prev, cmds_art_prev = step m_art (char_key "(") in
   Alcotest.(check (option string)) "'(' cycles Artifacts tab to art-1"
     (Some "art-1")
-    (Option.map Knowledge_store.doc_tab_id
-       (Knowledge_store.active_doc_tab_for Nav.Knowledge_artifacts
+    (Option.map Knowledge_state.doc_tab_id
+       (Knowledge_documents_store.active_doc_tab_for Nav.Knowledge_artifacts
           m_art_prev.knowledge));
   Alcotest.(check bool) "'(' emits Get_artifact_detail for art-1 rev 1" true
     (has_cmd
@@ -10368,8 +10368,8 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   in
   Alcotest.(check (list string)) "'Ctrl+W' closes art-1 and activates art-2"
     [ "art-2" ]
-    (List.map Knowledge_store.doc_tab_id
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_artifacts
+    (List.map Knowledge_state.doc_tab_id
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_artifacts
           m_art_closed.knowledge));
   Alcotest.(check bool) "'Ctrl+W' fallback emits Get_artifact_detail for art-2"
     true
@@ -10392,11 +10392,11 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   in
   let m_mem_w, _ = step m_mem (char_key "w") in
   Alcotest.(check bool) "'w' on Knowledge_memory cycles memory_diff_window" true
-    (Knowledge_store.equal_memory_diff_window
-       m_mem_w.knowledge.memory_diff_window Knowledge_store.Window_7d);
+    (Knowledge_state.equal_memory_diff_window
+       m_mem_w.knowledge.memory_diff_window Knowledge_state.Window_7d);
   Alcotest.(check int) "'w' on Knowledge_memory preserves open Wiki tabs" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki m_mem_w.knowledge));
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki m_mem_w.knowledge));
   (* 5. Scope isolation: Composer-focused Ctrl+W kills word, never closes Wiki tab *)
   let m_comp =
     {
@@ -10410,7 +10410,7 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let m_comp_w, _ = step m_comp (char_key ~ctrl:true "w") in
   Alcotest.(check int) "Composer Ctrl+W preserves Wiki doc tabs" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_comp_w.knowledge));
   Alcotest.(check string) "Composer Ctrl+W kills last word" "hello "
     (Drafts.current_draft m_comp_w.drafts).text;
@@ -10421,26 +10421,26 @@ let test_knowledge_multi_doc_tabs_keymap_and_isolation () =
   let m_filter_w, _ = step m_filter (char_key ~ctrl:true "w") in
   Alcotest.(check int) "Filter focus blocks Ctrl+W tab close" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_filter_w.knowledge));
   let m_sidebar = Update_nav.enter_sidebar_focus m_wiki in
   let m_sidebar_w, _ = step m_sidebar (char_key "w") in
   Alcotest.(check int) "Sidebar focus blocks 'w' tab close" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_sidebar_w.knowledge));
   let m_ov, _ = Update_nav.open_overlay m_wiki Nav.Help in
   let m_ov_w, _ = step m_ov (char_key "w") in
   Alcotest.(check int) "Overlay open blocks 'w' tab close" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki m_ov_w.knowledge));
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki m_ov_w.knowledge));
   let m_insp, _ =
     Update_nav.open_inspector m_wiki (Nav.Tool_inspector "masc_status")
   in
   let m_insp_w, _ = step m_insp (char_key "w") in
   Alcotest.(check int) "Inspector open blocks 'w' tab close" 2
     (List.length
-       (Knowledge_store.open_doc_tabs_for Nav.Knowledge_wiki
+       (Knowledge_documents_store.open_doc_tabs_for Nav.Knowledge_wiki
           m_insp_w.knowledge))
 
 let () =

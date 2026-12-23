@@ -1237,7 +1237,7 @@ let render_with_history_rows
       &&
       match selected_keeper_name_opt, model.knowledge.memory_diagram with
       | Some name, Some d ->
-          Knowledge_store.memory_diagram_matches_scope ~keeper_opt:(Some name) d
+          Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt:(Some name) d
       | (Some _ | None), (Some _ | None) -> false
     in
     let is_split =

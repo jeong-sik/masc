@@ -52,7 +52,7 @@ let briefing_status_display ~lang = function
       , Say.resolve lang (Say.make ~ko:"미생성" ~en:"Missing") )
 
 let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp ~lang ~(auth_session : Rbac.auth_session) ~(k : Knowledge_store.t)
+    ~bp ~lang ~(auth_session : Rbac.auth_session) ~(k : Knowledge_state.t)
     ~focused =
   let wm_opt = Observed.to_option k.world_memory in
   let conflicts_n = match wm_opt with Some w -> w.conflicts_count | None -> 0 in
@@ -167,7 +167,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         end;
         (* MVCC Conflict A/B Comparison using Violet & Amber Left Rails (ZERO nested boxes!) *)
         let writer_reserve = if bottom - !y >= 6 then 4 else 2 in
-        let conflicts = Knowledge_store.filtered_memory_conflicts k in
+        let conflicts = Knowledge_memory_store.filtered_memory_conflicts k in
         if conflicts <> [] && !y + writer_reserve < bottom then begin
           H.draw_divider ~grid ~rect:content ~y:!y ~theme
             ~label:
@@ -354,7 +354,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      hdr);
                 incr y
               end;
-              let visible_writers = Knowledge_store.filtered_librarian_writers k in
+              let visible_writers = Knowledge_memory_store.filtered_librarian_writers k in
               let n_conflicts = List.length conflicts in
               let scope_entries =
                 if visible_writers = [] then []
@@ -478,7 +478,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               |> Knowledge_board_view.unique_strings
         in
         let keeper_diff_tokens =
-          match Observed.to_option (Knowledge_store.current_memory_diff k) with
+          match Observed.to_option (Knowledge_memory_store.current_memory_diff k) with
           | None -> []
           | Some { body = Wire_memory_diff.World_diff _; _ } -> []
           | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } -> (
@@ -580,7 +580,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
 
 let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~lang ~now_unix
-    ~(k : Knowledge_store.t) ~focused =
+    ~(k : Knowledge_state.t) ~focused =
   let scope_str =
     match k.memory_diff_keeper with
     | None -> Say.resolve lang (Say.make ~ko:"월드 메모리" ~en:"World Memory")
@@ -588,13 +588,13 @@ let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
   in
   let win_str =
     match k.memory_diff_window with
-    | Knowledge_store.Window_24h -> "24h"
-    | Knowledge_store.Window_7d -> "7d"
-    | Knowledge_store.Window_30d -> "30d"
-    | Knowledge_store.Window_revs { from_rev; to_rev } ->
+    | Knowledge_state.Window_24h -> "24h"
+    | Knowledge_state.Window_7d -> "7d"
+    | Knowledge_state.Window_30d -> "30d"
+    | Knowledge_state.Window_revs { from_rev; to_rev } ->
         Printf.sprintf "rev %d->%d" from_rev to_rev
   in
-  let pinned = Knowledge_store.is_memory_diff_pinned k in
+  let pinned = Knowledge_memory_store.is_memory_diff_pinned k in
   let title, hotkey =
     match k.memory_diff_keeper with
     | Some _ ->
@@ -638,18 +638,18 @@ let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
           ~diff_scroll:k.diff_scroll_offset
 
 let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~bp ~lang ~(k : Knowledge_store.t) ~focused =
+    ~bp ~lang ~(k : Knowledge_state.t) ~focused =
   let title =
     match k.memory_subview with
-    | Knowledge_store.Mem_health_ledger ->
+    | Knowledge_state.Mem_health_ledger ->
         Say.resolve lang
           (Say.make ~ko:"기억 헬스 · 워크스페이스 원장"
              ~en:"Memory Health & Workspace Ledger")
-    | Knowledge_store.Mem_context ->
+    | Knowledge_state.Mem_context ->
         Say.resolve lang
           (Say.make ~ko:"워크스페이스 메모리 컨텍스트"
              ~en:"Workspace Memory Context")
-    | Knowledge_store.Mem_diff_flow ->
+    | Knowledge_state.Mem_diff_flow ->
         Say.resolve lang (Say.make ~ko:"기억 Diff" ~en:"Memory Diff")
   in
   let inner =
@@ -715,11 +715,11 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   in
   let rev_pill_label, rev_active =
     match k.memory_diff_window with
-    | Knowledge_store.Window_revs { from_rev; to_rev } ->
+    | Knowledge_state.Window_revs { from_rev; to_rev } ->
         (Printf.sprintf "rev %d → %d" from_rev to_rev, true)
-    | Knowledge_store.Window_24h
-    | Knowledge_store.Window_7d
-    | Knowledge_store.Window_30d ->
+    | Knowledge_state.Window_24h
+    | Knowledge_state.Window_7d
+    | Knowledge_state.Window_30d ->
         ("rev A→B", false)
   in
   let pills =
@@ -728,8 +728,8 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         H.label =
           Say.resolve lang (Say.make ~ko:"기억 읽기" ~en:"Memories");
         active =
-          Knowledge_store.equal_memory_subview k.memory_subview
-            Knowledge_store.Mem_diff_flow;
+          Knowledge_state.equal_memory_subview k.memory_subview
+            Knowledge_state.Mem_diff_flow;
         tone = Some Theme.Status_active;
         glyph = None;
       };
@@ -737,8 +737,8 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         H.label =
           Say.resolve lang (Say.make ~ko:"헬스·원장" ~en:"Health & Ledger");
         active =
-          Knowledge_store.equal_memory_subview k.memory_subview
-            Knowledge_store.Mem_health_ledger;
+          Knowledge_state.equal_memory_subview k.memory_subview
+            Knowledge_state.Mem_health_ledger;
         tone = Some Theme.Status_ok;
         glyph = None;
       };
@@ -746,8 +746,8 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         H.label =
           Say.resolve lang (Say.make ~ko:"컨텍스트" ~en:"Context");
         active =
-          Knowledge_store.equal_memory_subview k.memory_subview
-            Knowledge_store.Mem_context;
+          Knowledge_state.equal_memory_subview k.memory_subview
+            Knowledge_state.Mem_context;
         tone = Some Theme.Status_ai;
         glyph = None;
       };
@@ -760,24 +760,24 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       {
         H.label = "24h";
         active =
-          Knowledge_store.equal_memory_diff_window k.memory_diff_window
-            Knowledge_store.Window_24h;
+          Knowledge_state.equal_memory_diff_window k.memory_diff_window
+            Knowledge_state.Window_24h;
         tone = None;
         glyph = None;
       };
       {
         H.label = "7d";
         active =
-          Knowledge_store.equal_memory_diff_window k.memory_diff_window
-            Knowledge_store.Window_7d;
+          Knowledge_state.equal_memory_diff_window k.memory_diff_window
+            Knowledge_state.Window_7d;
         tone = None;
         glyph = None;
       };
       {
         H.label = "30d";
         active =
-          Knowledge_store.equal_memory_diff_window k.memory_diff_window
-            Knowledge_store.Window_30d;
+          Knowledge_state.equal_memory_diff_window k.memory_diff_window
+            Knowledge_state.Window_30d;
         tone = None;
         glyph = None;
       };
@@ -799,7 +799,7 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
   let diagram_open =
     match k.memory_diagram with
     | Some d ->
-        Knowledge_store.memory_diagram_matches_scope
+        Knowledge_memory_store.memory_diagram_matches_scope
           ~keeper_opt:k.memory_diff_keeper d
     | None -> false
   in
@@ -809,10 +809,10 @@ let render_memory ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         ~theme ~bp ~lang ~now_unix ~k ~focused
     else
       match k.memory_subview with
-      | Knowledge_store.Mem_diff_flow ->
+      | Knowledge_state.Mem_diff_flow ->
           draw_temporal_memory_diff ~model ~grid ~cache ~rect
             ~theme ~bp ~lang ~now_unix ~k ~focused
-      | Knowledge_store.Mem_health_ledger | Knowledge_store.Mem_context ->
+      | Knowledge_state.Mem_health_ledger | Knowledge_state.Mem_context ->
           draw_memory_subview_card ~grid ~cache ~rect ~theme ~bp ~lang ~k ~focused
   in
   if Model.is_zoomed_active model || diagram_open then

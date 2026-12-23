@@ -1132,7 +1132,7 @@ let test_board_attachment_image_placement () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_board
-        |> Knowledge_store.apply_board ~observed_at:t0
+        |> Knowledge_board_store.apply_board ~observed_at:t0
              {
                Wire_board.posts = [ post ];
                count = 1;
@@ -2910,8 +2910,8 @@ let test_html_artifact_workspace_images_and_graphics () =
       knowledge =
         m0.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:t0 [ art_entry ]
-        |> Knowledge_store.apply_artifact_detail ~observed_at:t0 detail;
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:t0 [ art_entry ]
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:t0 detail;
     }
   in
   let render_artifact model =
@@ -2945,7 +2945,7 @@ let test_html_artifact_workspace_images_and_graphics () =
   let m_raw =
     {
       m_html with
-      knowledge = Knowledge_store.toggle_artifact_view_mode m_html.knowledge;
+      knowledge = Knowledge_documents_store.toggle_artifact_view_mode m_html.knowledge;
     }
   in
   check int "Raw_source mode registers 0 image placements" 0

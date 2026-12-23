@@ -74,7 +74,7 @@ type get_request =
   | Get_world_memory
   | Get_memory_diff of {
       keeper : string option;
-      window : Knowledge_store.memory_diff_window;
+      window : Knowledge_state.memory_diff_window;
     }
   | Get_keeper_memory_os_internals of { keeper : string }
   | Get_keeper_memory_facts of { keeper : string }
@@ -732,8 +732,8 @@ type t =
       request_id : int;
       keeper : string;
       event_identity : string;
-      kind : Knowledge_store.memory_diagram_kind;
-      mode : Knowledge_store.memory_diagram_mode;
+      kind : Knowledge_state.memory_diagram_kind;
+      mode : Knowledge_state.memory_diagram_mode;
       theme_preset : Masc_tui_core.Theme.preset;
       ko : bool;
       tz_offset_sec : int;

@@ -2241,19 +2241,19 @@ let apply_http_reply ~now (m : Model.t) reply =
             ~source:(Health.Source_keeper keeper) ~ko:"프롬프트 턴 비교 조회"
             ~en:"Prompt turn diff fetch" err)
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Ok tr } ->
-      let transcript = if tr.found then Knowledge_store.Turn_read tr else Turn_absent in
-      let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref transcript m.knowledge in
+      let transcript = if tr.found then Knowledge_state.Turn_read tr else Turn_absent in
+      let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref transcript m.knowledge in
       ({m with knowledge; keeper_context =
         Keeper_context_store.apply_turn_transcript ~observed_at:now ~keeper ~turn_ref tr m.keeper_context}, [])
   | Msg.Reply_keeper_turn_transcript { keeper; turn_ref; result = Error err } ->
       (match err with
        | Msg.Http_error { status = 404; _ } ->
-           let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref Turn_absent m.knowledge in
+           let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref Turn_absent m.knowledge in
            ({m with knowledge; keeper_context =
              Keeper_context_store.mark_turn_transcript_absent ~keeper ~turn_ref m.keeper_context}, [])
        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _ ->
            read_err_reply ~fail:(fun {settle_failed_read} m ->
-             let knowledge = Knowledge_store.settle_reading_turn ~keeper ~turn_ref
+             let knowledge = Knowledge_memory_reading.settle_reading_turn ~keeper ~turn_ref
                (Turn_failed (Msg.http_error_detail err)) m.knowledge in
              let st = Keeper_context_store.get_keeper ~keeper m.keeper_context in
              let keeper_context =
@@ -3373,7 +3373,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         match
           Option.bind prefs.board_sort Wire_board.board_sort_of_string
         with
-        | Some sort_by -> Knowledge_store.set_board_sort sort_by m.knowledge
+        | Some sort_by -> Knowledge_board_store.set_board_sort sort_by m.knowledge
         | None -> m.knowledge
       in
       ({ m with config; lang; theme_preset; knowledge }, [])
@@ -3588,7 +3588,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_memory_health_keeper ~observed_at:now ~keeper
+              Knowledge_memory_store.apply_memory_health_keeper ~observed_at:now ~keeper
                 row m.knowledge;
           }
         , [] )
@@ -3623,7 +3623,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           {
             m with
             knowledge =
-              Knowledge_store.mark_memory_health_keeper_failed ~at:now
+              Knowledge_memory_store.mark_memory_health_keeper_failed ~at:now
                 ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                 ~retryable m.knowledge;
           }
@@ -3643,7 +3643,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_workspace_memory_ledger ~observed_at:now ledger
+            Knowledge_memory_store.apply_workspace_memory_ledger ~observed_at:now ledger
               m.knowledge;
         }
       , [] )
@@ -3653,7 +3653,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_ledger_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_ledger_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:false
                   ~auth_denied:true m.knowledge;
             }
@@ -3664,7 +3664,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_ledger_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_ledger_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:true
                   ~auth_denied:false m.knowledge;
             }
@@ -3683,7 +3683,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( {
           m with
           knowledge =
-            Knowledge_store.apply_workspace_memory_context ~observed_at:now ctx
+            Knowledge_memory_store.apply_workspace_memory_context ~observed_at:now ctx
               m.knowledge;
         }
       , [] )
@@ -3693,7 +3693,7 @@ let apply_http_reply ~now (m : Model.t) reply =
           ( {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_context_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_context_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:false
                   ~auth_denied:true m.knowledge;
             }
@@ -3704,7 +3704,7 @@ let apply_http_reply ~now (m : Model.t) reply =
             {
               m with
               knowledge =
-                Knowledge_store.mark_workspace_memory_context_failed ~at:now
+                Knowledge_memory_store.mark_workspace_memory_context_failed ~at:now
                   ~reason:(Msg.http_error_detail err) ~retryable:true
                   ~auth_denied:false m.knowledge;
             }
@@ -3734,7 +3734,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( {
             m with
             knowledge =
-              Knowledge_store.apply_keeper_memory_journal ~observed_at:now
+              Knowledge_memory_store.apply_keeper_memory_journal ~observed_at:now
                 ~keeper journal m.knowledge;
           }
         , [] )
@@ -3761,14 +3761,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       | Msg.Http_error { status = 401 | 403; _ } ->
           let knowledge =
             if matches_keeper then
-              Knowledge_store.mark_keeper_memory_journal_failed ~at:now
+              Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
                 ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                 ~retryable:false ~auth_denied:true m.knowledge
             else
               {
                 m.knowledge with
                 keeper_memory_journal_auth_denied =
-                  Knowledge_store.String_set.add keeper
+                  Knowledge_state.String_set.add keeper
                     m.knowledge.keeper_memory_journal_auth_denied;
               }
           in
@@ -3780,7 +3780,7 @@ let apply_http_reply ~now (m : Model.t) reply =
               {
                 m with
                 knowledge =
-                  Knowledge_store.mark_keeper_memory_journal_failed ~at:now
+                  Knowledge_memory_store.mark_keeper_memory_journal_failed ~at:now
                     ?active_keeper ~keeper ~reason:(Msg.http_error_detail err)
                     ~retryable:true ~auth_denied:false m.knowledge;
               }

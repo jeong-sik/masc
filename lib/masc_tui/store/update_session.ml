@@ -222,10 +222,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       if Rbac.can_admin session then m.knowledge
       else
         {
-          (Knowledge_store.clear_pending_wiki_edit m.knowledge) with
+          (Knowledge_documents_store.clear_pending_wiki_edit m.knowledge) with
           wiki_edit_base = None;
-          keeper_memory_facts = Knowledge_store.String_map.empty;
-          keeper_memory_activity = Knowledge_store.String_map.empty;
+          keeper_memory_facts = Knowledge_state.String_map.empty;
+          keeper_memory_activity = Knowledge_state.String_map.empty;
           keeper_memory_journal = Observed.unreported;
           artifact_checks = Observed.unreported;
         }
@@ -234,7 +234,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       if Rbac.is_allowed session Rbac.Member_read then k1
       else
         {
-          (Knowledge_store.clear_artifact_doc_tabs k1) with
+          (Knowledge_documents_store.clear_artifact_doc_tabs k1) with
           active_artifact_detail = Observed.unreported;
           active_artifact_detail_target = None;
           pending_artifact_revision = None;
@@ -334,7 +334,7 @@ let purge_session_scoped_state (m : Model.t) : Model.t =
   in
   let knowledge =
     {
-      Knowledge_store.empty with
+      Knowledge_state.empty with
       active_tab = m.knowledge.active_tab;
       board_signal_only = m.knowledge.board_signal_only;
       board_sort_by = m.knowledge.board_sort_by;

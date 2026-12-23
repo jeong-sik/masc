@@ -946,10 +946,10 @@ let make_populated_model ~cols ~rows ~lang =
   in
   let knowledge =
     m0.knowledge
-    |> Knowledge_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:now_mono sample_memory_diff)
-    |> Knowledge_store.apply_board ~observed_at:now_mono
+    |> Knowledge_board_store.apply_board ~observed_at:now_mono
          {
            posts =
              [
@@ -1062,8 +1062,8 @@ let test_keeper_dive_all_tabs () =
                     {
                       m with
                       knowledge =
-                        Knowledge_store.set_memory_view_mode
-                          Knowledge_store.View_diff m.knowledge;
+                        Knowledge_memory_store.set_memory_view_mode
+                          Knowledge_state.View_diff m.knowledge;
                     }
                 | Nav.Keeper_chat
                 | Nav.Keeper_trace

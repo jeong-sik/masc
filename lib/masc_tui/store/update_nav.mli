@@ -221,7 +221,7 @@ val dive_selected : Model.t -> Model.t * Cmd.t list
 
 val open_memory_diagram :
   now:Clock.Mono.t ->
-  kind:Knowledge_store.memory_diagram_kind ->
+  kind:Knowledge_state.memory_diagram_kind ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -389,9 +389,9 @@ val harness_verdict_detail_lines : width:int -> Model.t -> styled_line list
 val addon_catalog_preview_lines :
   width:int -> Wire_runtime.addon_package_preview -> styled_line list
 val knowledge_memory_subview_lines :
-  width:int -> Knowledge_store.t -> styled_line list
+  width:int -> Knowledge_state.t -> styled_line list
 val keeper_memory_subview_lines :
-  width:int -> name:string -> Knowledge_store.t -> styled_line list
+  width:int -> name:string -> Knowledge_state.t -> styled_line list
 val keeper_logs_lines :
   width:int -> name:string -> Keeper_context_store.keeper_state -> styled_line list
 val keeper_identity_lines :

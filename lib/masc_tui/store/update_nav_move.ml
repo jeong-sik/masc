@@ -219,13 +219,13 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
         let subbar_h = if content_h >= 4 then 1 else 0 in
         let body_h = max 0 (content_h - subbar_h) in
         match m.knowledge.keeper_memory_subview with
-        | Knowledge_store.Kmem_diff_flow ->
+        | Knowledge_state.Kmem_diff_flow ->
             let footer_h = if body_h >= 7 then 2 else 0 in
             let inner_h = max 0 (body_h - footer_h) in
             let hdr_rows =
               match
                 Observed.to_option
-                  (Knowledge_store.memory_diff_for ~keeper:(Some name)
+                  (Knowledge_memory_store.memory_diff_for ~keeper:(Some name)
                      ~window:m.knowledge.memory_diff_window m.knowledge)
               with
               | Some
@@ -237,7 +237,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
                   let has_os =
                     Option.is_some
                       (Observed.to_option
-                         (Knowledge_store.memory_os_internals_for ~keeper:name
+                         (Knowledge_memory_store.memory_os_internals_for ~keeper:name
                             m.knowledge))
                   in
                   let base = 2 + if has_os then 1 else 0 in
@@ -264,12 +264,12 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
             in
             let vis_h = max 1 (inner_h - hdr_rows) in
             let total =
-              Knowledge_store.keeper_memory_diff_line_count ~name m.knowledge
+              Knowledge_memory_store.keeper_memory_diff_line_count ~name m.knowledge
             in
             max 0 (total - vis_h)
-        | Knowledge_store.Kmem_health
-        | Knowledge_store.Kmem_facts_tree
-        | Knowledge_store.Kmem_journal ->
+        | Knowledge_state.Kmem_health
+        | Knowledge_state.Kmem_facts_tree
+        | Knowledge_state.Kmem_journal ->
             let pad_x =
               if content_w < 20 then 0
               else if content_w < 44 then 1
@@ -352,7 +352,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
           List.length
             (List.filter
                (fun (p : Wire_board.board_post) -> String.equal p.author name)
-               (Knowledge_store.filtered_posts m.knowledge))
+               (Knowledge_board_store.filtered_posts m.knowledge))
         in
         (* Fixed rows besides the cadence block: three section hairlines
            (tasks, schedules, posts) and three blank spacers separating them. *)
@@ -490,7 +490,7 @@ let memory_reading_max_scroll (m : Model.t) =
         let body_h = max 1 (rect_h - 1) in
         let total =
           List.length
-            (Knowledge_store.project_memory_reading_lines ~width:rect_w
+            (Knowledge_memory_reading.project_memory_reading_lines ~width:rect_w
                ~theme:(Theme.of_preset m.theme_preset) ~lang:m.lang ~now_unix:m.freshness.last_wall_unix entry)
         in
         max 0 (total - body_h)
@@ -504,10 +504,10 @@ let memory_diagram_max_scroll (m : Model.t) =
       if Rect.is_empty body_rect then 0
       else
         let total =
-          match Knowledge_store.memory_diagram_rendered d with
-          | Some (Knowledge_store.Diagram_text { lines; _ }) ->
+          match Knowledge_memory_store.memory_diagram_rendered d with
+          | Some (Knowledge_state.Diagram_text { lines; _ }) ->
               List.length lines
-          | Some (Knowledge_store.Diagram_pele_png { fallback_lines; _ }) ->
+          | Some (Knowledge_state.Diagram_pele_png { fallback_lines; _ }) ->
               if Memory_diagram.can_render_png_in_rect ~content_rect d then 0
               else List.length fallback_lines
           | None -> 0
@@ -1032,7 +1032,7 @@ let apply_move (m : Model.t) dir =
                     | None -> 0
                     | Some art -> (
                         let detail_opt =
-                          Knowledge_store.artifact_detail_for_entry art
+                          Knowledge_documents_store.artifact_detail_for_entry art
                             m.knowledge
                         in
                         let raw_body =
@@ -1052,7 +1052,7 @@ let apply_move (m : Model.t) dir =
                                 (Masc_tui_ui.Html_doc.render_lines ~theme
                                    ~width:content_w ~lang:m.lang raw_body)
                           | `Document, `Markdown ->
-                              let is_json = Knowledge_store.is_json_artifact art in
+                              let is_json = Knowledge_documents_store.is_json_artifact art in
                               if is_json then
                                 let pretty =
                                   match Yojson.Safe.from_string raw_body with
@@ -1656,7 +1656,7 @@ let apply_move (m : Model.t) dir =
                         ({ m with work }, [])
                     | Model.Pulse_world ->
                         let knowledge =
-                          Knowledge_store.move_pulse_thread ~delta m.knowledge
+                          Knowledge_board_store.move_pulse_thread ~delta m.knowledge
                         in
                         ({ m with knowledge }, []))
                 | Nav.Keepers ->
@@ -1664,7 +1664,7 @@ let apply_move (m : Model.t) dir =
                       let sd = scroll_delta dir in
                       let max_scroll = memory_diagram_max_scroll m in
                       let knowledge =
-                        Knowledge_store.scroll_memory_diagram ~max_scroll
+                        Knowledge_memory_store.scroll_memory_diagram ~max_scroll
                           ~delta:sd m.knowledge
                       in
                       ({ m with knowledge }, [])
@@ -1751,9 +1751,9 @@ let apply_move (m : Model.t) dir =
                           | Nav.Keeper_memory ->
                               if
                                 not
-                                  (Knowledge_store.equal_keeper_memory_subview
+                                  (Knowledge_state.equal_keeper_memory_subview
                                      m.knowledge.keeper_memory_subview
-                                     Knowledge_store.Kmem_diff_flow)
+                                     Knowledge_state.Kmem_diff_flow)
                               then
                                 let sd = scroll_delta dir in
                                 let max_scroll =
@@ -1762,9 +1762,9 @@ let apply_move (m : Model.t) dir =
                                 in
                                 let knowledge =
                                   match m.knowledge.keeper_memory_subview with
-                                  | Knowledge_store.Kmem_facts_tree -> (
+                                  | Knowledge_state.Kmem_facts_tree -> (
                                       match
-                                        Knowledge_store.memory_facts_for_keeper
+                                        Knowledge_memory_store.memory_facts_for_keeper
                                           ~keeper:name m.knowledge
                                       with
                                       | Some facts ->
@@ -1772,13 +1772,13 @@ let apply_move (m : Model.t) dir =
                                             List.length
                                               (keeper_facts_categories facts)
                                           in
-                                          Knowledge_store.move_facts_selection
+                                          Knowledge_memory_store.move_facts_selection
                                             ~count:cnt ~delta:(move_delta dir)
                                             m.knowledge
                                       | None -> m.knowledge)
-                                  | Knowledge_store.Kmem_diff_flow
-                                  | Knowledge_store.Kmem_health
-                                  | Knowledge_store.Kmem_journal ->
+                                  | Knowledge_state.Kmem_diff_flow
+                                  | Knowledge_state.Kmem_health
+                                  | Knowledge_state.Kmem_journal ->
                                       m.knowledge
                                 in
                                 let keeper_detail_scroll_offset =
@@ -1795,7 +1795,7 @@ let apply_move (m : Model.t) dir =
                                 let has_matching_reading =
                                   match m.knowledge.memory_reading with
                                   | Some entry ->
-                                      Knowledge_store.memory_reading_matches_scope
+                                      Knowledge_memory_reading.memory_reading_matches_scope
                                         ~keeper_opt:(Some name) entry
                                   | None -> false
                                 in
@@ -1803,27 +1803,27 @@ let apply_move (m : Model.t) dir =
                                   let sd = scroll_delta dir in
                                   let max_scroll = memory_reading_max_scroll m in
                                   let knowledge =
-                                    Knowledge_store.scroll_memory_reading
+                                    Knowledge_memory_store.scroll_memory_reading
                                       ~max_scroll ~delta:sd m.knowledge
                                   in
                                   ({ m with knowledge }, [])
                                 else (
                                   match m.knowledge.memory_view_mode with
-                                  | Knowledge_store.View_evolution ->
+                                  | Knowledge_state.View_evolution ->
                                       let knowledge =
-                                        Knowledge_store.move_memory_activity
+                                        Knowledge_memory_store.move_memory_activity
                                           ~keeper:name ~viewport_rows
                                           ~delta:(move_delta dir) m.knowledge
                                       in
                                       ({ m with knowledge }, [])
-                                  | Knowledge_store.View_facts ->
+                                  | Knowledge_state.View_facts ->
                                       let knowledge =
-                                        Knowledge_store.move_memory_facts
+                                        Knowledge_memory_store.move_memory_facts
                                           ~keeper:name ~viewport_rows
                                           ~delta:(move_delta dir) m.knowledge
                                       in
                                       ({ m with knowledge }, [])
-                                  | Knowledge_store.View_diff ->
+                                  | Knowledge_state.View_diff ->
                                       let sd = scroll_delta dir in
                                       let max_scroll =
                                         keeper_tab_max_scroll ~embedded m
@@ -1834,7 +1834,7 @@ let apply_move (m : Model.t) dir =
                                           (m.nav.keeper_detail_scroll_offset + sd)
                                       in
                                       let knowledge =
-                                        Knowledge_store.move_memory_diff_cursor
+                                        Knowledge_memory_store.move_memory_diff_cursor
                                           ~delta:(move_delta dir) m.knowledge
                                       in
                                       ( {
@@ -1877,7 +1877,7 @@ let apply_move (m : Model.t) dir =
                       in
                       let knowledge =
                         if selection_changed then
-                          Knowledge_store.unpin_memory_diff_revs m.knowledge
+                          Knowledge_memory_store.unpin_memory_diff_revs m.knowledge
                         else m.knowledge
                       in
                       let next =
@@ -2311,7 +2311,7 @@ let apply_move (m : Model.t) dir =
                       &&
                       match m.knowledge.memory_reading with
                       | Some entry ->
-                          Knowledge_store.memory_reading_matches_scope
+                          Knowledge_memory_reading.memory_reading_matches_scope
                             ~keeper_opt:m.knowledge.memory_diff_keeper entry
                       | None -> false
                     in
@@ -2324,18 +2324,18 @@ let apply_move (m : Model.t) dir =
                       && Option.is_some m.knowledge.memory_diff_keeper
                       &&
                       match m.knowledge.memory_view_mode with
-                      | Knowledge_store.View_evolution
-                      | Knowledge_store.View_facts ->
+                      | Knowledge_state.View_evolution
+                      | Knowledge_state.View_facts ->
                           true
-                      | Knowledge_store.View_diff -> false
+                      | Knowledge_state.View_diff -> false
                     in
                     (* The Board post the detail shows: an uncached jump
                        target until the list selection moves off its row. *)
                     let prev_post_id =
-                      Knowledge_store.board_detail_post_id m.knowledge
+                      Knowledge_board_store.board_detail_post_id m.knowledge
                     in
                     let prev_art_id =
-                      match Knowledge_store.selected_artifact m.knowledge with
+                      match Knowledge_documents_store.selected_artifact m.knowledge with
                       | Some a -> Some a.id
                       | None -> None
                     in
@@ -2356,16 +2356,16 @@ let apply_move (m : Model.t) dir =
                     let knowledge =
                       if has_matching_diagram then
                         let max_scroll = memory_diagram_max_scroll m in
-                        Knowledge_store.scroll_memory_diagram ~max_scroll
+                        Knowledge_memory_store.scroll_memory_diagram ~max_scroll
                           ~delta:(scroll_delta dir) m.knowledge
                       else if
                         Nav.equal_knowledge_tab m.knowledge.active_tab
                           Nav.Knowledge_board
                         && eff_pane = 1
                         && m.knowledge.thread_view
-                           = Knowledge_store.Thread_comments
+                           = Knowledge_state.Thread_comments
                       then
-                        match Knowledge_store.board_detail_post_id m.knowledge with
+                        match Knowledge_board_store.board_detail_post_id m.knowledge with
                         | Some post_id -> (
                             match Observed.to_option m.knowledge.active_thread with
                             | Some (tp, _ :: _) when String.equal tp.id post_id ->
@@ -2383,12 +2383,12 @@ let apply_move (m : Model.t) dir =
                           Nav.Knowledge_memory
                         && eff_pane = 1
                         && not
-                             (Knowledge_store.equal_memory_subview
+                             (Knowledge_state.equal_memory_subview
                                 m.knowledge.memory_subview
-                                Knowledge_store.Mem_diff_flow)
+                                Knowledge_state.Mem_diff_flow)
                       then
                         let max_scroll = knowledge_detail_max_scroll m in
-                        Knowledge_store.move_memory_subview_scroll ~max_scroll
+                        Knowledge_memory_store.move_memory_subview_scroll ~max_scroll
                           ~delta:(scroll_delta dir) m.knowledge
                       else
                         Knowledge_store.move_selection ~pane_index:eff_pane
@@ -2411,11 +2411,11 @@ let apply_move (m : Model.t) dir =
                           in
                           (next0, cmds)
                       | Nav.Knowledge_artifacts, 0 -> (
-                          match Knowledge_store.selected_artifact knowledge with
+                          match Knowledge_documents_store.selected_artifact knowledge with
                           | Some a ->
                               let loaded_matches =
                                 Option.is_some
-                                  (Knowledge_store.artifact_detail_for_entry a
+                                  (Knowledge_documents_store.artifact_detail_for_entry a
                                      knowledge)
                               in
                               let cmds =
@@ -2439,7 +2439,7 @@ let apply_move (m : Model.t) dir =
                               (next0, cmds)
                           | None -> (next0, []))
                       | Nav.Knowledge_board, 0 -> (
-                          match Knowledge_store.board_detail_post_id knowledge with
+                          match Knowledge_board_store.board_detail_post_id knowledge with
                           | Some post_id ->
                               let thread_matches =
                                 match knowledge.active_thread with
@@ -2465,7 +2465,7 @@ let apply_move (m : Model.t) dir =
                                   Cmd.Get_board_thread { post_id; comment_limit = Some 100 }
                                 in
                                 let knowledge' =
-                                  Knowledge_store.mark_thread_loading
+                                  Knowledge_board_store.mark_thread_loading
                                     ~post_id
                                     ~read:
                                       (Cmd.read_of_get ~epoch:m.epoch

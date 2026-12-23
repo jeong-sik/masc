@@ -288,7 +288,7 @@ let apply_staged_tui_pref_if_needed ~now ~key (m : Model.t)
                   ( {
                       m1 with
                       knowledge =
-                        Knowledge_store.set_board_sort sort m1.knowledge;
+                        Knowledge_board_store.set_board_sort sort m1.knowledge;
                     }
                   , [
                       Cmd.Http_post
@@ -369,10 +369,10 @@ let dry_run_keeper_config ~now (m : Model.t) =
     , [] )
 
 let step_artifact_revision ~now ~delta (m : Model.t) =
-  match Knowledge_store.artifact_revision_step ~delta m.knowledge with
+  match Knowledge_documents_store.artifact_revision_step ~delta m.knowledge with
   | Some (id, rev) ->
       let knowledge =
-        Knowledge_store.set_pending_artifact_revision (Some (id, Some rev))
+        Knowledge_documents_store.set_pending_artifact_revision (Some (id, Some rev))
           m.knowledge
       in
       ( Model.with_toast ~now ~level:Model.Toast_info
@@ -560,10 +560,10 @@ let upvote_board_target ~now (m : Model.t) =
   | Some p ->
       if
         Model.is_board_detail_active m
-        && m.knowledge.thread_view = Knowledge_store.Thread_comments
+        && m.knowledge.thread_view = Knowledge_state.Thread_comments
       then
         match thread_vote_target ~post_id:p.id m.knowledge with
-        | Some (Knowledge_store.Vote_comment { post_id; comment_id }) ->
+        | Some (Knowledge_state.Vote_comment { post_id; comment_id }) ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make ~ko:"추천 전송 중..." ~en:"Submitting upvote...")
                 m
@@ -576,7 +576,7 @@ let upvote_board_target ~now (m : Model.t) =
                         { post_id; comment_id; direction = `Up };
                   };
               ] )
-        | Some (Knowledge_store.Vote_post post_id) ->
+        | Some (Knowledge_state.Vote_post post_id) ->
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make ~ko:("추천 전송: " ^ p.title) ~en:("Upvoting: " ^ p.title))
                 m
@@ -647,7 +647,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
   let q = String.trim m.knowledge.artifact_search_query in
   if String.equal q "" then []
   else
-    let detail_opt = Knowledge_store.artifact_detail_for_entry a m.knowledge in
+    let detail_opt = Knowledge_documents_store.artifact_detail_for_entry a m.knowledge in
     let raw_opt =
       match detail_opt with
       | Some d when not (String.equal d.content "") -> Some d.content
@@ -690,7 +690,7 @@ let artifact_search_match_lines (m : Model.t) (a : Wire_artifacts.artifact_entry
         let inner_w = max 0 (right_rect.w - 2) in
         let pad_x = Masc_tui_ui.Layout.card_pad_x_for_width bp inner_w in
         let width = max 1 (inner_w - (2 * pad_x)) in
-        let is_json = Knowledge_store.is_json_artifact a in
+        let is_json = Knowledge_documents_store.is_json_artifact a in
         match
           (m.knowledge.artifact_view_mode, Wire_artifacts.artifact_format_of_entry a)
         with
@@ -744,7 +744,7 @@ let step_artifact_search ~now ~delta (m : Model.t) =
           , [] )
       | _ ->
           let knowledge0 =
-            Knowledge_store.step_artifact_search_match ~delta
+            Knowledge_documents_store.step_artifact_search_match ~delta
               ~match_count:(List.length matches) m.knowledge
           in
           let line_idx =

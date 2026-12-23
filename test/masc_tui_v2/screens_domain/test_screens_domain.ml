@@ -698,26 +698,26 @@ let make_rich_model ~lang ~cols ~rows =
   in
   let knowledge =
     m0.knowledge
-    |> Knowledge_store.apply_board ~observed_at:now_mono
+    |> Knowledge_board_store.apply_board ~observed_at:now_mono
          {
            posts = [ p1; p2; p3; p_noise ];
            count = 4;
            sort_by = "recent";
            signal_only = true;
          }
-    |> Knowledge_store.apply_thread ~observed_at:now_mono (p1, comments)
-    |> Knowledge_store.apply_wiki_index ~observed_at:now_mono wiki_index
-    |> Knowledge_store.set_wiki_page ~slug:wiki_detail.slug
+    |> Knowledge_board_store.apply_thread ~observed_at:now_mono (p1, comments)
+    |> Knowledge_documents_store.apply_wiki_index ~observed_at:now_mono wiki_index
+    |> Knowledge_documents_store.set_wiki_page ~slug:wiki_detail.slug
          (Observed.known ~observed_at:now_mono wiki_detail)
-    |> Knowledge_store.apply_wiki_log ~observed_at:now_mono wiki_log
-    |> Knowledge_store.apply_artifacts ~observed_at:now_mono [ artifact_1 ]
-    |> Knowledge_store.apply_world_memory ~observed_at:now_mono world_memory
-    |> Knowledge_store.set_memory_diff_keeper (Some "e-masc-the-leader")
-    |> Knowledge_store.set_memory_view_mode Knowledge_store.View_diff
-    |> Knowledge_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
-         ~window:Knowledge_store.Window_24h
+    |> Knowledge_documents_store.apply_wiki_log ~observed_at:now_mono wiki_log
+    |> Knowledge_documents_store.apply_artifacts ~observed_at:now_mono [ artifact_1 ]
+    |> Knowledge_memory_store.apply_world_memory ~observed_at:now_mono world_memory
+    |> Knowledge_memory_store.set_memory_diff_keeper (Some "e-masc-the-leader")
+    |> Knowledge_memory_store.set_memory_view_mode Knowledge_state.View_diff
+    |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "e-masc-the-leader")
+         ~window:Knowledge_state.Window_24h
          (Observed.known ~observed_at:now_mono keeper_diff)
-    |> Knowledge_store.record_memory_act_answer ~keeper:"wkbl-growth"
+    |> Knowledge_memory_store.record_memory_act_answer ~keeper:"wkbl-growth"
          (Wire_world_memory.Memory_act_done Wire_world_memory.Writer_idle)
   in
   (* Runtime fixtures *)
@@ -1502,7 +1502,7 @@ let test_knowledge_all_tabs_and_dives () =
                      {
                        m with
                        knowledge =
-                         Knowledge_store.toggle_succession_chain
+                         Knowledge_board_store.toggle_succession_chain
                            ~root_id:"chain-wkbl" m.knowledge;
                      }
                    in
@@ -1612,9 +1612,9 @@ let test_knowledge_all_tabs_and_dives () =
                        m with
                        knowledge =
                          m.knowledge
-                         |> Knowledge_store.set_memory_diff_keeper None
-                         |> Knowledge_store.set_memory_diff ~keeper:None
-                              ~window:Knowledge_store.Window_24h
+                         |> Knowledge_memory_store.set_memory_diff_keeper None
+                         |> Knowledge_memory_store.set_memory_diff ~keeper:None
+                              ~window:Knowledge_state.Window_24h
                               (Observed.known ~observed_at:now_mono world_diff);
                      }
                    in
@@ -1647,7 +1647,7 @@ let test_knowledge_all_tabs_and_dives () =
               ( "BoardComments"
               , m_base.knowledge
                 |> Knowledge_store.set_tab Nav.Knowledge_board
-                |> Knowledge_store.toggle_thread_view );
+                |> Knowledge_board_store.toggle_thread_view );
               ("Wiki", Knowledge_store.set_tab Nav.Knowledge_wiki m_base.knowledge);
               ( "Artifacts"
               , Knowledge_store.set_tab Nav.Knowledge_artifacts m_base.knowledge );
@@ -1879,7 +1879,7 @@ let test_p1_p2_verifier_regressions () =
       knowledge =
         m_base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.apply_artifacts ~observed_at:now_mono [ art_a; art_b ]
+        |> Knowledge_documents_store.apply_artifacts ~observed_at:now_mono [ art_a; art_b ]
         |> Knowledge_store.set_filter "beta";
     }
   in
@@ -1898,7 +1898,7 @@ let test_p1_p2_verifier_regressions () =
       m_base with
       nav = { m_base.nav with workspace = Nav.Knowledge; zoomed = true };
       knowledge =
-        Knowledge_store.select_wiki_slug ~slug:"orphan-notes" m_base.knowledge;
+        Knowledge_documents_store.select_wiki_slug ~slug:"orphan-notes" m_base.knowledge;
     }
   in
   let g_wdive =
@@ -2014,7 +2014,7 @@ let test_p1_p2_verifier_regressions () =
       knowledge =
         m_base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_wiki
-        |> Knowledge_store.apply_wiki_lint ~observed_at:now_mono lint_rep;
+        |> Knowledge_documents_store.apply_wiki_lint ~observed_at:now_mono lint_rep;
     }
   in
   let g_lint =
@@ -2656,7 +2656,7 @@ let test_wave2_tools_artifacts_board_renders () =
   assert_grid_invariants ~label:"Wave4L4/AddonsBrowserOperator" g_ab;
 
   (* 2. Rich HTML Artifact rendering: strips <script>, toggles [v] Raw *)
-  let sel_art = Option.get (Knowledge_store.selected_artifact m_base.knowledge) in
+  let sel_art = Option.get (Knowledge_documents_store.selected_artifact m_base.knowledge) in
   let html_detail : Wire_artifacts.published_artifact_detail =
     {
       artifact = sel_art;
@@ -2701,10 +2701,10 @@ let test_wave2_tools_artifacts_board_renders () =
       knowledge =
         m_base.knowledge
         |> Knowledge_store.set_tab Nav.Knowledge_artifacts
-        |> Knowledge_store.select_artifact_by_id ~id_or_sha:sel_art.id
-        |> Knowledge_store.apply_artifact_detail ~observed_at:now_mono html_detail
-        |> Knowledge_store.apply_artifact_checks ~observed_at:now_mono [ chk ]
-        |> Knowledge_store.set_artifact_search "Val2";
+        |> Knowledge_documents_store.select_artifact_by_id ~id_or_sha:sel_art.id
+        |> Knowledge_documents_store.apply_artifact_detail ~observed_at:now_mono html_detail
+        |> Knowledge_documents_store.apply_artifact_checks ~observed_at:now_mono [ chk ]
+        |> Knowledge_documents_store.set_artifact_search "Val2";
     }
   in
   let g_doc =
@@ -2718,7 +2718,7 @@ let test_wave2_tools_artifacts_board_renders () =
   let m_art_raw =
     {
       m_art_doc with
-      knowledge = Knowledge_store.toggle_artifact_view_mode m_art_doc.knowledge;
+      knowledge = Knowledge_documents_store.toggle_artifact_view_mode m_art_doc.knowledge;
     }
   in
   let g_raw =
@@ -2730,7 +2730,7 @@ let test_wave2_tools_artifacts_board_renders () =
     (contains_sub ~needle:"<h1>Wave 2 Table</h1>" ~haystack:(grid_all_text g_raw));
 
   (* 3. Board thread view and nested comment selection. *)
-  let p_root = Option.get (Knowledge_store.selected_post m_base.knowledge) in
+  let p_root = Option.get (Knowledge_board_store.selected_post m_base.knowledge) in
   let c1 : Wire_board.board_comment =
     {
       id = "c-1";
@@ -2758,10 +2758,10 @@ let test_wave2_tools_artifacts_board_renders () =
   let k_armed =
     let k0 =
       m_base.knowledge
-      |> Knowledge_store.apply_thread ~observed_at:now_mono (p_root, [ c1; c2 ])
+      |> Knowledge_board_store.apply_thread ~observed_at:now_mono (p_root, [ c1; c2 ])
     in
     match
-      Knowledge_store.press_vote ~target:(Knowledge_store.Vote_post p_root.id)
+      Knowledge_board_store.press_vote ~target:(Knowledge_state.Vote_post p_root.id)
         ~dir:`Up k0
     with
     | `Armed k1 | `Confirmed k1 -> k1
@@ -2780,10 +2780,10 @@ let test_wave2_tools_artifacts_board_renders () =
   assert_grid_invariants ~label:"Wave2/BoardZoomThreaded" g_th;
   let selected_reply =
     k_armed
-    |> Knowledge_store.toggle_thread_view
-    |> Knowledge_store.step_thread_comment ~post_id:p_root.id ~delta:1
-    |> Knowledge_store.selected_thread_comment ~post_id:p_root.id
-    |> Option.map (fun (row : Knowledge_store.threaded_comment) ->
+    |> Knowledge_board_store.toggle_thread_view
+    |> Knowledge_board_store.step_thread_comment ~post_id:p_root.id ~delta:1
+    |> Knowledge_board_store.selected_thread_comment ~post_id:p_root.id
+    |> Option.map (fun (row : Knowledge_state.threaded_comment) ->
            (row.comment.id, row.comment.parent_id))
   in
   Alcotest.(check (option (pair string (option string))))
@@ -3066,17 +3066,17 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
         ~lang:Say.Lang_en ()
     in
     let index =
-      Knowledge_store.empty
+      Knowledge_state.empty
       |> Knowledge_store.set_tab Nav.Knowledge_wiki
-      |> Knowledge_store.apply_wiki_index ~observed_at:now_mono idx
+      |> Knowledge_documents_store.apply_wiki_index ~observed_at:now_mono idx
     in
     let knowledge =
       (if loaded then
-         Knowledge_store.set_wiki_page ~slug:"page-a"
+         Knowledge_documents_store.set_wiki_page ~slug:"page-a"
            (Observed.known ~observed_at:now_mono page_a)
            index
        else index)
-      |> Knowledge_store.select_wiki_slug ~slug:"page-a"
+      |> Knowledge_documents_store.select_wiki_slug ~slug:"page-a"
     in
     {
       m0 with
@@ -3127,7 +3127,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
       let picked, _ = Update_nav.step_wiki_link ~now:now_mono ~delta:1 m in
       Alcotest.(check (option string)) (label ^ ": > picks the link")
         (Some "page-b.md")
-        (Knowledge_store.selected_wiki_link ~slug:"page-a" picked.knowledge);
+        (Knowledge_documents_store.selected_wiki_link ~slug:"page-a" picked.knowledge);
       Alcotest.(check bool) (label ^ ": > scrolls past the first screenful")
         true
         (picked.knowledge.detail_scroll_offset > 0);
@@ -3135,7 +3135,7 @@ let test_wiki_card_scroll_matches_the_drawn_card () =
         {
           picked with
           knowledge =
-            Knowledge_store.select_wiki_link ~slug:"page-a" None
+            Knowledge_documents_store.select_wiki_link ~slug:"page-a" None
               picked.knowledge;
         }
       in

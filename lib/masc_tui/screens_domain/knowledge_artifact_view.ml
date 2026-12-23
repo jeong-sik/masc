@@ -8,11 +8,11 @@ module H = Domain_helpers
 (* --- 2b. Rich HTML & Markdown Artifacts Renderer (1st-class sub-tab + Dive) --- *)
 
 let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
-    ~lang ~(k : Knowledge_store.t) ~scroll ~show_published_fallback ~focused
+    ~lang ~(k : Knowledge_state.t) ~scroll ~show_published_fallback ~focused
     (art_opt : Wire_artifacts.artifact_entry option) =
   let detail_opt =
     match art_opt with
-    | Some a -> Knowledge_store.artifact_detail_for_entry a k
+    | Some a -> Knowledge_documents_store.artifact_detail_for_entry a k
     | None -> None
   in
   let fmt_tok =
@@ -45,7 +45,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
           | Some _ | None -> Printf.sprintf "r%d" eff_rev
         in
         let chk_s =
-          match Knowledge_store.artifact_check_for ~id:a.id ~revision:eff_rev k with
+          match Knowledge_documents_store.artifact_check_for ~id:a.id ~revision:eff_rev k with
           | Some c when c.checked -> Glyph.to_utf8 Glyph.Check_mark ^ " "
           | Some _ | None -> ""
         in
@@ -104,7 +104,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         let band_h = if inner.h >= 7 then 2 else 1 in
         let eff_rev = eff_art.revision in
         let check_opt =
-          Knowledge_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
+          Knowledge_documents_store.artifact_check_for ~id:eff_art.id ~revision:eff_rev k
         in
         let check_label =
           match (check_opt, Observed.to_option k.artifact_checks) with
@@ -167,7 +167,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             | Some d -> d.content
             | None -> ""
           in
-          let is_json = Knowledge_store.is_json_artifact eff_art in
+          let is_json = Knowledge_documents_store.is_json_artifact eff_art in
           let json_pretty_lines =
             match (k.artifact_view_mode, fmt) with
             | `Document, `Markdown
@@ -337,7 +337,7 @@ let draw_rich_artifact_pane ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                          (Say.make ~ko:"(아티팩트 본문이 비어 있습니다)"
                             ~en:"(Empty artifact body)"))
               | None -> (
-                  match Knowledge_store.artifact_detail_failure_for_entry a k with
+                  match Knowledge_documents_store.artifact_detail_failure_for_entry a k with
                   | Some reason ->
                       H.draw_empty_notice ~grid ~rect:doc_r ~theme
                         (Say.resolve lang
@@ -423,7 +423,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
     match Observed.to_option k.artifacts with Some xs -> List.length xs | None -> 0
   in
   let show_doc_tabs =
-    Knowledge_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
+    Knowledge_documents_store.has_open_doc_tabs_for Nav.Knowledge_artifacts k
   in
   let bar_rect, tab_strip_rect, body_rect =
     if show_doc_tabs && rect.h >= Wiki_card_layout.doc_tab_strip_min_h then
@@ -471,7 +471,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
        pills);
   Knowledge_doc_tabs_view.draw_doc_tab_strip ~grid ~rect:tab_strip_rect ~theme ~lang
     ~tab:Nav.Knowledge_artifacts k;
-  let sel_art = Knowledge_store.selected_artifact k in
+  let sel_art = Knowledge_documents_store.selected_artifact k in
   if zoomed then
     draw_rich_artifact_pane ~grid ~cache ~rect:body_rect ~theme ~bp ~lang ~k
       ~scroll:k.detail_scroll_offset ~show_published_fallback:true
@@ -500,7 +500,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
       match k.artifacts with
       | Observed.Value _ ->
           let q = String.trim k.filter_query in
-          let visible_items = Knowledge_store.artifacts_filtered k in
+          let visible_items = Knowledge_documents_store.artifacts_filtered k in
           if visible_items = [] then
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
               (Say.resolve lang
@@ -572,7 +572,7 @@ let render_artifacts ~(model : Model.t) ~cache ~(rect : Rect.t)
                   in
                   let checked =
                     match
-                      Knowledge_store.artifact_check_for ~id:a.id
+                      Knowledge_documents_store.artifact_check_for ~id:a.id
                         ~revision:a.revision k
                     with
                     | Some c -> c.checked

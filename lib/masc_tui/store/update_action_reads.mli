@@ -13,7 +13,7 @@ open Masc_tui_protocol
 val file_peek_context_lines : int
 
 val active_memory_reading :
-  Model.t -> Knowledge_store.memory_reading_entry option
+  Model.t -> Knowledge_state.memory_reading_entry option
 
 val next_theme_preset : Theme.preset -> Theme.preset
 
@@ -38,7 +38,7 @@ val selected_lane_for_crud : Model.t -> Wire_runtime.failover_lane option
 val selected_board_post_for_crud : Model.t -> Wire_board.board_post option
 
 val thread_vote_target :
-  post_id:string -> Knowledge_store.t -> Knowledge_store.vote_target option
+  post_id:string -> Knowledge_state.t -> Knowledge_state.vote_target option
 
 val keeper_is_offline : Wire_fleet.keeper_health -> bool
 

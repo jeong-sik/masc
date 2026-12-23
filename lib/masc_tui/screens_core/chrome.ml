@@ -1776,10 +1776,10 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
           || (Model.is_board_detail_active model
               &&
               match model.knowledge.thread_view with
-              | Knowledge_store.Thread_comments -> true
-              | Knowledge_store.Thread_post -> false)
+              | Knowledge_state.Thread_comments -> true
+              | Knowledge_state.Thread_post -> false)
           || (Option.is_none (Model.active_inspector model)
-              && Knowledge_store.is_memory_diff_pinned model.knowledge
+              && Knowledge_memory_store.is_memory_diff_pinned model.knowledge
               && ((Nav.equal_workspace model.nav.workspace Nav.Knowledge
                    && Nav.equal_knowledge_tab model.knowledge.active_tab
                         Nav.Knowledge_memory)

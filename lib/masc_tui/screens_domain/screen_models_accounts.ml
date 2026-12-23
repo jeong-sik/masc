@@ -41,7 +41,7 @@ let at_the_end view (service : service) (account : account) =
   in
   let aside =
     if is_aside service account then
-      [ Say.make ~ko:"이름을 적은 순서에서만 씁니다" ~en:"Used only where it is named" ]
+      [ Say.make ~ko:"평소에는 빼 둡니다" ~en:"Kept aside" ]
     else []
   in
   let refused = Option.to_list (Models_standing.refused ~clock:view.clock account) in

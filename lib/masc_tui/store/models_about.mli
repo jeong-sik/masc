@@ -9,3 +9,6 @@ val line : clock:Models_words.clock -> Wire_models.t -> Models_rows.t -> Say.t l
 
 val shares_a_login : string list -> Say.t
 (** Of an account on the same login as the ones with these labels. *)
+
+val old_ways : Say.t list
+(** Stands where the orders would be, for settings that {!Models_edit.keeps_old_ways}. *)

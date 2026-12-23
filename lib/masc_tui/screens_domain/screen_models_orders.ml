@@ -87,10 +87,10 @@ let lines view =
   let { Models_rows.used; unused } = Models_rows.orders settings in
   let cap =
     match settings.context_cap with
-    | None -> say view ~ko:"기본 컨텍스트 제한 없음" ~en:"Default context: no limit"
+    | None -> say view ~ko:"기본 컨텍스트 상한 없음" ~en:"No default context limit"
     | Some cap ->
         let cap = Models_words.tokens cap in
-        say view ~ko:("기본 컨텍스트 " ^ cap) ~en:("Default context " ^ cap)
+        say view ~ko:("기본 컨텍스트 상한 " ^ cap) ~en:("Default context limit " ^ cap)
   in
   let head =
     title view ~row:Context_cap ~right:[ T.text Soft cap ] ~ko:"순서" ~en:"Order"
@@ -103,6 +103,12 @@ let lines view =
   in
   let none =
     if settings.orders <> [] then []
+    else if Models_edit.keeps_old_ways settings then
+      let line words = { row = None; text = T.line [ T.gap margin; T.text Soft words ] } in
+      let lines says =
+        T.wrap ~width:(view.width - margin - 1) (Say.resolve view.lang says) |> List.map line
+      in
+      [ List.concat_map lines Models_about.old_ways ]
     else
       [
         [

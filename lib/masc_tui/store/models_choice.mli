@@ -56,8 +56,11 @@ val suggest :
 
 val items : Wire_models.t -> t -> item list
 
-val unfit : Wire_models.t -> t -> service list
-(** The services whose model of the typed name cannot do the work. *)
+val unfit : Wire_models.t -> t -> unfit list
+(** The model of the typed name, where it cannot do the work. *)
+
+val finds_nothing : Wire_models.t -> t -> bool
+(** Something was typed that names no model, not even one that cannot do the work. *)
 
 val under_cursor : Wire_models.t -> t -> item option
 
@@ -143,7 +146,7 @@ val lost : reason:Say.t -> t -> t
 (** What was asked is answered no more. *)
 
 val listed_as : t -> line -> Wire_model_listing.model option
-(** What a server said of the model, whether or not the catalog knows it. *)
+(** As {!Models_items.said_of}. *)
 
 (** {1 Moving and writing} *)
 

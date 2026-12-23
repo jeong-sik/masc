@@ -8,9 +8,17 @@ module T = Screen_models_text
 
 (* What a change does besides what its name says. *)
 let along view edit =
-  Models_reach.along view.settings edit
-  |> List.map (fun says -> { Models_sentence.urgent = false; says })
-  |> sentences view ~most:3
+  let loses =
+    Models_movers.will_lose view.settings edit
+    |> Option.map (fun lost : Models_sentence.t ->
+           { urgent = true; says = Models_movers.says Will lost })
+    |> Option.to_list
+  in
+  let others =
+    Models_reach.along view.settings edit
+    |> List.map (fun says : Models_sentence.t -> { urgent = false; says })
+  in
+  sentences view ~most:5 (loses @ others)
 
 (* {1 Keepers} *)
 
@@ -143,7 +151,9 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
         ]
     | _ :: _, Some order, Keepers_go keepers ->
         along view (Put_keepers { keepers; order = order.name })
-    | _ :: _, Some _, Users_go _ | _ :: _, None, (Keepers_go _ | Users_go _) -> []
+    | _ :: _, Some { name; _ }, Users_go order ->
+        along view (Remove_order { order; keepers_to = Some name })
+    | _ :: _, None, (Keepers_go _ | Users_go _) -> []
   in
   {
     head =

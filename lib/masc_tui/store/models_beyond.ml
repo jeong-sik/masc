@@ -101,9 +101,7 @@ let size_of settings choice (line : Models_items.line) =
 
 (* The server makes nothing of an account that is off, so a step that calls none
    that is on has no size and holds its order back by nothing. *)
-let is_called (service : service) accounts =
-  let asked = Option.value ~default:(Models_edit.account_order service) accounts in
-  List.exists (fun (a : account) -> a.enabled && List.mem a.name asked) service.accounts
+let is_called service accounts = Models_edit.called service accounts <> []
 
 let limit_of (settings : Wire_models.t) (order : order) =
   match order.context_limit with
@@ -171,26 +169,11 @@ let narrowed_since (before : Wire_models.t) (settings : Wire_models.t) =
   in
   List.filter_map of_order settings.orders
 
-let shows { from; to_; order = _ } =
-  not (String.equal (Models_words.tokens from) (Models_words.tokens to_))
+let shows { from; to_; order = _ } = Models_drop.is_told ~from ~to_
+let sizes { from; to_; order = _ } = Models_drop.sizes ~from ~to_
 
-let drop { from; to_; order = _ } =
-  Say.make
-    ~ko:(Printf.sprintf "%s에서 %s" (Models_words.tokens from) (Models_words.to_tokens to_))
-    ~en:(Printf.sprintf "from %s to %s" (Models_words.tokens from) (Models_words.tokens to_))
-
-type tense = Will | Did
-
-let fall tense ~is_many =
-  match tense with
-  | Will -> Say.make ~ko:"줄어듭니다" ~en:(if is_many then "drop" else "drops")
-  | Did -> Say.make ~ko:"줄었습니다" ~en:"dropped"
-
-let one tense ~(who : Say.t) it =
-  let drop = drop it and fall = fall tense ~is_many:false in
-  Say.make
-    ~ko:(Printf.sprintf "%s의 컨텍스트가 %s %s." who.ko drop.ko fall.ko)
-    ~en:(Printf.sprintf "%s %s %s of context." who.en fall.en drop.en)
+let one tense ~who { from; to_; order = _ } =
+  Models_drop.says tense ~who ~from:(Some from) to_
 
 let whole tense = one tense ~who:(Say.make ~ko:"순서 전체" ~en:"The whole order")
 
@@ -206,10 +189,10 @@ let in_words tense ~is_here narrowed =
         let name = named it in
         [ one tense ~who:(Say.make ~ko:(name.ko ^ " 순서") ~en:name.en) it ]
     | _ :: _ :: _ ->
-        let count = List.length others and fall = fall tense ~is_many:true in
+        let count = List.length others and fall = Models_drop.fall tense ~is_many:true in
         let each =
           Models_words.places
-            (List.map (fun it -> Say.concat ~sep:" " [ named it; drop it ]) others)
+            (List.map (fun it -> Say.concat ~sep:" " [ named it; sizes it ]) others)
         in
         [
           Say.make
@@ -222,7 +205,7 @@ let in_words tense ~is_here narrowed =
 let narrows_by_adding settings ~order ~size =
   narrowed_by_adding settings ~order ~size
   |> Option.to_list |> List.filter shows
-  |> List.map (whole Will)
+  |> List.map (whole Models_drop.Will)
 
 let narrows settings (choice : Models_choice.t) line =
   let is_here order =
@@ -230,7 +213,7 @@ let narrows settings (choice : Models_choice.t) line =
     | Change { owner; _ } | Add owner -> owner = In_order order
     | First_of _ | Everywhere _ | Describe _ -> false
   in
-  in_words Will ~is_here (narrowed settings choice line)
+  in_words Models_drop.Will ~is_here (narrowed settings choice line)
 
 (* Whoever writes a size down knows that the order reads as much. *)
 let is_as_written (edit : Models_edit.t) order =
@@ -259,7 +242,7 @@ let has_narrowed (edit : Models_edit.t) ~before settings =
   in
   narrowed_since before settings
   |> List.filter (fun it -> not (is_as_written edit it.order))
-  |> in_words Did ~is_here
+  |> in_words Models_drop.Did ~is_here
 
 let narrowed_by_an_account ~before settings =
-  in_words Did ~is_here:(fun _ -> false) (narrowed_since before settings)
+  in_words Models_drop.Did ~is_here:(fun _ -> false) (narrowed_since before settings)

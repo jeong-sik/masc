@@ -23,7 +23,7 @@ let order_keys ~count edit =
 let add settings = function
   | In_seat _ -> []
   | (In_order _ | In_job _) as owner ->
-      [ on "+" ~ko:"더하기" ~en:"Add a model" (open_model settings (Add owner)) ]
+      [ on "+" ~ko:"맨 뒤에 더하기" ~en:"Add at the end" (open_model settings (Add owner)) ]
 
 let try_out about =
   on "t" ~ko:"불러 보기" ~en:"Try it" (Models_store.try_out Asked_for about)

@@ -192,6 +192,14 @@ let account_order (s : service) =
       if in_order then Some a.name else None)
     s.accounts
 
+let asked (s : service) accounts = Option.value ~default:(account_order s) accounts
+
+let called (s : service) accounts =
+  let asked = asked s accounts in
+  List.filter_map
+    (fun (a : account) -> if a.enabled && List.mem a.name asked then Some a.name else None)
+    s.accounts
+
 let service_named settings name =
   List.find_opt (fun (s : service) -> String.equal s.name name) settings.services
 
@@ -291,6 +299,8 @@ let assigned settings keep =
       if (not k.follows_default) && keep k then Some k.name else None)
     settings.keepers
 
+let set_apart settings = assigned settings (fun _ -> true)
+
 (* The Keepers that follow a default which is not an order. *)
 let led_elsewhere settings =
   List.filter_map
@@ -307,13 +317,16 @@ let moves_default settings keepers =
 
 let for_everybody settings order =
   Setting (Set_default { order })
-  :: assign ~default:(Some order) (assigned settings (fun _ -> true)) order
+  :: assign ~default:(Some order) (set_apart settings) order
 
 let first_order = "main"
 
 let answers_everybody (settings : Wire_models.t) =
   settings.orders = []
   && not (List.exists (fun (k : keeper) -> k.outside_orders) settings.keepers)
+
+let keeps_old_ways (settings : Wire_models.t) =
+  settings.orders = [] && not (answers_everybody settings)
 
 let new_order settings name spec =
   Set_order { order = name; steps = [ spec ]; max_context = None }

@@ -165,25 +165,33 @@ let values view (choice : Models_choice.t) line =
 let reach_lines = 4
 
 let reach ?(first = []) view choice line =
-  let narrows =
+  let warns =
     List.map
       (fun says : Models_sentence.t -> { urgent = true; says })
-      (Models_beyond.narrows view.settings choice line)
+      (Models_beyond.narrows view.settings choice line
+      @ Models_found.not_called view.settings choice line)
     |> Window.sentences view ~most:reach_lines
   in
-  let says = first @ Models_reach.choice view.settings choice line in
+  let says =
+    List.concat
+      [
+        first;
+        Models_found.gone_past view.settings choice line;
+        Models_reach.choice view.settings choice line;
+      ]
+  in
   let left_out count =
     say view
       ~ko:(Printf.sprintf "그 밖에 %d가지가 더 있습니다." count)
       ~en:(Printf.sprintf "And %d more." count)
   in
-  (* One line of what gets narrower takes no room from the others. *)
-  let room = reach_lines - Int.max 0 (List.length narrows - 1) in
+  (* One line of what to look out for takes no room from the others. *)
+  let room = reach_lines - Int.max 0 (List.length warns - 1) in
   let others =
     List.map (Say.resolve view.lang) says
     |> T.whole_sentences ~left_out room ~width:(view.width - margin - 1)
   in
-  narrows @ List.map (fun words -> T.line [ T.gap margin; T.text Soft words ]) others
+  warns @ List.map (fun words -> T.line [ T.gap margin; T.text Soft words ]) others
 
 (* Said where the effort is chosen. *)
 let about_efforts line =
@@ -320,26 +328,36 @@ let window view (choice : Models_choice.t) : Window.t =
       in
       let unfit =
         List.map
-          (fun (service : service) ->
-            Models_sentence.calm
-              ~ko:(service.label ^ " 서비스의 이 모델은 이 일을 할 수 없습니다.")
-              ~en:(Printf.sprintf "The one of %s cannot do this." service.label))
+          (fun ({ service; accounts } : Models_items.unfit) ->
+            match accounts with
+            | [] ->
+                Models_sentence.calm
+                  ~ko:(service.label ^ " 서비스의 이 모델은 이 일을 할 수 없습니다.")
+                  ~en:(Printf.sprintf "The one of %s cannot do this." service.label)
+            | _ :: _ ->
+                let on =
+                  Models_words.places
+                    (List.map
+                       (fun (a : account) -> Models_words.account_of view.settings a.name)
+                       accounts)
+                in
+                Models_sentence.calm
+                  ~ko:(on.ko ^ " 계정에서는 이 모델이 이 일을 할 수 없습니다.")
+                  ~en:(Printf.sprintf "On %s this model cannot do this." on.en))
           (Models_choice.unfit view.settings choice)
+      in
+      let nothing says =
+        T.line [ T.gap margin; T.text Resting (Say.resolve view.lang says) ]
       in
       let under_the_list =
         match Models_choice.under_cursor view.settings choice with
         | None when unfit <> [] -> []
-        | None ->
-            [
-              T.line
-                [
-                  T.gap margin;
-                  T.text Resting
-                    (Say.resolve view.lang (Models_decision.why_nothing view.settings choice));
-                ];
-            ]
+        | None -> [ nothing (Models_decision.why_nothing view.settings choice) ]
         | Some (More { service; listing; _ }) ->
-            Window.sentences view ~most:reach_lines [ further service listing ]
+            (if Models_choice.finds_nothing view.settings choice then
+               [ nothing Models_decision.no_match ]
+             else [])
+            @ Window.sentences view ~most:reach_lines [ further service listing ]
         | Some (Line line) ->
             List.concat
               [

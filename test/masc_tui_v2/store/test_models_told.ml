@@ -1,0 +1,207 @@
+(* What the Models screen tells of beside a choice is worked out from the settings
+   before it is put in words. *)
+
+open Masc_tui_protocol
+open Masc_tui_store
+open Wire_models
+open Wire_models_write
+module Fixture = Tui_models_fixture
+
+let grok = "x-ai/grok-9"
+let home = "openrouter-home"
+let team = "openrouter-team"
+
+(* The service has a second account, and one step calls only that. *)
+let settings =
+  let with_the_team (service : service) =
+    match service.accounts with
+    | first :: _ when String.equal service.name "openrouter" ->
+        { service with accounts = service.accounts @ [ { first with name = team } ] }
+    | _ :: _ | [] -> service
+  in
+  let only_the_team (step : step) =
+    if String.equal step.spec.service "openrouter" then
+      { step with spec = { step.spec with accounts = Some [ team ] } }
+    else step
+  in
+  let settings = Fixture.settings in
+  {
+    settings with
+    services = List.map with_the_team settings.services;
+    orders =
+      List.map
+        (fun (o : order) -> { o with steps = List.map only_the_team o.steps })
+        settings.orders;
+  }
+
+let listed ?efforts ?(thinking_switch = false) () : Wire_model_listing.model =
+  {
+    model = grok;
+    window = Some 256_000;
+    takes_tools = Some true;
+    takes_images = None;
+    efforts;
+    thinking_switch;
+  }
+
+(* The list of models, once these accounts said what they know of it. *)
+let heard purpose said =
+  List.fold_left
+    (fun choice (account, model) ->
+      Models_choice.ask_account settings ~account choice
+      |> Models_choice.heard settings ~account (Ok [ model ]))
+    (Models_choice.start settings purpose)
+    said
+  |> Models_choice.type_text grok
+
+let line ?(settings = settings) choice =
+  match Models_choice.current settings choice with
+  | Some line -> line
+  | None -> Alcotest.fail "a model is chosen"
+
+let add = Models_choice.Add (In_order "main")
+
+(* {1 Where a model was found} *)
+
+let missed ?(settings = settings) choice =
+  match Models_found.missed settings choice (line ~settings choice) with
+  | None -> "nothing"
+  | Some (Not_called { found; can_choose }) ->
+      Printf.sprintf "not called: %s, %b" (String.concat " " found) can_choose
+  | Some (Turned_off accounts) -> "off: " ^ String.concat " " accounts
+  | Some (Not_called_by { found; steps }) ->
+      let place ({ owner; step; _ } : Models_edit.at) =
+        match owner with
+        | In_order name -> Printf.sprintf "%s %d" name step
+        | In_job _ | In_seat _ -> "elsewhere"
+      in
+      Printf.sprintf "%s not called by: %s" (String.concat " " found)
+        (String.concat " " (List.map place steps))
+
+let test_where_a_model_was_found () =
+  let choice = heard add [ (home, listed ()) ] in
+  let tells says expected told = Alcotest.(check string) says expected told in
+  tells "a step for every account calls the one that has it" "nothing" (missed choice);
+  let others choice = Models_found.beside_others settings choice (line choice) in
+  Alcotest.(check (list string)) "and one that may not have it" [ home ] (others choice);
+  (* After every account, and after the first one. *)
+  let for_the_team = Models_choice.turn_accounts settings 2 choice in
+  tells "a step for another account does not" ("not called: " ^ home ^ ", true")
+    (missed for_the_team);
+  Alcotest.(check (list string)) "and then no other is gone past" [] (others for_the_team);
+  let off =
+    let turned_off (account : account) =
+      if String.equal account.name home then { account with enabled = false } else account
+    in
+    {
+      settings with
+      services =
+        List.map
+          (fun (s : service) -> { s with accounts = List.map turned_off s.accounts })
+          settings.services;
+    }
+  in
+  tells "an account that is off is told of as that" ("off: " ^ home)
+    (missed ~settings:off choice);
+  let everywhere =
+    Models_choice.Everywhere
+      { service = "openrouter"; model = "deepseek/deepseek-v4.1-flash" }
+  in
+  tells "the steps that call others are named"
+    (home ^ " not called by: quick-answers 1")
+    (missed (heard everywhere [ (home, listed ()) ]))
+
+(* {1 How hard a model reasons} *)
+
+let test_what_one_account_says_of_efforts () =
+  let both says one other expected =
+    let holds what said =
+      match line (heard add said) with
+      | Listed { model = { efforts; thinking_switch; _ }; _ } ->
+          Alcotest.(check bool) (says ^ what) true ((efforts, thinking_switch) = expected)
+      | Offered _ | Written _ -> Alcotest.fail "nobody but the accounts knows it"
+    in
+    holds "" [ (home, one); (team, other) ];
+    holds ", in any order" [ (home, other); (team, one) ]
+  in
+  let nothing = listed () in
+  both "what one says stays when the other says nothing"
+    (listed ~efforts:[ Effort_low; Effort_high ] ())
+    nothing
+    (Some [ Effort_low; Effort_high ], false);
+  both "so does that there is nothing to choose" (listed ~efforts:[] ()) nothing
+    (Some [], false);
+  both "and that it has a switch" (listed ~thinking_switch:true ()) nothing (None, true);
+  both "a switch only one has is not there for both"
+    (listed ~efforts:[ Effort_low ] ~thinking_switch:true ())
+    (listed ~efforts:[ Effort_low; Effort_high ] ())
+    (Some [ Effort_low ], false)
+
+(* {1 When every step of an order fails} *)
+
+let test_where_a_turn_goes_last () =
+  let settings = Fixture.settings in
+  let planner =
+    List.find (fun (k : keeper) -> String.equal k.name "planner") settings.keepers
+  in
+  let resort says expected ?next (keeper : keeper) =
+    match Option.fold ~none:keeper.next ~some:Option.some next with
+    | None -> Alcotest.fail "the Keeper is answered"
+    | Some next ->
+        Alcotest.(check (option (pair string bool))) says expected
+          (Models_walk.last_resort settings ~own:"main" keeper next
+          |> Option.map (fun ({ spare; answers } : Models_walk.last_resort) ->
+                 (spare, answers)))
+  in
+  let is_spare ({ order; _ } : keeper_position) = String.equal order "spare" in
+  let in_the_spare, before = List.partition is_spare planner.next_after in
+  resort "it goes on to the spare order" (Some ("spare", true)) planner;
+  resort "where nobody can be called" (Some ("spare", false))
+    { planner with next_after = before };
+  resort "not when it also leaves the orders" None { planner with outside_orders = true };
+  resort "the next step is told of as that" None
+    { planner with next_after = in_the_spare };
+  resort "nor when it is there already" None ~next:(List.hd in_the_spare) planner
+
+(* {1 What goes with an account} *)
+
+let test_what_goes_with_an_account () =
+  let gone steps =
+    Models_disconnected.by_list Fixture.settings steps
+    |> List.map (fun (owner, specs) ->
+           (owner, List.map (fun (spec : spec) -> spec.model) specs))
+  in
+  let at order step = In_an_order { order; step } in
+  Alcotest.(check bool) "each step is told of with its own model and list" true
+    (gone [ at "main" 2; at "긴 글" 0; at "긴 글" 1 ]
+    = [
+        (In_order "main", [ "glm-5.4" ]);
+        (In_order "긴 글", [ "muse-ember-1.1"; "claude-opus-5-5" ]);
+      ]);
+  let without_a_name =
+    let nobody_known (account : account) = { account with login = None } in
+    {
+      Fixture.settings with
+      services =
+        List.map
+          (fun (s : service) -> { s with accounts = List.map nobody_known s.accounts })
+          Fixture.settings.services;
+    }
+  in
+  let stays = Models_disconnected.leaves_login without_a_name in
+  Alcotest.(check (pair bool bool)) "a login stays though nobody knows whose, and a key is none"
+    (true, false)
+    (stays "claude-home", stays "glm-home")
+
+let () =
+  let case name test = Alcotest.test_case name `Quick test in
+  Alcotest.run "models_told"
+    [
+      ( "beside a choice",
+        [
+          case "where a model was found" test_where_a_model_was_found;
+          case "how hard it reasons" test_what_one_account_says_of_efforts;
+        ] );
+      ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
+      ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);
+    ]

@@ -51,9 +51,20 @@ val items : Wire_models.t -> wanted -> listings -> query:string -> item list
     whose server can be asked, and what was typed. All of the service that leads
     comes before that, and what was typed before its accounts. *)
 
-val unfit : Wire_models.t -> wanted -> listings -> query:string -> service list
-(** The services whose model of the typed name cannot do what is wanted. {!items}
-    leaves it out. *)
+type unfit = {
+  service : service;
+  accounts : account list;
+      (** Those that cannot use it while another one can. None when nobody can. *)
+}
+(** A model that cannot do what is wanted. *)
+
+val unfit : Wire_models.t -> wanted -> listings -> query:string -> unfit list
+(** The model of the typed name, where {!items} leaves it out for that. *)
 
 val said_of : listings -> line -> Wire_model_listing.model option
-(** What a server said of the model, whether or not the catalog knows it. *)
+(** What the servers of the accounts said of the model, whether or not the catalog
+    knows it. A step can call any of them, so where they differ it is the smallest
+    size, and what all of them can do. *)
+
+val found_on : listings -> line -> string list
+(** The accounts whose server has a model that the catalog does not know. *)

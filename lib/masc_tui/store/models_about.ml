@@ -169,7 +169,8 @@ let account ~clock settings ~service ~account:name =
           List.map (Say.map (fun words -> words ^ ".")) (Models_usage.heard ~clock account);
           (if is_aside then
              [
-               Say.make ~ko:"이름을 적은 순서에서만 씁니다." ~en:"Used only where it is named.";
+               Say.make ~ko:"평소에는 빼 둡니다." ~en:"Kept aside.";
+               Models_words.only_where_chosen;
              ]
            else []);
           shared settings account;
@@ -284,6 +285,23 @@ let named ~ko ~en names =
   let names = String.concat ", " names in
   [ Say.make ~ko:(Printf.sprintf "%s: %s." ko names) ~en:(Printf.sprintf "%s: %s." en names) ]
 
+(* Why there is no order to see though the Keepers have models. *)
+let old_ways =
+  [
+    Say.make
+      ~ko:
+        "설정 파일에 모델이 옛 방식으로 적혀 있어 여기에 순서로 나오지 않습니다. Keeper는 지금 쓰는 모델을 그대로 씁니다."
+      ~en:
+        "The settings file gives the models the old way, so they are not shown here as \
+         orders. Your Keepers go on with the models they use now.";
+    Say.make
+      ~ko:
+        "화면에서 고치려면 n 으로 새 순서를 만들고, w 로 Keeper를 그 순서로 옮기세요. 지금 쓰는 모델은 runtime.toml 에 적혀 있습니다."
+      ~en:
+        "To change a model on the screen, make a new order with n and move the Keepers to \
+         it with w. The models they use now are in runtime.toml.";
+  ]
+
 let without_order (settings : Wire_models.t) (apart : Models_rows.apart) =
   let names = List.map (fun (k : keeper) -> k.name) (Models_rows.without_order settings apart) in
   let first =
@@ -322,8 +340,8 @@ let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
       [
         Say.make ~ko:"컨텍스트는 모델이 한 번에 읽는 양입니다."
           ~en:"The context is how much a model reads at once.";
-        Say.make ~ko:"따로 정하지 않은 순서에 모두 적용합니다."
-          ~en:"It holds for every order with no limit of its own.";
+        Say.make ~ko:"따로 정하지 않은 순서와 내부 작업에 적용합니다."
+          ~en:"It holds for internal jobs and for every order with no limit of its own.";
       ]
   | Service name -> service settings name
   | Account { service; account = name } -> account ~clock settings ~service ~account:name

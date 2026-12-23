@@ -292,8 +292,8 @@ let idle ~clock (settings : Wire_models.t) (job : job) =
   match job.lacks, job.steps, job.answers_now with
   | Some Output_limit, _, _ ->
       Some
-        (Say.make ~ko:"답 길이 한도를 적으면 이 작업이 돌아갑니다."
-           ~en:"It runs once its answers have a limit.")
+        (Say.make ~ko:"지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다."
+           ~en:"It does not run now. It will once its answers have a limit.")
   | Some Model, _, _ ->
       Some
         (Say.make ~ko:"모델을 정하면 이 작업이 돌아갑니다." ~en:"It runs once it has a model.")

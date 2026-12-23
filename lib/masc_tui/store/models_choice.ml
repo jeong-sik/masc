@@ -77,6 +77,13 @@ let items settings t =
 let unfit settings t =
   Models_items.unfit settings (wanted settings t) t.listings ~query:t.query
 
+(* The line that asks an account for more stays, and is no model. *)
+let finds_nothing settings t =
+  let is_model = function Line _ -> true | More _ -> false in
+  (not (String.equal (String.trim t.query) ""))
+  && unfit settings t = []
+  && not (List.exists is_model (items settings t))
+
 let clamp ~last value = Int.max 0 (Int.min last value)
 
 let under_cursor settings t =

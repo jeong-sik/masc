@@ -78,14 +78,21 @@ type obstacle =
   | Account_missing of { service : string; account : string }
 (** What keeps a change from being made on these settings. *)
 
+val set_apart : Wire_models.t -> string list
+(** The Keepers with a choice of their own. An order for everybody takes it from them. *)
+
+val keeps_old_ways : Wire_models.t -> bool
+(** Whether there is no order, and a Keeper has its model the old way: the settings
+    file gives it as something else than an order. *)
+
 val answers_everybody : Wire_models.t -> bool
 (** Whether a new order would be the first one, with no Keeper on anything else. The
     order becomes the default then. A Keeper that is given something else stays with
     it, until a person moves it. *)
 
 val first_order : string
-(** What an order that {!answers_everybody} is called. The settings that come with
-    MASC call theirs the same. *)
+(** What the first order is called. The settings that come with MASC call theirs the
+    same. *)
 
 val moves_default : Wire_models.t -> string list -> bool
 (** Whether putting these Keepers on an order makes that the default too. *)
@@ -161,6 +168,12 @@ val takes_away : t -> at -> bool
 val account_order : service -> string list
 (** The accounts the service's steps call, in order. While nobody has set an
     order it is the accounts that are on, as they are listed. *)
+
+val asked : service -> string list option -> string list
+(** The accounts a step asks for: those it names, or else the order of the service. *)
+
+val called : service -> string list option -> string list
+(** Those of them that are on. *)
 
 val account_number : Wire_models.t -> service:string -> account:string -> int option
 (** Where the account is in that order, counted from 1. *)

@@ -310,10 +310,10 @@ def window(running: Running, want: Want, hand: Hand) -> Verdict:
 TASKS: tuple[Task, ...] = (
     # Every account the default order has before the last step rests, so a new one is called first.
     Task("connect-login", 1, "두 번째 Claude Code 구독을 연결해 Keeper 가 쓰게",
-         {"service": "Claude Code", "name": "claude-code", "answers": "claude-new@example.com"}, connected, screens=("tui",)),
+         {"service": "Claude Code", "name": "claude-code", "answers": "claude-new@example.com"}, connected),
     Task("connect-key", 2, "GLM 키를 넣고 그 모델을 쓰게",
          {"service": "GLM Coding Plan", "name": "glm-coding", "key": "stand-in-key-glm-new", "answers": "glm-new"},
-         connected, screens=("tui",)),
+         connected),
     Task("sized-order", 3, "창 크기와 추론 강도를 정해 모델 하나 더하기 (목록에 있는 모델)",
          {"model": "gpt-6.2-sol", "effort": "xhigh", "window": "180k", "tokens": 180_000}, sized),
     Task("described-model", 3, "창 크기와 추론 강도를 정해 모델 하나 더하기 (목록에 없는 모델, Codex)",

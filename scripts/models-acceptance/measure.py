@@ -51,9 +51,11 @@ def struck(presses: int, boxes: int, *steps: int) -> Old:
 
 
 # Where the design counts two ways, the shorter one. The letters are those the task itself says: on the dashboard a
-# window of six figures and `high` for 3, and nobody counted the other boxes there, which are taken as empty.
+# window of six figures and `high` for 3, and the two keys that paste one for 2. Nobody counted the other boxes there,
+# which are taken as empty.
 OLD: Mapping[str, Mapping[int, Old]] = {
-    "dashboard": {3: clicked(11, 6, 4), 4: clicked(11, 0, 0, 0, 0, 0), 5: clicked(6), 6: clicked(9, 0, 0), 7: clicked(7)},
+    "dashboard": {1: clicked(12, 0, 0), 2: clicked(11, 2, 0), 3: clicked(11, 6, 4), 4: clicked(11, 0, 0, 0, 0, 0),
+                  5: clicked(6), 6: clicked(9, 0, 0), 7: clicked(7)},
     "tui": {
         # 5, K, Ctrl+U glm-coding, Tab, the key, Enter; Ctrl+G, plan, Enter, Ctrl+L, 5.4, Enter.
         2: struck(9, 4, 1, 1, 11, 1, 2, 1, 1, 4, 1, 1, 3, 1),

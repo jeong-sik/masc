@@ -12,6 +12,7 @@ import { chromium } from '../../dashboard/node_modules/playwright/index.mjs'
 const ACTION_MS = 10_000
 const SAVE_MS = 20_000
 const OPEN_MS = 45_000
+const ANSWER_MS = 90_000
 const SETTLE_MS = 400
 const SAVE_PATH = '/api/v1/runtime/models'
 
@@ -60,6 +61,8 @@ const keeper = (name) => page.getByTestId('models-keeper').filter({ hasText: exa
 const account = (id) => page.locator(`[data-account="${id}"]`)
 const editor = page.getByTestId('models-step-editor')
 const dialog = page.locator('.mdl-dialog')
+const connectable = (service) =>
+  dialog.getByTestId('connect-service').filter({ has: page.locator('.mdl-way-name', { hasText: exactly(service) }) })
 const option = (name, scope = page) => scope.getByRole('option').filter({ has: page.getByText(name, { exact: true }) }).first()
 const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
 
@@ -101,6 +104,13 @@ async function type(letters) {
   await page.keyboard.type(letters)
   await page.waitForTimeout(120)
 }
+/** Nobody types a key letter by letter: two keys are held down. It goes where the focus already is. */
+async function paste(key) {
+  hand.fields += 1
+  hand.ops.push('H M K*2 H')
+  await page.keyboard.insertText(key)
+  await page.waitForTimeout(120)
+}
 /** The press that saves: done once the server has answered. */
 async function save(act) {
   const before = saves.length
@@ -125,6 +135,21 @@ async function typeUnlisted({ model, service }) {
   await click(page.getByRole('option').filter({ hasText: service }).last())
 }
 
+/** Opens the connect window and the row of a service in it. */
+async function unfold(service) {
+  await click(button('계정 연결'))
+  const row = connectable(service)
+  // The server looks for what this computer has before it lists anything.
+  await row.waitFor({ timeout: OPEN_MS })
+  await click(row.locator('.mdl-way-head'))
+  return row
+}
+/** The new account is asked by itself, and the task ends with what the row says of that, or of why there is no account. */
+async function connected(row) {
+  await row.locator('.mdl-verdict:not([data-tone="off"]), .ap-field-error').first().waitFor({ timeout: ANSWER_MS })
+  return { answer: (await read(row)).join(' ') }
+}
+
 const refused = async () => ({
   steps: await read(page.locator('[data-testid="models-step"][data-tone="refused"]')),
   notes: await read(page.getByTestId('models-entry-note')),
@@ -133,6 +158,20 @@ const refused = async () => ({
 // --- The tasks ---------------------------------------------------------------------------------------------------
 
 const tasks = {
+  'connect-login': async ({ service }) => {
+    await menu()
+    const row = await unfold(service)
+    await click(button('로그인', row))
+    // The page of the provider is left out: signing in there is the same work on every screen.
+    return connected(row)
+  },
+  'connect-key': async ({ service, key }) => {
+    await menu()
+    const row = await unfold(service)
+    await paste(key)
+    await click(button('연결', row))
+    return connected(row)
+  },
   everybody: async ({ models }) => {
     await menu()
     await click(button('새 순서'))
@@ -290,7 +329,9 @@ try {
 } catch (caught) {
   error = String(caught.message).split('\n').slice(0, 6).join(' ').slice(0, 900)
 }
-const seen = await page.evaluate(() => (document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
+// A window that is open lies over the screen, and is what a person reads.
+const seen = await page.evaluate(() =>
+  (document.querySelector('.mdl-dialog') ?? document.querySelector('.mdl') ?? document.body).innerText).catch(() => '')
 if (shot) await page.screenshot({ path: shot }).catch(() => {})
 await browser.close()
 console.log(JSON.stringify({ ...hand, screens: routes.size, seconds, said, error, saves, problems, seen: seen.slice(0, 4000) }))

@@ -510,7 +510,8 @@ let test_the_seat () =
         check bool "so anyone may move" true (member "can_move" free = Some (`Bool true));
         leave_and_return Masc.Play_participation.Departed;
         let left = read_with_pat () in
-        check bool "a person who left is not connected" true (member "connected" left = Some (`Bool false));
+        check bool "the PAT can observe without reconnecting the departed seat" true
+          (member "connected" left = Some (`Bool true));
         check bool "and may not move" true (member "can_move" left = Some (`Bool false));
         leave_and_return Masc.Play_participation.Connected;
         check bool "worker inventory name identifies the pad" true

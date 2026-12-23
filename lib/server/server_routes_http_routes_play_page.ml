@@ -1781,7 +1781,9 @@ let seat_response ~config ~name =
           `OK
           , `Assoc
               [ "name", `String name
-              ; "connected", `Bool here
+              (* Named credentials can observe without joining a browser seat.
+                 [can_move] still follows the named actor's participation. *)
+              ; "connected", `Bool (match standing with Named_only -> true | Checked_seat -> here)
               ; "machine", `Bool (Option.is_some game)
               ; "controller", nullable_json (Option.join game)
               ; "turn", nullable_json (Option.map turn_name turn_now)

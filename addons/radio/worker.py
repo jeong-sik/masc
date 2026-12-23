@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections.abc import Callable
 import contextlib
 from datetime import datetime
 import json
@@ -3415,7 +3416,8 @@ class RadioWorker:
 
         raise Refusal("unknown_tool", "Unhandled radio tool")
 
-    async def call(self, name: str, args: dict, *, previous_pending: bool = False) -> dict:
+    async def call(self, name: str, args: dict, *, previous_pending: bool = False,
+                   host_ready: Callable[[], None] | None = None) -> dict:
         operator = name == "lane_operator"
         effect_started = False
 
@@ -3430,7 +3432,7 @@ class RadioWorker:
             if name == "lane_tool_effects":
                 fields(args)
                 # The host asks this last. With this answer it offers the tools.
-                after_send(self.host_has_tools.set)
+                after_send(self.host_has_tools.set if host_ready is None else host_ready)
                 return tool_result({"tools": {"radio_status": "reads_only"}})
             if operator:
                 fields(args, OPERATOR["required"])
@@ -3629,8 +3631,11 @@ async def pump_signals_once(
     limit: int = 20,
     max_concurrency: int = SIGNAL_BATCH_CONCURRENCY,
     deliveries: _SignalDeliveries | None = None,
+    host_has_tools: asyncio.Event | None = None,
 ) -> int:
     """Send one due signal per route, sharing slots across the live loop's iterations."""
+    if host_has_tools is not None and not host_has_tools.is_set():
+        return 0
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
     if deliveries and air:
@@ -3654,6 +3659,8 @@ async def pump_signals_once(
 
     async def _run_one(item: dict) -> None:
         async with sem:
+            if host_has_tools is not None and not host_has_tools.is_set():
+                return
             # A queue can expire while another delivery holds the semaphore.
             # Retire stale notices before checking the return route and receipts.
             if air is not None and item["kind"] in (
@@ -3780,7 +3787,8 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     )
 
 
-async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):
+async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str,
+                      *, host_has_tools: asyncio.Event | None = None):
     store = air.store
     if workspace is None or not port:
         return
@@ -3789,11 +3797,15 @@ async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, 
     deliveries = _SignalDeliveries(wake_event)
     try:
         while True:
+            if host_has_tools is not None:
+                await host_has_tools.wait()
+                if not host_has_tools.is_set():
+                    continue
             wake_event.clear()
             try:
                 deliveries.collect()
                 sent = await pump_signals_once(store, workspace, port, installation, air=air,
-                                               deliveries=deliveries)
+                                               deliveries=deliveries, host_has_tools=host_has_tools)
                 if sent > 0:
                     continue
             except asyncio.CancelledError:
@@ -4213,12 +4225,6 @@ async def run_station(args, sock):
                 receiver=receiver,
             )
 
-        async def call_keepers():
-            # A presenter called earlier spends the turn without a radio tool
-            # and comes back minutes later. The outbox keeps the call.
-            await worker.host_has_tools.wait()
-            await signal_loop(air, workspace, args.masc_port, args.installation)
-
         tasks = [
             asyncio.create_task(air_loop(air)),
             asyncio.create_task(daily_loop(air, args.data_dir)),
@@ -4228,7 +4234,8 @@ async def run_station(args, sock):
             asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(traffic_loop(air, args.data_dir)),
             asyncio.create_task(reserve_loop(air, args.data_dir)),
-            asyncio.create_task(call_keepers()),
+            asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation,
+                                            host_has_tools=worker.host_has_tools)),
             asyncio.create_task(listener_loop(air)),
         ]
         if getattr(args, "dialogue_chime", False):

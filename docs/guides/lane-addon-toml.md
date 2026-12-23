@@ -437,9 +437,12 @@ Keeper가 이전 연결로 보낸 요청이 실행 전에 거절되면 현재 �
 `readOnlyHint = true`와 두 연결의 비공개 `lane_tool_effects` 응답에서 확인한
 `reads_only` 선언이 모두 필요하다. 설치가 사라졌거나 이름이 충돌하면 호출을 넘기지 않는다.
 
-호스트는 연결할 때 `initialize`, `tools/list`, `lane_tool_effects` 순서로 묻고 답을 다 받은 뒤에
-도구를 Keeper에게 내준다. 스스로 Keeper를 부르는 작업자는 `lane_tool_effects`에 답한 다음부터
-부른다. 그보다 먼저 부르면 그 턴에는 이 패키지의 도구가 없다.
+호스트는 연결할 때 `initialize`와 `tools/list`를 처리한 뒤 도구를 Keeper에게 내준다.
+`tools/list`의 `lane_tool_effects` 도구가 action이나 export 이름에 포함되지 않고
+`inputSchema`에 `"x-io.github.jeong-sik/masc.observation-effects": {"version": 1}`을
+선언하면, 호스트는 도구를 내주기 전에 `lane_tool_effects`도 호출한다.
+이 핸드셰이크로 준비를 확인하는 작업자는 현재 컨트롤러에 응답을 보낸 뒤에 Keeper를 부른다.
+연결이 바뀌면 새 컨트롤러의 핸드셰이크를 기다린다.
 
 조회는 새 작업자가 응답한다. 다른 도구는 먼저 `scope`에 지정한 필드만으로 조회한다.
 새 작업자의 `structuredContent` 최상위에 있는 리비전과 요청의 리비전이 다르거나 누락되면

@@ -140,19 +140,24 @@ default_host = "host-a"
         self.addAsyncCleanup(air.shutdown)
         worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
 
-        async def ping(link):
+        async def effects(link):
             rx, tx = link
-            tx.write(b'{"jsonrpc":"2.0","id":8,"method":"ping"}\n')
-            self.assertEqual(json.loads(await asyncio.wait_for(rx.readline(), 5))["result"], {})
+            tx.write(b'{"jsonrpc":"2.0","id":8,"method":"tools/call",'
+                     b'"params":{"name":"lane_tool_effects","arguments":{}}}\n')
+            reply = json.loads(await asyncio.wait_for(rx.readline(), 5))["result"]
+            self.assertFalse(reply["isError"])
+            self.assertTrue(worker.host_has_tools.is_set())
 
         async def pump():
-            return await radio_worker.pump_signals_once(db, self.root, 8935, "radio", air=air)
+            return await radio_worker.pump_signals_once(
+                db, self.root, 8935, "radio", air=air, host_has_tools=worker.host_has_tools,
+            )
 
         sock = self.enterContext(bind_socket(self.link))
         async with station_service.station_link(sock, self.service_args()) as ready:
             ready.set_result((worker, "test"))
             old = await self.connect()
-            await ping(old)
+            await effects(old)
             await pump()
             delivery = db.enqueue_signal(
                 binding=air._host_binding("host-a"), kind=SignalKind.BREAK_DUE, now=now,
@@ -169,7 +174,11 @@ default_host = "host-a"
                 self.assertEqual(await pump(), 0)
                 old[1].close()
                 await old[1].wait_closed()
-                await ping(await self.connect())
+                current = await self.connect()
+                self.assertFalse(worker.host_has_tools.is_set())
+                self.assertEqual(await pump(), 0)
+                send.assert_not_awaited()
+                await effects(current)
                 self.assertEqual(await pump(), 1)
                 self.assertEqual(await pump(), 0)
                 send.assert_awaited_once()

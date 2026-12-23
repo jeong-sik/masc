@@ -470,12 +470,7 @@ val keeper_gate_replay_replay_outcome_before_consumption : string
 val keeper_gate_replay_replay_effect_raised : string
 val keeper_gate_replay_background_start_not_authorized : string
 
-(** exec_policy.* — the short block reasons surfaced via
-    [Exec_policy.block_reason_to_string] and the cwd sibling-dirs hint. *)
-
-val exec_policy_block_reason_empty_command : string
-val exec_policy_block_reason_process_substitution : string
-val exec_policy_block_reason_pipes_not_allowed : string
+(** exec_policy.* — the cwd sibling-dirs hint. *)
 val exec_policy_cwd_existing_siblings_hint : string
 
 (** subset_rewrite.* — the advice templates [Subset_rewrite.to_string]

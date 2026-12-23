@@ -1,18 +1,9 @@
 # Shell Gate Baseline Corpus
 
-Phase 0 of the Shell IR Promotion Goal Plan (`Shell IR Promotion Goal
-Plan - 2026-05-18.html`, PR-A).
-
 Each row in `baseline.jsonl` is one fixture used by
-`test_exec_shell_command_gate.ml` to pin both:
-
-- The `Exec_policy.validate_command_tool_execute` policy verdict.
-- The Phase 1 SSOT `Masc_exec_command_gate.Shell_command_gate.gate`
-  verdict (`ir_verdict`).
-
-Recording both before any code change lets later PRs (Phase 2..7)
-diff against this baseline and show that a change is intentional —
-not an accidental policy drift.
+`test_exec_shell_command_gate.ml` to pin the
+`Masc_exec_command_gate.Shell_command_gate.decide_raw` verdict
+(`expected_ir_verdict`, `ir_detail`) of one command string.
 
 ## JSONL schema
 
@@ -22,7 +13,6 @@ Each line is a single object:
 {
   "raw_cmd": "<the input string>",
   "category": "<corpus category>",
-  "expected_policy_verdict": "<ok | injection | ...>",
   "expected_ir_verdict": "<allow | reject | cannot_parse | too_complex>",
   "ir_detail": "<optional tag — reject_reason, parse_reason, or too_complex_reason>",
   "note": "<one-line rationale>"
@@ -31,28 +21,12 @@ Each line is a single object:
 
 `category` is one of:
 
-- `successful` — Exec policy and IR both allow.
-- `rejected` — Exec policy and IR both reject for the same root reason.
-- `false_positive` — Exec policy rejects a benign command that IR
-  correctly allows. This is the bucket the quoted-pipe regex fix
-  (#16110) and follow-ups continue to drain.
-- `too_complex` — IR classifies as `too_complex` (heredoc, cmd_subst,
-  proc_subst, logic_op, …); Exec policy may allow or reject depending on
-  metachar scan.
+- `successful` — the gate allows the command.
+- `rejected` — the text is not a command the parser can read.
+- `too_complex` — the command holds a construct the subset leaves out
+  (heredoc, cmd_subst, proc_subst, …).
 - `quoted_pipe`, `regex_alternation`, `literal_pipe`, `real_pipeline`,
-  `redirection`, `glob`, `path_traversal` — feature buckets for the
-  Plan's "Phase 0 minimum set".
-
-## Policy verdict tags
-
-`block_reason_to_string` cases map to short tags here:
-
-- `ok` — `validate_command_tool_execute` returned `Ok ()`.
-- `empty_command` — `Error Empty_command`.
-- `injection` — `Error Injection`.
-- `process_substitution` — `Error Process_substitution`.
-- `unsafe_redirect` — `Error Unsafe_redirect`.
-- `pipes_not_allowed` — `Error Pipes_not_allowed`.
+  `redirection`, `glob`, `path_traversal` — feature buckets.
 
 ## IR verdict tags
 
@@ -73,10 +47,8 @@ Each line is a single object:
 
 ## Updating the corpus
 
-If a fixture's expectation changes intentionally (e.g. Phase 3
-flips authority and a `false_positive` row becomes a `successful`
-row), update the JSONL and reference the PR/RFC in the
-commit. Mechanical drift is what this corpus is built to detect —
+If a fixture's expectation changes intentionally, update the JSONL and
+reference the PR/RFC in the commit. Mechanical drift is what this corpus is built to detect —
 do not "fix" rows without an explicit reason.
 
 IR verdicts now use structural syntax policy only. Executable-name admission

@@ -214,39 +214,31 @@ let too_complex_reason_tag = function
   | Unsupported_construct (`Unknown_construct _) -> "unknown_construct"
 ;;
 
-let log_verdict ~source = function
+let log_verdict = function
   | Allow _ -> ()
   | Reject { context; reason; diagnostic } ->
     Log.Gate.warn
-      "Shell_command_gate.reject source=%s verdict=%s reason=%s diagnostic=%s stage_bins=%s"
-      source
+      "Shell_command_gate.reject source=typed verdict=%s reason=%s diagnostic=%s stage_bins=%s"
       (verdict_tag (Reject { context; reason; diagnostic }))
       (reject_reason_tag reason)
       diagnostic
       (String.concat "," context.stage_bins)
   | Cannot_parse { reason } ->
     Log.Gate.warn
-      "Shell_command_gate.cannot_parse source=%s verdict=%s reason=%s"
-      source
+      "Shell_command_gate.cannot_parse source=typed verdict=%s reason=%s"
       (verdict_tag (Cannot_parse { reason }))
       (parse_reason_tag reason)
   | Too_complex { reason } ->
     Log.Gate.warn
-      "Shell_command_gate.too_complex source=%s verdict=%s reason=%s"
-      source
+      "Shell_command_gate.too_complex source=typed verdict=%s reason=%s"
       (verdict_tag (Too_complex { reason }))
       (too_complex_reason_tag reason)
 ;;
 
-(* The verdict with no logging. [gate_raw] reaches the policy through here
-   rather than through [gate_typed], so one call reports one source. *)
 (* [SI.Pipeline] carries [t list], so a typed caller can hand [gate_typed] a
    pipeline whose stages are themselves pipelines, or one with fewer than the
-   two stages its own documentation requires.  [lower_typed_pipeline] cannot:
-   its input is a [simple list], so the invariant holds there by construction.
-   [Unsupported_nested_pipeline] was written for exactly the shape only this
-   entry point can produce, and nothing produced it -- a nested pipeline
-   reached dispatch and ran. *)
+   two stages its own documentation requires.  Without this check a nested
+   pipeline reaches dispatch and runs. *)
 let rec structural_refusal (ir : SI.t) =
   if SI.has_variable_expansion ir then
     Some (`Too_complex (Unsupported_construct `Param_expansion))
@@ -290,15 +282,15 @@ let decide_typed ~ir ~syntax_policy ~sandbox =
 let gate_typed ~ir ~syntax_policy ~sandbox () : verdict =
   (* Typed callers have already crossed their schema boundary, so this
      entrypoint intentionally skips raw-string parsing while preserving
-     the same policy and verdict surface as [gate_raw]. *)
+     the same policy and verdict surface as [decide_raw]. *)
   let verdict = decide_typed ~ir ~syntax_policy ~sandbox in
-  log_verdict ~source:"typed" verdict;
+  log_verdict verdict;
   verdict
 ;;
 
 (* The verdict with no logging, so a caller that is only classifying -- not
    about to run the text -- does not add a line indistinguishable from a real
-   raw call.  [gate_raw] is this plus the log. *)
+   dispatch. *)
 let decide_raw ~text ~syntax_policy ~sandbox : verdict =
   match Masc_exec_bash_parser.Bash.parse_string text with
   | PD.Parsed ir -> decide_typed ~ir ~syntax_policy ~sandbox
@@ -306,49 +298,3 @@ let decide_raw ~text ~syntax_policy ~sandbox : verdict =
   | PD.Parse_aborted reason -> Cannot_parse { reason = Parse_aborted reason }
   | PD.Too_complex reason -> Too_complex { reason = Unsupported_construct reason }
 ;;
-
-let gate_raw ~text ~syntax_policy ~sandbox () : verdict =
-  let verdict = decide_raw ~text ~syntax_policy ~sandbox in
-  log_verdict ~source:"raw" verdict;
-  verdict
-;;
-
-let lower_typed_pipeline ~stages ~sandbox () : verdict =
-  let verdict =
-    match stages with
-    | [] -> Cannot_parse { reason = Parse_error }
-    | _ :: _ ->
-      let candidate =
-        match stages with
-        | [ single ] -> SI.Simple single
-        | many -> SI.Pipeline (List.map (fun s -> SI.Simple s) many)
-      in
-      (match structural_refusal candidate with
-       | Some (`Too_complex reason) -> Too_complex { reason }
-       | Some (`Cannot_parse reason) -> Cannot_parse { reason }
-       | None ->
-         let ir = with_sandbox ~sandbox candidate in
-         Allow
-           { ast = ir
-           ; stages = simples_of ir
-           ; stage_bins = List.map (fun s -> BIN.to_string s.SI.bin) (simples_of ir)
-           })
-  in
-  log_verdict ~source:"typed_pipeline" verdict;
-  verdict
-;;
-
-(* [stage_bins] includes the stages a [Shell_ir.Subst] child carries (see
-   [simples_of]), so a single command with a substitution counts more than
-   one stage: [echo $(date)] has [stage_count] 2, [is_pipeline] true and
-   [last_stage_bin] (Some "date").  These accessors feed diagnostics only;
-   no allow/deny decision reads them. *)
-let stage_count context = List.length context.stage_bins
-
-let last_stage_bin context =
-  match List.rev context.stage_bins with
-  | [] -> None
-  | bin :: _ -> Some bin
-;;
-
-let is_pipeline context = List.length context.stage_bins > 1

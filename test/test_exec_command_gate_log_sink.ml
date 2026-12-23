@@ -1,18 +1,6 @@
-(** The command gate's verdict log, checked at its sink.
-
-    [log_verdict] reported through the external [logs] library. Nothing in
-    this tree ever calls [Logs.set_reporter], so that library keeps its
-    default [nop_reporter] and discarded every line: the gate's three
-    warn sites were the only [logs] users under lib/, and none of their
-    output existed. They now report through [Log.Gate], whose in-memory
-    ring is what these cases read.
-
-    The second contract is arity. [gate_raw] used to reach the policy by
-    calling [gate_typed], which logs, and then logged again itself — one
-    rejected command produced two lines, source=typed and source=raw.
-    Nothing surfaced that while the output went nowhere, and restoring
-    the sink without splitting the decision out would have made the
-    duplicate the visible behaviour. *)
+(** The command gate's verdict log, checked at its sink: the in-memory ring of
+    [Log.Gate]. One refused command appends one line, and an allowed command
+    appends none. *)
 
 open Alcotest
 
@@ -69,9 +57,16 @@ let test_ring_receives_gate_logs () =
   | other -> failf "expected the probe alone, got %d entries" (List.length other)
 ;;
 
+let ir_of text =
+  match Gate.decide_raw ~text ~syntax_policy:with_pipes ~sandbox with
+  | Gate.Allow context -> context.Gate.ast
+  | other -> failf "expected Allow for %s, got %s" text (Gate.verdict_tag other)
+;;
+
 let test_allowed_command_logs_nothing () =
+  let ir = ir_of "ls" in
   let verdict, entries =
-    gate_entries_of (fun () -> Gate.gate_raw ~text:"ls" ~syntax_policy:with_pipes ~sandbox ())
+    gate_entries_of (fun () -> Gate.gate_typed ~ir ~syntax_policy:with_pipes ~sandbox ())
   in
   (match verdict with
    | Gate.Allow _ -> ()
@@ -79,11 +74,11 @@ let test_allowed_command_logs_nothing () =
   check int "an allowed command logs nothing" 0 (List.length entries)
 ;;
 
-(* The regression: one call, one line. Before the split this was two. *)
-let test_raw_rejection_logs_once () =
+let test_rejection_logs_once () =
+  let ir = ir_of rejected_command in
   let verdict, entries =
     gate_entries_of (fun () ->
-      Gate.gate_raw ~text:rejected_command ~syntax_policy:no_pipes ~sandbox ())
+      Gate.gate_typed ~ir ~syntax_policy:no_pipes ~sandbox ())
   in
   (match verdict with
    | Gate.Reject _ -> ()
@@ -91,33 +86,14 @@ let test_raw_rejection_logs_once () =
   match entries with
   | [ entry ] ->
     check bool
-      (Printf.sprintf "the line names the raw entrypoint: %s" entry.Ring.message)
+      (Printf.sprintf "the line names the verdict: %s" entry.Ring.message)
       true
-      (contains ~needle:"source=raw" entry.Ring.message);
-    check bool "and names the verdict" true
       (contains ~needle:"Shell_command_gate.reject" entry.Ring.message)
   | other ->
     failf
-      "gate_raw logged %d lines for one command (%s); it reached the policy \
-       through gate_typed and both logged"
+      "gate_typed logged %d lines for one command (%s)"
       (List.length other)
       (String.concat " | " (List.map (fun e -> e.Ring.message) other))
-;;
-
-let test_typed_pipeline_rejection_logs_once () =
-  let verdict, entries =
-    gate_entries_of (fun () -> Gate.lower_typed_pipeline ~stages:[] ~sandbox ())
-  in
-  (match verdict with
-   | Gate.Cannot_parse _ -> ()
-   | other -> failf "expected Cannot_parse for an empty pipeline, got %s" (Gate.verdict_tag other));
-  match entries with
-  | [ entry ] ->
-    check bool
-      (Printf.sprintf "the line names the typed-pipeline entrypoint: %s" entry.Ring.message)
-      true
-      (contains ~needle:"source=typed_pipeline" entry.Ring.message)
-  | other -> failf "expected one line, got %d" (List.length other)
 ;;
 
 let () =
@@ -128,9 +104,6 @@ let () =
         ; test_case "an allowed command logs nothing" `Quick test_allowed_command_logs_nothing
         ] )
     ; ( "arity"
-      , [ test_case "a raw rejection logs once" `Quick test_raw_rejection_logs_once
-        ; test_case "a typed-pipeline rejection logs once" `Quick
-            test_typed_pipeline_rejection_logs_once
-        ] )
+      , [ test_case "a rejection logs once" `Quick test_rejection_logs_once ] )
     ]
 ;;

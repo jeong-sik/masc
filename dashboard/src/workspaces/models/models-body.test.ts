@@ -178,7 +178,9 @@ it.each<[string, boolean, readonly string[]]>([
 ])('%s', async (_, outsideOrders, sent) => {
   server.begin(at('r1', { orders: [], defaultOrder: null, keepers: [makeKeeper('planner', null, { followsDefault: true, outsideOrders })] }))
   open()
-  expect(screen.queryByTestId('models-old-ways') !== null).toBe(outsideOrders)
+  // Only a Keeper without a model waits for the first order, so only for that one the form opens by itself.
+  expect([screen.queryByTestId('models-old-ways') !== null, screen.queryByTestId('models-new-order') === null]).toEqual([outsideOrders, outsideOrders])
+  if (outsideOrders) await press(screen.getByRole('button', { name: '새 순서' }))
   await pickModel('sol')
   server.saves(at('r2'))
   await press(within(editor()).getByRole('button', { name: /^만들기/ }))
@@ -383,14 +385,23 @@ it('keeps the focus by the order that was removed', async () => {
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '새 순서' }))
 })
 
-it('says before it is pressed how many Keepers lose a choice of their own to an order for everybody', async () => {
+it('says how many Keepers lose a choice of their own to an order for everybody, before it is pressed and once it is saved', async () => {
   open()
   const everybody = async () => {
     await press(within(card('review')).getByRole('button', { name: '「review」 순서 고치기' }))
     return screen.getByRole('menuitem', { name: /^모든 Keeper가 쓰기/ })
   }
-  expect((await everybody()).textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
+  await press(screen.getByRole('button', { name: '새 순서' }))
+  expect(editor().textContent).not.toContain('배정이 풀립니다')
+  await press(within(editor()).getByRole('checkbox', { name: /^모든 Keeper/ }))
+  expect(editor().textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
+  const entry = await everybody()
+  expect(entry.textContent).toContain('따로 정한 Keeper 1명의 배정이 풀립니다.')
   expect(server.sent).toEqual([])
+  server.saves(at('r2', { defaultOrder: 'review', keepers: ['planner', 'reviewer'].map((name) => makeKeeper(name, 'review', { followsDefault: true })) }))
+  await press(entry)
+  expect(server.sent[0]?.changes).toEqual([{ change: 'set_default', order: 'review' }, { change: 'assign', keepers: ['reviewer'], order: null }])
+  expect(screen.getByTestId('models-undo').textContent).toContain('따로 정했던 Keeper 1명의 배정은 풀렸습니다.')
   cleanup()
   server.begin(at('r1', { spareOrder: 'review', keepers: [makeKeeper('planner', 'main', { followsDefault: true })] }))
   open()

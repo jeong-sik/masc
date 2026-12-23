@@ -28,7 +28,7 @@ function KeeperOrder({ name }: { readonly name: string }) {
   const keeper = shown.keepers.find((entry) => entry.name === name)
   if (!keeper) return html`<p>${say('모델 설정에서 이 Keeper를 찾지 못했습니다.', 'The model settings do not list this Keeper.')}</p>`
   if (shown.orders.length === 0) {
-    if (keeper.outsideOrders) return html`<${OldWays} />`
+    if (keeper.outsideOrders) return html`<${OldWays} /><${KeeperReason} name=${name} />`
     return html`<p>${say('아직 모델 순서가 없습니다. 모델 화면에서 먼저 만드세요.', 'There is no model order yet. Make one on the Models screen first.')}</p>`
   }
   return html`

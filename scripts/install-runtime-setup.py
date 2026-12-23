@@ -1087,7 +1087,7 @@ class ModelStep:
                       if job['followsDefault'] and job['lacks'] == 'ABLE_ACCOUNT']
             if undone:
                 print(terminal_text(' and '.join(self.names(self.first_calls())) + ' cannot ' + ', or '.join(undone)
-                                    + '. Claude Code or an API model can.'), file=sys.stderr)
+                                    + '.'), file=sys.stderr)
             print('Change this any time on the Models screen.', file=sys.stderr)
         return works
 

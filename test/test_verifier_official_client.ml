@@ -75,20 +75,20 @@ for line in sys.stdin:
   Unix.chmod path 0o700;
   path, capture
 
-let runtime_config ?(protocol = "claude-code") ?(service = "claude-code") command = Printf.sprintf {|
+let runtime_config command = Printf.sprintf {|
 [providers.official]
-protocol = %S
+protocol = "claude-code"
 command = %S
 max-concurrent = 2
 [runtime]
 default = "main"
 [runtime.orders.main]
-steps = [{ service = %S, model = "verifier-fixture", accounts = ["official"] }]
-[runtime.services.%s.models.verifier-fixture]
+steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["official"] }]
+[runtime.services.claude-code.models.verifier-fixture]
 max-context = 400000
-[runtime.services.%s.models.verifier-fixture.capabilities]
+[runtime.services.claude-code.models.verifier-fixture.capabilities]
 supports-image-input = true
-|} protocol command service service service
+|} command
 
 (* The review lane names the account whose client it starts. *)
 let verifier_lane = {|
@@ -261,8 +261,8 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
     (String.starts_with ~prefix:managed (member "system_prompt" invocation |> Yojson.Safe.Util.to_string));
   let client_root = member "cwd" invocation |> Yojson.Safe.Util.to_string in
   check bool "client does not run in workspace" false (String.equal root client_root);
-  if not owned then
-    check bool "private session root reclaimed after terminal result" false (Sys.file_exists client_root);
+  check bool "the client's folder is reclaimed after the terminal result" false
+    (Sys.file_exists client_root);
   (* #36066 refuses a keeper with no keepers/<name>.toml. The reviewer is
      program-defined: its posture reaches the host as a value and the host
      reads no declaration, so the review root holds no TOML at launch. *)
@@ -326,11 +326,10 @@ steps = [{ service = "claude-code", model = "verifier-fixture", accounts = ["for
       check bool "a review saves no session" true (List.mem "--no-session-persistence" argv);
       check bool "a review resumes no session" false
         (List.exists (String.starts_with ~prefix:"--resume") argv)) invocations;
-    (* An owner keeps its session root, so neither directory is reclaimed. *)
-    if not owned then
-      List.iter (fun row ->
-        check bool "every client directory reclaimed" false
-          (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
+    (* An owner keeps its session root, not the folder its client ran in. *)
+    List.iter (fun row ->
+      check bool "every client directory reclaimed" false
+        (Sys.file_exists (member "cwd" row |> Yojson.Safe.Util.to_string))) invocations)
 
 let test_unsafe_slots_refused_before_spawn () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -359,8 +358,7 @@ let test_unsafe_slots_refused_before_spawn () =
       else scan (offset + 1)
     in scan 0 in
   let cases =
-    [ "Codex", runtime_config ~protocol:"codex-app-server" ~service:"codex" command, "official.verifier-fixture"
-    ; "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
+    [ "disabled tools", runtime_config_without_tools command, "official.verifier-fixture"
     ; "unsupported media", replace "supports-image-input = true" "supports-image-input = false" (runtime_config command), "official.verifier-fixture"
     ; "missing runtime", runtime_config command, "missing.runtime"
     ; "lane", runtime_config command ^ "\n[runtime.orders.verifier_lane]\nsteps = [{ service = \"claude-code\", model = \"verifier-fixture\", accounts = [\"official\"] }]\n", "verifier_lane"

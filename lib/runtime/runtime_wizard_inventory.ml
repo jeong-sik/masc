@@ -308,7 +308,7 @@ let account_scope (provider : Runtime_schema.provider) =
            Some
              (match provider.acp with
               | Some opts ->
-                Runtime_quota_window.scope_of_acp_driver ~driver:opts.driver
+                Runtime_quota_window.scope_of_acp_client ~driver:opts.driver ~strip_env:opts.strip_env
               | None ->
                 Runtime_quota_window.scope_of_provider_row ~provider_id:provider.id))
   | Chat_completions_api | Messages_api | Ollama_api | Gemini_api | Vertex_gemini_api -> None

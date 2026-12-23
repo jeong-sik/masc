@@ -94,6 +94,10 @@ val writer_label : writer -> string
     [stranger], [bot], [web], [addon_outside], [workspace_file], [unknown].
     The [writer] field of a read result carries it (§3.9). *)
 
+val identity_kind : identity -> string
+(** The [kind] of {!identity_to_json}: where the text came from, without whose
+    it is. *)
+
 val identity_to_json : identity -> Yojson.Safe.t
 (** The stored form of an identity: an object whose [kind] names the
     constructor ([slack_account], [discord_account], [masc_person],

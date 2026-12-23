@@ -7,15 +7,12 @@
     to that cell only after commit, under the queue owner lock. No coupling to
     the central registry Atomic state primitive. *)
 
-let notify_waiting_inventory ~base_path name =
-  Keeper_waiting_inventory_broadcast.changed
-    ~base_path
-    ~keeper_name:name
-    ~source:Event_queue
+let notify_waiting_inventory name =
+  Keeper_waiting_inventory_broadcast.changed ~keeper_name:name ~source:Event_queue
 ;;
 
 let notify_pending ~base_path name =
-  notify_waiting_inventory ~base_path name;
+  notify_waiting_inventory name;
   Keeper_working_context_signal.changed ~base_path ~keeper_name:name
 ;;
 
@@ -266,7 +263,7 @@ let enqueue_for_entry (entry : Keeper_registry.registry_entry) stimulus =
         Keeper_event_queue_persistence.update_checked_for_owner entry.event_queue_owner
           ~after_commit:(fun pending ->
             Keeper_event_queue_cells.publish_for_base_path ~base_path name pending;
-            notify_waiting_inventory ~base_path:entry.base_path name;
+            notify_waiting_inventory name;
             Keeper_working_context_signal.changed_for_entry entry)
           (enqueue_if_missing stimulus))
   in

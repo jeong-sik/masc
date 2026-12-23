@@ -33,7 +33,6 @@ val of_failure : Keeper_turn_driver.patch_walk_failure -> string Patch_walk_laws
     refusal is:
     - native tools that cannot be turned off;
     - a model or a binding that cannot carry the walk's declared lookups;
-    - a client that keeps its sessions in the server's home;
     - an account refusal that was decided. The lane stops at it and calls no
       later candidate, and does not report one that was waiting behind it, so
       a walk that ends this way is refused even if such a candidate could have

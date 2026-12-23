@@ -12,27 +12,45 @@ type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
 
-type human_review =
+type review_answer =
+  | Answered_by_person of string
+  | Answered_by_judge
+
+type review =
   { reviewed_entry : pending_approval
-  ; reviewer : string
+  ; answer : review_answer
   ; reviewed_sequence : int
   }
 
-let human_reviewer ~source ~created_by ~remember_rule =
-  match source, created_by with
-  | Human_operator, Some reviewer when not remember_rule && String.trim reviewer <> "" ->
-    Some reviewer
-  | (Human_operator | Always_allowed | Auto_judge), (Some _ | None) -> None
+let review_answer ~operation ~source ~created_by ~remember_rule =
+  match Keeper_gate_types.scoped_review operation with
+  | None -> None
+  | Some _ when remember_rule -> None
+  | Some who ->
+    (match who, source, created_by with
+     | (Keeper_gate_types.Person_only | Keeper_gate_types.Judge_first), Human_operator, Some reviewer
+       when String.trim reviewer <> "" ->
+       Some (Answered_by_person reviewer)
+     | Keeper_gate_types.Judge_first, Auto_judge, Some _ -> Some Answered_by_judge
+     | Keeper_gate_types.Judge_first, Auto_judge, None
+     | Keeper_gate_types.Person_only, Auto_judge, (Some _ | None)
+     | (Keeper_gate_types.Person_only | Keeper_gate_types.Judge_first), (Human_operator | Always_allowed), (Some _ | None) ->
+       None)
 ;;
 
-let human_review (delivery : persisted_delivery) =
+let review_of_delivery (delivery : persisted_delivery) =
   let entry = delivery.entry in
-  if not (Keeper_gate_types.requires_human entry.tool_name) then None
-  else
-    human_reviewer ~source:delivery.source ~created_by:delivery.created_by
-      ~remember_rule:delivery.remember_rule
-    |> Option.map (fun reviewer ->
-         { reviewed_entry = entry; reviewer; reviewed_sequence = delivery.resolution_sequence })
+  review_answer ~operation:entry.tool_name ~source:delivery.source
+    ~created_by:delivery.created_by ~remember_rule:delivery.remember_rule
+  |> Option.map (fun answer ->
+       { reviewed_entry = entry; answer; reviewed_sequence = delivery.resolution_sequence })
+;;
+
+let same_answer left right =
+  match left, right with
+  | Answered_by_person left, Answered_by_person right -> String.equal left right
+  | Answered_by_judge, Answered_by_judge -> true
+  | Answered_by_person _, Answered_by_judge | Answered_by_judge, Answered_by_person _ -> false
 ;;
 
 let grant_workspace_mismatch ~base_path approval_id stored_base_path =
@@ -99,11 +117,11 @@ let review_on_route ~base_path ~id ~keeper_name ~channel ~spent =
     | Ok (Approved_delivery_unconsumed delivery | Approved_delivery_consumed delivery) ->
       if String.equal keeper_name delivery.entry.keeper_name
          && Keeper_continuation_channel.same_route channel delivery.entry.continuation_channel
-      then Ok (human_review delivery)
+      then Ok (review_of_delivery delivery)
       else Ok None)
 ;;
 
-let approved_human_review ~base_path ~id ~keeper_name ~channel =
+let approved_review ~base_path ~id ~keeper_name ~channel =
   review_on_route ~base_path ~id ~keeper_name ~channel ~spent:false
 ;;
 
@@ -244,20 +262,20 @@ let record_consumed_resolution_replay ~base_path ~id ~outcome =
    Revalidate its identity in the same critical section as consumption. *)
 let matches_review review (delivery : persisted_delivery) =
   match review with
-  | None -> not (Keeper_gate_types.requires_human delivery.entry.tool_name)
+  | None -> not (Keeper_gate_types.is_scoped_review delivery.entry.tool_name)
   | Some review ->
-    (match human_review delivery with
+    (match review_of_delivery delivery with
      | None -> false
      | Some current ->
        current.reviewed_sequence = review.reviewed_sequence
-       && String.equal current.reviewer review.reviewer
+       && same_answer current.answer review.answer
        && Keeper_continuation_channel.same_route current.reviewed_entry.continuation_channel
             review.reviewed_entry.continuation_channel)
 ;;
 
 (* A reviewer check can yield to a wake or to another request for review.
    Publish only the outstanding work observed after that check. *)
-let human_wait_id review =
+let review_wait_id review =
   let entry = review.reviewed_entry in
   let base_path = entry.audit_base_path in
   with_pending_store_lock (fun () ->
@@ -332,15 +350,15 @@ let consume
 
 let consume_approved_resolution = consume ~review:None
 
-let consume_human_review review =
+let consume_review review =
   let entry = review.reviewed_entry in
   consume ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
     ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name ~input:entry.input
 ;;
 
-let close_human_review ~base_path ~id ~keeper_name ~channel =
+let close_review ~base_path ~id ~keeper_name ~channel =
   match review_on_route ~base_path ~id ~keeper_name ~channel ~spent:true with
   | Error _ as error -> error
   | Ok None -> Ok Consumption_not_matching
-  | Ok (Some review) -> consume_human_review review
+  | Ok (Some review) -> consume_review review
 ;;

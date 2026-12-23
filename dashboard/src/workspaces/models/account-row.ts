@@ -5,9 +5,9 @@ import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/p
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
-import { settingsSectionPath } from '../../routes/paths'
 import { ShellIcon } from '../../shell/icons'
 import { canOrder, setAccount, setAside } from './account-edits'
+import { openConnect } from './connect/opening'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys } from './dragging'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
@@ -87,7 +87,7 @@ function RefusedAt({ at }: { readonly at: number }) {
 export function AccountRow(props: AccountRowProps) {
   const { service, account, place } = props
   const view = useModels()
-  const { stored, now, mayChange, canChange, onNavigate } = view
+  const { stored, now, mayChange, canChange } = view
   const [writes, setWrites] = useState<'name' | 'count' | null>(null)
   const [drop, setDrop] = useState<'before' | 'after' | null>(null)
   const held = dragged.value
@@ -133,7 +133,7 @@ export function AccountRow(props: AccountRowProps) {
         <span className=${account.enabled && account.standing?.state === 'VERIFIED' ? 'sr-only' : 'mdl-account-state'}>
           ${tone === 'bad' && typeof account.accountFactNotedAt === 'number' && html`<${RefusedAt} at=${account.accountFactNotedAt} />${' '}`}
           ${askedOf(service.kind, account)
-            ? html`<button type="button" className="mdl-link" onClick=${() => onNavigate(settingsSectionPath('providers'))}>${state}</button>`
+            ? html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(service.name, account.name)}>${state}</button>`
             : state}
         </span>
         ${mayChange && html`

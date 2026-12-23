@@ -303,31 +303,3 @@ type restart_decision =
 | Restart_resend
 
 val on_restart : receipt -> bool -> restart_decision
-
-type surface_state =
-| Surface_off
-| Surface_asked
-| Surface_session
-| Surface_unasked
-
-val surface_closed : surface_state -> bool
-
-type hook_reply =
-| Hook_allow
-| Hook_deny
-| Hook_silent
-
-val offered_tool_eqb : offered_tool -> offered_tool -> bool
-
-val stage_holds : offered_tool list -> offered_tool -> bool
-
-type 'v call =
-| Call_supplied of offered_tool
-| Call_own of 'v
-
-val walk_hook : offered_tool list -> 'a1 call -> hook_reply
-
-val admits_with :
-  (surface_state -> bool) -> 'a1 list -> ('a1 -> surface_state) -> bool
-
-val admits_walk : 'a1 list -> ('a1 -> surface_state) -> bool

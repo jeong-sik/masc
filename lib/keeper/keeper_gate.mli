@@ -101,21 +101,26 @@ val decide :
   request ->
   decision
 
-type human_authority = Eligible | Ineligible | Unverified
+type review_authority = Eligible | Ineligible | Unverified
 
-type human_refusal =
+type review_refusal =
   | Wrong_operation
   | Approval_not_applicable
   | Authority_changed
   | Authority_unverified
 
-val decide_human :
+val decide_review :
   ?cycle_grant:cycle_grant ->
-  authorize:(reviewer:string -> approved_input:Yojson.Safe.t -> human_authority) ->
+  authorize:
+    (answer:Keeper_approval_queue_grant.review_answer ->
+     approved_input:Yojson.Safe.t ->
+     review_authority) ->
   request ->
-  (decision, human_refusal) result
-(** Only for {!outside_text_gate_operation}. With no grant, park a request
-    for one human decision, including under Always Allow or Auto Judge.
+  (decision, review_refusal) result
+(** Only for a {!Keeper_gate_types.scoped_review}. With no grant, park a
+    request for one decision, under every Gate mode. {!Judge_first} asks the
+    Auto Judge and leaves the row to a person when the judge cannot decide;
+    {!Person_only} waits for a person.
     Resubmission checks a matching unspent decision outside the queue lock.
     [Unverified] leaves an unspent decision available and returns
     [Authority_unverified] without asking again. Only [Ineligible] makes
@@ -125,7 +130,7 @@ val decide_human :
     An explicitly unrouted request is refused. With a grant, bind the
     original Keeper, workspace and exact continuation
     route, then ask [authorize] to compare the approved call, effect, writers,
-    principal and reviewer with the live request. The callback runs outside
+    principal and answer with the live request. The callback runs outside
     locks before consumption and immediately before returning the effect.
     A refusal never creates another request. A grant spent before the second
     check stays spent even if that check refuses or cannot verify the effect. *)
@@ -178,9 +183,9 @@ val standing : keeper_always_allow:bool -> request -> standing
     released-recovery-required, restart-quarantined, and quarantined entries
     never enter automatic restart recovery. Failed judgments are never retried
     merely because a process restarted. An entry the judge may not take
-    ({!Keeper_gate_auto_judge_queue.judge_takes}: its own Gate lane or the
-    workspace lane is not in [Auto_judge]) is not a candidate: a person decides
-    it, even when its judgment was produced before the lane changed. Every
+    ({!Keeper_gate_auto_judge_queue.judge_takes}: the modes leave it to a
+    person) is not a candidate: a person decides it, even when its judgment was
+    produced before the mode changed. Every
     recovery candidate id has an explicit started, finalized, skipped, or
     failed outcome. *)
 val resume_persisted_auto_judges :

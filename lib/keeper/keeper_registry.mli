@@ -17,15 +17,10 @@ open Keeper_meta_contract
     [Keeper_registry.packed_turn_phase] etc. unchanged. *)
 include module type of struct include Keeper_registry_types end
 
-type state_change =
-  | Lifecycle_phase_changed
-  | Failure_reason_changed
-  | Membership_changed
-
-val install_state_change_observer : (base_path:string -> state_change -> unit) -> unit
+val install_state_change_observer : (base_path:string -> unit) -> unit
 (** Install the process-wide non-yielding observer called after a committed
-    lifecycle phase transition, a failure reason change via an entry update,
-    or a registry membership installation or removal.
+    lifecycle phase transition, or a registry membership installation or
+    removal.
     The path is the committed entry's canonical workspace. Observer failures
     are logged and do not roll back the committed change; Eio cancellation
     propagates after the commit. *)

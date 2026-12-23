@@ -67,6 +67,7 @@ export const modelsScreenQueryNode = graphql`
           enabled
           billing
           login
+          loginCommand
           sameLoginAs
           standing {
             state

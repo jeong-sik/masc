@@ -33,8 +33,7 @@ let notify_waiting_approval ~source (entry : pending_approval) =
   let report exn =
     Log.Keeper.warn "approval waiting inventory notification failed keeper=%s: %s"
       entry.keeper_name (Printexc.to_string exn) in
-  match Keeper_waiting_inventory_broadcast.changed
-          ~base_path:entry.audit_base_path ~keeper_name:entry.keeper_name ~source with
+  match Keeper_waiting_inventory_broadcast.changed ~keeper_name:entry.keeper_name ~source with
   | () -> ()
   | exception (Eio.Cancel.Cancelled _ as exn) ->
     (* The queue is already committed. A subscriber's own cancellation is

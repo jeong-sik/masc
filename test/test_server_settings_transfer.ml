@@ -1364,6 +1364,32 @@ let test_secrets () =
                    | Plan.Starts_at_once
                    | Plan.Already_registered -> false)
                  row.notes));
+      let apply (row : Plan.row) =
+        Apply.apply
+          ~config
+          ~agent:"operator"
+          ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+          ~bundled_skills:[]
+          bundle
+          [ { Apply.item = row.item
+            ; name = Bundle.Document_name.to_string row.name
+            ; seen = row.seen
+            }
+          ]
+        |> List.map outcome_word
+      in
+      let edited = runtime ^ "# edited here\n" in
+      put second.config_root "runtime.toml" edited;
+      Alcotest.check names "an edit after the preview is left alone" [ "conflict" ] (apply row);
+      Alcotest.(check string)
+        "with the edit in it"
+        edited
+        (read second.config_root "runtime.toml");
+      Alcotest.check names "runtime.toml is saved" [ "written" ] (apply (runtime_row ()));
+      Alcotest.(check string)
+        "and the same file again has nothing left to write"
+        "same"
+        (standing_word (runtime_row ()));
       let token = "fixture-discord-token" in
       put
         second.config_root

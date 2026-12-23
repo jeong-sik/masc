@@ -1809,39 +1809,22 @@ let test_runtime_route_writer_updates_default () =
       (Runtime.get_default_runtime_id ()))
 ;;
 
-(* [judges] is whether the selected runtime can judge a completion review.
-   verifier_exact dispatches each of its slots as a judge, so setup leaves that
-   lane alone when the selection cannot: writing it would provision a judge
-   that refuses every review, and a lane with neither transport is a
-   publication error (#37179). Every other lane still takes the selection. *)
-let check_first_run_lanes path runtime_id ~judges =
+(* Setup points each internal lane MASC needs at the selected runtime. That a
+   selection which cannot judge is left out of verifier_exact is
+   test_verifier_exact_lane's. *)
+let check_first_run_lanes path runtime_id =
   match Runtime_toml.parse_string (read_file path) with
   | Error _ -> Alcotest.fail "first-run configuration must parse"
   | Ok config ->
     Alcotest.(check (option string)) "selected default" (Some runtime_id) config.default_runtime_id;
     List.iter (fun exact_lane ->
       let id = Standalone_lane.to_id exact_lane in
-      let is_verifier =
-        match exact_lane with
-        | Runtime.Verifier -> true
-        | Runtime.Librarian | Runtime.Hitl_auto_judge | Runtime.Board_attention
-        | Runtime.Candle_appraiser | Runtime.Librarian_memory
-        | Runtime.Workspace_memory_curator -> false
-      in
-      let expected = if is_verifier && not judges then None else Some [ runtime_id ] in
       match
         List.find_opt (fun (lane : Runtime_schema.exact_output_lane_decl) -> String.equal (Runtime_schema.exact_lane_key lane.owner) id)
-          config.exact_output_lane_decls,
-        expected
+          config.exact_output_lane_decls
       with
-      | None, None -> ()
-      | Some lane, None ->
-        Alcotest.failf
-          "%s must not be provisioned for a selection that cannot judge (slots=[%s])"
-          id (String.concat ", " lane.slot_ids)
-      | None, Some _ -> Alcotest.failf "missing first-run lane %s" id
-      | Some lane, Some expected ->
-        Alcotest.(check (list string)) (id ^ " slots") expected lane.slot_ids)
+      | None -> Alcotest.failf "missing first-run lane %s" id
+      | Some lane -> Alcotest.(check (list string)) (id ^ " slots") [ runtime_id ] lane.slot_ids)
       (List.filter
          (function
            | Runtime.Candle_appraiser | Runtime.Librarian_memory
@@ -1866,7 +1849,7 @@ let test_first_run_runtime_binds_supporting_lanes () =
     (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"openai.gpt" () with
      | Ok _ -> ()
      | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~judges:true;
+    check_first_run_lanes path "openai.gpt";
     let before = read_file path in
     (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"missing.runtime" () with
      | Error _ -> ()
@@ -1979,6 +1962,7 @@ command = "codex"
 
 [models.codex]
 api-name = "gpt-5.6-sol"
+tools-support = true
 max-context = 400000
 
 [codex.codex]
@@ -1998,7 +1982,7 @@ let test_first_run_cli_runtime_binds_supporting_lanes () =
       (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"codex.codex" () with
        | Ok _ -> ()
        | Error detail -> Alcotest.fail detail);
-      check_first_run_lanes path "codex.codex" ~judges:false;
+      check_first_run_lanes path "codex.codex";
       (* This is the offline first-run writer. The runtime registry is a
          server-bootstrap publication, not a side effect of saving a file.
          test_verifier_official_client exercises that publication through the
@@ -2069,7 +2053,7 @@ enabled = false
     let candidates = [ "openai.gpt"; "codex.codex"; "runpod_mtp.qwen" ] in
     (match select [ "codex.codex"; "runpod_mtp.qwen" ] with
      | Ok _ -> () | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~judges:true;
+    check_first_run_lanes path "openai.gpt";
     (match Runtime.resolve_assignment "openai.gpt" with
      | `Lane lane -> Alcotest.(check (list string)) "mixed transport order" candidates
          (Runtime_lane.ordered_candidates lane)

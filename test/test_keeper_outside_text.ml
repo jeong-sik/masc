@@ -15,7 +15,7 @@ let identity_tool_index = Keeper_identity_tool_index.empty
 let ok = function Ok x -> x | Error detail -> fail detail
 
 let with_session ?(source = fun _ -> None) ?(persist = false)
-      ?(writers = {|"web", "bot", "guest"|}) run =
+      ?(writers = {|"web", "bot", "guest"|}) ?(mode = Keeper_gate_mode.Manual) run =
   Eio_main.run @@ fun env ->
   let restore = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
@@ -25,6 +25,7 @@ let with_session ?(source = fun _ -> None) ?(persist = false)
   F.with_fixture ~operator_keepers:[keeper_name] @@ fun installation ->
   let base_path = installation.base_path in
   let config = Workspace.default_config base_path in
+  ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode));
   let meta = ok (Masc_test_deps.meta_of_json_fixture
     (`Assoc ["name", `String keeper_name; "trace_id", `String "review-trace"])) in
   if persist then ok (Keeper_meta_store.replace_snapshot config meta);
@@ -126,6 +127,52 @@ let test_conversation_older_than_its_record () =
   | Ask _ -> ()
   | Reject detail -> fail detail
   | Run -> fail "a row that names unknown must ask"
+;;
+
+let set_mode (installation : F.t) mode =
+  let config = Workspace.default_config installation.base_path in
+  ignore (ok (Keeper_gate_mode.set config ~actor:"test" mode))
+;;
+
+(* Always Allow answers ordinary work. A row still asks there, and the judge
+   answers it. *)
+let test_mode_chooses_who_answers () =
+  with_session ~mode:Keeper_gate_mode.Always_allow
+  @@ fun ~clock:_ ~installation ~turn ~restart:_ ~place ~write:_ ->
+  let ask () =
+    match Outside.check turn ~identity_tool_index ~tool_name ~input with
+    | Ask review -> review
+    | Reject detail -> fail detail
+    | Run -> fail "a selected writer must ask"
+  in
+  ok (Record.enter place [L.Web_domain "docs.example.org"]);
+  check bool "the judge answers" true (Outside.answerer (ask ()) = L.Asks_judge);
+  set_mode installation Keeper_gate_mode.Manual;
+  check bool "Manual leaves a person" true (Outside.answerer (ask ()) = L.Asks_person);
+  set_mode installation Keeper_gate_mode.Auto_judge;
+  check bool "Auto Judge asks the judge" true (Outside.answerer (ask ()) = L.Asks_judge);
+  (* This Keeper has no Slack app, so the account's standing is not read. *)
+  ok (Record.enter place [L.Slack_account (Some "T_ELSEWHERE", "U_ELSEWHERE")]);
+  check bool "an account that could not be read leaves a person" true
+    (Outside.answerer (ask ()) = L.Asks_person)
+;;
+
+(* A row that names neither unknown nor the account still asks: the account
+   may be one the row names. *)
+let test_unread_account_asks () =
+  with_session @@ fun ~clock:_ ~installation:_ ~turn ~restart:_ ~place ~write:_ ->
+  let asks label writer expected =
+    ok (Record.enter place [writer]);
+    let asked =
+      match Outside.check turn ~identity_tool_index ~tool_name ~input with
+      | Ask _ -> true
+      | Run -> false
+      | Reject detail -> fail detail
+    in
+    check bool label expected asked
+  in
+  asks "text whose writer nobody recorded" L.Unknown_writer false;
+  asks "a Slack account without a workspace" (L.Slack_account (None, "U_ELSEWHERE")) true
 ;;
 
 let check_chat_question ?(before_request = fun call -> call ())
@@ -397,6 +444,17 @@ let test_slack_sender () =
     (Outside.accepts review (L.Masc_person installation.worker_user_id));
   check bool "the guest cannot approve the request" false
     (Outside.accepts review (L.Slack_account (Some team, user)));
+  (* The judge never answers for a session a guest wrote in, whoever opened
+     the turn. *)
+  set_mode installation Keeper_gate_mode.Auto_judge;
+  List.iter
+    (fun (label, turn) ->
+      match Outside.check turn ~identity_tool_index ~tool_name ~input with
+      | Ask review -> check bool label true (Outside.answerer review = L.Asks_person)
+      | Reject detail -> fail detail
+      | Run -> fail "a guest's text must ask")
+    [ "the guest's own turn", turn; "a later turn", restart ~continuation:None () ];
+  set_mode installation Keeper_gate_mode.Manual;
   let on_check = ref Fun.id in
   let observed_origin route =
     match Gate.origin_of_channel ~keeper_name route with
@@ -700,6 +758,60 @@ let test_approved_review_waits_for_accounts ~resuming () =
   check bool "the original grant is spent once" true (state () = Result_row.Resolution_consumed)
 ;;
 
+(* In a chat, a call the judge answers is not offered to the person first. It
+   goes on to the Gate queue, and runs there once the judge approved it. *)
+let test_judge_releases_a_chat_call () =
+  with_session ~persist:true ~mode:Keeper_gate_mode.Always_allow
+  @@ fun ~clock ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
+  let module Queue = Keeper_approval_queue in
+  let module Rules = Keeper_approval_queue_rules_types in
+  let base_path = installation.base_path in
+  Fun.protect ~finally:Queue.For_testing.reset_runtime_state @@ fun () ->
+  Queue.For_testing.reset_runtime_state ();
+  ignore (Queue.install_persistence ~base_path
+          |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
+  ok (Record.enter place [L.Web_domain "news.example.org"]);
+  let modes = Mode.shared () in
+  let set mode = ignore (ok (Mode.set modes ~base_path ~keeper_name ~actor:"test" mode)) in
+  let before = Mode.resolve modes ~keeper_name in
+  Fun.protect ~finally:(fun () -> set before) @@ fun () ->
+  set Mode.Yolo;
+  let base = Gate.create ~origin:Gate.Non_slack ~registry:(Registry.create ()) ~base_path
+    ~keeper_name ~clock ~timeout_sec:(Some 1.) ~late_approvals:(Keeper_late_approval.create ())
+    ~publish:(fun _ -> fail "nobody is asked in the chat") ~redact_text:Fun.id in
+  let gate = Gate.attach base turn ~identity_tool_index in
+  let event = Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None } in
+  (match gate.pre_tool_use ~identity_tool_index event with
+   | Continue -> ()
+   | _ -> fail "the chat must leave this call to the judge");
+  let ids = ref [] in
+  let run ?cycle_grant () =
+    let on_review review =
+      Outside.gate review ?cycle_grant ~causal_context:None
+        ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) () in
+    Outside.before_call turn ~identity_tool_index ~on_review event
+  in
+  let approve () =
+    let outcome = run () in
+    let id = match outcome, !ids with
+      | Block _, Some id :: _ -> id
+      | _ -> fail "the call waits for the judge" in
+    ignore (Queue.resolve_with_policy ~base_path ~id ~decision:Rules.Decision.Approve
+              ~source:Rules.Auto_judge ~created_by:"auto_judge:run" ()
+            |> Result.map_error Queue.resolve_error_to_string |> ok);
+    let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
+    Keeper_gate.cycle_grant_of_resolution { approval_id = id; channel; decision = Hitl_approved }
+    |> Option.get
+  in
+  let first = approve () in
+  check bool "the judge's answer releases the call" true (run ~cycle_grant:first () = Continue);
+  let second = approve () in
+  set_mode installation Keeper_gate_mode.Manual;
+  match run ~cycle_grant:second () with
+  | Block _ -> ()
+  | _ -> fail "Manual leaves the call to a person even after the judge approved it"
+;;
+
 let test_no_chat () =
   with_session @@ fun ~clock:_ ~(installation : F.t) ~turn ~restart:_ ~place ~write:_ ->
   let base_path = installation.base_path in
@@ -721,14 +833,22 @@ let test_no_chat () =
   in
   held ();
   held ();
+  (* The judge would answer a new question now. The one a person already has
+     stays the only one, so one call never holds two approvals. *)
+  set_mode installation Keeper_gate_mode.Auto_judge;
+  held ();
   match !ids with
-  | [Some a; Some b] -> check string "only one pending call" a b
-  | _ -> fail "the two holds need durable approvals"
+  | [Some a; Some b; Some c] ->
+    check string "only one pending call" a b;
+    check string "a mode change opens no second question" a c
+  | _ -> fail "every hold needs a durable approval"
 ;;
 
 let () =
   run "Keeper approvals for outside text"
     [ "source", [ test_case "fresh record and live rules" `Quick test_policy
+                ; test_case "the Gate mode chooses who answers" `Quick test_mode_chooses_who_answers
+                ; test_case "an account that could not be read asks" `Quick test_unread_account_asks
                 ; test_case "a conversation older than its record follows the row" `Quick
                     test_conversation_older_than_its_record
                 ; test_case "verified operator observation" `Quick test_slack_observation
@@ -746,5 +866,6 @@ let () =
                   (test_approved_review_waits_for_accounts ~resuming:false)
               ; test_case "a wake survives an account outage" `Quick
                   (test_approved_review_waits_for_accounts ~resuming:true)
+              ; test_case "the judge releases a chat call" `Quick test_judge_releases_a_chat_call
               ; test_case "no chat parks the call" `Quick test_no_chat ]
     ]

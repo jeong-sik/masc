@@ -174,7 +174,7 @@ let codex (error : Runtime_codex_app_server.error) : 'rejection Outcome.unanswer
   | Turn_failed { codex_error_info = Some info; _ } -> codex_info info
   | Turn_failed { codex_error_info = None; _ } -> Silent Lost
   | Invalid_config _ | Spawn_refused _ | Reasoning_effort_admission_failed _
-  | Pre_tool_hook_not_in_force _
+  | Thread_not_isolated
   | Account_read_failed _ | Subscription_required _ -> Silent Unavailable
   | Turn_input_write_failed _ | Protocol_error _ | Rpc_error _ | Unsupported_server_request _
   | Stopped_by_host _ | Turn_interrupted | Runtime_shutting_down | Process_exited _

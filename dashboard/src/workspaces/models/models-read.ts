@@ -63,7 +63,7 @@ export function isReadBehind(): boolean {
 }
 
 /** What the Relay store holds. It is asked for over the network only when the store lost a part of it. */
-async function storedSettings(): Promise<ModelSettings | null> {
+export async function storedSettings(): Promise<ModelSettings | null> {
   const held = await fetchQuery<modelsScreenQuery>(
     getRelayEnvironment(), modelsScreenQueryNode, {}, { fetchPolicy: 'store-or-network' },
   ).toPromise()

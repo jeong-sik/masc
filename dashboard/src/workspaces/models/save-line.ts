@@ -8,6 +8,8 @@
  * - When no answer comes the settings are read again, and they say whether it was saved. While they cannot be read either,
  *   nobody knows, and the change stays out until they are.
  *
+ * An account to connect, or a key for one, goes out on it too. Those are not drawn, and nothing here keeps what was sent.
+ *
  * It outlives the screen: a change that is out when the screen closes is still saved, and one that was not says so when
  * the screen opens again.
  */
@@ -19,7 +21,7 @@ import { partsOf, type Edit } from './edit'
 import type { ModelSettings } from './model-types'
 import { heldBy, holdSame, spotOf, type Held, type Part } from './parts'
 import type { Refusal } from './refusals'
-import type { LineServer, UndoChanges } from './save'
+import type { LineServer, SaveAnswer, UndoChanges } from './save'
 
 export type Outcome =
   | { readonly kind: 'saved' }
@@ -47,7 +49,7 @@ export type Out =
    * `isUnheard` when no answer came and the settings cannot be read, so that nobody knows whether it is saved.
    */
   | { readonly kind: 'change'; readonly edit: Edit; readonly on: string | null; readonly isUnheard: boolean }
-  | { readonly kind: 'take_back'; readonly isUnheard: boolean }
+  | { readonly kind: 'take_back' | 'account'; readonly isUnheard: boolean }
   | { readonly kind: 'read_file' }
 
 export interface Unsaved {
@@ -84,6 +86,17 @@ interface Writing {
   readonly wanted: Held
 }
 
+type Failed = Extract<Outcome, { readonly kind: 'failed' }>
+
+/** What came of something that was sent without being drawn. `value` is what the server made of it. */
+export type Done<T, R> =
+  | { readonly kind: 'done'; readonly value: T }
+  | { readonly kind: 'refused'; readonly refusals: readonly R[] }
+  | Failed
+
+/** What the server answers to it. With `failed` it said so itself; `unheard` leaves open whether it was done. */
+export type UndrawnAnswer<T, R> = Done<T, R> | Extract<SaveAnswer, { readonly kind: 'moved_on' | 'turned_down' }> | { readonly kind: 'unheard'; readonly message: string }
+
 export interface SaveLine {
   readonly now: ReadonlySignal<Out | null>
   readonly undo: ReadonlySignal<Undo | null>
@@ -97,12 +110,20 @@ export interface SaveLine {
   takeBack(): Promise<Outcome>
   /** Takes in a settings file that was changed outside MASC. */
   readFile(): Promise<Outcome>
+  /**
+   * Sends an account to connect, or a key for one, once nothing else is out. Only `send` has what it sends, as that can
+   * be a key. It reads off the settings what to send, and is called again when they have moved on. When no answer
+   * comes, `seen` tells from newer settings that it was done all the same.
+   */
+  sendUndrawn<T, R>(
+    send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen?: (settings: ModelSettings) => T | null,
+  ): Promise<Done<T, R>>
   dismissUndo(): void
   dismissUnsaved(): void
   clear(): void
 }
 
-const failed = (message = ''): Extract<Outcome, { readonly kind: 'failed' }> => ({ kind: 'failed', message })
+const failed = (message = ''): Failed => ({ kind: 'failed', message })
 
 /** What the parts have to hold for a change to be sent once more: what they held when the person was told, or pressed. */
 function groundsOf(last: Outcome | null | undefined): readonly Held[] {
@@ -126,13 +147,17 @@ export function createSaveLine(server: LineServer): SaveLine {
   let lastId = 0
   /** Goes up when a session ends. What was out then is nobody's any more. */
   let session = 0
+  /** The last thing that went out, to its end. */
+  let running: Promise<unknown> = Promise.resolve()
 
-  async function alone(out: Out, act: (isOver: () => boolean) => Promise<Written>, settle: (written: Written) => void): Promise<Written> {
+  async function alone<W>(out: Out, act: (isOver: () => boolean) => Promise<W | Failed>, settle: (written: W | Failed) => void): Promise<W | Failed> {
     if (now.peek() !== null) return failed()
     const mine = session
     const isOver = () => mine !== session
     now.value = out
-    const written = await act(isOver).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
+    const acting = act(isOver).catch((error: unknown) => failed(error instanceof Error ? error.message : String(error)))
+    running = acting
+    const written = await acting
     if (isOver()) return written
     settle(written)
     now.value = null
@@ -219,6 +244,37 @@ export function createSaveLine(server: LineServer): SaveLine {
     }
   }
 
+  async function untilDone<T, R>(
+    isOver: () => boolean, send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null,
+  ): Promise<Done<T, R>> {
+    let settings = await server.stored()
+    for (;;) {
+      if (settings === null || isOver() || isFileChanged(settings)) return failed()
+      const answer = await send(settings)
+      switch (answer.kind) {
+        case 'refused':
+          return answer
+        case 'done':
+        case 'failed':
+          await server.reread()
+          return answer
+        case 'unheard': {
+          const { read, wasUnheard } = await readBack(isOver)
+          // The settings of a later session say nothing of what was sent in this one.
+          const value = isOver() ? null : seen(read)
+          return value === null ? failed(wasUnheard ? '' : answer.message) : { kind: 'done', value }
+        }
+        case 'moved_on':
+        case 'turned_down': {
+          const read = await server.reread()
+          // Sent on the same revision, it would only be answered the same way.
+          if (read === null || read.revision === settings.revision) return failed(answer.kind === 'turned_down' ? answer.message : '')
+          settings = read
+        }
+      }
+    }
+  }
+
   return {
     now,
     undo,
@@ -256,6 +312,17 @@ export function createSaveLine(server: LineServer): SaveLine {
       })
     },
     readFile: () => alone({ kind: 'read_file' }, takeInFile, () => {}),
+    async sendUndrawn<T, R>(send: (settings: ModelSettings) => Promise<UndrawnAnswer<T, R>>, seen: (settings: ModelSettings) => T | null = () => null) {
+      const mine = session
+      while (now.peek() !== null) await running
+      // It was given in a session that is over by now, and is sent in no other.
+      if (mine !== session) return failed()
+      return alone<Done<T, R>>({ kind: 'account', isUnheard: false }, (isOver) => untilDone(isOver, send, seen), (done) => {
+        if (done.kind !== 'done') return
+        unsaved.value = null
+        undo.value = null
+      })
+    },
     dismissUndo() {
       undo.value = null
     },

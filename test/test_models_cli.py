@@ -185,21 +185,25 @@ class Commands(unittest.TestCase):
         self.settings.write_text('''[runtime]
 default = "main"
 
-[providers.codex]
-protocol = "codex-app-server"
-command = "codex"
-max-concurrent = 2
+[providers.own]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+exact-body-timeout-s = 60.0
+
+[runtime.services.own.models.tiny]
+max-context = 65536
+tools-support = true
 
 [runtime.orders.main]
-steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
+steps = [{ service = "own", model = "tiny" }]
 ''')
-        alone = lacks()
-        self.assertEqual((alone['verifier_exact'], alone['board_attention_exact']), ('ABLE_ACCOUNT', None))
+        # A server MASC knows nothing of answers Keepers and does no job.
+        self.assertEqual(lacks()['verifier_exact'], 'ABLE_ACCOUNT')
         [glm] = [row['suggested'] for row in self.found()['services'] if row['service'] == 'glm-coding']
-        codex = self.written()['runtime']['orders']['main']['steps'][0]
+        own = self.written()['runtime']['orders']['main']['steps'][0]
         self.connect([dict(service='glm-coding', **{'with': dict(variable='ZAI_API_KEY')})],
                      [dict(change='set_order', order='main', max_context=None,
-                           steps=[codex, dict(service='glm-coding', model=glm['model'])])])
+                           steps=[own, dict(service='glm-coding', model=glm['model'])])])
         self.assertEqual(lacks()['verifier_exact'], None)
 
     def test_accounts_are_connected_ordered_and_asked(self):

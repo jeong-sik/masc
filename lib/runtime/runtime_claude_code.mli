@@ -121,7 +121,9 @@ type image_input = Runtime_official_client_tool.image_input =
   ; base64_data : string
   }
 
-(** How a launch meets its session. *)
+(** How a launch meets its session. A caller that names none gets
+    [Start_unsaved]: only one that will resume the session leaves a transcript
+    in the account home. *)
 type session_mode =
   | Start
       (** A new session, which the client saves as a transcript in the

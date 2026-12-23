@@ -1,6 +1,7 @@
 type t = Optional | Required
 type reason = Model_tools_disabled | Binding_tools_unsupported | No_tools_supplied
   | Native_tools_cannot_be_disabled
+  | Installed_client_keeps_native_tools of string
 [@@deriving yojson]
 type failure = { runtime_id : string; reason : reason } [@@deriving yojson]
 type Agent_core.Error.carrier += Required_tools_unavailable of failure
@@ -25,7 +26,8 @@ let to_core_error failure =
     | Model_tools_disabled -> "resolved model does not support tools"
     | Binding_tools_unsupported -> "materialized provider binding does not support inline tools"
     | No_tools_supplied -> "this execution owner was given no tools"
-    | Native_tools_cannot_be_disabled -> "this execution owner cannot disable built-in tools" in
+    | Native_tools_cannot_be_disabled -> "this execution owner cannot disable built-in tools"
+    | Installed_client_keeps_native_tools detail -> detail in
   Agent_core.Error.Internal_carried
     {message=Printf.sprintf "runtime %s cannot satisfy required tools: %s" failure.runtime_id reason;
      carrier=Required_tools_unavailable failure}

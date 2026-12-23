@@ -88,3 +88,10 @@ Print Assumptions only_reviewed_live_waiters_can_claim.
 Print Assumptions a_replacement_waiter_is_never_taken.
 Print Assumptions a_late_answer_cannot_take_a_waiter.
 Print Assumptions verification_preserves_the_question.
+
+Print Assumptions no_question_iff_run.
+Print Assumptions an_unread_account_is_left_to_a_person.
+Print Assumptions a_guest_is_left_to_a_person.
+Print Assumptions the_judge_needs_readable_state.
+Print Assumptions more_writers_never_relax_the_answerer.
+Print Assumptions more_rows_never_relax_the_answerer.

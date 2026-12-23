@@ -919,7 +919,7 @@ let rec dispatch_event_with_audit_internal
               ; "to_phase", Keeper_state_machine.phase_to_string tr.new_phase
               ]
             ();
-          notify_state_change_observer ~base_path:entry.base_path Lifecycle_phase_changed;
+          notify_state_change_observer ~base_path:entry.base_path;
           (* Broadcast phase transition to SSE subscribers *)
           (try
              Option.iter

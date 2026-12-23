@@ -964,41 +964,8 @@ steps = [{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }
     (job_of settings "verifier_exact" |> member "answersNow")
 ;;
 
-(* Codex runs its own tools, and a judge must not. No save writes it as one, and
-   a server that finds it in the file goes past the step. *)
-let test_a_model_that_cannot_judge_answers_no_review () =
-  with_jobs
-    ~text:
-      (settings_with_jobs
-       ^ {|
-[providers.coder]
-display-name = "Coder"
-protocol = "codex-app-server"
-command = "/usr/bin/true"
-account-home = "/nowhere/coder"
-max-concurrent = 1
-
-[runtime.exact_output_lanes.candle_appraiser]
-steps = [{ service = "codex", model = "gpt-6.2-sol" }]
-
-[runtime.exact_output_lanes.verifier_exact]
-steps = [{ service = "codex", model = "gpt-6.2-sol" }]
-|})
-  @@ fun config ->
-  let settings = settings config in
-  check json "it does another job" (position "coder" "coder.gpt-6.2-sol")
-    (job_of settings "candle_appraiser" |> member "answersNow");
-  let review = job_of settings "verifier_exact" in
-  check bool "the step says why it does not judge" true
-    (review |> member "steps" |> index 0 |> member "refusal" <> `Null);
-  check json "nobody judges" `Null (member "answersNow" review);
-  check json "and waiting brings nobody" `Null (member "resumesAt" review);
-  check json "since none of its accounts can" (`String "ABLE_ACCOUNT") (member "lacks" review)
-;;
-
-(* The same in a file that says nothing of jobs: a new operator with this one
-   subscription, and one with a server of their own that the catalog does not
-   know. *)
+(* A file that says nothing of jobs: a new operator with a server of their own
+   that the catalog does not know, and one with a Codex subscription. *)
 let test_a_job_nobody_of_the_default_order_can_do () =
   (with_jobs
     ~text:
@@ -1052,8 +1019,8 @@ steps = [{ service = "codex", model = "gpt-6.2-sol" }]
   let job = job_of (settings config) in
   check json "the order does a job" (position "coder" "coder.gpt-6.2-sol")
     (job "librarian_exact" |> member "answersNow");
-  check json "and has nobody for a review" (`String "ABLE_ACCOUNT")
-    (job "verifier_exact" |> member "lacks");
+  check json "and a review" (position "coder" "coder.gpt-6.2-sol")
+    (job "verifier_exact" |> member "answersNow");
   check json "a job that needs a limit asks for it" (`String "OUTPUT_LIMIT")
     (job "librarian_memory" |> member "lacks");
   match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
@@ -1492,10 +1459,6 @@ let () =
             "a job waits for the time a provider stated"
             `Quick
             test_a_job_waits_for_the_time_a_provider_stated
-        ; test_case
-            "a model that cannot judge answers no review"
-            `Quick
-            test_a_model_that_cannot_judge_answers_no_review
         ; test_case "a job nobody of the default order can do" `Quick
             test_a_job_nobody_of_the_default_order_can_do
         ; test_case

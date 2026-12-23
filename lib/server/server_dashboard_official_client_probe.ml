@@ -80,8 +80,8 @@ let codex_failure_status = function
     "protocol_error"
   | Turn_input_write_failed _
   | Reasoning_effort_admission_failed _
-  (* The probe starts its client without a hook. *)
-  | Pre_tool_hook_not_in_force _
+  (* The probe starts no thread. *)
+  | Thread_not_isolated
   | Context_window_exceeded _ | Turn_failed _ | Turn_interrupted
   | Runtime_shutting_down
   (* The host raises [Stopped_by_host] to abort a repeated tool loop mid-turn,
@@ -123,7 +123,6 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
     ; model = config.model
     ; context_window = Some (Runtime_instance.max_context_of_runtime runtime)
     ; native = Runtime_native_tools.codex_default
-    ; pre_tool_hook = None
     ; developer_instructions = None
     ; (* A probe stays bounded where a turn is not: it answers "can this
          client log in", and an unbounded answer to that is no answer. It

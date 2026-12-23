@@ -114,10 +114,6 @@ val load_history_media :
     [Ok None] when the store holds no such blob. The filesystem I/O is
     offloaded from the Eio domain like {!load_artifact}. *)
 
-val frames_dir : ?base_path:string -> keeper_name:string -> unit -> string
-(** Per-keeper subdirectory for ephemeral screen captures (MSX, DOS, browser)
-    subject to bounded retention/rotation. *)
-
 type stored =
   { handle : Multimodal.Vision_artifact_store.handle
   ; attachment : Attachment_store.meta
@@ -130,7 +126,8 @@ val store_frame
   -> keeper_name:string
   -> string
   -> (stored, string) result
-(** Store a transient lane/browser frame under the bounded frames directory. *)
+(** Store a transient lane/browser frame in {!Attachment_store}, as an
+    [Ephemeral] attachment of this Keeper. *)
 
 val store_kept
   :  ?base_path:string
@@ -139,7 +136,7 @@ val store_kept
   -> (stored, string) result
 (** Store a conversation or successfully analyzed frame without retention
     pruning. A successful analysis promotes verified frame bytes here before
-    returning, so its handle survives frame rotation. *)
+    returning, so its handle outlives the [Ephemeral] copy. *)
 
 (** Candidate identity and requested model come from the call configuration.
     [response_model] is the provider-reported label, not an independently
@@ -286,7 +283,7 @@ val handle_with_outcome
     in tests). Malformed artifact handles are [Policy_rejection], absent artifacts
     are [Workflow_rejection], and read/integrity or promotion failures remain
     [Runtime_failure]. A successful frame analysis first stores the verified
-    image in the kept root, so its returned handle survives frame rotation.
+    image as a kept one, so its returned handle outlives the [Ephemeral] copy.
     Never returns a raw empty success. *)
 
 val vision_store_suffix : string

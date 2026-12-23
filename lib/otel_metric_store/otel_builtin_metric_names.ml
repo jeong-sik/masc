@@ -21,10 +21,6 @@ let metric_telemetry_unified_source_read_failures =
   Otel_metric_store_core.declare_counter "masc_telemetry_unified_source_read_failures_total"
 ;;
 
-let metric_tool_assignment_telemetry_failures =
-  Otel_metric_store_core.declare_counter "masc_tool_assignment_telemetry_failures_total"
-;;
-
 (* Phase 0 exception visibility for [Telemetry_observe]: every swallowed
    non-cancel exception logs and increments this bounded-by-callsite counter. *)
 let metric_telemetry_observe_failures = Otel_metric_store_core.declare_counter "masc_telemetry_observe_failures_total"

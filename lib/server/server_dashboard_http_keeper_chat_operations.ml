@@ -517,6 +517,16 @@ let journal_events_page ~schema ~identity ~extra ~since_seq ~redact_text (page :
     @ extra)
 ;;
 
+let mask_approval_values redaction (page : Keeper_chat_event_log.page) =
+  { page with
+    events =
+      List.map
+        (fun (entry : Keeper_chat_event_log.journaled_event) ->
+           { entry with event = Keeper_chat_events.mask_approval_values redaction entry.event })
+        page.events
+  }
+;;
+
 let chat_events_page ~operation_id ~since_seq ~redact_text page =
   journal_events_page ~schema:"masc.keeper_chat_events.v2"
     ~identity:("operation_id", `String operation_id) ~extra:[] ~since_seq ~redact_text page
@@ -668,7 +678,8 @@ let handle_get ~direct_request_index ~credential_request state request reqd = fu
         | turn_state, Ok page ->
             let body =
               Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-                turn_events_page ~turn_ref ~turn_state ~since_seq ~redact_text page)
+                turn_events_page ~turn_ref ~turn_state ~since_seq ~redact_text
+                  (mask_approval_values redaction page))
             in
             Server_auth.respond_json_value_with_cors request reqd body
         | (Turn_running | Turn_ended), Error error -> respond_error request reqd error))
@@ -718,10 +729,11 @@ let handle_get ~direct_request_index ~credential_request state request reqd = fu
               ~since_seq:query.er_since_seq
               ~start:query.er_start
               ~limit:query.er_limit
-            |> Result.map
-                 (events_page_of_page
-                    ~redact_text:(Keeper_secret_redaction.redact_text redaction)
-                    query))
+            |> Result.map (fun page ->
+                 Result.map (mask_approval_values redaction) page
+                 |> events_page_of_page
+                      ~redact_text:(Keeper_secret_redaction.redact_text redaction)
+                      query))
         with
         | Ok (Ok (served, body)) -> respond_page ~served body
         | Ok (Error error) -> respond_error request reqd error

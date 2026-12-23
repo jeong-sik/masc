@@ -189,6 +189,29 @@ let test_public_journal_copy_redacts_captured_exact_secret () =
   List.iter (fun (position,event) -> assert_private_absent (Ag_ui.chat_event_to_sse ~position event)) frames
 ;;
 
+let test_approval_masks_a_value_that_holds_the_scheme () =
+  with_base @@ fun base_path ->
+  let secret_file = Filename.concat base_path "captured-secret.txt" in
+  let secret = "Bearer abc123def" in
+  Out_channel.with_open_bin secret_file (fun channel -> output_string channel secret);
+  let redaction = R.snapshot_with_additional_secret_files
+      ~redact_identity_scalars:true ~additional_secret_files:[secret_file]
+      ~base_path ~keeper_name:"public" in
+  let command = "run with " ^ secret ^ "; make deploy" in
+  let request = E.Tool_approval_requested
+      { tool_call_id = "call"; approval_id = "approval"; tool_call_name = "Execute"
+      ; args = Yojson.Safe.to_string (`Assoc [ "command", `String command ])
+      ; question = command; because = command } in
+  match E.mask_approval_values redaction request
+        |> E.public_content ~redact_text:(R.redact_text redaction) with
+  | E.Tool_approval_requested { args; question; because; _ } ->
+    let shown = "run with [REDACTED]; make deploy" in
+    check string "arguments" (Yojson.Safe.to_string (`Assoc [ "command", `String shown ])) args;
+    check string "question" shown question;
+    check string "reason" shown because
+  | _ -> fail "the approval became another event"
+;;
+
 let test_legacy_empty_error_has_safe_public_terminal () =
   with_base @@ fun base_path ->
   let journal = L.open_journal ~base_dir:base_path ~keeper_name:"public" ~operation_id:"legacy-operation" () in
@@ -351,6 +374,7 @@ let () =
       test_case "journal errors keep unknown text opaque" `Quick test_legacy_terminal_has_no_inferred_cause;
       test_case "terminal live/replay bytes are safe and identical" `Quick test_public_terminal_is_safe_and_matches_replay;
       test_case "real journal captures exact-secret public copies" `Quick test_public_journal_copy_redacts_captured_exact_secret;
+      test_case "approval masks a value that holds the scheme" `Quick test_approval_masks_a_value_that_holds_the_scheme;
       test_case "legacy empty error preserves a safe terminal fact" `Quick test_legacy_empty_error_has_safe_public_terminal;
       test_case "protocol error retains typed kind and safe message" `Quick test_public_protocol_error_keeps_kind_without_diagnostic;
       test_case "timeout and incomplete protocol errors use kind-specific safe messages" `Quick test_public_protocol_error_uses_kind_specific_safe_messages;

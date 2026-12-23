@@ -1184,6 +1184,9 @@ let test_token_incremental_exhaustive_structural_patterns () =
     ; "url credential", "go https://user:pass" ^ "@example.com/path", [ "user:pass" ]
     ; "url credential with @ and :", "go https://user:p@ss:word" ^ "@example.com/path", [ "p@ss:word" ]
     ; "Authorization header", "Authorization: Bearer supersecret123\nnext", [ "supersecret123" ]
+    ; "Bearer in a sentence", "run with Bearer abcdef123 now", [ "abcdef123" ]
+    ; "Bearer with a padded token", "bearer\tab~c/d+1.e==, next", [ "ab~c/d+1.e==" ]
+    ; "Api-Key header", "Api-Key: secret998\nnext", [ "secret998" ]
     ; "Proxy-Authorization header", "Proxy-Authorization: Basic dXNlcjpwYXNz\nnext", [ "dXNlcjpwYXNz" ]
     ; "X-Api-Key header", "X-Api-Key: secret999\nnext", [ "secret999" ]
     ; "X-Goog-Api-Key header", "X-Goog-Api-Key: googsecret888\nnext", [ "googsecret888" ]
@@ -1239,7 +1242,12 @@ let test_token_incremental_false_positive_guards () =
     ("-----BEGIN CERTIFICATE-----\npublic-cert\n-----END CERTIFICATE-----\n");
   check_incremental_exhaustive ~label:"SSH user-only URL preserved"
     ~redaction:R.empty ~forbidden_substrings:[]
-    "ssh://git@github.com/owner/repo.git"
+    "ssh://git@github.com/owner/repo.git";
+  let sentence = "Send a Bearer token, or use bearer authentication." in
+  check_incremental_exhaustive ~label:"a sentence that says Bearer"
+    ~redaction:R.empty ~forbidden_substrings:[] sentence;
+  Alcotest.(check string) "a sentence that says Bearer is preserved" sentence
+    (R.redact_text R.empty sentence)
 
 let test_token_incremental_utf8_byte_by_byte () =
   let samples = [ "가나다"; "안녕😀세상😁!"; "prefix-가나다-suffix" ] in
@@ -1336,6 +1344,8 @@ let test_token_incremental_long_token_crossing_bounded_flush () =
     ("tok=" ^ "mpat_" ^ "id1." ^ body ^ " end");
   check_long_token_streaming ~label:"Authorization header" ~forbidden
     ("Authorization: Bearer " ^ body ^ "\nnext line");
+  check_long_token_streaming ~label:"Bearer in a sentence" ~forbidden
+    ("run with Bearer 1" ^ body ^ " now");
   check_long_token_streaming ~label:"url credential with long password" ~forbidden
     ("go https://user:" ^ body ^ "@example.com/path rest");
   check_long_token_streaming ~label:"url credential with long user" ~forbidden

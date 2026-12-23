@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { html } from '../../lib/html'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -255,6 +257,16 @@ describe('StructuredPayloadView', () => {
     expect(writeText.mock.calls[3]?.[0]).toContain(secret)
 
     vi.unstubAllGlobals()
+  })
+
+  it('hides the keys and values every screen that shows JSON hides', () => {
+    const file = readFileSync(resolve(__dirname, '../../../../test/fixtures/secret-display.json'), 'utf8')
+    const cases: {
+      keys: { key: string; secret: boolean }[]
+      values: { text: string; secret: boolean }[]
+    } = JSON.parse(file)
+    for (const { key, secret } of cases.keys) expect(isSecretJsonKey(key), key).toBe(secret)
+    for (const { text, secret } of cases.values) expect(isSecretJsonValue(text), text).toBe(secret)
   })
 
   it('matches TUI Secret_patterns for cookies, mpat_/msvc_, ASIA keys, mid-string GitHub tokens, and DAG-shared refs', () => {

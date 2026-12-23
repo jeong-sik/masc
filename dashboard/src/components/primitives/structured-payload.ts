@@ -68,7 +68,7 @@ const SAFE_METADATA_SUFFIXES = [
   '_source', '_header', '_prefix', '_set', '_present', '_configured',
 ] as const
 
-/** Mirrors OCaml `Secret_patterns.sensitive_keys`. */
+/** The names OCaml `Secret_patterns.is_sensitive_key` answers true for. */
 const EXACT_SENSITIVE_KEYS = new Set([
   'access_key', 'access_key_id', 'access_token', 'api_key', 'api_secret',
   'api_token', 'apikey', 'auth_token', 'authorization', 'bearer_token',
@@ -77,6 +77,8 @@ const EXACT_SENSITIVE_KEYS = new Set([
   'refresh_token', 'secret', 'secret_access_key', 'secret_key',
   'secretaccesskey', 'session_token', 'set-cookie', 'token',
   'x-api-key', 'x-auth-token', 'x-goog-api-key',
+  'www-authenticate', 'proxy-authenticate', 'authentication-info',
+  'proxy-authentication-info',
 ])
 
 const SECRET_KEY_NEEDLES = [

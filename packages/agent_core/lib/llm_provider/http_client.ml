@@ -887,7 +887,7 @@ let capture_response_header_evidence headers =
     raw_headers
     |> normalize_response_headers
     |> List.map (fun (name, value) ->
-      if Secret_redactor.is_sensitive_header_name name then name, "[REDACTED]" else name, value)
+      if Secret_patterns.is_sensitive_header_name name then name, "[REDACTED]" else name, value)
   in
   let fingerprint =
     `Assoc

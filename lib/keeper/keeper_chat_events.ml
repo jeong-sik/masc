@@ -321,7 +321,7 @@ let public_protocol_error_message_of_kind = function
   | Sse_unsupported_response ->
       public_protocol_error_message
 
-let map_content ~public_errors ~redact_text = function
+let map_content ~public_errors ~redact_text ~redact_approval_args ~redact_approval_text = function
   | Text_delta delta -> Text_delta {delta with text = redact_text delta.text}
   | Event_error event ->
       let message =
@@ -350,10 +350,8 @@ let map_content ~public_errors ~redact_text = function
   | Native_tool_progress (tool, progress) ->
       Native_tool_progress (tool, Runtime_native_tools.redact_progress redact_text progress)
   | Tool_approval_requested event ->
-      let args = Approval_text_mask.redact_arguments ~redact_text event.args in
-      let redact_text = Approval_text_mask.redact ~redact_text in
-      Tool_approval_requested {event with args;
-        question=redact_text event.question; because=redact_text event.because}
+      Tool_approval_requested {event with args=redact_approval_args event.args;
+        question=redact_approval_text event.question; because=redact_approval_text event.because}
   | Link_block event -> Link_block {url=redact_text event.url; title=redact_text event.title;
       description=Option.map redact_text event.description; image=Option.map redact_text event.image}
   | Attachment_emitted event ->
@@ -373,12 +371,19 @@ let map_content ~public_errors ~redact_text = function
     | Native_tool_start _ | Tool_approval_settled _ | Tool_result_ready _ | Tool_transcript_committed _ | Status_block _) as event -> event
 ;;
 
-let redact_content ~redact_text event =
-  map_content ~public_errors:false ~redact_text event
+let mask_content ~public_errors ~redact_text =
+  map_content ~public_errors ~redact_text
+    ~redact_approval_args:(Approval_text_mask.redact_arguments ~redact_text)
+    ~redact_approval_text:(Approval_text_mask.redact ~redact_text)
 ;;
 
-let public_content ~redact_text event =
-  map_content ~public_errors:true ~redact_text event
+let redact_content ~redact_text event = mask_content ~public_errors:false ~redact_text event
+let public_content ~redact_text event = mask_content ~public_errors:true ~redact_text event
+
+let mask_approval_values redaction =
+  let mask = Keeper_secret_redaction.redact_values redaction in
+  map_content ~public_errors:false ~redact_text:Fun.id
+    ~redact_approval_args:mask ~redact_approval_text:mask
 ;;
 
 type published =

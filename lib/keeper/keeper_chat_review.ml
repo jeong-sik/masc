@@ -134,7 +134,7 @@ let part ~redact = function
     let entries =
       List.map (fun (name, value) ->
         let value =
-          if Secret_patterns.is_sensitive_key (String.trim name) then "[REDACTED]" else redact value
+          if Secret_patterns.is_sensitive_key name then "[REDACTED]" else redact value
         in
         `Assoc [ "name", `String (redact name); "text", `String value ]) values
     in

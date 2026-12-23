@@ -200,8 +200,10 @@ let keep_path_tail s =
   | kept -> Some ("…/" ^ String.concat "/" kept)
 ;;
 
-let shorten s =
-  let flat = String_util.collapse_whitespace s in
+(* Redact first. A cut can take the start of a URL's credentials or part of a
+   known secret, and what is left no longer looks like either. *)
+let shorten ~redact_text s =
+  let flat = String_util.collapse_whitespace (redact_text s) in
   if String.length flat <= subject_max_bytes
   then flat
   else (
@@ -241,7 +243,7 @@ let nested_subject_keys = [ "identity"; "reference"; "arguments"; "args" ]
    an identity, the word means the one thing. *)
 let nested_first_keys = [ "name" ]
 
-let subject_of_assoc fields =
+let subject_of_assoc ~redact_text fields =
   let direct =
     List.find_map
       (fun key -> Option.bind (List.assoc_opt key fields) value_text)
@@ -260,7 +262,7 @@ let subject_of_assoc fields =
       nested_subject_keys
   in
   match (match direct with Some _ as found -> found | None -> nested ()) with
-  | Some subject -> Some (shorten subject)
+  | Some subject -> Some (shorten ~redact_text subject)
   | None ->
     (* Fields that carry no text are dropped first, so a blank value cannot
        become a name by riding along inside the object: [{"file_path":"   "}]
@@ -269,7 +271,7 @@ let subject_of_assoc fields =
        List.filter (fun (_, value) -> Option.is_some (value_text value)) fields
      with
      | [] -> None
-     | named -> Option.map shorten (value_text (`Assoc named)))
+     | named -> Option.map (shorten ~redact_text) (value_text (`Assoc named)))
 ;;
 
 (* What a result says, when it says it in a shape this workspace writes.
@@ -289,7 +291,7 @@ let subject_of_assoc fields =
    from the surface that serves it; this is the line that goes in a row. *)
 let result_keys = [ "error"; "output"; "content"; "path"; "detail"; "message" ]
 
-let tool_result_digest ~result =
+let tool_result_digest ~redact_text ~result =
   let trimmed = String.trim result in
   if String.equal trimmed "" then None
   else (
@@ -300,36 +302,43 @@ let tool_result_digest ~result =
            (fun key -> Option.bind (List.assoc_opt key fields) value_text)
            result_keys
        with
-       | Some text -> Some (shorten text)
-       | None -> subject_of_assoc fields)
+       | Some text -> Some (shorten ~redact_text text)
+       | None -> subject_of_assoc ~redact_text fields)
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `List _ | `Null ->
-      value_text (Yojson.Safe.from_string trimmed) |> Option.map shorten
+      value_text (Yojson.Safe.from_string trimmed) |> Option.map (shorten ~redact_text)
     | exception Yojson.Json_error _ ->
       (* Seventeen of that hundred were plain text, not JSON. The text is the
          result; it needs shortening, not parsing. *)
-      Some (shorten trimmed))
+      Some (shorten ~redact_text trimmed))
 ;;
 
-let tool_subject ~name:_ ~args =
+let tool_subject ~redact_text ~name:_ ~args =
   let trimmed = String.trim args in
   if String.equal trimmed ""
   then None
   else (
     match Yojson.Safe.from_string trimmed with
-    | `Assoc fields -> subject_of_assoc fields
+    | `Assoc fields -> subject_of_assoc ~redact_text fields
     | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `List _ | `Null ->
       (* A tool whose whole argument is one scalar or array has no key to pick,
          so the argument is its own subject. Spelled out rather than left to a
          catch-all: a new Yojson variant should stop the build, not silently
          land here. *)
-      Some (shorten trimmed)
+      Some (shorten ~redact_text trimmed)
     | exception Yojson.Json_error _ ->
       (* Arguments still streaming in, or a provider that does not send JSON.
          The fragment names the call better than nothing does. *)
-      Some (shorten trimmed))
+      Some (shorten ~redact_text trimmed))
 ;;
 
 (* --- Rendering ------------------------------------------------------------ *)
+
+let call_subject view =
+  tool_subject
+    ~redact_text:Observability_redact.redact_text
+    ~name:view.name
+    ~args:(args_text view)
+;;
 
 let pad_to width s =
   let len = String.length s in
@@ -351,14 +360,14 @@ let render ?(max_rows = default_max_rows) t =
     let row index call =
       let branch = if index = last_row && hidden = 0 then "└" else "├" in
       let view = call.view in
-      match tool_subject ~name:view.name ~args:(args_text view) with
+      match call_subject view with
       | None -> Printf.sprintf "%s %s" branch view.name
       | Some subject ->
         Printf.sprintf
           "%s %s %s"
           branch
           (pad_to name_width view.name)
-          (Observability_redact.redact_text subject)
+          subject
     in
     let rows = List.mapi row shown in
     let rows = if hidden > 0 then rows @ [ Printf.sprintf "└ 그 외 %d개" hidden ] else rows in
@@ -373,10 +382,10 @@ let label t occurrence =
   Option.map
     (fun call ->
        let view = call.view in
-       match tool_subject ~name:view.name ~args:(args_text view) with
+       match call_subject view with
        | None -> view.name
        | Some subject ->
-         Printf.sprintf "%s · %s" view.name (Observability_redact.redact_text subject))
+         Printf.sprintf "%s · %s" view.name subject)
     (Occurrence_table.find_opt t.by_occurrence (occurrence_key occurrence))
 ;;
 

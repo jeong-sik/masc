@@ -13,6 +13,7 @@ type t =
   ; pre_tool_use : identity_tool_index:Keeper_identity_tool_index.t -> Agent_core.Hooks.hook
   ; tool_approval : Agent_core.Hooks.tool_approval_callback
   ; identity_tool_index : Keeper_identity_tool_index.t
+  ; redact_text : string -> string
   }
 
 type origin =
@@ -86,7 +87,7 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
             | Policy.Run -> Agent_core.Hooks.Continue
             | Policy.Ask { because } ->
                 Agent_core.Hooks.ElicitToolApproval
-                  { question = Policy.question_for ~tool_name ~input
+                  { question = Policy.question_for ~redact_text ~tool_name ~input
                   ; because
                   }))
     (* This hook is installed at pre_tool_use only, so no other stage reaches
@@ -352,7 +353,7 @@ let create ~origin ~registry ~late_approvals ~publish ~redact_text ~clock ~base_
       Error "This Slack request is no longer authorized. The tool did not run."
   in
   { for_session; before_review; pre_tool_use; tool_approval = callback None ~index:identity_tool_index
-  ; identity_tool_index }
+  ; identity_tool_index; redact_text }
 ;;
 
 let attach parent turn ~identity_tool_index =
@@ -371,7 +372,7 @@ let attach parent turn ~identity_tool_index =
           | Outside_text_laws.Asks_judge -> parent.pre_tool_use ~identity_tool_index event
           | Asks_person | No_question ->
             Agent_core.Hooks.ElicitToolApproval
-              { question = Policy.question_for ~tool_name ~input
+              { question = Policy.question_for ~redact_text:parent.redact_text ~tool_name ~input
               ; because = Outside.because review
               }))
     | BeforeTurn _ | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _

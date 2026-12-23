@@ -652,6 +652,7 @@ let stage_execute
       ~turn
       ~rejected_tool_calls
       ~response
+      ~has_recorded_result
       agent
       tools
   =
@@ -684,8 +685,17 @@ let stage_execute
          | [] -> Ok ()
          | _ ->
            (* The whole batch has finished here, so this is when its results
-              enter the conversation. *)
-           let appended_at = Pipeline_common.timestamp_now ?clock () in
+              enter the conversation. The message has one stamp, and a result
+              from the journal is older than this moment, so with such a result
+              it has none. *)
+           let metadata =
+             if has_recorded_result
+             then []
+             else
+               [ Tool_results_appended_at.entry
+                   ~appended_at:(Pipeline_common.timestamp_now ?clock ())
+               ]
+           in
            (* Commit completed effects before surfacing a terminal hook or
               observer failure.  Updating memory first prevents same-process
               replay even when the caller-owned checkpoint sink itself fails;
@@ -694,10 +704,7 @@ let stage_execute
              let with_results =
                Util.snoc
                  state.messages
-                 (make_message
-                    ~metadata:[ Tool_results_appended_at.entry ~appended_at ]
-                    ~role:Tool
-                    tool_results)
+                 (make_message ~metadata ~role:Tool tool_results)
              in
              (* The refusal rides in the same update as the results it follows,
                 so the checkpoint below cannot persist a turn that answered two
@@ -833,6 +840,7 @@ let stage_output ?raw_trace_run ?clock ?before_tool_execution ~turn ~rejected_to
               ~turn
               ~rejected_tool_calls
               ~response
+              ~has_recorded_result:false
               agent
               tool_uses_nonempty)
        | UnmatchedToolCalls ->
@@ -1053,7 +1061,7 @@ let run_turn
     (* Thread [before_tool_execution] (the provider-lease [on_yield] release) as
          the fresh path threads it below; dropping it disabled [yield_on_tool]'s
          release on the resume turn (lease advanced but never released). *)
-    ~execute:(fun ~turn ~response ~admission tool_uses ->
+    ~execute:(fun ~turn ~response ~admission ~has_recorded_result tool_uses ->
       (* The process that admitted this response is gone, and with it every
          host's view of where each admitted ToolUse stood among the provider's
          calls. The restored admission hands the host that map before any tool
@@ -1082,6 +1090,7 @@ let run_turn
         ~turn
         ~rejected_tool_calls:(refused_of_admission admission)
         ~response
+        ~has_recorded_result
         agent
         tool_uses)
     ~all_pre_tool_use_blocked:(ToolsExecuted After_tool_results_appended)

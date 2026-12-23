@@ -259,6 +259,12 @@ val find_and_execute_tool
     Restored unattempted occurrences preserve their original invocation schedule
     only when current completion agrees, and still require current preparation
     and the current pre-execution gate. Persisted identity is not permission.
+    A response with a terminal tool among other calls is refused as a whole
+    before any invocation is opened. A resumed response that already has an
+    invocation was admitted, so it is not refused again: a call that has not
+    started and whose tool is terminal now is refused by itself. Its refusal is
+    settled as its durable result, without a hook or an approval, and the
+    recorded results of the other calls are returned.
     Legacy [journal] Tool_called/Tool_completed projections are suppressed on
     this path. A durability failure dominates hook and observer failures because
     effect-outcome truth must not be hidden.

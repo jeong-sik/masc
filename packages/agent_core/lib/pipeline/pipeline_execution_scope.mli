@@ -63,6 +63,9 @@ val record_provider_response
   -> (unit, Error.t) result
 
 val provider_response : t -> (Execution_provider_response_snapshot.t, Error.t) result
+
+(** Whether every opened invocation has a durable result. A call that was never
+    opened is not seen. *)
 val invocations_settled : t -> (bool, Error.t) result
 
 val invocations
@@ -70,7 +73,8 @@ val invocations
   -> (Execution_agent_scope.invocation_authority list, Error.t) result
 
 (** Exact settled result authority, reconstructed from persisted invocation
-    nodes and ordered by their immutable planned index. *)
+    nodes and ordered by their immutable planned index. An invocation without a
+    durable result is left out. *)
 val settled_invocations_with_results
   :  t
   -> (Execution_agent_scope.settled_invocation list, Error.t) result

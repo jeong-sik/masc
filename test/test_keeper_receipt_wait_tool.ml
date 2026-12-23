@@ -411,10 +411,13 @@ let test_a_receipt_under_the_schedule_id_is_not_the_schedules () =
 
 (* The tool runs through the bundle a turn builds. The call leaves the wait in
    the terminal state the turn reads, and a refused call leaves it open. *)
-let bundle_for ?(execution_scope = Some chat_scope) config =
-  Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+let bundle_for ?(execution_scope = Some chat_scope) ?accepted_receipt_waits config =
+  Keeper_tools_agent_core_bundle.make_tool_bundle_for_capability_surface
+    ~principal:None
     ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
     ?execution_scope
+    ?accepted_receipt_waits
+    ~release_post:(fun _ ~draft:_ -> Ok ())
     ~config
     ~meta:(meta ())
     ~publication_recovery:
@@ -425,6 +428,7 @@ let bundle_for ?(execution_scope = Some chat_scope) config =
     ~ctx_snapshot:
       (Keeper_context_runtime.create ~eio:false ~system_prompt:"receipt wait fixture")
     ()
+  |> Result.get_ok
 ;;
 
 let invoke (tool : Agent_core.Tool.t) input =
@@ -552,6 +556,101 @@ let test_every_accepted_wait_is_kept () =
     Eio.Promise.resolve resolve_release ())
 ;;
 
+(* What the journal of a native call holds of a call that returned. *)
+let settled_call ?(tool_name = "keeper_receipt_wait") outcome content
+  : Agent_core.Agent.Execution_projection.settled_tool_invocation
+  =
+  let tool_use_id = "toolu-settled" in
+  { invocation =
+      Agent_core.Tool_contract.Invocation.create
+        ~tool_use_id
+        ~turn:0
+        ~schedule:
+          { planned_index = 0
+          ; batch_index = 0
+          ; batch_size = 1
+          ; execution_mode = Agent_core.Tool_contract.Serial
+          }
+        ~completion:Agent_core.Tool_contract.Continue_after_success
+  ; tool_name
+  ; input = `Assoc []
+  ; result =
+      Llm_provider.Types.ToolResult
+        { tool_use_id; content; outcome; json = None; content_blocks = None }
+  ; attempt_admitted = true
+  ; settlement_seq = 0
+  }
+;;
+
+(* The first of two waits is accepted and its answer is in the journal when the
+   process dies. The next process returns that answer without running the tool,
+   so its bundle takes the wait from the journal. The turn ends on it, and the
+   second wait joins it. A refused wait and the result of another tool are not
+   waits. *)
+let test_a_wait_in_the_journal_ends_the_resumed_turn () =
+  with_workspace (fun ~sw ~clock:_ config ->
+    let base_path = config.Workspace.base_path in
+    let release, resolve_release = Eio.Promise.create () in
+    let request_id =
+      submit ~sw ~base_path ~request_context:execute_context (fun ~request_id:_ _ ->
+        Eio.Promise.await release;
+        answer "done")
+    in
+    create_schedule config ~schedule_id:"sched-journal" ~keeper:keeper_name
+      ~delivery:"receipt" ~receipt_key:(Some (receipt_key_of "sched-journal"));
+    let first_process = bundle_for config in
+    let settled =
+      Fun.protect ~finally:first_process.cleanup (fun () ->
+        List.map
+          (fun input ->
+             match invoke (wait_tool first_process) input with
+             | Ok { Agent_core.Types.content; _ } ->
+               settled_call Llm_provider.Types.Tool_succeeded content
+             | Error error ->
+               settled_call
+                 (Llm_provider.Types.Tool_failed
+                    { failure_kind = Llm_provider.Types.Non_retryable_tool_error
+                    ; error_class = None
+                    })
+                 error.Agent_core.Types.message)
+          [ args "kmsg-never-submitted"; schedule_args "sched-journal" ])
+    in
+    let other =
+      settled_call ~tool_name:"keeper_note_set" Llm_provider.Types.Tool_succeeded "noted"
+    in
+    let accepted = get (Keeper_tool_receipt_wait.accepted_waits (other :: settled)) in
+    check (list string) "the journal names the accepted wait"
+      [ receipt_key_of "sched-journal" ]
+      accepted;
+    check bool "an answer that cannot be read is not dropped" true
+      (Result.is_error
+         (Keeper_tool_receipt_wait.accepted_waits
+            [ settled_call Llm_provider.Types.Tool_succeeded "waiting" ]));
+    let next_process = bundle_for ~accepted_receipt_waits:accepted config in
+    Fun.protect ~finally:next_process.cleanup (fun () ->
+      let waited () =
+        match next_process.terminal_effect_state () with
+        | Keeper_tools_agent_core.Terminal_effect_completed
+            (Keeper_tool_execution.Receipt_wait_requested { first; later }) -> first :: later
+        | Keeper_tools_agent_core.Terminal_effect_open
+        | Keeper_tools_agent_core.Deferred_tool_result
+        | Keeper_tools_agent_core.External_effect_deferred
+        | Keeper_tools_agent_core.Terminal_effect_completed
+            (Keeper_tool_execution.Surface_post_completed _)
+        | Keeper_tools_agent_core.Terminal_effect_failed _ ->
+          fail "the recorded wait is not in the terminal state"
+      in
+      check (list string) "the next process holds the recorded wait" accepted (waited ());
+      check bool "its turn ends at the first tool boundary" true
+        (Keeper_tool_terminal_boundary.decision (next_process.terminal_effect_state ())
+         = Ok (Runtime_agent.Yield Runtime_agent.Durable_stimulus_waiting));
+      (match invoke (wait_tool next_process) (args request_id) with
+       | Ok _ -> ()
+       | Error error -> fail error.Agent_core.Types.message);
+      check (list string) "the second wait joins it" (accepted @ [ request_id ]) (waited ()));
+    Eio.Promise.resolve resolve_release ())
+;;
+
 (* A post is the terminal effect of its turn and a wait is not one: Agent Core
    admits a terminal tool only alone in its batch. So a post and a wait never
    run in one batch, and a wait cannot be accepted and then lost to a post. *)
@@ -643,6 +742,8 @@ let () =
       , [ test_case "the wait stays in the terminal state" `Quick
             test_bundle_keeps_the_wait_in_the_terminal_state
         ; test_case "every wait a call accepted is kept" `Quick test_every_accepted_wait_is_kept
+        ; test_case "a wait in the journal ends the resumed turn" `Quick
+            test_a_wait_in_the_journal_ends_the_resumed_turn
         ; test_case "a post cannot share a batch with a wait" `Quick
             test_a_post_cannot_share_a_batch_with_a_wait
         ] )

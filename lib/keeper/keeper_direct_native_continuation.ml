@@ -26,6 +26,7 @@ type resumed =
   ; initial_messages : Agent_core.Types.message list
   ; system_prompt : string
   ; input : input
+  ; accepted_receipt_waits : string list
   }
 
 type admission =
@@ -56,6 +57,7 @@ let restored_context (resumed : resumed) =
   Agent_core.Context.copy ~eio:true resumed.checkpoint.context
 let initial_messages (resumed : resumed) = resumed.initial_messages
 let input (resumed : resumed) = resumed.input
+let accepted_receipt_waits (resumed : resumed) = resumed.accepted_receipt_waits
 let config (prepared : prepared) = prepared.config
 let prepared_checkpoint (prepared : prepared) = prepared.checkpoint
 let prepared_input (prepared : prepared) = prepared.input
@@ -103,7 +105,7 @@ let restore_checkpoints binding (call : Native.t) =
              New_input {blocks=content; metadata})
        | Some {Agent_core.Types.role = (User | Assistant | System | Tool); _}
        | None -> Error "native seed does not contain its exact original input") in
-  Ok (seed, {call; checkpoint; initial_messages; system_prompt; input})
+  Ok (seed, checkpoint, initial_messages, system_prompt, input)
 
 let execution_dir binding call_id =
   match Fs_compat.get_fs_opt () with
@@ -125,13 +127,15 @@ let open_projection binding call =
   open_projection_using runtime binding call
 
 let restore binding call =
-  let* seed, resumed = restore_checkpoints binding call in
+  let* seed, retained, initial_messages, system_prompt, input =
+    restore_checkpoints binding call in
   let* projection = open_projection binding call in
   let* settled = Agent.Execution_projection.settled_tool_invocations projection
     |> Result.map_error Agent.Execution_projection.error_to_string in
+  let* accepted_receipt_waits = Keeper_tool_receipt_wait.accepted_waits settled in
   let* seed = Keeper_repetition_context.load seed.context
     |> Result.map_error Keeper_repetition_snapshot.error_to_string in
-  let* checkpoint = Keeper_repetition_context.load resumed.checkpoint.context
+  let* checkpoint = Keeper_repetition_context.load retained.context
     |> Result.map_error Keeper_repetition_snapshot.error_to_string in
   let* recovered = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Keeper_native_repetition_recovery.reconcile ~base_path:binding.base_path
@@ -142,9 +146,10 @@ let restore binding call =
      references remain exact; the next normal checkpoint CAS commits this
      recovered projection. Both setup's source and the shared context copy
      must carry it, otherwise strict repetition restore would conflict. *)
-  let context = Agent_core.Context.copy ~eio:true resumed.checkpoint.context in
+  let context = Agent_core.Context.copy ~eio:true retained.context in
   Keeper_repetition_context.save context recovered;
-  Ok {resumed with checkpoint={resumed.checkpoint with context}}
+  Ok {call; checkpoint={retained with context}; initial_messages; system_prompt; input;
+      accepted_receipt_waits}
 
 let inspect_terminal binding call =
   let* projection = open_projection binding call in

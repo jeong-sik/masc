@@ -28,3 +28,15 @@ val handle
   -> execution_scope:Keeper_execution_scope_id.t option
   -> args:Yojson.Safe.t
   -> Keeper_tool_execution.t
+
+val accepted_waits
+  :  Agent_core.Agent.Execution_projection.settled_tool_invocation list
+  -> (string list, string) result
+(** The ids to record for the accepted waits among these settled calls, in the
+    order the calls settled. They are read from the answers {!handle} gave.
+
+    An accepted wait is only in the memory of its process until the turn ends.
+    A run that goes on after that process died returns the recorded answer
+    without calling {!handle} again, so the host takes the wait from here. An
+    answer that cannot be read is an error, because the model was told that a
+    later run starts with that receipt. *)

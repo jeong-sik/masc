@@ -234,6 +234,7 @@ let prepare_agent_setup
       ~(dynamic_context : string)
       ~(history_messages : Agent_core.Types.message list)
       ~(shared_context : Agent_core.Context.t)
+      ~(accepted_receipt_waits : string list)
       ~(start_turn_count : int)
       ~(keeper_turn_id : int)
       ~(approval_admission : Keeper_approval_origin.admission)
@@ -532,6 +533,7 @@ let prepare_agent_setup
       ~turn_ctx_cell
       ?execution_scope:
         (Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
+      ~accepted_receipt_waits
       ~checkpoint_owner:(fun () -> !active_checkpoint_owner)
       ~tool_result_inline_ceiling_bytes:(fun () -> !active_tool_result_inline_ceiling_bytes)
       ()

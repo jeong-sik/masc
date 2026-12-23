@@ -224,6 +224,10 @@ val settle_unattempted_invocation
   -> outcome:Llm_provider.Types.tool_result_outcome
   -> (unit, error) result
 
+(** Whether every opened invocation has a durable result. A call of the
+    response that was never opened is not seen, so [true] does not say that
+    the batch is finished. Without any invocation the answer is [true]: a
+    refused terminal mix returns its results and opens none. *)
 val provider_invocations_settled : provider_attempt -> (bool, error) result
 
 (** Exact immutable invocation authority reconstructed only from persisted
@@ -244,8 +248,9 @@ val validate_invocation_authority
   -> (unit, error) result
 
 (** Exact settled invocation/result pairs reconstructed from the journal and
-    ordered by immutable planned index. Fails closed if any invocation lacks a
-    durable result. *)
+    ordered by immutable planned index. An invocation without a durable result
+    is left out. Compare the pairs with the calls of the response to know
+    whether the batch is finished. *)
 val provider_settled_invocations
   :  provider_attempt
   -> (settled_invocation list, error) result

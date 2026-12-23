@@ -260,3 +260,21 @@ val create :
 val batch_values : ('a1, 'a2) execution_batch -> 'a1 list
 
 val plan_values : ('a1, 'a2) plan -> 'a1 list
+
+module Recovery :
+ sig
+  type step =
+  | Run_batch
+  | Replay
+
+  val every_result_from : int list -> int -> 'a1 list -> bool
+
+  val next_step : 'a1 list -> int list -> step
+
+  val refuse_alone :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 -> 'a1
+
+  val readmit :
+    bool -> ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1) -> 'a1 list -> 'a1
+    list
+ end

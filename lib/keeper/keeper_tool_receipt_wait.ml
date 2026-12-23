@@ -204,3 +204,47 @@ let handle
                    ]))
           |> Keeper_tool_execution.with_receipt_wait_receipt ~request_id))
 ;;
+
+(* Reads the answer [handle] gives when it accepts a wait. *)
+let request_id_of_answer content =
+  let* answer =
+    match Yojson.Safe.from_string content with
+    | answer -> Ok answer
+    | exception Yojson.Json_error detail -> Error detail
+  in
+  let* fields =
+    Agent_core.Execution_json.object_fields
+      ~context:"answer"
+      ~required:[ "ok"; "status"; "request_id"; "message" ]
+      ~optional:[ "schedule_id" ]
+      answer
+  in
+  Agent_core.Execution_json.string_field "request_id" fields
+;;
+
+let accepted_waits settled =
+  let is_receipt_wait tool_name =
+    Keeper_tool_answer.resolve tool_name
+    = Keeper_tool_answer.Keeper_handler Keeper_tool_descriptor.Tool_receipt_wait
+  in
+  let* newest_first =
+    List.fold_left
+      (fun earlier (call : Agent_core.Agent.Execution_projection.settled_tool_invocation) ->
+         let* earlier = earlier in
+         match call.result with
+         | Llm_provider.Types.ToolResult
+             { outcome = Llm_provider.Types.Tool_succeeded; content; _ }
+           when is_receipt_wait call.tool_name ->
+           let* request_id =
+             request_id_of_answer content
+             |> Result.map_error (Printf.sprintf "recorded keeper_receipt_wait result: %s")
+           in
+           Ok (request_id :: earlier)
+         | ToolResult { outcome = Tool_succeeded | Tool_failed _; _ }
+         | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _
+         | ToolUse _ | ToolReference _ | Image _ | Document _ | Audio _ -> Ok earlier)
+      (Ok [])
+      settled
+  in
+  Ok (List.rev newest_first)
+;;

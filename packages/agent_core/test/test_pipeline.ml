@@ -3824,6 +3824,187 @@ let test_agent_run_replays_settled_tool_after_writer_exit () =
     ()
 ;;
 
+(* What the model got for a call: the output, or the refusal of a Tool that
+   must be called alone. *)
+type half_run_result =
+  | Returned of string
+  | Refused_alone
+
+let half_run_result =
+  Alcotest.testable
+    (fun formatter -> function
+       | Returned content -> Format.fprintf formatter "returned %S" content
+       | Refused_alone -> Format.pp_print_string formatter "refused alone")
+    ( = )
+;;
+
+(* The host stops the run after the first Tool of a response returned and
+   before the second one was opened. The next process finishes the batch, with
+   [second_descriptor] on its own second Tool. *)
+let check_half_run_batch ?second_descriptor ~handled:expected_handled ~results () =
+  with_execution_test_dir "agent_core-agent-half-run-batch-"
+  @@ fun ~env ~sw ~runtime ~dir ->
+  let exception Host_stop in
+  let net = Eio.Stdenv.net env in
+  let media_store = Agent_core.History.Memory_store.create () in
+  let config =
+    { (Types.default_config ~model:"test-model") with name = "half-run-batch-test" }
+  in
+  let handled = ref [] in
+  let tool ?descriptor name =
+    Tool.create
+      ?descriptor
+      ~name
+      ~description:"records that it ran"
+      ~parameters:[]
+      (fun _input ->
+         handled := name :: !handled;
+         Ok { Types.content = name ^ " result"; content_blocks = None; _meta = None })
+  in
+  let first_tool = tool "first_tool" in
+  let options ~response ~hooks =
+    { Agent.default_options with
+      transport = Some (transport_returning response)
+    ; provider_config = Some (Provider_mock.to_provider_config ())
+    ; hooks
+    }
+  in
+  let saved_checkpoint = ref None in
+  let saved_locator = ref None in
+  (match
+     Eio.Switch.run (fun run_sw ->
+       let hooks =
+         { Hooks.empty with
+           post_tool_use =
+             Some
+               (fun _event ->
+                  Eio.Switch.fail run_sw Host_stop;
+                  Hooks.Continue)
+         }
+       in
+       let response =
+         durable_tool_response
+           [ "first-call", "first_tool", `Assoc []; "second-call", "second_tool", `Assoc [] ]
+       in
+       let agent =
+         Agent.create
+           ~media_store
+           ~net
+           ~config
+           ~tools:[ first_tool; tool "second_tool" ]
+           ~options:(options ~response ~hooks)
+           ~checkpoint_sink:(fun (snapshot : Agent.checkpoint_snapshot) ->
+             saved_checkpoint := Some snapshot.checkpoint;
+             Ok ())
+           ()
+       in
+       let execution_store =
+         Agent.execution_store
+           ~runtime
+           ~dir
+           ~on_scope_ready:(fun locator ->
+             saved_locator := Some locator;
+             Ok ())
+           ~host_stop:(function
+             | Host_stop -> true
+             | _ -> false)
+           ()
+       in
+       Agent.run ~sw:run_sw ~execution_store agent "run both tools")
+   with
+   | exception Host_stop -> ()
+   | Ok _ -> Alcotest.fail "the stopped run returned a response"
+   | Error error -> Alcotest.fail (Error.to_string error));
+  Alcotest.(check (list string))
+    "only the first Tool ran before the stop"
+    [ "first_tool" ]
+    !handled;
+  let checkpoint, locator =
+    match !saved_checkpoint, !saved_locator with
+    | Some checkpoint, Some locator -> checkpoint, locator
+    | None, _ | _, None -> Alcotest.fail "the stopped run left nothing to resume"
+  in
+  let resumed =
+    Agent.resume
+      ~media_store
+      ~net
+      ~checkpoint
+      ~tools:[ first_tool; tool ?descriptor:second_descriptor "second_tool" ]
+      ~options:
+        (options
+           ~response:(Provider_mock.text_response "done-after-restart" [])
+           ~hooks:Hooks.empty)
+      ~config
+      ()
+    |> Result.get_ok
+  in
+  let execution_store =
+    Agent.execution_store ~runtime ~dir ~resume:(Agent.Resume_after_writer_exit locator) ()
+  in
+  (match Agent.run ~sw ~execution_store resumed "run both tools" with
+   | Ok response ->
+     Alcotest.(check string)
+       "terminal response"
+       "done-after-restart"
+       (Types.text_of_response response)
+   | Error error -> Alcotest.fail (Error.to_string error));
+  Alcotest.(check (list string))
+    "the handlers that ran in the two processes"
+    expected_handled
+    (List.rev !handled);
+  Alcotest.(check bool)
+    "the Tool message has a result from before the stop, so it is unstamped"
+    true
+    ((Agent.state resumed).messages
+     |> List.filter (fun (message : Types.message) -> message.role = Types.Tool)
+     |> List.map (fun (message : Types.message) ->
+       Types.Tool_results_appended_at.classify message.metadata)
+     = [ Types.Tool_results_appended_at.Absent ]);
+  Alcotest.(check (list (pair string half_run_result)))
+    "the model gets one result for each call, in the order of its calls"
+    results
+    (List.concat_map
+       (fun (message : Types.message) ->
+          List.filter_map
+            (function
+              | Types.ToolResult { tool_use_id; content; outcome = Types.Tool_succeeded; _ } ->
+                Some (tool_use_id, Returned content)
+              | Types.ToolResult
+                  { tool_use_id
+                  ; outcome = Types.Tool_failed { failure_kind = Types.Validation_error; _ }
+                  ; _
+                  } -> Some (tool_use_id, Refused_alone)
+              | Types.ToolResult { tool_use_id; content; outcome = Types.Tool_failed _; _ } ->
+                Alcotest.failf "call %s failed: %s" tool_use_id content
+              | _ -> None)
+            message.content)
+       (Agent.state resumed).messages)
+;;
+
+(* The next process returns the first result from the journal and runs the
+   second Tool. *)
+let test_agent_run_finishes_a_batch_stopped_between_two_tools () =
+  check_half_run_batch
+    ~handled:[ "first_tool"; "second_tool" ]
+    ~results:
+      [ "first-call", Returned "first_tool result"
+      ; "second-call", Returned "second_tool result"
+      ]
+    ()
+;;
+
+(* The second Tool must be called alone in the next process, and was an
+   ordinary one before. The first result still reaches the model. Only the
+   call that never ran is refused. *)
+let test_agent_run_keeps_a_result_when_the_waiting_tool_must_be_alone () =
+  check_half_run_batch
+    ~second_descriptor:(Tool.terminal_descriptor Tool_contract.Effect_outcome_unknown)
+    ~handled:[ "first_tool" ]
+    ~results:
+      [ "first-call", Returned "first_tool result"; "second-call", Refused_alone ]
+    ()
+;;
+
 (* A legacy journal could contain an invocation opened after an untyped
    [Answer (`Bool false)] and crash before committing the effect attempt. The
    invocation node alone is not current typed approval authority: resume must
@@ -6813,6 +6994,14 @@ let () =
             "resume after writer exit replays a settled Tool"
             `Quick
             test_agent_run_replays_settled_tool_after_writer_exit
+        ; Alcotest.test_case
+            "resume finishes a batch that stopped between two Tools"
+            `Quick
+            test_agent_run_finishes_a_batch_stopped_between_two_tools
+        ; Alcotest.test_case
+            "resume keeps a result when the waiting Tool must be alone"
+            `Quick
+            test_agent_run_keeps_a_result_when_the_waiting_tool_must_be_alone
         ; Alcotest.test_case
             "terminal disposition sink failure fails call"
             `Quick

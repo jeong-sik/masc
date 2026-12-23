@@ -58,3 +58,10 @@ Print Assumptions Resource.group_exact.
 Print Assumptions partition_batches_ext.
 Print Assumptions plan_resources_exact.
 Print Assumptions Composition.indexed_response_plan.
+Print Assumptions Recovery.the_batch_runs_on_exactly_while_a_result_is_missing.
+Print Assumptions Recovery.a_replay_has_every_result.
+Print Assumptions Recovery.every_call_is_handled_exactly_once.
+Print Assumptions Recovery.an_unfinished_batch_can_still_finish.
+Print Assumptions Recovery.a_begun_batch_is_not_refused.
+Print Assumptions Recovery.only_a_waiting_call_is_refused_alone.
+Print Assumptions Composition.a_resumed_call_has_its_result_or_its_place_in_the_plan.

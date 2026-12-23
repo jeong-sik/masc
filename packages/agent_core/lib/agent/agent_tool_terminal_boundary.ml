@@ -93,11 +93,21 @@ let completed_dispatch completion (dispatch : tool_dispatch option) =
   | None -> Continue_after_batch
 ;;
 
+let refused_result ~invocation ~tool_name ~input =
+  { invocation
+  ; tool_name
+  ; input
+  ; content =
+      "Terminal tool admission rejected: a terminal tool must be the only tool call in the \
+       provider turn"
+  ; content_blocks = None
+  ; outcome =
+      Tool_failed
+        { failure_kind = Validation_error; error_class = Some Types.Deterministic }
+  }
+;;
+
 let rejected_results ~turn ~schedule ~completion ~id ~name ~input scheduled =
-  let content =
-    "Terminal tool admission rejected: a terminal tool must be the only tool call in the \
-     provider turn"
-  in
   List.map
     (fun tool_use ->
        let invocation =
@@ -107,15 +117,7 @@ let rejected_results ~turn ~schedule ~completion ~id ~name ~input scheduled =
            ~schedule:(schedule tool_use)
            ~completion:(completion tool_use)
        in
-       { invocation
-       ; tool_name = name tool_use
-       ; input = input tool_use
-       ; content
-       ; content_blocks = None
-       ; outcome =
-           Tool_failed
-             { failure_kind = Validation_error; error_class = Some Types.Deterministic }
-       })
+       refused_result ~invocation ~tool_name:(name tool_use) ~input:(input tool_use))
     scheduled
 ;;
 

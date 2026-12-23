@@ -52,6 +52,7 @@ type scheduled_tool_use =
   ; prepared_call : Tool.prepared_call option
   ; preparation_exception : (exn * Printexc.raw_backtrace) option
   ; restored_invocation : restored_invocation option
+  ; refused_alone : bool
   }
 
 module Tool_map = Map.Make (String)
@@ -407,7 +408,8 @@ let schedule_tool_use ~tool_index index (id, name, input) =
        [ Log.S ("requested", name); Log.S ("resolved", resolved) ]
    | _ -> ());
   { index; id; name = resolved; input; execution_mode; completion
-  ; prepared_call = None; preparation_exception = None; restored_invocation = None }
+  ; prepared_call = None; preparation_exception = None; restored_invocation = None
+  ; refused_alone = false }
 ;;
 
 let restore_durable_tool ~turn_count ~durable (call : scheduled_tool_use) =
@@ -447,6 +449,37 @@ let restore_durable_tool ~turn_count ~durable (call : scheduled_tool_use) =
                           ; execution_mode = Tool_contract.Serial
                           ; completion = Tool_contract.Invocation.completion authority.invocation })))
      | [] | _ :: _ :: _ -> call)
+;;
+
+(* A call is opened only after its whole response was admitted. A journal that
+   cannot be read does not say that nothing was opened. *)
+let response_was_admitted = function
+  | None | Some (_, Ok []) -> false
+  | Some (_, (Ok (_ :: _) | Error _)) -> true
+;;
+
+(* The tools of this process decide again which call must be made alone. That
+   answer is for the calls that wait: a call with an attempt or a result keeps
+   it. *)
+let readmit ~turn_count ~durable scheduled =
+  Agent_tool_batch_plan.readmit
+    ~begun:(response_was_admitted durable)
+    ~started:(fun (call : scheduled_tool_use) ->
+      match call.restored_invocation with
+      | Some (Attempted_or_settled_invocation _) -> true
+      | Some (Unattempted_invocation _) | None -> false)
+    ~completion:(fun (call : scheduled_tool_use) -> call.completion)
+    ~refuse:(fun (call : scheduled_tool_use) ->
+      (* The turn goes on after a refusal. With that completion a call that
+         was opened before keeps its invocation. *)
+      restore_durable_tool
+        ~turn_count
+        ~durable
+        { call with
+          completion = Tool_contract.Continue_after_success
+        ; refused_alone = true
+        })
+    scheduled
 ;;
 
 let prepare_scheduled_tool ~sw ~tool_index (call : scheduled_tool_use) =
@@ -1380,6 +1413,15 @@ let execute_scheduled_tool
     | Agent_tool_pre_execution_gate.Run_admitted -> execute_admitted ()
     | Agent_tool_pre_execution_gate.Return_outcome outcome -> outcome
   in
+  (* No hook and no person is asked about a call that is refused alone: its
+     tool does not run. *)
+  let settle_unattempted ?settle_blocked execute_admitted =
+    if tool_use.refused_alone
+    then
+      Agent_tool_terminal_boundary.refused_result ~invocation ~tool_name:name ~input
+      |> Agent_tool_pre_execution_gate.unattempted_outcome ?settle_blocked ~index
+    else settle_gate ?settle_blocked execute_admitted
+  in
   let require_preparation () =
     match tool_use.preparation_exception with
     | None -> ()
@@ -1396,7 +1438,7 @@ let execute_scheduled_tool
       (match Execution_agent_scope.invocation_progress durable with
        | Error error -> durability_failure error
        | Ok Execution_agent_scope.Invocation_unattempted ->
-         settle_gate ~settle_blocked:(settle_existing_block durable) (fun () ->
+         settle_unattempted ~settle_blocked:(settle_existing_block durable) (fun () ->
            require_preparation ();
            observe_started_once ~tool_name:name ~input;
            execute_existing ())
@@ -1438,7 +1480,7 @@ let execute_scheduled_tool
           record_caught_exception exception_ backtrace;
           outcome ()
       in
-      settle_gate execute_admitted
+      settle_unattempted execute_admitted
   with
   | Abort_tool_dispatch -> outcome ()
   | Hook_observer_raised (exception_, backtrace) ->
@@ -1535,6 +1577,7 @@ let execute_tools
   let scheduled =
     List.mapi (schedule_tool_use ~tool_index) tool_use_blocks
     |> List.map (restore_durable_tool ~turn_count ~durable)
+    |> readmit ~turn_count ~durable
   in
   let run_one =
     execute_scheduled_tool

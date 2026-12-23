@@ -1147,6 +1147,10 @@ let run_turn
       ~dynamic_context
       ~history_messages
       ~shared_context
+      ~accepted_receipt_waits:
+        (match native_resume with
+         | Some resumed -> Keeper_direct_native_continuation.accepted_receipt_waits resumed
+         | None -> [])
       ~start_turn_count
       ~keeper_turn_id:manifest_keeper_turn_id
       ~turn_kind

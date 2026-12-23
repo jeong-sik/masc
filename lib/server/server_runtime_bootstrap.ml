@@ -718,37 +718,26 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
       threshold.value
       (source_to_string threshold.source));
   Keeper_task_owner_backend.install_hooks ();
-  Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation
-    ~invalidate_full_health_snapshot:
-      Server_routes_http_runtime.invalidate_full_health_snapshot
-    ();
+  Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation ();
   Server_dashboard_http.install_goal_projection_observer ();
   Server_gate_connector_broadcast.install ~sw;
   External_activity_capture.install ~sw;
   Keeper_lifecycle_reservation.install_reopen_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry.install_state_change_observer (fun ~base_path change ->
-    (match change with
-     | Membership_changed | Lifecycle_phase_changed -> Keeper_fork_workspace.owner_changed ~base_path
-     | Failure_reason_changed -> ());
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_registry_change ~base_path change);
+    match change with
+    | Membership_changed | Lifecycle_phase_changed -> Keeper_fork_workspace.owner_changed ~base_path
+    | Failure_reason_changed -> ());
   Keeper_registry_broadcast.install_before_composite_changed
     Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache;
   Keeper_gate_broadcast.install_before_gate_changed
     Server_dashboard_http.invalidate_gate_snapshots;
-  Keeper_waiting_inventory_broadcast.install_health_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw;
   Server_runtime_config_broadcast.install ~sw;
   Server_candle_broadcast.install ();
-  Operator_pending_confirm.install_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot_for_workspace;
-  Keeper_owner.install_state_change_observer
-    Server_routes_http_runtime.invalidate_full_health_snapshot;
   Server_keeper_event_queue_broadcast.install ~sw;
   Skill_catalog_snapshot_service.install_publication_observer
-    (Server_skill_catalog_broadcast.publication_observer
-       ~invalidate_full_health:Server_routes_http_runtime.invalidate_full_health_snapshot);
+    Server_skill_catalog_broadcast.announce;
   let state =
     Mcp_eio.create_state_eio ~sw ~proc_mgr ~fs ~clock
       ~mono_clock ~net
@@ -770,11 +759,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Lane_inventory.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();
-  let report_source_health _ =
-    Server_routes_http_runtime.invalidate_full_health_snapshot ();
-    Dashboard_observation_commit.process_written `Health
-  in
-  Server_rocq_source_events.start ~sw ~mono_clock ~report:report_source_health;
+  Server_rocq_source_events.start ~sw ~mono_clock;
   Eval_calibration.install_written_observer (fun ~base_path ->
     Graphql_api.invalidate_harness_health_cache ~base_path ();
     Workspace_dataset_event.announce Workspace_dataset_event.Harness_verdicts);
@@ -1727,8 +1712,6 @@ let claim_and_start_keeper_persistence
   try
     Server_bootstrap_loops.start_keeper_loops
       ~claimed_persistence
-      ~invalidate_full_health_snapshot:
-        Server_routes_http_runtime.invalidate_full_health_snapshot
       ~sw
       ~clock
       ~mono_clock
@@ -1808,7 +1791,6 @@ let resume_model_configuration () =
         | Error _ -> Error "authority publication busy"
         | Ok () ->
           Runtime_startup_state.set Available;
-          Server_routes_http_runtime.invalidate_full_health_snapshot ();
           let authority_available =
             registry_published
             && (match Runtime.verifier_exact_lane_readiness () with
@@ -2210,7 +2192,7 @@ let boot_stage_recorder () =
 ;;
 
 let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
-    ~ready_notification ~startup_banner ~background_request_authority state =
+    ~ready_notification ~startup_banner state =
   let failures =
     Server_auxiliary_startup.run_all Server_auxiliary_startup.global
       { Server_auxiliary_startup.ready_notification
@@ -2226,14 +2208,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
            | None ->
              Log.Server.warn
                "scheduler lag probe not started: Eio_context has no monotonic clock"))
-      ; full_health_refresh = (fun () ->
-          Option.iter
-            (fun request_authority ->
-              Server_routes_http_runtime.start_full_health_snapshot_refresh_loop
-                ~sw
-                ~clock
-                ~request_authority)
-            background_request_authority)
       ; heap_roots = (fun () ->
           List.iter
             (fun (name, value) ->
@@ -2329,7 +2303,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
       in
       Server_startup_state.mark_degraded
         ~error:("Auxiliary starts failed: " ^ String.concat ", " names);
-      Server_routes_http_runtime.invalidate_full_health_snapshot ();
       List.iter
         (fun (component, failure) ->
           Log.Server.error "Auxiliary startup failed component=%s: %s"
@@ -2340,12 +2313,9 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
 
 (* The unified multi-account engine on an access its caller published: runs
    owner initialization, activation, state publication, readiness transition,
-   and all auxiliary services (gateways, refresh loops, full-health refresh,
-   heap roots, scheduler probe, owner lanes). [request_authority] is the
-   listener the full-health refresh dials; without one that refresh does not
-   run. *)
-let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
-    ~accept_store_quarantine access =
+   and all auxiliary services (gateways, refresh loops, heap roots, scheduler
+   probe, owner lanes). *)
+let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = init_runtime_context env in
   let engine, set_engine = Eio.Promise.create () in
   clear_server_state ();
@@ -2386,7 +2356,6 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
         ~boot_stage
         ~ready_notification:(fun () -> ())
         ~startup_banner:(fun () -> ())
-        ~background_request_authority:request_authority
         activated.state);
   start_startup_watchdog ~sw ~clock;
   engine
@@ -2518,21 +2487,6 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
   Web_dashboard.log_bundle_freshness_warning ();
   Dashboard_graphql_documents.log_startup ();
   let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
-  let request_authority =
-    let bind_host = Ipaddr.to_string address in
-    match
-      Server_request_authority.make_trust_policy
-        ~bind_host
-        ~bind_port:port
-        ~https_port:None
-        ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
-    with
-    | Ok policy -> Some (Server_request_authority.projection_context policy)
-    | Error _ ->
-      (* The full-health refresh still dials the listener this server binds,
-         on loopback. *)
-      Result.to_option (Server_request_authority.of_host_port ~host:"127.0.0.1" ~port)
-  in
   (* The listening banner names the listeners the account server bound, on
      the base path of the installation. Release smoke and operator log
      readers wait for its first line. *)
@@ -2559,8 +2513,7 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
       ~dashboard_state:(fun () -> Atomic.get engine_state)
       ~start_engine:(fun access ->
         let state_promise =
-          start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
-            ~accept_store_quarantine access
+          start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access
         in
         let ready_promise, resolve_ready = Eio.Promise.create () in
         Eio.Fiber.fork ~sw (fun () ->

@@ -288,8 +288,7 @@ let test_actual_execution_worker_waits_for_original_store_writes () =
       Fun.protect ~finally:(fun () ->
         Atomic.set Workspace_hooks.on_task_mutation_fn previous_task_hook)
         (fun () ->
-          Surfaces.install_task_mutation_cache_invalidation
-            ~invalidate_full_health_snapshot:(fun () -> ()) ();
+          Surfaces.install_task_mutation_cache_invalidation ();
           let task = match Workspace.add_task_with_result config
               ~title:"Original Todo source" ~priority:2 ~description:"Isolated store commit" with
             | Ok task -> task

@@ -7,7 +7,6 @@ exception Requested_stop
 let starts run : Aux.starts =
   { ready_notification = (fun () -> run Aux.Ready_notification)
   ; scheduler_probe = (fun () -> run Aux.Scheduler_probe)
-  ; full_health_refresh = (fun () -> run Aux.Full_health_refresh)
   ; heap_roots = (fun () -> run Aux.Heap_roots)
   ; owner_lanes = (fun () -> run Aux.Owner_lanes)
   ; discord_gateway = (fun () -> run Aux.Discord_gateway)
@@ -116,8 +115,7 @@ let test_inflight_and_multiple_failure_evidence () =
           Eio.Promise.await release;
           probe ()
       | Shell_prewarm -> raise last
-      | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-      | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
+      | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
       | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
       | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
   Eio.Promise.await entered;
@@ -163,8 +161,7 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
                      let backtrace = Printexc.get_raw_backtrace () in
                      inside := Some (exn, Printexc.raw_backtrace_to_string backtrace);
                      Printexc.raise_with_backtrace exn backtrace)
-            | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
-            | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
+            | Heap_roots | Owner_lanes | Discord_gateway | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
             | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
             | Operator_snapshot_refresh | Operator_digest_refresh
             | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
@@ -249,7 +246,7 @@ let test_public_health_projection_and_rollup () =
   let private_detail = "private auxiliary evidence" in
   let failures = Aux.run_all registry (starts (function
     | Aux.Discord_gateway -> failwith private_detail
-    | Ready_notification | Scheduler_probe | Full_health_refresh | Heap_roots
+    | Ready_notification | Scheduler_probe | Heap_roots
     | Owner_lanes | Slack_gateway | Imessage_gateway | Telegram_gateway | Startup_banner
     | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
     | Operator_snapshot_refresh | Operator_digest_refresh
@@ -260,7 +257,7 @@ let test_public_health_projection_and_rollup () =
     (Astring.String.is_infix ~affix:private_detail (Yojson.Safe.to_string observed));
   let summary = Server_health_rollup.operator_summary
     ~sections:[ "auxiliary_startup", observed ]
-    ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
+    ~keeper_config_schema_status:"ok"
     ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
     ~keeper_config_operator_action_required:false in
   Alcotest.(check string) "actual health rollup degrades" "degraded"
@@ -278,10 +275,9 @@ let test_public_health_projection_and_rollup () =
       ~request_authority:authority (Httpun.Request.create `GET "/health") in
     Alcotest.(check bool) "real probe exposes the same attempt evidence" true
       (Yojson.Safe.equal observed (field "auxiliary_startup" probe));
-    Server_routes_http_runtime.For_testing.reset_full_health_snapshot ();
     let full = Server_routes_http_runtime.make_health_response_json
       ~request_authority:authority (Httpun.Request.create `GET "/health?full=1") in
-    Alcotest.(check bool) "warming full health retains actual attempt evidence" true
+    Alcotest.(check bool) "full health carries the same attempt evidence" true
       (Yojson.Safe.equal observed (field "auxiliary_startup" full));
     List.iter (function
       | `Assoc fields ->

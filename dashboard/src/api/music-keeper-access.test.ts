@@ -15,7 +15,7 @@ it('sends only to the captured private Lane port and requires a confirmed receip
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const json = (body: unknown) => Response.json(body)
-    if (url === '/health?full=1') return json({ paths: workspace })
+    if (url === '/health') return json({ paths: workspace })
     if (url === '/api/v1/music/capabilities') return json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
       companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       workspace, lanes: [{ instance_id: 'music', incarnation }] })
@@ -58,7 +58,7 @@ it('tells the open Studio when the server has observed its Lane again', async ()
   const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/health?full=1') return Response.json({ paths: workspace })
+    if (url === '/health') return Response.json({ paths: workspace })
     if (url === '/api/v1/music/capabilities') return Response.json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
       companion_revision: { state: 'matches', revision: 'a'.repeat(64) }, workspace, lanes: [{ instance_id: 'music', incarnation: 'first' }] })
     throw new Error('Unexpected URL ' + url)
@@ -88,7 +88,7 @@ it('retains the Studio writer disposition and leaves a missing receipt unconfirm
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   let reply: Record<string, unknown> = { ok: false, error: 'Invalid parts', code: 'invalid', save_disposition: 'rejected' }
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/health?full=1') return Response.json({ paths: workspace })
+    if (url === '/health') return Response.json({ paths: workspace })
     if (url === '/api/v1/music/command') return Response.json(reply)
     throw new Error('Unexpected URL ' + url)
   }))

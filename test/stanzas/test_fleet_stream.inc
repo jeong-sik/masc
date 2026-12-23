@@ -1,7 +1,8 @@
-; The wire shape of the keeper fleet events: every event survives
-; the wire, and every refusal names the field that caused it.
+; The fleet stream: what each scan owes a connection, frames the terminal's own
+; decoder reads, and a fleet that is scanned only when it opens or changes.
 
 (test
  (name test_fleet_stream)
  (modules test_fleet_stream)
- (libraries masc alcotest yojson))
+ (libraries masc masc_server masc.sse_wire masc_tui_protocol alcotest eio
+  eio.mock yojson))

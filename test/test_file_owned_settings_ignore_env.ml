@@ -147,8 +147,6 @@ let file_owned_keys =
   ; "maintenance.jsonl_retention_days"
   ; "maintenance.pulse_interval_sec"
   ; "maintenance.repo_sync_interval_sec"
-  ; "maintenance.full_health_refresh_timeout_sec"
-  ; "maintenance.full_health_critical_failure_threshold"
   ; "maintenance.schedule_runner_interval_sec"
   ; "maintenance.runtime_manifest_retention_days"
   ; "maintenance.terminal_schedule_retention_days"

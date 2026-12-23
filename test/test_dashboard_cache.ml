@@ -581,16 +581,8 @@ let test_task_mutation_hook_invalidates_all_execution_variants () =
       Atomic.set Workspace_hooks.on_task_mutation_fn previous;
       Dashboard_cache.invalidate_all ())
     (fun () ->
-      let full_health_invalidations = ref 0 in
-      Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation
-        ~invalidate_full_health_snapshot:(fun () ->
-          incr full_health_invalidations)
-        ();
+      Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation ();
       (Atomic.get Workspace_hooks.on_task_mutation_fn) ();
-      Alcotest.(check int)
-        "full health invalidated once"
-        1
-        !full_health_invalidations;
       Alcotest.(check bool)
         "pre-mutation execution publication rejected"
         false
@@ -612,50 +604,6 @@ let test_task_mutation_hook_invalidates_all_execution_variants () =
       Alcotest.(check int) "full execution recomputed" 2 !full_counter;
       Alcotest.(check int) "unrelated cache preserved" 1 !unrelated_counter)
 
-let test_task_mutation_wakes_health_before_slow_subscriber ~clock () =
-  let previous_hook = Atomic.get Workspace_hooks.on_task_mutation_fn in
-  let previous_buffer = Masc.Sse.event_buffer_events_for_test () in
-  let subscriber = "task-health-slow-subscriber" in
-  let entered, mark_entered = Eio.Promise.create () in
-  let release, release_subscriber = Eio.Promise.create () in
-  let health_invalidations = ref 0 in
-  let generation_before =
-    Server_dashboard_http_execution_surfaces.For_testing.execution_publication_generation ~owner:execution_test_owner ()
-  in
-  let generation_at_health = ref None in
-  let observed = ref None in
-  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
-    ~callback:(fun (event : Masc.Sse.external_event) ->
-      if Yojson.Safe.Util.member "type" event.ext_payload = `String "execution_snapshot" then (
-        Eio.Promise.resolve mark_entered ();
-        Eio.Promise.await release)) ();
-  Fun.protect
-    ~finally:(fun () ->
-      Masc.Sse.unsubscribe_external subscriber;
-      Masc.Sse.set_event_buffer_for_test previous_buffer;
-      Atomic.set Workspace_hooks.on_task_mutation_fn previous_hook)
-    (fun () ->
-      Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation
-        ~invalidate_full_health_snapshot:(fun () ->
-          incr health_invalidations;
-          generation_at_health := Some
-            (Server_dashboard_http_execution_surfaces.For_testing
-             .execution_publication_generation ~owner:execution_test_owner ())) ();
-      Eio.Fiber.both
-        (fun () -> (Atomic.get Workspace_hooks.on_task_mutation_fn) ())
-        (fun () ->
-          Fun.protect
-            ~finally:(fun () -> Eio.Promise.resolve release_subscriber ())
-            (fun () ->
-              Eio.Time.with_timeout_exn clock 5.0 (fun () -> Eio.Promise.await entered);
-              observed := Some !health_invalidations));
-      Alcotest.(check (option int))
-        "health was invalidated before subscriber delivery completed" (Some 1) !observed;
-      Alcotest.(check (option int))
-        "execution generation advanced before health invalidation"
-        (Some (generation_before + 1)) !generation_at_health)
-;;
-
 (* An announcement is owed only by new bytes. A ready alert that carries
    only identity fields is byte-equal within a generation, so the comparison
    is on the projection body, never on the alert. *)
@@ -670,36 +618,6 @@ let test_execution_publication_rises_only_for_new_bytes () =
   Alcotest.(check (option int)) "the same bytes announce nothing" None (record {|{"n":1}|});
   Alcotest.(check (option int)) "new bytes are publication 2" (Some 2) (record {|{"n":2}|});
   Alcotest.(check (option int)) "returning to older bytes is still new" (Some 3) (record {|{"n":1}|})
-;;
-
-let test_task_mutation_preserves_health_cancellation () =
-  let previous_hook = Atomic.get Workspace_hooks.on_task_mutation_fn in
-  let previous_buffer = Masc.Sse.event_buffer_events_for_test () in
-  let subscriber = "task-health-cancel-subscriber" in
-  let deliveries = ref 0 in
-  let generation_before =
-    Server_dashboard_http_execution_surfaces.For_testing.execution_publication_generation ~owner:execution_test_owner ()
-  in
-  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id:subscriber
-    ~callback:(fun (event : Masc.Sse.external_event) ->
-      if Yojson.Safe.Util.member "type" event.ext_payload = `String "execution_snapshot"
-      then incr deliveries) ();
-  Fun.protect
-    ~finally:(fun () ->
-      Masc.Sse.unsubscribe_external subscriber;
-      Masc.Sse.set_event_buffer_for_test previous_buffer;
-      Atomic.set Workspace_hooks.on_task_mutation_fn previous_hook)
-    (fun () ->
-      Server_dashboard_http_execution_surfaces.install_task_mutation_cache_invalidation
-        ~invalidate_full_health_snapshot:(fun () -> raise (Eio.Cancel.Cancelled Exit)) ();
-      (match (Atomic.get Workspace_hooks.on_task_mutation_fn) () with
-       | exception Eio.Cancel.Cancelled Exit -> ()
-       | exception exn -> raise exn
-       | () -> Alcotest.fail "health callback cancellation must propagate");
-      Alcotest.(check int) "execution invalidated" (generation_before + 1)
-        (Server_dashboard_http_execution_surfaces.For_testing
-         .execution_publication_generation ~owner:execution_test_owner ());
-      Alcotest.(check int) "execution invalidation delivered before cancellation" 1 !deliveries)
 ;;
 
 (* -- 5. Stats reports active + computing ------------------------------------ *)
@@ -2252,10 +2170,6 @@ let () =
             test_board_write_invalidates_every_board_projection;
           test_case "task mutation invalidates every execution variant and planning" `Quick
             test_task_mutation_hook_invalidates_all_execution_variants;
-          test_case "task mutation wakes health before a slow subscriber" `Quick
-            (test_task_mutation_wakes_health_before_slow_subscriber ~clock);
-          test_case "task mutation preserves health cancellation" `Quick
-            test_task_mutation_preserves_health_cancellation;
           test_case "execution publication rises only for new bytes" `Quick
             test_execution_publication_rises_only_for_new_bytes;
           test_case "failed SSE commit does not suppress a retry" `Quick

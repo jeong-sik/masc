@@ -3640,8 +3640,7 @@ let test_catalog_and_gap_degradation_name_both_reasons () =
      |> List.map to_string);
   let rollup =
     Server_health_rollup.operator_summary
-      ~sections:[]
-      ~runtime_startup_degradation:json
+      ~sections:[ "runtime_startup_degradation", json ]
       ~keeper_config_schema_status:"ok"
       ~keeper_config_schema_blocking:false
       ~keeper_config_schema_terminal_reason:""

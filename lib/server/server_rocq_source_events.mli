@@ -5,9 +5,7 @@ type state = Starting | Available | Unavailable of error | Stopped
 val health_json : unit -> Yojson.Safe.t
 (** Atomic coverage status without source paths or proof verdicts. *)
 
-val start :
-  sw:Eio.Switch.t -> mono_clock:_ Eio.Time.Mono.t ->
-  report:(state -> unit) -> unit
+val start : sw:Eio.Switch.t -> mono_clock:_ Eio.Time.Mono.t -> unit
 (** Watch registry and report paths, including creation and replacement.
     While both files exist, observe the same two source trees and verifier
     inputs as the reader. Invalidate [Verification_rocq] only. Never run a

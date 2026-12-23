@@ -1,16 +1,14 @@
-(** Wake full-health and invalidate the workspace waiting inventory on store
-    attempts, source transitions and confirmation expiry. Failed observations
-    are retried with backoff; healthy sources do not require periodic reads. *)
+(** Invalidate the workspace waiting inventory on store attempts, source
+    transitions and confirmation expiry. Failed observations are retried with
+    backoff; healthy sources do not require periodic reads. *)
 val start :
   sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> mono_clock:_ Eio.Time.Mono.t ->
   state:Mcp_server.server_state -> unit
 
 module For_testing : sig
-  val invalidate_with :
-    enqueue:(base_path:string -> unit) -> restore:(base_path:string -> unit) ->
-    base_path:string -> unit
-  (** Drop the cached operator snapshots, then enqueue the publication and
-      restore full health, as the running server does. *)
+  val invalidate_with : enqueue:(base_path:string -> unit) -> base_path:string -> unit
+  (** Drop the cached operator snapshots, then enqueue the publication, as the
+      running server does. *)
 
   val start :
     sw:Eio.Switch.t -> clock:_ Eio.Time.clock -> state:Mcp_server.server_state ->

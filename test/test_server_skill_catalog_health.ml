@@ -73,7 +73,6 @@ let strings name json =
 let rollup sections =
   Server_health_rollup.operator_summary
     ~sections
-    ~runtime_startup_degradation:(`Assoc [])
     ~keeper_config_schema_status:"ok"
     ~keeper_config_schema_blocking:false
     ~keeper_config_schema_terminal_reason:""
@@ -239,15 +238,6 @@ let test_refused_document_leaves_the_grade () =
   check string "a refused document leaves the grade ok" "ok" (status json)
 ;;
 
-(* The timed-out fallback and the no-server-state case keep the schema, so a
-   reader can tell the section from a missing one. *)
-let test_placeholder_keeps_the_schema () =
-  let json = Health.placeholder ~component_timed_out:true ~status:"unavailable" () in
-  check string "the placeholder keeps the schema" "masc.skill_catalog.v1"
-    (member "schema" json |> Yojson.Safe.Util.to_string);
-  check bool "the placeholder asks nothing of the operator" false (action_required json)
-;;
-
 let test_unpublished_catalog_needs_no_answer_here () =
   let json = Health.to_yojson (Ok Masc.Server_skill_snapshot_runtime.Uninitialized) in
   check string "unpublished catalog is not ready" "snapshot_not_ready" (status json);
@@ -298,7 +288,6 @@ let () =
             test_counts_describe_the_snapshot_without_moving_the_grade
         ; test_case "rejected catalog counts nothing" `Quick
             test_rejected_catalog_counts_nothing
-        ; test_case "placeholder keeps the schema" `Quick test_placeholder_keeps_the_schema
         ; test_case "unreadable config degrades with its detail" `Quick
             test_unreadable_config_degrades_with_its_detail
         ; test_case "configured catalog is ok" `Quick test_configured_catalog_is_ok

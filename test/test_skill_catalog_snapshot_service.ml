@@ -352,8 +352,8 @@ let test_current_and_retire_do_not_wait_for_refresh_io () =
     (Option.is_none (Service.current ~workspace))
 ;;
 
-(* The server hangs its full-health invalidation here, so every publication
-   path reaches /health?full=1 without its own call. *)
+(* The server announces the new catalog from here, so no publication path needs
+   its own call. *)
 let test_publication_observer_sees_each_publication () =
   with_workspace @@ fun base_path ->
   let published = ref 0 in

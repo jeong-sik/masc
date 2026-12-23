@@ -2323,7 +2323,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const request = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/keepers/discord/reply')?.[1]
     expect(new Headers(request?.headers).get('x-masc-csrf-token')).toBe('csrf-discord-admin')
     expect(new Headers(request?.headers).get('authorization')).toBeNull()
-    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/health?full=1'))).toBe(false)
+    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/health'))).toBe(false)
     expect(JSON.parse(request?.body as string)).toMatchObject({
       chat_id: 'discord-row', keeper_name: keeper.name, content: '답장',
       expected_workspace: { base_path: '/work', masc_root: '/work/.masc' },

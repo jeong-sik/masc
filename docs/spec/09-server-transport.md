@@ -95,7 +95,7 @@ graph TB
 | 도구 호출 | 로컬 프로세스는 stdio로, 원격 클라이언트는 `POST /mcp`로 JSON-RPC를 보낸다. HTTP 클라이언트는 `Accept: application/json, text/event-stream`을 보내고 응답의 Content-Type에 따라 읽는다. |
 | MCP 알림 구독 | 세션 기반 MCP의 에이전트 스트림은 `GET /mcp`다. 2026-07-28의 구독은 `POST /mcp`로 보낸 `subscriptions/listen`의 SSE 응답에서 읽는다. |
 | Dashboard 실시간 갱신 | 로그인한 사용자는 세션 쿠키로 `GET /api/v1/auth/events`를 구독한다. |
-| TUI 관찰과 현재 상태 조회 | 관찰 이벤트는 observer SSE에서, Keeper 목록 변경은 `GET /api/v1/stream/fleet`에서 읽는다. 초기 상태나 재동기화에 필요한 스냅샷은 해당 HTTP 조회 API에서 읽는다. |
+| TUI 관찰과 현재 상태 조회 | 관찰 이벤트는 observer SSE에서, Keeper 수와 운영자 조치 여부는 `GET /api/v1/stream/fleet`에서 읽는다. 서버는 이 스트림에 연결된 클라이언트가 있을 때만 fleet 을 잰다. 초기 상태나 재동기화에 필요한 스냅샷은 해당 HTTP 조회 API에서 읽는다. |
 | Presence | `GET /events/presence`의 SSE는 연결 중 발생한 상태 변화를 전한다. |
 | AG-UI | `POST /api/v1/keepers/chat/stream`은 Keeper 대화 프레임을, `GET /ag-ui/events`는 MASC 이벤트를 AG-UI 프레임으로 보낸다. 둘 다 SSE 응답이다. |
 | IDE 언어 서버 | 양방향 LSP는 HTTP/1.1의 `GET /api/v1/ide/lsp`에서 WebSocket으로 업그레이드한다(§9). |
@@ -384,7 +384,7 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 | 요청 | `/health` | `/health?full=1` |
 |---|---|---|
 | credential 없음 | 공개 probe | 401 |
-| Admin 의 세션 | 전체 본문 | 캐시된 full health |
+| Admin 의 세션 | 전체 본문 | 요청할 때 잰 full health |
 | Worker 의 세션, `Read_state` 범위의 PAT, service credential | 전체 본문 | 403 |
 | Player credential | 403 | 403 |
 | 7.2 에서 거절되는 credential | 401 | 401 |

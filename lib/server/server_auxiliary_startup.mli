@@ -5,7 +5,6 @@
 type component =
   | Ready_notification
   | Scheduler_probe
-  | Full_health_refresh
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
@@ -23,7 +22,6 @@ type component =
 type starts =
   { ready_notification : unit -> unit
   ; scheduler_probe : unit -> unit
-  ; full_health_refresh : unit -> unit
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit

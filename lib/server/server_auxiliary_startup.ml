@@ -1,7 +1,6 @@
 type component =
   | Ready_notification
   | Scheduler_probe
-  | Full_health_refresh
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
@@ -19,7 +18,6 @@ type component =
 type starts =
   { ready_notification : unit -> unit
   ; scheduler_probe : unit -> unit
-  ; full_health_refresh : unit -> unit
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit
@@ -47,20 +45,19 @@ module Components = Map.Make (struct
   let component_rank = function
     | Ready_notification -> 0
     | Scheduler_probe -> 1
-    | Full_health_refresh -> 2
-    | Heap_roots -> 3
-    | Owner_lanes -> 4
-    | Discord_gateway -> 5
-    | Slack_gateway -> 6
-    | Imessage_gateway -> 7
-    | Telegram_gateway -> 8
-    | Startup_banner -> 9
-    | Execution_refresh -> 10
-    | Transport_health_refresh -> 11
-    | Execution_trust_refresh -> 12
-    | Operator_snapshot_refresh -> 13
-    | Operator_digest_refresh -> 14
-    | Shell_prewarm -> 15
+    | Heap_roots -> 2
+    | Owner_lanes -> 3
+    | Discord_gateway -> 4
+    | Slack_gateway -> 5
+    | Imessage_gateway -> 6
+    | Telegram_gateway -> 7
+    | Startup_banner -> 8
+    | Execution_refresh -> 9
+    | Transport_health_refresh -> 10
+    | Execution_trust_refresh -> 11
+    | Operator_snapshot_refresh -> 12
+    | Operator_digest_refresh -> 13
+    | Shell_prewarm -> 14
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -71,7 +68,6 @@ let global = create ()
 let component_name = function
   | Ready_notification -> "ready_notification"
   | Scheduler_probe -> "scheduler_probe"
-  | Full_health_refresh -> "full_health_refresh"
   | Heap_roots -> "heap_roots"
   | Owner_lanes -> "owner_lanes"
   | Discord_gateway -> "discord_gateway"
@@ -89,7 +85,6 @@ let component_name = function
 let bindings starts =
   [ Ready_notification, starts.ready_notification
   ; Scheduler_probe, starts.scheduler_probe
-  ; Full_health_refresh, starts.full_health_refresh
   ; Heap_roots, starts.heap_roots
   ; Owner_lanes, starts.owner_lanes
   ; Discord_gateway, starts.discord_gateway

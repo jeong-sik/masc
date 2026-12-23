@@ -709,33 +709,22 @@ let invalidate_execution_cache () =
   invalidate_execution_cache_with ~before_broadcast:(fun () -> ()) ()
 ;;
 
-let invalidate_task_mutation_caches ~invalidate_full_health_snapshot () =
-  (* Wake health after invalidating execution, but before the SSE fanout can
-     wait on a subscriber. Preserve the old cancellation order: an exception
-     from health is re-raised only after execution's broadcast is attempted.
-     The planning projection carries the task backlog, so a reader that
+let invalidate_task_mutation_caches () =
+  (* The planning projection carries the task backlog, so a reader that
      answers [execution_snapshot] by reading planning reads it after the
      write. *)
   let cancellation = ref None in
   invalidate_execution_cache_with
     ~before_broadcast:(fun () ->
-      (try
-         Server_dashboard_http_core_cache.invalidate_planning_projections ()
-       with
-       | Eio.Cancel.Cancelled _ as exn ->
-         cancellation := Some (exn, Printexc.get_raw_backtrace ())
-       | exn ->
-         record_invalidation_failure
-           ~callback:"planning_cache_invalidate"
-           ~message:"Failed to invalidate the planning projection"
-           exn);
-      try invalidate_full_health_snapshot () with
+      try
+        Server_dashboard_http_core_cache.invalidate_planning_projections ()
+      with
       | Eio.Cancel.Cancelled _ as exn ->
         cancellation := Some (exn, Printexc.get_raw_backtrace ())
       | exn ->
         record_invalidation_failure
-          ~callback:"full_health_snapshot_invalidate"
-          ~message:"Failed to invalidate full-health snapshot"
+          ~callback:"planning_cache_invalidate"
+          ~message:"Failed to invalidate the planning projection"
           exn)
     ();
   match !cancellation with
@@ -743,10 +732,8 @@ let invalidate_task_mutation_caches ~invalidate_full_health_snapshot () =
   | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
 ;;
 
-let install_task_mutation_cache_invalidation ~invalidate_full_health_snapshot () =
-  Atomic.set
-    Workspace_hooks.on_task_mutation_fn
-    (invalidate_task_mutation_caches ~invalidate_full_health_snapshot)
+let install_task_mutation_cache_invalidation () =
+  Atomic.set Workspace_hooks.on_task_mutation_fn invalidate_task_mutation_caches
 ;;
 
 let transport_health_cache =

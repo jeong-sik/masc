@@ -40,7 +40,7 @@ type phase =
   | Health_dashboard_surface (** Dashboard artifact health JSON. *)
   | Health_response
       (** Entire request health JSON builder, overlapping its child phases;
-          excludes JSON serialization and background full-health refresh. *)
+          excludes JSON serialization. *)
   | Json_serialize
   | Mcp_identity (** Canonical actor and internal Keeper verification. *)
   | Mcp_dispatch (** Protocol handler elapsed time; excludes response serialization. *)

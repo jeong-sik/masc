@@ -1,8 +1,7 @@
 (** How the fleet scan grades the fleet, as it reports it in [status].
 
-    The server writes the wire name; the terminal client and the runtime-info
-    reader read it back through {!of_wire_name}, so no reader keeps its own
-    copy. The dashboard accepts exactly these three words. *)
+    The runtime-info reader reads the wire name back through {!of_wire_name}.
+    The dashboard accepts exactly these three words. *)
 
 type t =
   | Fleet_ok  (** Nothing the scan checks holds. *)

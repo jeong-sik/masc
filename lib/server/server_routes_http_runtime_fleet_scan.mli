@@ -130,3 +130,10 @@ val keeper_fleet_safety_health_json :
   Yojson.Safe.t
 (** The active-task owner scan answers from [meta_reading]. [None] is a
     server with no workspace state, which has no backlog to scan. *)
+
+val fleet_stream_reading : Workspace.config -> Fleet_stream.fleet
+(** One measurement of the fleet for the fleet stream: the grade, the counts
+    and the operator flag of {!keeper_fleet_safety_health_json}, without its
+    names, task rows and settings. Profiles come from the directory's shared
+    snapshot rather than each Keeper's live load. Reads files, so it belongs
+    on a pool worker. *)

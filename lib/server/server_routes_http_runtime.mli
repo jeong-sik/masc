@@ -90,17 +90,14 @@ val listener_of_protocol : Transport_metrics.http_protocol -> string
 
 val make_health_json :
   ?listener:string ->
-  ?section_timings_ref:(string * int) list ref ->
   request_authority:Server_request_authority.authority ->
   Httpun.Request.t ->
   Yojson.Safe.t
-(** [make_health_json ?listener ~request_authority request] builds the full health diagnostics
-    JSON body.  [listener] defaults to ["http/1.1"]; {!health_handler} passes
-    {!listener_of_protocol} of the request's protocol, so a request that came
-    over HTTP/2 reports ["h2"].  This is the force-compute diagnostic builder
-    used by tests and snapshot refreshes.  The [/health] route answers a
-    reader with {!make_health_response_json}; callers request cached full diagnostics with
-    [/health?full=1].
+(** [make_health_json ?listener ~request_authority request] measures the full health
+    diagnostics and builds their JSON body.  [listener] defaults to ["http/1.1"];
+    {!health_handler} passes {!listener_of_protocol} of the request's protocol, so
+    a request that came over HTTP/2 reports ["h2"].  It reads every Keeper's files
+    on the calling domain; {!make_health_response_json} runs it on a pool worker.
 
     {2 Top-level keys (operator-visible contract)}
 
@@ -119,7 +116,11 @@ val make_health_json :
     [keeper_config_schema_status] / [keeper_config_schema_blocking] /
     [keeper_config_schema_terminal_reason] /
     [keeper_config_operator_action_required] / [auxiliary_startup] /
-    [rocq_source_observation].
+    [rocq_source_observation] / [section_timings].
+
+    [section_timings] lists how many milliseconds each measured section of this
+    response took. A section that raised carries [status = "error"] and its
+    [error]; the others still answer.
 
     The Rocq section reports native watch coverage without watched paths.
     Read the verification query for source results.
@@ -127,9 +128,8 @@ val make_health_json :
 
     [auxiliary_startup] records synchronous startup attempts. Its [returned]
     phase is not transport readiness or worker liveness. Private exceptions
-    and backtraces never enter this projection. The default probe reads the
-    current attempt snapshot; full-health retains its snapshot freshness
-    contract and rolls up observed startup failures.
+    and backtraces never enter this projection. Full health also rolls up
+    observed startup failures.
 
     [status] is the HTTP OK envelope/readiness status.  Full-health
     operator diagnostics are summarized by [overall_status],
@@ -194,18 +194,12 @@ val make_health_response_json :
   Yojson.Safe.t
 (** [make_health_response_json ?listener ~request_authority request] renders
     the [/health] body of a requester the server gives a read of its state;
-    {!health_handler} decides who that is.  It returns {!make_health_probe_json} by default.  When the
-    request query contains [full=1] / [full=true], it returns the latest cached
-    full-health snapshot plus cheap request-local fields and marks the snapshot
-    for refresh when it is missing or stale.  The HTTP handler must not
-    synchronously run durable keeper scans; the Eio refresh loop started by
-    {!start_full_health_snapshot_refresh_loop} performs those scans. Optional
-    [timing] records only this request's work, never background refresh work.
-
-    A successful scan invalidated while running is still a measured
-    observation: publish its fields/time as [stale], retain the first stale
-    timestamp across unsuccessful attempts to obtain a current observation,
-    and request a successor. It never certifies the current generation. *)
+    {!health_handler} decides who that is.  By default it is the probe: what the
+    process holds in memory, with no Keeper scan and no operator rollup.  When
+    the request query contains [full=1] / [full=true], it measures
+    {!make_health_json} for this request on a pool worker, so the answer takes as
+    long as the Keeper files take to read.  Nothing is kept between requests.
+    Optional [timing] records this request's work. *)
 
 val make_health_response_body :
   ?listener:string ->
@@ -215,115 +209,12 @@ val make_health_response_body :
 (** Shared H1/H2 health JSON body of a reader and request-local Server-Timing
     headers.
     Builds through {!make_health_response_json}, then serializes before emitting
-    the header. [health_response] is the total JSON-builder duration and overlaps
-    [health_build_identity], [health_paths], [health_internal_auth], and
-    [health_dashboard_surface]; [json_serialize] follows it. These monotonic wall
-    durations include suspension/rescheduling, and exclude work before the helper,
-    compression, validators, and response writing. No timing enters the cached
-    full-health snapshot or its background worker. *)
-
-val invalidate_full_health_snapshot : unit -> unit
-(** Mark the cached observation stale and request a background refresh after a
-    live state mutation. [full=1] retains its fields and measurement timestamp,
-    with stale metadata; only a cold cache returns warming placeholders.
-    A worker invalidated during its scan cannot certify a current snapshot.
-    The wake is coalesced and also works when the caller is outside Eio. *)
-
-val invalidate_full_health_snapshot_for_workspace : base_path:string -> unit
-(** Invalidate only the matching canonical workspace, or conservatively
-    invalidate before the current workspace is known. *)
-
-val invalidate_full_health_snapshot_for_registry_change :
-  base_path:string -> Keeper_registry.state_change -> unit
-(** Keep lifecycle phase invalidations global. Failure reason changes invalidate
-    only the matching canonical workspace, or globally before server state is
-    published. *)
-
-val fleet_stream_hub_for_scope :
-  state:Mcp_server.server_state -> scope:Mcp_server.workspace_scope -> Fleet_stream_hub.t option
-(** The hub for the current workspace generation. A new generation starts
-    without the preceding generation's reading and requests a fresh scan.
-    [None] means that the supplied state or scope is no longer current. *)
-
-val start_full_health_snapshot_refresh_loop :
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  request_authority:Server_request_authority.authority ->
-  unit
-(** Starts the Eio background refresh loop for cached [/health?full=1]
-    diagnostics.  The loop keeps heavy durable scans out of the HTTP request
-    path and stores stale/error metadata when refreshes fail or time out.  Its
-    projection context comes from the bootstrap trust policy, never a second
-    read of listener environment. After the initial read, only an explicit
-    invalidation/demand or an owed failed refresh wakes a scan. Successful
-    idle has no periodic scan. Cache installation and failure observations
-    notify mounted Health readers through the existing typed observer bus. *)
-
-module For_testing : sig
-  val make_cached_full_health_json_after_selection :
-    after_selection:(unit -> unit) ->
-    request_authority:Server_request_authority.authority ->
-    Httpun.Request.t -> Yojson.Safe.t
-  (** Runs a callback after choosing the health snapshot and before rendering it. *)
-
-  val fleet_stream_hub_for_scope_before_registration :
-    before_registration:(unit -> unit) ->
-    state:Mcp_server.server_state -> scope:Mcp_server.workspace_scope -> Fleet_stream_hub.t option
-  (** Holds a selected hub before its demand is bound to the active worker. *)
-
-  val take_full_health_wakeup : unit -> unit
-  val take_full_health_wakeup_nonblocking : unit -> bool
-  (** Consume a wakeup from the production refresh mailbox. *)
-
-  val full_health_wakeup_stream : unit -> unit Eio.Stream.t
-  (** Exposes the mailbox to an isolated refresh worker test. *)
-
-  val reset_full_health_snapshot : unit -> unit
-  (** Clears the cached full-health snapshot and in-flight refresh marker. *)
-
-  val refresh_full_health_snapshot_now :
-    ?listener:string ->
-    request_authority:Server_request_authority.authority ->
-    Httpun.Request.t ->
-    unit
-  (** Synchronously recomputes the observation. A failed snapshot preserves the
-      last-good fields through the same publication boundary as the worker. *)
-
-  val mark_full_health_snapshot_failure : Proactive_refresh.failure -> unit
-  (** Records a failed background refresh without recomputing the snapshot. *)
-
-  val mark_full_health_refresh_wait_failure : Proactive_refresh.failure -> unit
-  (** Records the active worker's waiter failure once while its compute runs. *)
-
-  val full_health_refresh_timing : unit -> float * float * float
-  (** Returns [(interval_sec, timeout_sec, ttl_sec)] for full-health refresh. *)
-
-  val full_health_refresh_wakeup_coalesce_sec : unit -> float
-  (** Returns the fixed leading-edge coalescing bound for mutation wakes. *)
-
-  val run_full_health_refresh_worker :
-    sw:Eio.Switch.t ->
-    compute:(unit -> ((string * Yojson.Safe.t) list, Proactive_refresh.failure) result) -> unit
-  (** Runs an injected compute through the production full-health singleflight
-      coordinator. [Ok fields] supplies the measured fields, so observations
-      from successive workers can be distinguished. [Error failure] represents a completed compute that returned a
-      failed observation (not a thrown worker exception). The worker is attached
-      to [sw], not to a caller timeout. *)
-
-  val run_full_health_refresh_worker_before_scope :
-    before_scope:(unit -> unit) ->
-    sw:Eio.Switch.t ->
-    compute:(unit -> ((string * Yojson.Safe.t) list, Proactive_refresh.failure) result) -> unit
-  (** Like [run_full_health_refresh_worker], but holds the worker at a test
-      boundary before it captures the generation at the start of its scan. *)
-
-  val full_health_refresh_worker_stats : unit -> int * int * bool * int * bool * bool
-  (** Returns [(submissions, joins, active, invalidation_generation,
-      snapshot_present, refresh_requested)]. *)
-
-  val full_health_observation_failures : unit -> int
-  (** Failures belonging to the current workspace generation. *)
-end
+    the header. [health_response] is the total JSON-builder duration;
+    [json_serialize] follows it. A probe also names the parts of its
+    [health_response]: [health_build_identity], [health_paths] and
+    [health_dashboard_surface]. Full health names its parts in the body, in
+    [section_timings]. These monotonic wall durations include suspension/rescheduling, and exclude work before the helper,
+    compression, validators, and response writing. *)
 
 val keeper_fleet_runtime_resolution_fields : unit -> (string * Yojson.Safe.t) list
 (** [keeper_fleet_runtime_resolution_fields ()] returns the health/fleet
@@ -370,8 +261,8 @@ val multi_account_health_handler :
 val health_handler : Httpun.Request.t -> Http_reqd.t -> unit
 (** Without a multi-account zone, serve the public probe. With a zone,
     the public response still omits source observations. Once the workspace
-    is available the authenticated probe requires [Read_auth]. A full
-    snapshot requires [CanAdmin]. The listener comes from the protocol of
+    is available the authenticated probe requires [Read_auth]. The full
+    body requires [CanAdmin]. The listener comes from the protocol of
     [reqd]. Rejected credentials do not grant access to either private
     projection. *)
 

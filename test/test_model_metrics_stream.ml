@@ -271,7 +271,7 @@ let test_typed_query_and_invalidation () =
        "bucket width must be a non-negative number of minutes" msg
    | Ok _ -> Alcotest.fail "a negative bucket width must be refused");
   Alcotest.(check bool) "model input wakes model query" true (Stream.is_invalidation (event `Model_metrics));
-  Alcotest.(check bool) "unrelated input does no aggregate work" false (Stream.is_invalidation (event `Health))
+  Alcotest.(check bool) "unrelated input does no aggregate work" false (Stream.is_invalidation (event `Logs))
 
 let with_read_pool env ~domain_count f =
   Eio.Switch.run (fun sw ->

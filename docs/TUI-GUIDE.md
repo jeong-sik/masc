@@ -850,8 +850,8 @@ reflects the **actual** data mode of the active view in the top bar and footer:
   1. `Stream_observer`: `GET /api/v1/auth/events` (dataset invalidations,
      heartbeats, turn completions, tool calls, approvals, board/memory/config
      notifications).
-  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet roster/status
-     updates).
+  2. `Stream_fleet`: `GET /api/v1/stream/fleet` (live fleet counts, and
+     whether an operator has to act).
 - **At Most 1 View-Scoped SSE Stream (`max_view_scoped_streams = 1`, total cap
   `max_streams = 3`)** — reconciled automatically whenever you switch workspace
   or sub-tab:

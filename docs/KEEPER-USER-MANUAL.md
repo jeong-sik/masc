@@ -1348,7 +1348,7 @@ and the [subscription guide](guides/lane-subscriptions.md).
 | Turns fail in bursts with the same reason code | A provider-side state — quota, key, rate limit. Check the lane's other candidates |
 | `running` and `stale` together | Process alive, heartbeat late. Not a dead process |
 | A field shows `—`, loading, or failed instead of `0` in the TUI | The read has not settled or failed (`Observed.t` never fabricates `0`). Press `I` to check the Incidents drawer and `r` to refresh |
-| Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in `/health?full=1` |
+| Everything looks stale after an edit | Two roots. Check `effective_base_path` and `effective_masc_root` in a signed-in `/health` |
 
 If `receipt not written` appears with `cannot verify the background run's Keeper`,
 the server could not verify the original Keeper's identity when it tried

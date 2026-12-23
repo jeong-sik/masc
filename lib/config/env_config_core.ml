@@ -508,17 +508,14 @@ let fake_docker_path_opt () =
   raw_value_opt test_fake_docker_path_env |> trim_opt
 
 let real_docker_allowed_under_test () =
-  match raw_value_opt test_allow_real_docker_env |> trim_opt with
-  | Some v -> String.equal v "1" || String.equal v "true"
-  | None -> false
+  Option.bind (raw_value_opt test_allow_real_docker_env) String_util.bool_of_word = Some true
 
 let base_path_prod_guard path =
   if not (running_under_test_executable ()) then path
   else begin
     let allow =
-      match raw_value_opt test_allow_home_base_path_env |> trim_opt with
-      | Some v -> v = "1" || v = "true"
-      | None -> false
+      Option.bind (raw_value_opt test_allow_home_base_path_env) String_util.bool_of_word
+      = Some true
     in
     if allow then path
     else

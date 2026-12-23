@@ -468,9 +468,7 @@ let handle_google_drive_quota ~clock state _agent_name req reqd =
          reqd
      | Ok account ->
        let refresh =
-         match field "refresh" with
-         | Some ("1" | "true") -> true
-         | Some _ | None -> false
+         Option.bind (field "refresh") String_util.bool_of_word = Some true
        in
        let json =
          Server_keeper_oauth.google_drive_quota_json ~refresh ~clock ~config

@@ -409,10 +409,6 @@ module KeeperMemoryOs = struct
       ~default:(Shipped_runtime_toml.int digest_max_bytes_toml_key)
   ;;
 
-  let get_bool_logged name ~default =
-    Env_config_memory.get_bool_logged name ~default
-  ;;
-
   (* The default is in the runtime.toml this build carries, under
      [memory_os]. *)
   let librarian_default_state () =
@@ -426,10 +422,9 @@ module KeeperMemoryOs = struct
     | Env_config_core.From_toml (Config_boot_overrides.Bool false) -> Disabled
     | Env_config_core.From_toml (Config_boot_overrides.String raw)
     | Env_config_core.From_env raw ->
-      let trimmed = String.trim raw in
-      if String.equal trimmed "" then librarian_default_state ()
+      if String.equal (String.trim raw) "" then librarian_default_state ()
       else
-        (match Env_config_memory.parse_bool_token trimmed with
+        (match String_util.bool_of_word raw with
          | Some true -> Enabled
          | Some false -> Disabled
          | None -> Invalid)
@@ -445,7 +440,7 @@ module KeeperMemoryOs = struct
       @category Policies
       @ops_class operator *)
   let recall_enabled () =
-    get_bool_logged recall_env_key
+    Env_config_core.get_bool recall_env_key
       ~default:(Shipped_runtime_toml.bool recall_toml_key)
   ;;
 end

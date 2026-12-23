@@ -202,3 +202,11 @@ let appending_decision ~path ~row append =
 let decision_records_removed () =
   File_system_named.removed cells;
   List.iter Fact_cell.forget (File_system_named.entries cells)
+
+let belongs_to_trace ~trace_id:expected = function
+  | `Assoc fields as json ->
+    (match trace_id json with
+     | Some id -> String.equal id expected
+     | None -> not (List.mem_assoc "trace_id" fields))
+  | _ -> false
+;;

@@ -789,6 +789,37 @@ let failure_roster ?before_list ?after_list f =
     ~args:(`Assoc [ "detailed", `Bool true ]) f
 ;;
 
+let test_receipt_scope () =
+  failure_roster ~before_list:register_failed_keeper
+    ~after_list:(fun config read ->
+      let store = Keeper_types_support.keeper_execution_receipt_store config "alpha" in
+      let check_trace fields applicable =
+        Dated_jsonl.append store
+          (`Assoc (fields @ [ "turn_count", `Int 42; "ended_at", `String "2026-10-20T00:00:00Z"
+                          ; "operator_disposition", `String "effect_review_required"
+                          ; "operator_disposition_reason", `String "terminal_effect_failed"
+                          ; "runtime", `Assoc [ "lane_evidence", `Null ] ]));
+        Keeper_tool_surface.For_testing.invalidate_keeper_list_cache ();
+        let open Yojson.Safe.Util in
+        let row = read () |> member "keepers" |> index 0 in
+        check (option string) "current action only applies to the same trace"
+          (if applicable then Some "effect_review_required" else None)
+          (row |> member "operator_disposition" |> to_string_option);
+        check string "a retiring trace cannot stop automatic recovery"
+          (if applicable then "blocked" else "retrying")
+          (row |> member "attention" |> member "state" |> to_string);
+        check string "history always retains the action" "effect_review_required"
+          (row |> member "receipt_disposition" |> member "kind" |> to_string)
+      in
+      let id trace = "trace_id", `String trace in
+      check_trace [ id "retired" ] false;
+      check_trace [ id "trace-alpha" ] true;
+      check_trace [] true;
+      check_trace [ "trace_id", `Null ] false;
+      check_trace [ id "trace-alpha"; id "trace-alpha" ] false)
+    (fun _ -> ())
+;;
+
 let check_registered_action reason previous expected_cause expected_action () =
   failure_roster
     ~before_list:(fun config ->
@@ -817,6 +848,11 @@ let check_registered_action reason previous expected_cause expected_action () =
         (Some (fst expected_action), Some (snd expected_action))
         (row |> member "operator_disposition" |> to_string_option,
          row |> member "operator_disposition_reason" |> to_string_option);
+      let recorded = match member "receipt_disposition" row with
+        | `Null -> None
+        | receipt -> Some (member "kind" receipt |> to_string, member "reason" receipt |> to_string)
+      in
+      check (option (pair string string)) "the disposition recorded with the lane" previous recorded;
       match previous with
       | None -> check bool "no fabricated lane" true (member "runtime_lane_observation" row = `Null)
       | Some _ ->
@@ -839,8 +875,12 @@ let current_action_cases =
     Keeper_registry.Turn_configuration_error
       { code = "missing_env_var"; field = Some "FIELD"; detail = "fixture" }
   in
-  [ test_case "current effect, no receipt" `Quick
+  [ test_case "historical receipts retain only historical authority" `Quick test_receipt_scope
+  ; test_case "current effect, no receipt" `Quick
       (check_registered_action execution None "effect_review_required" review)
+  ; test_case "current effect, earlier retry" `Quick
+      (check_registered_action execution (Some ("retry_later", "provider_runtime_error"))
+         "effect_review_required" review)
   ; test_case "current effect, earlier setup" `Quick
       (check_registered_action execution (Some config) "effect_review_required" review)
   ; test_case "current setup, earlier effect" `Quick

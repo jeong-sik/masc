@@ -3,6 +3,11 @@ type measurement_transport_stage =
   | Measurement_dispatch_started
   | Measurement_response_received of int
 
+(** How far the count request had got when its transport failed, and the
+    failure. *)
+val transport_error_stage :
+  Http_client.post_sync_once_error -> measurement_transport_stage * Http_client.http_error
+
 type completion_request_measurement =
   { input_count : Input_token_count.count
   ; output_token_receipt : Types.output_token_receipt

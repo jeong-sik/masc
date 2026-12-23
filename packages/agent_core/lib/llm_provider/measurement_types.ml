@@ -14,6 +14,13 @@ type measurement_transport_stage =
   | Measurement_dispatch_started
   | Measurement_response_received of int
 
+let transport_error_stage = function
+  | Http_client.Before_dispatch_error error -> Measurement_before_dispatch, error
+  | Http_client.Dispatch_started_error error -> Measurement_dispatch_started, error
+  | Http_client.Response_received_error { status; error } ->
+    Measurement_response_received status, error
+;;
+
 type completion_request_measurement =
   { input_count : Input_token_count.count
   ; output_token_receipt : Types.output_token_receipt

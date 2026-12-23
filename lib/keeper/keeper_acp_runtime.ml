@@ -2939,13 +2939,12 @@ let run_without_lifecycle
       | Some budget -> Int.min capacity_bytes (reserved_bytes + budget)
     in
     let project
+          ~argument_projection
           ~first_message ~carried_front_seed ~librarian_front ~turn_start ~on_window ~on_front messages
       =
       Host.start_range_projection
         ~input_source
-        ?argument_projection:
-          (Option.bind argument_source (fun source ->
-             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
+        ?argument_projection
         ~capacity_bytes:start_capacity_bytes
         ~unbounded_capacity_bytes
         ~reserved_bytes
@@ -2993,6 +2992,9 @@ let run_without_lifecycle
             carried_front_seed
       in
       project
+        ~argument_projection:
+          (Option.bind argument_source (fun source ->
+             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
         ~first_message
         ~carried_front_seed
         ~librarian_front
@@ -3007,8 +3009,11 @@ let run_without_lifecycle
         messages
     | Start_list.From_handoff handoff ->
       (* The recorded fronts and the size ledger hold places in the history.
-         This list has none, so neither is read or written for it. *)
+         This list has none, so neither is read or written for it. Its turns
+         hold their tool calls as text, so it has no call or result that could
+         go as an address. *)
       project
+        ~argument_projection:None
         ~first_message:0
         ~carried_front_seed:None
         ~librarian_front:

@@ -1,18 +1,26 @@
 name: Stored-result filter program
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      suites:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: music-timeline-${{ github.ref }}
+  group: music-${{ github.ref }}-${{ inputs.suites }}
   cancel-in-progress: true
 
 jobs:
   proof:
-    name: One proof suite
+    name: ${{ matrix.suite.dir }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(inputs.suites) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -27,11 +35,11 @@ jobs:
             -e PATH=/home/rocq/.opam/5.3.0+flambda/bin:/usr/local/bin:/usr/bin:/bin \
             -v "$PWD:/repo:ro" -v "$PWD/out:/out" -w /tmp \
             rocq/rocq-prover:9.3.1-ocaml-5.3.0-flambda@sha256:d394424a68ae68936c5497b74db6606f7d984fb0974c1805c0f74a649ac85c38 \
-            python3 -I -B /repo/proofs/one_suite.py /out music_notes MascMusicNotes MusicNotesLaws.v music_notes_laws
+            python3 -I -B /repo/proofs/one_suite.py /out ${{ matrix.suite.dir }} ${{ matrix.suite.space }} ${{ matrix.suite.file }} ${{ matrix.suite.module }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: proof
+          name: ${{ matrix.suite.dir }}
           path: out
           if-no-files-found: ignore
           retention-days: 3

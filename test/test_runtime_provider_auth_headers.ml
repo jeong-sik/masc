@@ -3715,6 +3715,39 @@ auth = "none"
     ; "openai/gpt-5.6-sol", "5m"
     ]
 
+(* A step that says nothing asks for the lifetime of its provider's catalog
+   row, an hour at Kimi Code. A step that says one is asked for that. *)
+let test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider () =
+  let asks_an_hour label expected ~provider_id ~protocol ~model_id policy =
+    let cfg, binding = parallel_policy_runtime ~provider_id ~protocol ~model_id ~policy in
+    check (result bool string)
+      (Printf.sprintf "%s at %s: %s" model_id provider_id label)
+      expected
+      (provider_config_for_binding cfg binding
+       |> Result.map (fun (config : Llm_provider.Provider_config.t) -> config.cache_extended_ttl))
+  in
+  let listed =
+    match Llm_provider.Catalog_snapshot.(models (current ())) with
+    | Some catalog -> Llm_provider.Model_catalog.model_entries catalog
+    | None -> fail "the packaged catalog has no models"
+  in
+  List.iter (fun (provider_id, protocol) ->
+    let models =
+      List.filter_map (fun (entry : Llm_provider.Model_catalog.model_entry) ->
+        if Option.equal String.equal entry.provider_name (Some provider_id)
+        then Some (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
+        else None) listed in
+    check bool (provider_id ^ " lists models") true (models <> []);
+    List.iter (fun model_id ->
+      asks_an_hour "a silent step" (Ok true) ~provider_id ~protocol ~model_id "";
+      asks_an_hour "five minutes" (Ok false) ~provider_id ~protocol ~model_id
+        "cache-retention = \"5m\"") models)
+    [ "kimi_coding", "openai-compatible-http"; "kimi_coding_anthropic", "messages-http" ];
+  asks_an_hour "a model whose cache wire nobody knows" (Ok false) ~provider_id:"kimi_coding"
+    ~protocol:"openai-compatible-http" ~model_id:"kimi-not-listed" "";
+  asks_an_hour "a provider that gives none" (Ok false) ~provider_id:"claude"
+    ~protocol:"messages-http" ~model_id:"claude-fable-5" ""
+
 let test_provider_routing_filter_requires_a_provider_contract () =
   let parse_invalid ~label ~policy ~expected_key =
     let expected_path = "runtime.orders.main.steps.1." ^ expected_key in
@@ -4653,6 +4686,8 @@ let () =
             `Quick test_parallel_policy_requires_provider_contract
         ; test_case "cache retention requires a provider contract"
             `Quick test_cache_retention_requires_a_provider_contract
+        ; test_case "a silent step asks for the cache lifetime of its provider"
+            `Quick test_a_silent_step_asks_for_the_cache_lifetime_of_its_provider
         ; test_case "OpenAI Responses cache retention, store, and truncation"
             `Quick test_openai_responses_cache_retention_store_and_truncation
         ; test_case "explicit and catalog Responses paths bind shared dispatch"

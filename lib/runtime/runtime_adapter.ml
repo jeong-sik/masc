@@ -1019,6 +1019,19 @@ let validate_cache_retention (provider : Runtime_schema.provider)
          provider.id model_id (Runtime_schema.cache_retention_to_string retention) provider.protocol)
 ;;
 
+(* A binding that states no lifetime asks for the one its provider row gives.
+   The row speaks for the provider, not for each of its models: a model whose
+   wire carries no lifetime is called without one. Nobody stated it, so there
+   is nothing to refuse. *)
+let requested_cache_retention ~stated ~provider_default validate =
+  match stated, provider_default with
+  | Some _, (Some _ | None) | None, None -> validate stated
+  | None, Some _ ->
+    (match validate provider_default with
+     | Ok _ as asked -> asked
+     | Error (_ : string) -> validate None)
+;;
+
 let validate_responses_options (provider : Runtime_schema.provider)
     ~(kind : Llm_provider.Provider_config.provider_kind option)
     ~(model_id : string) ~request_path =
@@ -1231,15 +1244,19 @@ let provider_config_from_declared_provider ?person_account ?binding_max_context 
          request_path_for_http_provider ~provider ~declaration ~kind ~base_url
        in
        let* { cache_extended_ttl; prompt_cache_retention } =
-         validate_cache_retention provider ~kind:(Some kind) ~model_id:spec.id
-           ~request_path
-           ~supports_extended_cache_ttl:(Declarations.supports_extended_cache_ttl
+         requested_cache_retention ~stated:cache_retention
+           ~provider_default:(Declarations.default_cache_retention
              declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
-           ~supports_prompt_cache_retention:(Declarations.supports_prompt_cache_retention
-             declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
-           ~supports_explicit_cache_opt_out
-           ~prompt_cache_wire
-           ~cache_retention
+           (fun cache_retention ->
+              validate_cache_retention provider ~kind:(Some kind) ~model_id:spec.id
+                ~request_path
+                ~supports_extended_cache_ttl:(Declarations.supports_extended_cache_ttl
+                  declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
+                ~supports_prompt_cache_retention:(Declarations.supports_prompt_cache_retention
+                  declarations ~provider_id:(Runtime_schema.catalog_provider_id provider))
+                ~supports_explicit_cache_opt_out
+                ~prompt_cache_wire
+                ~cache_retention)
        in
        let* () =
          validate_responses_options provider ~kind:(Some kind) ~model_id:spec.id ~request_path

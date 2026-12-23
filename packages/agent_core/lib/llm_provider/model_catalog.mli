@@ -134,6 +134,7 @@ type provider_entry = Model_provider_catalog.entry =
   ; cache_session_header : string option
   ; supports_provider_routing_filter : bool
   ; default_cache_ttl_s : float option
+  ; default_cache_retention : Capability_vocab.cache_retention option
   ; serves_bare_models : Model_identifiers.Model_id.t list
   }
 

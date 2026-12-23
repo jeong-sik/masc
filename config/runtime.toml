@@ -1324,7 +1324,6 @@ supports-multimodal-inputs = true
 # One of several kimi_coding bindings now, so the wizard's pick is named.
 [kimi_coding.kimi-for-coding]
 wizard-default = true
-cache-retention = "1h"
 
 # K2.7 Code Highspeed has no 1M context; the official table gives 262144
 # (https://www.kimi.com/code/docs/en/kimi-code/models.html, checked 2026-11-28).
@@ -1339,7 +1338,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-for-coding-highspeed]
-cache-retention = "1h"
 
 [models.kimi-k3-1-pro]
 api-name = "k3.1-pro"
@@ -1352,7 +1350,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-1-pro]
-cache-retention = "1h"
 
 [models.kimi-k3-1-pro-highspeed]
 api-name = "k3.1-pro-highspeed"
@@ -1365,7 +1362,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
 
 [models.kimi-k3-2-flash]
 api-name = "k3.2-flash"
@@ -1378,24 +1374,18 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-2-flash]
-cache-retention = "1h"
 
 # Kimi Anthropic-compatible Messages wire (/coding/v1/messages) bindings.
 [kimi_coding_anthropic.kimi-for-coding]
 wizard-default = true
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-for-coding-highspeed]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-1-pro]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-1-pro-highspeed]
-cache-retention = "1h"
 
 [kimi_coding_anthropic.kimi-k3-2-flash]
-cache-retention = "1h"
 
 # K3 on the same plan, at both windows GET /coding/v1/models lists
 # (1048576 and the 262144 k3-256k, 2026-09-22). Not called that day: the
@@ -1410,7 +1400,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3]
-cache-retention = "1h"
 
 [models.kimi-k3-256k]
 api-name = "k3-256k"
@@ -1422,7 +1411,6 @@ supports-image-input = true
 supports-multimodal-inputs = true
 
 [kimi_coding.kimi-k3-256k]
-cache-retention = "1h"
 
 # MiniMax M3 (Ollama Cloud) — chat/runtime binding. No wire schema guarantee:
 # the 2026-08-29 probe found ollama.com cloud ignores json_schema on /v1 and

@@ -159,7 +159,7 @@ wire 캡처 3.2시간, 연속한 요청 4,162쌍에서 62번 바뀌었다.
 바꾸는 것:
 - binding(provider × 모델)에 요청 정책 `cache-retention` 을 둔다. 값은 `"5m"` 과 `"1h"` 둘이다.
   - 닫힌 variant(`Runtime_schema.cache_retention`)로 읽는다. 다른 글이면 설정 오류다.
-  - 없으면 provider 기본값인 5분이다.
+  - 없으면 catalog provider 행의 `default_cache_retention` 이다. 행에도 없으면 provider 기본값인 5분이다.
 - 받는 곳은 catalog provider 행이 정한다. 행이 `supports_extended_cache_ttl` 을 선언한 Messages 런타임만 받는다.
   - 같은 Messages wire 를 쓰는 다른 endpoint 는 그 계약을 적지 않았다. `supports_parallel_tool_suppression` 과 같은 방식이다.
   - 다른 wire 와 공식 클라이언트는 선언을 거절한다.

@@ -362,7 +362,7 @@ let decode_field_kind json =
   | "string" -> Ok Field_string
   | "text" -> Ok Field_text
   (* A runtime or lane id is picked here as one of the listed values. *)
-  | "enum" | "runtime_target" ->
+  | "enum" ->
       let* options = required_string_list json "enum_values" in
       if options = [] then Error "enum field must list at least one option"
       else Ok (Field_enum options)

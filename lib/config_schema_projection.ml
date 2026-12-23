@@ -196,7 +196,6 @@ let kind_is_writable : Config_field_kind.t -> bool = function
   | Config_field_kind.Line
   | Config_field_kind.Text
   | Config_field_kind.Enum _
-  | Config_field_kind.Runtime_target _
   | Config_field_kind.String_list
   | Config_field_kind.Secret -> true
 ;;

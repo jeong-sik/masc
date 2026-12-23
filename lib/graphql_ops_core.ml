@@ -230,7 +230,6 @@ type config_field_type_enum =
   | Cft_string
   | Cft_text
   | Cft_enum
-  | Cft_runtime_target
   | Cft_string_list
   | Cft_structured
   | Cft_secret
@@ -243,7 +242,6 @@ let config_field_type_name = function
   | Cft_string -> "STRING"
   | Cft_text -> "TEXT"
   | Cft_enum -> "ENUM"
-  | Cft_runtime_target -> "RUNTIME_TARGET"
   | Cft_string_list -> "STRING_LIST"
   | Cft_structured -> "STRUCTURED"
   | Cft_secret -> "SECRET"
@@ -256,7 +254,6 @@ let config_field_type_of_kind = function
   | Cfk.Line -> Cft_string
   | Cfk.Text -> Cft_text
   | Cfk.Enum _ -> Cft_enum
-  | Cfk.Runtime_target _ -> Cft_runtime_target
   | Cfk.String_list -> Cft_string_list
   | Cfk.Structured -> Cft_structured
   | Cfk.Secret -> Cft_secret
@@ -1714,7 +1711,7 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
-              | Cfk.Enum { first; rest } | Cfk.Runtime_target { first; rest } ->
+              | Cfk.Enum { first; rest } ->
                 Some (first :: rest)
               | Cfk.Boolean | Cfk.Integer _ | Cfk.Float _ | Cfk.Line | Cfk.Text
               | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
@@ -1725,7 +1722,7 @@ let make_fields (type ctx)
               | Cfk.Integer { min_inclusive; max_inclusive; _ } ->
                 Some { cir_min_inclusive = min_inclusive; cir_max_inclusive = max_inclusive }
               | Cfk.Boolean | Cfk.Float _ | Cfk.Line | Cfk.Text | Cfk.Enum _
-              | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
+              | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
         ; Schema.field "floatRange" ~typ:config_float_range_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
@@ -1738,12 +1735,12 @@ let make_fields (type ctx)
                   ; cfr_max_exclusive = Cfk.exclusive upper
                   }
               | Cfk.Boolean | Cfk.Integer _ | Cfk.Line | Cfk.Text | Cfk.Enum _
-              | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
+              | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
         ; Schema.field "numberUnit" ~typ:config_number_unit_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
               | Cfk.Integer { unit; _ } | Cfk.Float { unit; _ } -> unit
-              | Cfk.Boolean | Cfk.Line | Cfk.Text | Cfk.Enum _ | Cfk.Runtime_target _
+              | Cfk.Boolean | Cfk.Line | Cfk.Text | Cfk.Enum _
               | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
         ; Schema.field "currentValue" ~typ:config_field_value_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> wrap_config_value f.current_value)

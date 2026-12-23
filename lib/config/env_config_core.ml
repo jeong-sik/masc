@@ -271,6 +271,15 @@ let normalize_masc_base_path_input path =
   else
     normalized
 
+let base_path_above path =
+  let rec walk current =
+    let parent = Filename.dirname current in
+    if String.equal (Filename.basename current) Common.masc_dirname then Some parent
+    else if String.equal parent current then None
+    else walk parent
+  in
+  walk path
+
 (* One stat answers each question. A path that does not stat (missing,
    removed while a config root resolves, a dangling link) is neither, and
    nothing is raised to the caller. *)

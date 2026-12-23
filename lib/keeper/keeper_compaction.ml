@@ -574,28 +574,8 @@ let bound_anchor_to_budget ~measure_message_bytes ~max_anchor_bytes (anchor : co
 
 (* --- Secret redaction at the compaction storage boundary --- *)
 
-let strip_trailing_slashes path =
-  let rec loop len =
-    if len > 1 && path.[len - 1] = '/' then loop (len - 1) else len
-  in
-  let len = loop (String.length path) in
-  if len = String.length path then path else String.sub path 0 len
-;;
-
-let base_path_of_masc_subdir dir =
-  let rec walk current =
-    let cleaned = strip_trailing_slashes current in
-    if String.equal (Filename.basename cleaned) ".masc"
-    then Some (Filename.dirname cleaned)
-    else (
-      let parent = Filename.dirname cleaned in
-      if String.equal parent cleaned then None else walk parent)
-  in
-  walk dir
-;;
-
 let default_redact_for_keepers_dir ~keepers_dir ~keeper_id =
-  match base_path_of_masc_subdir keepers_dir with
+  match Env_config_core.base_path_above keepers_dir with
   | Some base_path ->
     Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper_id
   | None -> Keeper_secret_redaction.empty

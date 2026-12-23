@@ -113,6 +113,12 @@ val normalize_path_lexically : string -> string
     paths may reuse the immutable input string. *)
 
 val normalize_masc_base_path_input : string -> string
+
+val base_path_above : string -> string option
+(** The base path of the workspace whose [.masc] directory is [path] or holds
+    it: the parent of the nearest [.masc] component. [None] when the path has
+    no such component. Reads the path text only. *)
+
 val existing_dir : string -> bool
 val existing_file : string -> bool
 

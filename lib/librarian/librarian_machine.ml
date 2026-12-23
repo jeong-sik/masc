@@ -100,33 +100,13 @@ let is_public_board_post (post_id : Board_types.Post_id.t) =
     | Error _ -> false)
 ;;
 
-let strip_trailing_slashes path =
-  let rec loop len =
-    if len > 1 && path.[len - 1] = '/' then loop (len - 1) else len
-  in
-  let len = loop (String.length path) in
-  if len = String.length path then path else String.sub path 0 len
-;;
-
-let base_path_of_masc_subdir dir =
-  let rec walk current =
-    let cleaned = strip_trailing_slashes current in
-    if String.equal (Filename.basename cleaned) ".masc"
-    then Some (Filename.dirname cleaned)
-    else (
-      let parent = Filename.dirname cleaned in
-      if String.equal parent cleaned then None else walk parent)
-  in
-  walk dir
-;;
-
 let secret_redaction_of_place (place : place) =
   (* The workspace owns the Keeper even if its configured memory directory
      resolves outside the workspace. The turn log lives under its runtime root. *)
   let workspace =
-    match base_path_of_masc_subdir place.turns_dir with
+    match Env_config_core.base_path_above place.turns_dir with
     | Some _ as found -> found
-    | None -> base_path_of_masc_subdir place.memory_dir
+    | None -> Env_config_core.base_path_above place.memory_dir
   in
   match workspace with
   | Some base_path ->

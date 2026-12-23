@@ -301,7 +301,7 @@ let fork_status (state:Keeper_fork_admission.state) =
 ;;
 
 let receipt_fields = function
-  | Keeper_owner.Ordinary_turn acceptance ->
+  | Keeper_operation_inventory.Ordinary_turn acceptance ->
     let operation = acceptance.operation in
     let id = Keeper_chat_operation.Operation_id.to_string operation.operation_id in
     operation_request_status operation.state, Keeper_chat_operation.state_to_string operation.state,
@@ -340,7 +340,7 @@ let submit_delivery ~base_path ~keeper_name ~operation_id ~source ~input
       |> Result.map_error (fun error -> `Owner error)
     | Telegram _ | Imessage _ | Dashboard _ | Gate _ | Keeper _ | Unrouted _ ->
       Keeper_owner_registry.submit_operation ~base_path ~keeper_name ~operation_id ~source ~input
-      |> Result.map (fun a -> Keeper_owner.Ordinary_turn a)
+      |> Result.map (fun a -> Keeper_operation_inventory.Ordinary_turn a)
       |> Result.map_error (fun error -> `Owner error) in
   match submit with
   | Ok _ as result -> result

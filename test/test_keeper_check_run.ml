@@ -1243,7 +1243,7 @@ let test_a_stopped_check_wakes_the_keeper_its_cable_names () =
     | Ok created -> created.Workspace.task_id
     | Error error -> fail (Workspace.add_task_error_to_string error)
   in
-  let publish_end = Patchbay_runtime.publish_check_end ~config in
+  let publish_end = Patchbay_kept_sources.publish_check_end ~config in
   let record = Record.replay (record_path ~base_path) in
   let service = Service.create ~ssh_bin ~base_path ~record ~on_change:ignore ~publish_end () in
   let verdict = Filename.concat base_path "verdict" in

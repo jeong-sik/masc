@@ -379,7 +379,7 @@ let error_to_yojson error =
     `Assoc
       (fields
        @ [ "error_code", `String "keeper_owner_busy"
-         ; "admission", Keeper_owner.autonomous_block_to_yojson block
+         ; "admission", Keeper_turn_slot.autonomous_block_to_yojson block
          ])
 ;;
 

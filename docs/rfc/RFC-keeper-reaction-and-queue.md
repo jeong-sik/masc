@@ -407,7 +407,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 ## 6. Librarian 제약
 
 - 봉투가 커지면 턴의 첫 요청이 커진다.
-- 다음 턴의 예상 최대치(`Keeper_model_input_ledger.next_turn_peak`)가 runtime 의 입력 한도를 넘으면, `Keeper_turn_driver_try_provider.past_max_context` 가 요청의 시작을 뒤로 옮긴다.
+- 다음 턴의 예상 최대치(`Keeper_model_input_ledger.next_turn_peak`)가 runtime 의 입력 한도를 넘으면, `Keeper_carried_range.past_max_context` 가 요청의 시작을 뒤로 옮긴다.
 - 옮기는 자리는 그 Keeper 의 기억 쓰는 쪽이 읽은 끝에 달렸다.
   - 읽은 끝(`Covered`)이 창의 시작보다 뒤면 그 끝으로 옮긴다(`Librarian_point_at_max_context`). 요청에서 빠지는 메시지는 이미 Memory 에 있다.
   - 읽은 끝이 없거나 창의 시작보다 앞이면 지금 턴의 시작으로 옮긴다(`Turn_start_at_max_context`). 창의 시작과 턴 시작 사이의 메시지는 요청에도 Memory 에도 없다.

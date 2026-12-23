@@ -64,7 +64,7 @@ tools-support = false
    | Error detail -> fail detail);
   let attempt_errors = ref [] in
   let result =
-    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "attempt-without-clock" }) ~raw_trace:None ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+    Keeper_turn_driver.run_named ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "attempt-without-clock" }) ~raw_trace:None ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
       ~system_prompt:"Attempt without a clock."
       ~runtime_id:"listener.listener-model"
       ~keeper_name:"attempt-without-clock"

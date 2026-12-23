@@ -186,7 +186,7 @@ let test_admission_result_becomes_an_outcome () =
   Alcotest.(check bool) "a payload failure keeps its words" true
     (M.outcome_of_admission (Ok (`Ran (Error "exit=1: traceback")))
      = (Status.Failed "exit=1: traceback" : Status.builds Status.outcome));
-  (match (M.outcome_of_admission (Ok (`Busy Keeper_owner.Admission_paused))
+  (match (M.outcome_of_admission (Ok (`Busy Keeper_turn_slot.Admission_paused))
           : Status.builds Status.outcome) with
    | Status.Deferred _ -> ()
    | Status.Reclaimed _ | Status.Not_running | Status.Failed _ ->

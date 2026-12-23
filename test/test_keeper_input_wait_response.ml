@@ -590,7 +590,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
      | Ok (`Ran ()) -> () | Ok (`Busy _ | `Interrupted) | Error _ -> fail "independent Producer did not publish G");
     (* Do not expose a successful response before the native branch path exists. *)
     (match Keeper_owner.respond_direct_input_wait owner ~net:env#net ~operation_id ~observed:waiting ~response:Core.Hooks.Declined with
-     | Error (Keeper_owner.Response_owner_error (Keeper_owner.Operation_rejected (Journal.Invalid_input _))) -> ()
+     | Error (Keeper_owner.Response_owner_error (Keeper_owner_error.Operation_rejected (Journal.Invalid_input _))) -> ()
      | Error _ | Ok _ -> fail "public Owner accepted an unsupported branch continuation");
     check bool "guard preserves the original exact waiting operation" true
       (Option.equal Semantic.equal_input_wait (Some waiting) (Keeper_owner.direct_input_wait owner ~operation_id |> prepared));

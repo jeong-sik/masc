@@ -7915,7 +7915,7 @@ let test_patchbay_shut_guest_paths () =
     [ "luna"; "without-guests"; "nova" ];
   let told = ref 0 in
   let stop_telling =
-    Masc.Patchbay_runtime.subscribe_connector_paths_changed (fun () -> incr told)
+    Masc.Patchbay_connector_gate.subscribe_connector_paths_changed (fun () -> incr told)
   in
   let previous = Env_config_slack.connector_state () in
   Fun.protect

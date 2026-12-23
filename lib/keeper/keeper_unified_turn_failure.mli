@@ -5,9 +5,9 @@ val failure_route : Agent_core.Error.t -> Keeper_runtime_failure_route.route
 
 type turn_failure_rest =
   | Not_a_rest
-  | Quota_rest of Keeper_turn_driver.provider_rest
+  | Quota_rest of Keeper_walk_rest.provider_rest
       (** A dated quota refusal whose next dispatch waits. *)
-  | Seat_contention_rest of Keeper_turn_driver.provider_rest
+  | Seat_contention_rest of Keeper_walk_rest.provider_rest
       (** The shared account seat stayed busy after bounded admission. *)
 
 (** Whether a failed turn is a rest instead of a failure. A rest leaves the
@@ -22,7 +22,7 @@ val rest_of_turn_failure
   -> assignment_id:string
   -> route:Keeper_runtime_failure_route.route
   -> err:Agent_core.Error.t
-  -> Keeper_turn_driver.deferred_runtime_lane option
+  -> Keeper_walk_order.deferred_runtime_lane option
   -> turn_failure_rest
 
 val record_failure_observation
@@ -48,6 +48,6 @@ val record_chat_turn_failure
   :  ?failure_release_at:float
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
-  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> deferred_runtime_lane:Keeper_walk_order.deferred_runtime_lane option
   -> Agent_core.Error.t
   -> unit

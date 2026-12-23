@@ -4,20 +4,20 @@ type error =
 
 (* [true] only when the Owner reports that no Keeper meta exists to number.
    Every other refusal is the Owner failing, not the caller naming nothing. *)
-let owner_error_means_absent : Keeper_owner.error -> bool = function
-  | Keeper_owner.Reducer_rejected Keeper_owner_reducer.Meta_missing -> true
-  | Keeper_owner.Reducer_rejected
+let owner_error_means_absent : Keeper_owner_error.error -> bool = function
+  | Keeper_owner_error.Reducer_rejected Keeper_owner_reducer.Meta_missing -> true
+  | Keeper_owner_error.Reducer_rejected
       ( Keeper_owner_reducer.Meta_already_exists
       | Keeper_owner_reducer.Owner_stopping
       | Keeper_owner_reducer.Invalid_delta _
       | Keeper_owner_reducer.Keeper_identity_mismatch _
       | Keeper_owner_reducer.Identity_mismatch
       | Keeper_owner_reducer.Snapshot_changed )
-  | Keeper_owner.Operation_rejected _
-  | Keeper_owner.Store_unavailable _
-  | Keeper_owner.Store_fenced _
-  | Keeper_owner.Owner_stopping
-  | Keeper_owner.Owner_closed -> false
+  | Keeper_owner_error.Operation_rejected _
+  | Keeper_owner_error.Store_unavailable _
+  | Keeper_owner_error.Store_fenced _
+  | Keeper_owner_error.Owner_stopping
+  | Keeper_owner_error.Owner_closed -> false
 ;;
 
 let command_error_means_absent : Keeper_owner_registry.command_error -> bool = function

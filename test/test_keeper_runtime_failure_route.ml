@@ -807,7 +807,7 @@ let test_route_resumes_on_same_path_per_class () =
    the Keeper walk predicates read the same judgment. This test calls both on
    one fixture per [Retry.api_error] constructor, so a change on either side
    shows up here instead of in a second hand-typed table. The walk side is the
-   lane's own decision, [Keeper_turn_driver.lane_should_retry] with every
+   lane's own decision, [Keeper_lane_walk.lane_should_retry] with every
    gate open (not the last candidate, retry allowed): every predicate in its
    chain plus the HTTP fallback, so a predicate added to the chain is compared
    without editing this test.

@@ -772,7 +772,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   let connector_paths_changed () =
     Workspace_dataset_event.announce_to_observer_sessions Workspace_dataset_event.Patchbay
   in
-  Eio.Switch.on_release sw (Patchbay_runtime.subscribe_connector_paths_changed connector_paths_changed);
+  Eio.Switch.on_release sw (Patchbay_connector_gate.subscribe_connector_paths_changed connector_paths_changed);
   Eio.Fiber.fork_daemon ~sw (fun () -> Slack_apps.watch_installations connector_paths_changed);
   let path_diagnostics =
     Server_base_path_diagnostics.detect

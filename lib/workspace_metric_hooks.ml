@@ -440,7 +440,7 @@ let install () =
             ~keeper_name
             (* The review runs once under a disposable name; no cycle retries a
                failure it would record. *)
-            ~walk_owner:Keeper_turn_driver.One_shot_walk
+            ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~system_prompt
             ~cache_system_prompt:true
             ~masc_tools:(report_tool_schema :: lookup_schemas)

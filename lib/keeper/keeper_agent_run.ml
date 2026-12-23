@@ -451,7 +451,7 @@ let capture_skill_snapshot ~base_path =
 
 let refused_turn denial =
   Error
-    (Keeper_turn_driver.account_refused
+    (Keeper_walk_owner.account_refused
        (Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied denial)))
 ;;
 
@@ -477,16 +477,16 @@ let resolve_turn_walk_owner
       ~(wake_reason : Keeper_registry.wake_reason option)
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
       ~(chat_writer : Keeper_chat_writer.t Lazy.t)
-  : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
+  : (Keeper_walk_owner.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
   | Runtime_account_access.Registered_operator_keeper ->
     (match person_caller, turn_kind with
      | Some _, (Turn_record.Direct | Turn_record.Autonomous) ->
        Error
-         (Keeper_turn_driver.account_refused
+         (Keeper_walk_owner.account_refused
             (Runtime_account_access.No_operator_keeper keeper_name))
-     | None, Turn_record.Autonomous -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+     | None, Turn_record.Autonomous -> Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
      (* A direct turn reads the writer the chat names, judged when the
         turn opened (RFC connector-requests-and-human-approval
         §3.4). A guest's turn is an operator turn too; only its speaker
@@ -494,20 +494,20 @@ let resolve_turn_walk_owner
      | None, Turn_record.Direct ->
        (match Slack_turn_admission_laws.judge_operator (Lazy.force chat_writer) with
         | Slack_turn_admission_laws.Run () | Slack_turn_admission_laws.Run_guest_turn ->
-          Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name })
+          Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
         | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason)))
   | Runtime_account_access.Owner_disabled _ ->
     Error
-      (Keeper_turn_driver.account_refused
+      (Keeper_walk_owner.account_refused
          (Runtime_account_access.Turn_refused
             (Authz_keeper_turn.Denied (Authz_decision.Principal_inactive Authz_decision.Owner))))
   | Runtime_account_access.Unregistered_keeper ->
     Error
-      (Keeper_turn_driver.account_refused
+      (Keeper_walk_owner.account_refused
          (Runtime_account_access.No_operator_keeper keeper_name))
   | Runtime_account_access.Authz_uncertain ->
     Error
-      (Keeper_turn_driver.account_refused
+      (Keeper_walk_owner.account_refused
          (Runtime_account_access.Turn_refused
             (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
   | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
@@ -531,7 +531,7 @@ let resolve_turn_walk_owner
          | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
-          (Keeper_turn_driver.account_refused
+          (Keeper_walk_owner.account_refused
              (Runtime_account_access.Turn_refused
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
@@ -549,7 +549,7 @@ let resolve_turn_walk_owner
       | Turn_record.Autonomous, Some Keeper_registry.Chat_request, _
       | Turn_record.Autonomous, None, _ ->
         Error
-          (Keeper_turn_driver.account_refused
+          (Keeper_walk_owner.account_refused
              (Runtime_account_access.Turn_refused
                 (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
@@ -558,18 +558,18 @@ let resolve_turn_walk_owner
      | Error _ as err -> err
      | Ok Guest_of_owner_turn ->
        Ok
-         (Keeper_turn_driver.Person_keeper_guest_turn
+         (Keeper_walk_owner.Person_keeper_guest_turn
             { owner; keeper_id; engine_name = keeper_name })
      | Ok (Owner_turn { channel; stored_scope; caller = expected_owner }) ->
        (match expected_owner with
         | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
           Error
-            (Keeper_turn_driver.account_refused
+            (Keeper_walk_owner.account_refused
                (Runtime_account_access.Turn_refused
                   (Authz_keeper_turn.Denied Authz_decision.Invocation_not_allowed)))
         | Some _ | None ->
           Ok
-            (Keeper_turn_driver.Person_keeper_turn
+            (Keeper_walk_owner.Person_keeper_turn
                { owner
                ; keeper_id
                ; engine_name = keeper_name
@@ -675,25 +675,25 @@ let run_turn
         ~chat_writer
     with
     | Error _ as err -> err
-    | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
-    | Ok (Keeper_turn_driver.One_shot_walk as walk_owner) -> Ok walk_owner
+    | Ok (Keeper_walk_owner.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
+    | Ok (Keeper_walk_owner.One_shot_walk as walk_owner) -> Ok walk_owner
     (* Only a direct chat turn is a guest's, which the judgment above
        gave. *)
-    | Ok (Keeper_turn_driver.Person_keeper_guest_turn _ as walk_owner) -> Ok walk_owner
+    | Ok (Keeper_walk_owner.Person_keeper_guest_turn _ as walk_owner) -> Ok walk_owner
     (* A fork or patch walk never runs as a Keeper turn: a turn reads and
        writes its host's session, turn log and Memory. *)
-    | Ok (Keeper_turn_driver.Fork_walk _)
-    | Ok (Keeper_turn_driver.Patch_walk _) ->
+    | Ok (Keeper_walk_owner.Fork_walk _)
+    | Ok (Keeper_walk_owner.Patch_walk _) ->
       Error
-        (Keeper_turn_driver.account_refused
+        (Keeper_walk_owner.account_refused
            (Runtime_account_access.Turn_refused
               (Authz_keeper_turn.Denied
                  (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-    | Ok (Keeper_turn_driver.Person_keeper_turn _ as walk_owner) ->
+    | Ok (Keeper_walk_owner.Person_keeper_turn _ as walk_owner) ->
       (match turn_kind, wake_reason, woken_by with
        | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, _ :: _ ->
          Error
-           (Keeper_turn_driver.account_refused
+           (Keeper_walk_owner.account_refused
               (Runtime_account_access.Turn_refused
                  (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
@@ -704,7 +704,7 @@ let run_turn
                       Keeper_person_wake.row_opens_a_turn stimulus.payload)
                    stimuli) ->
          Error
-           (Keeper_turn_driver.account_refused
+           (Keeper_walk_owner.account_refused
               (Runtime_account_access.Turn_refused
                  (Authz_keeper_turn.Denied
                    (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
@@ -771,7 +771,7 @@ let run_turn
   let record_produced_checkpoint ~history_of ~runtime_id ~attempt checkpoint =
     Option.iter (fun callback -> callback ~runtime_id ~attempt (history_of checkpoint))
       on_produced_checkpoint in
-  let record_runtime_lane_terminal_error ~history_of (error : Keeper_turn_driver.lane_terminal_error) =
+  let record_runtime_lane_terminal_error ~history_of (error : Keeper_lane_walk.lane_terminal_error) =
     runtime_walk_observed := true;
     runtime_terminal := Keeper_runtime_walk_evidence.observe_terminal
       ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt
@@ -781,8 +781,8 @@ let run_turn
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in
   let runtime_retry_deferral =
     Option.map
-      (fun { Keeper_turn_driver.continuation; on_deferred } ->
-         { Keeper_turn_driver.continuation
+      (fun { Keeper_lane_walk.continuation; on_deferred } ->
+         { Keeper_lane_walk.continuation
          ; on_deferred =
              (fun hint ->
                 deferred_runtime_lane_ref := Some hint;
@@ -974,13 +974,13 @@ let run_turn
      restarts its cycle starts a new turn, so its turn's end closes. *)
   (match runtime_retry_deferral with
    | Some
-       { Keeper_turn_driver.continuation = Resume_operation_checkpoint _
+       { Keeper_lane_walk.continuation = Resume_operation_checkpoint _
        ; on_deferred = _
        } -> Keeper_turn_log_turn.note_resumable_operation turn_log
-   | Some { Keeper_turn_driver.continuation = Restart_cycle; on_deferred = _ } | None -> ());
+   | Some { Keeper_lane_walk.continuation = Restart_cycle; on_deferred = _ } | None -> ());
   let turn_start = Mtime_clock.now () in
   (match walk_owner with
-   | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
+   | Keeper_walk_owner.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
    | Person_keeper_turn _ | Person_keeper_guest_turn _ | Fork_walk _ | Patch_walk _
    | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
@@ -1550,7 +1550,7 @@ let run_turn
     in
     let model_input_projection messages =
       (* [messages] is the current provider attempt's transmission view: the
-         carried range [Keeper_turn_driver_try_provider.bounded_model_input_projection]
+         carried range [Keeper_request_composition.bounded_model_input_projection]
          composed, as the wire's reasoning projection leaves it.
          The closed source projection preserves retained messages and restores
          typed Gate references in resolution order around surviving evidence.

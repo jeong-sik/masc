@@ -37,19 +37,19 @@ let unavailable_of_lookup : Keeper_owner_registry.lookup_error -> unavailable = 
   | Keeper_owner_registry.Inventory_stopping -> Owner_unavailable
 ;;
 
-let queue_of_projection ~now (projection : Keeper_owner.operation_projection) =
-  { queued_count = projection.Keeper_owner.queued_count
+let queue_of_projection ~now (projection : Keeper_operation_inventory.operation_projection) =
+  { queued_count = projection.Keeper_operation_inventory.queued_count
   ; oldest_queued_age_s =
       Option.map
         (fun created_at -> age_seconds ~now ~since:created_at)
-        projection.Keeper_owner.oldest_queued_created_at
+        projection.Keeper_operation_inventory.oldest_queued_created_at
   }
 ;;
 
 let observe ~now ~base_path ~keeper_name =
   match Keeper_owner_registry.operation_projection ~base_path ~keeper_name with
   | Error lookup -> Unavailable { name = keeper_name; reason = unavailable_of_lookup lookup }
-  | Ok projection when projection.Keeper_owner.store_unavailable ->
+  | Ok projection when projection.Keeper_operation_inventory.store_unavailable ->
     Unavailable { name = keeper_name; reason = Store_unavailable }
   | Ok projection ->
     Available

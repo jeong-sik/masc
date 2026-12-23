@@ -1082,7 +1082,7 @@ let turn_log_started_line mark =
 
 (** A Keeper turn log whose one line starts it after [closed_messages] closed
     messages of [trace_id]: where a request with no seed starts
-    ({!Masc.Keeper_turn_driver_try_provider.turn_starts}). For a fixture whose
+    ({!Masc.Keeper_turn_continuity.turn_starts}). For a fixture whose
     history holds completed turns that no turn of this process recorded. *)
 let start_turn_log ~keepers_dir ~keeper_name ~trace_id ~closed_messages =
   append_turn_log_lines ~who:"start_turn_log" ~keepers_dir ~keeper_name ~at_end:0
@@ -1090,7 +1090,7 @@ let start_turn_log ~keepers_dir ~keeper_name ~trace_id ~closed_messages =
 
 (** This turn's [Opened] after [closed_messages] closed messages of
     [trace_id], at the end of the Keeper's turn log: where this turn began
-    ({!Masc.Keeper_turn_driver_try_provider.turn_starts}). A log with no line
+    ({!Masc.Keeper_turn_continuity.turn_starts}). A log with no line
     is started at the same mark first. *)
 let open_turn_log ~keepers_dir ~keeper_name ~trace_id ~closed_messages =
   let mark = turn_log_mark ~trace_id ~closed_messages in

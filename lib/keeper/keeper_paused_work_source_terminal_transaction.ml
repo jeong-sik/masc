@@ -7,7 +7,7 @@ type request =
 
 type failure =
   | Invalid_request of string
-  | Admission_busy of Keeper_owner.autonomous_block
+  | Admission_busy of Keeper_turn_slot.autonomous_block
   | Owner_unavailable of string
   | Reservation_conflict of Keeper_lifecycle_reservation.snapshot
   | Receipt_lock_failed of string
@@ -53,7 +53,7 @@ let failure_to_string = function
   | Admission_busy block ->
     Printf.sprintf
       "keeper_owner_busy: operation=ack_source_terminal %s"
-      (Keeper_owner.autonomous_block_to_string block)
+      (Keeper_turn_slot.autonomous_block_to_string block)
   | Owner_unavailable detail ->
     "Ack_source_terminal Keeper owner unavailable: " ^ detail
   | Reservation_conflict owner ->

@@ -784,7 +784,7 @@ let board_context_inference_submission_json
       ~post_id
       ~keeper_name
       ~target_source
-      (acceptance : Keeper_owner.operation_acceptance)
+      (acceptance : Keeper_operation_inventory.operation_acceptance)
   =
   `Assoc
     [ "ok", `Bool true

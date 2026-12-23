@@ -443,7 +443,7 @@ modules = ["keeper:na"]
 - Fusion 생산자는 케이블이 부른 심의가 끝날 때 낸다(`Patchbay_fusion_host`, §2.4).
   - 심판이 답을 내면 `out.settled`, 답 없이 끝나면 `out.degraded` 를 울린다.
   - 출처는 `fusion:<slug>`, 주제는 심의를 부른 사건의 주제다. 포인터는 `Fusion_run_ref` 하나이고 낸 주체는 없다.
-- 예약 생산자는 `masc.keeper_wake` 예약 가운데 `delivery = "patchbay"` 인 회차가 도래할 때 낸다(`Patchbay_runtime.schedule_tick`).
+- 예약 생산자는 `masc.keeper_wake` 예약 가운데 `delivery = "patchbay"` 인 회차가 도래할 때 낸다(`Patchbay_kept_sources.schedule_tick`).
   - 출처는 `schedule:<id>`, 사실은 `Schedule_tick { keeper_name; message }` 다. `out.tick` 과 `out.all` 이 울린다.
   - 사건 id 는 `schedule-tick-<occurrence_id>`, 주제는 회차 id 다. 포인터는 `Schedule_occurrence_ref` 하나다.
   - 회차는 예약이 정한 Keeper 의 것이다. 그 Keeper 의 `keeper:<name>.in.inbox` 로 가는 케이블만 받는다.
@@ -541,7 +541,7 @@ cursor:
 - 원장은 생산자 파일의 잠금 밖에서 읽는다. 울리지 않는 행은 메모리에서만 cursor 를 옮긴다. 울리는 행은 잠금을 잡고, 파일이 이 읽기가 마지막으로 본 것 그대로인지 본 뒤, 그 행을 라우팅하고 그 앞의 행까지 담아 파일을 쓴다. 잠금 한 번에 울리는 행 하나를 라우팅한다. 원장 끝에서는 그 사이 읽은 행이 있을 때만 한 번 쓴다.
 - 다른 읽기가 파일을 옮겼으면 그 파일에서 다시 읽는다.
 - 받는 Keeper 의 큐가 사건을 받지 않아도 생산자는 멈추지 않는다. 거절은 통과 기록에 줄로 남고 cursor 는 그 행을 지난다.
-- 서버가 내려가는 동안에는 행을 지나지 않는다. cursor 는 그 자리에 남고 다음 시작 때 이어 간다(`Patchbay_runtime.emit_kept`).
+- 서버가 내려가는 동안에는 행을 지나지 않는다. cursor 는 그 자리에 남고 다음 시작 때 이어 간다(`Patchbay_kept_sources.emit_kept`).
   - 큐는 Keeper 한 명의 것이다. 한 Keeper 의 큐가 닫혀 있다고 모든 Goal 의 사건을 세우지 않는다. 종료가 끝나지 않은 Keeper 의 큐는 계속 닫혀 있을 수 있다(`lib/keeper/keeper_shutdown_intake_fence.mli`).
 - 원장을 읽지 못하거나 읽기 한 번이 예외를 던지면 생산자는 그 행 앞에서 멈춘다. 그 이유와 처음 멈춘 시각을 파일에 쓴다. 파일이 아직 없으면 쓰지 않는다. 원장 끝까지 읽은 읽기는 남은 이유를 지운다.
 - 멈춘 이유는 `Query.patchbay.goalProducerHold` 로 보인다. 생산자 파일을 읽을 수 없을 때도 같은 자리에 보인다. 이 값은 보여 주기만 한다. 생산자는 이 값으로 행을 건너뛰지 않는다.
@@ -738,7 +738,7 @@ Keeper 의 도구 호출이 승인을 기다리면 승인 큐가 대기 행을 �
 - carry 행만으로는 턴을 열지 않는다. 주기 경계의 사이클은 carry 가 기다리면 턴을 연다(RFC-keeper-reaction-and-queue §4.2, §5.5-3·5).
   - 기다림의 상한은 주기 하나와 턴 하나다. 주기 하나는 기본 최대 2시간이다(같은 RFC §4.2).
   - 지금 코드는 이 예외를 승인 판정에만 둔다(`keeper_world_observation.ml:1914-1928`, `:1986`). 새 종류도 같은 판정에 넣는다.
-- 그룹은 구성원이 곧 턴을 여는지를 물을 때마다 등록부와 큐에서 읽는다(`Patchbay_runtime.keeper_status`). 패치베이가 따로 적어 두는 상태는 없다.
+- 그룹은 구성원이 곧 턴을 여는지를 물을 때마다 등록부와 큐에서 읽는다(`Patchbay_group_rosters.keeper_status`). 패치베이가 따로 적어 두는 상태는 없다.
   - 바쁜 구성원은 턴 중이거나 곧 턴을 여는 Keeper 다.
   - 턴이 끝나자마자 이어서 처리하는 행(`Keeper_arrived_stimuli.follows_up_at_once`)이나 다음 틱에 깨어나는 행(`wakes_at_tick`)이 큐에 있으면 곧 턴이 열린다. heartbeat 가 쓰는 판정을 그대로 쓴다. 이런 행은 줄을 정리한 턴 바로 뒤나 틱 기한에 턴을 얻고, 늦어도 다음 주기 경계에 얻는다.
   - 주기가 곧 돌거나 돌고 있고 큐에 실려 가는 행 말고 다른 행이 있어도 곧 턴이 열린다. 깨움 신호가 걸려 있거나(`fiber_wakeup`), 주기가 시작했고 아직 턴을 열지 않았을 때다(`cycle_before_turn`). 커넥터의 채널 메시지는 `Low` 로 넣고 바로 깨우므로 이 경우다. 대화 턴 뒤에서 기다리는 주기는 기다리는 내내 턴을 열기 전이다.

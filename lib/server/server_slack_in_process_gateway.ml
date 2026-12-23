@@ -920,7 +920,7 @@ let record_event ~app ~writer ~registration ~context_cache ~clock
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let authored_text = text in
-    let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+    let written_text = Keeper_chat_slack_blocks.with_figures ~figures authored_text in
     let text = Gw.text_with_files ~text:written_text ~files in
     match bot_id with
     | Some _ ->
@@ -948,7 +948,7 @@ let record_event ~app ~writer ~registration ~context_cache ~clock
       { channel_id; thread_ts; user_id; user_name; text; figures; ts; bot_id = None; files; team_id = event_team_id
       ; sender_team_id } ->
     let authored_text = text in
-    let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+    let written_text = Keeper_chat_slack_blocks.with_figures ~figures authored_text in
     let text = Gw.text_with_files ~text:written_text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
@@ -1337,7 +1337,7 @@ let handle_tool_approval_action ~(app : gateway_app) ~ingress ~clock ~base_dir ~
                Slack_tool_approval.settled_fallback_text
                  ~tool_call_name:prompt.tool_call_name ~outcome_label ~actor
              in
-             Keeper_chat_slack.enqueue_approval_update ~ingress ~keeper_name ~clock
+             Keeper_chat_slack_approval.enqueue_approval_update ~ingress ~keeper_name ~clock
                ~token:app.bot_token ~opaque_id:(approval_id ^ opaque_suffix) ~authorize
                ~edit:(fun ~authorize ->
                  edit_message authorize ~channel_id ~ts:message_ts ~text ~blocks)
@@ -2373,7 +2373,7 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
          (resolved_user_name ?user_directory ~user_id user_name)
      in
      let authored_text = render_text ~app ~base_dir ?user_directory ?bot_user_id text in
-     let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+     let written_text = Keeper_chat_slack_blocks.with_figures ~figures authored_text in
      let text = Gw.text_with_files ~text:written_text ~files in
      if String.equal (String.trim text) "" then
        recover_or_ignore Slack_observability.Ambient_dropped_empty Gw.Empty_message

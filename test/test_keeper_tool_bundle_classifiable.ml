@@ -896,7 +896,7 @@ tools-support = true
           Eio.Time.with_timeout_exn clock Exact_output_fixture.fixture_wait_seconds (fun () ->
           Keeper_turn_driver.run_named
             ~input_source:(Keeper_request_source.Keeper_history {trace_id="projection-driver"})
-            ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+            ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
             ~base_path:config.base_path ~media_store:(Agent_core.History.Memory_store.create ())
             ~runtime_id ~keeper_name:"projection-driver"
             ~system_prompt:"Exercise only the owned image-tool projection fixture."

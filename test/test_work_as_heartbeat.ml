@@ -237,10 +237,10 @@ let test_busy_cycle_defers_typed_block () =
   match
     Masc.Keeper_heartbeat_loop.decide_keepalive_cycle_action
       (Masc.Keeper_heartbeat_loop.Turn_cycle_busy
-         (Masc.Keeper_owner.Turn_busy None))
+         (Masc.Keeper_turn_slot.Turn_busy None))
   with
   | Masc.Keeper_heartbeat_loop.Defer_autonomous_work
-      (Masc.Keeper_owner.Turn_busy None) -> ()
+      (Masc.Keeper_turn_slot.Turn_busy None) -> ()
   | _ -> fail "busy cycle must preserve its typed admission block"
 ;;
 

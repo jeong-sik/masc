@@ -16,7 +16,7 @@ type admission =
   { authority : authority
   ; mutable transmitted_input : string option
   ; selected : Semantic.gate_resolution
-  ; runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; resolution : Keeper_event_queue.hitl_resolution
   }
 let checkpoint value = match value.authority with Agent_core value -> Some value.checkpoint | Official_client _ -> None
@@ -182,7 +182,7 @@ let suspend ~source ?runtime_lane ~config ~keeper_name ~operation_id ~session_di
     let* source = source in
     let* runtime_suffix = match runtime_lane with
       | None -> Ok None
-      | Some (lane : Keeper_turn_driver.deferred_runtime_lane) ->
+      | Some (lane : Keeper_walk_order.deferred_runtime_lane) ->
         Semantic.runtime_suffix ~assignment_id:lane.assignment_id ~failed_runtime_id:lane.failed_runtime_id
           ~next_runtime_id:lane.next_runtime_id ~later_runtime_ids:lane.later_runtime_ids |> Result.map Option.some in
     let* preparation, snapshot = capture_preparation ~source ~config ~operation_id ~session_dir ~session_id () in
@@ -307,11 +307,11 @@ let resume_runtime_lane ~keeper_name (retry : Semantic.runtime_retry) =
       then retry.next_runtime_id, retry.later_runtime_ids
       else head, rest in
     let resumed =
-      Keeper_turn_driver.restore_deferred_runtime_lane ~assignment_id
+      Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id
         ~failed_runtime_id:retry.failed_runtime_id ~next_runtime_id ~later_runtime_ids
         ~failure:(Agent_core.Error.Internal "restored Gate and runtime continuation")
-      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name ~spill ~now:(Time_compat.now ()) in
-    if List.for_all (fun id -> List.mem id current) (Keeper_turn_driver.resumed_walk_ids resumed)
+      |> Keeper_walk_order.resumed_runtime_lane ~keeper_name ~spill ~now:(Time_compat.now ()) in
+    if List.for_all (fun id -> List.mem id current) (Keeper_walk_order.resumed_walk_ids resumed)
     then Ok resumed
     else Error "Gate retry candidates changed during admission"
 

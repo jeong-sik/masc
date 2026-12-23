@@ -1318,7 +1318,7 @@ let with_input_wait_inventory ?(install_owner=true) ?(prior_unavailable=false) f
       owner_stop:=None; Eio.Promise.resolve resolve_stop (); Eio.Promise.await ended in
   let drain () =
     match Keeper_owner_registry.begin_stopping_all ~base_path:dir with
-     | Ok results -> List.iter (fun result -> ignore (result |> Result.map_error Keeper_owner.error_to_string |> ok)) results
+     | Ok results -> List.iter (fun result -> ignore (result |> Result.map_error Keeper_owner_error.error_to_string |> ok)) results
      | Error error -> fail (Keeper_owner_registry.lookup_error_to_string error) in
   let restart () = drain ();stop_owner ();start_owner () in
   if install_owner then start_owner ();

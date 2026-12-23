@@ -546,7 +546,7 @@ let test_account_refused_driver_and_redaction () =
        check_no_leak ("account refusal " ^ Keeper_account_refusal.to_wire refusal) summary)
     Keeper_account_refusal.all;
   let core_err =
-    Masc.Keeper_turn_driver.account_refused
+    Masc.Keeper_walk_owner.account_refused
       (Runtime_account_access.Home_unresolved "/Users/alice/.masc/accounts/p1/home")
   in
   let projected = Krf.of_core_error core_err in

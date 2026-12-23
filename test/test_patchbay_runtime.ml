@@ -1,5 +1,10 @@
 (** Stage 2 live runtime unit tests for [Masc.Patchbay_runtime]. *)
 
+module Patchbay_event_words = Masc.Patchbay_event_words
+module Patchbay_group_rosters = Masc.Patchbay_group_rosters
+module Patchbay_keeper_delivery = Masc.Patchbay_keeper_delivery
+module Patchbay_routing = Masc.Patchbay_routing
+module Patchbay_kept_sources = Masc.Patchbay_kept_sources
 module Patchbay_runtime = Masc.Patchbay_runtime
 module Workspace = Masc.Workspace
 
@@ -234,7 +239,7 @@ let test_emit_trigger_wake_modes () =
       Masc.Keeper_registry.For_testing.clear ())
     (fun () ->
       List.iter (register_running ~config) keepers;
-      let effects = Patchbay_runtime.emit_trigger ~config ~now env in
+      let effects = Patchbay_routing.emit_trigger ~config ~now env in
       Alcotest.(check int) "3 Wake_keeper effects dispatched" 3 (List.length effects);
       Alcotest.(check int) "no wake makes a schedule" 0
         (List.length (read_schedules config));
@@ -306,7 +311,7 @@ let task_submitted ~event_id ~task_id : Patchbay_signal.trigger_envelope =
 
 let emit ~config ~now envelope =
   let (_ : Patchbay_engine.dispatched_effect list) =
-    Patchbay_runtime.emit_trigger ~config ~now envelope
+    Patchbay_routing.emit_trigger ~config ~now envelope
   in
   ()
 
@@ -427,7 +432,7 @@ let test_an_event_delivered_twice_is_one_row () =
   check_rows "routing the same event again adds no row" one_row
     (queued_events ~config "gamma");
   (match
-     Patchbay_runtime.deliver_to_keeper ~config ~now:(t0 +. 3.0)
+     Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:(t0 +. 3.0)
        ~keeper_name:"gamma" ~wake:Patchbay_first_class.Wake_now
        ~cable_id:"c-other" ~operator_authority:false envelope
    with
@@ -475,7 +480,7 @@ let test_turn_closed_before_the_first_request_gets_a_minted_id () =
   with_installed_runtime ~config (fun () ->
       Patchbay_runtime.on_keeper_turn_finished ~config ~keeper_name:"gamma"
         ~turn:None);
-  let minted = Printf.sprintf "pb-%s-turn-" Patchbay_runtime.boot_nonce in
+  let minted = Printf.sprintf "pb-%s-turn-" Patchbay_routing.boot_nonce in
   match queued_events ~config "gamma" with
   | [ (event_id, _urgency, sentence) ] ->
       Alcotest.(check string) "the Keeper reads that the turn finished"
@@ -918,7 +923,7 @@ let test_every_fact_reads_as_work () =
         }
       in
       match
-        Patchbay_runtime.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
+        Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
           ~wake:FC.Wake_carry ~cable_id:"c-every" ~operator_authority:false
           envelope
       with
@@ -965,7 +970,7 @@ let test_operator_summary_and_waiting_inventory_ko () =
   in
   Alcotest.(check string) "webhook Korean summary preserves event id and tool name"
     expected_webhook
-    (Patchbay_runtime.operator_note_sentence_ko webhook_env);
+    (Patchbay_event_words.operator_note_sentence_ko webhook_env);
   let delivered_cases =
     [ ( mk_envelope ~event_id:"ev-ko-task" ~fact:S.Task_submitted
           ~subject_key:"task-7" ~refs:[ (FC.Task_ref, "task-7") ] ~actor:(Some "ana")
@@ -1002,7 +1007,7 @@ let test_operator_summary_and_waiting_inventory_ko () =
   List.iter
     (fun (envelope, _, _) ->
       match
-        Patchbay_runtime.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
+        Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
           ~wake:FC.Wake_carry ~cable_id:"c-ko" ~operator_authority:false
           envelope
       with
@@ -1155,7 +1160,7 @@ let test_concurrent_emit_trigger_fibers () =
           }
         in
         match
-          Patchbay_runtime.emit_trigger ~config
+          Patchbay_routing.emit_trigger ~config
             ~now:(1_700_000_200.0 +. float_of_int i)
             env
         with
@@ -1528,7 +1533,7 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   let quiet =
     observed_dataset_frames ~id:"patchbay-announce-quiet" (fun () ->
         match
-          Patchbay_runtime.emit_trigger ~config ~now
+          Patchbay_routing.emit_trigger ~config ~now
             (task_submitted_envelope ~event_id:"ev-quiet")
         with
         | [] -> ()
@@ -1545,7 +1550,7 @@ let test_a_pass_that_fires_announces_the_patchbay () =
   let fired =
     observed_dataset_frames ~id:"patchbay-announce-fired" (fun () ->
         match
-          Patchbay_runtime.emit_trigger ~config ~now
+          Patchbay_routing.emit_trigger ~config ~now
             (task_submitted_envelope ~event_id:"ev-fired")
         with
         | [ _ ] -> ()
@@ -1882,9 +1887,9 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
   in
   Alcotest.(check bool)
     "boot_nonce is 16 lowercase hex chars" true
-    (is_lower_hex16 Patchbay_runtime.boot_nonce);
-  let n1 = Patchbay_runtime.fresh_boot_nonce () in
-  let n2 = Patchbay_runtime.fresh_boot_nonce () in
+    (is_lower_hex16 Patchbay_routing.boot_nonce);
+  let n1 = Patchbay_routing.fresh_boot_nonce () in
+  let n2 = Patchbay_routing.fresh_boot_nonce () in
   Alcotest.(check bool) "fresh nonce 1 is 16-hex" true (is_lower_hex16 n1);
   Alcotest.(check bool) "fresh nonce 2 is 16-hex" true (is_lower_hex16 n2);
   Alcotest.(check bool) "fresh nonces differ" false (String.equal n1 n2);
@@ -1930,7 +1935,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       (match coordinator_rows () with
       | [ (event_id, urgency, sentence) ] ->
-          let expected_prefix = "pb-" ^ Patchbay_runtime.boot_nonce ^ "-idle-" in
+          let expected_prefix = "pb-" ^ Patchbay_routing.boot_nonce ^ "-idle-" in
           Alcotest.(check bool)
             "event_id carries pb-<boot_nonce>-idle-<n> prefix" true
             (String.starts_with ~prefix:expected_prefix event_id);
@@ -1946,7 +1951,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
             (List.length rows));
       let queue_for_rev_b ~event_id ~wake =
         match
-          Patchbay_runtime.deliver_to_keeper ~config ~now ~keeper_name:"rev-b"
+          Patchbay_keeper_delivery.deliver_to_keeper ~config ~now ~keeper_name:"rev-b"
             ~wake ~cable_id:"c-into-rev-b" ~operator_authority:false
             (task_submitted ~event_id ~task_id:"task-idle")
         with
@@ -2580,7 +2585,7 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
   let pending () = Option.is_some (Patchbay_task_input.head
       (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in
   let recover () =
-    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config) in
+    with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config) in
   Alcotest.(check bool) "the goal filter still needs the links" true (pending ());
   write_raw (primary ^ Common.recovery_mirror_suffix) original;
   write_raw primary "{";
@@ -2639,7 +2644,7 @@ let test_a_check_end_rings_its_group_and_its_keeper () =
   let happened_at = Time_compat.now () in
   let publish ~run_id ending =
     with_installed_runtime ~config (fun () ->
-        Patchbay_runtime.publish_check_end ~config ~happened_at
+        Patchbay_kept_sources.publish_check_end ~config ~happened_at
           {
             run_id;
             group = slug "page-desk";
@@ -2984,7 +2989,7 @@ let test_a_deliberation_end_tells_the_keeper_its_outcome () =
       }
     in
     match
-      Patchbay_runtime.deliver_to_keeper ~config ~now:t0 ~outcome
+      Patchbay_keeper_delivery.deliver_to_keeper ~config ~now:t0 ~outcome
         ~keeper_name:"gamma" ~wake:FC.Wake_carry ~cable_id:"c-told"
         ~operator_authority:false envelope
     with
@@ -3072,7 +3077,7 @@ let tick_patch ~config_root ~wake =
        wake)
 
 let morning_tick ~config ~needs_reply =
-  Patchbay_runtime.schedule_tick ~config ~now:t0 ~due_at:t0
+  Patchbay_kept_sources.schedule_tick ~config ~now:t0 ~due_at:t0
     ~schedule_id:"morning" ~occurrence_id:"morning-1" ~keeper_name:"lead"
     ~message:"stand-up" ~needs_reply
 
@@ -3084,9 +3089,9 @@ let test_a_cable_that_wakes_leaves_the_tick_to_the_scheduler () =
   tick_patch ~config_root ~wake:"now";
   match morning_tick ~config ~needs_reply:true with
   | Error detail -> Alcotest.failf "the tick was not decided: %s" detail
-  | Ok (Patchbay_runtime.Tick_only _) ->
+  | Ok (Patchbay_kept_sources.Tick_only _) ->
       Alcotest.fail "a cable that wakes hands the tick to the scheduler"
-  | Ok (Patchbay_runtime.Scheduler_wakes { wake_at; settle }) -> (
+  | Ok (Patchbay_kept_sources.Scheduler_wakes { wake_at; settle }) -> (
       Alcotest.(check (float 0.)) "the turn may open when the occurrence was due"
         t0 wake_at;
       (match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "lead" with
@@ -3127,8 +3132,8 @@ let test_a_tick_the_queue_refuses_stays_with_the_scheduler () =
     (Result.is_error (morning_tick ~config ~needs_reply:true));
   let tick () =
     match morning_tick ~config ~needs_reply:false with
-    | Ok (Patchbay_runtime.Tick_only { deliver }) -> deliver ()
-    | Ok (Patchbay_runtime.Scheduler_wakes _) ->
+    | Ok (Patchbay_kept_sources.Tick_only { deliver }) -> deliver ()
+    | Ok (Patchbay_kept_sources.Scheduler_wakes _) ->
         Alcotest.fail "a carry cable does not hand the tick to the scheduler"
     | Error _ as undecided -> undecided
   in
@@ -3225,7 +3230,7 @@ let test_group_replay stage () =
       let event = task_submitted ~event_id:"ev-kept" ~task_id:"task-kept" in
       let route () =
         ignore
-          (Patchbay_runtime.emit_trigger ~config ~now:t0 event
+          (Patchbay_routing.emit_trigger ~config ~now:t0 event
             : Patchbay_engine.dispatched_effect list)
       in
       let holders () =
@@ -3245,12 +3250,12 @@ let test_group_replay stage () =
               (List.length names)
       in
       Alcotest.(check bool) "the row it holds makes that member busy" true
-        (match Patchbay_runtime.keeper_status ~base_path first with
+        (match Patchbay_group_rosters.keeper_status ~base_path first with
         | Patchbay_engine.Member_busy -> true
         | Patchbay_engine.Member_idle | Patchbay_engine.Member_stopped -> false);
       let other = List.find (fun name -> not (String.equal name first)) members in
       let replay () =
-        Patchbay_runtime.emit_kept ~config ~now:(t0 +. 86400.) ~happened_at:t0 event
+        Patchbay_kept_sources.emit_kept ~config ~now:(t0 +. 86400.) ~happened_at:t0 event
       in
       let ok = function Ok value -> value | Error detail -> Alcotest.fail detail in
       let module Queue = Keeper_event_queue_persistence in
@@ -3373,8 +3378,8 @@ let test_group_outbox fault () =
     List.iter (fun name -> Alcotest.(check int) "no partial assignment" 0
       (List.length (queued_events ~config name))) names);
   with_installed_runtime ~config (fun () ->
-    Patchbay_runtime.recover_sources ~config;
-    Patchbay_runtime.recover_sources ~config);
+    Patchbay_kept_sources.recover_sources ~config;
+    Patchbay_kept_sources.recover_sources ~config);
   Alcotest.(check bool) "the Task source advanced" false (pending ());
   List.iter (fun name -> Alcotest.(check int) "each member holds one event" 1
     (List.length (queued_events ~config name))) names
@@ -3418,7 +3423,7 @@ let test_indirect_membership stage () =
     Alcotest.(check int) "no speculative delivery" 0 (rows port);
     Alcotest.(check bool) "only a possible delivery keeps the source" waits (pending ());
     restore ();
-    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+    with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config);
     Alcotest.(check bool) "the source advanced" false (pending ());
     Alcotest.(check int) "independent recipient still holds one" 1 (rows "gamma");
     Alcotest.(check int) "the recovered cable delivered" (if waits then 1 else 0) (rows port))
@@ -3453,7 +3458,7 @@ let test_group_capacity required () =
   Alcotest.(check bool) "hold only a recoverable quorum" enough (pending ());
   check_receipts 0;
   write_raw group "[group]\nname=\"Reviewers\"\ndescription=\"\"\ninstructions=\"\"\ngoals=[]\n";
-  with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+  with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config);
   Alcotest.(check bool) "recovery released the source" false (pending ());
   check_receipts (if enough then 1 else 0)
 
@@ -3509,7 +3514,7 @@ let test_idle_capacity stage () =
     restore "reviewers";
     declare "builder-a" "builders";
     if stage = `Other then declare "rev-a" "reviewers";
-    with_installed_runtime ~config (fun () -> Patchbay_runtime.recover_sources ~config);
+    with_installed_runtime ~config (fun () -> Patchbay_kept_sources.recover_sources ~config);
     Alcotest.(check bool) "recovery released the source" false (pending ());
     Alcotest.(check int) "still one delivery" 1 (count "gamma");
     Alcotest.(check int) "an independent recovered member permits delivery"
@@ -3563,8 +3568,8 @@ let test_receiver_directory ~fault path () =
         Alcotest.(check bool) "the directory cannot prove absence" true (pending ());
         Alcotest.(check int) "no speculative queue" 0 (queued ()));
     with_installed_runtime ~config (fun () ->
-      Patchbay_runtime.recover_sources ~config;
-      Patchbay_runtime.recover_sources ~config);
+      Patchbay_kept_sources.recover_sources ~config;
+      Patchbay_kept_sources.recover_sources ~config);
     Alcotest.(check bool) "source passed after repair" false (pending ());
     Alcotest.(check int) "one recovered event" 1 (queued ()))
 
@@ -3630,8 +3635,8 @@ let test_joint_capacity kind two_files () =
     declare "builder-a" (if kind = `Alternative then "reviewers" else "builders");
     if two_files then declare "rev-a" "reviewers";
     with_installed_runtime ~config (fun () ->
-      Patchbay_runtime.recover_sources ~config;
-      Patchbay_runtime.recover_sources ~config);
+      Patchbay_kept_sources.recover_sources ~config;
+      Patchbay_kept_sources.recover_sources ~config);
     Alcotest.(check bool) "source settled after recovery" false (pending ());
     Alcotest.(check int) "other cable still holds one" 1 (count "gamma");
     List.iter (fun name -> Alcotest.(check int) "each receiver holds one or none"
@@ -3652,7 +3657,7 @@ let test_one_file_one_seat () =
     write_carry_patch ~config_root ~name:"same-file"
       [carry_cable ~id:"review" ~from:"domain:tasks.out.task_submitted"
         ~to_:(Printf.sprintf "group:reviewers.in.quorum:%d" n) ^ gate];
-    Patchbay_runtime.emit_kept ~config ~now:t0 ~happened_at:t0
+    Patchbay_kept_sources.emit_kept ~config ~now:t0 ~happened_at:t0
       (task_submitted ~event_id:"same-file" ~task_id:"test") in
   (match issue 3 with
    | Ok [Patchbay_engine.Withheld_quorum_short _] -> ()
@@ -3710,7 +3715,7 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
        (passage_lines ~config));
   cleanup_dir queue_path;
   with_installed_runtime ~config (fun () ->
-      Patchbay_runtime.recover_sources ~config);
+      Patchbay_kept_sources.recover_sources ~config);
   Alcotest.(check bool)
     "recover_sources drains the Task outbox once the queue is readable" true
     (Option.is_none (outbox_head ()));

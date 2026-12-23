@@ -20,13 +20,13 @@ val path_for : keepers_dir:string -> keeper_name:string -> string
 val load :
   keepers_dir:string ->
   keeper_name:string ->
-  (Keeper_turn_driver.deferred_runtime_lane option, error) result
+  (Keeper_walk_order.deferred_runtime_lane option, error) result
 
 val save :
   base_path:string ->
   keepers_dir:string ->
   keeper_name:string ->
-  Keeper_turn_driver.deferred_runtime_lane ->
+  Keeper_walk_order.deferred_runtime_lane ->
   (unit, error) result
 
 val clear :

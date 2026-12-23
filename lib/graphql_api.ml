@@ -15690,7 +15690,7 @@ let logs_and_keeper_memory_query_fields =
     | Error msg -> Error msg
     | Ok live ->
         Ok
-          { Graphql_logs_and_keeper_memory.config = live.workspace_config
+          { Graphql_keeper_read_access.config = live.workspace_config
           ; caller = live.caller
           ; reads_keeper = live.reads_keeper
           ; authz_state = live.authz_state
@@ -15809,7 +15809,7 @@ let keeper_turn_node =
   }
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
-  Graphql_patchbay.with_lane_cover_generator_for_test
+  Graphql_lane_covers.with_lane_cover_generator_for_test
     { is_available; generate } f
 
 let wiki_bundle =

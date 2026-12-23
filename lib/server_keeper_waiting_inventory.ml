@@ -874,12 +874,12 @@ let owner_shutdown_rows ~config keeper_name = function
   let in_flight_detail =
     match in_flight with
     | None -> `Null
-    | Some (info : Keeper_owner.turn_in_flight) ->
+    | Some (info : Keeper_turn_slot.turn_in_flight) ->
       let lane =
         match info.lane with
-        | Keeper_owner.Autonomous -> "autonomous"
-        | Keeper_owner.Chat_operation -> "chat_operation"
-        | Keeper_owner.Maintenance -> "maintenance"
+        | Keeper_turn_slot.Autonomous -> "autonomous"
+        | Keeper_turn_slot.Chat_operation -> "chat_operation"
+        | Keeper_turn_slot.Maintenance -> "maintenance"
       in
       `Assoc
         [ "lane", `String lane

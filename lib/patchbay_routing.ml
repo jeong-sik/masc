@@ -1,0 +1,878 @@
+module StringMap = Map.Make (String)
+module Source = Patchbay_loop_laws.Source
+
+let event_seq : int Atomic.t = Atomic.make 0
+
+let hex_of_bytes (b : bytes) : string =
+  let len = Bytes.length b in
+  let buf = Buffer.create (len * 2) in
+  for i = 0 to len - 1 do
+    Buffer.add_string buf (Printf.sprintf "%02x" (Char.code (Bytes.get b i)))
+  done;
+  Buffer.contents buf
+
+let fallback_boot_nonce () : string =
+  let rng = Random.State.make_self_init () in
+  let seed =
+    Printf.sprintf "%d:%.9f:%d:%d" (Unix.getpid ()) (Unix.gettimeofday ())
+      (Random.State.bits rng) (Random.State.bits rng)
+  in
+  String.sub (Agent_core_sha256.(digest_string seed |> to_hex)) 0 16
+
+let fresh_boot_nonce () : string =
+  match open_in_bin "/dev/urandom" with
+  | ic -> (
+      Fun.protect
+        ~finally:(fun () -> close_in_noerr ic)
+        (fun () ->
+          let b = Bytes.create 8 in
+          try
+            really_input ic b 0 8;
+            hex_of_bytes b
+          with End_of_file | Sys_error _ -> fallback_boot_nonce ()))
+  | exception Sys_error _ -> fallback_boot_nonce ()
+
+let boot_nonce : string = fresh_boot_nonce ()
+
+let next_event_id ~prefix =
+  let n = Atomic.fetch_and_add event_seq 1 + 1 in
+  Printf.sprintf "pb-%s-%s-%d" boot_nonce prefix n
+
+let config_root_of (config : Workspace.config) =
+  (Config_dir_resolver.resolve_for_base_path ~base_path:config.base_path)
+    .config_root
+    .path
+
+(* ------------------------------------------------------------------------- *)
+(* Effect executors                                                          *)
+(* ------------------------------------------------------------------------- *)
+
+(* The observers read [Query.patchbay] again. The frame names no cable and
+   counts no effect: the reader takes both from its own read. A failed
+   broadcast is counted and logged by [Workspace_dataset_event.announce]. *)
+let broadcast_patchbay_updated ~effect_count:_ =
+  Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
+
+let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
+    ~cable_id : Patchbay_passage.outcome =
+  try
+    match
+      Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+        ~access:Lane_addon_sources.Operator_configuration ~config
+        ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+    with
+    | Error err ->
+        let detail = Lane_addon_runtime.error_to_string err in
+        Log.Keeper.info
+          "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
+          cable_id run_id installation_id detail;
+        Patchbay_passage.Refused { detail }
+    | Ok snap_json -> (
+        match
+          Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
+            snap_json
+        with
+        | Error detail ->
+            Log.Keeper.warn
+              "patchbay_runtime: addon refresh inspect unreadable cable=%s \
+               %s/%s: %s"
+              cable_id run_id installation_id detail;
+            Patchbay_passage.Refused { detail }
+        | Ok [] ->
+            Log.Keeper.info
+              "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
+              cable_id run_id installation_id;
+            Lane_addon_runtime.notify_activity ~config
+              ~activity:Lane_addon_sources.Tool_completed;
+            Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
+        | Ok ids -> (
+            let failures =
+              List.filter_map
+                (fun instance_id ->
+                  match
+                    Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+                      ~access:Lane_addon_sources.Operator_configuration ~config
+                      ~operation:Lane_addon_runtime.Observe
+                      (`Assoc [ ("instance_id", `String instance_id) ])
+                  with
+                  | Ok _ -> None
+                  | Error err ->
+                      let detail = Lane_addon_runtime.error_to_string err in
+                      Log.Keeper.warn
+                        "patchbay_runtime: addon refresh observe failed \
+                         cable=%s instance=%s: %s"
+                        cable_id instance_id detail;
+                      Some (Printf.sprintf "instance %s: %s" instance_id detail))
+                ids
+            in
+            match failures with
+            | [] -> Patchbay_passage.Delivered { row_id = None }
+            | _ :: _ ->
+                Patchbay_passage.Refused
+                  {
+                    detail =
+                      Printf.sprintf "%d of %d observes failed: %s"
+                        (List.length failures) (List.length ids)
+                        (String.concat "; " failures);
+                  }))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      let detail = Printexc.to_string exn in
+      Log.Keeper.warn
+        "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
+        run_id installation_id detail;
+      Patchbay_passage.Refused { detail }
+
+(* What a host publishes when the work a cable started ends ([emit_for_host]).
+   [happened_at] is when it ended, as the host's receipt recorded it.
+   [outcome] is what a deliberation concluded, for the Keepers a cable tells
+   of its end. *)
+type host_emit =
+  happened_at:float ->
+  outcome:string option ->
+  Patchbay_signal.trigger_envelope ->
+  (unit, string) result
+
+let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
+    ~(emit : host_emit) ~walk_exits ~members_unread
+    (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_keeper_delivery.delivery_outcome =
+  let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
+    Patchbay_keeper_delivery.record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
+      (Patchbay_keeper_delivery.passage_outcome_of outcome);
+    outcome
+  in
+  match effect_ with
+  | Patchbay_engine.Wake_keeper
+      { keeper_name
+      ; wake
+      ; envelope
+      ; patch_id
+      ; cable_id
+      ; ends
+      ; also_via
+      ; operator_authority
+      } ->
+      Patchbay_keeper_delivery.deliver_to_keeper_classified ~config ~now ?happened_at ?outcome
+        ~keeper_name ~wake ~cable_id ~operator_authority
+        ~record:
+          (Patchbay_keeper_delivery.record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id
+             ~ends ~also_via ~envelope)
+        envelope
+  | Patchbay_engine.Withheld_from_keeper
+      { keeper_name; patch_id; cable_id; ends; wake; envelope; held } ->
+      let withheld reason detail =
+        Log.Keeper.info
+          "patchbay_runtime: event withheld, %s keeper=%s patch=%s cable=%s \
+           event=%s"
+          detail keeper_name patch_id cable_id envelope.event_id;
+        Patchbay_keeper_delivery.Delivery_not_delivered reason
+      in
+      let decision =
+        match held with
+        | Patchbay_engine.Awaits_reading when Patchbay_keeper_delivery.keeper_absent ~config keeper_name ->
+            Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.Keeper_absent
+        | Patchbay_engine.Awaits_reading ->
+            Log.Keeper.warn
+              "patchbay_runtime: event withheld, the authorization records \
+               that say whose Keeper or patch it is could not be read \
+               keeper=%s patch=%s cable=%s event=%s"
+              keeper_name patch_id cable_id envelope.event_id;
+            Patchbay_keeper_delivery.Delivery_refused Patchbay_keeper_delivery.Await_owner
+        | Patchbay_engine.Withheld reason ->
+            let reason, detail = Patchbay_keeper_delivery.withheld_because reason in
+            withheld reason detail
+      in
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake })
+        decision
+  | Patchbay_engine.Withheld_goal_links_unread
+      { patch_id; cable_id; ends; envelope } ->
+      Log.Keeper.info
+        "patchbay_runtime: event withheld, the cable asks for a Goal pointer \
+         and the Task's Goal links were not read patch=%s cable=%s event=%s"
+        patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_refused Patchbay_keeper_delivery.Await_goal_links)
+  | Patchbay_engine.Withheld_delivery_unread { patch_id; cable_id; ends; envelope; gap } ->
+      let refusal = match gap with
+        | Delivery_history -> Patchbay_keeper_delivery.Keeper_retryable "a group member's prior delivery is uncertain"
+        | Sending_group ->
+            Log.Keeper.warn
+              "patchbay_runtime: unknown sending membership at %s patch=%s cable=%s event=%s"
+              (Patchbay_first_class.out_jack_to_string ends.from_end)
+              patch_id cable_id envelope.event_id;
+            Patchbay_keeper_delivery.Await_members
+        | Membership ->
+            let detail = Option.bind (Patchbay_group_rosters.group_of_jack ends.to_end) members_unread
+              |> Option.value ~default:"Keeper admission unknown" in
+            Log.Keeper.warn
+              "patchbay_runtime: incomplete group patch=%s cable=%s event=%s: %s"
+              patch_id cable_id envelope.event_id detail;
+            Patchbay_keeper_delivery.Await_members
+      in
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end) (Patchbay_keeper_delivery.Delivery_refused refusal)
+  | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
+      Log.Keeper.info
+        "patchbay_runtime: event withheld, the group has no member patch=%s cable=%s event=%s"
+        patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.No_group_member)
+  | Patchbay_engine.Withheld_quorum_short
+      { patch_id; cable_id; ends; required; available; envelope } ->
+      Log.Keeper.info
+        "patchbay_runtime: the quorum asks for %d members and the group has %d eligible patch=%s cable=%s event=%s"
+        required available patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.Quorum_short)
+  | Patchbay_engine.Withheld_gate_unread { patch_id; cable_id; ends; envelope }
+    ->
+      Log.Keeper.info
+        "patchbay_runtime: event withheld, the cable's condition was not \
+         decided patch=%s cable=%s event=%s"
+        patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_refused Patchbay_keeper_delivery.Await_gate)
+  (* A condition that is shut and an event that went on through a Gate or a
+     Switch are what the patch asks for. The record keeps them; the log does
+     not. *)
+  | Patchbay_engine.Withheld_gate_shut { patch_id; cable_id; ends; envelope }
+    ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.Gate_shut)
+  | Patchbay_engine.Passed_on { patch_id; cable_id; ends; envelope } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Cable_end ends.to_end)
+        (Patchbay_keeper_delivery.Delivery_delivered { row_id = None })
+  | Patchbay_engine.Withheld_loop { patch_id; cable_id; ends; held; envelope }
+    ->
+      Log.Keeper.info
+        "patchbay_runtime: event withheld, the delivery would close a loop \
+         that turns with no Keeper choosing a step patch=%s cable=%s event=%s"
+        patch_id cable_id envelope.event_id;
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:
+          (match held with
+           | Patchbay_engine.Loop_wake { keeper_name; wake } ->
+               Patchbay_passage.Keeper { name = keeper_name; wake }
+           | Patchbay_engine.Loop_act { run_id; installation_id; action_id } ->
+               Patchbay_passage.Addon_act { run_id; installation_id; action_id }
+           | Patchbay_engine.Loop_refresh { run_id; installation_id } ->
+               Patchbay_passage.Addon_refresh { run_id; installation_id }
+           | Patchbay_engine.Loop_walk { walk_id } ->
+               Patchbay_passage.Walk { walk_id })
+        (Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.Self_running_loop)
+  | Patchbay_engine.Trigger_addon_refresh
+      { patch_id; run_id; installation_id; envelope; cable_id; ends } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Addon_refresh { run_id; installation_id })
+        (Patchbay_keeper_delivery.settled_delivery_of_passage
+           (trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id))
+  | Patchbay_engine.Trigger_addon_act
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; run_id
+      ; installation_id
+      ; action_id
+      ; subject_key
+      ; revision_digest
+      ; request_id
+      ; envelope
+      ; cable_id
+      ; ends
+      } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:
+          (Patchbay_passage.Addon_act { run_id; installation_id; action_id })
+        (Patchbay_keeper_delivery.settled_delivery_of_passage
+           (Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
+              ~event:envelope
+              { Patchbay_addon_driver.request_id
+              ; patch_id
+              ; cable_id
+              ; run_id
+              ; installation_id
+              ; action_id
+              ; subject_key
+              ; input_revision_digest = revision_digest
+              ; source_event_id = envelope.event_id
+              ; refs = envelope.refs
+              }))
+  | Patchbay_engine.Trigger_fusion_deliberate
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; preset
+      ; graph
+      ; subject_key = (_ : string)
+      ; envelope
+      ; cable_id
+      ; ends
+      } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Fusion { preset })
+        (Patchbay_keeper_delivery.settled_delivery_of_passage
+           (Patchbay_fusion_host.dispatch_deliberate
+              ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
+              ~config
+              ~emit:(fun ~happened_at ~outcome envelope ->
+                emit ~happened_at ~outcome:(Some outcome) envelope)
+              ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
+              ~patch_id ~cable_id ~preset ~graph envelope))
+  | Patchbay_engine.Trigger_patch_walk
+      { patch_id
+      ; authority = Patchbay_engine.Operator_declared
+      ; walk
+      ; reviewer
+      ; envelope
+      ; cable_id
+      ; ends
+      } ->
+      line ~patch_id ~cable_id ~ends ~envelope
+        ~receiver:(Patchbay_passage.Walk { walk_id = walk.id })
+        (Patchbay_keeper_delivery.settled_delivery_of_passage
+           (Patchbay_walk_host.dispatch_run
+              ~ground:(fun () -> Patchbay_walk_host.live_ground ~config)
+              ~config ~exits:walk_exits
+              ~headline:(Patchbay_event_words.note_sentence (Patchbay_event_words.envelope_note envelope))
+              ~patch_id ~walk ~reviewer envelope))
+
+(* Runs the effects of one routing step in order, tells the screens, and
+   answers each effect with what became of it. A delivery that is cancelled
+   leaves the lines already added as they are, so the screens are told on
+   that way out too. *)
+let execute_effects ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+    ~members_unread ~announce effects =
+  match
+    List.fold_left
+      (fun answered effect_ ->
+        ( effect_,
+          execute_effect ~config ~now ?happened_at ?outcome ~emit ~walk_exits
+            ~members_unread effect_ )
+        :: answered)
+      [] effects
+  with
+  | answered ->
+      announce ();
+      List.rev answered
+  | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Patchbay_keeper_delivery.uncancelled announce;
+      Printexc.raise_with_backtrace exn backtrace
+
+(* What a condition answers as things stand in one routing pass. A record a
+   condition asks about is read once, the first time one asks: most patches
+   hold no condition. A record that does not read leaves the condition
+   unread. It is not taken for shut, and not for open. *)
+let gate_reader ~(config : Workspace.config) ~groups =
+  let module Cable = Patchbay_loop_laws.Cable in
+  let module Roles = Patchbay_loop_laws.Roles in
+  let once read =
+    let held = ref None in
+    fun () ->
+      match !held with
+      | Some answer -> answer
+      | None ->
+          let answer = read () in
+          held := Some answer;
+          answer
+  in
+  let goals =
+    once (fun () ->
+        Goal_store.list_goals_result config ()
+        |> Result.map_error Goal_store.unavailable_to_string)
+  in
+  let approvals_clear =
+    once (fun () ->
+        match
+          Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
+            ~base_path:config.base_path
+        with
+        | Ok ([], []) -> Ok true
+        | Ok (_ :: _, []) -> Ok false
+        | Ok (_, _ :: _) -> Error "some pending approvals were not read"
+        | Error (_ : Keeper_approval_queue_result.storage_error) ->
+            Error "the approval queue was not read")
+  in
+  let reading opens =
+    if opens then Patchbay_engine.Gate_opens else Patchbay_engine.Gate_shuts
+  in
+  let unread ~what detail =
+    Log.Keeper.warn "patchbay_runtime: a condition was not decided, %s: %s"
+      what detail;
+    Patchbay_engine.Gate_unread
+  in
+  let rec read ~assuming = function
+    | Patchbay_signal.Gate_const opens -> reading opens
+    | Patchbay_signal.Gate_goal_phase_is { goal_id; phase } -> (
+        match goals () with
+        | Error detail -> unread ~what:"the Goals were not read" detail
+        | Ok goals -> (
+            match
+              List.find_opt
+                (fun (goal : Goal_store.goal) -> String.equal goal.id goal_id)
+                goals
+            with
+            | None -> Patchbay_engine.Gate_shuts
+            | Some goal ->
+                reading
+                  (Patchbay_signal.equal_goal_phase phase
+                     (Patchbay_goal_source.signal_phase
+                        (Goal_phase.kind goal.phase)))))
+    | Patchbay_signal.Gate_group_has_idle group_id ->
+        let rosters, members_unread, group_scan, unread_members = Lazy.force groups in
+        let idle = List.exists
+          (fun (roster : Patchbay_engine.group_roster) ->
+            Patchbay_first_class.equal_slug roster.group_id group_id
+            && List.exists (fun (_, status) -> status = Patchbay_engine.Member_idle)
+                 roster.members)
+          rosters in
+        let reserved = Roles.reserve Patchbay_first_class.equal_slug group_id assuming in
+        (match Roles.idle String.equal idle reserved (group_scan group_id) unread_members with
+         | Cable.Gate_unread ->
+             let detail = Option.value (members_unread group_id)
+                 ~default:"incomplete Keeper listing" in
+             unread ~what:(Printf.sprintf "the members of group %s are not known"
+               (Patchbay_first_class.slug_to_string group_id)) detail
+         | (Gate_opens | Gate_shuts) as result -> result)
+    | Patchbay_signal.Gate_approval_clear -> (
+        match approvals_clear () with
+        | Ok clear -> reading clear
+        | Error detail -> unread ~what:"the approvals that wait" detail)
+    | Patchbay_signal.Gate_all conditions ->
+        (* One shut condition shuts the whole, whatever the others say. With
+           none shut, one unread condition leaves the whole unread. *)
+        let rec all answer = function
+          | [] -> answer
+          | condition :: rest ->
+              match Cable.both answer (read ~assuming condition) with
+              | Cable.Gate_shuts -> Cable.Gate_shuts
+              | (Gate_opens | Gate_unread) as next -> all next rest
+        in
+        all Cable.Gate_opens conditions
+    | Patchbay_signal.Gate_not condition -> Cable.invert (read ~assuming condition)
+  in
+  read
+
+(* ------------------------------------------------------------------------- *)
+(* Public routing entrypoints                                                *)
+(* ------------------------------------------------------------------------- *)
+
+(* Who owns the routed envelope's subject, for a cable into a group's
+   [route_owner] jack. *)
+type subject_owner =
+  | Owner_in_backlog
+      (** The performer the backlog names when routing runs. *)
+  | Owner_at_event of string option
+      (** The performer the event itself names: a Task move's, as the move
+          committed it. [None] when it names none. *)
+
+(* The patches a routing pass reads. [unread] names each patch folder or file
+   that could not be read. It is not an empty rack: any cable may be in it.
+   A file that was read and refused has a definite meaning and is not in
+   [unread]. A pass whose source keeps its event routes nothing while a patch
+   is unread ([kept_pass]). *)
+type patches_read = {
+  enabled : Patchbay_toml.patch_doc list;
+  unread : string list;
+}
+
+let read_patches ~config_root =
+  let scan = Patchbay_toml.scan_dir ~config_root in
+  let unread =
+    List.filter_map
+      (fun (row : Patchbay_toml.refused_patch) ->
+        match row.reason with
+        | Patchbay_toml.Refused_dir_error | Patchbay_toml.Refused_io_error ->
+            Some (row.id_or_file ^ ": " ^ row.detail)
+        | Patchbay_toml.Refused_invalid_filename
+        | Patchbay_toml.Refused_not_regular_file
+        | Patchbay_toml.Refused_invalid_toml
+        | Patchbay_toml.Refused_invalid_schema
+        | Patchbay_toml.Refused_invalid_graph
+        | Patchbay_toml.Refused_walk_law
+        | Patchbay_toml.Refused_duplicate_id ->
+            None)
+      scan.refused_patches
+  in
+  {
+    enabled =
+      List.filter
+        (fun (p : Patchbay_toml.patch_doc) -> p.enabled)
+        scan.active_patches;
+    unread;
+  }
+
+let patches_unread_detail unread =
+  "the patches could not be read: " ^ String.concat "; " unread
+
+(* Probe the queue, transition outbox, panel fork and reaction ledger
+   once per eligible Keeper. Only a durable queue read can see a turn
+   that removed the pending row but has yet to publish its receipt.
+   The intake transaction rechecks its own recipient under the same
+   owner lock. An unread record may block a new recipient. *)
+let prior_delivery ~(config : Workspace.config) ~not_before
+    (envelope : Patchbay_signal.trigger_envelope) =
+  let base_path = config.base_path in
+  (* The row a delivery of this event would write: its id and kind are what
+     the Keeper's record is asked for. Wake, authority and wording are not
+     part of either. *)
+  let row =
+    Patchbay_keeper_delivery.keeper_event_stimulus ~now:not_before
+      ~wake:Patchbay_first_class.Wake_carry ~operator_authority:false
+      ~outcome:None envelope
+  in
+  let unread ~keeper_name ~what detail =
+    Log.Keeper.warn
+      "patchbay_runtime: whether the keeper took the event was not read \
+       keeper=%s event=%s %s: %s"
+      keeper_name envelope.event_id what detail;
+    Patchbay_engine.Receipt_unread
+  in
+  let read keeper_name =
+    match Keeper_registry_event_queue.prior_delivery_result
+        ~not_before ~base_path keeper_name row with
+    | Ok true -> Patchbay_engine.Receipt_found
+    | Ok false -> Patchbay_engine.Receipt_absent
+    | Error detail -> unread ~keeper_name ~what:"delivery" detail
+  in
+  let answers = Hashtbl.create 4 in
+  fun keeper_name ->
+    match Hashtbl.find_opt answers keeper_name with
+    | Some answer -> answer
+    | None ->
+        let answer =
+          try read keeper_name with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> unread ~keeper_name ~what:"record" (Printexc.to_string exn)
+        in
+        Hashtbl.replace answers keeper_name answer;
+        answer
+
+(* One routing pass in two steps: what the engine names for the event as
+   things stand, and running some of it. The first step only reads. The
+   second writes the rows and the lines, and uses what the first read. *)
+type pass = {
+  passed_at : float;
+  unread : string list;
+      (* The patch folder or files that could not be read
+         ([patches_read]). *)
+  effects : Patchbay_engine.dispatched_effect list;
+  run :
+    Patchbay_engine.dispatched_effect list ->
+    (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list;
+}
+
+type on_refusal = Source.policy =
+  | Keep_every_refusal
+      (* The source hands the row over again on any refusal, including a
+         Keeper shutdown fence. For a row that is for one Keeper alone:
+         nothing else waits behind it. *)
+  | Keep_retryable
+      (* A retryable Keeper delivery failure (queue storage or reaction-ledger
+         read failure, uncertain membership or Keeper identity, webhook body grant write
+         failure) keeps the row in its source so the next pass delivers it. A
+         settled refusal (a Keeper whose shutdown holds its intake, a Keeper
+         not registered for a webhook body grant, or an Add-on refresh, Add-on
+         act, Fusion deliberation or walk refusal) leaves a line in the passage
+         record and lets the ordered store move on so other receivers are not
+         held behind it, except during the server's own shutdown when every
+         receiver refuses and the next start routes the row again. *)
+
+type keep_reason =
+  | Kept_server_stopping of string
+  | Kept_receiver_refused of string
+
+type kept_row = Row_done | Row_kept of keep_reason
+
+let server_stopping =
+  "the server is shutting down, so the row stays for the next start"
+
+let after_pass ~on_refusal routed =
+  let report = function
+    | Patchbay_keeper_delivery.Delivery_refused ((Patchbay_keeper_delivery.Keeper_retryable _ | Patchbay_keeper_delivery.Await_owner | Patchbay_keeper_delivery.Await_members | Patchbay_keeper_delivery.Await_gate | Patchbay_keeper_delivery.Await_goal_links) as why) ->
+        Source.Retry why
+    | Patchbay_keeper_delivery.Delivery_refused (Patchbay_keeper_delivery.Settled _ as why) -> Source.Final why
+    | Patchbay_keeper_delivery.Delivery_delivered _ | Patchbay_keeper_delivery.Delivery_already_held _ | Patchbay_keeper_delivery.Delivery_not_delivered _ ->
+        Source.Clear
+  in
+  let result =
+    List.fold_left
+      (fun held ((_ : Patchbay_engine.dispatched_effect), outcome) ->
+        Source.combine held (report outcome))
+      Source.Clear routed
+  in
+  match Source.after on_refusal Shutdown.is_shutting_down_global result with
+  | Advance -> Row_done
+  | Keep reason ->
+      Row_kept (Kept_receiver_refused
+        ("a receiver refused the event: " ^ Patchbay_keeper_delivery.refusal_detail reason))
+  | Stopping reason ->
+      Row_kept (Kept_server_stopping
+        (server_stopping ^ "; a receiver refused the event: " ^ Patchbay_keeper_delivery.refusal_detail reason))
+
+(* A routing pass for an event whose source keeps it until the pass answers
+   [Ok]: the Task outbox, a webhook's store, the scheduler, a host's receipt.
+   The source hands it over again after an [Error]. A Keeper queue takes an
+   event id once and an add-on act, a deliberation or a walk its request once, and
+   the pass looks for an earlier delivery from the day the event happened
+   on, so the second pass adds no row to a receiver the first one reached.
+   An add-on refresh reads again, and the passage record gains a line for
+   each pass. While a patch is unread the pass routes nothing, so no cable in
+   it misses the event. A pass that raised is an [Error], and it may have
+   reached some receivers before it raised. An event that arrives while the
+   server shuts down is an [Error] too, and nothing is routed then. *)
+let whole_pass (plan : unit -> pass) =
+  if Shutdown.is_shutting_down_global () then Error server_stopping
+  else
+    match
+      let pass = plan () in
+      match pass.unread with
+      | _ :: _ as unread -> Error (patches_unread_detail unread)
+      | [] -> Ok (pass.run pass.effects)
+    with
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception exn -> Error (Printexc.to_string exn)
+    | answer -> answer
+
+let kept_pass ~on_refusal plan =
+  match whole_pass plan with
+  | Error held -> Error held
+  | Ok routed -> (
+      match after_pass ~on_refusal routed with
+      | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
+          Error why
+      | Row_done -> Ok ())
+
+(* A line for an event that went on through a Gate or a Switch says
+   delivered, and no receiver has it yet. *)
+let reaches_a_receiver = function
+  | Patchbay_engine.Passed_on _ -> false
+  | Patchbay_engine.Wake_keeper _
+  | Patchbay_engine.Withheld_from_keeper _
+  | Patchbay_engine.Withheld_goal_links_unread _
+  | Patchbay_engine.Withheld_delivery_unread _
+  | Patchbay_engine.Withheld_no_member _
+  | Patchbay_engine.Withheld_loop _
+  | Patchbay_engine.Withheld_quorum_short _
+  | Patchbay_engine.Withheld_gate_unread _
+  | Patchbay_engine.Withheld_gate_shut _
+  | Patchbay_engine.Trigger_addon_refresh _
+  | Patchbay_engine.Trigger_addon_act _
+  | Patchbay_engine.Trigger_fusion_deliberate _
+  | Patchbay_engine.Trigger_patch_walk _ ->
+      true
+
+(* What one cable of a walk's end came to, read from the whole step: past a
+   Gate or a Switch the line names the last cable, so every cable the event
+   could go on through is this one's. A receiver that has to be asked again
+   keeps the cable waiting, whatever the others on its way answered: one that
+   took the event finds it held the next time. A cable whose filter, Gate or
+   Switch let nothing through reached nobody. *)
+let walk_send_result ~patch routed cable_id =
+  let way =
+    match patch with
+    | None -> []
+    | Some patch -> Patchbay_engine.onward_cables ~patch cable_id
+  in
+  let on_way =
+    List.filter
+      (fun (effect_, (_ : Patchbay_keeper_delivery.delivery_outcome)) ->
+        List.exists
+          (fun id -> List.exists (String.equal id) way)
+          (Patchbay_engine.effect_cables effect_))
+      routed
+  in
+  match after_pass ~on_refusal:Keep_retryable on_way with
+  | Row_kept (Kept_server_stopping _ | Kept_receiver_refused _) ->
+      Patch_walk_laws.Send_retry_later
+  | Row_done ->
+      let answered wanted =
+        List.exists
+          (fun (effect_, outcome) ->
+            reaches_a_receiver effect_ && wanted outcome)
+          on_way
+      in
+      if
+        answered (function
+          | Patchbay_keeper_delivery.Delivery_delivered _ -> true
+          | Patchbay_keeper_delivery.Delivery_already_held _ | Patchbay_keeper_delivery.Delivery_not_delivered _
+          | Patchbay_keeper_delivery.Delivery_refused _ ->
+              false)
+      then Patch_walk_laws.Send_accepted
+      else if
+        answered (function
+          | Patchbay_keeper_delivery.Delivery_already_held _ -> true
+          | Patchbay_keeper_delivery.Delivery_delivered _ | Patchbay_keeper_delivery.Delivery_not_delivered _
+          | Patchbay_keeper_delivery.Delivery_refused _ ->
+              false)
+      then Patch_walk_laws.Send_already_accepted
+      else Patch_walk_laws.Send_refused
+
+(* Which cables a pass starts from. [Every_cable] is every cable of the
+   patches as they stand when the pass starts. A walk's end goes only through
+   cables of the patch that declares the walk, in the patches its host
+   read. *)
+type via =
+  | Every_cable
+  | Walk_cables of {
+      patches : patches_read;
+      patch_id : string;
+      cable_ids : string list;
+    }
+
+let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
+    ?outcome ?(via = Every_cable) ~subject_owner
+    (envelope : Patchbay_signal.trigger_envelope) : pass =
+  let config_root = config_root_of config in
+  let { enabled = enabled_patches; unread = patches_unread }, step =
+    match via with
+    | Every_cable -> (read_patches ~config_root, Patchbay_engine.step_trigger)
+    | Walk_cables { patches; patch_id; cable_ids } ->
+        (patches, Patchbay_engine.step_walk_end ~patch_id ~cable_ids)
+  in
+  let now = match now with Some t -> t | None -> Time_compat.now () in
+  match enabled_patches with
+  | [] ->
+      {
+        passed_at = now;
+        unread = patches_unread;
+        effects = [];
+        run = (fun (_ : Patchbay_engine.dispatched_effect list) -> []);
+      }
+  | _ :: _ ->
+      (* One reading of the authorization records for the step: who is a
+         group's member, whose Keeper each one is, the standing of each patch
+         owner and the reason the passage record gives come from the same
+         records. *)
+      let reading = Runtime_account_access.read_once () in
+      let owner_of = Runtime_account_access.engine_keeper_admission_of reading in
+      let members, unread =
+        Patchbay_group_rosters.read_group_members ~owner_of ~base_path:config.base_path ~config_root
+      in
+      let rosters = Patchbay_group_rosters.rosters_of ~base_path:config.base_path members in
+      let owner_of_subject =
+        match subject_owner with
+        | Owner_at_event owner ->
+            (* One routing step asks only for the routed envelope's subject. *)
+            fun ~subject_key:_ -> owner
+        | Owner_in_backlog ->
+            Patchbay_group_rosters.make_owner_of_subject
+              ~task_owners:
+                (if Patchbay_group_rosters.routes_by_owner enabled_patches then
+                   Patchbay_group_rosters.preload_task_owners ~config
+                 else StringMap.empty)
+      in
+      let members_unread = Patchbay_group_rosters.members_unread_of unread in
+      let group_scan = Patchbay_group_rosters.group_scan unread in
+      let unread_members = List.map fst unread.Patchbay_group_rosters.declarations in
+      let effects =
+        step ~patches:enabled_patches ~rosters
+          ~owner_of_subject
+          ~eval_gate:(gate_reader ~config
+            ~groups:(Lazy.from_val (rosters, members_unread, group_scan, unread_members)))
+          ~receiver:(fun keeper_name -> Patchbay_keeper_delivery.receiver_of (owner_of keeper_name))
+          ~owner_standing:(Patchbay_group_rosters.owner_standing_in reading)
+          ~unread_members
+          ~unread_aliases:unread.Patchbay_group_rosters.aliases
+          ~source_unread:(Patchbay_group_rosters.source_unread ~owner_of unread)
+          ~group_scan
+          ~keeper_absent:(Patchbay_keeper_delivery.keeper_absent ~config)
+          ~prior_delivery:
+            (prior_delivery ~config
+               ~not_before:(Option.value happened_at ~default:now)
+               envelope)
+          ?goal_links envelope
+      in
+      let run effects =
+        execute_effects ~config ~now ?happened_at ?outcome
+          ~emit:(emit_for_host ~config) ~walk_exits:(walk_exits ~config)
+          ~members_unread
+          ~announce:(fun () ->
+            match effects with
+            | [] -> ()
+            | _ :: _ ->
+                broadcast_patchbay_updated ~effect_count:(List.length effects))
+          effects
+      in
+      {
+        passed_at = now;
+        unread = patches_unread;
+        effects;
+        run;
+      }
+
+(* A pass for an event no source hands over again: it routes through the
+   patches it read. *)
+and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
+    envelope : (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list =
+  let pass =
+    plan ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner envelope
+  in
+  pass.run pass.effects
+
+(* What a host publishes when the work a cable started ends: an add-on act's
+   completion, a deliberation's end. A walk's end goes by [walk_exits]. It
+   starts a routing pass of its own. The host keeps its receipt owing the
+   signal until this answers [Ok], and publishes the signal again on the next
+   maintenance tick ([offer_host_signals]). *)
+and emit_for_host ~config : host_emit =
+ fun ~happened_at ~outcome envelope ->
+  kept_pass ~on_refusal:Keep_retryable (fun () ->
+      plan ~config ~happened_at ?outcome ~subject_owner:Owner_in_backlog
+        envelope)
+
+(* How a walk's result leaves. The host compares the patch read here with the
+   one its receipt settled with, and the result is routed by the same
+   reading. Were the patches read again, one saved in between could lead a
+   waiting cable to another receiver. The host keeps its receipt owing the
+   result until every cable it settled with has an answer, and asks again on
+   the next maintenance tick for the cables that have none. *)
+and walk_exits ~config : Patchbay_walk_host.exits =
+ fun ~patch_id ->
+  let patches = read_patches ~config_root:(config_root_of config) in
+  match patches.unread with
+  | _ :: _ as unread -> Error (patches_unread_detail unread)
+  | [] ->
+      let patch =
+        List.find_opt
+          (fun (patch : Patchbay_toml.patch_doc) ->
+            String.equal patch.id patch_id)
+          patches.enabled
+      in
+      let send ~cable_ids ~happened_at ~outcome envelope =
+        whole_pass (fun () ->
+            plan ~config ~happened_at ?outcome
+              ~via:(Walk_cables { patches; patch_id; cable_ids })
+              ~subject_owner:Owner_in_backlog envelope)
+        |> Result.map (fun routed ->
+               List.map
+                 (fun cable_id ->
+                   (cable_id, walk_send_result ~patch routed cable_id))
+                 cable_ids)
+      in
+      Ok { patch; send }
+
+let route_trigger ~config ?now ?goal_links ~subject_owner envelope =
+  List.map fst (route ~config ?now ?goal_links ~subject_owner envelope)
+
+let emit_trigger ~config ?now envelope =
+  route_trigger ~config ?now ~subject_owner:Owner_in_backlog envelope
+
+let emit_best_effort ~label ~config ?now ?goal_links
+    ?(subject_owner = Owner_in_backlog) envelope =
+  try
+    let (_ : Patchbay_engine.dispatched_effect list) =
+      route_trigger ~config ?now ?goal_links ~subject_owner envelope
+    in
+    ()
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      Log.Keeper.warn "patchbay_runtime: %s raised: %s" label
+        (Printexc.to_string exn)

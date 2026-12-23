@@ -146,7 +146,7 @@ let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtim
 ;;
 
 let runtime_reader ~now ~admission_of =
-  let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec in
+  let read_standing = Runtime_standing.reader ~now ~rest_sec:Keeper_walk_order.rate_limit_rest_sec in
   read_runtime ~read_standing ~admission_of
 ;;
 

@@ -188,7 +188,7 @@ let test_only_a_finished_schedule_turn_serves () =
     ; "owner rejected", L.Turn_cycle_owner_rejected, false
     ; "interrupted", L.Turn_cycle_interrupted, false
     ; "crashed", L.Turn_cycle_crashed, false
-    ; "busy", L.Turn_cycle_busy (Keeper_owner.Turn_busy None), false
+    ; "busy", L.Turn_cycle_busy (Keeper_turn_slot.Turn_busy None), false
     ; "rested", L.Turn_cycle_rested, false
     ]
   in

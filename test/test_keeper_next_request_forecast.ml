@@ -34,7 +34,7 @@ let seed ~messages first_atom : Keeper_carried_front.seed =
 let carry ?front ?(turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 }) ?counted_tokens messages =
   Keeper_next_request_forecast.carry
     ~measure:(Keeper_context_core.message_measurer ())
-    ~continuity:(Some Keeper_turn_driver_try_provider.No_read_end)
+    ~continuity:(Some Keeper_turn_continuity.No_read_end)
     ~accepted:None ~front
     ~turn_start
     ~this_turn_start:None
@@ -152,7 +152,7 @@ let test_an_unknown_turn_start_opens_on_the_newest_atom () =
    reads, so the range opens at the boundary, not at the recorded start. *)
 let test_a_known_start_leaves_a_recorded_start_bounded_by_the_boundary () =
   let messages = history ~exchanges:10 ~text_bytes:100 in
-  let continuity = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 2; working_state = None } in
+  let continuity = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 2; working_state = None } in
   let accepted =
     { (seed ~messages 12) with source = Keeper_carried_front.Turn_record { turn = 1 } } in
   let c =
@@ -943,13 +943,13 @@ let test_the_json_carries_the_walk_and_each_place () =
           { lane_id = "glm"; declared = [ "glm"; "claude_code" ] }
     ; candidates =
         [ candidate "claude_code"
-            { walks_at = 0; declared_at = Some 1; rest = Keeper_turn_driver.Path_serving }
+            { walks_at = 0; declared_at = Some 1; rest = Keeper_walk_rest.Path_serving }
         ; candidate "glm"
             { walks_at = 1
             ; declared_at = Some 0
             ; rest =
-                Keeper_turn_driver.Path_resting
-                  { release_at = 60_000.; release_basis = Keeper_turn_driver.Stated_by_provider }
+                Keeper_walk_rest.Path_resting
+                  { release_at = 60_000.; release_basis = Keeper_walk_rest.Stated_by_provider }
             }
         ]
     }
@@ -979,8 +979,8 @@ let test_the_json_carries_the_walk_and_each_place () =
               { walks_at = 0
               ; declared_at = Some 0
               ; rest =
-                  Keeper_turn_driver.Path_resting
-                    { release_at = 60_000.; release_basis = Keeper_turn_driver.Bounded_by_masc }
+                  Keeper_walk_rest.Path_resting
+                    { release_at = 60_000.; release_basis = Keeper_walk_rest.Bounded_by_masc }
               }
           ]
       }
@@ -990,7 +990,7 @@ let test_the_json_carries_the_walk_and_each_place () =
      |> member "release_basis" |> to_string);
   let refused =
     Keeper_next_request_forecast.to_json
-      { forecast with walk = Error Keeper_turn_driver.Assignment_missing; candidates = [] }
+      { forecast with walk = Error Keeper_walk_order.Assignment_missing; candidates = [] }
   in
   Alcotest.(check string) "a refused walk says why"
     "the assignment names no configured lane or runtime"

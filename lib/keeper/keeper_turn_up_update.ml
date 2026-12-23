@@ -45,7 +45,7 @@ let resume_operator_pause
            | Error error ->
              Error
                ("resumed Keeper owner projection failed: "
-                ^ Keeper_owner.error_to_string error)
+                ^ Keeper_owner_error.error_to_string error)
            | Ok { meta = None; _ } -> Error "resumed Keeper metadata disappeared"
            | Ok { meta = Some resumed; _ } when resumed.paused ->
              Error "explicit keeper up committed but pause remained set"
@@ -54,12 +54,12 @@ let resume_operator_pause
 ;;
 
 type lane_swap_refusal =
-  | Swap_turn_in_flight of Keeper_owner.turn_in_flight
+  | Swap_turn_in_flight of Keeper_turn_slot.turn_in_flight
   | Swap_failed of tool_result
 
 type runtime_sync =
   | Lane_restarted
-  | Deferred_until_turn_end of Keeper_owner.turn_in_flight
+  | Deferred_until_turn_end of Keeper_turn_slot.turn_in_flight
 
 let runtime_sync_to_wire = function
   | Lane_restarted -> "lane_restarted"
@@ -132,8 +132,8 @@ let runtime_synced_result ~keeper_name (updated : keeper_meta) runtime_sync =
     | Lane_restarted -> []
     | Deferred_until_turn_end info ->
       [ ( "block"
-        , Keeper_owner.autonomous_block_to_yojson
-            (Keeper_owner.Turn_busy (Some info)) )
+        , Keeper_turn_slot.autonomous_block_to_yojson
+            (Keeper_turn_slot.Turn_busy (Some info)) )
       ; ( "message"
         , `String
             (Printf.sprintf
@@ -234,9 +234,9 @@ let rec swap_keepalive_lane_fenced (ctx : _ context) (updated : keeper_meta)
         ~keeper_name
         ~operation_id
     with
-    | Ok Keeper_owner.Shutdown_rolled_back
-    | Ok Keeper_owner.Shutdown_not_reserved
-    | Ok (Keeper_owner.Shutdown_reserved_by_other _)
+    | Ok Keeper_turn_slot.Shutdown_rolled_back
+    | Ok Keeper_turn_slot.Shutdown_not_reserved
+    | Ok (Keeper_turn_slot.Shutdown_reserved_by_other _)
     | Error _ -> ()
   in
   let swap () = stop_keepalive_and_await ~base_path keeper_name in
@@ -249,10 +249,10 @@ let rec swap_keepalive_lane_fenced (ctx : _ context) (updated : keeper_meta)
       (Swap_failed
          (tool_result_error ~class_:Tool_result.Runtime_failure
             (Keeper_owner_registry.command_error_to_string error)))
-  | Ok (Keeper_owner.Shutdown_reserved { in_flight = Some info; _ }) ->
+  | Ok (Keeper_turn_slot.Shutdown_reserved { in_flight = Some info; _ }) ->
     rollback ~operation_id;
     Error (Swap_turn_in_flight info)
-  | Ok (Keeper_owner.Shutdown_already_reserved
+  | Ok (Keeper_turn_slot.Shutdown_already_reserved
       { in_flight = Some _; _ }) ->
     (* Another operation's fence stays in place and blocks admissions, so
        the next turn is not this update's to promise. *)
@@ -264,7 +264,7 @@ let rec swap_keepalive_lane_fenced (ctx : _ context) (updated : keeper_meta)
                 operation holds the keeper and a turn is in flight; the \
                 keepalive lane was not restarted."
                keeper_name)))
-  | Ok (Keeper_owner.Shutdown_reserved { in_flight = None; _ }) ->
+  | Ok (Keeper_turn_slot.Shutdown_reserved { in_flight = None; _ }) ->
     let stop_outcome =
       match swap () with
       | outcome ->
@@ -275,7 +275,7 @@ let rec swap_keepalive_lane_fenced (ctx : _ context) (updated : keeper_meta)
         raise exn
     in
     Ok (stop_outcome, start_keepalive ctx updated)
-  | Ok (Keeper_owner.Shutdown_already_reserved { in_flight = None; _ }) ->
+  | Ok (Keeper_turn_slot.Shutdown_already_reserved { in_flight = None; _ }) ->
     Ok (swap (), start_keepalive ctx updated)
 ;;
 

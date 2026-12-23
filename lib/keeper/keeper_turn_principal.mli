@@ -10,7 +10,7 @@
 type principal = Outside_text_writer.principal
 
 val speaker :
-  walk_owner:Keeper_turn_driver.walk_owner ->
+  walk_owner:Keeper_walk_owner.walk_owner ->
   input_speaker:Keeper_input_speaker.t ->
   dashboard_sender:Authz_types.User_id.t option ->
   accounts_off:(unit -> bool) ->
@@ -47,7 +47,7 @@ type turn_speaker =
           that turn's speaker. *)
 
 val of_turn :
-  walk_owner:Keeper_turn_driver.walk_owner ->
+  walk_owner:Keeper_walk_owner.walk_owner ->
   turn_speaker:turn_speaker ->
   dashboard_sender:Authz_types.User_id.t option ->
   chat_writer:Keeper_chat_writer.t Lazy.t ->

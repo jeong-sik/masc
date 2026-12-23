@@ -355,7 +355,7 @@ let standing ~now ~config =
 let next_standing_change_at ~now =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let visit earliest (rt : Runtime_instance.t) =
-    match Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+    match Runtime_standing.next_change ~now ~rest_sec:Keeper_walk_order.rate_limit_rest_sec
             ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure with
     | None -> earliest
     | Some at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))

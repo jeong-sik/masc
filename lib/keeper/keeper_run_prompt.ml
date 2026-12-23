@@ -31,8 +31,8 @@ type user_turn_record =
           append or persist a second copy before replay. *)
 
 let this_turn_opening = function
-  | Record_user_turn -> Keeper_turn_driver_try_provider.Opened_before_its_input
-  | Skip_already_checkpointed_user_turn -> Keeper_turn_driver_try_provider.Opened_after_its_input
+  | Record_user_turn -> Keeper_turn_continuity.Opened_before_its_input
+  | Skip_already_checkpointed_user_turn -> Keeper_turn_continuity.Opened_after_its_input
 ;;
 
 type extra_system_context_assembly = Keeper_context_assembly.t

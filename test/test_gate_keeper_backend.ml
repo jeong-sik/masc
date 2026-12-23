@@ -4104,9 +4104,9 @@ let test_continuation_preserves_completed_delivery_without_completing_operation 
       ~outcome:(Some (Stream.Delivered {outcome_ref=Ids.Turn_ref.to_string turn_ref}))
       ~delivery:(Ok ()) in
   match execution with
-  | Keeper_owner.Operation_deferred -> ()
-  | Keeper_owner.Operation_succeeded _ -> fail "surface delivery completed unfinished operation"
-  | Keeper_owner.Operation_failed _ -> fail "valid continuation delivery became failure"
+  | Keeper_operation_runner.Operation_deferred -> ()
+  | Keeper_operation_runner.Operation_succeeded _ -> fail "surface delivery completed unfinished operation"
+  | Keeper_operation_runner.Operation_failed _ -> fail "valid continuation delivery became failure"
 
 let test_canonical_reply_payload_redacts_reply_and_preserves_evidence () =
   let turn_ref =

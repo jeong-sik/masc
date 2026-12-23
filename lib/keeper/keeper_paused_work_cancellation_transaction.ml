@@ -20,7 +20,7 @@ type success =
   }
 
 type error =
-  | Admission_busy of Keeper_owner.autonomous_block
+  | Admission_busy of Keeper_turn_slot.autonomous_block
   | Owner_unavailable of string
   | Reservation_conflict of Keeper_lifecycle_reservation.snapshot
   | Failed of
@@ -45,7 +45,7 @@ let error_to_string = function
   | Admission_busy block ->
     Printf.sprintf
       "keeper_owner_busy: operation=cancel_pending %s"
-      (Keeper_owner.autonomous_block_to_string block)
+      (Keeper_turn_slot.autonomous_block_to_string block)
   | Owner_unavailable detail -> "Keeper owner unavailable: " ^ detail
   | Reservation_conflict owner ->
     "Keeper lifecycle reservation conflict: "

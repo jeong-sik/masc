@@ -288,7 +288,7 @@ type turn_preview_view =
   }
 
 type active_turn_view =
-  { atv_lane : Keeper_owner.turn_lane
+  { atv_lane : Keeper_turn_slot.turn_lane
   ; atv_turn_ref : string option
   ; atv_started_at_unix : float
   ; atv_interrupt_token : string
@@ -460,7 +460,7 @@ let path_rest_of_reading = function
       ; pr_runtime_id = runtime_id
       ; pr_release_at = Option.map finite release_at
       ; pr_release_basis =
-          Some (Keeper_turn_driver.release_basis_to_wire release_basis)
+          Some (Keeper_walk_rest.release_basis_to_wire release_basis)
       }
 
 let recent_turns_of_pulse (pulse : Keeper_roster_row.turn_pulse) =
@@ -858,7 +858,7 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
       let turn_opt =
         match Keeper_owner.turn_in_flight owner with
         | None -> None
-        | Some (turn : Keeper_owner.turn_in_flight) ->
+        | Some (turn : Keeper_turn_slot.turn_in_flight) ->
             let preview_observed_through, preview =
               Preview.current_for_turn_with_revision ~base_path ~keeper_name
                 ~interrupt_token:turn.interrupt_token
@@ -1845,9 +1845,9 @@ let make_turn_types () =
   let turn_lane_enum =
     Schema.enum "KeeperTurnLane"
       ~values:
-        [ Schema.enum_value "AUTONOMOUS" ~value:Keeper_owner.Autonomous
-        ; Schema.enum_value "CHAT_OPERATION" ~value:Keeper_owner.Chat_operation
-        ; Schema.enum_value "MAINTENANCE" ~value:Keeper_owner.Maintenance
+        [ Schema.enum_value "AUTONOMOUS" ~value:Keeper_turn_slot.Autonomous
+        ; Schema.enum_value "CHAT_OPERATION" ~value:Keeper_turn_slot.Chat_operation
+        ; Schema.enum_value "MAINTENANCE" ~value:Keeper_turn_slot.Maintenance
         ]
   in
   let turn_activity_enum =

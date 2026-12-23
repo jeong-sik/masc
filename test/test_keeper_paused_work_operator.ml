@@ -526,8 +526,8 @@ let test_admission_busy_http_json_preserves_typed_detail () =
   let open Yojson.Safe.Util in
   let holder =
     admission_error_json
-      (Keeper_owner.Turn_busy
-         (Some { lane = Keeper_owner.Chat_operation; started_at = 42.5
+      (Keeper_turn_slot.Turn_busy
+         (Some { lane = Keeper_turn_slot.Chat_operation; started_at = 42.5
                ; interrupt_token = Keeper_interrupt_token.fresh () }))
   in
   Alcotest.(check string)
@@ -553,7 +553,7 @@ let test_admission_busy_http_json_preserves_typed_detail () =
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
   let shutdown =
     admission_error_json
-      (Keeper_owner.Shutdown_requested operation_id)
+      (Keeper_turn_slot.Shutdown_requested operation_id)
   in
   Alcotest.(check string)
     "shutdown operation id"

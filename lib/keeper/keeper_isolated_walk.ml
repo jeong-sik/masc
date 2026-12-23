@@ -307,7 +307,7 @@ let evicted evict =
 let release_review_folders ~config_dir ~keeper_name ~canonical_base =
   Eio.Cancel.protect (fun () ->
     Result.bind
-      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (evicted (fun () -> Keeper_acp_host.evict_keeper ~keeper_name))
       (fun () ->
          remove_private_folders ~config_dir ~canonical_base
          |> Result.map_error (fun (first, rest) -> Config_folders_left (first, rest))))
@@ -316,7 +316,7 @@ let release_review_folders ~config_dir ~keeper_name ~canonical_base =
 let clean_up ~config_dir ~keeper_name resolved =
   Eio.Cancel.protect (fun () ->
     Result.bind
-      (evicted (fun () -> Keeper_acp_runtime.evict_keeper ~keeper_name))
+      (evicted (fun () -> Keeper_acp_host.evict_keeper ~keeper_name))
       (fun () -> remove_walk_files ~config_dir resolved))
 ;;
 

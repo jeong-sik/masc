@@ -3,7 +3,7 @@
 
    The arithmetic is the turn driver's (RFC keeper-context-window-in-tokens
    §13.4, §13.6): the range starts where
-   [Keeper_turn_driver_try_provider.choose_range_start] says -- the Memory
+   [Keeper_carried_range.choose_range_start] says -- the Memory
    writer's read end, else the pair's front, else the turn start -- over the
    durable history with the wake line appended as the newest atom. The
    writer's view and the front are read live; R (tool schemas + keeper
@@ -96,7 +96,7 @@ type slot =
 type place =
   { walks_at : int
   ; declared_at : int option
-  ; rest : Keeper_turn_driver.path_rest
+  ; rest : Keeper_walk_rest.path_rest
   }
 
 type walk =
@@ -104,9 +104,9 @@ type walk =
   ; declared : string list
   }
 
-type walk_refusal = Keeper_turn_driver.assignment_refusal
+type walk_refusal = Keeper_walk_order.assignment_refusal
 
-let walk_refusal_to_string = Keeper_turn_driver.assignment_refusal_to_string
+let walk_refusal_to_string = Keeper_walk_order.assignment_refusal_to_string
 
 type candidate =
   { runtime_id : string
@@ -143,8 +143,8 @@ let measure (message : Agent_core.Types.message) =
 
 let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~accepted
       ~turn_start ~this_turn_start ~counted_tokens ~atom_count ~digest_at ~first_message messages =
-  let { Keeper_turn_driver_try_provider.start; outlived_seed = _; moved_at_max_context = _ } =
-    Keeper_turn_driver_try_provider.choose_range_start
+  let { Keeper_carried_range.start; outlived_seed = _; moved_at_max_context = _ } =
+    Keeper_carried_range.choose_range_start
       ~past_max_context
       ~held_window
       ~continuity
@@ -158,9 +158,9 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
      start shows none, the front the size signal moved to among them. *)
   let counted_tokens =
     match start with
-    | Keeper_turn_driver_try_provider.From_seed { source = Keeper_carried_front.Ledger; _ } ->
+    | Keeper_carried_range.From_seed { source = Keeper_carried_front.Ledger; _ } ->
       counted_tokens
-    | Keeper_turn_driver_try_provider.From_seed
+    | Keeper_carried_range.From_seed
         { source =
             ( Keeper_carried_front.Turn_record _
             | Keeper_carried_front.Turn_start_after_refusal
@@ -169,14 +169,14 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
             | Keeper_carried_front.Librarian_point_at_max_context )
         ; _
         }
-    | Keeper_turn_driver_try_provider.From_covered _
-    | Keeper_turn_driver_try_provider.Past_librarian_point _
-    | Keeper_turn_driver_try_provider.From_turn_boundary _ -> None
+    | Keeper_carried_range.From_covered _
+    | Keeper_carried_range.Past_librarian_point _
+    | Keeper_carried_range.From_turn_boundary _ -> None
   in
   let projection, transmitted_bytes =
-    Keeper_turn_driver_try_provider.project_range_start
+    Keeper_carried_range.project_range_start
       ~first_message
-      ~working_state:(Keeper_turn_driver_try_provider.carried_working_state ~held_window start)
+      ~working_state:(Keeper_carried_range.carried_working_state ~held_window start)
       ~measure_message_bytes:measure
       ~atom_count
       start
@@ -199,7 +199,7 @@ let carry_indexed ~measure ~past_max_context ~held_window ~continuity ~front ~ac
       - projection.Runtime_model_input_tail_window.dropped_atoms
   ; transmitted_bytes
   ; preamble_bytes
-  ; origin = Keeper_turn_driver_try_provider.range_start_origin start
+  ; origin = Keeper_carried_range.range_start_origin start
   ; counted_tokens
   }
 ;;
@@ -443,8 +443,8 @@ type range_reads =
   ; atom_count : int
   ; digest_at : int -> string option
   ; openings : Runtime_model_input_tail_window.openings
-  ; continuity : Keeper_turn_driver_try_provider.continuity
-  ; continuity_note : Keeper_turn_driver_try_provider.continuity_note option
+  ; continuity : Keeper_turn_continuity.continuity
+  ; continuity_note : Keeper_turn_continuity.continuity_note option
   ; turn_start : Keeper_carried_front.turn_start
   ; boundary_before_history : int option
   ; continues : Keeper_turn_log_store.continuation
@@ -467,16 +467,16 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
   let continuity, continuity_note =
     match Runtime_account_access.engine_keeper_admission keeper_name with
     | Runtime_account_access.Registered_operator_keeper ->
-      Keeper_turn_driver_try_provider.read_keeper_continuity
+      Keeper_turn_continuity.read_keeper_continuity
         ~config ~keeper_name ~trace_id ~openings:history_openings
     | Runtime_account_access.Active_person_keeper _
     | Runtime_account_access.Owner_disabled _
     | Runtime_account_access.Unregistered_keeper
     | Runtime_account_access.Authz_uncertain ->
-      Keeper_turn_driver_try_provider.No_read_end, None
+      Keeper_turn_continuity.No_read_end, None
   in
   let starts =
-    Keeper_turn_driver_try_provider.turn_starts
+    Keeper_turn_continuity.turn_starts
       ~config ~keeper_name ~trace_id ~openings:history_openings
   in
   { messages
@@ -487,9 +487,9 @@ let read_range ~config ~keeper_name ~trace_id ~first_message history =
   ; continuity_note
   ; (* Where a candidate with no front starts: the end of the last
        completed turn on this history, as the driver reads it. *)
-    turn_start = starts.Keeper_turn_driver_try_provider.boundary
-  ; boundary_before_history = starts.Keeper_turn_driver_try_provider.boundary_before_history
-  ; continues = starts.Keeper_turn_driver_try_provider.continues
+    turn_start = starts.Keeper_turn_continuity.boundary
+  ; boundary_before_history = starts.Keeper_turn_continuity.boundary_before_history
+  ; continues = starts.Keeper_turn_continuity.continues
   ; (* The next turn is not open yet. It begins from the history as it is
        stored now, after its every atom, before the wake line. *)
     this_turn_start = Some (Runtime_model_input_tail_window.openings_atom_count history_openings)
@@ -522,8 +522,8 @@ let reads_seed reads ~holding =
   Option.is_none holding
   ||
   match reads.continuity with
-  | Keeper_turn_driver_try_provider.Covered _ -> true
-  | Keeper_turn_driver_try_provider.No_read_end -> false
+  | Keeper_turn_continuity.Covered _ -> true
+  | Keeper_turn_continuity.No_read_end -> false
 ;;
 
 (* The front the driver reads when the turn has no Librarian point: the
@@ -531,7 +531,7 @@ let reads_seed reads ~holding =
    newest response-observed record on the trace gives every candidate alike.
    Only reads: a ledger that does not hold is passed over here and dropped by
    the turn driver's next composition. Where the range starts is then the
-   driver's own choice ({!Keeper_turn_driver_try_provider.choose_range_start}).
+   driver's own choice ({!Keeper_carried_range.choose_range_start}).
    A Librarian point weighs the seed alone, never the ledger: the driver reads
    the accepted start from the turn record, and only for a Librarian point. *)
 let compose ~runtime_id reads ~holding =
@@ -543,22 +543,22 @@ let compose ~runtime_id reads ~holding =
       (* The next request carries the turn context. It is a turn's first
          unless the turn the ledger's last request ran in is still open without
          a rollover, as the driver reads it
-         ({!Keeper_turn_driver_try_provider.opens_turn_for_request}). At a
+         ({!Keeper_carried_range.opens_turn_for_request}). At a
          turn's first request the driver reads the size signal and the
          window it holds from the same ledger and the same input-budget
          declaration; in a turn still open it holds the window and reads no
          signal. *)
       let opens_turn =
-        Keeper_turn_driver_try_provider.opens_turn_for_request
+        Keeper_carried_range.opens_turn_for_request
           ~continues:reads.continues
           ~first_composition_in_attempt:true
           ~turn_context:true
           ~turn_boundary:
-            (Keeper_turn_driver_try_provider.turn_boundary_for_ledger reads.turn_start)
+            (Keeper_carried_range.turn_boundary_for_ledger reads.turn_start)
           (Some ledger)
       in
       let input_limit =
-        Keeper_turn_driver_try_provider.input_limit_of_runtime
+        Keeper_turn_input_limit.input_limit_of_runtime
           (Runtime.get_runtime_by_id runtime_id)
       in
       (* Whether the turn before goes as markers is the driver's choice, made
@@ -570,18 +570,18 @@ let compose ~runtime_id reads ~holding =
       , ledger.Keeper_model_input_ledger.total_tokens
       , (if opens_turn
          then
-           Keeper_turn_driver_try_provider.past_max_context ~input_limit ~finished_turn
+           Keeper_carried_range.past_max_context ~input_limit ~finished_turn
              ~continuity:(Some reads.continuity) ~history_digest_at:reads.digest_at
              ~turn_boundary:reads.turn_start (Some ledger)
          else None)
-      , Keeper_turn_driver_try_provider.held_window ~opens_turn ~input_limit ~finished_turn
+      , Keeper_carried_range.held_window ~opens_turn ~input_limit ~finished_turn
           ~history_digest_at:reads.digest_at (Some ledger) )
     | None -> None, Lazy.force seed, None, None, None
   in
   let accepted =
     match reads.continuity with
-    | Keeper_turn_driver_try_provider.Covered _ -> Lazy.force seed
-    | Keeper_turn_driver_try_provider.No_read_end -> None
+    | Keeper_turn_continuity.Covered _ -> Lazy.force seed
+    | Keeper_turn_continuity.No_read_end -> None
   in
   { carried =
       carry_indexed
@@ -637,16 +637,16 @@ type tail_first_request =
 let read_end_before_base reads =
   match reads.continuity_note with
   | Some
-      (Keeper_turn_driver_try_provider.Read_end_unresolved
+      (Keeper_turn_continuity.Read_end_unresolved
          (Keeper_covered_point.History_starts_after { closed_messages; first_message = _ })) ->
     Some (Read_end_before_base { closed_messages })
   | Some
-      (Keeper_turn_driver_try_provider.Read_end_unresolved
+      (Keeper_turn_continuity.Read_end_unresolved
          ( Keeper_covered_point.Other_trace _ | Keeper_covered_point.History_shorter _
          | Keeper_covered_point.Reset_unread _ | Keeper_covered_point.Turn_log_unread _ ))
   | Some
-      ( Keeper_turn_driver_try_provider.No_view _
-      | Keeper_turn_driver_try_provider.Nothing_read )
+      ( Keeper_turn_continuity.No_view _
+      | Keeper_turn_continuity.Nothing_read )
   | None -> None
 ;;
 
@@ -798,15 +798,15 @@ let forecast ~config ~keeper_name =
          (* The walk this Keeper's next turn takes: a failed attempt it
             recorded itself does not move the head. *)
          let walk =
-           Keeper_turn_driver.Fresh_walk_by
+           Keeper_walk_owner.Fresh_walk_by
              (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:meta.name)
          in
          match
-           Keeper_turn_driver.assignment_walk_order ~now ~walk
+           Keeper_walk_order.assignment_walk_order ~now ~walk
              ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) assignment_id
          with
          | Error refusal -> Error refusal, []
-         | Ok { Keeper_turn_driver.lane_id; declared; order } ->
+         | Ok { Keeper_walk_order.lane_id; declared; order } ->
            ( Ok { lane_id; declared }
            , List.mapi
                (fun walks_at runtime_id ->
@@ -821,7 +821,7 @@ let forecast ~config ~keeper_name =
                     ~place:
                       { walks_at
                       ; declared_at = declared_at ~declared runtime_id
-                      ; rest = Keeper_turn_driver.path_rest ~now runtime_id
+                      ; rest = Keeper_walk_rest.path_rest ~now runtime_id
                       }
                     runtime_id)
                order )
@@ -880,12 +880,12 @@ let place_to_json (place : place) =
     ; "declared_at", Json_encode.option (fun n -> `Int n) place.declared_at
     ; ( "rest"
       , match place.rest with
-        | Keeper_turn_driver.Path_serving -> `Assoc [ "kind", `String "serving" ]
-        | Keeper_turn_driver.Path_resting { release_at; release_basis } ->
+        | Keeper_walk_rest.Path_serving -> `Assoc [ "kind", `String "serving" ]
+        | Keeper_walk_rest.Path_resting { release_at; release_basis } ->
           `Assoc
             [ "kind", `String "resting"
             ; "release_at", `Float release_at
-            ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
+            ; "release_basis", `String (Keeper_walk_rest.release_basis_to_wire release_basis)
             ] )
     ]
 ;;

@@ -907,7 +907,7 @@ let patchbay_tick config ~now ~occurrence_id
   let* keeper_name = body_keeper_name payload in
   let* message = Schedule_payload_projection.body_required_string payload "message" in
   let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
-  Patchbay_runtime.schedule_tick ~config ~now ~due_at:request.due_at
+  Patchbay_kept_sources.schedule_tick ~config ~now ~due_at:request.due_at
     ~schedule_id:request.schedule_id ~occurrence_id ~keeper_name ~message
     ~needs_reply:(Option.is_some result_delivery)
 ;;
@@ -927,7 +927,7 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
     |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
   match tick with
-  | Patchbay_runtime.Scheduler_wakes { wake_at; settle } ->
+  | Patchbay_kept_sources.Scheduler_wakes { wake_at; settle } ->
       if wake_at > now then
         (* The cable changed between the due scan and this claim. *)
         retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
@@ -950,7 +950,7 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
         | Error (Queue_not_asked error) ->
             settle (Patchbay_passage.Refused { detail = dispatch_error_detail error });
             Error error)
-  | Patchbay_runtime.Tick_only { deliver } ->
+  | Patchbay_kept_sources.Tick_only { deliver } ->
       let* () =
         deliver ()
         |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
@@ -1158,9 +1158,9 @@ let patchbay_tick_hold config ~now ~occurrence_id request =
   | Ok (P.Keeper_wake, payload) when body_keeper_wake_route payload = Ok P.Patchbay_route ->
       let occurrence_id = Schedule_occurrence_id.to_string occurrence_id in
       (match patchbay_tick config ~now ~occurrence_id request payload with
-       | Ok (Patchbay_runtime.Scheduler_wakes { wake_at; settle = _ }) when wake_at > now ->
+       | Ok (Patchbay_kept_sources.Scheduler_wakes { wake_at; settle = _ }) when wake_at > now ->
            Some (Schedule_runner.Waiting_until wake_at)
-       | Ok (Patchbay_runtime.Scheduler_wakes _ | Patchbay_runtime.Tick_only _) | Error _ -> None)
+       | Ok (Patchbay_kept_sources.Scheduler_wakes _ | Patchbay_kept_sources.Tick_only _) | Error _ -> None)
   | Ok (P.Keeper_wake, _) | Ok (P.Lane_act, _) | Error _ -> None
 ;;
 

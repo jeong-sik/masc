@@ -161,7 +161,14 @@
   graphql_runtime_observables
   graphql_rocq
   graphql_hive_status
-  graphql_patchbay)
+  graphql_patchbay
+  graphql_refused_files
+  graphql_cable_passages
+  graphql_patch_view
+  graphql_patchbay_groups
+  graphql_lane_covers
+  graphql_patchbay_snapshot
+  graphql_patch_edits)
  (libraries
   masc.sse_queue_inventory
   masc.draft_block

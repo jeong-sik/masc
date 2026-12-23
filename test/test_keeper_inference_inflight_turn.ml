@@ -85,7 +85,7 @@ tools-support = false
       Keeper_turn_driver.run_named
         ~input_source:(Keeper_request_source.Keeper_history { trace_id = label })
         ~raw_trace:None
-        ~walk_owner:Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Keeper_walk_owner.One_shot_walk
         ~system_prompt:"Inference inflight proof."
         ~runtime_id:"listener.sample"
         ~keeper_name:label

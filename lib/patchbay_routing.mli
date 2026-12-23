@@ -1,0 +1,127 @@
+(** One routing pass: reads the patches, asks the engine where an event goes, and runs the effects it names. *)
+
+val boot_nonce : string
+(** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)
+
+val fresh_boot_nonce : unit -> string
+(** Draw a fresh 16-character lowercase hex boot nonce (8 random bytes). *)
+
+val emit_trigger :
+  config:Workspace.config ->
+  ?now:float ->
+  Patchbay_signal.trigger_envelope ->
+  Patchbay_engine.dispatched_effect list
+(** Routes [envelope] across the active enabled patches, runs the effects,
+    and announces a refresh when there were any. Nothing is read or written
+    for the engine itself, and [[]] comes back at once when no patch is
+    enabled.
+
+    A patch folder or file that could not be read is not an empty rack,
+    since any cable may be in it. This pass routes through the patches it
+    read. A source that keeps its row routes nothing then and hands the row
+    over again: {!emit_kept}, {!schedule_tick}, {!offer_webhook_sources},
+    {!recover_sources}. The rack shows the file that was not read. A file
+    that was read and refused, a folder or a link in a patch file's place
+    among them, holds nothing back.
+
+    A cable into a group's [dispatch_one] or [quorum] jack hands the event
+    first to a member that already took it: one whose queue holds the row or
+    one of whose turns took it. With the same eligible membership, a
+    change of standing alone cannot redirect a held seat. During a partial
+    roster read a new seat requires confirmed absence for every omitted
+    candidate. A source can retry a shortage that a new reading could fill.
+
+    A Keeper's queue that does not take the event leaves a [Refused] line in
+    the passage record. For {!emit_trigger} (events with no kept source), the
+    event is not sent again. For kept sources ({!emit_kept},
+    {!offer_webhook_sources}, {!recover_sources}), a retryable Keeper delivery
+    failure (queue storage or reaction-ledger read error, unreadable Keeper
+    identity, uncertain group, filter or gate, or webhook body grant error)
+    leaves the source row pending. A settled refusal (a Keeper whose shutdown
+    holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
+    webhook recipient, or an Add-on refresh, Add-on act, Fusion
+    deliberation or walk refusal) leaves a line in the passage record and passes so
+    one stalled or broken target does not block every other receiver behind it. *)
+
+val walk_exits : config:Workspace.config -> Patchbay_walk_host.exits
+(** How a walk's result leaves ({!Patchbay_walk_host}): one reading of the
+    enabled patches, and one routing step by that reading through the cables
+    the result waits on. A cable whose receiver has to be asked again waits
+    for the next maintenance tick; one whose filter, Gate or Switch let
+    nothing through, or whose receiver refused for good, got nothing. *)
+
+val next_event_id : prefix:string -> string
+
+val config_root_of : Workspace.config -> string
+
+val broadcast_patchbay_updated : effect_count:'a -> unit
+
+type host_emit =
+  happened_at:float ->
+  outcome:string option ->
+  Patchbay_signal.trigger_envelope ->
+  (unit, string) result
+
+val gate_reader : config:Workspace.config -> groups:(Patchbay_engine.group_roster list * (Patchbay_first_class.slug -> string option) * (Patchbay_first_class.slug -> String.t Patchbay_loop_laws.Roles.roster) * String.t list) Lazy.t -> assuming:(Patchbay_first_class.slug * String.t) option -> Patchbay_signal.gate_condition -> Patchbay_engine.gate_reading
+
+type subject_owner =
+  | Owner_in_backlog
+      (** The performer the backlog names when routing runs. *)
+  | Owner_at_event of string option
+      (** The performer the event itself names: a Task move's, as the move
+          committed it. [None] when it names none. *)
+
+type patches_read = {
+  enabled : Patchbay_toml.patch_doc list;
+  unread : string list;
+}
+
+val read_patches : config_root:string -> patches_read
+
+val patches_unread_detail : string list -> string
+
+type pass = {
+  passed_at : float;
+  unread : string list;
+      (* The patch folder or files that could not be read
+         ([patches_read]). *)
+  effects : Patchbay_engine.dispatched_effect list;
+  run :
+    Patchbay_engine.dispatched_effect list ->
+    (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list;
+}
+
+type on_refusal = Patchbay_loop_laws.Source.policy =
+  | Keep_every_refusal
+      (* The source hands the row over again on any refusal, including a
+         Keeper shutdown fence. For a row that is for one Keeper alone:
+         nothing else waits behind it. *)
+  | Keep_retryable
+
+type keep_reason =
+  | Kept_server_stopping of string
+  | Kept_receiver_refused of string
+
+type kept_row = Row_done | Row_kept of keep_reason
+
+val server_stopping : string
+
+val after_pass : on_refusal:Patchbay_loop_laws.Source.policy -> (Patchbay_engine.dispatched_effect * Patchbay_keeper_delivery.delivery_outcome) list -> kept_row
+
+val kept_pass : on_refusal:Patchbay_loop_laws.Source.policy -> (unit -> pass) -> (unit, string) result
+
+type via =
+  | Every_cable
+  | Walk_cables of {
+      patches : patches_read;
+      patch_id : string;
+      cable_ids : string list;
+    }
+
+val route_trigger : config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> Patchbay_engine.dispatched_effect list
+
+val emit_best_effort : label:string -> config:Workspace.config -> ?now:float -> ?goal_links:Patchbay_signal.goal_links -> ?subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> unit
+
+val plan : config:Workspace.config -> ?now:float -> ?happened_at:float -> ?goal_links:Patchbay_signal.goal_links -> ?outcome:string -> ?via:via -> subject_owner:subject_owner -> Patchbay_signal.trigger_envelope -> pass
+
+val emit_for_host : config:Workspace.config -> host_emit

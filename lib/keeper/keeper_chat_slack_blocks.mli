@@ -1,0 +1,49 @@
+(** The Slack blocks of a reply: its text, links, pictures, code and charts, and the count one message may hold. *)
+
+val message_blocks_of_text :
+  mention_user_ids:string list -> string -> Yojson.Safe.t list
+(** Prepend one visible mrkdwn mention section ([<@U...>] / [<!subteam^S...>])
+    to {!content_blocks_of_text} (keeping those validated ids and strict
+    subteam mentions intact). Ids must already have passed the surface-post
+    validator. *)
+
+val limit_blocks_for_slack : Yojson.Safe.t list -> Yojson.Safe.t list
+(** Fit generated chat.postMessage blocks to the message limit, with a
+    final notice for omissions. Apply before approval. Explicit and file
+    posts must instead validate the entire list. *)
+
+val with_figures : figures:string list -> string -> string
+(** Append native tables and charts after Slack wire rendering. Figures
+    containing link or invitation codes stay out of conversation. *)
+
+val posted_document : Yojson.Safe.t list -> string
+(** The visible document for the chat receipt. Markdown images already
+    render in chat, so omit the corresponding Slack image blocks. *)
+
+val file_comment_text : mention_user_ids:string list -> string -> string
+(** The comment of a message that shares files without blocks: the
+    [mention_user_ids] mentions on the first line ([<@U...>] /
+    [<!subteam^S...>]), then [content] redacted with every unallowed [<@...>]
+    and [<!...>] escaped so only validated mentions and strict subteam tokens
+    reach Slack. *)
+
+val slack_max_blocks : int
+
+val link_block_json : url:string -> title:string -> description:string option -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ]
+
+val image_block_json : url:string -> caption:string option -> [> `Assoc of (string * [> `String of string ]) list ]
+
+val status_block_json : has_files:bool -> Keeper_chat_blocks.status_block -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ]
+
+val media_blocks_of_text : ?base_url:string -> ?expand_images:bool -> string -> [> `Assoc of (string * [> `Assoc of (string * [> `String of String.t ]) list | `String of string ]) list ] list
+
+val content_blocks_of_text : ?base_url:string -> ?expand_images:bool -> ?allow_subteam:bool -> ?reserved:int -> mentionable:string list -> string -> Yojson.Safe.t list
+
+val final_message_blocks : base_url:string option -> expand_images:bool -> allow_subteam:bool -> mentionable:string list -> content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
+
+type described_block =
+  { wire : Yojson.Safe.t
+  ; shown : Keeper_chat_review.block
+  }
+
+val external_image_block : url:string -> caption:string option -> described_block option

@@ -7,7 +7,7 @@ type error =
   | Store_error of Store.error
   | Ineligible_operation
   | Owner_unavailable of Keeper_owner_registry.lookup_error
-  | Owner_observation_failed of Keeper_owner.error
+  | Owner_observation_failed of Keeper_owner_error.error
   | Owner_stopping
   | Owner_metadata_absent
   | Owner_trace_changed
@@ -34,7 +34,7 @@ let error_to_string = function
   | Store_error error -> Store.error_to_string error
   | Ineligible_operation -> "only a dormant no-inflight shutdown blocked at task settlement may be retried"
   | Owner_unavailable error -> Keeper_owner_registry.lookup_error_to_string error
-  | Owner_observation_failed error -> Keeper_owner.error_to_string error
+  | Owner_observation_failed error -> Keeper_owner_error.error_to_string error
   | Owner_stopping -> "the original Keeper owner is stopping"
   | Owner_metadata_absent -> "the original Keeper owner has no metadata"
   | Owner_trace_changed -> "the Keeper trace changed after this shutdown operation"

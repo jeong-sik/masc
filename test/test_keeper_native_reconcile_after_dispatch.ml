@@ -118,10 +118,10 @@ let run_case ~how root =
          | exception Dispatch_aborted -> true) in
     Eio.Promise.resolve resolve_observed
       {call_before; call_after=read (); raised_dispatch_aborted};
-    Keeper_owner.Operation_failed
+    Keeper_operation_runner.Operation_failed
       {kind=Keeper_chat_operation.Turn_cancelled; detail="fixture finished"; issue = None; outcome_ref=None}
   in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true); execute;
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
@@ -319,10 +319,10 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
   check bool "the next application installs Owner before its runtime" true
     (Option.is_none (Runtime_agent_execution_runtime.get ()));
   let dispatched = ref 0 in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
+       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(if with_runner then Some runner else None)
     workspace |> require "install before runtime" |> ignore;
@@ -350,7 +350,7 @@ let test_boot_terminal_settlement ~with_runner ~unknown_receipt ~failed_commit (
      | Error (Registry.Owner_unavailable _) -> ()
      | Error _ | Ok _ -> fail "late SQL failure did not fence this Keeper");
     (match Keeper_owner.exact_operation owner operation_id with
-     | Error Keeper_owner.Owner_closed -> ()
+     | Error Keeper_owner_error.Owner_closed -> ()
      | Error _ | Ok _ -> fail "failed startup actor still owns a live Store");
     Registry.get ~base_path:root ~keeper_name:"healthy-boot-sibling" |> require "healthy sibling remains available" |> ignore;
     let path = Store.path_for_keeper ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path:root) ~keeper_name in
@@ -388,10 +388,10 @@ let test_late_boot_terminal_settlement ~before_ready ~unknown_receipt ~failed_co
   let original, members, original_call, _, provider_calls =
     prepare_boot_journal env ~root ~workspace ~unknown_receipt in
   let dispatched = ref 0 in
-  let runner : Keeper_owner.operation_runner =
+  let runner : Keeper_operation_runner.operation_runner =
     {ready=(fun ~keeper_name:_ -> true);
      execute=(fun ~sw:_ ~keeper_name:_ ~claim:_ -> incr dispatched;
-       Keeper_owner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
+       Keeper_operation_runner.Operation_failed {kind=Operation.Turn_invariant;detail="unexpected late boot dispatch";issue = None; outcome_ref=None});
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution:_ -> ()); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   check int "the first inventory has no metadata Owners" 0
     (Registry.install_from_store ~sw ~operation_runner:(if before_ready then Some runner else None)

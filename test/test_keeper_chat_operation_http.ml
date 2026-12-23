@@ -1235,7 +1235,7 @@ let test_owner_error_has_safe_public_response () =
     [ Keeper_owner_registry.Owner_not_found keeper_name; Owner_unavailable keeper_name;
       Inventory_not_installed "/private/example" ];
   let detail = "orchid river seventy nine at /private/example/.masc/keepers/alpha" in
-  let cause = Keeper_owner_registry.Command_rejected (Keeper_owner.Store_unavailable detail) in
+  let cause = Keeper_owner_registry.Command_rejected (Keeper_owner_error.Store_unavailable detail) in
   let status,body = Api.For_testing.command_error_response cause in
   check bool "store refusal keeps its HTTP status" true (status=`Service_unavailable);
   check string "typed store code" "store_commit_unknown"
@@ -1244,7 +1244,7 @@ let test_owner_error_has_safe_public_response () =
   check bool "the original typed diagnostic still renders internally" true
     (error_contains (Keeper_owner_registry.command_error_to_string cause) detail);
   (* A fence refuses before the store is touched; it says so on the wire. *)
-  let fenced = Keeper_owner_registry.Command_rejected (Keeper_owner.Store_fenced detail) in
+  let fenced = Keeper_owner_registry.Command_rejected (Keeper_owner_error.Store_fenced detail) in
   let status,body = Api.For_testing.command_error_response fenced in
   check bool "a fenced store keeps its HTTP status" true (status=`Service_unavailable);
   check string "fenced store code" "store_fenced"

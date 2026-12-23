@@ -28,10 +28,10 @@ type turn_state =
      the receipt reported instead of deciding again (#37376). Absent until a
      turn settles, and on a turn that never reached [finalize]. *)
   ; degraded_retry_settled : Keeper_agent_result.turn_settlement option
-  ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   ; failure_reason : Keeper_turn_fsm.failure_reason option
   ; runtime_attempt_errors : runtime_attempt_error list
-  ; lane_terminal_error : Keeper_turn_driver.lane_terminal_error option
+  ; lane_terminal_error : Keeper_lane_walk.lane_terminal_error option
   }
 
 let require_last_execution_for_finalize ~keeper_name turn_state =
@@ -70,7 +70,7 @@ let keeper_cycle_failed_runtime_attribution
       ~deferred_runtime_lane
       ~lane_runtime_id
       ~(runtime_attempt_errors : runtime_attempt_error list)
-      ~(lane_terminal_error : Keeper_turn_driver.lane_terminal_error option)
+      ~(lane_terminal_error : Keeper_lane_walk.lane_terminal_error option)
   =
   let reported_runtime =
     match
@@ -85,12 +85,12 @@ let keeper_cycle_failed_runtime_attribution
   in
   let deferred_next_runtime_id =
     match deferred_runtime_lane with
-    | Some (hint : Keeper_turn_driver.deferred_runtime_lane) -> hint.next_runtime_id
+    | Some (hint : Keeper_walk_order.deferred_runtime_lane) -> hint.next_runtime_id
     | None -> "none"
   in
   let terminal_error_origin =
     match lane_terminal_error with
-    | Some (terminal : Keeper_turn_driver.lane_terminal_error) ->
+    | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
       Terminal_error_from
         { runtime_id = terminal.origin_runtime_id
         ; attempt = terminal.origin_attempt
@@ -102,7 +102,7 @@ let keeper_cycle_failed_runtime_attribution
      assignment that deferred it. *)
   let lane_runtime_id =
     match entry_deferred_runtime_lane with
-    | Some (hint : Keeper_turn_driver.deferred_runtime_lane) -> hint.assignment_id
+    | Some (hint : Keeper_walk_order.deferred_runtime_lane) -> hint.assignment_id
     | None -> lane_runtime_id
   in
   { reported_runtime

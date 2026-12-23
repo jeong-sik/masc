@@ -412,8 +412,8 @@ let test_plain_release_keeps_owner_fenced_on_intake_conflict () =
          ~keeper_name:name
          ~operation_id:operation.operation_id
      with
-     | Ok (Keeper_owner.Shutdown_reserved _)
-     | Ok (Keeper_owner.Shutdown_already_reserved _) -> ()
+     | Ok (Keeper_turn_slot.Shutdown_reserved _)
+     | Ok (Keeper_turn_slot.Shutdown_already_reserved _) -> ()
      | Error error ->
        fail (Keeper_owner_registry.command_error_to_string error));
     (match
@@ -479,8 +479,8 @@ let split_admission_exn ~config name ~held_by ~intake_held_by =
        ~keeper_name:name
        ~operation_id:held_by
    with
-   | Ok (Keeper_owner.Shutdown_reserved _) -> ()
-   | Ok (Keeper_owner.Shutdown_already_reserved _) ->
+   | Ok (Keeper_turn_slot.Shutdown_reserved _) -> ()
+   | Ok (Keeper_turn_slot.Shutdown_already_reserved _) ->
      fail "fixture Owner was already reserved"
    | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
   (match
@@ -613,7 +613,7 @@ let test_owner_refusal_puts_the_intake_fence_back () =
      | Keeper_shutdown_intake_fence.Transition_reserved_by_other _ ->
        fail "fixture failed to align the intake fence with the Owner");
     match transition () with
-    | Ok (Keeper_owner.Shutdown_transition_reserved_by_other holder) ->
+    | Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other holder) ->
       check
         string
         "both records name the holder"
@@ -626,8 +626,8 @@ let test_owner_refusal_puts_the_intake_fence_back () =
         ~owner:(Some owner_operation_id)
         ~intake:(Some owner_operation_id)
     | Ok
-        ( Keeper_owner.Shutdown_transition_applied
-        | Keeper_owner.Shutdown_transition_already_applied ) ->
+        ( Keeper_turn_slot.Shutdown_transition_applied
+        | Keeper_turn_slot.Shutdown_transition_already_applied ) ->
       fail "a handoff from a non-holder moved admission"
     | Error error ->
       failf

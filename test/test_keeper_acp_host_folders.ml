@@ -313,12 +313,12 @@ let run_turn ?(driver = Runtime_acp_client.Antigravity) ?effort
              ~sw
              (fun () ->
                 turn ();
-                Keeper_acp_runtime.evict_keeper ~keeper_name))
+                Keeper_acp_host.evict_keeper ~keeper_name))
        | Turn_switch ->
          check bool "no root switch, so the turn makes its own host" true
            (Option.is_none (Eio_context.get_root_switch_opt ()));
          turn ();
-         Keeper_acp_runtime.evict_keeper ~keeper_name)
+         Keeper_acp_host.evict_keeper ~keeper_name)
 ;;
 
 let outcome_label = function
@@ -857,7 +857,7 @@ let test_a_fresh_start_sends_every_turn_memory_has_not_read () =
            ~scenario:"capacity"
            ~initial_messages:history
            ~librarian_front:
-             (Keeper_turn_driver_try_provider.Covered
+             (Keeper_turn_continuity.Covered
                 { end_atom = atoms_read; working_state = None })
            ~on_carried_front:(fun _ ~transmitted_bytes:_ ~sends_from ->
              starts := sends_from :: !starts)
@@ -1104,7 +1104,7 @@ max-context = 200000
                Keeper_turn_driver.run_named
                  ~input_source:(Keeper_request_source.Keeper_history { trace_id = keeper_name })
                  ~raw_trace:None
-                 ~walk_owner:Keeper_turn_driver.One_shot_walk
+                 ~walk_owner:Keeper_walk_owner.One_shot_walk
                  ~runtime_id:(Runtime.get_default_route ())
                  ~keeper_name
                  ~base_path
@@ -1117,14 +1117,14 @@ max-context = 200000
                  ()
              in
              check string "the eviction" "closed"
-               (outcome_label (Keeper_acp_runtime.evict_keeper ~keeper_name));
+               (outcome_label (Keeper_acp_host.evict_keeper ~keeper_name));
              let refusal =
                match turn with
                | Ok _ -> fail "a refused prompt was answered"
                | Error error ->
                  let text = Agent_core.Error.to_string error in
-                 (match Keeper_turn_driver.classify_masc_internal_error error with
-                  | Some (Keeper_turn_driver.Provider_attempt_effect_fenced _) -> text
+                 (match Keeper_internal_error.classify_masc_internal_error error with
+                  | Some (Keeper_internal_error.Provider_attempt_effect_fenced _) -> text
                   | Some _ | None ->
                     failf "the reported compaction did not fence the turn: %s" text)
              in

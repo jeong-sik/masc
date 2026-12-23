@@ -3,12 +3,12 @@ type path_rest =
   | Path_resting of {
       runtime_id : string;
       release_at : Finite_float.t option;
-      release_basis : Keeper_turn_driver.release_basis;
+      release_basis : Keeper_walk_rest.release_basis;
     }
 
 let path_rest_of_walk = function
-  | Keeper_turn_driver.Walk_head_serving { runtime_id } -> Path_serving { runtime_id }
-  | Keeper_turn_driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
+  | Keeper_walk_rest.Walk_head_serving { runtime_id } -> Path_serving { runtime_id }
+  | Keeper_walk_rest.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
     Path_resting
       { runtime_id = resting_runtime_id
       ; release_at = Finite_float.of_float release_at
@@ -164,7 +164,7 @@ let float_opt_json = function
 let path_rest_to_json = function
   | Path_serving { runtime_id } ->
     `Assoc
-      [ "status", `String Keeper_turn_driver.walk_rest_serving_wire
+      [ "status", `String Keeper_walk_rest.walk_rest_serving_wire
       ; "runtime_id", `String runtime_id
       ]
   | Path_resting { runtime_id; release_at; release_basis } ->
@@ -176,11 +176,11 @@ let path_rest_to_json = function
       | None -> []
     in
     `Assoc
-      ([ "status", `String Keeper_turn_driver.walk_rest_resting_wire
+      ([ "status", `String Keeper_walk_rest.walk_rest_resting_wire
        ; "runtime_id", `String runtime_id
        ]
        @ release
-       @ [ "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis) ])
+       @ [ "release_basis", `String (Keeper_walk_rest.release_basis_to_wire release_basis) ])
 
 let walk_rest_to_json walk = path_rest_to_json (path_rest_of_walk walk)
 

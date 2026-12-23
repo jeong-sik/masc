@@ -66,7 +66,7 @@ let kind event = kind_of_json (Ag_ui.event_to_json event)
 let turn_failed = "masc.KEEPER_TURN_FAILED"
 
 let failed_execution detail =
-  Keeper_owner.Operation_failed
+  Keeper_operation_runner.Operation_failed
     { kind = Keeper_chat_operation.Turn_cancelled
     ; detail
     ; issue = None; outcome_ref = None
@@ -205,7 +205,7 @@ let test_a_succeeded_settlement_sends_run_finished () =
     Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink
   in
   Fun.protect ~finally:unregister @@ fun () ->
-  settle ~execution:(Keeper_owner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
+  settle ~execution:(Keeper_operation_runner.Operation_succeeded { outcome_ref = "ref" }) ~base_path ~keeper_name
     (operation_record keeper_name (op_id operation_id)
        (Succeeded { completed_at = 43.; outcome_ref = "ref" }));
   check (list (pair string string)) "only RUN_FINISHED, without a position"
@@ -391,12 +391,11 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
   with_workspace @@ fun base_path ->
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
   let keeper_name = "cancelled-owner" in
   let operation_id_string = "op-interrupted-no-subscriber" in
   let operation_id = match Keeper_chat_operation.Operation_id.of_string operation_id_string with
     | Ok id -> id | Error detail -> fail detail in
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let meta = match Masc_test_deps.meta_of_json_fixture
     (`Assoc [ "name", `String keeper_name; "trace_id", `String "trace-cancelled-owner";
       "activation_mode", `String "manual" ]) with
@@ -415,28 +414,28 @@ let test_interrupted_owner_without_subscriber_replays_failure () =
       (Events.Text_message_start { message_id = "interrupted-message"; role = Events.Assistant });
     Eio.Promise.resolve signal_started ();
     Eio.Promise.await parked;
-    Owner.Operation_succeeded { outcome_ref = "unreachable-before-interrupt" } in
+    Keeper_operation_runner.Operation_succeeded { outcome_ref = "unreachable-before-interrupt" } in
   let on_execution_settled ~keeper_name ~claimed_operation_id ~operations ~execution =
     Stream.For_testing.on_operation_execution_settled
       ~base_path ~keeper_name ~claimed_operation_id ~operations ~execution;
     Eio.Promise.resolve signal_settled execution in
-  let owner = owner_ok (Owner.start ~base_path ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path ~sw
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_store_path:(Filename.concat base_path "operations.sqlite3") ~session_root:(Filename.concat (Filename.dirname (Filename.concat base_path "operations.sqlite3")) "traces")
     ~now:(fun () -> 42.)
-    ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true);
+    ~operation_runner:(Some Keeper_operation_runner.{ ready = (fun ~keeper_name:_ -> true);
       execute; on_execution_settled
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id
     ~source:(operation_source keeper_name)
     ~input:(`Assoc [ "message", `String "answer me" ])));
   Eio.Promise.await started;
-  (match fst (owner_ok (Owner.interrupt_turn owner (Owner.Direct_operation operation_id))) with
-   | Owner.Interrupt_result Owner.Operation_interrupt_signalled -> ()
+  (match fst (owner_ok (Keeper_owner.interrupt_turn owner (Keeper_turn_slot.Direct_operation operation_id))) with
+   | Keeper_turn_slot.Interrupt_result Keeper_turn_slot.Operation_interrupt_signalled -> ()
    | _ -> fail "running operation did not accept the interrupt");
   (match Eio.Promise.await settled with
-   | Owner.Operation_failed { kind = Keeper_chat_operation.Turn_cancelled; _ } -> ()
+   | Keeper_operation_runner.Operation_failed { kind = Keeper_chat_operation.Turn_cancelled; _ } -> ()
    | _ -> fail "interrupt did not settle as cancellation");
   let entries = read_journal ~base_path ~keeper_name ~operation_id:operation_id_string in
   check int "cancelled run has one durable error" 1 (List.length (error_entries entries));
@@ -470,7 +469,6 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
   let module Store = Keeper_chat_operation_store in
   let module Identity = Keeper_chat_delivery_identity in
@@ -482,7 +480,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
              "activation_mode", `String "manual"])
     |> Result.get_ok in
   Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let ids = List.map (fun id -> Keeper_chat_operation.Operation_id.of_string id |> Result.get_ok)
     ["op-shutdown-batch-primary"; "op-shutdown-batch-sibling"] in
   let before_claim, signal_before_claim = Eio.Promise.create () in
@@ -508,7 +506,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
     Stream.For_testing.on_operation_execution_settled ~base_path ~keeper_name
       ~claimed_operation_id ~operations ~execution in
   Registry.install_from_store ~sw
-    ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true);
+    ~operation_runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true);
       execute; on_execution_settled
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
   |> Result.map_error Registry.install_error_to_string |> Result.get_ok |> ignore;
@@ -517,7 +515,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
   let submit id message =
     let input = Keeper_chat_operation_payload.input_to_json ~message ~user_blocks:[]
       ~turn_instructions:None ~surface_context:None ~attachments:[] in
-    Owner.submit_operation owner ~operation_id:id
+    Keeper_owner.submit_operation owner ~operation_id:id
       ~source:(operation_source keeper_name) ~input |> owner_ok |> ignore in
   let primary = List.hd ids and sibling = List.nth ids 1 in
   submit primary "first input";
@@ -539,7 +537,7 @@ let test_registry_shutdown_projects_every_claimed_batch_member () =
     | None -> fail "shutdown returned without invoking the production settle hook" in
   check int "settle hook receives both immutable batch members" 2 (List.length operations);
   (match execution with
-   | Owner.Operation_failed {kind=Keeper_chat_operation.Interrupted_by_restart; _} -> ()
+   | Keeper_operation_runner.Operation_failed {kind=Keeper_chat_operation.Interrupted_by_restart; _} -> ()
    | _ -> fail "shutdown did not settle the batch as interrupted by restart");
   let store_path = Store.path_for_keeper
     ~keepers_runtime_dir:(Workspace.keepers_runtime_dir config) ~keeper_name in
@@ -593,7 +591,6 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
   let module Registry = Keeper_owner_registry in
   let module Store = Keeper_chat_operation_store in
   let module Handover = Server_keeper_chat_handover in
@@ -605,7 +602,7 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
              "activation_mode", `String "manual"])
     |> Result.get_ok in
   Keeper_meta_store.replace_snapshot config meta |> Result.get_ok;
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let id = op_id "op-shutdown-answered" in
   let writing, signal_writing = Eio.Promise.create () in
   let stopped, signal_stopped = Eio.Promise.create () in
@@ -641,7 +638,7 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
       ~delivery
   in
   Registry.install_from_store ~sw
-    ~operation_runner:(Some Owner.{ready=(fun ~keeper_name:_ -> true); execute
+    ~operation_runner:(Some Keeper_operation_runner.{ready=(fun ~keeper_name:_ -> true); execute
       ; on_execution_settled = Stream.For_testing.on_operation_execution_settled ~base_path
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
       ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path }) config
@@ -650,7 +647,7 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
     |> Result.map_error Registry.lookup_error_to_string |> Result.get_ok in
   let input = Keeper_chat_operation_payload.input_to_json ~message:"answer me" ~user_blocks:[]
     ~turn_instructions:None ~surface_context:None ~attachments:[] in
-  Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
+  Keeper_owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name) ~input
   |> owner_ok |> ignore;
   Eio.Promise.await writing;
   (match Registry.begin_stopping_all ~base_path with
@@ -1684,7 +1681,6 @@ let test_classified_turn_survives_owner_settlement () =
   with_workspace @@ fun base_path ->
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
-  let module Owner = Keeper_owner in
   let module Notice = Keeper_chat_notice in
   let keeper_name = "classified-owner" and operation_id = "op-effect-committed" in
   let id = op_id operation_id in
@@ -1699,7 +1695,7 @@ let test_classified_turn_survives_owner_settlement () =
     ~callback:(fun event -> observed := event :: !observed) ();
   let unregister = Stream.register_operation_live_sink ~base_path ~keeper_name ~operation_id sink in
   Fun.protect ~finally:(fun () -> Sse.unsubscribe_external sub_id; unregister ()) @@ fun () ->
-  let owner_ok = function Ok value -> value | Error error -> fail (Owner.error_to_string error) in
+  let owner_ok = function Ok value -> value | Error error -> fail (Keeper_owner_error.error_to_string error) in
   let meta = Masc_test_deps.meta_of_json_fixture
     (`Assoc [ "name", `String keeper_name; "trace_id", `String "classified-trace";
               "activation_mode", `String "manual" ]) |> ok_or_fail in
@@ -1724,8 +1720,8 @@ let test_classified_turn_survives_owner_settlement () =
         ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
     in
     (match resolve_outcome (Error "state unavailable") with
-     | Owner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
-     | Owner.Operation_failed _ | Owner.Operation_succeeded _ | Owner.Operation_deferred ->
+     | Keeper_operation_runner.Operation_failed { kind = Store_unavailable; issue = Some Already_done; _ } -> ()
+     | Keeper_operation_runner.Operation_failed _ | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
        fail "state read failure lost the published effect");
     resolve_outcome (Ok operation.Keeper_chat_operation.state)
   in
@@ -1734,15 +1730,15 @@ let test_classified_turn_survives_owner_settlement () =
       ~base_path ~keeper_name ~claimed_operation_id ~operations ~execution;
     Eio.Promise.resolve resolve operations
   in
-  let owner = owner_ok (Owner.start ~base_path ~sw
+  let owner = owner_ok (Keeper_owner.start ~base_path ~sw
     ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
     ~operation_store_path:(Filename.concat base_path "operations.sqlite3")
     ~session_root:(Filename.concat base_path "traces") ~now:(fun () -> 4.)
-    ~operation_runner:(Some Owner.{ ready = (fun ~keeper_name:_ -> true); execute; on_execution_settled
+    ~operation_runner:(Some Keeper_operation_runner.{ ready = (fun ~keeper_name:_ -> true); execute; on_execution_settled
       ; on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ())
       ; on_queued_operation_cancelled = Stream.For_testing.on_queued_operation_cancelled ~base_path })
     ~keeper_name ~initial_meta:(Some meta)) in
-  ignore (owner_ok (Owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
+  ignore (owner_ok (Keeper_owner.submit_operation owner ~operation_id:id ~source:(operation_source keeper_name)
     ~input:(`Assoc [ "message", `String "perform the action" ])));
   let operations = Eio.Promise.await settled in
   (match operations with
@@ -1914,7 +1910,7 @@ let test_connector_delivery_failure_ends_the_run_after_the_turn_finished () =
   Events.publish events (Events.Text_delta { text = "answer"; response = Events.Server_text });
   Events.publish events (Events.Run_finished { run_id = "r" });
   let operation = failed_operation ~kind:Delivery_failed keeper_name op_id in
-  settle ~execution:(Keeper_owner.Operation_failed
+  settle ~execution:(Keeper_operation_runner.Operation_failed
       { kind = Keeper_chat_operation.Delivery_failed
       ; detail = "DISCORD_BOT_TOKEN is not configured"
       ; issue = None; outcome_ref = None

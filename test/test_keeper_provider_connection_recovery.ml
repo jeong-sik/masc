@@ -1,6 +1,6 @@
 open Alcotest
 
-module Recovery = Masc.Keeper_turn_driver_try_provider
+module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Http = Llm_provider.Http_client
 
 let network kind = Agent_core.Error.Api (Agent_core.Retry.NetworkError {kind; message="fixture"})
@@ -8,7 +8,7 @@ let network kind = Agent_core.Error.Api (Agent_core.Retry.NetworkError {kind; me
 let test_lost_connection_reconnects () =
   List.iter (fun kind ->
     let observed = ref [] in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> true)
       ~attempt:(fun () -> Error (network kind), None, "failed")
       ~on_reconnect:(fun value -> observed := value :: !observed)
@@ -21,7 +21,7 @@ let test_lost_connection_reconnects () =
 
 let test_progress_fences_reconnect () =
   let failed = Error (network Http.End_of_file), Some "saved progress", "usage" in
-  let result = Recovery.connection_recovery_sequence
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> false)
     ~attempt:(fun () -> failed)
     ~on_reconnect:(fun _ -> fail "progress cannot reconnect")
@@ -35,7 +35,7 @@ let test_non_connection_failures_remain () =
     @ [Agent_core.Error.Config (Agent_core.Error.InvalidConfig {field="fixture"; detail="fixture"})] in
   List.iter (fun error ->
     let failed = Error error, None, () in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "not a lost connection")
       ~attempt:(fun () -> failed)
       ~on_reconnect:(fun _ -> fail "not a lost connection")
@@ -52,7 +52,7 @@ let connect_failed kind =
 let test_connect_failed_does_not_reconnect () =
   List.iter (fun kind ->
     let failed = Error (connect_failed kind), None, () in
-    let result = Recovery.connection_recovery_sequence
+    let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
       ~same_run_retry_authorized:(fun () -> fail "a connection that never opened")
       ~attempt:(fun () -> failed)
       ~on_reconnect:(fun _ -> fail "a connection that never opened")
@@ -64,7 +64,7 @@ let test_connect_failed_does_not_reconnect () =
 let test_fresh_failure_is_not_replayed () =
   let reconnects = ref 0 in
   let fresh_failure = Error (network Http.Connection_reset), Some "fresh state", "usage" in
-  let result = Recovery.connection_recovery_sequence
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> true)
     ~attempt:(fun () -> Error (network Http.End_of_file), None, "old usage")
     ~on_reconnect:(fun _ -> incr reconnects)
@@ -76,7 +76,7 @@ let test_fresh_failure_is_not_replayed () =
 let test_progress_during_request_revokes_reconnect () =
   let authorized = ref true in
   let failed = Error (network Http.End_of_file), None, () in
-  let result = Recovery.connection_recovery_sequence
+  let result = Keeper_turn_driver_try_provider.connection_recovery_sequence
     ~same_run_retry_authorized:(fun () -> !authorized)
     ~attempt:(fun () -> authorized := false; failed)
     ~on_reconnect:(fun _ -> fail "stream/checkpoint progress already revoked recovery")
@@ -255,7 +255,7 @@ streaming = true
       Masc.Keeper_turn_driver.run_named
         ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "connection-recovery" })
         ~raw_trace:None
-        ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+        ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
         ~system_prompt:"Answer once."
         ~runtime_id:"loopback.sample-model"
         ~keeper_name:"connection-recovery"

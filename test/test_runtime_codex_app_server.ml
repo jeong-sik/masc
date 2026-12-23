@@ -4991,7 +4991,7 @@ steps = [%s]
                               let settlement = match Keeper_owner_registry.run_autonomous_turn
                                   ~base_path ~keeper_name:meta.name (fun () -> with_turn run) with
                                 | Ok (`Ran settlement) -> settlement
-                                | Ok (`Busy block) -> fail (Keeper_owner.autonomous_block_to_string block)
+                                | Ok (`Busy block) -> fail (Keeper_turn_slot.autonomous_block_to_string block)
                                 | Ok `Interrupted -> fail "production fixture Owner child was interrupted"
                                 | Error error -> fail (Keeper_owner_registry.command_error_to_string error) in
                               (* Read while the turn's runtime catalog is
@@ -5462,7 +5462,7 @@ let run_keeper_turn ?(tools = []) ?hooks ?context_injector ?model_input_projecti
                       | [] -> None
                       | _ :: _ -> Some (Agent_core.Context.create ())
                     in
-                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+                    Keeper_turn_driver.run_named ~input_source ~walk_owner:Masc.Keeper_walk_owner.One_shot_walk
                       ~runtime_id:"main"
                       ~keeper_name
                       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)

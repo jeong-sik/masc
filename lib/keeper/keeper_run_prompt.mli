@@ -28,7 +28,7 @@ type user_turn_record =
     not append a duplicate. The distinction is typed, not inferred from text. *)
 
 val this_turn_opening :
-  user_turn_record -> Keeper_turn_driver_try_provider.this_turn_opening
+  user_turn_record -> Keeper_turn_continuity.this_turn_opening
 (** Whether the [Opened] this run writes comes before this turn's input, for
     rules 7 and 8 of RFC librarian-lifecycle §4.10: [Opened_before_its_input]
     for [Record_user_turn], and [Opened_after_its_input] for

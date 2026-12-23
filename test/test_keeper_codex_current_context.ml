@@ -436,7 +436,7 @@ let test_routed_codex_uses_the_selected_model_after_attempt_callback () =
   let result = Eio.Switch.run (fun sw ->
     Keeper_turn_driver.run_named
       ~input_source:(Keeper_request_source.Keeper_history {trace_id="context-fixture"})
-      ~raw_trace:None ~walk_owner:Keeper_turn_driver.One_shot_walk
+      ~raw_trace:None ~walk_owner:Keeper_walk_owner.One_shot_walk
       ~runtime_id:(Runtime.get_default_route ()) ~keeper_name:"context-fixture" ~base_path
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal:"Return the fixture marker." ~system_prompt:"Keep the selected Codex intent."
@@ -1353,7 +1353,7 @@ let argument_fixture capture =
   let source () = Keeper_official_client_host.create_argument_source
     ~base_path ~keeper_name:"context-fixture"
     ~seed:(Some seed) ~replay_prefix ~turn_start:boundary in
-  let librarian_front = Keeper_turn_driver_try_provider.Covered { Keeper_turn_driver_try_provider.end_atom = 1; working_state = None } in
+  let librarian_front = Keeper_turn_continuity.Covered { Keeper_turn_continuity.end_atom = 1; working_state = None } in
   old,current,history,boundary,source,librarian_front,argument_reader base_path
 
 let test_completed_arguments_cross_start_resume_and_reseed ~overflow_resume () =

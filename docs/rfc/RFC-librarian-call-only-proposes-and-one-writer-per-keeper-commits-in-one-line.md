@@ -2222,7 +2222,7 @@ changelog 는 「Fresh state required」 제목 아래 한 문장이다. 무엇�
 - 옛 파일 쓰기는 컷(L10)에서 멈춘다. 컷 앞의 빌드에 그 줄을 읽는 곳이 남아 있기 때문이다. purge(`server_dashboard_http_keeper_api_checkpoints`, `bin/masc_checkpoint_purge`)와 `Keeper_durable_store` 의 검증이다. 옛 durable consumer 도 그 줄을 읽지만 서버가 그 lane 을 시작하지 않는다(#53463).
 - 컷에서 같이 지우는 것은 넷이다. 줄을 쓰는 곳(`keeper_agent_run_finalize_response`, `keeper_history_clear`, `keeper_agent_run_turn_helpers` 의 턴 시작 줄), `keeper_shutdown_types` 의 `Keeper_turn_boundaries_artifact` 생성자와 삭제 계획, `Keeper_durable_store` 의 `Turn_boundaries` 검증, blob 분류의 `.turn-boundaries.jsonl` 행이다.
 - L3d 가 옮기지 않은 독자는 컷까지 옛 파일을 그대로 읽는다. 쓰기가 컷까지 이어지므로 그 사이의 빌드에서도 읽는 값이 맞다.
-- L3d 가 옮긴 독자는 `keeper_carried_front` 의 세대 경계 하나다(§11.2). 턴 경계와 이 턴이 시작한 곳은 그 앞 층에서 이미 턴 기록으로 옮겼다(`Keeper_turn_driver_try_provider.turn_starts`).
+- L3d 가 옮긴 독자는 `keeper_carried_front` 의 세대 경계 하나다(§11.2). 턴 경계와 이 턴이 시작한 곳은 그 앞 층에서 이미 턴 기록으로 옮겼다(`Keeper_turn_continuity.turn_starts`).
 - L3e 가 옮긴 독자는 `keeper_turn_bridge` 다(§11.8). 차례와 경계는 턴 기록에서, official client 가 답한 턴은 장부에서 읽는다. 장부가 옛 파일의 줄 번호를 적던 cursor 파일을 대신한다.
 - L3d 와 L3e 가 옮기지 않은 독자는 셋이다.
   - purge(`keeper_checkpoint_purge`, `server_dashboard_http_keeper_api_checkpoints`, `bin/masc_checkpoint_purge`). 옛 파일은 두 곳에서 읽는다. `Kept_atom_rewritten` 규칙이 지키는 atom 을 찾을 때와 continuity 스냅샷이 이력에 맞는지 볼 때(`Librarian_continuity_snapshot.restore`)다. 컷이 그 규칙과 그 모듈을 지운다(§19.3, 위).

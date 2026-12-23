@@ -24,7 +24,7 @@ let lamps ?(cable_turns = []) status =
 
 let keeper change = Input.Keeper { keeper = "piano"; change }
 
-(* What can move a lamp is what [Patchbay_runtime.keeper_status] reads. *)
+(* What can move a lamp is what [Patchbay_group_rosters.keeper_status] reads. *)
 let test_inputs_that_move_a_lamp () =
   List.iter
     (fun (label, input, expected) ->
@@ -141,7 +141,7 @@ let test_announces_a_turn_that_took_a_cables_row () =
             [
               ( "violin",
                 {
-                  Patchbay_runtime.turn_started_at = 1_700_000_000.0;
+                  Patchbay_keeper_delivery.turn_started_at = 1_700_000_000.0;
                   event_ids = [ "ev-1" ];
                 } );
             ];

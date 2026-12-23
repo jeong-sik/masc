@@ -154,7 +154,7 @@ Muse 처럼 효과를 볼 수 없는 lane 은 시도를 fence 로 감싸서, 구
 경로가 하나인 Keeper 하나가 11-09 00:00Z 까지 쉬는 경로로 거절된 턴 457번을 보냈다.
 턴마다 실패한 턴이 남긴 자극이 다음 턴을 곧바로 깨웠다.
 
-heartbeat 와 채팅 lane 은 이 표 하나(`Keeper_turn_driver.next_dispatch_after_failure`)를
+heartbeat 와 채팅 lane 은 이 표 하나(`Keeper_walk_rest.next_dispatch_after_failure`)를
 같이 읽는다. 같은 실패에 두 lane 이 다르게 답하지 않는다.
 
 ### 3.2 상태 모양
@@ -393,7 +393,7 @@ terminal 로 끝내게 한다. RFC-0433 의 "새 fail-closed 경로를 만들지
 
 #### 왜 부르나
 
-- Keeper 는 자기 턴이 실패한 뒤에만 그 시각을 기다린다. heartbeat 는 실패하거나 쉰 턴 뒤에만 대기를 정한다(`Keeper_heartbeat_loop.after_failure_of_cycle_outcome`). 턴이 쉼(`Turn_rested`)으로 끝나는 것도 그 턴의 호출이 거절된 뒤다(`Keeper_turn_driver.provider_rest_of_failure`).
+- Keeper 는 자기 턴이 실패한 뒤에만 그 시각을 기다린다. heartbeat 는 실패하거나 쉰 턴 뒤에만 대기를 정한다(`Keeper_heartbeat_loop.after_failure_of_cycle_outcome`). 턴이 쉼(`Turn_rested`)으로 끝나는 것도 그 턴의 호출이 거절된 뒤다(`Keeper_walk_rest.provider_rest_of_failure`).
 - 턴 안의 walk 는 표를 순서로만 읽는다(`Runtime_candidate_standing.order`). 쉬는 후보를 뒤로 밀 뿐이고, 앞에 부를 후보가 없으면 쉬는 후보를 부른다.
 - 그래서 다른 Keeper 의 거절이 적은 시각은 이 Keeper 의 첫 호출을 막지 못한다. 첫 호출이 실패한 뒤의 대기만 그 시각에 맞춘다.
 - exact lane 은 같은 표를 읽고 그 시각 전에는 부르지 않는다(RFC-exact-lane-waits-for-a-stated-reset R1). 판정 함수 `Runtime_candidate_standing.stated_until` 이 이미 있다.
@@ -489,7 +489,7 @@ RFC-0433 과는 exact lane RFC 2절과 같은 이유로 부딪히지 않는다. 
 
 1. `Runtime_candidate_standing.stated_until` 을 `.mli` 로 내보낸다. 지금은 `order_exact` 만 부른다.
 2. `attempt_runtime_candidates` 에 K1·K2·K5 를 넣고, K3 의 typed 오류를 `Keeper_internal_error` 에 더한다.
-3. `Keeper_runtime_failure_route` 에 `release_at` 과 `waiting_on` 을 싣는 K3 갈래를, `Keeper_turn_driver.wait_basis` 에 K3 대기의 갈래를 더한다. `provider_rest_of_failure`, `next_dispatch_after_failure`, heartbeat 의 대기 끊기(`provider_wait_interrupt`)의 match 를 컴파일러가 멈춘 곳마다 이름으로 채운다.
+3. `Keeper_runtime_failure_route` 에 `release_at` 과 `waiting_on` 을 싣는 K3 갈래를, `Keeper_walk_rest.wait_basis` 에 K3 대기의 갈래를 더한다. `provider_rest_of_failure`, `next_dispatch_after_failure`, heartbeat 의 대기 끊기(`provider_wait_interrupt`)의 match 를 컴파일러가 멈춘 곳마다 이름으로 채운다.
 4. 위 「고치는 문장」.
 
 #### 검증

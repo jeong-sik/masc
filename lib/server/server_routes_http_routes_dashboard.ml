@@ -212,9 +212,9 @@ let respond_shell_snapshot ~light ~timing ~req reqd base_shell =
     (fun () -> body) reqd
 
 let add_routes ~sw ~clock router =
-  Graphql_logs_and_keeper_memory.install_server_memory_health_reader
+  Graphql_memory_health.install_server_memory_health_reader
     (Some
-       { Graphql_logs_and_keeper_memory.read_fleet =
+       { Graphql_memory_health.read_fleet =
            (fun ~base_path ->
              let cache_key, read =
                Server_dashboard_http_keeper_memory_health.fleet_request ~base_path

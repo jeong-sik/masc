@@ -2,12 +2,12 @@ module Laws = Outside_text_laws
 
 type principal = Outside_text_writer.principal
 
-let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
+let speaker ~(walk_owner : Keeper_walk_owner.walk_owner)
     ~(input_speaker : Keeper_input_speaker.t) ~dashboard_sender ~accounts_off ~channel_person
   : Authz_types.User_id.t Laws.speaker
   =
   match walk_owner with
-  | Keeper_turn_driver.Person_keeper_turn { owner; _ } ->
+  | Keeper_walk_owner.Person_keeper_turn { owner; _ } ->
     (match input_speaker with
      | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) ->
        Laws.Autonomous_wake (Some owner)
@@ -23,9 +23,9 @@ let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
      | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
   (* A guest's turn of a person's Keeper reads its speaker as an operator
      Keeper's turn does, and a guest there is nobody to act for. *)
-  | Keeper_turn_driver.Person_keeper_guest_turn _
-  | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
-  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.One_shot_walk ->
+  | Keeper_walk_owner.Person_keeper_guest_turn _
+  | Keeper_walk_owner.Fleet_keeper_turn _ | Keeper_walk_owner.Fork_walk _
+  | Keeper_walk_owner.Patch_walk _ | Keeper_walk_owner.One_shot_walk ->
     (match input_speaker with
      | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) ->
        Laws.Autonomous_wake None

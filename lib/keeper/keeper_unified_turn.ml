@@ -25,7 +25,7 @@ type turn_failure =
   ; runtime_id : string
   ; route : Keeper_runtime_failure_route.route
   ; source_disposition : source_disposition
-  ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+  ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
   }
 
 exception Owner_meta_commit_failed of string
@@ -80,8 +80,8 @@ type turn_success =
   | Turn_skipped of keeper_meta
   | Turn_rested of
       { meta : keeper_meta
-      ; rest : Keeper_turn_driver.provider_rest
-      ; deferred_runtime_lane : Keeper_turn_driver.deferred_runtime_lane option
+      ; rest : Keeper_walk_rest.provider_rest
+      ; deferred_runtime_lane : Keeper_walk_order.deferred_runtime_lane option
       }
 
 let completed_outcome success : Keeper_transition_audit.completed_turn_outcome option =
@@ -256,7 +256,7 @@ let run_keeper_cycle
   let quota_snapshot_now = Unix.gettimeofday () in
   let deferred_runtime_lane =
     Option.map
-      (Keeper_turn_driver.resumed_runtime_lane
+      (Keeper_walk_order.resumed_runtime_lane
          ~keeper_name:meta.name
          ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name)
          ~now:quota_snapshot_now)
@@ -372,7 +372,7 @@ let run_keeper_cycle
     =
       let effective_runtime_id =
         match deferred_runtime_lane with
-        | Some hint -> Keeper_turn_driver.resumed_head hint
+        | Some hint -> Keeper_walk_order.resumed_head hint
         | None -> Keeper_meta_contract.runtime_id_of_meta meta
       in
       let source =
@@ -1018,13 +1018,13 @@ let run_keeper_cycle
                   let failure_route = Keeper_unified_turn_failure.failure_route err in
                   let failure_release_at =
                     Option.bind turn_state.lane_terminal_error
-                      (fun (terminal : Keeper_turn_driver.lane_terminal_error) ->
+                      (fun (terminal : Keeper_lane_walk.lane_terminal_error) ->
                          terminal.failure_release_at) in
                   let provider_rest, is_seat_contention_rest =
                     match
                       Keeper_unified_turn_failure.rest_of_turn_failure
                         ?stated_paths:(Option.map
-                          (fun (t : Keeper_turn_driver.lane_terminal_error) -> t.stated_paths)
+                          (fun (t : Keeper_lane_walk.lane_terminal_error) -> t.stated_paths)
                           turn_state.lane_terminal_error)
                         ?failure_release_at
                         ~keeper_name:meta.name
@@ -1139,8 +1139,8 @@ let run_keeper_cycle
                       ( Log.Keeper.info
                       , Printf.sprintf
                           "rested until=%.0f waiting_on=%s"
-                          rest.Keeper_turn_driver.release_at
-                          rest.Keeper_turn_driver.waiting_on )
+                          rest.Keeper_walk_rest.release_at
+                          rest.Keeper_walk_rest.waiting_on )
                     | None ->
                       ( (if EC.should_warn_keeper_cycle_failed err
                          then Log.Keeper.warn
@@ -1217,11 +1217,11 @@ let run_keeper_cycle
                        last, its carried messages only (RFC-0521 §4.3). The
                        carried range line prints only an attempt's first
                        request, so a refusal mid-run is sized here. *)
-                    (Keeper_turn_driver.composed_request_to_string
+                    (Keeper_lane_walk.composed_request_to_string
                        (match turn_state.lane_terminal_error with
-                        | Some (terminal : Keeper_turn_driver.lane_terminal_error) ->
+                        | Some (terminal : Keeper_lane_walk.lane_terminal_error) ->
                           terminal.last_composed_request
-                        | None -> Keeper_turn_driver.Not_composed))
+                        | None -> Keeper_lane_walk.Not_composed))
                     latency_ms
                     (if Option.is_some provider_rest
                      then

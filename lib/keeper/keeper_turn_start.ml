@@ -114,7 +114,7 @@ let first_composer ~keeper_name ~runtime_id ~model_choice =
   (* NDT-OK: one wall-clock read at the boundary, compared with stored expiries. *)
   let now = Unix.gettimeofday () in
   let walk =
-    Keeper_turn_driver.Fresh_walk_by
+    Keeper_walk_owner.Fresh_walk_by
       (Runtime_candidate_backpressure.keeper_recorder ~keeper_name)
   in
   (* A deferred turn passes the head its hint resumes, and its walk starts on
@@ -126,7 +126,7 @@ let first_composer ~keeper_name ~runtime_id ~model_choice =
     | Some _ | None -> Runtime.Own_assignment_only
   in
   let open Option.Syntax in
-  let* head = Keeper_turn_driver.first_request_head ~now ~walk ~spill ~model_choice runtime_id in
+  let* head = Keeper_walk_order.first_request_head ~now ~walk ~spill ~model_choice runtime_id in
   match Keeper_carried_front.composer_of_runtime (Runtime.get_runtime_by_id head) with
   | Keeper_carried_front.Composes_from_the_history -> Some head
   | Keeper_carried_front.Hands_over_its_own_list | Keeper_carried_front.Not_materialized -> None

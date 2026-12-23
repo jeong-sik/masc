@@ -812,8 +812,8 @@ module Make (Gate : GATE) = struct
   (* Approval, replay and the chat receipt must see the same generated blocks
      as chat.postMessage, including any omission notice. *)
   let slack_text_blocks ~mention_user_ids content =
-    Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content
-    |> Keeper_chat_slack.limit_blocks_for_slack
+    Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content
+    |> Keeper_chat_slack_blocks.limit_blocks_for_slack
 
   (* The blocks a Slack post carries. A message that shares files has no text
      of its own, so beside custom blocks its mentions and content go first as
@@ -823,7 +823,7 @@ module Make (Gate : GATE) = struct
     match slack_files, blocks with
     | Keeper_surface_post.Slack_files _, None -> []
     | Keeper_surface_post.Slack_files _, Some blocks ->
-      Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content @ blocks
+      Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids content @ blocks
     | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
     | Keeper_surface_post.Slack_text_only, None ->
       slack_text_blocks ~mention_user_ids content
@@ -1555,14 +1555,14 @@ module Make (Gate : GATE) = struct
                       on_post Slack_rest_client.In_flight;
                       Ok (send ~thread_ts ~channel:channel_id ~content ~blocks ~mention_user_ids)
                     | None, Some (token, _) ->
-                      Ok (Keeper_chat_slack.post_message_with_blocks_ts ~on_post ~authorize:(authorize token)
+                      Ok (Keeper_chat_slack_post.post_message_with_blocks_ts ~on_post ~authorize:(authorize token)
                             ?clock:(Eio_context.get_clock_opt ()) ?thread_ts ~token
                             ~channel:channel_id ~content ~blocks ()
                           |> Result.map Option.some)
                     | None, None ->
                       Result.map
                         (fun token ->
-                           Keeper_chat_slack.send_message_with_blocks ~on_post ~authorize:(authorize token)
+                           Keeper_chat_slack_post.send_message_with_blocks ~on_post ~authorize:(authorize token)
                              ?clock:(Eio_context.get_clock_opt ())
                              ?thread_ts
                              ~allow_subteam:true
@@ -1581,14 +1581,14 @@ module Make (Gate : GATE) = struct
                      | first :: rest -> Slack_rest_client.Blocks (first, rest)
                      | [] ->
                        Slack_rest_client.Comment
-                         (Keeper_chat_slack.file_comment_text ~mention_user_ids
+                         (Keeper_chat_slack_blocks.file_comment_text ~mention_user_ids
                             content)
                    in
                    let settle result =
                      set_upload (fun files -> Connector_upload.slack ~required:true ~files result);
                      match result with
                      | Error (Slack_rest_client.Staging_failed error) ->
-                       Error (Keeper_chat_slack.keeper_reason error)
+                       Error (Keeper_chat_slack_post.keeper_reason error)
                      | Error (Sharing_failed error) -> Ok (Error error)
                      | Ok ids -> Ok (Ok (List.nth_opt ids 0))
                    in
@@ -1614,13 +1614,13 @@ module Make (Gate : GATE) = struct
                     ~effect_disposition:Tool_result.Proven_pre_effect
                     (Keeper_surface_post.error_json detail)
                 | Ok (Error send_error) ->
-                  observe (match Keeper_chat_slack.effect_disposition send_error with
+                  observe (match Keeper_chat_slack_post.effect_disposition send_error with
                     | Tool_result.Proven_pre_effect -> Not_sent
                     | Proven_post_effect | Effect_outcome_unknown -> Unconfirmed);
                   fail
                     Keeper_surface_post.slack_label
-                    ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
-                    (Keeper_chat_slack.keeper_reason send_error)
+                    ~effect_disposition:(Keeper_chat_slack_post.effect_disposition send_error)
+                    (Keeper_chat_slack_post.keeper_reason send_error)
                 | Ok (Ok message_id) ->
                   (* The only safe target is the ts just returned by this
                      post. Never substitute the thread root or a file ID. *)
@@ -1663,7 +1663,7 @@ module Make (Gate : GATE) = struct
                        let conversation_id = Some ("slack:channel:" ^ channel_id) in
                        let stored_blocks =
                          let attachment_ids = planned in
-                         match Keeper_chat_slack.posted_document blocks, sent with
+                         match Keeper_chat_slack_blocks.posted_document blocks, sent with
                          | "", _ -> Keeper_chat_blocks.with_sent_files ~attachment_ids content sent
                          | document, [] -> Some (Keeper_chat_blocks.parse_text_to_blocks document)
                          | document, _ :: _ ->
@@ -2288,7 +2288,7 @@ module Make (Gate : GATE) = struct
     | Slack_rest_client.Rate_limited _ | Slack_rest_client.Rejected _ ->
       Tool_result.Proven_pre_effect
     | Slack_rest_client.Server_error _ -> Tool_result.Effect_outcome_unknown
-    | Slack_rest_client.Transport error -> Keeper_chat_slack.effect_disposition error
+    | Slack_rest_client.Transport error -> Keeper_chat_slack_post.effect_disposition error
   ;;
 
   (* Whether Discord applied a request that answered with an error. A reaction
@@ -2595,7 +2595,7 @@ module Make (Gate : GATE) = struct
     | Slack_chat_stream.Rejected _ ->
       Tool_result.Proven_pre_effect
     | Slack_chat_stream.Server_error _ -> Tool_result.Effect_outcome_unknown
-    | Slack_chat_stream.Transport error -> Keeper_chat_slack.effect_disposition error
+    | Slack_chat_stream.Transport error -> Keeper_chat_slack_post.effect_disposition error
   ;;
 
   let slack_session_thread_ts ?continuation_channel ~channel_id requested =

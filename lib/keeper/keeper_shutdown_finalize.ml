@@ -228,7 +228,7 @@ let read_operation_meta ~config operation =
   | Error error -> Error (Keeper_owner_registry.lookup_error_to_string error)
   | Ok owner ->
     (match Keeper_owner.exact_projection owner with
-     | Error error -> Error (Keeper_owner.error_to_string error)
+     | Error error -> Error (Keeper_owner_error.error_to_string error)
      | Ok { meta = None; _ } -> Error "Keeper metadata is absent"
      | Ok { meta = Some meta; _ } ->
        if
@@ -726,12 +726,12 @@ let release_finalized_admission
         ~keeper_name:operation.keeper_name
         ~operation_id:operation.operation_id
       |> Result.map (function
-        | Keeper_owner.Shutdown_rolled_back ->
-          Keeper_owner.Shutdown_transition_applied
-        | Keeper_owner.Shutdown_not_reserved ->
-          Keeper_owner.Shutdown_transition_already_applied
-        | Keeper_owner.Shutdown_reserved_by_other operation_id ->
-          Keeper_owner.Shutdown_transition_reserved_by_other operation_id)
+        | Keeper_turn_slot.Shutdown_rolled_back ->
+          Keeper_turn_slot.Shutdown_transition_applied
+        | Keeper_turn_slot.Shutdown_not_reserved ->
+          Keeper_turn_slot.Shutdown_transition_already_applied
+        | Keeper_turn_slot.Shutdown_reserved_by_other operation_id ->
+          Keeper_turn_slot.Shutdown_transition_reserved_by_other operation_id)
     | Some _ ->
       Keeper_owner_registry.transition_shutdown
         ~base_path:config.base_path
@@ -740,9 +740,9 @@ let release_finalized_admission
         ~to_operation_id:successor_operation_id
   in
   match release_result with
-  | Ok Keeper_owner.Shutdown_transition_applied
-  | Ok Keeper_owner.Shutdown_transition_already_applied -> Ok operation
-  | Ok (Keeper_owner.Shutdown_transition_reserved_by_other operation_id) ->
+  | Ok Keeper_turn_slot.Shutdown_transition_applied
+  | Ok Keeper_turn_slot.Shutdown_transition_already_applied -> Ok operation
+  | Ok (Keeper_turn_slot.Shutdown_transition_reserved_by_other operation_id) ->
     Log.Keeper.warn
       "finalized Keeper shutdown found a newer admission owner: keeper=%s finalized_operation=%s current_operation=%s"
       operation.keeper_name
@@ -972,7 +972,7 @@ let complete_cleanup
              container that can be removed by hand. *)
           (* Evict any persistent ACP CLI subprocess owned by this keeper so
              paused or removed keepers never leave warm CLI children running. *)
-          Keeper_acp_runtime.evict_keeper_for_workspace
+          Keeper_acp_host.evict_keeper_for_workspace
             ~base_path:config.Workspace.base_path
             ~keeper_name:operation.keeper_name;
           let teardown =
@@ -1138,7 +1138,7 @@ let plan_blocked_replay ~config operation replay =
   | Error error -> Replay_unavailable (Keeper_owner_registry.lookup_error_to_string error)
   | Ok owner ->
     (match Keeper_owner.exact_projection owner with
-     | Error error -> Replay_unavailable (Keeper_owner.error_to_string error)
+     | Error error -> Replay_unavailable (Keeper_owner_error.error_to_string error)
      | Ok { meta = None; _ } -> Replay_unavailable "Keeper metadata is absent"
      | Ok { meta = Some meta; _ } ->
        if not (Keeper_id.Trace_id.equal meta.runtime.trace_id operation.trace_id)

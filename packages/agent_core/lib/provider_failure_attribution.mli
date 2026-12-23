@@ -84,8 +84,3 @@ val of_http_error
   -> Llm_provider.Http_error.http_error
   -> detailed_error
 
-val failure_ownership_to_string : failure_ownership -> string
-
-(** Redacted observability projection.  It never includes HTTP bodies, raw
-    transport diagnostics, credentials, or full credential digests. *)
-val to_yojson : t -> Yojson.Safe.t

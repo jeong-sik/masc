@@ -1,7 +1,7 @@
 (** Opaque identity of one resolved AGENT_CORE provider binding.
 
     The identity is constructed from the actual resolved provider config and
-    AGENT_CORE-owned catalog facts.  Embedding runtimes may compare/hash it, but cannot
+    AGENT_CORE-owned catalog facts.  Embedding runtimes may compare it, but cannot
     reconstruct it from display strings or inspect credential material.
 
     @since 0.211.7 *)
@@ -25,7 +25,6 @@ val of_provider_config
   -> (t, string) result
 
 val equal : t -> t -> bool
-val hash : t -> int
 
 (** Whether this binding has a resolved opaque credential identity.  Failure
     attribution uses this fact to fail closed before assigning credential-pool
@@ -58,7 +57,3 @@ end
 (** Take the single durable redacted observation of an authoritative binding. *)
 val redacted_snapshot : t -> Redacted_snapshot.t
 
-(** Redacted display/telemetry projection. This is exactly
-    [Redacted_snapshot.to_yojson (redacted_snapshot identity)] and remains a
-    convenience API, not a binding equality representation. *)
-val to_redacted_yojson : t -> Yojson.Safe.t

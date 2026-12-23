@@ -11,6 +11,3 @@ let of_string model_id =
 
 let to_string value = value
 let equal = String.equal
-let compare = String.compare
-let hash = Hashtbl.hash
-let pp = Format.pp_print_string

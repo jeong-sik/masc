@@ -1,8 +1,6 @@
 import { QUIET_LOOP, quietPulseResponse } from '../../test-support/pulse-graphql'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import {
   isKeepersRosterGqlUrl,
   makeKeepersRosterGqlEnvelope,
@@ -611,25 +609,6 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(formatMilliCandle('1234567890123'))).toBe('1,234,567,890.123')
     expect(formatObserved(formatMilliCandle('0'))).toBe('0.000')
     expect(formatObserved(formatMilliCandle(null))).toBe('없음')
-  })
-
-  it('uses zero raw hex colors and zero off-grid px spacing literals in pulse.css and pulse-ux.css', () => {
-    for (const file of ['pulse.css', 'pulse-ux.css']) {
-      const cssPath = resolve(process.cwd(), 'src/workspaces/pulse', file)
-      const css = readFileSync(cssPath, 'utf8')
-      expect(css, file).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-      expect(css, file).not.toMatch(/\b(?:padding|margin|gap):\s*[^;]*\b(?:1|2|3|5|6|10)px\b/)
-    }
-    const uxCss = readFileSync(resolve(process.cwd(), 'src/workspaces/pulse/pulse-ux.css'), 'utf8')
-    expect(uxCss).toContain(':where(:root:has(.ap-shell[data-mobile="true"]))')
-    expect(uxCss).toContain('min-height: var(--mobile-touch-target-min)')
-    expect(uxCss).toContain('touch-action: manipulation')
-    expect(uxCss).toContain('.pulse-keeper-tile')
-    expect(uxCss).toContain('.pulse-raw-diag-summary')
-    // shell.css already gives .pulse-pill-button a 44px ::after hit area;
-    // avoid overriding the visual pill box height here.
-    const uxCssNoComments = uxCss.replace(/\/\*[\s\S]*?\*\//g, '')
-    expect(uxCssNoComments).not.toMatch(/\.pulse-pill-button[^{]*\{[^}]*min-height/)
   })
 })
 

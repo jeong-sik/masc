@@ -915,12 +915,13 @@ let test_the_media_seats () =
     (seats (Printf.sprintf "%S" own))
 ;;
 
+let revision text =
+  Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
+;;
+
 let test_a_file_changed_outside_says_so () =
   with_settings
   @@ fun ~config ~config_path ->
-  let revision text =
-    Runtime.config_source_revision_to_string (Runtime.config_source_revision_of_text text)
-  in
   let before = settings config in
   check string "the text the server runs" (revision settings_text) (before |> member "revision" |> to_string);
   check json "is the one on disk" `Null (member "changedRevision" before);
@@ -931,6 +932,25 @@ let test_a_file_changed_outside_says_so () =
     (after |> member "revision" |> to_string);
   check json "and names the text it has not read" (`String (revision edited))
     (member "changedRevision" after)
+;;
+
+let test_a_server_that_waits_names_a_file_it_would_load () =
+  with_settings
+  @@ fun ~config ~config_path ->
+  let started = Runtime_startup_state.get () in
+  Fun.protect ~finally:(fun () -> Runtime_startup_state.set started)
+  @@ fun () ->
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ();
+  let named text =
+    write config_path text;
+    settings config |> member "changedRevision"
+  in
+  check json "a file it refuses stays open to the change that corrects it" `Null
+    (named (with_part {|default = "main"|} {|default = "gone"|}));
+  check json "the corrected one is there to be read in" (`String (revision settings_text))
+    (named settings_text)
 ;;
 
 let test_only_the_operator_reads_it () =
@@ -1182,6 +1202,10 @@ let () =
             "a file changed outside says so"
             `Quick
             test_a_file_changed_outside_says_so
+        ; test_case
+            "a server that waits names a file it would load"
+            `Quick
+            test_a_server_that_waits_names_a_file_it_would_load
         ; test_case "only the operator reads it" `Quick test_only_the_operator_reads_it
         ] )
     ; ( "modelConnections"

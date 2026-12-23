@@ -642,18 +642,17 @@ let fusion_seats settings (on_disk : (Runtime.config_observation, string) result
       |> Runtime_config_text.fusion_seats
 ;;
 
+(* The settings a screen shows, and the text they were read from. *)
 let source
       (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
       (on_disk : (Runtime.config_observation, string) result)
   =
   match snapshot.rs_source, on_disk with
-  | Some (revision, config), Ok { source_revision; _ } when source_revision <> revision ->
-    Ok (revision, Some source_revision, config)
-  | Some (revision, config), (Ok _ | Error _) -> Ok (revision, None, config)
+  | Some source, (Ok _ | Error _) -> Ok source
   | None, Error detail -> Error detail
   | None, Ok { source_text; source_revision; path } ->
     Runtime_toml.parse_string source_text
-    |> Result.map (fun config -> source_revision, None, config)
+    |> Result.map (fun config -> source_revision, config)
     |> Result.map_error (fun errors ->
       Printf.sprintf
         "%s: %s"
@@ -667,13 +666,31 @@ let source
 
 let settings () =
   source (Runtime.dashboard_runtime_resolved_snapshot ()) (Runtime.load_config_observation ())
-  |> Result.map (fun ((_ : Runtime.config_source_revision), _, settings) -> settings)
+  |> Result.map snd
+;;
+
+(* Both screens let nobody change anything until a named text is read in. So
+   before the server runs any, only a text it would load is named: a save with no
+   change reads it in and starts the Keepers. A text it refuses stays open to the
+   change that corrects it. *)
+let changed_revision
+      (snapshot : Runtime.dashboard_runtime_resolved_snapshot)
+      (on_disk : (Runtime.config_observation, string) result)
+  =
+  match snapshot.rs_source, on_disk with
+  | Some (revision, (_ : Runtime_schema.config)), Ok { source_revision; _ } ->
+    if source_revision <> revision then Some source_revision else None
+  | None, Ok { source_text; source_revision; path } ->
+    (match Runtime.validate_config_text ~runtime_config_path:path source_text with
+     | Ok () -> Some source_revision
+     | Error (_ : string) -> None)
+  | (Some _ | None), Error (_ : string) -> None
 ;;
 
 let load ~now ~(config : Workspace.config) =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let on_disk = Runtime.load_config_observation () in
-  let* revision, changed_revision, settings = source snapshot on_disk in
+  let* revision, settings = source snapshot on_disk in
   let fusion_seats_of = fusion_seats settings on_disk in
   let readings = read_runtimes ~now snapshot.rs_runtimes in
   let is_on account =
@@ -706,7 +723,7 @@ let load ~now ~(config : Workspace.config) =
   let access = Runtime_account_access.read_once () in
   Ok
     { revision
-    ; changed_revision
+    ; changed_revision = changed_revision snapshot on_disk
     ; context_cap = settings.orders.context_cap
     ; default_order = Option.bind settings.default_runtime_id named
     ; spare_order = spare

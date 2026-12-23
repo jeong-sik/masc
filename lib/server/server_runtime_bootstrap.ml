@@ -172,6 +172,28 @@ let publish_exact_output_registry () =
       catalog.Runtime.catalog_description
 ;;
 
+(* Without it the Keepers still talk, and the internal jobs do not run. *)
+let exact_output_registry_published () =
+  match publish_exact_output_registry () with
+  | () -> true
+  | exception Env_config_core.Config_error reason ->
+    Log.Server.warn
+      "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
+      reason;
+    false
+;;
+
+(* What boot left waiting for a file it could use. The commit that loaded one
+   runs this, so the save that corrected the settings starts the Keepers. *)
+let start_on_saved_models () =
+  let published = exact_output_registry_published () in
+  if Runtime_startup_state.requires_setup ()
+  then (
+    Runtime_startup_state.set Available;
+    Server_routes_http_runtime.invalidate_full_health_snapshot ());
+  published
+;;
+
 let check_exact_output_registry () =
   let lanes, catalog, runtimes = exact_output_lanes_and_catalog () in
   let resolver_snapshot = exact_output_resolver_snapshot catalog in
@@ -1236,12 +1258,9 @@ let initialize_owner_state_blocking
           ~source_text:runtime_config_observation.Runtime.source_text)));
   (match runtime_initialization, runtime_config_path with
    | Ok _, Some _ ->
-     (try publish_exact_output_registry () with
-      | Env_config_core.Config_error reason ->
-        Log.Server.warn
-          "Exact-output authority unavailable: %s. Conversational runtime remains available. Configure internal lanes to enable affected features."
-          reason)
+     ignore (exact_output_registry_published () : bool)
    | Error _, _ | Ok _, None -> ());
+  Runtime.install_first_registry_publisher start_on_saved_models;
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;

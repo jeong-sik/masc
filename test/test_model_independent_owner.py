@@ -87,7 +87,8 @@ class OwnerWithoutModel(unittest.TestCase):
                     '[keeper]\nactivation_mode = "manual"\nsandbox_profile = "docker"\n'
                     'sandbox_image = "base"\ninstructions = "Answer the operator."\n')
                 runtime = base / '.masc/config/runtime.toml'
-                seed_without_lanes = runtime_without_exact_output_lanes(runtime.read_text())
+                seed = runtime.read_text()
+                seed_without_lanes = runtime_without_exact_output_lanes(seed)
                 if contents == 'seed_without_lanes': contents = seed_without_lanes
                 if contents is None: runtime.unlink()
                 else: runtime.write_text(contents)
@@ -147,6 +148,18 @@ class OwnerWithoutModel(unittest.TestCase):
                         with self.assertRaises(HTTPError) as rejected:
                             urlopen(Request(url + '/api/v1/runtime/setup/resume', data=b'{}'), timeout=5)
                         self.assertIn(rejected.exception.code, (401, 403))
+                        if reason == 'config_invalid':
+                            # The save that corrects the file starts what waited for
+                            # a model, the internal jobs included.
+                            raw = get('/api/v1/runtime/config/raw', session_get)[1]
+                            body = {'source_text': seed, 'expected_source_revision': raw['source_revision'],
+                                    'expected_source_path': raw['path']}
+                            with urlopen(Request(url + '/api/v1/runtime/config/raw', data=json.dumps(body).encode(),
+                                                 headers=session_post), timeout=10) as response:
+                                saved = json.load(response)
+                            self.assertEqual(saved['application']['exact_output_registry']['status'], 'applied')
+                            started = get('/health', session_get)[1]['startup']['model_runtime']
+                            self.assertEqual(started, {'status': 'available', 'reason': None, 'message': None})
                         # Model settings are saved by another process, exactly as the CLI
                         # wizard does. Resume must affect this same existing owner.
                         runtime.write_text(seed_without_lanes)

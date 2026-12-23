@@ -35,11 +35,12 @@ type config_commit_error =
 (** What a config commit did to the exact-output registry. *)
 type exact_output_registry_application =
   | Exact_output_registry_replaced
-      (** A registry rebuilt from the committed text was published with the
+      (** A registry built from the committed text was published with the
           write. *)
   | Exact_output_registry_unpublished
-      (** No registry was published, and a commit does not publish the first
-          one: exact lanes stay unavailable until a restart publishes one. *)
+      (** None is published: the process has no internal job to serve, or the
+          server could not build one from the committed text either
+          ({!install_first_registry_publisher}). *)
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
       (** The committed text does not rebuild the registry and neither did
@@ -1154,6 +1155,13 @@ val set_api_concurrency_if_revision :
 (** Change the declared allowance for all capped HTTP bindings sharing the
     runtime's admission endpoint. The configuration revision is checked at
     commit before replacing the file and publishing the scheduler allowance. *)
+
+val install_first_registry_publisher : (unit -> bool) -> unit
+(** What a commit runs once its text is loaded, while no exact-output registry
+    is published: a server whose boot had no file it could use publishes one
+    from that text, and lets what waits for a model start. It runs under the
+    config write lock and answers whether a registry is published now. A
+    process that installs none leaves the registry unpublished. *)
 
 val install_config_commit_observer : (runtime_config_path:string -> unit) -> unit
 (** Install the process-wide observer every {!commit_config_text_locked}

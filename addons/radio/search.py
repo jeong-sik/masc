@@ -693,14 +693,14 @@ class TrackSearcher:
                     continue
         return tracks
 
-    def _youtube_upload_sync(self, vid: str, *, measure: bool) -> tuple[Upload, int | None] | None:
-        """What YouTube says of one video. yt-dlp says more, and how long it is."""
+    def _youtube_uploads_sync(self, vid: str, *, measure: bool) -> tuple[list[Upload], int | None]:
+        """One video as yt-dlp and as YouTube describe it, in that order, and its length."""
         data = youtube_metadata(vid)
         if data is None or not isinstance(data.get("title"), str) or not data["title"].strip():
-            return None
-        upload = Upload(data["title"].strip(), str(data.get("author_name") or "").strip(), None, "", None)
+            return [], None
+        described = Upload(data["title"].strip(), str(data.get("author_name") or "").strip(), None, "", None)
         if not measure or not self.yt_dlp:
-            return upload, None
+            return [described], None
         try:
             proc = subprocess.run(
                 [
@@ -714,16 +714,16 @@ class TrackSearcher:
         except (OSError, subprocess.SubprocessError, ValueError):
             item = None
         if not isinstance(item, dict):
-            return upload, None
-        return _read_upload(item) or upload, _playable_seconds(item.get("duration"))
+            return [described], None
+        read = _read_upload(item)
+        return [described] if read is None else [read, described], _playable_seconds(item.get("duration"))
 
     async def _look_up_youtube(self, vid: str, *, measure: bool) -> dict | None:
-        found = await asyncio.to_thread(self._youtube_upload_sync, vid, measure=measure)
-        if found is None:
-            return None
-        upload, seconds = found
-        credits = await self._credits([upload])
-        return _youtube_row(vid, upload, credits[0], seconds) if credits is not None else None
+        """The song row of one video. None if it cannot be shown or nobody read its title."""
+        uploads, seconds = await asyncio.to_thread(self._youtube_uploads_sync, vid, measure=measure)
+        credits = await self._credits(uploads) or []
+        rows = [_youtube_row(vid, upload, credit, seconds) for upload, credit in zip(uploads, credits)]
+        return next((row for row in rows if row is not None), None)
 
     def _spotify_stamp(self) -> tuple[int, ...] | None:
         if self.spotify_toml is None:
@@ -1120,8 +1120,8 @@ class TrackSearcher:
             return None
         # The title is the song's name. Spotify does not say who plays it.
         try:
-            clean_artist = plain(str(data.get("author_name") or "Spotify"), 120)
-            clean_title = plain(data["title"], 180)
+            clean_artist = plain(str(data.get("author_name") or "").strip() or "Spotify", 120)
+            clean_title = plain(data["title"].strip()[:180], 180)
         except ValueError:
             return None
         return {

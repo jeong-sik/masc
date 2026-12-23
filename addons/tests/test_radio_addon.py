@@ -9925,12 +9925,12 @@ direction = "Take the side of the sound engineer."
         self.assertEqual([t["id"] for t in hits_offline], ["tchTrack999"])
 
         # 2. search() with allow_live_youtube=True misses oEmbed for bare word and falls through
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None):
+        with patch.object(self.search, "_look_up_youtube", return_value=None):
             hits_online = await self.search.search("Tchaikovsky", allow_live_youtube=True)
         self.assertEqual([t["id"] for t in hits_online], ["tchTrack999"])
 
         # 3. discover_public() also falls through for bare 11-char word on oEmbed miss
-        with patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=None), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             pub_hits = await self.search.discover_public("Tchaikovsky")
             # Second call hits negative cache and still falls through to local catalog
@@ -9940,8 +9940,7 @@ direction = "Take the side of the sound engineer."
         self.assertEqual(len(pub_hits_cached), 1)
 
         # 4. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
-        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None), \
-             patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+        with patch.object(self.search, "_look_up_youtube", return_value=None), \
              patch.object(self.search, "_discover_itunes_sync", return_value=[]):
             self.assertEqual(await self.search.search("https://www.youtube.com/watch?v=deadbeef123", allow_live_youtube=True), [])
             self.assertEqual(await self.search.discover_public("https://www.youtube.com/watch?v=deadbeef123"), [])

@@ -3608,7 +3608,8 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             {"id": "firstSong01", "title": "Singer - Same Song", "channel": "Singer", "duration": 301},
             {"id": "otherSong02", "title": "Singer - Same Song", "channel": "Official Music", "duration": 240},
         ]
-        with patch("search.asyncio.create_subprocess_exec") as spawn:
+        with patch("search.asyncio.create_subprocess_exec") as spawn, \
+                patch.object(search, "_credits", return_value=[("Singer", "Same Song")] * 2):
             spawn.return_value.returncode = 0
             spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
             hits = await search.search("Singer - Same Song", source="youtube", limit=2)

@@ -80,12 +80,6 @@ let summarize_agent_core_history_file ~session_dir ~snapshot_id ~latest =
    from the path afterwards. A writer that rewrites
    the file in place and keeps its size and mtime (touch -r, rsync -t) would
    still fool the rule (#43575). *)
-type canonical_identity =
-  { device : int
-  ; inode : int
-  ; size : int
-  ; mtime : float
-  }
 
 (* Whether this process has seen every object a head names: it wrote them,
    or a load read them back against their digests. A head that was only
@@ -97,7 +91,7 @@ type head_objects =
   | Objects_unchecked
 
 type canonical_summary =
-  { identity : canonical_identity
+  { identity : File_version_cache.version
   ; summary_session_id : string
   ; summary_turn_count : int
   ; summary_message_count : int
@@ -113,22 +107,9 @@ let canonical_summaries_order : string Queue.t = Queue.create ()
    critical section is a Hashtbl lookup with no yield. *)
 let canonical_summaries_mutex = Stdlib.Mutex.create ()
 
-let canonical_identity_equal left right =
-  Int.equal left.device right.device
-  && Int.equal left.inode right.inode
-  && Int.equal left.size right.size
-  && Float.equal left.mtime right.mtime
-
-let canonical_identity_of_stats (stats : Unix.stats) =
-  { device = stats.st_dev
-  ; inode = stats.st_ino
-  ; size = stats.st_size
-  ; mtime = stats.st_mtime
-  }
-
 let canonical_identity_opt path =
   match Unix.stat path with
-  | stats when stats.Unix.st_kind = Unix.S_REG -> Some (canonical_identity_of_stats stats)
+  | stats when stats.Unix.st_kind = Unix.S_REG -> Some (File_version_cache.version_of_stats stats)
   | _ -> None
   | exception Unix.Unix_error _ -> None
 
@@ -197,7 +178,7 @@ let cached_summary ~canonical_path =
      | Some key ->
        Stdlib.Mutex.protect canonical_summaries_mutex (fun () ->
          match Hashtbl.find_opt canonical_summaries key with
-         | Some summary when canonical_identity_equal summary.identity identity ->
+         | Some summary when File_version_cache.same_version summary.identity identity ->
            Some summary
          | Some _ | None -> None))
 
@@ -229,7 +210,7 @@ let publish_summary ~canonical_path summary =
    during the read and nothing is published; the next access reads again. *)
 let publish_summary_after_parse ~canonical_path ~identity_before ~objects head =
   match identity_before, canonical_identity_opt canonical_path with
-  | Some before, Some after when canonical_identity_equal before after ->
+  | Some before, Some after when File_version_cache.same_version before after ->
     publish_summary ~canonical_path (summary_of_head ~identity:before ~objects head)
   | Some _, (Some _ | None) | None, (Some _ | None) -> ()
 

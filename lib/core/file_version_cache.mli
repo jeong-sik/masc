@@ -8,10 +8,19 @@
     value is shared by every reader of that version, so it must not be
     mutable. *)
 
-type version
+type version = private
+  { device : int
+  ; inode : int
+  ; size : int
+  ; mtime : float
+  }
 (** A file's device, inode, size and modification time. *)
 
 val version_of_stats : Unix.stats -> version
+
+val version_of_path : string -> version option
+(** The version of what the path names now, links followed. [None] when it
+    cannot be inspected. *)
 
 val same_version : version -> version -> bool
 

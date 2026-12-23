@@ -49,9 +49,8 @@ val lane_destinations :
     [Error Access_unpublished] or [Error Host_account_not_shared] when
     [account_request] may not send with the keys of the host
     ({!Runtime_account_access.host_access_for}), [Error No_armed_destination]
-    when no named variable holds a key. The health section and the readiness
-    ask as {!Runtime_account_access.Operator_call}; a gate asks as its
-    Keeper. *)
+    when no named variable holds a key. The health section asks as
+    {!Runtime_account_access.Operator_call}; a gate asks as its Keeper. *)
 
 val workspace_memory_selection_destinations :
   keeper_id:string -> (destinations, unavailable_reason) result
@@ -84,14 +83,3 @@ val unknown_excluded_keepers : known:string list -> string list
 (** The names in [\[typesafeai\].excluded_keepers] that are not in [known],
     the keepers of the base path: each excludes nobody and is reported at
     boot. *)
-
-type readiness =
-  | Off
-  | Configured of { destinations : Typesafeai_client.destination_id list }
-
-val readiness : unit -> readiness
-(** Credential-free Board attention readiness for operator projections. [Off]
-    covers a disabled Board gate or lane and no armed destination;
-    [Configured] carries the armed destinations in walk order, each as its
-    observation URL and the model id it is asked for, never a key. Two
-    destinations may share a model id, so the URL is what tells them apart. *)

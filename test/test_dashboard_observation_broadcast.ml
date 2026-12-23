@@ -30,8 +30,8 @@ let observation (event : Sse.external_event) =
        | Ok (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
            | Clients | Account_emails | Provider_usage | Provider_standing
-           | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
-           | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+           | Keeper_costs | Runtime_probe | Runtime_metrics
+           | Machine_live _ | Play_room _ | Lane_addons _ | Lane_addon_declarations | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
            | Runtime_alerts)
        | Error _ -> None)
@@ -79,7 +79,7 @@ let test_blocked_fanout_preserves_writer_and_trailing_change () =
   with_workspace (fun env state ->
     let release, resolve = Eio.Promise.create () in
     let started = Eio.Stream.create 1 and other = Eio.Stream.create 1 in
-    let metric_notices = ref 0 and attribution_notices = ref 0 in
+    let metric_notices = ref 0 and probe_notices = ref 0 in
     Eio.Switch.run (fun sw ->
       subscribe ~sw (fun event ->
         match observation event with
@@ -87,8 +87,8 @@ let test_blocked_fanout_preserves_writer_and_trailing_change () =
             incr metric_notices;
             Eio.Stream.add started ();
             if !metric_notices = 1 then Eio.Promise.await release
-        | Some { topic = `Attribution; scope = `Workspace } ->
-            incr attribution_notices;
+        | Some { topic = `Runtime_probe; scope = `Workspace } ->
+            incr probe_notices;
             Eio.Stream.add other ()
         | Some _ | None -> ());
       Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
@@ -96,16 +96,15 @@ let test_blocked_fanout_preserves_writer_and_trailing_change () =
       Eio.Stream.take started;
       (* This returns while the first delivery is still suspended. *)
       Tool_metrics.clear ();
-      Dashboard_attribution.record
-        (Attribution.passed ~origin:Det ~gate:"isolated-observation" ~evidence:`Null);
+      Commit.process_written `Runtime_probe;
       Eio.Stream.take other;
-      check int "another read model publishes independently" 1 !attribution_notices;
+      check int "another read model publishes independently" 1 !probe_notices;
       Eio.Promise.resolve resolve ();
       Eio.Stream.take started;
       check int "an in-flight change is still published" 2 !metric_notices);
     (* Normal return retires both source listeners and quiet workers. *)
     Tool_metrics.clear ();
-    Commit.process_written `Attribution;
+    Commit.process_written `Runtime_probe;
     check int "released source cannot publish" 2 !metric_notices)
 ;;
 

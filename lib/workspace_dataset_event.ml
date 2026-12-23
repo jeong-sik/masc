@@ -33,7 +33,6 @@ type dataset =
   | Keeper_costs
   | Runtime_probe
   | Runtime_metrics
-  | Lanes
   | Machine_live of { machine : Machine_lane.t }
   | Memory_health of { keeper : string }
   | World_memory
@@ -41,6 +40,7 @@ type dataset =
   | Dashboard_observation of Sse_event.Types.dashboard_observation_changed_payload
   | Play_room of { machine : Machine_lane.t }
   | Lane_addons of { instance_id : string }
+  | Lane_addon_declarations
   | Browser_observation of browser_observation
   | Patchbay
 
@@ -63,7 +63,6 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Keeper_costs -> `Keeper_costs
   | Runtime_probe -> `Runtime_probe
   | Runtime_metrics -> `Runtime_metrics
-  | Lanes -> `Lanes
   | Machine_live _ -> `Machine_live
   | Memory_health _ -> `Memory_health
   | World_memory -> `World_memory
@@ -71,6 +70,7 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Dashboard_observation _ -> `Dashboard_observation
   | Play_room _ -> `Play_room
   | Lane_addons _ -> `Lane_addons
+  | Lane_addon_declarations -> `Lane_addon_declarations
   | Browser_observation _ -> `Browser_observation
   | Patchbay -> `Patchbay
 
@@ -202,7 +202,8 @@ let browser_observation_of_fields fields =
 let keeper_field = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
   | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
-  | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats | Patchbay -> []
+  | Runtime_probe | Runtime_metrics | World_memory | Play_seats | Patchbay
+  | Lane_addon_declarations -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
   | Lane_addons { instance_id } -> [ "instance_id", `String instance_id ]
@@ -258,7 +259,6 @@ let of_fields fields =
      | Some `Keeper_costs -> Ok Keeper_costs
      | Some `Runtime_probe -> Ok Runtime_probe
      | Some `Runtime_metrics -> Ok Runtime_metrics
-     | Some `Lanes -> Ok Lanes
      | Some `Machine_live ->
        Result.map (fun machine -> Machine_live { machine }) (machine_of_fields fields)
      | Some `Memory_health ->
@@ -275,7 +275,8 @@ let of_fields fields =
      | Some `Browser_observation ->
        Result.map (fun observation -> Browser_observation observation)
           (browser_observation_of_fields fields)
-     | Some `Patchbay -> Ok Patchbay)
+     | Some `Patchbay -> Ok Patchbay
+     | Some `Lane_addon_declarations -> Ok Lane_addon_declarations)
   | Some _ | None -> Error (event_type ^ " carries no dataset name")
 
 (* What a dataset change is about (RFC keeper-events-reach-their-readers D3).
@@ -285,8 +286,9 @@ let about = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
   | Harness_verdicts | Goals | Runtime_config | Clients
   | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs | Runtime_probe
-  | Runtime_metrics | Lanes | World_memory | Play_seats | Machine_live _ | Play_room _
-  | Lane_addons _ | Browser_observation _ | Patchbay -> Some Sse_about.Workspace
+  | Runtime_metrics | World_memory | Play_seats | Machine_live _ | Play_room _
+  | Lane_addons _ | Lane_addon_declarations | Browser_observation _ | Patchbay ->
+      Some Sse_about.Workspace
   | Keeper_metrics { keeper }
   | Keeper_oauth_attempts { keeper }
   | Memory_health { keeper } -> Keeper_event_topic.of_keeper_name keeper

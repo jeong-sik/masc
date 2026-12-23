@@ -307,7 +307,6 @@ let test_invalidate_prefix () =
    updated after a hard refresh). *)
 let test_board_write_invalidates_every_board_projection () =
   Dashboard_cache.invalidate_all ();
-  let memory_counter = ref 0 in
   let list_counter = ref 0 in
   let hearths_counter = ref 0 in
   let unrelated_counter = ref 0 in
@@ -316,16 +315,13 @@ let test_board_write_invalidates_every_board_projection () =
       incr counter;
       `Int !counter))
   in
-  ignore (read "board:memory:-;-;recent;true;false;50;0;ws;-;true" memory_counter);
   ignore (read "board:list:ws:-:-:true:false:recent:50:0:-:-:true:false" list_counter);
   ignore (read "board:hearths:ws:exclude-system=true:exclude-automation=false" hearths_counter);
   ignore (read "workspace:default" unrelated_counter);
   Server_dashboard_http_core_cache.invalidate_board_projections ();
-  ignore (read "board:memory:-;-;recent;true;false;50;0;ws;-;true" memory_counter);
   ignore (read "board:list:ws:-:-:true:false:recent:50:0:-:-:true:false" list_counter);
   ignore (read "board:hearths:ws:exclude-system=true:exclude-automation=false" hearths_counter);
   ignore (read "workspace:default" unrelated_counter);
-  Alcotest.(check int) "board memory projection recomputed" 2 !memory_counter;
   Alcotest.(check int) "board list projection recomputed" 2 !list_counter;
   Alcotest.(check int) "board hearths projection recomputed" 2 !hearths_counter;
   Alcotest.(check int) "unrelated projection untouched" 1 !unrelated_counter;

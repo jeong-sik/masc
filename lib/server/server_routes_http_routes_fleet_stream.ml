@@ -21,9 +21,9 @@ let can_change_the_reading : Input.t -> bool = function
       ( Repositories | Candle_ledger | Candle_shop_receipts | Verification_requests
       | Keeper_metrics _ | Harness_verdicts | Goals | Keeper_oauth_attempts _
       | Clients | Account_emails | Provider_usage | Provider_standing
-      | Runtime_alerts | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
+      | Runtime_alerts | Keeper_costs | Runtime_probe | Runtime_metrics
       | Machine_live _ | Memory_health _ | World_memory | Play_seats
-      | Dashboard_observation _ | Play_room _ | Lane_addons _
+      | Dashboard_observation _ | Play_room _ | Lane_addons _ | Lane_addon_declarations
       | Browser_observation _ | Patchbay )
   | Store
       ( Schedule | Goals | Skill_catalog | Lane_addon_exports

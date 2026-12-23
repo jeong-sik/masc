@@ -230,16 +230,6 @@ let list_rules ~base_path () =
   with_rules_read_lock (fun () -> load_rules_unlocked ~base_path ())
 ;;
 
-let list_rules_dashboard_json ~base_path () =
-  Result.map
-    (fun rules ->
-       let rules =
-         List.sort (fun left right -> Float.compare right.created_at left.created_at) rules
-       in
-       `List (List.map approval_rule_to_yojson rules))
-    (list_rules ~base_path ())
-;;
-
 type rule_upsert_disposition =
   | Created
   | Existing
@@ -342,7 +332,7 @@ let upsert_rule
   in
   (match result with
    | Ok (Applied { disposition = Created | Renewed _; _ }) ->
-     Keeper_gate_broadcast.approval_rules_changed ~base_path
+     Keeper_gate_broadcast.approval_rules_changed ()
    | Ok (Applied { disposition = Existing; _ } | Already_applied _ | Superseded _)
    | Error _ -> ());
   result
@@ -372,7 +362,7 @@ let delete_rule ~base_path ~id () =
           | Error _ as error -> error)))
   in
   (match result with
-   | Ok _ -> Keeper_gate_broadcast.approval_rules_changed ~base_path
+   | Ok _ -> Keeper_gate_broadcast.approval_rules_changed ()
    | Error _ -> ());
   result
 ;;
@@ -401,7 +391,7 @@ let delete_rules_for_keeper ~base_path ~keeper_name () =
             | Error _ as error -> error)))
   in
   (match result with
-   | Ok (_ :: _) -> Keeper_gate_broadcast.approval_rules_changed ~base_path
+   | Ok (_ :: _) -> Keeper_gate_broadcast.approval_rules_changed ()
    | Ok [] | Error _ -> ());
   result
 ;;

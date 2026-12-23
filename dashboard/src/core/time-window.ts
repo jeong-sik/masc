@@ -50,7 +50,7 @@ export function timeWindowSeconds(win: TimeWindow): number {
 
 /**
  * Maps the global TimeWindow to the closed set `{1, 7, 14}` accepted by
- * `GET /api/v1/dashboard/provider-usage-history?days=...`.
+ * `Query.providerUsageHistory(days:)`.
  */
 export function timeWindowProviderDays(win: TimeWindow): 1 | 7 | 14 {
   switch (win) {

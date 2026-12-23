@@ -39,7 +39,6 @@
   masc.runtime_model
   masc.runtime
   masc.json_field
-  masc.telemetry_coverage_gap
   masc.keeper_contract
   masc.keeper_approval
   time_compat

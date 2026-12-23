@@ -26,18 +26,10 @@ val all_of_run_kind : run_kind list
 val run_kind_label : run_kind -> string
 (** The [run_kind] token of the HTTP summaries and of the [run_kind] query. *)
 
-val run_kind_of_string : string -> (run_kind, string) result
-(** The closed [run_kind] HTTP query vocabulary. An omitted query selects all
-    retained kinds; an unknown or empty value is a request error. *)
-
 type status_filter = Running_only
 
 val all_of_status_filter : status_filter list
 val status_filter_label : status_filter -> string
-
-val status_filter_of_string : string -> (status_filter, string) result
-(** The closed [status] HTTP query vocabulary: [running] only. An omitted
-    query selects every status; any other value is a request error. *)
 
 val kind_of : t -> run_kind
 val id_of : t -> string
@@ -47,18 +39,6 @@ val started_at_of : t -> float
 val is_running : t -> bool
 (** Registered and not yet finished. A completion that failed to persist has
     finished, so it is not running. *)
-
-val goal_reviews : unit -> Goal_verification_run_registry.run list
-(** The Goal reviews the registry retains. A skipped verifier scan is retained
-    beside them but is not a lane run: no lane admitted it and no model ran.
-    GraphQL [Query.goalVerificationRuns] serves the skipped scans. *)
-
-val registered :
-  unit ->
-  Exact_lane_run_registry.run list
-  * Verification_run_registry.run list
-  * Goal_verification_run_registry.run list
-(** What each registry retains now. *)
 
 val of_registries :
   exact_runs:Exact_lane_run_registry.run list ->
@@ -133,10 +113,6 @@ val lookup_with :
   goal_verification_runs:Goal_verification_run_registry.run list ->
   lookup_result
 
-val lookup : run_id:string -> lookup_result
-(** Looks up one retained run across all three registries, loading exact-output
-    payloads through {!Exact_lane_run_registry.get}. *)
-
 type payload =
   { input_json : Yojson.Safe.t
   ; output_json : Yojson.Safe.t option
@@ -145,14 +121,3 @@ type payload =
   }
 
 val payload_of : t -> payload
-
-val rows_with :
-  limit:int ->
-  exact_runs:Exact_lane_run_registry.run list ->
-  verification_runs:Verification_run_registry.run list ->
-  goal_verification_runs:Goal_verification_run_registry.run list ->
-  row list
-(** The newest [limit] runs over the given registries' runs, newest first. *)
-
-val rows : limit:int -> row list
-(** {!rows_with} over what the registries retain now. *)

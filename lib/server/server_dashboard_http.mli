@@ -31,52 +31,15 @@ val approval_resolve_http_error_to_string :
 
 (** {1 Board / memory / Gate HTTP entries} *)
 
-val dashboard_memory_http_payload :
-  ?config:Workspace.config -> reader:Masc_board_handlers.Board_access.reader -> actor:string option ->
-  Httpun.Request.t -> Dashboard_cache.cached_payload
-
-val board_memory_cache_key :
-  reader:Masc_board_handlers.Board_access.reader ->
-  base_path:string option ->
-  hearth:string option ->
-  author_filter:string option ->
-  text_query:string option ->
-  sort_by:Board_dispatch.sort_order ->
-  exclude_system:bool ->
-  exclude_automation:bool ->
-  signal_only:bool ->
-  limit:int ->
-  offset:int ->
-  voter:string option ->
-  string
-(** The cache key of the Board list read that {!dashboard_memory_http_payload}
-    answers with these values, after its bounds and trims. Reads that differ
-    in any part have different keys: a part taken from the request is written
-    with its length, so it cannot read as the part after it. *)
-
-val dashboard_gate_http_payload :
-  Httpun.Request.t ->
-  base_path:string ->
-  decided_keepers:string list ->
-  Dashboard_cache.cached_payload
-(** Pre-encoded cached Gate snapshot payload so HTTP
-    reads reuse prepared zstd/gzip bytes and weak ETags. It lists every Keeper's
-    requests, and holds the original input of those of [decided_keepers]. Only
-    callers that decide for the same Keepers share a snapshot. *)
-
 val scoped_gate_http_json :
   Httpun.Request.t ->
   base_path:string ->
   keepers:string list ->
   decides:(string -> bool) option ->
-  principal:(string -> string option) option ->
+  principal:(string -> string option) ->
   Yojson.Safe.t
-(** A fresh Gate projection for one authorized reader. Never reuses or
-    populates the workspace snapshot cache. *)
-
-val invalidate_gate_snapshots : base_path:string -> unit
-(** Drop every cached Gate snapshot of [base_path], whatever its limit,
-    window and queue revision. *)
+(** The Gate queue and history of the Keepers one reader may read, computed
+    for that request. *)
 
 val dashboard_scheduled_automation_http_json :
   config:Workspace.config -> Yojson.Safe.t

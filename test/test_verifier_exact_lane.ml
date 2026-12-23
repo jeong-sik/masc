@@ -981,35 +981,14 @@ let publish_verifier_lane ~slot_ids ~official_clients =
   | Error detail -> Alcotest.failf "lane publication failed: %s" detail
 ;;
 
-(* The Lanes projection an operator reads. Going through [snapshot_json] keeps
-   the assertion on the surface that is actually served. *)
-let verifier_lane_projection () =
-  Eio_main.run
-  @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Masc.Standalone_lane_projection.snapshot_json ()
-  |> Yojson.Safe.Util.member "lanes"
-  |> Yojson.Safe.Util.to_list
-  |> List.find (fun lane ->
-    String.equal
-      (Yojson.Safe.Util.(lane |> member "lane_id" |> to_string))
-      (Standalone_lane.to_id Standalone_lane.Verifier))
-;;
-
-let projected_strings lane key =
-  Yojson.Safe.Util.(lane |> member key |> to_list |> List.map to_string)
-;;
-
-(* The CLI slots the projection says the registry admitted, from the one
-   declared list. *)
-let admitted_cli_slots lane =
-  Yojson.Safe.Util.(
-    lane
-    |> member "declared_slots"
-    |> to_list
-    |> List.filter (fun slot ->
-      String.equal (member "kind" slot |> to_string) "cli" && member "admitted" slot |> to_bool)
-    |> List.map (fun slot -> member "id" slot |> to_string))
+(* What the screens name as the verifier's judges. *)
+let walked_verifier_slots () =
+  match Masc.Resolved_exact_lanes.runtime_ids () with
+  | Error detail -> Alcotest.failf "the published lanes are unreadable: %s" detail
+  | Ok lanes ->
+    List.assoc_opt
+      (Runtime_schema.exact_lane_key (Runtime_schema.Builtin Standalone_lane.Verifier))
+      lanes
 ;;
 
 let test_rejected_cli_slot_leaves_the_lane_usable () =
@@ -1029,19 +1008,10 @@ let test_rejected_cli_slot_leaves_the_lane_usable () =
        "the lane keeps its catalog slot and the cli slot that can judge"
        [ judging_catalog_slot; judging_client ]
        slots);
-  let lane = verifier_lane_projection () in
-  Alcotest.(check (list string))
-    "the projection shows only the cli slot that can judge"
-    [ judging_client ]
-    (admitted_cli_slots lane);
-  Alcotest.(check (list string))
-    "the unusable cli slot is shown as dropped"
-    [ client_without_tools ]
-    (projected_strings lane "dropped_slots");
-  Alcotest.(check string)
-    "a lane with a usable slot stays ready"
-    "ready"
-    Yojson.Safe.Util.(lane |> member "configuration_state" |> to_string)
+  Alcotest.(check (option (list string)))
+    "the screens name the slots that can judge, and only those"
+    (Some [ judging_catalog_slot; judging_client ])
+    (walked_verifier_slots ())
 ;;
 
 (* The declared slots that cannot judge, of a lane where another one can. *)
@@ -1095,35 +1065,14 @@ let test_lane_with_no_judge_refuses_before_dispatch () =
        "the refusal names the slot that cannot judge"
        true
        (String_util.contains_substring detail client_without_tools));
-  let lane = verifier_lane_projection () in
-  Alcotest.(check (list string))
-    "no cli slot survives"
-    []
-    (admitted_cli_slots lane);
-  Alcotest.(check (list string))
-    "the declared slot is shown as dropped"
-    [ client_without_tools ]
-    (projected_strings lane "dropped_slots");
-  Alcotest.(check string)
-    "the lane reads as degraded"
-    "degraded"
-    Yojson.Safe.Util.(lane |> member "configuration_state" |> to_string);
-  Alcotest.(check bool)
-    "the projection says why"
-    true
-    (match Yojson.Safe.Util.(lane |> member "admission_error") with
-     | `String detail -> String_util.contains_substring detail client_without_tools
-     | `Null
-     | `Bool _
-     | `Int _
-     | `Float _
-     | `List _
-     | `Assoc _
-     | `Intlit _ -> false)
+  Alcotest.(check (option (list string)))
+    "the lane is still listed, with nobody to judge"
+    (Some [])
+    (walked_verifier_slots ())
 ;;
 
 (* The registry numbers every slot by its place in the DECLARED list, so a
-   catalog slot it rejected still occupies its position. A projection that
+   catalog slot it rejected still occupies its position. A reading that
    counted only the admitted ones would print a position that names a
    different line of runtime.toml than the boot report does. *)
 let test_positions_count_catalog_slots_the_registry_rejected () =
@@ -1144,11 +1093,10 @@ let test_positions_count_catalog_slots_the_registry_rejected () =
        rejection.Runtime.position
    | rejections ->
      Alcotest.failf "expected one rejection, got %d" (List.length rejections));
-  let lane = verifier_lane_projection () in
-  Alcotest.(check (list string))
-    "both the catalog slot the registry dropped and the cli slot that cannot judge"
-    [ "verifier-missing"; client_without_tools ]
-    (projected_strings lane "dropped_slots")
+  Alcotest.(check (option (list string)))
+    "neither the catalog slot the registry dropped nor the cli slot that cannot judge is named"
+    (Some [ judging_catalog_slot; judging_client ])
+    (walked_verifier_slots ())
 ;;
 
 (* 2026-09-02: an operator wrote an id the frozen catalog knew but the runtime

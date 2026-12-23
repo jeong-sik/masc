@@ -56,7 +56,6 @@ type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 export const TOPIC_READS: ReadsByName = {
   logs: [],
   runtime_probe: [],
-  attribution: [],
   keeper_row: ['pulse_keepers'],
   keeper_runtime_trace: [],
   keeper_sandbox: [],
@@ -130,13 +129,13 @@ export const DATASET_READS: ReadsByName = {
   keeper_costs: [],
   runtime_probe: [],
   runtime_metrics: [],
-  lanes: [],
   machine_live: [],
   memory_health: [],
   world_memory: [],
   play_seats: [],
   play_room: [],
   lane_addons: [],
+  lane_addon_declarations: [],
   browser_observation: [],
   patchbay: ['patchbay'],
 }

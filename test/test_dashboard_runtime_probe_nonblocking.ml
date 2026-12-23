@@ -1,7 +1,7 @@
 open Alcotest
 open Masc
 
-(* The runtime-probe route never runs a probe: the server's probe loop does.
+(* A read of the runtime probe never runs one: the server's probe loop does.
    A read serves the loop's latest value, or a warming-up envelope before the
    first probe lands.
 
@@ -34,52 +34,23 @@ let slow_runner () : Runtime_probe_view.probe =
   Unix.sleepf 3.0;
   marker_probe "slow-runner"
 
-(* Inspectors for the [http_json] response envelope (top-level fields wrapping
-   the [probe] value). *)
+(* The marker of the probe an envelope carries, to prove the cached value was
+   served as it is and not replaced by a placeholder. *)
+let probe_marker_of (envelope : Runtime_probe_view.envelope) =
+  match envelope.probe.observations with
+  | [ marker ] -> Some marker
+  | [] | _ :: _ :: _ -> None
 
-let probe_ok_of = function
-  | `Assoc fields ->
-    (match List.assoc_opt "probe" fields with
-     | Some (`Assoc inner) ->
-       (match List.assoc_opt "probe_ok" inner with
-        | Some (`Bool b) -> b
-        | _ -> true)
-     | _ -> true)
-  | _ -> true
-
-let cache_hit_of = function
-  | `Assoc fields ->
-    (match List.assoc_opt "cache_hit" fields with
-     | Some (`Bool b) -> b
-     | _ -> false)
-  | _ -> false
-
-let refresh_state_of = function
-  | `Assoc fields ->
-    (match List.assoc_opt "refresh_state" fields with
-     | Some (`String s) -> s
-     | _ -> "?")
-  | _ -> "?"
-
-(* Pull a marker string out of the [probe] field, to prove the cached value was
-   served verbatim (not replaced by a placeholder). *)
-let probe_marker_of = function
-  | `Assoc fields ->
-    (match List.assoc_opt "probe" fields with
-     | Some (`Assoc inner) ->
-       (match List.assoc_opt "observations" inner with
-        | Some (`List [ `String s ]) -> Some s
-        | _ -> None)
-     | _ -> None)
-  | _ -> None
-
-(* Inspectors for a bare probe value, used by the failure-envelope contract
-   test. *)
-
-let envelope_probe_ok (probe : Runtime_probe_view.probe) = probe.probe_ok
-
-let envelope_status (probe : Runtime_probe_view.probe) =
-  Runtime_probe_view.probe_status_to_string probe.status
+let refresh_state =
+  testable
+    (fun ppf state ->
+      Format.pp_print_string ppf
+        (match (state : Runtime_probe_view.refresh_state) with
+         | Refresh_fresh -> "fresh"
+         | Refresh_recent -> "recent"
+         | Refresh_served_stale -> "served_stale"
+         | Refresh_warming_up -> "warming_up"))
+    ( = )
 
 let reset_probe_seams () =
   Server_dashboard_http_runtime_info.clear_dashboard_runtime_probe_runner_for_tests ();
@@ -96,9 +67,9 @@ let test_failure_envelope_carries_unreachable_status () =
     Server_dashboard_http_runtime_info.dashboard_runtime_probe_failure_envelope_of_exn
       (Failure "simulated ollama timeout")
   in
-  check bool "failure envelope probe_ok false" false (envelope_probe_ok envelope);
-  check string "failure envelope status unreachable" "unreachable"
-    (envelope_status envelope)
+  check bool "failure envelope probe_ok false" false envelope.probe_ok;
+  check bool "failure envelope status unreachable" true
+    (envelope.status = Runtime_probe_view.Unreachable)
 
 (* Cold start: no cache value. The route must return a warming-up placeholder
    without ever invoking the (synchronous) runner. *)
@@ -107,13 +78,14 @@ let test_cold_start_returns_warming_up_without_probe () =
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_runner_for_tests
     slow_runner;
   slow_runner_invoked := 0;
-  let json =
-    Server_dashboard_http_runtime_info.dashboard_runtime_probe_http_json ()
+  let envelope =
+    Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ()
   in
   check int "slow runner never invoked on cold start" 0 !slow_runner_invoked;
-  check bool "warming-up envelope returned (probe_ok false)" false (probe_ok_of json);
-  check bool "cache_hit false on cold start" false (cache_hit_of json);
-  check string "refresh_state is warming_up" "warming_up" (refresh_state_of json);
+  check bool "warming-up envelope returned (probe_ok false)" false envelope.probe.probe_ok;
+  check bool "cache_hit false on cold start" false envelope.cache_hit;
+  check refresh_state "refresh_state is warming_up" Runtime_probe_view.Refresh_warming_up
+    envelope.refresh_state;
   reset_probe_seams ()
 
 (* force=1 with a stale cache value: the route serves the stale value at once
@@ -128,16 +100,17 @@ let test_force_with_stale_cache_serves_stale_without_probe () =
   (* Older than both the TTL (30s) and the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:stale_probe ~age_sec:100.0 ();
-  let json =
-    Server_dashboard_http_runtime_info.dashboard_runtime_probe_http_json
+  let envelope =
+    Server_dashboard_http_runtime_info.dashboard_runtime_probe_view
       ~force:true ()
   in
   check int "slow runner never invoked on force=1 stale" 0 !slow_runner_invoked;
-  check string "refresh_state is served_stale" "served_stale" (refresh_state_of json);
+  check refresh_state "refresh_state is served_stale" Runtime_probe_view.Refresh_served_stale
+    envelope.refresh_state;
   check bool "cache_hit false (value is stale, the loop was woken)" false
-    (cache_hit_of json);
+    envelope.cache_hit;
   check (option string) "stale value served verbatim" (Some "stale-cache-value")
-    (probe_marker_of json);
+    (probe_marker_of envelope);
   reset_probe_seams ()
 
 (* force=1 within the recent-value window: the recent value is served as a hit
@@ -152,16 +125,17 @@ let test_force_within_recent_window_serves_recent () =
   (* Within the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:recent_probe ~age_sec:1.0 ();
-  let json =
-    Server_dashboard_http_runtime_info.dashboard_runtime_probe_http_json
+  let envelope =
+    Server_dashboard_http_runtime_info.dashboard_runtime_probe_view
       ~force:true ()
   in
   check int "slow runner never invoked on force=1 recent" 0 !slow_runner_invoked;
-  check string "refresh_state is recent" "recent" (refresh_state_of json);
+  check refresh_state "refresh_state is recent" Runtime_probe_view.Refresh_recent
+    envelope.refresh_state;
   check bool "cache_hit true (recent value within force window)" true
-    (cache_hit_of json);
+    envelope.cache_hit;
   check (option string) "recent value served verbatim" (Some "recent-cache-value")
-    (probe_marker_of json);
+    (probe_marker_of envelope);
   reset_probe_seams ()
 
 (* A value younger than the TTL is served as a [fresh] hit, verbatim, and
@@ -175,21 +149,22 @@ let test_fresh_hit_serves_fresh_without_probe () =
   (* Within the cache TTL (30s) and outside the force window (10s). *)
   Server_dashboard_http_runtime_info.set_dashboard_runtime_probe_cache_for_tests
     ~probe:fresh_probe ~age_sec:20.0 ();
-  let json =
-    Server_dashboard_http_runtime_info.dashboard_runtime_probe_http_json ()
+  let envelope =
+    Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ()
   in
   check int "slow runner never invoked on a fresh hit" 0 !slow_runner_invoked;
-  check string "refresh_state is fresh" "fresh" (refresh_state_of json);
-  check bool "cache_hit true (value within TTL)" true (cache_hit_of json);
+  check refresh_state "refresh_state is fresh" Runtime_probe_view.Refresh_fresh
+    envelope.refresh_state;
+  check bool "cache_hit true (value within TTL)" true envelope.cache_hit;
   check (option string) "fresh value served verbatim" (Some "fresh-value")
-    (probe_marker_of json);
+    (probe_marker_of envelope);
   reset_probe_seams ()
 
 (* ---- Switch-bearing pins (#22067) -------------------------------------------
 
    The tests above run without an Eio server switch, so the branch that only
    exists under one stays unexercised there: the concurrent provider fan-out in
-   [dashboard_runtime_probe_payload_json_of_runtimes]. Each pin below installs
+   [dashboard_runtime_probe_of_runtimes]. Each pin below installs
    a switch as the server root switch (as the server boot path does) for the
    duration of one test and restores the previous Eio context afterwards, so
    the switch never leaks into the switch-less tests. *)
@@ -353,7 +328,7 @@ let test_switch_fanout_runs_providers_concurrently_in_order () =
   let runtimes = fanout_runtimes () in
   let trace = ref [] in
   let record event = trace := event :: !trace in
-  let json =
+  let probe =
     with_server_switch @@ fun _sw ->
     with_provider_http_get
       (fun ~url ~headers:_ ~timeout_sec:_ ->
@@ -369,7 +344,7 @@ let test_switch_fanout_runs_providers_concurrently_in_order () =
          else record ("unexpected:" ^ url);
          models_ok_response)
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            runtimes)
   in
   let trace = List.rev !trace in
@@ -380,15 +355,11 @@ let test_switch_fanout_runs_providers_concurrently_in_order () =
      check bool ("B probed while A was suspended: " ^ trace_text) true
        (b_start < a_end)
    | _ -> failf "missing probe events: %s" trace_text);
-  let providers = Yojson.Safe.Util.(member "providers" json |> to_list) in
   check (list string) "rows keep input order"
     (List.map (fun (rt : Runtime_instance.t) -> rt.id) runtimes)
-    (List.map
-       (fun row -> Yojson.Safe.Util.(member "runtime_id" row |> to_string))
-       providers);
-  check int "both providers reachable" 2
-    Yojson.Safe.Util.(member "summary" json |> member "reachable" |> to_int);
-  check bool "probe_ok" true Yojson.Safe.Util.(member "probe_ok" json |> to_bool)
+    (List.map (fun (row : Runtime_probe_view.provider) -> row.runtime_id) probe.providers);
+  check int "both providers reachable" 2 probe.summary.reachable;
+  check bool "probe_ok" true probe.probe_ok
 
 (* Fan-out isolation (the M1 fix): a non-Cancel exception from one provider
    probe must surface at the fan-out call site and must NOT fail the server
@@ -420,7 +391,7 @@ let test_switch_fanout_raise_does_not_fail_root_switch () =
            else models_ok_response)
         (fun () ->
            match
-             Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+             Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
                runtimes
            with
            | _ -> "returned"
@@ -477,7 +448,7 @@ let test_model_lists_are_counted_on_the_pool () =
     Eio_context.set_switch sw;
     Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
     let before = pool_jobs_named "dashboard_runtime_model_count_of_body" in
-    let json =
+    let probe =
       with_provider_http_get
         (fun ~url ~headers:_ ~timeout_sec:_ ->
            Ok
@@ -487,12 +458,10 @@ let test_model_lists_are_counted_on_the_pool () =
                then {|{"data":[{"id":"a"},{"id":"b"}]}|}
                else {|{"data":[{"id":"c"}]}|} ))
         (fun () ->
-           Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+           Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
              runtimes)
     in
-    ( Yojson.Safe.Util.(
-        member "providers" json |> to_list
-        |> List.map (fun row -> member "model_count" row |> to_int_option))
+    ( List.map (fun (row : Runtime_probe_view.provider) -> row.model_count) probe.providers
     , pool_jobs_named "dashboard_runtime_model_count_of_body" - before )
   in
   check (list (option int)) "each provider's models are counted" [ Some 2; Some 1 ] counts;

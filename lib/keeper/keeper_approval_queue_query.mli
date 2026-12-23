@@ -8,9 +8,8 @@
     for it. [list_pending_entries_with_read_errors_for_workspace] and
     [list_pending_entries_for_workspace] return parts of that snapshot,
     [list_pending_dashboard_json_for_workspace] renders its entries as JSON
-    with their masked input, [list_pending_decider_json_for_workspace] adds
-    the original, and [pending_count_for_keeper_in_workspace] counts the
-    entries of one keeper.
+    with their masked input, and [pending_count_for_keeper_in_workspace]
+    counts the entries of one keeper.
     [get_pending_entry_for_workspace] returns one pending entry of a
     workspace, or [None] when the id is unknown or belongs to another
     workspace. [observe_waiting_request] returns the entry that a waiting
@@ -44,13 +43,6 @@ val list_pending_dashboard_json_for_workspace :
   base_path:string -> (Yojson.Safe.t list, storage_error) result
 (** The rows hold the input as the server masks it, for any reader of the
     Keeper: a Keeper status, a config page. *)
-
-val list_pending_decider_json_for_workspace :
-  decides:(string -> bool) ->
-  base_path:string ->
-  (Yojson.Safe.t list, storage_error) result
-(** The same rows with the original input beside a masked one, for the Keepers
-    whose requests the caller may decide. *)
 
 val pending_count_for_keeper_in_workspace :
   base_path:string -> keeper_name:string -> (int, storage_error) result

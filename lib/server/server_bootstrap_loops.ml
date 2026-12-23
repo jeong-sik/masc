@@ -1479,15 +1479,6 @@ let () =
     | _ -> None)
 ;;
 
-let install_workspace_message_mutation_invalidation ~sw =
-  let callback config ~request_id:_ ~mention_delivery:_ =
-    Dashboard_workspace.invalidate config
-  in
-  let previous = Atomic.exchange Workspace_hooks.on_workspace_message_mutation_fn callback in
-  Eio.Switch.on_release sw (fun () ->
-    ignore (Atomic.compare_and_set Workspace_hooks.on_workspace_message_mutation_fn callback previous))
-;;
-
 type autoboot_stop_reason =
   | Boot_excluded of Keeper_runtime.autoboot_exclusion_reason
   | Boot_meta_permanent of Keeper_runtime.boot_meta_failure_cause
@@ -1860,7 +1851,6 @@ let start_keeper_loops_owned
   register_lane_fleet_backend ();
   Atomic.set Workspace_hooks.confirm_workspace_mention_fn confirm_workspace_mention;
   Workspace_broadcast.set_on_broadcast_mention broadcast_mention_handler;
-  install_workspace_message_mutation_invalidation ~sw;
   let workspace_config = Mcp_server.workspace_config state in
   fork_logged_fiber
     ~sw
@@ -2355,10 +2345,6 @@ let start_keeper_loops
 module For_testing = struct
   include Projection_for_testing
 
-  let install_workspace_message_mutation_invalidation =
-    install_workspace_message_mutation_invalidation
-  ;;
-
   type nonrec keeper_loops_start_ownership = keeper_loops_start_ownership
 
   let reset_keeper_persistence_lifecycle () = Atomic.set persistence_lifecycle Idle
@@ -2373,7 +2359,6 @@ module For_testing = struct
   let classify_start_keepalive_outcome = classify_start_keepalive_outcome
   let run_autoboot_retry_loop = run_autoboot_retry_loop
 end
-
 
 (* Background maintenance loops
    extracted to [Server_bootstrap_maintenance] (godfile decomp). *)

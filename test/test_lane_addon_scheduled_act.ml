@@ -99,11 +99,10 @@ let await clock predicate =
   let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
 
 let live_instance config =
-  let inventory = Runtime.inventory ~config in
   List.find_map (fun (instance : Runtime.inventory_instance) ->
-    match instance.presence, instance.configuration with
-    | Runtime.Live, Some owner when String.equal owner.id "quiz" -> Some instance.instance_id
-    | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None) inventory.instances
+    match instance.configuration with
+    | Some owner when String.equal owner.id "quiz" -> Some instance.instance_id
+    | Some _ | None -> None) (Runtime.live_instances ~config)
 
 let operator : Schedule_domain.actor = { id = "operator"; kind = Schedule_domain.Human_operator; display_name = None }
 

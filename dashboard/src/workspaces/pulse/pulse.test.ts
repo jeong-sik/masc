@@ -1200,18 +1200,15 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataKeepersQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataShellQuery')).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataBoardPostsQuery')).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataKeeperCostsQuery')).toBe(true)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataWorldMemoryQuery')).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataRuntimeMetricsQuery')).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
     expect(requestedUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.includes('/api/v1/runtime/accounts'))).toBe(false)
-    expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u) || u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(requestedUrls.some((u) => isProviderUsageHistoryGqlUrl(u))).toBe(false)
     const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
     expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
   })
@@ -1888,7 +1885,6 @@ describe('PulseWorkspace DOM Integration', () => {
     }))
 
     await loadPulseBundle('manual')
-    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     const bundle = readPulseBundle()
     expect(bundle.runtimeMetrics24h).toMatchObject({
@@ -2161,8 +2157,6 @@ describe('PulseWorkspace DOM Integration', () => {
     }))
 
     await loadPulseBundle('manual')
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataShellQuery')).toBe(true)
     expect(requestedUrls.some((u) => graphqlOperation(u) === 'PulseDataBoardPostsQuery')).toBe(true)

@@ -21,16 +21,6 @@ let to_id = function
 let of_id id = List.find_opt (fun lane -> String.equal (to_id lane) id) all
 let equal (left : t) (right : t) = left = right
 
-let label = function
-  | Librarian -> "Librarian"
-  | Hitl_auto_judge -> "HITL Auto Judge"
-  | Board_attention -> "Board Attention"
-  | Verifier -> "Verifier"
-  | Candle_appraiser -> "Candle Appraiser"
-  | Librarian_memory -> "Librarian Memory"
-  | Workspace_memory_curator -> "Workspace Memory Curator"
-;;
-
 let keeps_run_records = function
   | Librarian
   | Hitl_auto_judge

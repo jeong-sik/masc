@@ -730,8 +730,6 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Keeper_registry.install_state_change_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry_broadcast.install_before_composite_changed
     Server_dashboard_http_keeper_api_types.invalidate_keeper_composite_cache;
-  Keeper_gate_broadcast.install_before_gate_changed
-    Server_dashboard_http.invalidate_gate_snapshots;
   Server_schedule_invalidation.start ~sw ~mono_clock;
   Server_runtime_assignment_broadcast.install ~sw;
   Server_runtime_config_broadcast.install ~sw;
@@ -757,7 +755,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Workspace_dataset_event.install_store_observers
     ~before_backlog_announce:(fun ~base_path:_ ~committed_tasks_dir:_ ->
       Server_dashboard_http_core_cache.invalidate_planning_projections ()) ();
-  Lane_inventory.install ();
+  Lane_subscription_wake.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();
   Server_rocq_source_events.start ~sw ~mono_clock;

@@ -875,7 +875,6 @@ let task_of_yojson json =
     | _, _, _, Error error -> Error error
   with e -> Error (Printexc.to_string e)
 
-
 (** Message - broadcast or direct *)
 type message_mention_delivery =
   | Mention_passive
@@ -883,12 +882,6 @@ type message_mention_delivery =
   | Mention_accepted
   | Mention_rejected
 [@@deriving yojson, show]
-
-let message_mention_delivery_to_string = function
-  | Mention_passive -> "passive"
-  | Mention_pending -> "pending"
-  | Mention_accepted -> "accepted"
-  | Mention_rejected -> "rejected"
 
 (* The kinds of message this codebase writes. [message.msg_type] stays the
    string on disk, so a row written by another build still decodes; read it
@@ -1368,7 +1361,6 @@ let backlog_of_yojson = function
       (Printf.sprintf
          "backlog must be an object, got %s"
          (Yojson.Safe.to_string other))
-
 
 (** SSE Session info (for tracking connected agents) *)
 type sse_session = {

@@ -1929,15 +1929,23 @@ let with_dashboard_probe_http_get hook f =
       Server_dashboard_http_runtime_info.clear_dashboard_runtime_provider_http_get_for_tests ())
     f
 
-let first_provider_probe json =
-  match Yojson.Safe.Util.(member "providers" json |> to_list) with
+let first_provider_probe (probe : Runtime_probe_view.probe) =
+  match probe.providers with
   | provider :: _ -> provider
   | [] -> fail "expected at least one provider probe"
+
+let answered (row : Runtime_probe_view.provider) =
+  Runtime_probe_view.provider_reachable row = Some true
+
+(* The marshalled bytes hold every string the probe carries, whatever field it
+   is in, so a text absent here is in no field a reader could serve. *)
+let probe_mentions (probe : Runtime_probe_view.probe) text =
+  String_util.contains_substring (Marshal.to_string probe []) text
 
 let dashboard_probe_missing_auth_calls = ref 0
 
 let assert_dashboard_runtime_probe_reachable runtime =
-  let reachable_json =
+  let probe =
     with_dashboard_probe_http_get
       (fun ~url ~headers ~timeout_sec:_ ->
          check string "models probe URL"
@@ -1954,23 +1962,15 @@ let assert_dashboard_runtime_probe_reachable runtime =
            , [ "content-type", "application/json" ]
            , {|{"data":[{"id":"qwen"}]}|} ))
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen" [ runtime ])
   in
-  let reachable_provider = first_provider_probe reachable_json in
-  check string "provider status" "reachable"
-    Yojson.Safe.Util.(member "status" reachable_provider |> to_string);
-  check int "http status" 200
-    Yojson.Safe.Util.(member "http_status" reachable_provider |> to_int);
-  check int "model count" 1
-    Yojson.Safe.Util.(member "model_count" reachable_provider |> to_int);
-  let () =
-    check bool "payload redacts inline token" false
-      (String_util.contains_substring
-         (Yojson.Safe.to_string reachable_json)
-         "rp-test-token")
-  in
-  ()
+  let row = first_provider_probe probe in
+  check bool "the provider answered" true (row.status = Runtime_probe_view.Reachable);
+  check (option int) "http status" (Some 200) row.http_status;
+  check (option int) "model count" (Some 1) row.model_count;
+  check bool "the probe names the model it read" true (probe_mentions probe "qwen");
+  check bool "the probe redacts the inline token" false (probe_mentions probe "rp-test-token")
 
 let assert_dashboard_runtime_probe_missing_auth ~env_key runtime =
   dashboard_probe_missing_auth_calls := 0;
@@ -1978,30 +1978,24 @@ let assert_dashboard_runtime_probe_missing_auth ~env_key runtime =
     (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
        incr dashboard_probe_missing_auth_calls;
        Ok (200, [], {|{"data":[]}|}));
-  let json =
+  let probe =
     Fun.protect
       ~finally:(fun () ->
         Server_dashboard_http_runtime_info.clear_dashboard_runtime_provider_http_get_for_tests ())
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen" [ runtime ])
   in
-  let provider = first_provider_probe json in
+  let row = first_provider_probe probe in
   check int "missing auth does not execute HTTP" 0
     !dashboard_probe_missing_auth_calls;
-  check string "provider status" "missing_auth"
-    (Yojson.Safe.Util.(member "status" provider |> to_string));
-  check string "credential kind" "env"
-    (Yojson.Safe.Util.(member "auth_kind" provider |> to_string));
-  check bool "payload redacts missing environment credential name" false
-    (String_util.contains_substring (Yojson.Safe.to_string json) env_key);
-  check bool "provider not reachable" false
-    (Yojson.Safe.Util.(member "reachable" provider |> to_bool));
-  let () =
-    check bool "probe not ok" false
-      (Yojson.Safe.Util.(member "probe_ok" json |> to_bool))
-  in
-  ()
+  check bool "the credential is what is missing" true
+    (row.status = Runtime_probe_view.Missing_auth);
+  check string "credential kind" "env" row.auth_kind;
+  check bool "the probe redacts the missing environment credential's name" false
+    (probe_mentions probe env_key);
+  check bool "provider not reachable" false (answered row);
+  check bool "probe not ok" false probe.probe_ok
 
 let assert_dashboard_runtime_probe_redacts_url_credentials () =
   let provider =
@@ -2012,19 +2006,17 @@ let assert_dashboard_runtime_probe_redacts_url_credentials () =
     }
   in
   let runtime = runtime_or_fail ~provider () in
-  let json =
+  let probe =
     with_dashboard_probe_http_get
       (fun ~url:_ ~headers:_ ~timeout_sec:_ -> Ok (200, [], {|{"data":[]}|}))
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen" [ runtime ])
   in
-  let provider = first_provider_probe json in
-  check bool "payload redacts URL secrets" false
-    (String_util.contains_substring (Yojson.Safe.to_string provider) "secret");
-  check string "redacted endpoint URL"
-    "https://example-runpod.proxy.runpod.net/v1"
-    (Yojson.Safe.Util.(member "endpoint_url" provider |> to_string))
+  check bool "the probe redacts URL secrets" false (probe_mentions probe "secret");
+  check (option string) "redacted endpoint URL"
+    (Some "https://example-runpod.proxy.runpod.net/v1")
+    (first_provider_probe probe).endpoint_url
 
 let test_dashboard_runtime_probe_reachability_contracts () =
   let runtime = runtime_or_fail () in
@@ -2053,7 +2045,7 @@ let test_dashboard_runtime_probe_uses_declared_healthcheck () =
         }
       in
       let runtime = runtime_or_fail ~provider () in
-      let json =
+      let probe =
         with_dashboard_probe_http_get
           (fun ~url ~headers ~timeout_sec:_ ->
              check string "probe uses the declared healthcheck" expected_url url;
@@ -2062,14 +2054,12 @@ let test_dashboard_runtime_probe_uses_declared_healthcheck () =
                (normalized_header_value "authorization" headers);
              Ok (200, [], {|{"data":[{"id":"gpt"}]}|}))
           (fun () ->
-             Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+             Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
                [ runtime ])
       in
-      let open Yojson.Safe.Util in
-      let row = first_provider_probe json in
-      check bool "metadata GET reached the provider" true
-        (row |> member "reachable" |> to_bool);
-      check int "reads the model list" 1 (row |> member "model_count" |> to_int))
+      let row = first_provider_probe probe in
+      check bool "metadata GET reached the provider" true (answered row);
+      check (option int) "reads the model list" (Some 1) row.model_count)
     [ ( "https://api.openai.com"
       , Runtime_schema.healthcheck_path "/v1/models"
       , "https://api.openai.com/v1/models" )
@@ -2103,7 +2093,7 @@ let test_dashboard_runtime_probe_auth_header_follows_provider_kind () =
     }
   in
   let runtime = runtime_or_fail ~provider () in
-  let json =
+  let probe =
     with_dashboard_probe_http_get
       (fun ~url ~headers ~timeout_sec:_ ->
          check bool "models probe URL" true
@@ -2114,14 +2104,12 @@ let test_dashboard_runtime_probe_auth_header_follows_provider_kind () =
            (normalized_header_value "authorization" headers);
          Ok (200, [ "content-type", "application/json" ], {|{"models":[{"name":"m"}]}|}))
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen" [ runtime ])
   in
-  let provider = first_provider_probe json in
-  check string "provider status" "reachable"
-    Yojson.Safe.Util.(member "status" provider |> to_string);
-  check int "model count" 1
-    Yojson.Safe.Util.(member "model_count" provider |> to_int)
+  let row = first_provider_probe probe in
+  check bool "the provider answered" true (row.status = Runtime_probe_view.Reachable);
+  check (option int) "model count" (Some 1) row.model_count
 
 let test_dashboard_runtime_probe_uses_messages_model_list () =
   let fixture = kimi_runtime_config_or_fail () in
@@ -2138,7 +2126,7 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
           failf "expected a Messages runtime: %s"
             (Runtime_config_error.string_of_drop_reason reason)
       in
-      let json =
+      let probe =
         with_dashboard_probe_http_get
           (fun ~url ~headers ~timeout_sec:_ ->
             let uri = Uri.of_string url in
@@ -2154,12 +2142,10 @@ let test_dashboard_runtime_probe_uses_messages_model_list () =
               (normalized_header_value "anthropic-version" headers);
             Ok (200, [], {|{"data":[{"id":"kimi-for-coding"}]}|}))
           (fun () ->
-            Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+            Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
               ~default_id:"kimi.kimi-for-coding" [ runtime ])
       in
-      let open Yojson.Safe.Util in
-      check string "model list probe status" "reachable"
-        (first_provider_probe json |> member "status" |> to_string))
+      check bool "the model list answered" true (answered (first_provider_probe probe)))
     [ "https://example.invalid/kimi", None
     ; "https://example.invalid/kimi/v1/", None
     ; "https://example.invalid/kimi/v1//", None
@@ -2195,25 +2181,26 @@ let test_dashboard_runtime_probe_vertex_is_a_stated_skip () =
   in
   let runtime = runtime_or_fail ~provider () in
   let calls = ref 0 in
-  let json =
+  let probe =
     with_dashboard_probe_http_get
       (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
          incr calls;
          Ok (200, [], "{}"))
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen" [ runtime ])
   in
-  let provider = first_provider_probe json in
+  let row = first_provider_probe probe in
   check int "no HTTP request is made without a credential to send" 0 !calls;
-  check string "provider status" "skipped_native_auth"
-    Yojson.Safe.Util.(member "status" provider |> to_string);
-  check bool "reachable is unknown, not false" true
-    (Yojson.Safe.Util.(member "reachable" provider) = `Null);
+  check bool "the skip is stated" true
+    (row.status = Runtime_probe_view.Skipped_native_auth);
+  check (option bool) "reachable is unknown, not false" None
+    (Runtime_probe_view.provider_reachable row);
   check bool "the error names the credential, not codex-app-server" true
-    (String_util.contains_substring
-       Yojson.Safe.Util.(member "error" provider |> to_string)
-       "Application Default Credentials")
+    (Option.fold ~none:false
+       ~some:(fun error ->
+         String_util.contains_substring error "Application Default Credentials")
+       row.error)
 
 let test_dashboard_runtime_probe_groups_models_by_provider () =
   let second_model =
@@ -2246,23 +2233,21 @@ let test_dashboard_runtime_probe_groups_models_by_provider () =
       failf "expected grouped runtime to materialize: %s" (Runtime_config_error.string_of_drop_reason reason)
   in
   let calls = ref 0 in
-  let json =
+  let probe =
     with_dashboard_probe_http_get
       (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
          incr calls;
          Ok (200, [ "content-type", "application/json" ], {|{"data":[]}|}))
       (fun () ->
-         Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+         Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
            ~default_id:"runpod_mtp.qwen"
            [ runtime runpod_binding; runtime second_binding ])
   in
   check int "one provider metadata request" 1 !calls;
-  let providers = Yojson.Safe.Util.(member "providers" json |> to_list) in
   check (list string) "runtime rows preserved"
     [ "runpod_mtp.qwen"; "runpod_mtp.qwen-2" ]
-    (List.map Yojson.Safe.Util.(fun row -> member "runtime_id" row |> to_string) providers);
-  check int "reachable runtime projections" 2
-    Yojson.Safe.Util.(member "summary" json |> member "reachable" |> to_int)
+    (List.map (fun (row : Runtime_probe_view.provider) -> row.runtime_id) probe.providers);
+  check int "reachable runtime projections" 2 probe.summary.reachable
 
 (* #52969: a capture that never saw a provider request classifies the failure
    as undispatched, so no execution capture can be claimed for it. *)
@@ -4081,7 +4066,7 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
 let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_required ?auth_present
     ~authorization runtime =
   let calls = ref 0 in
-  let json = with_dashboard_probe_http_get
+  let probe = with_dashboard_probe_http_get
     (fun ~url:_ ~headers ~timeout_sec:_ ->
       incr calls;
       check bool "probe uses the retained runtime's selected credential" true
@@ -4089,28 +4074,22 @@ let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_requi
           (normalized_header_value "authorization" headers));
       Ok (200, ["content-type","application/json"], {|{"data":[]}|}))
     (fun () ->
-      Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+      Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
         [runtime]) in
   check int "one selected-account metadata request" 1 !calls;
-  let probe = first_provider_probe json in
-  check string "selected runtime probe reaches the provider" "reachable"
-    Yojson.Safe.Util.(member "status" probe |> to_string);
+  let row = first_provider_probe probe in
+  check bool "selected runtime probe reaches the provider" true (answered row);
   Option.iter (fun expected -> check string "auth kind names the declared kind"
-    expected Yojson.Safe.Util.(member "auth_kind" probe |> to_string)) declared_auth_kind;
+    expected row.auth_kind) declared_auth_kind;
   (* A member reads the probe rows: where the credential lives is an admin
      read (RFC operator-quota-under-accounts §4.2). *)
   Option.iter (fun name ->
-    let text = Yojson.Safe.to_string json in
-    let found =
-      let n = String.length name and m = String.length text in
-      let rec at i = i + n <= m && (String.equal (String.sub text i n) name || at (i + 1)) in
-      n > 0 && at 0
-    in
-    check bool "the probe row never says where the credential lives" false found) hidden;
+    check bool "the probe never says where the credential lives" false
+      (probe_mentions probe name)) hidden;
   Option.iter (fun expected -> check bool "probe projects its selected requirement"
-    expected Yojson.Safe.Util.(member "credential_required" probe |> to_bool)) credential_required;
+    expected row.credential_required) credential_required;
   Option.iter (fun expected -> check bool "auth presence describes selected request headers"
-    expected Yojson.Safe.Util.(member "auth_present" probe |> to_bool)) auth_present
+    expected row.auth_present) auth_present
 
 let test_dashboard_probe_keeps_selected_env ~replacement () =
   let env_key = "MASC_TEST_SELECTED_PROBE_KEY_D8A3" in
@@ -4153,16 +4132,15 @@ let test_dashboard_probe_respects_selected_requirement () =
   with_snapshot_auth_catalog Snapshot_api_key (fun () ->
     let runtime = snapshot_auth_runtime () in
     let calls = ref 0 in
-    let json = with_dashboard_probe_http_get
+    let probe = with_dashboard_probe_http_get
       (fun ~url:_ ~headers:_ ~timeout_sec:_ -> incr calls; Ok (200, [], {|{"data":[]}|}))
-      (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+      (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
         [runtime]) in
     check int "missing selected credential refuses before HTTP" 0 !calls;
-    let probe = first_provider_probe json in
-    check string "probe reports selected missing authentication" "missing_auth"
-      Yojson.Safe.Util.(member "status" probe |> to_string);
-    check bool "requirement comes from selected admission" true
-      Yojson.Safe.Util.(member "credential_required" probe |> to_bool))
+    let row = first_provider_probe probe in
+    check bool "probe reports selected missing authentication" true
+      (row.status = Runtime_probe_view.Missing_auth);
+    check bool "requirement comes from selected admission" true row.credential_required)
 
 let test_dashboard_probe_refuses_missing_selection () =
   let runtime = runtime_or_fail () in
@@ -4170,13 +4148,13 @@ let test_dashboard_probe_refuses_missing_selection () =
   check bool "negative control retains a nonempty selected key" false
     (Llm_provider.Secret.is_empty config.api_key);
   let calls = ref 0 in
-  let json = with_dashboard_probe_http_get
+  let probe = with_dashboard_probe_http_get
     (fun ~url:_ ~headers:_ ~timeout_sec:_ -> incr calls; Ok (200, [], {|{"data":[]}|}))
-    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
       [{runtime with credential_admission=None}]) in
   check int "missing authority refuses before sending even a nonempty key" 0 !calls;
-  check string "missing authority cannot report a reachable account" "missing_auth"
-    Yojson.Safe.Util.(member "status" (first_provider_probe json) |> to_string)
+  check bool "missing authority cannot report a reachable account" true
+    ((first_provider_probe probe).status = Runtime_probe_view.Missing_auth)
 
 let test_dashboard_probe_uses_selected_header_fields () =
   let provider = {runpod_provider with protocol="gemini-http";
@@ -4188,7 +4166,7 @@ let test_dashboard_probe_uses_selected_header_fields () =
   let runtime = {runtime with
     execution=Runtime_execution.Agent_core (Runtime_account_access.seal_api config)} in
   let calls = ref 0 in
-  let json = with_dashboard_probe_http_get
+  let probe = with_dashboard_probe_http_get
     (fun ~url:_ ~headers ~timeout_sec:_ ->
       incr calls;
       check bool "selected scheme overrides the codec's default auth header" true
@@ -4202,11 +4180,11 @@ let test_dashboard_probe_uses_selected_header_fields () =
       check bool "old declaration headers do not replace the selected fields" true
         (Option.is_none (normalized_header_value "x-declared" headers));
       Ok (200, [], {|{"data":[]}|}))
-    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_payload_json_of_runtimes
+    (fun () -> Server_dashboard_http_runtime_info.dashboard_runtime_probe_of_runtimes
       [runtime]) in
   check int "selected header fields produce one request" 1 !calls;
-  check string "selected static auth scheme reaches the provider" "reachable"
-    Yojson.Safe.Util.(member "status" (first_provider_probe json) |> to_string)
+  check bool "selected static auth scheme reaches the provider" true
+    (answered (first_provider_probe probe))
 
 let test_dashboard_probe_preserves_unrequired_selection ~auth () =
   with_snapshot_auth_catalog auth (fun () ->

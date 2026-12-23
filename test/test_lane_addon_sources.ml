@@ -711,29 +711,6 @@ let test_misc_tools_name_the_source_they_move () =
   check string "a web search is a plain completion" "tool"
     (activity Tool_schemas_misc.Misc_web_search)
 
-(* What a built-in lane offers a binding and what [parse] accepts come from one
-   match. *)
-let test_built_in_lanes_offer_what_parse_accepts () =
-  let offers builtin = List.map Sources.kind_to_string (Sources.offers builtin) in
-  check (Alcotest.list string) "the live browser offers its document" [ "browser_document" ]
-    (offers (Masc.Lane_id.Browser Browser_lane.Lane_name.Live));
-  check (Alcotest.list string) "MSX offers its capture" [ "msx_capture" ]
-    (offers (Masc.Lane_id.Machine Masc.Machine_lane.Msx));
-  check (Alcotest.list string) "DOS offers its capture" [ "dos_capture" ]
-    (offers (Masc.Lane_id.Machine Masc.Machine_lane.Dos));
-  List.iter
-    (fun lane ->
-       check (Alcotest.list string) (Standalone_lane.to_id lane ^ " offers no source") []
-         (offers (Masc.Lane_id.Exact lane)))
-    Standalone_lane.all;
-  let document lane =
-    binding [`Assoc ["source_id",`String "page";"kind",`String "browser_document";
-      "installation_id",`String "browser-ego";
-      "lane",`String (Browser_lane.Lane_name.to_wire lane);"client_id",`String live_client;"tab_id",`Int 1;
-      "target_id",`String "project";"environment",`String "preview";"request_id",`String "capture"]] in
-  check bool "a live document source with its client is accepted" true
-    (Result.is_ok (Sources.parse (document Browser_lane.Lane_name.Live)))
-
 let () = run "Lane source provenance" ["acquisition", [
   test_case "machine sources require a current attached worker" `Quick test_machine_source_requires_current_worker;
   test_case "a PNG blob is a .png file named lane-png" `Quick test_png_blob_is_a_png_file;
@@ -752,5 +729,4 @@ let () = run "Lane source provenance" ["acquisition", [
   test_case "browser actual identity and unknown coverage" `Quick test_browser_identity_and_unknown_coverage;
   test_case "browser refusals leave the source unavailable" `Quick test_browser_refusals_leave_the_source_unavailable;
   test_case "a live document from another client is refused" `Quick test_live_document_from_another_client_is_refused;
-  test_case "misc tools name the source they move" `Quick test_misc_tools_name_the_source_they_move;
-  test_case "built-in lanes offer what parse accepts" `Quick test_built_in_lanes_offer_what_parse_accepts]]
+  test_case "misc tools name the source they move" `Quick test_misc_tools_name_the_source_they_move]]

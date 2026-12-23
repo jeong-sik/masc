@@ -478,9 +478,6 @@ Keeper 대화와 세션 수신함에 복사하지 않습니다. 전원 공지에
 MCP 리소스에서도 `masc://messages?posted_only=true`로 같은 글을 읽을 수 있습니다.
 텍스트는 `since_seq`를 주면 다음 글부터 순서대로 보여 줍니다.
 `masc://messages.json?posted_only=true`는 지정한 순번 이후의 최신 글부터 보여 줍니다.
-대시보드 API는 `GET /api/v1/dashboard/workspace?posted_only=true&limit=10`으로
-최근 공지 10건을 시간순으로 보여 줍니다. 멘션 받은편지함에도 이 범위를 적용합니다.
-작업 기록까지 함께 읽으려면 필터를 생략하세요.
 
 ### `group` 은 그룹 id 이며 보드 라우팅이 아닙니다
 

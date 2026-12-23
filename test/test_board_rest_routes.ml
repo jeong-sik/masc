@@ -2158,12 +2158,11 @@ let test_direct_board_http_readership_and_cache () =
   let open Masc in
   with_authenticated_activity_router
     ~prefix:"board-direct-http-"
-  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw ~clock ~router ~admin_actor ~admin_get ~admin_post:_ ~worker:recipient ~worker_actor ->
+  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get ~admin_post:_ ~worker:recipient ~worker_actor ->
   let recipient_lookup = Recipient_lookup.make (fun candidate ->
     Ok (Result.to_option
       (Board.Agent_id.parse (Recipient_lookup.Candidate.to_string candidate)))) in
   with_board_store ~recipient_lookup ~base_path @@ fun () ->
-  let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock router in
   let outsider =
     admit_extra_worker_pat
       fx
@@ -2211,12 +2210,6 @@ let test_direct_board_http_readership_and_cache () =
   check int "non-reader detail is absent" 404 status;
   let status, _ = get recipient ("/api/v1/board/" ^ post_id) in
   check int "recipient detail exists" 200 status;
-  let _, operator_dashboard = get admin_get "/api/v1/dashboard/board?sort_by=recent" in
-  check int "Admin dashboard excludes a Direct post addressed to someone else" 1
-    (List.length (page_titles operator_dashboard));
-  let _, outsider_dashboard = get outsider "/api/v1/dashboard/board?sort_by=recent" in
-  check (list string) "dashboard cache is separated by reader"
-    ["public older post"] (page_titles outsider_dashboard);
   let open Yojson.Safe.Util in
   let hearth_names json = json |> member "hearths" |> to_list
       |> List.map (fun row -> row |> member "name" |> to_string)
@@ -2244,8 +2237,6 @@ let test_direct_board_http_readership_and_cache () =
   check (list string) "recipient's hearth cache retains the Direct hearth"
     ["operator own private post"; "private latest post"; "public older post"]
     (hearth_names recipient_hearths);
-  check int "dashboard total excludes unreadable posts" 1
-    (outsider_dashboard |> member "total" |> to_int);
   let status, _ = dispatch_json ~router ~headers:outsider
       ~path:"/api/v1/tools/masc_board_comment" ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc ["post_id", `String post_id;

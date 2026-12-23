@@ -216,8 +216,6 @@ module For_testing : sig
       message. Failure to resolve a name never widens the audience.
       A workspace-only notice has no Keeper recipients. *)
 
-  val install_workspace_message_mutation_invalidation : sw:Eio.Switch.t -> unit
-
   val reset_keeper_persistence_lifecycle : unit -> unit
 
   val prepared_base_paths : prepared_keeper_persistence -> string * string

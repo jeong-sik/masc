@@ -15,19 +15,6 @@ let run_kind_label = function
   | Goal_verification -> "goal_verification"
 ;;
 
-let run_kind_of_string value =
-  match
-    List.find_opt
-      (fun kind -> String.equal (run_kind_label kind) value)
-      all_of_run_kind
-  with
-  | Some kind -> Ok kind
-  | None ->
-    Error (Printf.sprintf
-      "unknown standalone run kind %S; expected exact_output, task_verification, or goal_verification"
-      value)
-;;
-
 (* The run list's [status] query. Only [running] exists: the Quotas now tab
    asks for the runs still open, and a client that filtered one page of
    recent runs would lose a long run behind newer ones (Quotas RFC D13). *)
@@ -36,11 +23,6 @@ type status_filter = Running_only
 
 let status_filter_label = function
   | Running_only -> "running"
-;;
-
-let status_filter_of_string = function
-  | "running" -> Ok Running_only
-  | value -> Error (Printf.sprintf "unknown run status %S; expected running" value)
 ;;
 
 let kind_of = function
@@ -82,19 +64,6 @@ let started_at_of = function
   | Exact_run run -> run.Exact_lane_run_registry.started_at
   | Task_verification_run run -> run.Verification_run_registry.started_at
   | Goal_verification_run run -> run.Goal_verification_run_registry.started_at
-;;
-
-let goal_reviews () =
-  Goal_verification_run_registry.list_runs (Goal_verification_run_registry.global ())
-  |> List.filter_map (function
-    | Goal_verification_run_registry.Review run -> Some run
-    | Goal_verification_run_registry.Scan_skipped _ -> None)
-;;
-
-let registered () =
-  ( Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ())
-  , Verification_run_registry.list_runs (Verification_run_registry.global ())
-  , goal_reviews () )
 ;;
 
 let of_registries ~exact_runs ~verification_runs ~goal_verification_runs =
@@ -300,20 +269,6 @@ let lookup_with ~run_id ~exact_runs ~verification_runs ~goal_verification_runs =
   | _ :: _ :: _ -> Lookup_ambiguous
 ;;
 
-let lookup ~run_id =
-  let exact_runs =
-    match Exact_lane_run_registry.get (Exact_lane_run_registry.global ()) ~run_id with
-    | Some run -> [ run ]
-    | None -> []
-  in
-  lookup_with
-    ~run_id
-    ~exact_runs
-    ~verification_runs:
-      (Verification_run_registry.list_runs (Verification_run_registry.global ()))
-    ~goal_verification_runs:(goal_reviews ())
-;;
-
 type payload =
   { input_json : Yojson.Safe.t
   ; output_json : Yojson.Safe.t option
@@ -390,23 +345,4 @@ let payload_of = function
     ; input_availability = Exact_lane_run_registry.Available
     ; output_availability
     }
-;;
-
-let rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs =
-  (select_page
-     ~limit
-     ~before:None
-     ~lane:None
-     ~run_kind:None
-     ~status:None
-     ~exact_runs
-     ~verification_runs
-     ~goal_verification_runs)
-    .runs
-  |> List.map row
-;;
-
-let rows ~limit =
-  let exact_runs, verification_runs, goal_verification_runs = registered () in
-  rows_with ~limit ~exact_runs ~verification_runs ~goal_verification_runs
 ;;

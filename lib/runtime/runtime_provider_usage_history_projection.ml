@@ -692,33 +692,3 @@ let project_response ~days t =
   ; reported_no_windows = empty_reports t daily
   ; points
   }
-
-let display_point_json (point : display_point) =
-  `Assoc
-    ([ "scope_id", `String point.scope_id
-    ; "source", `String point.source
-    ; "kind", kind_json point.kind
-    ; "limit_id", Option.fold ~none:`Null ~some:(fun id -> `String id) point.limit_id
-    ; "observed_at", `Float point.observed_at
-    ; "resets_at", Option.fold ~none:`Null ~some:(fun ts -> `Int ts) point.resets_at
-    ] @ Usage.utilization_fields point.utilization)
-
-let response_to_json (r : response) =
-  `Assoc
-    [ "days", `Int r.days
-    ; "generated_at", `Float r.generated_at
-    ; "sampling", `String r.sampling
-    ; "unreadable_reports", `Int r.unreadable_reports
-    ; ( "reported_no_windows"
-      , `List
-          (List.map
-             (fun (row : reported_no_windows) ->
-               `Assoc
-                 [ "scope_id", `String row.scope_id
-                 ; "observed_at", `Float row.observed_at
-                 ])
-             r.reported_no_windows) )
-    ; "points", `List (List.map display_point_json r.points)
-    ]
-
-let response_json ~days t = response_to_json (project_response ~days t)

@@ -911,9 +911,9 @@ let test_tools_declared_groups_roundtrip () =
     ; "Write", "files", None
     ]
 
-(* GET /api/v1/dashboard/exact-lane-runs: the server projection merges three
-   registries, each with its own status words. Every status any of them can
-   name decodes, and the TUI spells it back the way the server did. *)
+(* [Query.laneRuns] merges three registries, each with its own status words.
+   Every status any of them can name decodes, and the TUI spells it back the
+   way the server did. *)
 let test_lane_run_statuses_roundtrip () =
   let module Exact = Masc.Exact_lane_run_registry in
   let module Verification = Masc.Verification_run_registry in
@@ -1049,7 +1049,10 @@ let test_lane_run_statuses_roundtrip () =
            ])
   in
   let expected =
-    List.map (fun (r : Exact.run) -> (r.run_id, Exact.status_label r.status)) exact_runs
+    List.map
+      (fun (r : Exact.run) ->
+        (r.run_id, Masc.Lane_run_status.(label (fst (of_exact r.status)))))
+      exact_runs
     @ List.map
         (fun (r : Verification.run) ->
           (r.verification_id, Verification.status_label r.status))
@@ -1089,9 +1092,10 @@ let test_lane_run_statuses_roundtrip () =
             [
               ( "laneRuns",
                 `List
-                  (List.map wire_row
-                     (Masc.Retained_lane_runs.rows_with ~limit:100
-                        ~exact_runs ~verification_runs ~goal_verification_runs))
+                  (Masc.Retained_lane_runs.of_registries ~exact_runs
+                     ~verification_runs ~goal_verification_runs
+                  |> List.map (fun run ->
+                         wire_row (Masc.Retained_lane_runs.row run)))
               );
             ] );
       ]

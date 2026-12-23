@@ -3,21 +3,9 @@
     endpoints for stale-while-revalidate caching. *)
 let standard_cache_ttl_s = 60.0
 
-let workspace_memory_inventory_cache_key ~base_path =
-  "workspace_memory_inventory:" ^ base_path
-;;
-
-let workspace_memory_ledger_cache_key ~base_path =
-  "workspace_memory_ledger:" ^ base_path
-;;
-
 (** Keeper freshness SLO — 5 minutes. Data older than this is
     reported as stale in keeper tool-stats and tool-calls. *)
 let freshness_slo_s = Dashboard_tool_source_freshness.tool_call_freshness_slo_s
-
-(** Config cache TTL — 30 seconds. Feature flags and provider rollups
-    that change infrequently. *)
-let config_cache_ttl_s = 30.0
 
 (** Live cache TTL — 30 seconds. Frequently-changing data such as
     active keeper state and agent status. *)
@@ -27,9 +15,6 @@ let live_cache_ttl_s = 30.0
     staleness is immediately visible. *)
 let realtime_cache_ttl_s = 15.0
 
-(** Shared dashboard projection cache TTL — 120 seconds. *)
-let dashboard_projection_cache_ttl_s = 120.0
-
 let invalidate_planning_projections ?base_path () =
   Graphql_api.invalidate_planning_cache ?base_path ()
 ;;
@@ -38,7 +23,7 @@ let invalidate_planning_projections ?base_path () =
    them so the SSE-triggered refetch reads the write instead of the
    previous projection for the rest of the TTL. *)
 let board_projection_cache_prefixes =
-  [ "board:memory:"; "board:list:"; "board:hearths:" ]
+  [ "board:list:"; "board:hearths:" ]
 ;;
 
 let invalidate_board_projections () =

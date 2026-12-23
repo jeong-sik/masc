@@ -91,7 +91,6 @@ import './lanes.css'
 const RELEVANT_TOPICS = new Set([
   'lane_addons',
   'lane_addon',
-  'lanes',
   'keeper',
   'keepers',
   'keeper_turn',

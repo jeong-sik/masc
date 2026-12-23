@@ -23,14 +23,13 @@ let observation_json snapshot_json = function
   | Unavailable detail -> `Assoc ["status", `String "unavailable"; "detail", `String detail]
   | Available snapshot -> `Assoc ["status", `String "available"; "snapshot", snapshot_json snapshot]
 
-(* Departures are shown as counts: their claims are the Keeper's own
-   archive, read through [keeper_memory_search]. *)
 let departures_json departures = `Assoc
   [ "molted", `Int (List.length departures.molted)
   ; "absorbed", `Int (List.length departures.absorbed)
   ; "history_complete", `Bool (match departures.extent with Full -> true | Since_start _ -> false)
   ]
 
+(* What {!fingerprint} hashes of a Keeper, its departures' identities aside. *)
 let keeper_json keeper = `Assoc
   [ "keeper_id", `String keeper.keeper_id
   ; "ordinary", observation_json Keeper_memory_os_current.to_json keeper.ordinary
@@ -262,14 +261,3 @@ let observe ~base_path =
   match collect ~base_path with
   | Ok t -> { generated_at = t.observed_at; discovery = Ok t.keepers }
   | Error detail -> { generated_at = Time_compat.now (); discovery = Error detail }
-
-let view_json view =
-  `Assoc (["schema", `String "workspace.memory.context.v1"; "generated_at", `Float view.generated_at;
-    "source_validation", `String "stored_bindings_not_revalidated";
-    "consistency", `String "individual_store_snapshots"] @ match view.discovery with
-    | Ok keepers -> ["discovery", `Assoc ["status", `String "available"];
-               "keepers", `List (List.map keeper_json keepers)]
-    | Error detail -> ["discovery", `Assoc ["status", `String "unavailable"; "detail", `String detail];
-                      "keepers", `List []])
-
-let http_json ~base_path = view_json (observe ~base_path)

@@ -771,7 +771,7 @@ let test_category_edit_preserves_original_export_and_worker () =
         ~directory:(Runtime.configuration_directory config) |> unwrap in
       let declared = observed |> member "declarations" |> Yojson.Safe.Util.to_list in
       (match declared with
-       | [declaration] -> check string "inventory publishes the current declared category"
+       | [declaration] -> check string "reconciliation publishes the current declared category"
            "memory_judgment" (text "ui_category" declaration)
        | _ -> fail "category rewrite lost the actual declaration");
       let after = Lane_addon_config.load_file ~packages:(carried_packages config) ~workspace:config.Workspace.base_path ~path:source |> unwrap in
@@ -788,24 +788,6 @@ let test_category_edit_preserves_original_export_and_worker () =
         (Lane_addon_tool_export.equal_owner original.owner updated.owner);
       check string "worker history keeps its original immutable package category" "analysis"
         (worker () |> member "package" |> text "ui_category");
-      let inventory = Lane_inventory.snapshot ~config |> Lane_inventory.to_json in
-      let row = List.find (fun row ->
-        let sel = member "selection" row in
-        member "kind" sel = `String "declaration"
-        && member "source_path" sel = `String source)
-        (inventory |> member "rows" |> Yojson.Safe.Util.to_list) in
-      let state = member "state" row in
-      let decl = member "declaration" state in
-      check string "common inventory carries valid declaration" "valid" (text "kind" decl);
-      check bool "common inventory exposes the current declaration category" true
-        (Lane_addon_category.of_json (member "ui_category" decl)
-         = Ok Lane_addon_category.Memory_and_judgment);
-      (match member "instances" state |> Yojson.Safe.Util.to_list with
-       | [instance] ->
-         check bool "common inventory independently exposes the original worker category" true
-           (Lane_addon_category.of_json (member "ui_category" instance)
-            = Ok Lane_addon_category.Analysis)
-       | _ -> fail "common inventory lost the original worker instance");
       admit (); call ();
       check int "both original handler calls reached the original worker" 2 !calls;
       (match Runtime.with_tool_request_destination ~config ~access ~reserved:["queue_question"]
@@ -1186,7 +1168,7 @@ let test_action_before_repeat_walk ~sampling () =
     (fun clock config worker state _root ->
       Eio.Promise.await ready;
       worker.observe_rows := (fun () -> delivered_rows worker);
-      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let instance = List.hd (Runtime.live_instances ~config) in
       let request_id = "queued-during-walk" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
@@ -1266,7 +1248,7 @@ let test_host_cycle_bounds_passes_and_services_queued_action () =
     (fun clock config worker _state _root ->
       await clock (fun () -> cycles config >= 1);
       let base_cycles = cycles config in
-      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let instance = List.hd (Runtime.live_instances ~config) in
       let request_id = "action-during-long-chain" in
       let fields = ["instance_id", `String instance.instance_id; "request_id", `String request_id] in
       let call operation extra =
@@ -2466,7 +2448,7 @@ let test_private_state_cannot_become_shared () =
       await clock (fun () -> cycles config >= 1);
       let directory = Filename.concat root ".masc/config/lane-addons" in
       let reconcile () = Runtime.reconcile_configuration ~config ~directory |> unwrap in
-      let original = List.hd (Runtime.inventory_live ~config).instances in
+      let original = List.hd (Runtime.live_instances ~config) in
       write (Filename.concat root ".masc/package.toml") (persistent manifest);
       let check_refused () =
         check bool "private state cannot be mounted by a shared successor" true
@@ -2484,7 +2466,7 @@ let test_private_state_cannot_become_shared () =
       check_refused ();
       check bool "a detached worker protects the same state" true
         (List.for_all (fun (e : Runtime.inventory_instance) -> e.instance_id = original.instance_id)
-          (Runtime.inventory_live ~config).instances))
+          (Runtime.live_instances ~config)))
 
 let test_storage_with_keeper_sources () =
   with_installation (fun _ config _ _ root ->
@@ -2564,7 +2546,7 @@ let test_shared_storage_admission () =
     check bool "not assignable" true (Runtime.storage_installations ~config = []));
   with_installation ~manifest:storage_manifest (fun _ config _ _ root ->
     check bool "operator marker required before starting" true
-      ((Runtime.inventory_live ~config).instances = []);
+      ((Runtime.live_instances ~config) = []);
     match Runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Runtime.Attach
       (`Assoc ["manifest_path", `String (Filename.concat root ".masc/package.toml");
@@ -2576,7 +2558,7 @@ let test_storage_operator_turn () =
   with_installation ~manifest:storage_manifest ~declaration:("operator_authority=true\n" ^ declaration)
     (fun clock config _ _ base_path ->
       await clock (fun () -> cycles config >= 1);
-      let instance = List.hd (Runtime.inventory_live ~config).instances in
+      let instance = List.hd (Runtime.live_instances ~config) in
       let target = ["instance_id", `String instance.instance_id] in
       let store = Lane_addon_store.create ~root:(Filename.concat base_path ".masc/lane-addons") in
       let bindings = unwrap (Lane_addon_store.bindings store) in
@@ -2611,7 +2593,7 @@ let test_shared_storage_host_cycle () =
         | [lane] -> lane
         | _ -> fail "expected one applied storage worker"
       in
-      let instance_id = match (Runtime.inventory_live ~config).instances with
+      let instance_id = match (Runtime.live_instances ~config) with
         | [instance] -> instance.instance_id
         | _ -> fail "expected one running instance"
       in

@@ -3,11 +3,6 @@ type transport =
   | Cli
 [@@deriving enumerate]
 
-let transport_to_string = function
-  | Http -> "http"
-  | Cli -> "cli"
-;;
-
 type provider_status =
   | Reachable
   | Auth_failed
@@ -70,17 +65,6 @@ type probe_status =
   | Unreachable
   | Warming_up
 [@@deriving enumerate]
-
-(* The four states a probe of providers can end in are the shared health words;
-   the two a probe that gave nothing can end in are this probe's own. *)
-let probe_status_to_string = function
-  | Healthy -> Health_status.to_string Health_status.Ok
-  | Idle -> Health_status.to_string Health_status.Idle
-  | Degraded -> Health_status.to_string Health_status.Degraded
-  | Unavailable -> Health_status.to_string Health_status.Unavailable
-  | Unreachable -> "unreachable"
-  | Warming_up -> "warming_up"
-;;
 
 type summary =
   { runtimes : int
@@ -213,13 +197,6 @@ type refresh_state =
   | Refresh_warming_up
 [@@deriving enumerate]
 
-let refresh_state_to_string = function
-  | Refresh_fresh -> "fresh"
-  | Refresh_recent -> "recent"
-  | Refresh_served_stale -> "served_stale"
-  | Refresh_warming_up -> "warming_up"
-;;
-
 type envelope =
   { generated_at : string
   ; refreshed_at_unix : float option
@@ -229,67 +206,3 @@ type envelope =
   ; refresh_state : refresh_state
   ; probe : probe
   }
-
-let provider_to_json (p : provider) : Yojson.Safe.t =
-  `Assoc
-    [ "runtime_id", `String p.runtime_id
-    ; "provider_id", `String p.provider_id
-    ; "provider_display_name", `String p.provider_display_name
-    ; "model_id", `String p.model_id
-    ; "model_api_name", `String p.model_api_name
-    ; "protocol", `String p.protocol
-    ; "runtime_kind", `String p.runtime_kind
-    ; "transport", `String (transport_to_string p.transport)
-    ; "auth_kind", `String p.auth_kind
-    ; "credential_required", `Bool p.credential_required
-    ; "auth_present", `Bool p.auth_present
-    ; "status", `String (provider_status_to_string p.status)
-    ; ( "reachable"
-      , match provider_reachable p with
-        | Some value -> `Bool value
-        | None -> `Null )
-    ; "http_status", Json_util.int_opt_to_json p.http_status
-    ; "latency_ms", Json_util.float_opt_to_json p.latency_ms
-    ; "model_count", Json_util.int_opt_to_json p.model_count
-    ; "content_type", Json_util.string_opt_to_json p.content_type
-    ; "downloaded_bytes", Json_util.int_opt_to_json p.downloaded_bytes
-    ; "endpoint_url", Json_util.string_opt_to_json p.endpoint_url
-    ; "probe_url", Json_util.string_opt_to_json p.probe_url
-    ; "error", Json_util.string_opt_to_json p.error
-    ; "checked_at", `String p.checked_at
-    ]
-;;
-
-let probe_to_json (p : probe) : Yojson.Safe.t =
-  `Assoc
-    [ "source", `String p.source
-    ; "status", `String (probe_status_to_string p.status)
-    ; "probe_ok", `Bool p.probe_ok
-    ; "checked_at", `String p.checked_at
-    ; ( "summary"
-      , `Assoc
-          [ "runtimes", `Int p.summary.runtimes
-          ; "probed", `Int p.summary.probed
-          ; "reachable", `Int p.summary.reachable
-          ; "failed", `Int p.summary.failed
-          ; "skipped", `Int p.summary.skipped
-          ; "default_runtime_id", Json_util.string_opt_to_json p.summary.default_runtime_id
-          ] )
-    ; "providers", `List (List.map provider_to_json p.providers)
-    ; "errors", Json_util.json_string_list p.errors
-    ; "observations", Json_util.json_string_list p.observations
-    ; "limitations", Json_util.json_string_list p.limitations
-    ]
-;;
-
-let to_json (e : envelope) : Yojson.Safe.t =
-  `Assoc
-    [ "generated_at", `String e.generated_at
-    ; "refreshed_at_unix", Json_util.float_opt_to_json e.refreshed_at_unix
-    ; "cache_ttl_sec", `Float e.cache_ttl_sec
-    ; "cache_age_sec", Json_util.float_opt_to_json e.cache_age_sec
-    ; "cache_hit", `Bool e.cache_hit
-    ; "refresh_state", `String (refresh_state_to_string e.refresh_state)
-    ; "probe", probe_to_json e.probe
-    ]
-;;

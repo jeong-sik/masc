@@ -83,7 +83,6 @@ let set_turn_selected_runtime ~observation_token ~base_path name selected_runtim
   if changed then broadcast_composite_changed ~base_path ~name ~ts_unix:now
 ;;
 
-
 let mark_turn_finished ?outcome ~observation_token ~base_path name =
   (* Terminal turn lifecycle step: freeze [current_turn_observation] into
      [last_completed_turn] and clear the live observation.  This is
@@ -737,11 +736,9 @@ let set_tool_usage_entry ~base_path ~name ~tool_name (e : tool_call_entry) =
 
 (* ── Event Dispatch ────────────────────────────────────── *)
 
-
 let execute_entry_action_observability =
   Keeper_registry_entry_action_dispatch.execute_observability
 ;;
-
 
 (** Registry mutation is still non-yielding (StringMap lookup + CAS).
     Entry actions run only after [install_entry_if_current_internal], so their
@@ -785,10 +782,6 @@ let rec dispatch_event_with_audit_internal
           ~event
           ~now
     in
-    let record_transition_attribution tr =
-      Dashboard_attribution.record
-        (Keeper_state_machine.attribution_of_transition ~event (Ok tr))
-    in
     let registry_write_error ~from_phase ~to_phase err =
       Keeper_state_machine.Invalid_transition
         { from_phase
@@ -801,8 +794,6 @@ let rec dispatch_event_with_audit_internal
         }
     in
     let reject_dispatch e =
-      Dashboard_attribution.record
-        (Keeper_state_machine.attribution_of_transition ~event (Error e));
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string LifecycleDispatchRejections)
         ~labels:[ "event", Keeper_state_machine.event_to_string event ]
@@ -866,7 +857,6 @@ let rec dispatch_event_with_audit_internal
                ; reason = Printf.sprintf "keeper %s lane ownership changed during dispatch" name
                })
         | Entry_installed ->
-          record_transition_attribution tr;
           Log.Keeper.emit
             Log.Info
             ~category:Log.Fsm
@@ -987,7 +977,6 @@ let rec dispatch_event_with_audit_internal
                ; reason = Printf.sprintf "keeper %s lane ownership changed during dispatch" name
                })
         | Entry_installed ->
-          record_transition_attribution tr;
           broadcast_composite_changed ~base_path:entry.base_path ~name ~ts_unix:now;
           Ok tr)
      | Error e -> reject_dispatch e)

@@ -22,8 +22,8 @@ let client id browser = `Assoc ["clientId",`String id;"browser",`String browser;
   "space",`Assoc ["id",`Int (Hashtbl.hash id mod 1000);"name",`String "fixture Space"];
   "interactions",`List [];"lastActivities",`List [];"spaceObservation",`Null;"spacePresence",`Null]
 let serving clients = `Assoc ["state",`String "serving";"clients",`List clients]
-(* The server reads the browser rows of the Lanes list from this cached
-   observation, so what the worker published must read back whole. *)
+(* The server reads the connected browsers from this cached observation, so
+   what the worker published must read back whole. *)
 let published_reads_back () =
   let output=ok (Observation.of_snapshot ~observed_at:1.
     (serving [client "01a16363-ef67-7000-ad62-05bcd0320d99" "ego_lite";

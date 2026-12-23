@@ -1,10 +1,3 @@
-(** Dashboard Tool Quality API — aggregate tool call quality metrics.
-
-    Reads [.masc/tool_calls/] JSONL via {!Keeper_tool_call_log.read_recent}
-    and produces summary statistics for dashboard consumption.
-
-    @since 2.260.0 *)
-
 (* The status is read back with the codec that wrote it
    ([Exec_core.process_status_of_json]) and classified by the module that
    owns the timeout convention ([Process_eio.exit_reason_of_status]). Matching
@@ -223,12 +216,6 @@ let empty_summary_acc =
   ; failure_cats = String_map.empty
   }
 
-let dashboard_surface = "/api/v1/dashboard/tool-quality"
-
-let source_metadata_fields () =
-  Dashboard_tool_source_freshness.keeper_tool_call_io_fields
-    ~dashboard_surface ()
-
 (* What the records are a sample of: every call of the last [hours], or the
    most recent [n]. It used to travel as a label string beside an optional
    window and a limit, which could name one mode and carry the other's
@@ -327,18 +314,6 @@ let bounded_sampling ?n ?window_hours () =
     | Some _ | None -> None
   in
   select_sampling ~n ?window_hours ()
-
-let sampling_fields = function
-  | Window_hours hours ->
-    [ ("sampling_mode", `String "window_hours")
-    ; ("sample_limit", `Null)
-    ; ("window_hours", `Float hours)
-    ]
-  | Recent_n n ->
-    [ ("sampling_mode", `String "recent_n")
-    ; ("sample_limit", `Int n)
-    ; ("window_hours", `Null)
-    ]
 
 let empty_summary ~sampling ~deferred ~unsettled ~malformed : Summary.t =
   { Summary.sampling
@@ -600,83 +575,6 @@ let finish_summary ~sampling ~deferred ~unsettled ~malformed (acc : summary_acc)
   ; failure_categories
   ; hourly_trend
   }
-
-let summary_to_json (summary : Summary.t) : Yojson.Safe.t =
-  let { Summary.sampling
-      ; generated_at
-      ; total
-      ; success
-      ; failure
-      ; deferred
-      ; unsettled
-      ; malformed
-      ; success_rate
-      ; by_tool
-      ; by_keeper
-      ; by_runtime
-      ; by_model
-      ; by_lane
-      ; by_thinking_mode
-      ; by_tool_choice
-      ; failure_categories
-      ; hourly_trend
-      }
-    =
-    summary
-  in
-  let rate_fields ({ name; calls; success_pct } : Summary.rate_row) =
-    [ ("name", `String name)
-    ; ("calls", `Int calls)
-    ; ("success_pct", `Float success_pct)
-    ]
-  in
-  let rates rows = `List (List.map (fun row -> `Assoc (rate_fields row)) rows) in
-  let tool_json
-        ({ rate; avg_ms; output_truncated_count; avg_output_chars } : Summary.tool_row)
-    =
-    `Assoc
-      (rate_fields rate
-       @ [ ("avg_ms", `Float avg_ms)
-         ; ("output_truncated_count", `Int output_truncated_count)
-         ; ("avg_output_chars", `Float avg_output_chars)
-         ])
-  in
-  let failure_json ({ category; count } : Summary.failure_row) =
-    `Assoc [ ("category", `String category); ("count", `Int count) ]
-  in
-  let hour_json
-        ({ hour; hour_calls; hour_success; hour_success_rate; hour_result_bytes } :
-          Summary.hour_row)
-    =
-    `Assoc
-      [ ("hour", `String hour)
-      ; ("calls", `Int hour_calls)
-      ; ("success", `Int hour_success)
-      ; ("success_rate", `Float hour_success_rate)
-      ; ("result_bytes", `Int hour_result_bytes)
-      ]
-  in
-  `Assoc
-    (source_metadata_fields ()
-     @ [ ("generated_at", `String generated_at) ]
-     @ sampling_fields sampling
-     @ [ ("total", `Int total)
-       ; ("success", `Int success)
-       ; ("failure", `Int failure)
-       ; ("deferred", `Int deferred)
-       ; ("unsettled", `Int unsettled)
-       ; ("malformed", `Int malformed)
-       ; ("success_rate", `Float success_rate)
-       ; ("by_tool", `List (List.map tool_json by_tool))
-       ; ("by_keeper", rates by_keeper)
-       ; ("by_runtime", rates by_runtime)
-       ; ("by_model", rates by_model)
-       ; ("by_lane", rates by_lane)
-       ; ("by_thinking_mode", rates by_thinking_mode)
-       ; ("by_tool_choice", rates by_tool_choice)
-       ; ("failure_categories", `List (List.map failure_json failure_categories))
-       ; ("hourly_trend", `List (List.map hour_json hourly_trend))
-       ])
 
 let summarize ~sampling records : Summary.t =
   let deferred, unsettled, malformed, acc =
@@ -1417,8 +1315,4 @@ let aggregate_summary sampling
   match sampling with
   | Window_hours hours -> aggregate_window_hours hours
   | Recent_n n -> aggregate_recent_n n
-;;
-
-let aggregate sampling : (Yojson.Safe.t, Keeper_tool_call_log.index_error) result =
-  Result.map summary_to_json (aggregate_summary sampling)
 ;;

@@ -388,7 +388,7 @@ describe('post', () => {
     expect(init.cache).toBe('no-store')
   })
 
-  it('lets a measured polling route revalidate against the server', async () => {
+  it('lets a GraphQL read revalidate against the server', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response('{"entries":[]}', {
         status: 200,
@@ -397,34 +397,15 @@ describe('post', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
 
-    await get('/api/v1/dashboard/board')
+    await get('/graphql?query=%7B__typename%7D')
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(init.cache).toBe('no-cache')
   })
 
-  // Several callers build their path as `${route}?${qs}`. Matching the path as
-  // given would leave every one of them on `no-store` while the unparameterised
-  // caller revalidated -- a difference no route-level reasoning would predict.
-  it('keeps a route revalidating when the caller appends a query string', () => {
-    expect(readCacheMode('/api/v1/dashboard/tool-quality?n=5')).toBe('no-cache')
-  })
-
-  // The mirror failure: a prefix match would sweep in this sibling, which was
-  // never measured for byte-identical repeats.
-  it('does not extend a listed route to its sub-routes', () => {
-    expect(readCacheMode('/api/v1/dashboard/scheduled-automation/failures')).toBe('no-store')
-  })
-
-  it('leaves an unrecognised route on the conservative default', () => {
-    expect(readCacheMode('/api/v1/some/route/added/later')).toBe('no-store')
-  })
-
-  it('revalidates high-frequency polling dashboard routes with ETags', () => {
-    expect(readCacheMode('/api/v1/dashboard/config')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/keeper-memory-health')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
-    expect(readCacheMode('/graphql?query=%7B__typename%7D')).toBe('no-cache')
+  it('leaves every other route on the conservative default', () => {
+    expect(readCacheMode('/api/v1/operator/digest')).toBe('no-store')
+    expect(readCacheMode('/graphql/schema')).toBe('no-store')
   })
 
   it('keeps board voter resolution scoped to query params', () => {
@@ -794,8 +775,8 @@ describe('get bootstrap warm-up mapping', () => {
 
       const ac1 = new AbortController()
       const ac2 = new AbortController()
-      const p1 = get<{ rev: number }>('/api/v1/dashboard/board', { signal: ac1.signal })
-      const p2 = get<{ rev: number }>('/api/v1/dashboard/board', { signal: ac2.signal })
+      const p1 = get<{ rev: number }>('/api/v1/operator/digest', { signal: ac1.signal })
+      const p2 = get<{ rev: number }>('/api/v1/operator/digest', { signal: ac2.signal })
       expect(getCalls).toBe(1)
 
       // Aborting caller 1 must not abort caller 2's shared transport
@@ -804,7 +785,7 @@ describe('get bootstrap warm-up mapping', () => {
 
       // Unsafe mutation invalidates coalescing so post-mutation GET starts a fresh flight
       await post('/api/v1/dashboard/gate', { title: 'fresh' })
-      const postGet = await get<{ rev: number }>('/api/v1/dashboard/board')
+      const postGet = await get<{ rev: number }>('/api/v1/operator/digest')
       expect(getCalls).toBe(2)
       expect(postGet).toEqual({ rev: 2 })
 

@@ -648,8 +648,7 @@ let read_keeper_costs ~config ~window_minutes =
     (fun window_minutes ->
       Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes)
 
-(* The probe [Query.runtimeProbe] reads: the value behind
-   GET /api/v1/dashboard/runtime-probe. *)
+(* The probe [Query.runtimeProbe] reads. *)
 let read_runtime_probe ~force =
   Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
 

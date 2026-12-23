@@ -63,12 +63,6 @@ val project_response : days:int -> t -> response
     [days] is the caller's validated window length. Empty reports remain
     distinct from measured zero and from days without a report. *)
 
-val response_to_json : response -> Yojson.Safe.t
-(** Serialize a projected {!response} to the HTTP wire shape. *)
-
-val response_json : days:int -> t -> Yojson.Safe.t
-(** Shorthand for [response_to_json (project_response ~days t)]. *)
-
 type stored =
   | Report of { observed_at : float; report : Runtime_provider_usage_window.report }
       (** A report and the time it was observed. *)

@@ -433,13 +433,15 @@ let load_file ~packages ~workspace ~path =
       (read_uncached ~packages ~workspace source_path).result
       |> Result.map_error (fun issue -> issue.message)
 
+let declaration_suffix = ".toml"
+
 (* A listing can drive detachment of a worker. Retain the evidence even for
    an invalid declaration, since an invalid duplicate also prevents a valid
    declaration from taking ownership of that id. *)
 let inventory directory read =
   let directory = absolute directory in
   let unavailable = issue directory Unreadable in
-  let* listing = Files.list_directory ~suffix:Declaration_file.suffix directory |> Result.map_error unavailable in
+  let* listing = Files.list_directory ~suffix:declaration_suffix directory |> Result.map_error unavailable in
   match listing with
   | None -> Ok ([], [], [])
   | Some (folder_inputs, names) ->
@@ -522,7 +524,7 @@ let package_references ~directory =
       let current () =
         problems = [] &&
         match inputs with
-        | [] -> Files.list_directory ~suffix:Declaration_file.suffix directory = Ok None
+        | [] -> Files.list_directory ~suffix:declaration_suffix directory = Ok None
         | _ ->
             try
               (Unix.lstat directory).st_kind = Unix.S_DIR

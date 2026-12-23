@@ -37,18 +37,6 @@ let active_dir ~base_path =
   |> record_dir
 ;;
 
-let projected_ownership ~base_path ~request_id =
-  Server_async_request_observability.project ~base_path
-  |> Yojson.Safe.Util.member "requests"
-  |> Yojson.Safe.Util.to_list
-  |> List.find (fun row ->
-    String.equal
-      request_id
-      (Yojson.Safe.Util.member "request_id" row |> Yojson.Safe.Util.to_string))
-  |> Yojson.Safe.Util.member "worker_ownership"
-  |> Yojson.Safe.Util.to_string
-;;
-
 let test_reads_disk_only_entry () =
   with_temp_base "keeper-msg-durable-inventory-" (fun base_path ->
     Eio_main.run
@@ -85,39 +73,15 @@ let test_reads_disk_only_entry () =
       |> accepted_request_id
     in
     Eio.Promise.await started;
-    let exact = Server_async_request_observability.project_request ~base_path ~submitted_by:caller ~request_id in
-    let member = Yojson.Safe.Util.member in
-    let check_public row =
-      let context = row |> member "request_context" |> member "execute_background" in
-      check bool "public background origin" true
-        (Yojson.Safe.equal (Channel.public_yojson route) (member "origin" context));
-      check bool "unrelated argument is untouched" true
-        (Yojson.Safe.equal arguments (member "arguments" context))
-    in
-    check_public (member "request" exact);
-    (match Server_async_request_observability.project ~base_path
-           |> member "requests" |> Yojson.Safe.Util.to_list with
-     | [ row ] -> check_public row
-     | _ -> fail "expected the one submitted request");
-    check string "exact read uses original submitter rather than target Keeper" "observed"
-      (member "status" exact |> Yojson.Safe.Util.to_string);
-    check string "exact read preserves the different target Keeper" "inventory-keeper"
-      (exact |> member "request" |> member "keeper_name" |> Yojson.Safe.Util.to_string);
-    check string "ordinary async request has no invented Composition" "not_composition"
-      (exact |> member "request" |> member "continuation" |> member "kind" |> Yojson.Safe.Util.to_string);
-    let wrong_owner = Server_async_request_observability.project_request
-        ~base_path ~submitted_by:"inventory-keeper" ~request_id in
-    check string "target Keeper cannot replace the original submitter" "rejected"
-      (member "status" wrong_owner |> Yojson.Safe.Util.to_string);
-    check bool "ownership rejection exposes no request payload" true (member "request" wrong_owner = `Null);
-    check
-      string
-      "current process owns worker"
-      "runtime_owned"
-      (projected_ownership ~base_path ~request_id);
+    let ownership entry = Async.worker_ownership_resolver ~base_path [ entry ] entry in
+    (match Async.read_durable_active_inventory ~base_path with
+     | Ok { entries = [ entry ]; record_errors = [] } ->
+       check bool "current process owns worker" true (ownership entry = Async.Runtime_owned)
+     | Ok _ | Error _ -> fail "expected the one submitted request");
     Async.For_testing.forget ~base_path ~caller ~request_id;
     (match Async.read_durable_active_inventory ~base_path with
      | Ok { entries = [ entry ]; record_errors = [] } ->
+       let member = Yojson.Safe.Util.member in
        let stored =
          `Assoc (Option.get entry.request_context)
          |> member "execute_background" |> member "origin"
@@ -128,14 +92,11 @@ let test_reads_disk_only_entry () =
        check string "exact request id" request_id entry.request_id;
        check string "exact keeper" "inventory-keeper" entry.keeper_name;
        check bool "exact running status" true
-         (match entry.status with Async.Running -> true | _ -> false)
+         (match entry.status with Async.Running -> true | _ -> false);
+       check bool "disk row does not invent worker ownership" true
+         (ownership entry = Async.Disk_only_ownership_unknown)
      | Ok _ -> fail "expected one exact active entry"
      | Error _ -> fail "durable active inventory read was rejected");
-    check
-      string
-      "disk row does not invent worker ownership"
-      "disk_only_ownership_unknown"
-      (projected_ownership ~base_path ~request_id);
     Eio.Promise.resolve resolve_release ();
     Eio.Fiber.yield ())
 ;;
@@ -438,19 +399,10 @@ let test_missing_partition_is_empty () =
      | Ok { entries = []; record_errors = [] } -> ()
      | Ok _ -> fail "missing active partition was not empty"
      | Error _ -> fail "missing active partition was rejected");
-    ignore
-      (Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup
-         ~base_path
-        : Async.recovery_report);
     let recovery =
-      Server_async_request_observability.project ~base_path
-      |> Yojson.Safe.Util.member "startup_recovery"
+      Server_bootstrap_maintenance.recover_keeper_msg_requests_on_startup ~base_path
     in
-    check
-      int
-      "startup recovery remains observable"
-      0
-      (Yojson.Safe.Util.member "lost" recovery |> Yojson.Safe.Util.to_int))
+    check int "startup recovery finds nothing lost" 0 recovery.Async.lost)
 ;;
 
 let quick name f = test_case name `Quick f

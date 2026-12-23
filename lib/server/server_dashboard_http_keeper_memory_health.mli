@@ -60,9 +60,3 @@ module For_testing : sig
     keeper_health:(config:Workspace.config -> keepers_dir:string -> string -> keeper_health) ->
     (unit -> 'a) -> 'a
 end
-
-(** Complete current snapshots grouped by canonical keeper identity for a
-    workspace memory curator. Read-only: source file bindings are reported as
-    stored, never presented as revalidated. Missing and unreadable stores are
-    distinct. There is no atomic cross-keeper snapshot or synthesized revision. *)
-val workspace_memory_context_http_json : base_path:string -> Yojson.Safe.t

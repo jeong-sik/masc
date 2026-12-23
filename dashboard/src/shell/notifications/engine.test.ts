@@ -135,8 +135,6 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
   const first = refreshNotifications('sse', { feeds: ['board'] })
   await Promise.resolve()
   expect(urls.filter(isFeedBoardPostsQuery)).toHaveLength(1)
-  expect(urls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
-  expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
   expect(urls.some(isScheduledAutomationPageRead)).toBe(false)
 
   // Overlapping refresh for a different feed queues cleanly for the follow-up pass.
@@ -149,7 +147,6 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
     expect(urls.some(isKeeperAsksOpenRead)).toBe(true)
   })
   expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
-  expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
   expect(urls.some(isScheduledAutomationPageRead)).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
 })

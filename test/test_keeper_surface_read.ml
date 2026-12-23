@@ -502,10 +502,10 @@ let test_thread_control_messages_stay_private () =
   match Rest.parse_conversations_replies_response ~status:200 ~body with
   | Error error -> failf "page: %a" Rest.pp_error error
   | Ok page ->
-    let team_of ~user_id:_ = fail "control traffic must not trigger account lookups" in
+    let kind_of ~user_id:_ = fail "control traffic must not trigger account lookups" in
     check (list string) "no authors, mentions or reactors" [] (TR.observed_user_ids page);
-    check bool "no writers" true (TR.page_writers ~team_of page = []);
-    check bool "no lookups" true ((TR.with_writer_teams ~team_of page).messages = []);
+    check bool "no writers" true (TR.page_writers ~kind_of page = []);
+    check bool "no lookups" true ((TR.with_writer_teams ~kind_of page).messages = []);
     let channel =
       `Assoc (TR.channel_result_fields ~channel_id:"C123" ~writer ~channel:(fun ~channel_id:_ -> None) page)
     in
@@ -626,13 +626,13 @@ let test_thread_result_fills_writer_workspaces () =
   with
   | Ok page, Ok thread_ts ->
     let asked = ref [] in
-    let team_of ~user_id =
+    let kind_of ~user_id =
       asked := user_id :: !asked;
       match user_id with
-      | "U1" -> Some "T1"
-      | _ -> None
+      | "U1" -> Slack_user_kind.Person { team_id = "T1" }
+      | _ -> Slack_user_kind.Unknown
     in
-    let filled = TR.with_writer_teams ~team_of page in
+    let filled = TR.with_writer_teams ~kind_of page in
     check (list string) "each unnamed writer is asked once" [ "U1"; "U3" ]
       (List.rev !asked);
     let json =
@@ -655,28 +655,31 @@ module L = Outside_text_laws
 
 (* The writers of a page are its messages' writers and the people who
    reacted. A reacting person who also wrote a message takes that message's
-   workspace, and team_of is asked only for the others; a reaction Slack
-   listed fewer people for than it counted brings in someone unknown. *)
+   workspace, and kind_of is asked only for the others; a reaction Slack
+   listed fewer people for than it counted brings in someone unknown. A bot
+   that reacted is a bot, not a person without a workspace. *)
 let test_page_writers_take_in_the_people_who_reacted () =
   let body =
     {|{"ok":true,"has_more":false,"messages":[
        {"ts":"1700000000.000100","user":"U1","user_team":"T1","text":"root",
         "reactions":[{"name":"eyes","count":3,"users":["U1","U2"]},
-                     {"name":"tada","count":1,"users":["U2"]}]},
-       {"ts":"1700000001.000100","bot_id":"B5","text":"app"}]}|}
+                     {"name":"tada","count":3,"users":["U2","U5","U6"]}]},
+       {"ts":"1700000001.000100","bot_id":"B5","text":"app"},
+       {"ts":"1700000002.000100","user":"U5","subtype":"channel_join","text":"joined"}]}|}
   in
   match Rest.parse_conversations_replies_response ~status:200 ~body with
   | Error error -> failf "page: %a" Rest.pp_error error
   | Ok page ->
     let asked = ref [] in
-    let team_of ~user_id =
+    let kind_of ~user_id =
       asked := user_id :: !asked;
       match user_id with
-      | "U2" -> Some "T2"
-      | _ -> None
+      | "U2" -> Slack_user_kind.Person { team_id = "T2" }
+      | "U5" -> Slack_user_kind.Bot
+      | _ -> Slack_user_kind.Unknown
     in
-    let writers = TR.page_writers ~team_of page in
-    check (list string) "only a reacting person with no message is asked, once" [ "U2" ]
+    let writers = TR.page_writers ~kind_of page in
+    check (list string) "a user no message on the page names is asked once" [ "U2"; "U5"; "U6" ]
       (List.rev !asked);
     check bool "the writers in page order" true
       (writers
@@ -685,7 +688,10 @@ let test_page_writers_take_in_the_people_who_reacted () =
          ; L.Slack_account (Some "T2", "U2")
          ; L.Unknown_writer
          ; L.Slack_account (Some "T2", "U2")
+         ; L.Bot_app "U5"
+         ; L.Slack_account (None, "U6")
          ; L.Bot_app "B5"
+         ; L.Bot_app "U5"
          ])
 
 (* A lane's writers, one per row it shows: a user row is its speaker's

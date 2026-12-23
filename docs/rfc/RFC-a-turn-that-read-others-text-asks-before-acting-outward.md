@@ -130,7 +130,7 @@ type identity =
 - Slack 글의 workspace
   - 연결과 손님 허락은 workspace 와 user id 의 쌍으로 찾는다(`lib/slack_sender_access.mli:13-15`).
   - 글쓴이 workspace 는 메시지의 `user_team`, 없으면 `team` 이다(`Slack_writer_team.of_message`). Events API 문서가 두 칸을 적는다. 턴 길의 이벤트와 스레드 읽기의 메시지가 같은 규칙을 쓴다.
-  - `conversations.replies`·`conversations.history` 문서는 메시지에 workspace 칸을 적지 않는다. 두 칸이 다 없으면 `users.info` 의 `team_id` 로 채운다. 글쓴이마다 한 번 묻는다.
+  - `conversations.replies`·`conversations.history` 문서는 메시지에 workspace 칸을 적지 않는다. 두 칸이 다 없으면 `users.info` 의 `team_id` 로 채운다. `users.info` 가 봇이라고 하면 `Bot_app` 이다. 글쓴이마다 한 번 묻는다.
   - 주인공이 스레드에 쓴 글도 칸이 없을 수 있다. 채우지 않으면 `team = None` 이 되어 주인공의 글이 `Unknown` 으로 읽힌다. user id 만으로 연결을 찾지 않는다. 연결은 workspace 와 user id 의 쌍이기 때문이다.
   - 물어도 모르면 `team = None` 이다. Slack Connect 채널에서 앱이 설치된 workspace 로 채우면 틀린다. 그 값으로는 채우지 않는다.
   - 채팅 기록의 Slack 줄은 gateway 가 보낸 사람 판정에 쓴 글쓴이 workspace 를 `sender_workspace_id` 칸에 적는다. 줄의 `workspace_id` 는 배달이 적은 workspace(앱 쪽)라서 쓰지 않는다. 칸이 없는 줄은 `team = None` 이다. 이 칸 전에 쓴 줄이 그렇다.
@@ -225,7 +225,7 @@ type standing =
   - 늦게 전해지는 결과(배경 실행의 영수증, 예약 깨우기의 영수증, 승인 뒤 다시 부르는 실행과 웹 읽기)는 호출 때 더한 글쓴이에 기댄다. 호출과 전달 사이의 기록 지우기는 §7 의 8 에서 다룬다.
   - 저장하지 못한 호출은 돌지 않는다. 돈 뒤에 결과만 막으면 일은 이미 일어났고, 모델이 같은 일을 다시 하게 된다.
   - 읽기(`Within`)가 읽은 행에서야 아는 글쓴이(`At_handler`)는 처리기가 결과에 적는다(`Keeper_tool_execution.read_writers`). `Keeper_tool_runtime.handle` 이 결과를 돌려주기 전에 그 글쓴이를 기록에 더한다.
-    - Slack 스레드와 채널 읽기는 메시지마다 글쓴이를 적는다. 반응을 단 사람도 적는다. 반응 이름은 메시지 아래에 붙지만 고른 사람은 반응을 단 사람이다. Slack 이 센 수보다 적게 알려 준 반응은 `{Unknown}` 을 더한다.
+    - Slack 스레드와 채널 읽기는 메시지마다 글쓴이를 적는다. 반응을 단 사람도 적는다. 반응 이름은 메시지 아래에 붙지만 고른 사람은 반응을 단 사람이다. 봇도 반응을 단다. 그때는 계정이 아니라 앱(`Bot`)으로 적는다. Slack 이 센 수보다 적게 알려 준 반응은 `{Unknown}` 을 더한다.
     - 채팅 기록 읽기는 줄마다 글쓴이를 적는다. 기록 칸이 없는 줄(이 Keeper 의 줄, 도구 줄, 호스트 줄)은 `{Unknown}` 이다. 받은 편지함을 다시 읽다 실패한 글이 붙으면 `{Unknown}` 을 더한다.
     - 글쓴이를 적지 않은 결과는 `{Unknown}` 이다.
   - 그런 읽기도 돌기 전에 기록을 읽는다. 읽지 못하면 돌지 않는다. 돈 뒤에 글쓴이를 기록하지 못하면 결과를 돌려주지 않는다. 읽기는 다시 해도 바뀌는 것이 없다. 기록을 방금 읽었으니 드문 경우다.

@@ -9,7 +9,7 @@ import { resolveCopy } from '../../lib/copy'
 import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type ModelSettings, type ModelStep } from './model-types'
 import { useModels } from './models-view'
 import { credentialIn, standingWords, stepState, toneOf, type Outlook } from './standing-words'
-import { outlookAt, outlookOfTurn, walkOf, type Place, type WalkedStep } from './walk'
+import { outlookAt, outlookOfTurn, walkOf, type Place, type TurnOutlook, type WalkedStep } from './walk'
 import { clockWords, modelWords, say } from './words'
 
 interface PassedStep extends WalkedStep {
@@ -115,11 +115,15 @@ function laterWords(settings: ModelSettings, { order, step: index }: Place, from
 }
 
 /** Who is called when the next call is not answered, as the server lists them: the same model on another account, or the next model. */
-function fallbackWords(settings: ModelSettings, { order, nextAfter }: ModelKeeper, next: Place): string | null {
+function fallbackWords(settings: ModelSettings, { order, nextAfter, outsideOrders }: ModelKeeper, next: Place): string | null {
   const isHere = (place: Place) => place.order === next.order && place.step === next.step
   const [first] = nextAfter
   const isSameModel = first !== undefined && isHere(first)
   const later = nextAfter.find((place) => !isHere(place))
+  // The server does not say when the turn leaves the orders, only that no call that is ready comes after that.
+  if (outsideOrders && (!later || outlookAt(settings, later) !== 'answers')) {
+    return say('안 되면 순서 밖의 모델도 부릅니다.', 'If that fails, a model outside the orders is called too.')
+  }
   const then = later ? laterWords(settings, later, next.order, order) : null
   if (then === null) return isSameModel ? say('안 되면 같은 모델을 다른 계정으로 부릅니다.', 'If that fails, the same model is called on another account.') : null
   return isSameModel
@@ -141,7 +145,7 @@ function callWords(outlook: Outlook, model: string, on: { readonly ko: string; r
 }
 
 /** What to expect of a turn that nobody ready takes. */
-function doubtWords(outlook: Outlook | null): string | null {
+function doubtWords(outlook: TurnOutlook | null): string | null {
   switch (outlook) {
     case 'answers':
     case null:
@@ -150,6 +154,11 @@ function doubtWords(outlook: Outlook | null): string | null {
       return say(
         '지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다.',
         'Only accounts that did not answer last time are left, so there may be no answer.',
+      )
+    case 'outside':
+      return say(
+        '순서에는 지난번에 답하지 못한 계정만 남았습니다. 순서 밖의 모델도 부르는데, 답할지는 이 화면이 모릅니다.',
+        'Only accounts that did not answer last time are left in the orders. A model outside them is called too, and this page does not know whether it answers.',
       )
     case 'unknown':
       return say(
@@ -187,13 +196,13 @@ function LastAnswer({ last }: { readonly last: NonNullable<ModelKeeper['lastAnsw
   return html`<p className="mdl-why-after">${say(`마지막 답: ${when.ko}, ${what.ko}`, `Last answer: ${when.en}, ${what.en}`)}</p>`
 }
 
-/** Why no account of the orders answers a Keeper. Where the spare is no order, that one does. */
+/** Why no account of the orders is called first. Where the spare is no order, that one may be. */
 function UnansweredHere({ keeper: { outsideOrders, resumesAt }, hasReasons }: { readonly keeper: ModelKeeper; readonly hasReasons: boolean }) {
   const { now } = useModels()
   return outsideOrders
     ? html`<p className="mdl-why-now" data-tone="rest">${say(
-      '이 순서에서는 지금 아무도 답하지 못해서 순서 밖의 모델이 답합니다.',
-      'Nobody in this order can answer now, so a model outside the orders does.',
+      '다음 턴은 순서 밖의 모델을 먼저 부릅니다. 그 모델이 답할지는 이 화면이 모릅니다.',
+      'The next turn calls a model outside the orders first. This page does not know whether that one answers.',
     )}</p>`
     : html`<p className="mdl-why-now" data-tone="bad">${stuckWords(resumesAt, hasReasons, now)}</p>`
 }

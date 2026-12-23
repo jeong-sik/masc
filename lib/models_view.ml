@@ -82,15 +82,11 @@ type answer =
   ; by : answerer option
   }
 
-type next =
-  | At of place
-  | Outside
-  | Nobody
-
 type turn_start =
   { order : string
-  ; next : next
+  ; next : place option
   ; next_after : place list
+  ; leaves_orders : bool
   ; resumes_at : float option
   ; skipped : skip list
   }
@@ -583,11 +579,9 @@ let turn_start ~now ~snapshot ~spare ~readings ~positions ~keeper_name order =
     List.take_while (fun id -> not (Option.equal String.equal next (Some id))) declared
   in
   { order
-  ; next =
-      (match next with
-       | None -> Nobody
-       | Some id -> Option.fold (place id) ~none:Outside ~some:(fun at -> At at))
+  ; next = Option.bind next place
   ; next_after = List.filter_map place (List.drop 1 answerers)
+  ; leaves_orders = List.exists (fun id -> Option.is_none (place id)) answerers
   ; resumes_at
   ; skipped =
       List.filter_map

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { makeAccount, makeCall, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
+import { makeAccount, makeCall, makeKeeper, makeService, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ModelAccount, ModelService, ModelStanding } from './model-types'
-import { askedOf, outlookOf, stepState } from './standing-words'
+import { accountWords, askedOf, outlookOf, stepState } from './standing-words'
 
 const NOW = 1_000
 const tone = (service: ReturnType<typeof makeService>, step: ReturnType<typeof makeStep>) =>
@@ -62,6 +62,15 @@ it('promises an answer only of an account that is ready', () => {
   expect([failed, spent, lastUntil(NOW + 60)].map(called)).toEqual(['retried', 'retried', 'retried'])
   expect(called({ state: 'VERIFIED', cause: null, until: null })).toBe('answers')
   expect(called({ state: 'UNVERIFIED', cause: null, until: null })).toBe('answers')
+})
+
+it('says that nothing calls an account only when the server runs the settings that would', () => {
+  const account = makeAccount('a', 0)
+  const codex = makeService('codex', [account])
+  const words = (running: boolean) =>
+    accountWords(makeSettings({ running, services: [codex], keepers: [makeKeeper('planner', null, { outsideOrders: true })] }), codex, account, NOW).ko
+  expect(words(true)).toBe('부르는 곳이 없습니다')
+  expect(words(false)).toBe('상태를 모릅니다')
 })
 
 it('asks for a login only of a client on a subscription, and for a key elsewhere', () => {

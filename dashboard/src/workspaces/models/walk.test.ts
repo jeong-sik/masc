@@ -38,4 +38,6 @@ it('promises an answer only where an account that is known to be ready is called
   expect(outlook(at(0, 'a'), at(1, 'b'), at(2, 'c'))).toBe('answers')
   expect(outlook(at(3, 'd'), at(0, 'a'))).toBe('unknown')
   expect(outlook(at(0, 'a'), at(3, 'd'))).toBe('unknown')
+  const outside = (next: Place | null) => outlookOfTurn(settings, makeKeeper('planner', 'main', { next, outsideOrders: true }))
+  expect([outside(at(2, 'c')), outside(at(0, 'a')), outside(null)]).toEqual(['answers', 'outside', 'outside'])
 })

@@ -362,12 +362,10 @@ let types ~standing ~failed_attempt =
         ; field "followsDefault" (req bool) (fun (keeper : View.keeper) -> keeper.follows_default)
         ; field "outsideOrders" (req bool) (fun (keeper : View.keeper) ->
             match keeper.given with
-            | Outside_orders | Order { next = Outside; _ } -> true
-            | Order { next = At _ | Nobody; _ } | Nothing -> false)
-        ; field "next" keeper_position_type (start (fun (start : View.turn_start) ->
-            match start.next with
-            | At place -> Some place
-            | Outside | Nobody -> None))
+            | Outside_orders -> true
+            | Order { leaves_orders; _ } -> leaves_orders
+            | Nothing -> false)
+        ; field "next" keeper_position_type (start (fun (start : View.turn_start) -> start.next))
         ; field "nextAfter" (all keeper_position_type)
             (places (fun (start : View.turn_start) -> start.next_after))
         ; field "resumesAt" float (start (fun (start : View.turn_start) -> start.resumes_at))

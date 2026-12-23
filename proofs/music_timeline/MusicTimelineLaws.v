@@ -276,14 +276,12 @@ Proof.
   - simpl. repeat split; [lia | exact Hb |]. intros a H. apply Ha. lia.
   - simpl. destruct (Nat.ltb_spec low high) as [Hlt | Hge].
     + pose proof (Nat.lt_div2 (high - low) ltac:(lia)) as Hhalf.
-      set (middle := low + Nat.div2 (high - low)) in *.
-      assert (Hmid : low <= middle < high) by (unfold middle; lia).
-      clearbody middle.
-      destruct (Nat.ltb_spec (t middle) w) as [Hm | Hm].
+      remember (Nat.div2 (high - low)) as half eqn:E. clear E.
+      destruct (Nat.ltb_spec (t (low + half)) w) as [Hm | Hm].
       * apply IH; try lia; try exact Hmono; try exact Ha.
-        intros a H. pose proof (Hmono a middle ltac:(lia) ltac:(lia)). lia.
+        intros a H. pose proof (Hmono a (low + half) ltac:(lia) ltac:(lia)). lia.
       * apply IH; try lia; try exact Hmono; try exact Hb.
-        intros a H. pose proof (Hmono middle a ltac:(lia) ltac:(lia)). lia.
+        intros a H. pose proof (Hmono (low + half) a ltac:(lia) ltac:(lia)). lia.
     + repeat split; [lia | exact Hb |]. intros a H. apply Ha. lia.
 Qed.
 
@@ -728,7 +726,7 @@ Proof.
         with (part s + speed p - full_speed) by lia.
       destruct (arrive p (on s) (part s + speed p - full_speed)); reflexivity.
     + apply numbers_push. exact Hfrom.
-  - assert (Hnumbers : forall upto pieces',
+  - assert (Hnumbers : forall upto (pieces' : list (piece lane)),
         due p s <= upto ->
         numbers pieces' = numbers (push o s (due p s) pieces) ++
                           seq (due p s) (upto - due p s) ->

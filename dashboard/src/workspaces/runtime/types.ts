@@ -1,4 +1,3 @@
-import type { SetupHostLogin } from '../../__generated__/SetupInventoryReadQuery.graphql'
 import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
@@ -325,7 +324,7 @@ export const RUNTIME_RESOLVED_NOTICES: readonly string[] = noticeNamesFor(RUNTIM
 
 /** `Query.runtimeResolved` decoded at the boundary. A payload the mapper
  *  rejects arrives as a decode error, not as a partly read value. The Quotas,
- *  Lanes, Pulse, and Keeper runtime picker views share the `runtime:resolved`
+ *  Lanes, Pulse and Keepers views share the `runtime:resolved`
  *  cache entry, so every caller loads it through this one function. */
 export async function loadRuntimeResolved(
   signal: AbortSignal,
@@ -347,56 +346,6 @@ export function loadLaneRun(
   signal: AbortSignal,
 ): Promise<Result<LaneRunRecord, ApiError>> {
   return fetchLaneRunDetailGql(runId, signal)
-}
-
-/** Where a host provider row comes from: declared in this server's
- *  runtime.toml, or one it could add from the provider catalog or a MASC
- *  integration. */
-export type SetupIntegrationOrigin = 'runtime_config' | 'agent_core_catalog' | 'masc_integration'
-
-export interface SetupIntegration {
-  readonly id: string
-  readonly display_name: string
-  readonly protocol?: string | null
-  readonly origin: SetupIntegrationOrigin
-  readonly host_login: SetupHostLogin
-  readonly setup_support: string
-  readonly enabled?: boolean
-  readonly credential_kind?: string | null
-  readonly configured_runtime_ids?: readonly string[]
-  /** The server writes an API key saved for this row into runtime.toml: only
-   *  a declared HTTP provider. It refuses a CLI provider and an undeclared
-   *  row. */
-  readonly api_key_writable: boolean
-  /** Whether curated HTTP API-key catalog models are offered for this row
-   *  (undeclared API-key catalog HTTP provider, or enabled declared HTTP
-   *  provider whose wire kind and request path match its catalog binding). */
-  readonly http_catalog_models_available: boolean
-}
-
-/** Why a client's login file named no account, spelled as the setup routes
- *  send it. */
-export type AccountUnreadCause =
-  | 'source_unavailable'
-  | 'source_unrecognized'
-  | 'not_reported'
-  | 'invalid_email'
-  | 'environment_credential'
-
-/** The account a client's login file names: its email and plan, or why the
- *  file was not read. */
-export type AccountLine =
-  | { readonly state: 'read'; readonly email: string; readonly plan?: readonly string[] }
-  | { readonly state: 'not_read'; readonly cause: AccountUnreadCause }
-
-/** One row of the setup inventory's `account_emails`: the account line of a
- *  provider's account. */
-export type SetupAccountEmail = AccountLine & { readonly integration_id: string }
-
-export interface SetupInventoryPayload {
-  readonly default_runtime_id?: string | null
-  readonly integrations: readonly SetupIntegration[]
-  readonly account_emails?: readonly SetupAccountEmail[]
 }
 
 export interface MultiAccountProviderAccount {

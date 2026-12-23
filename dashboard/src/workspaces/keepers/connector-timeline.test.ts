@@ -28,7 +28,7 @@ describe('Workspace connector activity', () => {
     const other = { ...source, name: 'team' }
     const calls = [...rows, ...connectorCalls(other, [call(0, { keeper: other.name })])]
     const accounts = { mine: 'Me', personal: new Map([['team', 'My Keeper']]), operators: new Set(['art']),
-      runtime: new Map([['art', { id: 'one', label: 'shared runtime' }]]) }
+      nextAccounts: new Map([['art', { id: 'one', label: 'shared account' }]]) }
     const runtime = timelineColumns(calls, 'runtime', 'minute', accounts)
     expect(runtime.columns.map(c => c.id)).toEqual(['runtime:one', 'unknown'])
     expect(runtime.ticks.at(-1)?.start).toBeNull()

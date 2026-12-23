@@ -51,9 +51,10 @@ import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent, canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import { KeeperConfigSections } from './keeper-config-sections'
-import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { changedKeeperField, hasHiddenListEdit, KEEPER_ORDER_FIELD, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
+import { KeeperOrderCard } from './keeper-order-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
@@ -148,7 +149,7 @@ function KeeperConfigModeSwitch({
             : keeperPath(keeperName, 'config'))
         }}
         options=${[
-          { value: 'runtime', label: '런타임 설정', testId: 'keeper-config-mode-runtime' },
+          { value: 'runtime', label: 'Keeper 설정', testId: 'keeper-config-mode-runtime' },
           { value: 'connections', label: '외부 연결 · 시크릿', testId: 'keeper-config-mode-connections' },
         ]}
       />
@@ -172,7 +173,7 @@ function PersonKeeperConfigTab(props: KeeperConfigTabProps) {
             <h3>Config · ${props.keeperName}</h3>
           </div>
           <p className="kp-roster-sub kp-wrap-text">
-            개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
+            개인 Keeper의 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
           </p>
         </section>
       ` : html`
@@ -297,9 +298,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       }
       return
     }
+    // The model order has a card of its own, where a press is saved at once.
     // The server also sends workspace categories that have no fields for
     // this Keeper. Selection, deep links and drafts use the same visible set.
-    const categories = schemaRes.value.categories.filter((category) => category.fields.length > 0)
+    const categories = schemaRes.value.categories
+      .map((category) => ({ ...category, fields: category.fields.filter((field) => field.full_key !== KEEPER_ORDER_FIELD) }))
+      .filter((category) => category.fields.length > 0)
     setSchema({ ...schemaRes.value, categories })
     setDrafts({})
     if (!afterApply) {
@@ -604,6 +608,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     <div className="kp-scroll-pane" data-keeper-tab="config" data-config-mode=${configMode}>
       <${KeeperConfigModeSwitch} keeperName=${keeperName} mode=${configMode} onChange=${setConfigMode} />
       ${configMode === 'runtime' && html`
+      ${!adminLocked && html`<${KeeperOrderCard} key=${`order-${keeperName}`} keeperName=${keeperName} />`}
       <${KeeperSchedulesCard} key=${keeperName} keeperName=${keeperName} />
       <section className="kp-card kp-config-card" aria-label="Keeper 설정 (TOML)">
         <div className="kp-card-head">

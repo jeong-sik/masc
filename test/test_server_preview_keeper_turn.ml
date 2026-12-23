@@ -200,20 +200,16 @@ max-context = 400000
     codex
 ;;
 
-(* A provider of each kind, for what a person is offered (plan L2a). The
-   commands name no file, so a check that reaches a client fails at once
-   instead of starting the one on PATH. *)
+(* A provider of each kind, for what a person is offered (plan L2a), with
+   tables of models the catalog does not know. The commands name no file, so a
+   check that reaches a client fails at once instead of starting the one on
+   PATH. *)
 let offered_toml =
   {|[runtime]
 default = "main"
 
 [runtime.orders.main]
-steps = [
-  { service = "claude-code", model = "claude-sonnet-5" },
-  { service = "claude-code", model = "claude-opus-5" },
-  { service = "local", model = "local-model" },
-  { service = "codex", model = "gpt-5.5" },
-]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
@@ -230,75 +226,53 @@ display-name = "Codex"
 protocol = "codex-app-server"
 command = "/nonexistent/codex"
 
-[runtime.services.claude-code.models.claude-sonnet-5]
-max-context = 1000000
-
-[runtime.services.claude-code.models.claude-opus-5]
-max-context = 1000000
-
-[runtime.services.codex.models."gpt-5.5"]
-max-context = 400000
-
-[runtime.services.local.models.local-model]
-max-context = 32000
-tools-support = true
-|}
-;;
-
-(* The bindings of Claude Code in the order they are declared: one of a
-   model with no row, [offered] (the binding of a model that calls tools, or
-   nothing), and one of a model that declares no tool calling. Codex is
-   declared with no binding, and its calls are refused here. *)
-let withheld_toml ~offered =
-  Printf.sprintf
-    {|[runtime]
-default = "local.local-model"
-
-[providers.local]
-display-name = "Local server"
+[providers.house]
+display-name = "House server"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
-[providers.claude_code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "/nonexistent/claude"
+[providers.house.credentials]
+type = "env"
+key = "MASC_TEST_UNUSED_HOUSE_KEY"
 
-[providers.codex]
-display-name = "Codex"
-protocol = "codex-app-server"
-command = "/nonexistent/codex"
+[providers.bare]
+display-name = "Bare server"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
 
-[models."claude-sonnet-5"]
-api-name = "claude-sonnet-5"
-max-context = 1000000
-tools-support = true
-streaming = true
+[providers.bare.credentials]
+type = "env"
+key = "MASC_TEST_UNUSED_BARE_KEY"
 
-[models.claude-notools]
-api-name = "claude-notools"
+[runtime.services.claude-code.models.claude-house]
 max-context = 200000
-streaming = true
 
-[models.local-model]
-api-name = "local-model"
+[runtime.services.claude-code.models.claude-unsized]
+
+[runtime.services.house.models.house-tools]
 max-context = 32000
 tools-support = true
-streaming = true
 
-[local.local-model]
+[runtime.services.house.models.house-toolless]
+max-context = 32000
+tools-support = false
 
-[claude_code.claude-ghost]
-%s
-[claude_code.claude-notools]
+[runtime.services.house.models.house-unsized]
+tools-support = true
 |}
-    offered
 ;;
 
-let withheld_config ~offered =
-  match Runtime_toml.parse_string (withheld_toml ~offered) with
-  | Ok config -> config
-  | Error _ -> Alcotest.fail "the runtime.toml of the withheld bindings does not parse"
+(* What an answer of the list says of each provider: its id, whether its
+   models are called here, and the refusal when they are not. *)
+let calls_listed body =
+  let open Yojson.Safe.Util in
+  Yojson.Safe.from_string body
+  |> member "integrations"
+  |> to_list
+  |> List.map (fun row ->
+    ( to_string (member "integration_id" row)
+    , to_string (member "calls" row)
+    , to_string_option (member "refusal" row) ))
 ;;
 
 type someone =
@@ -363,9 +337,9 @@ let admit zone ~name ~hex =
   user_id, namespace
 ;;
 
-(* The Runtime of [model] on the account of the person: the binding of the
-   model on the account makes this Runtime id. *)
-let runtime_on zone ~name ~user_id ~account ~model =
+(* The Runtime that asks the account of the person for [model], at [effort] when
+   the person chose one. *)
+let runtime_on ?effort zone ~name ~user_id ~account ~model =
   let runtime_id = get (Runtime_id.of_string (Provider_account_id.to_string account ^ "." ^ model)) in
   (match
      Authz_runtime.make
@@ -373,6 +347,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
        ~user_id
        ~provider_account_id:account
        ~runtime_id
+       ~asked:{ Authz_runtime_event.model; effort; thinking = None }
        ~self_effects:Effect.(Set.of_list [ Read_state; Invoke_model; Use_tool ])
        ~draw:(fun () -> "grant-" ^ name)
    with
@@ -385,7 +360,7 @@ let runtime_on zone ~name ~user_id ~account ~model =
    [integration], whose login receipt names that integration, and makes the
    Runtime of [model] on it. The id of the account is the id of its login,
    which has the shape of a generated token. *)
-let join zone ~base_path ~name ~hex ~integration ~client ~model =
+let join ?effort zone ~base_path ~name ~hex ~integration ~client ~model =
   let user_id, namespace = admit zone ~name ~hex in
   let account = get (Provider_account_id.of_string (String.make 64 hex)) in
   login_home
@@ -413,7 +388,7 @@ let join zone ~base_path ~name ~hex ~integration ~client ~model =
    with
    | Ok () -> ()
    | Error (Receipt.Not_found | Receipt.Unavailable) -> Alcotest.fail "the login receipt was not saved");
-  let runtime_id = runtime_on zone ~name ~user_id ~account ~model in
+  let runtime_id = runtime_on ?effort zone ~name ~user_id ~account ~model in
   { person = { Login.zone; user_id; namespace }; account_id = Provider_account_id.to_string account }, runtime_id
 ;;
 
@@ -604,8 +579,9 @@ let test_turn () =
           (Filename.concat config Config_dir_resolver.runtime_toml_filename)
           (fun out -> output_string out (runtime_toml ~claude ~codex));
         let alice, alice_runtime =
-          join zone ~base_path ~name:"alice" ~hex:'a' ~integration:"claude_code"
-            ~client:Runtime_setup_login_client.Claude ~model:"claude-sonnet-5"
+          join ~effort:Llm_provider.Reasoning_effort.High zone ~base_path ~name:"alice" ~hex:'a'
+            ~integration:"claude_code" ~client:Runtime_setup_login_client.Claude
+            ~model:"claude-sonnet-5"
         in
         (* The stream of a person's connection allows no origin (issue
            #51421); the operator's stream reflects only origins admitted by
@@ -692,42 +668,75 @@ let test_turn () =
         (* What the page of a person is told before any call (plan L2a): the
            Claude Code model runs here, and the Codex one is refused for the
            native tools that refuse Carol's turn below. *)
-        Alcotest.(check (pair int string))
+        let calls = Alcotest.(list (triple string string (option string))) in
+        Alcotest.(check (pair int calls))
           "the integrations a person is offered"
           ( 200
-          , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5"],"withheld":[],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":["gpt-5.5"],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
-          )
+          , [ "claude_code", "allowed", None
+            ; "codex", "refused", Some "native_tools_reach_other_homes"
+            ] )
           (let { R.status; headers = _; body } = Server_person_integrations.answer ~base_path in
-           R.status_code status, body);
-        (* A person logs in to the official clients that keep their
-           credential in the home of the account. Antigravity keeps a copy in
-           the setup registry, and a server over HTTP has no login: neither is
-           offered. Of the three, only Claude Code calls a model here. *)
+           R.status_code status, calls_listed body);
+        (* A person logs in to the official clients that keep their credential
+           in the home of the account, and gives a key to a server that takes
+           one. *)
         let every_kind =
           match Runtime_toml.parse_string offered_toml with
           | Ok config -> config
           | Error _ -> Alcotest.fail "the runtime.toml of every kind does not parse"
         in
         let offered = Server_person_integrations.of_config every_kind in
-        Alcotest.(check (list (pair string (list string))))
-          "the providers a person may connect, in declared order, with their models"
-          [ "claude_code", [ "claude-sonnet-5"; "claude-opus-5" ]
-          ; "codex", [ "gpt-5.5" ]
+        Alcotest.(check (list string))
+          "the providers a person may connect, in declared order"
+          [ "claude_code"; "codex"; "house"; "bare" ]
+          (List.map
+             (fun (offer : Server_person_integrations.integration) -> offer.integration_id)
+             offered);
+        (* Their models come from the catalog and from the table of their
+           service. The order asks one of them and does not narrow the list. *)
+        let models_of id =
+          match
+            List.find_opt
+              (fun (offer : Server_person_integrations.integration) ->
+                String.equal offer.integration_id id)
+              offered
+          with
+          | Some offer -> offer.models
+          | None -> Alcotest.failf "%s is not offered" id
+        in
+        let of_claude = models_of "claude_code" in
+        Alcotest.(check (list (pair string bool)))
+          "a model of the catalog, one of the table, and one whose window nobody states"
+          [ "claude-sonnet-5", true
+          ; "claude-sonnet-5-5", true
+          ; "claude-house", true
+          ; "claude-unsized", false
           ]
           (List.map
-             (fun (offer : Server_person_integrations.integration) ->
-               offer.integration_id, offer.models)
-             offered);
+             (fun model -> model, List.mem model of_claude)
+             [ "claude-sonnet-5"; "claude-sonnet-5-5"; "claude-house"; "claude-unsized" ]);
+        Alcotest.(check (option string))
+          "the model to ask first is at the head"
+          (Option.bind (Runtime_model_services.find Runtime_service.Claude_code)
+             (fun (service : Runtime_model_services.t) ->
+               Option.map
+                 (fun (step : Runtime_model_services.first_step) -> step.model)
+                 service.first_step))
+          (List.nth_opt of_claude 0);
+        Alcotest.(check (list string))
+          "a server the catalog does not know offers what its table says calls tools and holds"
+          [ "house-tools" ]
+          (models_of "house");
         Alcotest.(check (list string))
           "the integrations a person registers an API key for"
-          [ "claude_code" ]
+          [ "claude_code"; "house"; "bare" ]
           (List.filter_map
              (fun (offer : Server_person_integrations.integration) ->
                if offer.takes_key then Some offer.integration_id else None)
              offered);
         Alcotest.(check (list string))
           "the integrations whose models are called here"
-          [ "claude_code" ]
+          [ "claude_code"; "house"; "bare" ]
           (List.filter_map
              (fun (offer : Server_person_integrations.integration) ->
                match offer.calls with
@@ -766,39 +775,19 @@ let test_turn () =
                (target = Error missing_directory);
              Server_person_integrations.answer ~base_path:every_kind_base)
          in
-         Alcotest.(check (pair int string))
+         Alcotest.(check (pair int calls))
            "integration listing remains available when the login working directory is gone"
            ( 200
-           , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5","claude-opus-5"],"withheld":[],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":["gpt-5.5"],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
-           )
+           , [ "claude_code", "allowed", None
+             ; "codex", "refused", Some "native_tools_reach_other_homes"
+             ; "house", "allowed", None
+             ; "bare", "allowed", None
+             ] )
            (let { R.status; headers = _; body } = listing in
-            R.status_code status, body));
-        (* Every binding of a provider is answered once, in the order it is
-           declared: the one between two withheld ones is offered, a model
-           with no row and a model that declares no tool calling each have
-           their own code. *)
-        (let withheld_base = Filename.concat root "withheld" in
-         let config =
-           Filename.concat (Common.masc_dir_from_base_path ~base_path:withheld_base) "config"
-         in
-         Fs_compat.mkdir_p config;
-         Out_channel.with_open_bin
-           (Filename.concat config Config_dir_resolver.runtime_toml_filename)
-           (fun out ->
-             output_string out (withheld_toml ~offered:{|[claude_code."claude-sonnet-5"]|}));
-         Alcotest.(check (pair int string))
-           "the bindings of a provider, offered and withheld, in declared order"
-           ( 200
-           , {|{"integrations":[{"integration_id":"claude_code","display_name":"Claude Code","connect":["login","key"],"models":["claude-sonnet-5"],"withheld":[{"model":"claude-ghost","reason":"model_undeclared"},{"model":"claude-notools","reason":"tools_not_declared"}],"calls":"allowed"},{"integration_id":"codex","display_name":"Codex","connect":["login"],"models":[],"withheld":[],"calls":"refused","refusal":"native_tools_reach_other_homes"}]}|}
-           )
-           (let { R.status; headers = _; body } =
-              Server_person_integrations.answer ~base_path:withheld_base
-            in
-            R.status_code status, body));
-        (* What a start says of those providers. A provider is noted when its
-           models are called here and it offers none, with every binding it
-           withholds. Codex offers none in both files and is not noted: its
-           calls are refused. *)
+            R.status_code status, calls_listed body));
+        (* What a start says of those providers. The catalog does not know the
+           bare server and no table describes a model of it, so it is called
+           here and offers none. *)
         (let note =
            Alcotest.testable
              (fun out -> function
@@ -806,45 +795,23 @@ let test_turn () =
                  Format.pp_print_string out "Access_unpublished"
                | Server_person_integrations.No_person_provider ->
                  Format.pp_print_string out "No_person_provider"
-               | Server_person_integrations.No_model { integration_id; withheld } ->
-                 Format.fprintf
-                   out
-                   "No_model %s [%s]"
-                   integration_id
-                   (String.concat "; " (List.map fst withheld)))
+               | Server_person_integrations.No_model integration_id ->
+                 Format.fprintf out "No_model %s" integration_id)
              ( = )
          in
-         let notes ~offered =
-           Server_person_integrations.start_notes
-             (Server_person_integrations.of_config (withheld_config ~offered))
-         in
          Alcotest.(check (list note))
-           "a provider that offers a model has no note"
-           []
-           (notes ~offered:{|[claude_code."claude-sonnet-5"]|});
-         Alcotest.(check (list note))
-           "a provider that is called here and offers no model is noted with what it withholds"
-           [ Server_person_integrations.No_model
-               { integration_id = "claude_code"
-               ; withheld =
-                   [ "claude-ghost", Server_person_integrations.Model_undeclared
-                   ; ( "claude-notools"
-                     , Server_person_integrations.Model_refused
-                         Runtime_verification.Tools_not_declared )
-                   ]
-               }
-           ]
-           (notes ~offered:"");
-         (* The notes of providers as they would be read in other states of
-            a process: none declared, one with no binding at all, and a
-            reading before the access is published, where each provider reads
-            as refused and the answer must not look like a table in which
+           "only the provider that is called here and offers no model is noted"
+           [ Server_person_integrations.No_model "bare" ]
+           (Server_person_integrations.start_notes offered);
+         (* The notes of providers as they would be read in other states of a
+            process: none declared, one that offers no model and is not called,
+            and a reading before the access is published, where each provider
+            reads as refused and the answer must not look like a table in which
             every provider offers a model. *)
          let provider ~models ~calls =
            { Server_person_integrations.integration_id = "claude_code"
            ; display_name = "Claude Code"
            ; models
-           ; withheld = []
            ; calls
            ; takes_login = true
            ; takes_key = true
@@ -855,10 +822,15 @@ let test_turn () =
            [ Server_person_integrations.No_person_provider ]
            (Server_person_integrations.start_notes []);
          Alcotest.(check (list note))
-           "a provider with no binding"
-           [ Server_person_integrations.No_model { integration_id = "claude_code"; withheld = [] } ]
+           "a provider that offers no model and is not called here"
+           []
            (Server_person_integrations.start_notes
-              [ provider ~models:[] ~calls:Server_person_integrations.Allowed ]);
+              [ provider
+                  ~models:[]
+                  ~calls:
+                    (Server_person_integrations.Refused
+                       (Access.Native_tools_reach_other_homes Runtime_native_tools.codex_default))
+              ]);
          Alcotest.(check (list note))
            "a reading before the publication is one note, whatever the providers offer"
            [ Server_person_integrations.Access_unpublished ]
@@ -869,44 +841,6 @@ let test_turn () =
                     (Server_person_integrations.Refused Runtime_account_access.Native_unpublished)
               ; provider ~models:[] ~calls:Server_person_integrations.Allowed
               ]));
-        (* The model left out is the one a verification of her account
-           refuses before any client starts. The window is never reached. *)
-        (let left_out =
-           match
-             Runtime_account_runtime.of_template
-               (withheld_config ~offered:"")
-               ~template:"claude_code"
-               ~provider_id:alice.account_id
-               ~account_home:(Some (home_of ~base_path alice))
-               ~account:Runtime_account_runtime.Login
-               ~binding:(Runtime_account_runtime.Model "claude-notools")
-           with
-           | Ok runtime -> runtime
-           | Error error -> Alcotest.fail (Runtime_account_runtime.error_to_string error)
-         in
-         let window_s = 60. in
-         let verdict =
-           Eio.Switch.run (fun sw ->
-             Runtime_verification.verify
-               ~secure_random:(Eio.Stdenv.secure_random env)
-               ~sw
-               ~net:(Eio.Stdenv.net env)
-               ~mgr:(Eio.Stdenv.process_mgr env)
-               ~clock:(Eio.Stdenv.clock env)
-               ~cwd:Eio.Path.(Eio.Stdenv.fs env / root)
-               ~cwd_path:root
-               ~timeout_s:window_s
-               ~account_request:
-                 (Access.Own_account
-                    { user_id = alice.person.user_id
-                    ; provider_account_id = get (Provider_account_id.of_string alice.account_id)
-                    })
-               left_out)
-         in
-         Alcotest.(check (option string))
-           "the verification of the model left out"
-           (Some "tools_not_declared")
-           (Option.map Runtime_verification.failure_code verdict.Runtime_verification.failure));
         (* The answer of a turn of [keeper] on [runtime]: its fields in
            order, [text], and whether the turn resumed. The conversation it
            names is the value. *)
@@ -1083,6 +1017,10 @@ let test_turn () =
           "by token"
           (text_of (seen claude) "prompt");
         Alcotest.(check string) "with her message" "hello" (text_of first "prompt");
+        Alcotest.(check (option string))
+          "at the effort she chose"
+          (Some "high")
+          (after "--effort" (args_of first));
         Alcotest.(check (option string))
           "with no built-in tool but the lookup"
           (Some "ToolSearch")
@@ -2103,11 +2041,7 @@ let test_turn () =
              dave_account
              ~busy:(Login.Refused (`Service_unavailable, "the call of the test did not start"))
              (fun in_call ->
-                Login.person_runtime
-                  in_call
-                  bob.person
-                  ~base_path
-                  ~binding:(Runtime_account_runtime.Runtime (Runtime_id.to_string dave_runtime)))
+                Login.person_runtime in_call bob.person ~base_path (Login.Recorded dave_runtime))
          with
          | Error (Login.Refused (`Not_found, (_ : string))) -> ()
          | Error (Login.Refused ((`Bad_request | `Service_unavailable), detail)) ->
@@ -2459,6 +2393,14 @@ endpoint = "http://127.0.0.1:1"
 [runtime.services.openrouter.models."anthropic/claude-sonnet-5"]
 max-context = 200000
 tools-support = false
+
+[runtime.services.openrouter.models."anthropic/claude-sonnet-5-high"]
+max-context = 200000
+tools-support = true
+
+[runtime.services.openrouter.models."house/toolless"]
+max-context = 200000
+tools-support = false
 |}
               port
           in
@@ -2466,13 +2408,24 @@ tools-support = false
             (Server_runtime_setup_actions.config_path ~base_path)
             (fun out -> output_string out http_toml);
           let integrations = Server_person_integrations.of_config (match Runtime_toml.parse_string http_toml with Ok c -> c | Error _ -> Alcotest.fail "bad http_toml") in
-          Alcotest.(check (list (pair string (pair bool (pair bool (list string))))))
+          Alcotest.(check (list (pair string (pair bool bool))))
             "HTTP integrations expose connect=[key] only and keep local excluded"
-            [ "openrouter", (false, (true, [ "anthropic-claude-sonnet-5" ])) ]
+            [ "openrouter", (false, true) ]
             (List.map
                (fun (i : Server_person_integrations.integration) ->
-                  i.integration_id, (i.takes_login, (i.takes_key, i.models)))
+                  i.integration_id, (i.takes_login, i.takes_key))
                integrations);
+          let toolless = "house/toolless" in
+          Alcotest.(check (list bool))
+            "the model the check below passes with is offered, whatever the file says of its tools, \
+             and not the one it refuses for calling none"
+            [ true; false ]
+            (List.map
+               (fun model ->
+                  List.exists
+                    (fun (i : Server_person_integrations.integration) -> List.mem model i.models)
+                    integrations)
+               [ "anthropic/claude-sonnet-5"; toolless ]);
           let reg_reply =
             Server_key_account.register
               ~person:dave.person
@@ -2548,9 +2501,40 @@ tools-support = false
               let json_str = String.sub resp_text body_start (String.length resp_text - body_start) in
               Yojson.Safe.from_string json_str
           in
-          let verify_body =
-            Yojson.Safe.to_string (`Assoc [ "provider_account_id", `String http_account_id; "model", `String "anthropic-claude-sonnet-5" ])
+          let asks model effort =
+            Yojson.Safe.to_string
+              (`Assoc
+                  [ "provider_account_id", `String http_account_id
+                  ; "model", `String model
+                  ; "effort", effort
+                  ; "thinking", `Null
+                  ])
           in
+          let recorded () =
+            Authz_runtime_state.owned_by (Z.snapshot zone).Z.state.Authz_state.runtimes dave.person.user_id
+            |> List.filter_map (fun ((_ : Runtime_id.t), (runtime : Authz_runtime_state.runtime)) ->
+              if String.equal (Provider_account_id.to_string runtime.provider_account_id) http_account_id
+              then Some runtime.asked
+              else None)
+          in
+          let unasked label body is_refusal =
+            let calls = List.length !observed_requests and before = recorded () in
+            Alcotest.(check bool) label true (is_refusal (run_verify body));
+            Alcotest.(check int) (label ^ ": the account is not called") calls (List.length !observed_requests);
+            Alcotest.(check bool) (label ^ ": nothing is recorded") true (recorded () = before)
+          in
+          let refused_unasked label body =
+            unasked label body (function
+              | `Assoc fields -> List.mem_assoc "error" fields
+              | _ -> Alcotest.fail "expected assoc verify response")
+          in
+          refused_unasked
+            "an effort the model does not take"
+            (asks "anthropic/claude-sonnet-5" (`String "ultra"));
+          unasked "a model that calls no tool" (asks toolless `Null) (fun answer ->
+            Yojson.Safe.Util.(answer |> member "verification" |> member "failure" |> member "code")
+            = `String "tools_not_declared");
+          let verify_body = asks "anthropic/claude-sonnet-5" (`String "high") in
           let v401 = run_verify verify_body in
           (match v401 with
            | `Assoc fields ->
@@ -2588,6 +2572,21 @@ tools-support = false
                 Alcotest.(check bool) "first pass records runtime=made" true (List.assoc_opt "record" rt = Some (`String "made"))
               | _ -> Alcotest.failf "expected passed verification + made runtime in %S" (Yojson.Safe.to_string v200))
            | _ -> Alcotest.fail "expected assoc verify response");
+          Alcotest.(check bool)
+            "the record says what the person asked"
+            true
+            (match recorded () with
+             | [ asked ] ->
+               Authz_runtime_event.equal_asked
+                 asked
+                 { model = "anthropic/claude-sonnet-5"
+                 ; effort = Some Llm_provider.Reasoning_effort.High
+                 ; thinking = None
+                 }
+             | [] | _ :: _ :: _ -> false);
+          refused_unasked
+            "another question that spells the same id"
+            (asks "anthropic/claude-sonnet-5-high" `Null);
           let rep_reply =
             Server_key_account.replace
               ~person:dave.person

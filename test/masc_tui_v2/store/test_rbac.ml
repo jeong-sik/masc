@@ -1337,7 +1337,7 @@ let test_provider_verification_lifetime () =
        "checks":{"response":true,"tool_called":true,"tool_roundtrip":true},"failure":null},
        "runtime":{"runtime_id":"mine.model","record":%S}}
     |} record) in
-    match Wire_account.decode_account_verify_response ~provider_account_id:"mine" ~model:"model" json with
+    match Wire_account.decode_account_verify_response json with
     | Ok answer -> answer
     | Error detail -> fail detail
   in

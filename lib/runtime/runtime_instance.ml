@@ -357,6 +357,12 @@ let candidate_binding (binding : binding) (execution : Runtime_execution.t) =
        Official_client_binding)
 ;;
 
+(* What the catalog says of a model at an official client, whose execution has
+   no request policy to read it from. *)
+let client_window snapshot provider (model : model_spec) =
+  Runtime_service_catalog.max_context snapshot (service_of_provider provider) ~model:model.api_name
+;;
+
 let materialize_binding_with
     ~materialize_execution
     ~construction
@@ -387,8 +393,7 @@ let materialize_binding_with
            | Runtime_execution.Agent_core _ -> None
            | Runtime_execution.Codex_app_server _
            | Runtime_execution.Claude_code _
-           | Runtime_execution.Acp _ ->
-             Runtime_service_catalog.max_context declarations service ~model:model.api_name
+           | Runtime_execution.Acp _ -> client_window declarations provider model
          in
          let media_capabilities =
            resolve_media_capabilities
@@ -499,19 +504,20 @@ type max_context_source = Runtime_context_laws.source =
 
 let max_context_source_to_string = Runtime_context_window.source_name
 
+let window_within limit ~binding ~provider ~model : (int * max_context_source) option =
+  Runtime_context_laws.effective (Runtime_context_window.declared ~binding ~provider ~model) limit
+;;
+
 (* The declaration and what the catalog says the model takes are observed
    separately. An HTTP runtime carries the second in its request policy, and
    an official client in [client_window]. *)
-let resolve_max_context_of_runtime (rt : t) : (int * max_context_source) option =
-  let selected =
-    Runtime_context_window.declared ~binding:rt.binding ~provider:rt.provider ~model:rt.model
-  in
+let resolve_max_context_of_runtime (rt : t) =
   let limit =
     match capabilities_for_runtime rt with
     | Some capabilities -> capabilities.Llm_provider.Capabilities.max_context_tokens
     | None -> rt.client_window
   in
-  Runtime_context_laws.effective selected limit
+  window_within limit ~binding:rt.binding ~provider:rt.provider ~model:rt.model
 ;;
 
 let max_context_of_runtime (rt : t) : int =

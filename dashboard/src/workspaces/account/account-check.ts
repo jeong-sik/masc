@@ -14,9 +14,14 @@ export const checkPath = contract.path
 export const checkDeadlineMs = contract.waitMs
 export type CheckFailure = keyof typeof contract.failures | 'unrecognised'
 
+/** What a check asks of the account (`Runtime_verification_account.request`).
+    A value nobody chose is sent as null. */
 export interface CheckRequest {
   readonly provider_account_id: string
+  /** The name the service calls the model. */
   readonly model: string
+  readonly effort: string | null
+  readonly thinking: boolean | null
 }
 
 export type Checked =
@@ -31,14 +36,14 @@ function nonBlank(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
 }
 
-/** A declaration can select an alias. Bind both parts of the receipt to
-    the original request, and retain the provider's own model separately. */
-export function readChecked(json: unknown, request: CheckRequest): Checked | null {
+/** Reads the answer to the check it came back on. The server spells the id of
+    the Runtime, so a Runtime it recorded is compared with the one it checked,
+    and no id is made here. The provider's own model is kept apart. */
+export function readChecked(json: unknown): Checked | null {
   if (!isRecord(json) || !isRecord(json.verification)) return null
   const { verification, runtime } = json
-  if (!nonBlank(request.provider_account_id) || !nonBlank(request.model)) return null
-  const expected = request.provider_account_id + contract.bindingSeparator + request.model
-  if (verification.schema !== contract.schema || verification.runtime_id !== expected) return null
+  const { runtime_id: checkedId } = verification
+  if (verification.schema !== contract.schema || !nonBlank(checkedId)) return null
 
   const { model, observed_model: observed, status, checks, failure } = verification
   if (!nonBlank(model) || (observed !== null && !nonBlank(observed)) || !isRecord(checks)) return null
@@ -49,7 +54,7 @@ export function readChecked(json: unknown, request: CheckRequest): Checked | nul
     )
 
   if (failure === null) {
-    if (observed === null || !agrees(contract.success) || !isRecord(runtime) || runtime.runtime_id !== expected) return null
+    if (observed === null || !agrees(contract.success) || !isRecord(runtime) || runtime.runtime_id !== checkedId) return null
     const { record } = runtime
     if (typeof record !== 'string' || !names(contract.records, record)) return null
     return { kind: 'passed', made: contract.records[record], selectedModel: model, observedModel: observed }

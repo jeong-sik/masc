@@ -1,201 +1,161 @@
 open Alcotest
 open Masc
 module A = Runtime_account_runtime
+module T = Runtime_person_template
+module Effort = Llm_provider.Reasoning_effort
 
-let config =
-  match
-    Runtime_toml.parse_string
-      {|
+let parsed text =
+  match Runtime_toml.parse_string text with
+  | Ok config -> config
+  | Error errors ->
+    failf
+      "fixture runtime.toml refused: %s"
+      (String.concat "; " (List.map Runtime_toml.show_parse_error errors))
+;;
+
+let claude_code_toml =
+  {|
 [runtime]
 default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
 
 [providers.claude_code]
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "/usr/bin/true"
-
-[runtime.orders.main]
-steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
-
-[runtime.services.claude-code.models.claude-sonnet-5]
-max-context = 1000000
 |}
-  with
-  | Ok config -> config
-  | Error _ -> fail "fixture runtime.toml refused"
 ;;
 
-let of_template ?(config = config) ?(account = A.Login) ~template ~binding account_home =
-  A.of_template config ~template ~provider_id:"acct-1" ~account_home ~account ~binding
+let config = parsed claude_code_toml
+
+let account_id =
+  match Authz_types.Provider_account_id.of_string "acct-1" with
+  | Ok id -> id
+  | Error _ -> fail "fixture account id refused"
+;;
+
+let asks ?effort ?thinking model = { Authz_runtime_event.model; effort; thinking }
+
+let of_template ?(config = config) ?(account = A.Login) ~template ~account_home asked =
+  A.of_template
+    config
+    ~template
+    ~provider_id:(Authz_types.Provider_account_id.to_string account_id)
+    ~account_home
+    ~account
+    asked
 ;;
 
 let outcome = function
   | Ok (runtime : Runtime_instance.t) -> "ok " ^ runtime.id
-  | Error error -> A.error_to_string error
+  | Error A.Key_missing -> "key_missing"
+  | Error (A.Key_unreadable (_ : Runtime_api_key_file.unreadable)) -> "key_unreadable"
+  | Error (A.Not_made (T.Template_not_declared (_ : string))) -> "template_not_declared"
+  | Error (A.Not_made (T.Refused (_ : string))) -> "refused"
+  | Error (A.Not_made (T.Not_materialized (_ : string))) -> "not_materialized"
 ;;
 
-(* Plan D1-6a: the runtime of a person's account is the template with its id
-   and home replaced, and the template's binding of the model. *)
-let the_template_with_the_persons_home () =
-  let home = Filename.temp_dir ~perms:0o700 "account-runtime-" "" |> Unix.realpath in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree home)
-    (fun () ->
-      match of_template ~template:"claude_code" ~binding:(A.Model "claude-sonnet-5") (Some home) with
-      | Error error -> fail (A.error_to_string error)
-      | Ok runtime ->
-        check string "the id is the account's binding" "acct-1.claude-sonnet-5" runtime.Runtime_instance.id;
-        check (option string) "the home is the person's" (Some home) runtime.provider.account_home;
-        check
-          string
-          "no template"
-          (A.error_to_string (A.Template_not_declared "codex"))
-          (match of_template ~template:"codex" ~binding:(A.Model "claude-sonnet-5") (Some home) with
-           | Ok _ -> "ok"
-           | Error error -> A.error_to_string error);
-        check
-          string
-          "no binding of the model"
-          (A.error_to_string (A.Model_not_bound { template = "claude_code"; model = "gpt-5.5" }))
-          (match of_template ~template:"claude_code" ~binding:(A.Model "gpt-5.5") (Some home) with
-           | Ok _ -> "ok"
-           | Error error -> A.error_to_string error))
+let made = function
+  | Ok (runtime : Runtime_instance.t) -> runtime
+  | Error error -> fail (A.error_to_string error)
 ;;
 
-(* Plan D2-8: a Keeper turn chooses the binding whose Runtime id on the
-   account is the id its Keeper record names. The id the binding makes on the
-   template, or on another account, chooses nothing. *)
-let the_binding_of_a_runtime_id () =
-  let home = Filename.temp_dir ~perms:0o700 "account-runtime-" "" |> Unix.realpath in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree home)
-    (fun () ->
-      let runtime runtime_id = outcome (of_template ~template:"claude_code" ~binding:(A.Runtime runtime_id) (Some home)) in
-      check string "the account's Runtime" "ok acct-1.claude-sonnet-5" (runtime "acct-1.claude-sonnet-5");
-      check
-        string
-        "the same as the model's"
-        (outcome (of_template ~template:"claude_code" ~binding:(A.Model "claude-sonnet-5") (Some home)))
-        (runtime "acct-1.claude-sonnet-5");
-      List.iter
-        (fun runtime_id ->
-           check
-             string
-             ("no binding makes " ^ runtime_id)
-             (A.error_to_string (A.Runtime_not_bound { template = "claude_code"; runtime_id }))
-             (runtime runtime_id))
-        [ "claude_code.claude-sonnet-5"; "acct-2.claude-sonnet-5"; "acct-1"; "acct-1.claude-sonnet" ])
+let with_root run =
+  let root = Filename.temp_dir ~perms:0o700 "account-runtime-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> run root)
 ;;
+
+let generation = Authz_types.Key_generation.first
+
+let key_file_in root =
+  match Runtime_account_home_layout.key_file ~runtime_root:root ~account_id ~generation with
+  | Ok path -> path
+  | Error detail -> fail detail
+;;
+
+let write_key root =
+  match Runtime_api_key_file.key_of_string "sk-test-account-runtime" with
+  | None -> fail "fixture key refused"
+  | Some key ->
+    (match Runtime_api_key_file.write ~runtime_root:root ~account_id ~generation key with
+     | Ok () -> ()
+     | Error _ -> fail "fixture key not written")
+;;
+
+(* The one step of the workspace names another model, and no effort. *)
+let the_account_is_asked_what_its_person_asks () =
+  with_root (fun home ->
+    let asked_of template asked = of_template ~template ~account_home:(Some home) asked in
+    let runtime = made (asked_of "claude_code" (asks ~effort:Effort.High "claude-opus-5-6")) in
+    check string "its id" "acct-1.claude-opus-5-6-high" runtime.id;
+    check string "its model" "claude-opus-5-6" runtime.model.api_name;
+    check
+      (option string)
+      "its effort"
+      (Some (Effort.to_string Effort.High))
+      (Option.map Effort.to_string runtime.binding.effort);
+    check (option string) "the home is the person's" (Some home) runtime.provider.account_home;
+    List.iter
+      (fun (why, asked) -> check string why "refused" (outcome (asked_of "claude_code" asked)))
+      [ "a model whose window nobody states", asks "a-model-nobody-lists"
+      ; "an effort the model does not take", asks ~effort:Effort.Ultra "claude-sonnet-5"
+      ; "a switch the client does not take", asks ~thinking:true "claude-sonnet-5"
+      ];
+    check
+      string
+      "a client the workspace does not declare"
+      "template_not_declared"
+      (outcome (asked_of "codex" (asks "gpt-6.2-sol"))))
+;;
+
+let credential = option (testable Runtime_schema.pp_credential Runtime_schema.equal_credential)
 
 (* RFC a-persons-api-key-is-their-own-provider-account 3.4 and 3.5: the
    credential of the provider of an account is of the account. A key account
    takes its key file, read before any runtime is made, and a login account
    takes none, whatever the workspace declared for the template. *)
 let the_credential_is_of_the_account () =
-  let root = Filename.temp_dir ~perms:0o700 "account-runtime-key-" "" |> Unix.realpath in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree root)
-    (fun () ->
-      let home = Filename.concat root "home" in
-      Unix.mkdir home 0o700;
-      let account_id =
-        match Authz_types.Provider_account_id.of_string "acct-1" with
-        | Ok id -> id
-        | Error _ -> fail "fixture account id refused"
-      in
-      let generation = Authz_types.Key_generation.first in
-      let key_file =
-        match Runtime_account_home_layout.key_file ~runtime_root:root ~account_id ~generation with
-        | Ok path -> path
-        | Error detail -> fail detail
-      in
-      let binding = A.Model "claude-sonnet-5" in
-      let code = function
-        | Ok (runtime : Runtime_instance.t) -> "ok " ^ runtime.id
-        | Error error -> A.error_code error
-      in
-      let credentials = function
-        | Ok (runtime : Runtime_instance.t) -> runtime.provider.Runtime_schema.credentials
-        | Error error -> fail (A.error_to_string error)
-      in
-      let credential = option (testable Runtime_schema.pp_credential Runtime_schema.equal_credential) in
-      let on_key () = of_template ~account:(A.Key { key_file }) ~template:"claude_code" ~binding (Some home) in
-      check string "a key account whose file is not there" "key_missing" (code (on_key ()));
-      (match Runtime_api_key_file.key_of_string "sk-test-account-runtime" with
-       | None -> fail "fixture key refused"
-       | Some key ->
-         (match Runtime_api_key_file.write ~runtime_root:root ~account_id ~generation key with
-          | Ok () -> ()
-          | Error _ -> fail "fixture key not written"));
-      check
-        credential
-        "a key account runs on its key file"
-        (Some (Runtime_schema.File key_file))
-        (credentials (on_key ()));
-      Unix.chmod key_file 0o640;
-      check string "a key file its group reads" "key_unreadable" (code (on_key ()));
-      Unix.chmod key_file 0o600;
-      let declared =
-        { config with
-          providers =
-            List.map
-              (fun (provider : Runtime_schema.provider) ->
-                { provider with credentials = Some (Runtime_schema.File key_file) })
-              config.providers
-        }
-      in
-      check
-        credential
-        "a login account takes no credential the workspace declared for the template"
-        None
-        (credentials (of_template ~config:declared ~template:"claude_code" ~binding (Some home)));
-      check
-        string
-        "an official client without an account home is refused"
-        "not_materialized"
-        (code (of_template ~template:"claude_code" ~binding None)))
-;;
-
-(* A person's account runtime walks alone, so a spare lane the workspace
-   names does not come with it: the account still materializes. *)
-let a_workspace_spare_stays_out_of_the_account () =
-  let with_spare =
-    match
-      Runtime_toml.parse_string
-        {|
-[runtime]
-default = "main"
-spare = "reserve"
-
-[providers.claude_code]
-display-name = "Claude Code"
-protocol = "claude-code"
-command = "/usr/bin/true"
-
-[runtime.orders.main]
-steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
-
-[runtime.orders.reserve]
-steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
-
-[runtime.services.claude-code.models.claude-sonnet-5]
-max-context = 1000000
-|}
-    with
-    | Ok config -> config
-    | Error _ -> fail "fixture runtime.toml with a spare refused"
-  in
-  let home = Filename.temp_dir ~perms:0o700 "account-runtime-" "" |> Unix.realpath in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree home)
-    (fun () ->
-      check
-        string
-        "the account's runtime materializes"
-        "ok acct-1.claude-sonnet-5"
-        (outcome
-           (of_template ~config:with_spare ~template:"claude_code"
-              ~binding:(A.Model "claude-sonnet-5") (Some home))))
+  with_root (fun root ->
+    let home = Filename.concat root "home" in
+    Unix.mkdir home 0o700;
+    let key_file = key_file_in root in
+    let asked = asks "claude-sonnet-5" in
+    let on_key () =
+      of_template ~account:(A.Key { key_file }) ~template:"claude_code" ~account_home:(Some home) asked
+    in
+    check string "a key account whose file is not there" "key_missing" (outcome (on_key ()));
+    write_key root;
+    check
+      credential
+      "a key account runs on its key file"
+      (Some (Runtime_schema.File key_file))
+      (made (on_key ())).provider.credentials;
+    Unix.chmod key_file 0o640;
+    check string "a key file its group reads" "key_unreadable" (outcome (on_key ()));
+    Unix.chmod key_file 0o600;
+    let declared =
+      { config with
+        providers =
+          List.map
+            (fun (provider : Runtime_schema.provider) ->
+              { provider with credentials = Some (Runtime_schema.File key_file) })
+            config.providers
+      }
+    in
+    check
+      credential
+      "a login account takes no credential the workspace declared for the template"
+      None
+      (made (of_template ~config:declared ~template:"claude_code" ~account_home:(Some home) asked))
+        .provider
+        .credentials;
+    check
+      string
+      "an official client without an account home is refused"
+      "not_materialized"
+      (outcome (of_template ~template:"claude_code" ~account_home:None asked)))
 ;;
 
 (* RFC a-persons-api-key-is-their-own-provider-account 3.9: an HTTP provider
@@ -204,11 +164,13 @@ max-context = 1000000
    sealed with seal_person_api. *)
 let http_provider_template () =
   let http_config =
-    match
-      Runtime_toml.parse_string
-        {|
+    parsed
+      {|
 [runtime]
 default = "main"
+
+[runtime.orders.main]
+steps = [{ service = "claude", model = "claude-sonnet-5" }]
 
 [providers.claude]
 display-name = "Anthropic API"
@@ -227,233 +189,248 @@ display-name = "Vertex Gemini"
 protocol = "vertex-gemini"
 endpoint = "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google"
 
-[runtime.orders.main]
-steps = [{ service = "claude", model = "claude-sonnet-5" }]
-
-[runtime.orders.gemini-2-5-pro]
-steps = [{ service = "vertex", model = "gemini-2.5-pro" }]
-
-[runtime.services.claude.models.claude-sonnet-5]
-max-context = 1000000
-tools-support = true
-streaming = true
-
 [runtime.services.vertex.models."gemini-2.5-pro"]
 max-context = 1000000
 tools-support = true
-streaming = true
+
+[providers.house]
+display-name = "House server"
+protocol = "openai-compatible-http"
+endpoint = "https://llm.example.com/v1"
+
+[runtime.services.house.models.house-model]
+max-context = 32768
+tools-support = true
 |}
-    with
-    | Ok config -> config
-    | Error _ -> fail "http fixture runtime.toml refused"
   in
-  let root = Filename.temp_dir ~perms:0o700 "account-runtime-http-" "" |> Unix.realpath in
-  Fun.protect
-    ~finally:(fun () -> Fs_compat.remove_tree root)
-    (fun () ->
-      let account_id =
-        match Authz_types.Provider_account_id.of_string "acct-1" with
-        | Ok id -> id
-        | Error _ -> fail "fixture account id refused"
-      in
-      let generation = Authz_types.Key_generation.first in
-      let key_file =
-        match Runtime_account_home_layout.key_file ~runtime_root:root ~account_id ~generation with
-        | Ok path -> path
-        | Error detail -> fail detail
-      in
-      let code = function
-        | Ok (runtime : Runtime_instance.t) -> "ok " ^ runtime.id
-        | Error error -> A.error_code error
-      in
-      let binding = A.Model "claude-sonnet-5" in
-      check
-        string
-        "missing key file on HTTP template reports key_missing"
-        "key_missing"
-        (code
-           (of_template
-              ~config:http_config
-              ~account:(A.Key { key_file })
-              ~template:"claude"
-              ~binding
-              None));
-      (match Runtime_api_key_file.key_of_string "sk-person-http-key" with
-       | None -> fail "fixture key refused"
-       | Some key ->
-         (match Runtime_api_key_file.write ~runtime_root:root ~account_id ~generation key with
-          | Ok () -> ()
-          | Error _ -> fail "fixture key not written"));
-      (match
-         of_template
-           ~config:http_config
-           ~account:(A.Key { key_file })
-           ~template:"claude"
-           ~binding
-           None
-       with
-       | Error error -> fail (A.error_to_string error)
-       | Ok runtime ->
-         check string "HTTP runtime id" "acct-1.claude-sonnet-5" runtime.id;
-         check (option string) "HTTP account has no account_home" None runtime.provider.account_home;
-         check bool "HTTP account drops template headers" true (runtime.provider.headers = None);
-         let credential =
-           option (testable Runtime_schema.pp_credential Runtime_schema.equal_credential)
-         in
-         check
-           credential
-           "HTTP account takes the person's key file"
-           (Some (Runtime_schema.File key_file))
-           runtime.provider.credentials;
-         check
-           (option string)
-           "catalog provider identity preserved across account rename"
-           (Some "claude")
-           runtime.provider.catalog_provider;
-         (match runtime.execution with
-          | Runtime_execution.Agent_core sealed ->
-            check (option string) "HTTP call slot belongs to the sealed account"
-              (Some (Authz_types.Provider_account_id.to_string account_id))
-              (Option.map Authz_types.Provider_account_id.to_string
-                 (Runtime_execution.provider_account_id runtime.execution));
-            let decl = Runtime_account_access.api_declaration sealed in
-            check string "api_declaration api_key empty" "" (decl.api_key :> string);
-            check int "api_declaration headers stripped" 0 (List.length decl.headers);
-            check (option string) "declaration preserves catalog provider_id" (Some "claude") decl.provider_id;
-            check
-              bool
-              "host authorize_api refuses Person_api"
-              true
-              (Result.is_error (Runtime_account_access.authorize_api sealed))
-          | Runtime_execution.Claude_code _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Acp _ -> fail "expected Agent_core execution"));
-      check
-        string
-        "HTTP template with account_home is refused"
-        "not_materialized"
-        (code
-           (of_template
-              ~config:http_config
-              ~account:(A.Key { key_file })
-              ~template:"claude"
-              ~binding
-              (Some "/tmp")));
-      check
-        string
-        "HTTP template with Login account is refused"
-        "not_materialized"
-        (code (of_template ~config:http_config ~account:A.Login ~template:"claude" ~binding None));
-      check
-        string
-        "Vertex Gemini refuses person key account"
-        "not_materialized"
-        (code
-           (of_template
-              ~config:http_config
-              ~account:(A.Key { key_file })
-              ~template:"vertex"
-              ~binding:(A.Model "gemini-2.5-pro")
-              None));
-      Unix.chmod key_file 0o640;
-      check
-        string
-        "open key file on HTTP template reports key_unreadable"
-        "key_unreadable"
-        (code
-           (of_template
-              ~config:http_config
-              ~account:(A.Key { key_file })
-              ~template:"claude"
-              ~binding
-              None)))
+  with_root (fun root ->
+    let key_file = key_file_in root in
+    let asked = asks "claude-sonnet-5" in
+    let on_key ?(template = "claude") ?account_home asked =
+      of_template ~config:http_config ~account:(A.Key { key_file }) ~template ~account_home asked
+    in
+    check string "an HTTP account whose key file is not there" "key_missing" (outcome (on_key asked));
+    write_key root;
+    let runtime = made (on_key asked) in
+    check string "HTTP runtime id" "acct-1.claude-sonnet-5" runtime.id;
+    check (option string) "HTTP account has no account_home" None runtime.provider.account_home;
+    check bool "HTTP account drops template headers" true (runtime.provider.headers = None);
+    check
+      credential
+      "HTTP account takes the person's key file"
+      (Some (Runtime_schema.File key_file))
+      runtime.provider.credentials;
+    check
+      (option string)
+      "catalog provider identity preserved across account rename"
+      (Some "claude")
+      runtime.provider.catalog_provider;
+    (match runtime.execution with
+     | Runtime_execution.Agent_core sealed ->
+       check
+         (option string)
+         "HTTP call slot belongs to the sealed account"
+         (Some (Authz_types.Provider_account_id.to_string account_id))
+         (Option.map
+            Authz_types.Provider_account_id.to_string
+            (Runtime_execution.provider_account_id runtime.execution));
+       let decl = Runtime_account_access.api_declaration sealed in
+       check string "api_declaration api_key empty" "" (decl.api_key :> string);
+       check int "api_declaration headers stripped" 0 (List.length decl.headers);
+       check (option string) "declaration preserves catalog provider_id" (Some "claude") decl.provider_id;
+       check
+         bool
+         "host authorize_api refuses Person_api"
+         true
+         (Result.is_error (Runtime_account_access.authorize_api sealed))
+     | Runtime_execution.Claude_code _
+     | Runtime_execution.Codex_app_server _
+     | Runtime_execution.Acp _ -> fail "expected Agent_core execution");
+    check
+      string
+      "a server the catalog does not list answers with a model its table describes"
+      "ok acct-1.house-model"
+      (outcome (on_key ~template:"house" (asks "house-model")));
+    check
+      string
+      "and with no other"
+      "refused"
+      (outcome (on_key ~template:"house" (asks "another-model")));
+    check
+      string
+      "HTTP template with account_home is refused"
+      "not_materialized"
+      (outcome (on_key ~account_home:"/tmp" asked));
+    check
+      string
+      "HTTP template with Login account is refused"
+      "not_materialized"
+      (outcome (of_template ~config:http_config ~template:"claude" ~account_home:None asked));
+    check
+      string
+      "Vertex Gemini refuses person key account"
+      "not_materialized"
+      (outcome (on_key ~template:"vertex" (asks "gemini-2.5-pro")));
+    Unix.chmod key_file 0o640;
+    check
+      string
+      "open key file on HTTP template reports key_unreadable"
+      "key_unreadable"
+      (outcome (on_key asked)))
 ;;
 
-(* task-3830: [Runtime_person_template.error] carries only template/binding/materialization
-   failures (never key-file errors); [Runtime_account_runtime] owns [Key_missing] and
-   [Key_unreadable] and maps template errors without changing codes or messages. *)
-let person_template_error_surface () =
-  let module T = Runtime_person_template in
-  let classify = function
-    | T.Template_not_declared _ -> "template_not_declared"
-    | T.Model_not_bound _ -> "model_not_bound"
-    | T.Runtime_not_bound _ -> "runtime_not_bound"
-    | T.Not_materialized _ -> "not_materialized"
+(* The account of the person that [offer] connects, asked for a model with
+   nothing said of effort or thinking. *)
+let asked_at root config (offer : Server_person_integrations.integration) model =
+  let account, account_home =
+    if offer.takes_login
+    then (A.Login, Some root)
+    else (A.Key { key_file = key_file_in root }, None)
   in
-  let pairs : (T.error * A.error) list =
-    [ ( T.Template_not_declared "codex"
-      , A.Template_not_declared "codex" )
-    ; ( T.Model_not_bound { template = "claude_code"; model = "gpt-5.5" }
-      , A.Model_not_bound { template = "claude_code"; model = "gpt-5.5" } )
-    ; ( T.Runtime_not_bound { template = "claude_code"; runtime_id = "acct-2.claude-sonnet-5" }
-      , A.Runtime_not_bound { template = "claude_code"; runtime_id = "acct-2.claude-sonnet-5" } )
-    ; ( T.Not_materialized "bad config"
-      , A.Not_materialized "bad config" )
-    ]
+  of_template ~config ~account ~template:offer.integration_id ~account_home (asks model)
+;;
+
+let offer_of config integration_id =
+  match
+    List.find_opt
+      (fun (offer : Server_person_integrations.integration) ->
+         String.equal offer.integration_id integration_id)
+      (Server_person_integrations.of_config config)
+  with
+  | Some offer -> offer
+  | None -> failf "%s is not offered" integration_id
+;;
+
+(* An account of every service masc lists, beside the one [config] has. The list
+   a person picks from holds only what their own account can then be asked for. *)
+let a_model_on_the_list_is_made () =
+  let has_an_account (row : Runtime_model_services.t) =
+    List.exists
+      (fun provider -> Runtime_service.equal (Runtime_schema.service_of_provider provider) row.service)
+      config.providers
   in
-  List.iter
-    (fun (t_err, a_err) ->
-       let expected_code = classify t_err in
-       check string "template error_code" expected_code (T.error_code t_err);
-       check string "account error_code parity" (T.error_code t_err) (A.error_code a_err);
-       check
-         string
-         "account error_to_string parity"
-         (T.error_to_string t_err)
-         (A.error_to_string a_err))
-    pairs;
-  (match T.binding_of config ~template:"missing" ~provider_id:"acct-1" ~binding:(T.Model "m") with
-   | Ok _ -> fail "expected Template_not_declared"
-   | Error err -> check string "binding_of error_code" "template_not_declared" (T.error_code err));
-  (match A.binding_of config ~template:"missing" ~provider_id:"acct-1" ~binding:(A.Model "m") with
-   | Ok _ -> fail "expected mapped Template_not_declared"
-   | Error err -> check string "account binding_of error_code" "template_not_declared" (A.error_code err));
-  check
-    string
-    "key_missing error_to_string"
-    (Runtime_api_key_file.read_error_to_string Runtime_api_key_file.Key_missing)
-    (A.error_to_string A.Key_missing);
-  check
-    string
-    "key_unreadable error_to_string"
-    (Runtime_api_key_file.read_error_to_string
-       (Runtime_api_key_file.Key_unreadable Runtime_api_key_file.Open_to_others))
-    (A.error_to_string (A.Key_unreadable Runtime_api_key_file.Open_to_others));
-  let provider_account_id =
-    match Authz_types.Provider_account_id.of_string "acct-1" with
-    | Ok id -> id
-    | Error _ -> fail "fixture account id refused"
+  let account_of (row : Runtime_model_services.t) =
+    let entry : Runtime_new_account.entry =
+      match row.way with
+      | Key _ -> Key_variable "MASC_TEST_A_KEY_NOBODY_SET"
+      | Login | Open -> Unstated
+    in
+    match Runtime_new_account.of_service config row ~label:None entry with
+    | Ok account -> Runtime_new_account.table account
+    | Error detail -> failf "no account of %s: %s" (Runtime_service.name row.service) detail
   in
-  let integration_id =
-    match Authz_types.Integration_id.of_string "claude_code" with
-    | Ok id -> id
-    | Error _ -> fail "fixture integration id refused"
+  let config =
+    parsed
+      (String.concat
+         "\n"
+         (claude_code_toml
+          :: ((Runtime_model_services.shipped ()).services
+              |> List.filter (fun row -> not (has_an_account row))
+              |> List.map account_of)))
   in
-  (match
-     A.of_person_template
-       config
-       ~template:"missing"
-       ~provider_account_id
-       ~integration_id
-       ~account_home:None
-       ~binding:(A.Model "m")
-   with
-   | Ok _ -> fail "expected mapped of_person_template Template_not_declared"
-   | Error err ->
-     check string "account of_person_template error_code" "template_not_declared" (A.error_code err))
+  with_root (fun root ->
+    write_key root;
+    List.iter
+      (fun (offer : Server_person_integrations.integration) ->
+         check bool (offer.integration_id ^ " has models") false (List.is_empty offer.models);
+         List.iter
+           (fun model ->
+              match asked_at root config offer model with
+              (* A turn reads the window and has no answer to a missing one. *)
+              | Ok runtime ->
+                check bool model true (Runtime_instance.max_context_of_runtime runtime > 0)
+              | Error error ->
+                failf "%s is offered at %s: %s" model offer.integration_id (A.error_to_string error))
+           offer.models)
+      (Server_person_integrations.of_config config))
+;;
+
+(* A cap under the least window Claude Code takes. An order can state a window
+   past it, and a person has no order. An API takes a window of any size. *)
+let a_window_the_client_does_not_take () =
+  let config =
+    parsed
+      {|
+[runtime]
+default = "main"
+max-context = 64000
+
+[runtime.orders.main]
+max-context = 200000
+steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
+
+[providers.claude]
+display-name = "Anthropic API"
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+
+[providers.claude.credentials]
+type = "env"
+key = "MASC_TEST_A_KEY_NOBODY_SET"
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "/usr/bin/true"
+|}
+  in
+  with_root (fun root ->
+    write_key root;
+    let client = offer_of config "claude_code" in
+    check (list string) "the client is offered with no model" [] client.models;
+    check string "and refuses one" "refused" (outcome (asked_at root config client "claude-sonnet-5"));
+    let api = offer_of config "claude" in
+    check bool "the API is offered with it" true (List.mem "claude-sonnet-5" api.models);
+    check
+      string
+      "and takes it"
+      "ok acct-1.claude-sonnet-5"
+      (outcome (asked_at root config api "claude-sonnet-5")))
+;;
+
+(* Only the Anthropic API reads [anthropic-thinking-control]. *)
+let a_declaration_the_client_never_reads () =
+  let config =
+    parsed
+      (claude_code_toml
+       ^ {|
+[runtime.services.claude-code.models.claude-house]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-controlled]
+max-context = 200000
+
+[runtime.services.claude-code.models.claude-controlled.capabilities]
+anthropic-thinking-control = "always_adaptive"
+|})
+  in
+  with_root (fun root ->
+    let client = offer_of config "claude_code" in
+    List.iter
+      (fun (model, takes) ->
+         check bool (model ^ " is offered") takes (List.mem model client.models);
+         check
+           string
+           (model ^ " is asked for")
+           (if takes then "ok acct-1." ^ model else "refused")
+           (outcome (asked_at root config client model)))
+      [ "claude-house", true; "claude-controlled", false ])
 ;;
 
 let () =
   run
     "runtime_account_runtime"
     [ ( "of_template"
-      , [ test_case "the template with the person's home" `Quick the_template_with_the_persons_home
-        ; test_case "the binding of a Runtime id" `Quick the_binding_of_a_runtime_id
+      , [ test_case "the account is asked what its person asks" `Quick
+            the_account_is_asked_what_its_person_asks
         ; test_case "the credential is of the account" `Quick the_credential_is_of_the_account
-        ; test_case "a workspace spare stays out of the account" `Quick
-            a_workspace_spare_stays_out_of_the_account
         ; test_case "HTTP provider template" `Quick http_provider_template
-        ; test_case "person template error surface" `Quick person_template_error_surface
+        ] )
+    ; ( "the list of a person"
+      , [ test_case "a model on it is made" `Quick a_model_on_the_list_is_made
+        ; test_case "a window the client does not take" `Quick a_window_the_client_does_not_take
+        ; test_case "a declaration the client never reads" `Quick
+            a_declaration_the_client_never_reads
         ] )
     ]
 ;;

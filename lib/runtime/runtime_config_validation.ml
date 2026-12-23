@@ -213,21 +213,71 @@ let lanes_of_decls
        lane_decls)
 ;;
 
+type way =
+  | Over_http of
+      { model : model_spec
+      ; request : Runtime_adapter.http_request
+      }
+  | By_claude_code
+  | By_another_client
+
+type call =
+  { window : int option
+  ; way : way
+  }
+
+let tokens window = Option.map (fun (tokens, (_ : max_context_source)) -> tokens) window
+
+let call_of_runtime (r : t) =
+  { window = tokens (resolve_max_context_of_runtime r)
+  ; way =
+      (match r.execution with
+       | Runtime_execution.Agent_core sealed ->
+         Over_http
+           { model = r.model
+           ; request =
+               { config = Runtime_account_access.api_declaration sealed
+               ; has_catalog_model_row = r.has_catalog_model_row
+               }
+           }
+       | Runtime_execution.Claude_code _ -> By_claude_code
+       | Runtime_execution.Codex_app_server _
+       | Runtime_execution.Acp _ -> By_another_client)
+  }
+;;
+
+let call_of_binding snapshot (provider : provider) binding spec =
+  let model = Runtime_binding_effort.apply binding spec in
+  let within limit = tokens (window_within limit ~binding ~provider ~model) in
+  let by_client way =
+    let+ () = Runtime_adapter.validate_official_binding provider model binding in
+    { window = within (client_window snapshot provider model); way }
+  in
+  match provider.api_format with
+  | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api ->
+    let+ (request : Runtime_adapter.http_request) =
+      Runtime_adapter.http_request ~declarations:snapshot provider model
+    in
+    let limit =
+      Option.bind
+        (Llm_provider.Provider_config.capabilities_for_config_model request.config)
+        (fun capabilities -> capabilities.Llm_provider.Capabilities.max_context_tokens)
+    in
+    { window = within limit; way = Over_http { model; request } }
+  | Claude_code_runtime -> by_client By_claude_code
+  | Codex_app_server_runtime | Acp_runtime -> by_client By_another_client
+;;
+
 (* A client that counts its own window takes the resolved one as the point
    it compacts at. A window below the least point it takes would hold only
    on paper, and every turn would fail on it, so it is refused here. *)
-let window_below_client_floor (r : t) =
-  match r.execution with
-  | Runtime_execution.Claude_code _ ->
-    (match resolve_max_context_of_runtime r with
-     | None -> None
-     | Some (tokens, (_ : max_context_source)) ->
-       (match Runtime_claude_code.autocompact_window tokens with
-        | Ok (_ : Runtime_claude_code.autocompact_window) -> None
-        | Error (_ : string) -> Some tokens))
-  | Runtime_execution.Agent_core _
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Acp _ -> None
+let window_below_client_floor { window; way } =
+  match way, window with
+  | By_claude_code, Some tokens ->
+    (match Runtime_claude_code.autocompact_window tokens with
+     | Ok (_ : Runtime_claude_code.autocompact_window) -> None
+     | Error (_ : string) -> Some tokens)
+  | By_claude_code, None | (Over_http _ | By_another_client), (Some _ | None) -> None
 ;;
 
 let client_compact_window_refusal (r : t) =
@@ -238,7 +288,7 @@ let client_compact_window_refusal (r : t) =
          ; declared_window
          ; client_floor = Runtime_claude_code.autocompact_window_floor_tokens
          })
-    (window_below_client_floor r)
+    (window_below_client_floor (call_of_runtime r))
 ;;
 
 (* Every materialized runtime must resolve a positive context window from the
@@ -305,17 +355,10 @@ let thinking_refusal model (request : Runtime_adapter.http_request) =
   | Ok (), Ok (), (Some _ | None) -> None
 ;;
 
-let request_refusal (r : t) =
-  match r.execution with
-  | Runtime_execution.Agent_core sealed ->
-    thinking_refusal
-      r.model
-      { config = Runtime_account_access.api_declaration sealed
-      ; has_catalog_model_row = r.has_catalog_model_row
-      }
-  | Runtime_execution.Codex_app_server _
-  | Runtime_execution.Claude_code _
-  | Runtime_execution.Acp _ -> None
+let request_refusal { way; window = _ } =
+  match way with
+  | Over_http { model; request } -> thinking_refusal model request
+  | By_claude_code | By_another_client -> None
 ;;
 
 (* A row that decides its thinking request decides it for every turn on the
@@ -344,7 +387,7 @@ let validate_runtime_thinking_requests (runtimes : t list)
                    without the switch. State its thinking-support, or the \
                    thinking-control-format of its capabilities")
            })
-        (request_refusal r)
+        (request_refusal (call_of_runtime r))
   in
   match List.filter_map refusal runtimes with
   | [] -> Ok ()

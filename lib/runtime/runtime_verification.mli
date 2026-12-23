@@ -161,13 +161,6 @@ val initial_runtime_id
   -> string option
 (** The first of {!default_runtime_ids}. An empty lane has none. *)
 
-(** What ends a verification of an official-client Runtime of this model row
-    before any client starts, or [None]: {!verify} asks the model to call a
-    tool, so a row that declares no tool calling is [Tools_not_declared]. An
-    Agent Core Runtime is refused by its capability record instead
-    ({!Runtime_tool_support.declares_tools}), which a catalog row answers. *)
-val model_refusal : Runtime_schema.model_spec -> unavailable option
-
 (** [timeout_s] is one window over a runtime's whole readiness run, on
     [clock], for every arm: for an HTTP binding that is the wait for its
     admission permit, both provider round trips and the tool call between

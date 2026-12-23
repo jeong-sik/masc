@@ -63,19 +63,6 @@ let format_integration_line (it : Wire_account.person_integration) =
   Printf.sprintf "%s (%s) [%s] %s · %s" it.integration_id it.display_name
     methods calls_str models_str
 
-let format_withheld_line (it : Wire_account.person_integration) =
-  match it.withheld with
-  | [] -> None
-  | xs ->
-      let items =
-        xs
-        |> List.map (fun (w : Wire_account.withheld_model) ->
-               Printf.sprintf "%s(%s)" w.model
-                 (Wire_account.withheld_reason_to_string w.reason))
-        |> String.concat ", "
-      in
-      Some ("    withheld:" ^ items)
-
 let format_account_line ~(acct_store : Account_store.t)
     (acc : Wire_account.provider_account) =
   let kind_str =
@@ -378,14 +365,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                         ignore
                           (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                              ~style:st (format_integration_line it));
-                        next_line ();
-                        (match format_withheld_line it with
-                        | Some wline when line_ok () ->
-                            ignore
-                              (put_clipped grid ~clip:body_clip ~x:content_x
-                                 ~y:!y ~style:whisper_st wline);
-                            next_line ()
-                        | Some _ | None -> ())
+                        next_line ()
                       end)
                     data.integrations
           end;

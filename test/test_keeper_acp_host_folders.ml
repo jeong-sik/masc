@@ -826,6 +826,7 @@ let test_host_recheck host_switch ~before_first () =
          | Error err -> fail (Authz_provider_account.error_to_string err));
         match Authz_runtime.make zone ~user_id ~provider_account_id
                 ~runtime_id:(Runtime_id.of_string runtime_id |> Result.get_ok)
+                ~asked:{Authz_runtime_event.model = "claude-sonnet-5"; effort = None; thinking = None}
                 ~self_effects:Effect.(Set.of_list [Read_state; Invoke_model; Use_tool])
                 ~draw:(fun () -> "grant-fixture-acp") with
         | Ok _ -> ()

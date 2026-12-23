@@ -150,6 +150,19 @@ val resolve_max_context_of_runtime : t -> (int * max_context_source) option
     materialized [t] obtained from {!Runtime.get_runtimes}/{!Runtime.get_runtime_by_id} never
     observes [None] here in practice. *)
 
+val client_window : Llm_provider.Catalog_snapshot.t -> provider -> model_spec -> int option
+(** The most tokens the catalog says the model takes at an official client. *)
+
+val window_within :
+  int option ->
+  binding:binding ->
+  provider:provider ->
+  model:model_spec ->
+  (int * max_context_source) option
+(** {!resolve_max_context_of_runtime} from its parts, for a binding no runtime is
+    made of yet. The first argument is the most tokens the catalog says the model
+    takes. *)
+
 val capabilities_for_runtime : t -> Llm_provider.Capabilities.capabilities option
 (** Project the HTTP execution's captured model policy, preserving a captured
     absence. Official-client executions have no AGENT_CORE model policy. *)

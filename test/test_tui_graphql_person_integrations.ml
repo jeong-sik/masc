@@ -114,9 +114,6 @@ let test_live_roundtrip_via_atdgen () =
         [ "login"; "key" ]
         (List.map Wire_account.connect_method_to_string it.connect);
       Alcotest.(check (list string)) "models" expected.View.models it.models;
-      Alcotest.(check int) "withheld count"
-        (List.length expected.View.withheld)
-        (List.length it.withheld);
       Alcotest.(check string) "calls"
         (match expected.View.calls with
          | View.Allowed -> "allowed"
@@ -130,7 +127,7 @@ let test_unknown_enum_is_rejected () =
   let body connect =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"data":{"personIntegrations":[{"integrationId":"x","displayName":"X","connect":["%s"],"models":[],"withheld":[],"calls":{"__typename":"PersonIntegrationCallsAllowed","allowed":true}}]}}|}
+         {|{"data":{"personIntegrations":[{"integrationId":"x","displayName":"X","connect":["%s"],"models":[],"calls":{"__typename":"PersonIntegrationCallsAllowed","allowed":true}}]}}|}
          connect)
   in
   (match Wire_account.decode_person_integrations_snapshot (body "LOGIN") with

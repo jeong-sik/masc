@@ -218,13 +218,18 @@ let mask_secret text =
   |> List.map (fun word -> if String.equal word secret then "[REDACTED]" else word)
   |> String.concat " "
 
+(* What the server hands the gate ({!Keeper_secret_redaction.redact_approval_text}):
+   the known values first, then the patterns. *)
+let mask_for_approval text =
+  mask_secret text |> Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
 let test_the_listing_carries_what_the_gate_published () =
   (* An operator reads a held call in two places: the request the gate
      publishes to the stream and the listing of open waits. The listing is
      read while the wait is open, so it is taken here before the answer. A
      secret in the call is masked in both: the gate redacts the three texts
      once and gives both the same values. *)
-  with_gate ~redact_text:mask_secret ~timeout_sec:5.0
+  with_gate ~redact_text:mask_for_approval ~timeout_sec:5.0
     (fun ~clock ~registry ~events ~gate ->
       let listed = ref [] in
       let answer =

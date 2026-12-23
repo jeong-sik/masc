@@ -163,8 +163,14 @@ let several json =
   Several { accounts; changes }
 ;;
 
+(* The parser quotes the text it stopped at, and here that can be a key. *)
+let members body =
+  Server_json_object_body.fields body
+  |> Result.map_error (fun (_ : string) -> "the request is not a JSON object")
+;;
+
 let request_of_body body =
-  let* body = Server_json_object_body.fields body in
+  let* body = members body in
   let json = `Assoc body in
   let* expected_revision = nonempty json revision_key in
   let+ wanted =

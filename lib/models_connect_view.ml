@@ -68,13 +68,14 @@ let account_of config (service : Services.t) entry =
 
 let signed_in logins service source account ({ email; login; plan = _ } : Email.account) =
   let is_another other = not (Option.equal String.equal account (Some other)) in
-  { service
-  ; source
-  ; account
-  ; login = Some email
-  ; same_login_as =
-      Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins) |> List.filter is_another
-  }
+  ( login
+  , { service
+    ; source
+    ; account
+    ; login = Some email
+    ; same_login_as =
+        Option.fold login ~none:[] ~some:(Accounts.signed_in_as logins) |> List.filter is_another
+    } )
 ;;
 
 (* A client that keeps its login where masc cannot read it is only known to be
@@ -85,12 +86,13 @@ let own_login config logins (service : Services.t) =
     Option.bind (account_of config service Unstated) (fun (new_account, known) ->
       let nameless variable =
         Some
-          { service
-          ; source = Own_login variable
-          ; account = known
-          ; login = None
-          ; same_login_as = []
-          }
+          ( None
+          , { service
+            ; source = Own_login variable
+            ; account = known
+            ; login = None
+            ; same_login_as = []
+            } )
       in
       match Accounts.logins [ new_account ] with
       | [ (_, Ok login) ] -> Some (signed_in logins service (Own_login None) known login)
@@ -125,24 +127,32 @@ let kept_logins ~base_path config logins =
     Log.Runtime.warn "the logins kept on this computer could not be read: %s" detail;
     []
   | Ok homes ->
-    let _, found =
-      List.fold_left
-        (fun (seen, found) ({ client; account_id; home; modified = _ } : Homes.entry) ->
-           let name = service_of_home client in
-           match
-             Services.find name, Client.official_client name, Email.read_home client ~account_home:home
-           with
-           | Some service, Some installer, Ok login when is_installed installer ->
-             (match login.Email.login with
-              | Some identity when List.exists (Email.same_login identity) seen -> seen, found
-              | identity ->
-                let seen = Option.fold identity ~none:seen ~some:(fun id -> id :: seen) in
-                seen, signed_in logins service (Kept_login account_id) None login :: found)
-           | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> seen, found)
-        ([], [])
-        homes
-    in
-    List.rev found
+    List.filter_map
+      (fun ({ client; account_id; home; modified = _ } : Homes.entry) ->
+         let name = service_of_home client in
+         match
+           Services.find name, Client.official_client name, Email.read_home client ~account_home:home
+         with
+         | Some service, Some installer, Ok login when is_installed installer ->
+           Some (signed_in logins service (Kept_login account_id) None login)
+         | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> None)
+      homes
+;;
+
+(* Two accounts of one login share its limit, so a login no account has is
+   offered once: from the client itself, or else from the folder signed in to
+   last. *)
+let each_login_once rows =
+  let add (offered, rows) (login, (row : found)) =
+    match row.account, login with
+    | None, Some login ->
+      if List.exists (Email.same_login login) offered
+      then offered, rows
+      else login :: offered, row :: rows
+    | None, None | Some _, (Some _ | None) -> offered, row :: rows
+  in
+  let _, rows = List.fold_left add ([], []) rows in
+  List.rev rows
 ;;
 
 (* The accounts of the clients that run on this variable already. *)
@@ -280,7 +290,8 @@ let load ~base_path (config : Runtime_schema.config) =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let logins = Accounts.logins config.providers in
       let clients = List.filter_map (own_login config logins) services in
-      ( clients @ kept_logins ~base_path config logins @ keys ~clients config services
+      ( each_login_once (clients @ kept_logins ~base_path config logins)
+        @ keys ~clients:(List.map snd clients) config services
       , List.map (connectable config snapshot) services ))
   in
   { found = here @ List.filter_map (local_server config) services

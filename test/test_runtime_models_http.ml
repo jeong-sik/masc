@@ -418,6 +418,12 @@ let test_a_key_makes_an_account () =
     check int "a key where a variable is named" 400 status;
     check bool "it is not said back" false
       (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
+    let status, told =
+      post ~path:accounts (Printf.sprintf {|{"service": "deepseek", "with": {"key": %s}}|} misplaced)
+    in
+    check int "a key without its quotes" 400 status;
+    check bool "it is not said back either" false
+      (String_util.contains_substring (Yojson.Safe.to_string told) misplaced);
     let status, gone = post (request ~on:(on_disk ()) (Json.member "undo" answer)) in
     check int ("the way back: " ^ Yojson.Safe.to_string gone) 200 status;
     check (list string) "the account is gone" [ "own"; "first" ] (accounts_of (on_disk ()));

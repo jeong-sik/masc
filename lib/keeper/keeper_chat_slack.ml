@@ -1085,7 +1085,8 @@ type outgoing_file =
   }
 
 type outgoing_reply =
-  { text : string
+  { stage : Keeper_chat_run_signal.reply_stage
+  ; text : string
   ; blocks : Keeper_chat_review.block list
   ; files : outgoing_file list
   }
@@ -2652,7 +2653,8 @@ let adapter_loop_with_transport
             | _ ->
               let hide = Keeper_chat_review.hide_refs !private_refs in
               request_release review
-                { text = hide text
+                { stage = Keeper_chat_run_signal.reply_stage final.projection
+                ; text = hide text
                 ; blocks =
                     List.map (fun block -> Keeper_chat_review.map_block hide block.shown)
                       selected_blocks

@@ -168,7 +168,9 @@ type outgoing_file =
 
 (** All a run leaves for the channel, before any of it is sent. *)
 type outgoing_reply =
-  { text : string
+  { stage : Keeper_chat_run_signal.reply_stage
+      (** For the host's refusal notice. Never included in the draft. *)
+  ; text : string
       (** The visible answer with private file references removed. Empty
           for a run that ended without one. *)
   ; blocks : Keeper_chat_review.block list

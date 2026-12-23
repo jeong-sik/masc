@@ -810,7 +810,8 @@ let adapter_loop_with_transport ?(authorize = fun () -> Ok ()) ?reply_to_message
          | Ok () -> on_send_result (send_released ())
          | Error err when withdrawn err -> on_send_result (Error err)
          | Error err ->
-           withhold ~message ~nonce ~text:Keeper_chat_run_signal.answer_not_sent_notice err);
+           let stage = Keeper_chat_run_signal.reply_stage delivery.projection in
+           withhold ~message ~nonce ~text:(Keeper_chat_run_signal.withheld_notice stage) err);
         Keeper_chat_events.reader_gone events
     | External_effect_completed _ ->
         (* Reply_details names what the run delivers. A settled effect left

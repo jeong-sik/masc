@@ -22,6 +22,14 @@ val read : Keeper_chat_events.t -> t
 (** The next event of the bus, classified. Blocks like
     {!Keeper_chat_events.subscribe}. *)
 
+type reply_stage = Intermediate | Final_answer
+
+val reply_stage : Keeper_chat_blocks.connector_projection option -> reply_stage
+(** Classify the run before the channel hides a waiting status. *)
+
+val withheld_notice : reply_stage -> string
+(** A decision on intermediate media says nothing about the final answer. *)
+
 val answer_not_sent_notice : string
 (** Public notice for a response withheld before the channel received it.
     Neither the withheld draft nor the reviewer's decision is interpolated. *)

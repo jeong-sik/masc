@@ -58,13 +58,10 @@ val of_json : Yojson.Safe.t -> (t, string) result
     bytes. *)
 val digest : t -> (string, string) result
 
-type successor_error =
-  | Question_changed
-  | Prompt_unavailable of string
-  | Successor_unavailable of string
-
 val successor :
-  authority:Verification_authority_tools.goal_review -> t -> (t, successor_error) result
+  authority:Verification_authority_tools.goal_review ->
+  t ->
+  (t, Verifier_review_original.successor_error) result
 (** The next attempt asks the parent's question with the current authority.
     The subject, workspace, submitted snapshot, reported measurement and
     question digest come from the parent. The authority digest, tool names and

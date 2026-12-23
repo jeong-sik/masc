@@ -28,6 +28,7 @@ let () =
 module AR = Task.Anti_rationalization
 module A = Verification_authority_tools
 module V = Goal_verifier_original
+module Successor = Verifier_review_original
 module W = Goal_verifier_worker
 module P = Lane_addon_request_progress
 module Change = Verifier_review_authority_change
@@ -117,8 +118,8 @@ let admits original authority =
 let bindings authority = A.goal_review_question_binding authority, A.goal_review_authority_binding authority
 let next_attempt authority original = match V.successor ~authority original with
   | Ok child -> child
-  | Error V.Question_changed -> Alcotest.fail "the fixture authority asks another question"
-  | Error (V.Prompt_unavailable detail | V.Successor_unavailable detail) -> Alcotest.fail detail
+  | Error Successor.Question_changed -> Alcotest.fail "the fixture authority asks another question"
+  | Error (Successor.Prompt_unavailable detail | Successor.Successor_unavailable detail) -> Alcotest.fail detail
 (* An authority source that counts how often the worker prepares it. *)
 let counted_authority authority =
   let calls = ref 0 in

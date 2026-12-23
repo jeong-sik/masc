@@ -172,11 +172,6 @@ let digest t =
   let* canonical = Lane_addon_action.canonical (to_json t) in
   Ok (Agent_core_sha256.hex (Yojson.Safe.to_string canonical))
 
-type successor_error =
-  | Question_changed
-  | Prompt_unavailable of string
-  | Successor_unavailable of string
-
 (* The next attempt takes the reviewer's lookup grants,
    prompt, instructions and answer format from [authority], the authority
    current at that attempt, instead of copying the parent's. Only the question
@@ -184,14 +179,14 @@ type successor_error =
    question digest come from the parent. An [authority] for another question
    is refused, never adopted. *)
 let successor ~authority parent =
-  if not (question_matches parent authority) then Error Question_changed
+  if not (question_matches parent authority) then Error Verifier_review_original.Question_changed
   else if parent.attempt = Int.max_int
-  then Error (Successor_unavailable "Goal verifier attempt identity exhausted")
+  then Error (Verifier_review_original.Successor_unavailable "Goal verifier attempt identity exhausted")
   else
     build ~attempt:(parent.attempt + 1) ~subject:parent.subject ~base_path:parent.base_path
       ~submitted_evidence:parent.submitted_evidence ~measurement:parent.measurement
       ~question_binding:parent.question_binding authority
-    |> Result.map_error (fun detail -> Prompt_unavailable detail)
+    |> Result.map_error (fun detail -> Verifier_review_original.Prompt_unavailable detail)
 
 let is_successor_of ~parent child =
   child.attempt = parent.attempt + 1

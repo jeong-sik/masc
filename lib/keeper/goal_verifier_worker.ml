@@ -622,9 +622,9 @@ let retryable_refusal retained evidence =
 let successor_of ~authority parent =
   let* current = authority () |> Result.map_error (fun detail -> Authority_unavailable detail) in
   V.successor ~authority:current parent.original |> Result.map_error (function
-    | V.Question_changed -> Question_changed
-    | V.Prompt_unavailable detail -> Authority_unavailable ("Goal review prompt unavailable: " ^ detail)
-    | V.Successor_unavailable detail -> Original_invalid detail)
+    | Verifier_review_original.Question_changed -> Question_changed
+    | Verifier_review_original.Prompt_unavailable detail -> Authority_unavailable ("Goal review prompt unavailable: " ^ detail)
+    | Verifier_review_original.Successor_unavailable detail -> Original_invalid detail)
 
 let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~goal_id ~request_id ~new_run =
   let* _ = decode (key ~goal_id ~request_id ~attempt:0) in

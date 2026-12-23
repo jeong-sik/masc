@@ -249,7 +249,9 @@ const canvas = el('screen');
 const ctx = canvas.getContext('2d');
 let me = null;
 let controller = null;
-let controllerRecoverable = false;
+// Whose turn the server says it is, and whether it would let this guest move.
+let whoseTurn = null;
+let moveAllowed = false;
 let controllerError = null;
 let machine = false;
 let since = null;
@@ -746,8 +748,7 @@ async function mutate(path, body) {
 }
 
 function canMove() {
-  return !authRejected && !retainedDeparture && viewMachine === 'dos' && documentId !== null && connected && !departureConfirmed && machine && controllerError === null && !ended && !disconnecting && !unsettled
-    && (controller === null || controller === me || controllerRecoverable);
+  return moveAllowed && !authRejected && !retainedDeparture && viewMachine === 'dos' && documentId !== null && connected && !departureConfirmed && machine && controllerError === null && !ended && !disconnecting && !unsettled;
 }
 
 function renderTurn() {
@@ -772,13 +773,13 @@ function renderTurn() {
   } else if (controllerError !== null) {
     turn.className = '';
     turn.textContent = '조종권을 확인하지 못했어요. 다시 읽고 있어요.';
-  } else if (controller === null) {
+  } else if (whoseTurn === 'nobody') {
     turn.className = '';
     turn.textContent = '조종권이 비어 있어요. 먼저 누르는 사람이 가져가요.';
-  } else if (controller === me) {
+  } else if (whoseTurn === 'you') {
     turn.className = 'mine';
     turn.textContent = '내 차례예요 (' + me + ')';
-  } else if (controllerRecoverable) {
+  } else if (whoseTurn === 'departed') {
     turn.className = '';
     turn.textContent = controller + ' 님이 떠났어요. 먼저 누르는 사람이 이어받아요.';
   } else {
@@ -850,7 +851,8 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
       || typeof r.json.connected !== 'boolean'
       || typeof r.json.name !== 'string'
       || !(r.json.controller === null || typeof r.json.controller === 'string')
-      || typeof r.json.controller_recoverable !== 'boolean'
+      || !(r.json.machine ? ['nobody', 'you', 'departed', 'another'].includes(r.json.turn) : r.json.turn === null)
+      || typeof r.json.can_move !== 'boolean'
       || !(r.json.controller_error === undefined || typeof r.json.controller_error === 'string')
       || !(r.json.saves_name === null || typeof r.json.saves_name === 'string')) {
     controllerError = '자리 정보를 읽지 못했어요 (' + r.status + ')';
@@ -865,7 +867,8 @@ async function refreshSeat(signal, authorityCurrent = () => true) {
   // Unload frames supersede machine projection, not participation authority.
   if (observedMachineRevision === machineObservationRevision) {
     controller = r.json.controller;
-    controllerRecoverable = r.json.controller_recoverable;
+    whoseTurn = r.json.turn;
+    moveAllowed = r.json.can_move;
     machine = r.json.machine;
     if (seatSavesName !== r.json.saves_name) retirePadRead();
     seatSavesName = r.json.saves_name;
@@ -1431,7 +1434,8 @@ async function readFrame(revision, signal) {
         machineObservationRevision += 1;
         machine = false;
         controller = null;
-        controllerRecoverable = false;
+        whoseTurn = null;
+        moveAllowed = false;
         seatSavesName = null;
       }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1732,21 +1736,11 @@ let serve_page _request reqd =
 
 let nullable_json = function None -> `Null | Some value -> `String value
 
-(* The recoverable judgment is host authority: it reads Keeper phase,
-   account presence and play participation under the caller's Play seat
-   lock but releases nothing; the next actual move rechecks departure
-   through its own host admission. *)
-let controller_json ~lock ~config = function
-  | Server_play_seat_observation.Seat_no_machine ->
-      [ "machine", `Bool false; "controller", `Null
-      ; "controller_recoverable", `Bool false; "saves_name", `Null ]
-  | Server_play_seat_observation.Seat_machine { controller; saves_name } ->
-      let recoverable = match controller with
-        | None -> false
-        | Some holder ->
-          Option.is_some (Keeper_machine_controller_authority.holder_left ~lock ~config holder) in
-      [ "machine", `Bool true; "controller", nullable_json controller
-      ; "controller_recoverable", `Bool recoverable; "saves_name", nullable_json saves_name ]
+let turn_name : Machine_pad_laws.whose -> string = function
+  | Nobodys -> "nobody"
+  | Yours -> "you"
+  | Left_behind -> "departed"
+  | Anothers -> "another"
 
 let refuse code message =
   Server_refusal.to_status_and_json (Server_refusal.make code message)
@@ -1768,24 +1762,31 @@ let seat_response ~config ~name =
     (match Server_auth_context.current () with
      | None -> bearer_required ()
      | Some { Server_auth_context.caller; _ } ->
-       let snapshot = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
-         let open Result.Syntax in
-         let* participation =
-           match Server_auth_context.effective_tool_role caller with
-           | Masc_domain.Admin | Masc_domain.Player ->
-             Play_participation.read_for_seat ~lock ~base_path:config.base_path ~name
-           | Masc_domain.Worker -> Ok Play_participation.Connected
-         in
-         Ok (participation, controller_json ~lock ~config observation))
-         |> Result.join in
-       (match snapshot with
-        | Error detail ->
+       (* As [POST /api/v1/dos/press] admits the same credential. *)
+       let standing : Machine_pad_laws.standing =
+         match Server_auth_context.effective_tool_role caller with
+         | Masc_domain.Admin | Masc_domain.Player -> Checked_seat
+         | Masc_domain.Worker -> Named_only in
+       let game, saves_name = match observation with
+         | Server_play_seat_observation.Seat_no_machine -> None, None
+         | Server_play_seat_observation.Seat_machine { controller; saves_name } ->
+           Some controller, saves_name in
+       let answer = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
+         Machine_pad_laws.screen_for
+           (Keeper_machine_controller_authority.eyes ~lock ~config) standing name game) in
+       (match answer with
+        | Error detail | Ok (Machine_pad_laws.Not_shown detail) ->
           refuse Server_refusal.Code.(Play Keepers_unreadable) detail
-        | Ok (participation, controller) ->
+        | Ok (Machine_pad_laws.Shown { here; turn_now; can_move }) ->
           `OK
           , `Assoc
-              ((("name", `String name) :: controller)
-               @ [ ("connected", `Bool (participation = Play_participation.Connected)) ])))
+              [ "name", `String name
+              ; "connected", `Bool here
+              ; "machine", `Bool (Option.is_some game)
+              ; "controller", nullable_json (Option.join game)
+              ; "turn", nullable_json (Option.map turn_name turn_now)
+              ; "can_move", `Bool can_move
+              ; "saves_name", nullable_json saves_name ]))
 
 let participants_response ~config =
   match Play_seat.hand_to config with

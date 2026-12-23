@@ -1336,7 +1336,7 @@ let test_a_removed_keeper_lets_its_controller_go () =
       boot ~agent:"cao-cao" ~base_path "hello.com";
       let departure =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config "cao-cao") with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) "cao-cao") with
         | Ok departure -> departure
         | Error error -> fail error
       in
@@ -1377,7 +1377,7 @@ let test_a_holder_departs_with_its_account () =
       let config = Workspace.default_config base_path in
       let departure name =
         match Masc.Play_participation.with_lock ~base_path (fun lock ->
-          Keeper_machine_controller_authority.holder_left ~lock ~config name) with
+          Machine_pad_laws.gone (Keeper_machine_controller_authority.eyes ~lock ~config) name) with
         | Ok departure -> departure
         | Error error -> fail error
       in

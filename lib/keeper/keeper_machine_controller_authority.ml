@@ -63,5 +63,3 @@ let eyes ~lock ~(config : Workspace.config) : Pad.eyes =
   ; people_here = people_here ~lock config
   }
 ;;
-
-let holder_left ~lock ~config holder = Pad.gone (eyes ~lock ~config) holder

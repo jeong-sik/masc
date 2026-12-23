@@ -33,9 +33,13 @@ export function decodeActionFeed(value: unknown): ActionFeed {
 /** The newest rows the viewer lists; the feed is newest first. */
 export const SHOWN_ACTIONS = 5
 
+/** Whose turn the server says it is. `departed`: the holder has gone, and the next to move takes over. */
+const TURNS = ['nobody', 'you', 'departed', 'another'] as const
+export type Turn = (typeof TURNS)[number]
+
 /**
  * `GET /api/v1/play/seat` as the dashboard reads it: who this session is,
- * whether a DOS machine runs, and who holds its controller.
+ * who holds the DOS controller, and whose turn that makes it.
  */
 export type Seat =
   | { readonly kind: 'unread' }
@@ -43,21 +47,22 @@ export type Seat =
   | {
       readonly kind: 'read'
       readonly me: string
-      readonly machine: boolean
       readonly controller: string | null
-      readonly recoverable: boolean
+      /** Null while no DOS machine runs. */
+      readonly turn: Turn | null
       /** False once this name left the game room; its presses are refused until it joins again. */
       readonly connected: boolean
     }
 
 export function decodeSeat(value: unknown): Seat {
   if (!isJsonRecord(value)) return { kind: 'unreadable' }
-  const { name, machine, controller, controller_recoverable: recoverable, connected } = value
-  if (typeof name !== 'string' || typeof machine !== 'boolean' || typeof recoverable !== 'boolean'
-    || typeof connected !== 'boolean' || (controller !== null && typeof controller !== 'string')) {
+  const { name, controller, connected } = value
+  const turn = value.turn === null ? null : TURNS.find(known => known === value.turn)
+  if (typeof name !== 'string' || turn === undefined || typeof connected !== 'boolean'
+    || (controller !== null && typeof controller !== 'string')) {
     return { kind: 'unreadable' }
   }
-  return { kind: 'read', me: name, machine, controller, recoverable, connected }
+  return { kind: 'read', me: name, controller, turn, connected }
 }
 
 /** The holder line under the screen, or nothing when there is nothing to say yet. */
@@ -68,12 +73,18 @@ export function seatLine(seat: Seat): string | null {
     case 'unreadable':
       return '조종권을 확인하지 못했습니다.'
     case 'read':
-      if (!seat.machine) return null
+      if (seat.turn === null) return null
       if (!seat.connected) return '이 계정은 게임룸에서 조종 연결을 끊어 누를 수 없습니다.'
-      if (seat.controller === null) return '조종권이 비어 있습니다. 먼저 누르는 사람이 가져갑니다.'
-      if (seat.controller === seat.me) return '내 차례입니다 (' + seat.me + ')'
-      if (seat.recoverable) return seat.controller + ' 님이 떠났습니다. 먼저 누르는 사람이 이어받습니다.'
-      return seat.controller + ' 님 차례입니다'
+      switch (seat.turn) {
+        case 'nobody':
+          return '조종권이 비어 있습니다. 먼저 누르는 사람이 가져갑니다.'
+        case 'you':
+          return '내 차례입니다 (' + seat.me + ')'
+        case 'departed':
+          return seat.controller + ' 님이 떠났습니다. 먼저 누르는 사람이 이어받습니다.'
+        case 'another':
+          return seat.controller + ' 님 차례입니다'
+      }
   }
 }
 

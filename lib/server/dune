@@ -32,6 +32,7 @@
   masc.lane_addon_tool_result
   masc.machine_pad_layout
   masc.machine_controller_contract
+  masc.machine_pad_laws
   masc.msx_tool
   masc.msx_wire
   masc.workspace_connection

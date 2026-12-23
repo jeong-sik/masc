@@ -26,7 +26,6 @@ val all_refusal : refusal list
     of the row ({!Runtime_verification.unavailable}) as a constructor of its
     own and without the diagnostic that some of them carry. *)
 type reason =
-  | Model_undeclared
   | Runtime_declaration_invalid
   | Missing_credential
   | Invalid_credential

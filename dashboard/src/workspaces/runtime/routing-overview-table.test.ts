@@ -39,7 +39,6 @@ function rt(id: string, overrides: Partial<RuntimeResolution> = {}): RuntimeReso
     max_context_source: 'capability',
     max_output_tokens: 16_000,
     is_local: false,
-    is_default: false,
     quota_rest: null,
     account_fact_noted_at: null,
     standing: standingOf('verified'),

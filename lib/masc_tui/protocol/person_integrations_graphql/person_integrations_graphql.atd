@@ -23,7 +23,6 @@ type refusal = [
 ] <ocaml repr="classic">
 
 type withheld_reason = [
-  | Model_undeclared <json name="MODEL_UNDECLARED">
   | Runtime_declaration_invalid <json name="RUNTIME_DECLARATION_INVALID">
   | Missing_credential <json name="MISSING_CREDENTIAL">
   | Invalid_credential <json name="INVALID_CREDENTIAL">

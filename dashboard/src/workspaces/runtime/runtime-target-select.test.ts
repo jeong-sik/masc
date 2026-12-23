@@ -19,7 +19,6 @@ const runtime = (id: string, state: 'verified' | 'unverified' | 'blocked') => ({
   max_context_source: 'capability',
   max_output_tokens: null,
   is_local: false,
-  is_default: false,
   quota_rest: null,
   standing: { state, cause: state === 'blocked' ? 'connection' : null, until: null, until_by: null },
   last_success: null,

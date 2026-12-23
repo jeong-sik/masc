@@ -2774,7 +2774,6 @@ let test_runtime_resolved_query () =
                 effectiveMaxContext
                 maxContextSource
                 maxOutputTokens
-                isDefault
                 lastAnsweredAt
                 accountFactNotedAt
                 quotaRest { cause resetStated until }
@@ -2854,9 +2853,6 @@ let test_runtime_resolved_query () =
           Alcotest.(check (option int)) (r.runtime_id ^ " maxOutputTokens")
             r.max_output_tokens
             (row |> member "maxOutputTokens" |> to_int_option);
-          Alcotest.(check bool) (r.runtime_id ^ " isDefault")
-            r.is_default
-            (row |> member "isDefault" |> to_bool);
           Alcotest.(check bool) (r.runtime_id ^ " standing names a state") true
             (List.mem
                (row |> member "standing" |> member "state" |> to_string)

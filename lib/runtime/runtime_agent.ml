@@ -949,8 +949,7 @@ let image_readers_of
     let tier (rt : Runtime_instance.t) =
       let health_rank = if runtime_is_healthy_for_media ~now rt then 0 else 1 in
       let transport_rank = if is_http_agent_core rt then 0 else 1 in
-      let default_rank = if rt.binding.is_default then 0 else 1 in
-      health_rank, transport_rank, default_rank
+      health_rank, transport_rank
     in
     let indexed = List.mapi (fun idx rt -> idx, tier rt, rt) capable in
     let sorted =

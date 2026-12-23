@@ -618,18 +618,6 @@ let shipped_typesafeai () =
     (parse_typesafeai_entries ~path)
 ;;
 
-(* The table of an account says how many requests run at once on it, whichever of
-   its runtimes they call. *)
-let with_account_limit providers (binding : Runtime_schema.binding) =
-  { binding with
-    max_concurrent =
-      List.find_map
-        (fun (provider : Runtime_schema.provider) ->
-           if String.equal provider.id binding.provider_id then provider.max_concurrent else None)
-        providers
-  }
-;;
-
 let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error list) result =
   let providers_result = parse_providers ~home toml in
   let media_readers_result = Runtime_toml_media_readers.parse_media_readers toml in
@@ -722,7 +710,6 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
     in
     let bindings =
       made.bindings
-      |> List.map (with_account_limit providers)
       |> with_antigravity_pools ~shipped:Runtime_model_services.antigravity_pools ~providers
     in
     Ok

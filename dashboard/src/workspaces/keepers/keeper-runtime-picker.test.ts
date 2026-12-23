@@ -48,7 +48,6 @@ function runtime(id: string, providerId: string, standing: RuntimeStanding) {
     max_context_source: 'capability',
     max_output_tokens: 16384,
     is_local: false,
-    is_default: false,
     quota_rest: null,
     account_fact_noted_at: null,
     standing,

@@ -3,26 +3,24 @@
     render them without inspecting message text or depending on loader effects. *)
 
 type drop_reason =
-  | Binding_disabled
   | Provider_disabled of string
   | Provider_not_declared of string
-  | Model_not_declared of string
   | Catalog_provider_refused of
       { provider_id : string
       ; catalog_provider : string
       ; refusal : Runtime_adapter.catalog_provider_refusal
       }
       (** The binding's provider declares a [catalog-provider] the catalog
-          cannot answer for. Fatal at {!Runtime.load_list} like the
-          [*_not_declared] pair. A provider no enabled binding names is not
-          checked, as an unused [providers.x] row is not. *)
+          cannot answer for. Fatal at {!Runtime.load_list} like
+          [Provider_not_declared]. A provider no binding names is not
+          checked. *)
   | Execution_unbuildable of string
   | Passed_over
   | Account_unread of Runtime_account_fault.unread
       (** Why a binding did not become a runtime. Closed so consumers decide per
-          case instead of matching the rendered text: the [*_not_declared] pair
+          case instead of matching the rendered text: [Provider_not_declared]
           is a dangling reference (an operator typo, fatal at
-          {!Runtime.load_list}), while a disabled binding or provider is a choice the
+          {!Runtime.load_list}), while a disabled provider is a choice the
           operator wrote down and [Execution_unbuildable] is an adapter
           capability limit — both non-fatal. [Passed_over] is a step that a save
           refuses and a server that comes up goes past. [Account_unread] is a

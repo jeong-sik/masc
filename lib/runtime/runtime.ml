@@ -348,9 +348,9 @@ type materialized_config =
           id, published by [set_loaded]. *)
   ; source_config : Runtime_schema.config
   ; turned_off_ids : string list
-      (** The bindings the file declares and turns off ([enabled = false] on
-          the binding or its provider), the ones of the steps this server came
-          up past, and the ones of [account_faults]. An exact-lane slot naming
+      (** The bindings of the accounts the file turns off ([enabled = false]),
+          the ones of the steps this server came up past, and the ones of
+          [account_faults]. An exact-lane slot naming
           one is dropped, not refused (RFC exact-lane-walks-one-slot-list §3.2
           Q5). *)
   ; order_refusals : order_refusal list
@@ -2166,12 +2166,11 @@ let top_p_of_runtime_id (id : string) : float option =
   | None -> None
 ;;
 
-(* A binding may override the effort for one use of a shared model. *)
 let reasoning_effort_of_runtime_id (id : string)
   : Llm_provider.Reasoning_effort.t option
   =
   match get_runtime_by_id id with
-  | Some rt -> Runtime_binding_effort.declared rt.binding rt.model
+  | Some rt -> rt.model.reasoning_effort
   | None -> None
 ;;
 
@@ -2933,7 +2932,7 @@ let rejected_exact_slot_causes ~runtimes ~turned_off_ids ~gaps resolver_snapshot
 let rejected_exact_slot_text (slot : Runtime_exact_output_registry.rejected_slot) = function
   | Turned_off ->
     Printf.sprintf
-      "lane %S walks without slot %d (%S): its binding or provider says enabled = false, its step cannot run, or its account is at fault"
+      "lane %S walks without slot %d (%S): its account says enabled = false, its step cannot run, or its account is at fault"
       slot.lane_id
       slot.position
       slot.slot_id

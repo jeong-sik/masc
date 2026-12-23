@@ -6468,7 +6468,6 @@ type PersonWithheldModel {
 }
 
 enum PersonWithheldReason {
-  MODEL_UNDECLARED
   RUNTIME_DECLARATION_INVALID
   MISSING_CREDENTIAL
   INVALID_CREDENTIAL
@@ -7634,7 +7633,6 @@ type RuntimeResolvedRuntime {
   effectiveMaxContext: Int!
   maxContextSource: String!
   maxOutputTokens: Int
-  isDefault: Boolean!
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
   failedAttempt: RuntimeFailedAttempt

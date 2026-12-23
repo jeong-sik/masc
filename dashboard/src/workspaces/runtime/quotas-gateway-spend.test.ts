@@ -37,7 +37,6 @@ const runtimeRow = (id: string, providerId: string): RuntimeResolution => ({
   max_context_source: 'capability',
   max_output_tokens: null,
   is_local: false,
-  is_default: false,
   quota_rest: null,
   account_fact_noted_at: null,
   standing: UNVERIFIED,

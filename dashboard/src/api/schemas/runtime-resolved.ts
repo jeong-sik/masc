@@ -141,7 +141,6 @@ const RuntimeResolutionSchema = object({
   api_max_concurrent: optional(nullable(number())),
   max_output_tokens: nullable(number()),
   is_local: boolean(),
-  is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
   // When the account last said the cause that blocks it.

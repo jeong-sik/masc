@@ -20,7 +20,7 @@ afterEach(() => {
   resourceCache.clearAll()
 })
 
-const runtime = (id: string, isDefault: boolean) => ({
+const runtime = (id: string) => ({
   id,
   provider: id.split('.')[0],
   provider_id: id.split('.')[0],
@@ -29,7 +29,6 @@ const runtime = (id: string, isDefault: boolean) => ({
   max_context_source: 'capability',
   max_output_tokens: 16384,
   is_local: false,
-  is_default: isDefault,
   quota_rest: null,
   standing: UNVERIFIED,
   last_success: null,
@@ -99,7 +98,7 @@ describe('LanesTab routing target candidates', () => {
       const body = isRuntimeResolvedGqlUrl(String(input)) ? runtimeResolvedGqlBody({
         generated_at_iso: '2026-12-01T00:00:00Z',
         config_path: null, default_route: null, default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        runtimes: [runtime('openai.gpt-4o', false)],
+        runtimes: [runtime('openai.gpt-4o')],
         provider_admission: [{
           runtime_id: 'openai.gpt-4o',
           admission: {
@@ -134,21 +133,21 @@ describe('LanesTab routing target candidates', () => {
         return json(runtimeResolvedGqlBody({
           config_path: '/cfg/runtime.toml',
           default_route: 'coding',
-          default_runtime: runtime('openai.gpt-4o', true),
+          default_runtime: runtime('openai.gpt-4o'),
           // Both named runtimes have answered; only openai.gpt-4o reads
           // images. The runtime named like the lane is blocked.
           // openai.gpt-image only makes images, and image generation records
           // no answer, so it never reads verified.
           runtimes: [
-            { ...runtime('openai.gpt-4o', true), api_max_concurrent: 8, standing: standingOf('verified') },
+            { ...runtime('openai.gpt-4o'), api_max_concurrent: 8, standing: standingOf('verified') },
             {
-              ...runtime('anthropic.sonnet', false),
+              ...runtime('anthropic.sonnet'),
               standing: standingOf('verified'),
               capabilities: { supports_image_input: false, supports_image_output: false },
             },
-            { ...runtime('openai.gpt-4o', false), id: 'coding', account_fact_noted_at: 123, standing: standingOf('blocked_account', 'credential') },
+            { ...runtime('openai.gpt-4o'), id: 'coding', account_fact_noted_at: 123, standing: standingOf('blocked_account', 'credential') },
             {
-              ...runtime('openai.gpt-image', false),
+              ...runtime('openai.gpt-image'),
               capabilities: { supports_image_input: false, supports_image_output: true },
             },
           ],

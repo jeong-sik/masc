@@ -84,7 +84,6 @@ let runpod_provider =
 
 let qwen_model =
   { Runtime_schema.id = "qwen"
-  ; table_id = "qwen"
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000
@@ -108,10 +107,6 @@ let qwen_model =
 let runpod_binding =
   { Runtime_schema.provider_id = "runpod_mtp"
   ; model_id = "qwen"
-  ; table_key = Some "qwen"
-  ; enabled = true
-  ; is_default = true
-  ; wizard_default = false
   ; antigravity_quota_pool = None
   ; max_context = None
   ; max_concurrent = None
@@ -127,7 +122,6 @@ let runpod_binding =
   ; repeat_penalty = None
   ; repeat_last_n = None
   ; return_progress = None
-  ; effort = None
   ; spec = qwen_model
   }
 
@@ -1853,7 +1847,7 @@ let test_dispatch_accepts_auth_none_row_without_credentials () =
 
 let test_runtime_of_binding_preserves_failure_reason () =
   let cfg =
-    { Runtime_schema.providers = [ runpod_provider ]
+    { Runtime_schema.providers = [ { runpod_provider with enabled = false } ]
     ; bindings = [ runpod_binding ]
     ; default_runtime_id = Some "runpod_mtp.qwen"
     ; keeper_assignments = []
@@ -1865,16 +1859,12 @@ let test_runtime_of_binding_preserves_failure_reason () =
     ; lsp_servers = []
     }
   in
-  match Runtime_instance.of_binding cfg { runpod_binding with enabled = false } with
-  | Ok _ -> fail "expected disabled binding materialization to fail"
-  | Error Runtime_config_error.Binding_disabled ->
-    check string "disabled binding reason"
-      "binding is disabled by runtime.toml"
-      (Runtime_config_error.string_of_drop_reason Runtime_config_error.Binding_disabled)
-  | Error other ->
-    failf
-      "expected Binding_disabled, got %s"
-      (Runtime_config_error.string_of_drop_reason other)
+  match Runtime_instance.of_binding cfg runpod_binding with
+  | Ok _ -> fail "expected the runtime of a disabled account to fail"
+  | Error reason ->
+    check string "disabled account reason"
+      "provider \"runpod_mtp\" is disabled by runtime.toml"
+      (Runtime_config_error.string_of_drop_reason reason)
 
 let with_dashboard_probe_http_get hook f =
   Server_dashboard_http_runtime_info.set_dashboard_runtime_provider_http_get_for_tests
@@ -2178,7 +2168,6 @@ let test_dashboard_runtime_probe_groups_models_by_provider () =
     { runpod_binding with
       Runtime_schema.model_id = second_model.id
     ; spec = second_model
-    ; is_default = false
     }
   in
   let config =

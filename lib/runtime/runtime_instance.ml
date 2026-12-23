@@ -163,18 +163,6 @@ let quota_scope_of_materialized
          (Runtime_quota_window.scope_of_acp_driver ~driver:acp.driver))
 ;;
 
-(* Why a binding did not become a runtime, as a closed vocabulary rather than a
-   string. The distinction the variant makes is the one the config loader has to
-   act on: [Binding_disabled] and [Provider_disabled] are choices the operator
-   wrote down, [Execution_unbuildable] is a capability limit of the adapter, and
-   the two [*_not_declared] cases are dangling references — the binding names a
-   [\[providers.x\]] or [\[models.y\]] row that does not exist. Collapsing all
-   five into one string is what let a dangling reference be dropped as quietly as
-   a deliberate disable (masc#28403): a [local_llama_server.qwen3-6-35b-uncensored]
-   binding pointed at a model row an unquoted dot had split into
-   [models.qwen3."6-35b-uncensored"], and nothing reported the runtime's absence.
-   Deciding fatality by matching the reason string would be the same defect one
-   layer up, so the vocabulary is closed and {!Runtime.load_list} matches it. *)
 let official_native_vision_input =
   Llm_provider.Capabilities.Native_vision_input
     { carriers = [ Llm_provider.Capabilities.Inline_base64 ]
@@ -364,9 +352,7 @@ let materialize_binding_with
     (b : binding)
   : (t, drop_reason) result
   =
-  if not b.enabled
-  then Error Binding_disabled
-  else match provider_of_id cfg b.provider_id with
+  match provider_of_id cfg b.provider_id with
   | Some provider ->
     if not provider.enabled
     then Error (Provider_disabled provider.id)
@@ -379,7 +365,7 @@ let materialize_binding_with
        | Ok selected ->
          let execution = selected.Runtime_adapter.execution in
          let credential_admission = selected.credential_admission in
-         let model = Runtime_binding_effort.apply b b.spec in
+         let model = b.spec in
          let declarations = Runtime_adapter.declarations construction in
          let service = service_of_provider provider in
          let client_window =

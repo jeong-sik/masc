@@ -11131,10 +11131,6 @@ let runtime_resolved_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
             r.max_output_tokens)
-      ; Schema.field "isDefault"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.is_default)
       ; Schema.field "lastAnsweredAt"
           ~typ:Schema.float
           ~args:Arg.[]
@@ -11443,7 +11439,6 @@ let person_refusal_typ =
          Person_integrations_view.all_refusal)
 
 let person_withheld_reason_name = function
-  | Person_integrations_view.Model_undeclared -> "MODEL_UNDECLARED"
   | Person_integrations_view.Runtime_declaration_invalid ->
       "RUNTIME_DECLARATION_INVALID"
   | Person_integrations_view.Missing_credential -> "MISSING_CREDENTIAL"

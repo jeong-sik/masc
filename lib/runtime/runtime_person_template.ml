@@ -29,7 +29,7 @@ let error_to_string = function
 let config_label = "the runtime of one account"
 
 let on_account ~provider_id (binding : Runtime_schema.binding) =
-  { binding with provider_id; enabled = true }
+  { binding with provider_id }
 ;;
 
 let chosen ~provider_id (binding : Runtime_schema.binding) = function

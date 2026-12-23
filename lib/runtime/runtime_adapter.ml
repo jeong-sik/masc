@@ -1494,7 +1494,7 @@ let http_model_declares_tools provider spec =
 (* Materialize the exact HTTP binding and its credential authority together. *)
 let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
-  let spec = Runtime_binding_effort.apply binding binding.spec in
+  let spec = binding.spec in
   match Runtime_schema.provider_of_id cfg binding.provider_id with
   | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
   | Some provider ->
@@ -1882,7 +1882,7 @@ let official_execution_materialization result =
 
 let materialize_execution ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (execution_materialization, string) result =
-  let spec = Runtime_binding_effort.apply binding binding.spec in
+  let spec = binding.spec in
   match Runtime_schema.provider_of_id cfg binding.provider_id with
   | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
   | Some provider ->
@@ -1914,7 +1914,7 @@ let materialize_person_execution
     (binding : Runtime_schema.binding)
   : (execution_materialization, string) result
   =
-  let spec = Runtime_binding_effort.apply binding binding.spec in
+  let spec = binding.spec in
   match Runtime_schema.provider_of_id cfg binding.provider_id with
   | None -> Error (Printf.sprintf "provider not found: %s" binding.provider_id)
   | Some provider ->

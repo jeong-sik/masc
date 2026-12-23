@@ -2037,7 +2037,6 @@ price-output = 1.5
   | Ok cfg ->
     (match cfg.Runtime_schema.bindings with
      | [ (b : Runtime_schema.binding) ] ->
-       check bool "enabled" true b.enabled;
        check (option int) "max-concurrent" (Some 2) b.max_concurrent;
        check bool "disable-parallel-tool-use" true b.disable_parallel_tool_use;
        check (option int) "max-tokens" (Some 128) b.max_tokens;
@@ -2693,9 +2692,8 @@ let test_runtime_toml_enabled_defaults_true () =
        |> String.concat "; ")
   | Ok cfg ->
     (match cfg.Runtime_schema.providers, cfg.Runtime_schema.bindings with
-     | [ provider ], [ binding ] ->
-       check bool "provider enabled by default" true provider.enabled;
-       check bool "binding enabled by default" true binding.enabled
+     | [ provider ], [ (_ : Runtime_schema.binding) ] ->
+       check bool "provider enabled by default" true provider.enabled
      | providers, bindings ->
        failf
          "expected one provider and one binding, got %d and %d"

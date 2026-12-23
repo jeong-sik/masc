@@ -6,7 +6,6 @@ type calls =
   | Refused of Runtime_account_access.native_refusal
 
 type withheld =
-  | Model_undeclared
   | Model_refused of Runtime_verification.unavailable
   | Runtime_declaration_invalid
 
@@ -126,10 +125,8 @@ let calls_fields = function
 ;;
 
 (* A refused row has the code its verification answers with
-   ([Runtime_verification.failure_code]); a binding of no row has no
-   verification to name it. *)
+   ([Runtime_verification.failure_code]). *)
 let withheld_code = function
-  | Model_undeclared -> "model_undeclared"
   | Runtime_declaration_invalid -> "runtime_declaration_invalid"
   | Model_refused unavailable ->
     Runtime_verification.failure_code (Runtime_verification.Unavailable unavailable)

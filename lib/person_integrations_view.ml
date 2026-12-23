@@ -21,7 +21,6 @@ let all_refusal =
 ;;
 
 type reason =
-  | Model_undeclared
   | Runtime_declaration_invalid
   | Missing_credential
   | Invalid_credential
@@ -33,8 +32,7 @@ type reason =
   | Account_not_authorized
 
 let all_reason =
-  [ Model_undeclared
-  ; Runtime_declaration_invalid
+  [ Runtime_declaration_invalid
   ; Missing_credential
   ; Invalid_credential
   ; Unsupported_runtime
@@ -74,7 +72,6 @@ let refusal_of : Runtime_account_access.native_refusal -> refusal = function
 ;;
 
 let reason_of : P.withheld -> reason = function
-  | P.Model_undeclared -> Model_undeclared
   | P.Runtime_declaration_invalid -> Runtime_declaration_invalid
   | P.Model_refused unavailable ->
     (match unavailable with

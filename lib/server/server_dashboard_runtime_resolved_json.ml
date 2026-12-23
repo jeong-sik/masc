@@ -136,7 +136,6 @@ let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
         | Some effort -> `String effort
         | None -> `Null )
     ; "is_local", `Bool view.is_local
-    ; "is_default", `Bool view.is_default
     ; ( "credential_state"
       , `String (Runtime_credential_state.to_wire view.credential_state) )
     ; "quota_rest", quota_rest

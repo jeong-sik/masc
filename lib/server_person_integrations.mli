@@ -21,9 +21,6 @@ type calls =
 
 (** Why a binding of a provider names no model a person may call. *)
 type withheld =
-  | Model_undeclared
-      (** runtime.toml declares no row for the model the binding names, so
-          the binding makes no Runtime. *)
   | Model_refused of Runtime_verification.unavailable
       (** {!Runtime_verification.model_refusal} refuses the row: a
           verification of it ends there, before any client starts. *)
@@ -104,7 +101,7 @@ val path : string
     and ["calls":"refused","refusal":<code>] for a refused one, where the code
     names the {!Runtime_account_access.native_refusal}. A member of
     ["withheld"] is [{"model":<id>,"reason":<code>}]: the code is
-    ["model_undeclared"], ["runtime_declaration_invalid"], or the
+    ["runtime_declaration_invalid"], or the
     {!Runtime_verification.failure_code} of the
     refusal a verification of the model ends with, such as
     ["tools_not_declared"]. A runtime.toml that cannot be read is a 503. *)

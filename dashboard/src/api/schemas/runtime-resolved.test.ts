@@ -14,7 +14,6 @@ const validRuntime = {
   max_context_source: 'capability',
   max_output_tokens: null,
   is_local: false,
-  is_default: true,
   quota_rest: null,
   account_fact_noted_at: null,
   standing: { state: 'unverified', cause: null, until: null, until_by: null },

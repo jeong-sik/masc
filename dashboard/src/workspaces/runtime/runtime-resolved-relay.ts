@@ -37,7 +37,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     maxContextSource
     maxOutputTokens
     isLocal
-    isDefault
     credentialState
     supportsImageInput
     supportsImageOutput
@@ -402,7 +401,6 @@ function mapRuntimeResolution(
         ? null
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
-    is_default: raw.isDefault,
     credential_state: mapCredentialState(raw.credentialState),
     quota_rest: mapQuotaRest(raw.quotaRest),
     capabilities: {

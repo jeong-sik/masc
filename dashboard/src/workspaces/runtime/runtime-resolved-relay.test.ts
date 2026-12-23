@@ -24,7 +24,6 @@ function makeRelayRuntime(
     maxContextSource: 'binding_override',
     maxOutputTokens: 16_384,
     isLocal: false,
-    isDefault: true,
     credentialState: 'CONFIGURED',
     supportsImageInput: true,
     supportsImageOutput: false,
@@ -165,7 +164,6 @@ describe('runtime-resolved-relay', () => {
       api_max_concurrent: 4,
       max_output_tokens: 16_384,
       is_local: false,
-      is_default: true,
       credential_state: 'configured',
       quota_rest: {
         cause: 'provider_quota_refused',
@@ -384,7 +382,6 @@ describe('runtime-resolved-relay', () => {
                   api_max_concurrent: 3,
                   max_output_tokens: 8192,
                   is_local: false,
-                  is_default: true,
                   credential_state: 'configured',
                   quota_rest: null,
                   failed_attempt: {

@@ -208,7 +208,6 @@ export interface RuntimeResolution {
   readonly api_max_concurrent?: number | null
   readonly max_output_tokens: number | null
   readonly is_local: boolean
-  readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
   readonly quota_rest: RuntimeQuotaRest | null
   readonly capabilities?: RuntimeCapabilities | null

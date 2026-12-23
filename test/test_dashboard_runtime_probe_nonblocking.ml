@@ -244,7 +244,6 @@ let fanout_provider ~id ~url =
 
 let fanout_model =
   { Runtime_schema.id = "qwen"
-  ; table_id = "qwen"
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000
@@ -265,13 +264,9 @@ let fanout_model =
   ; agent_compaction_threshold = None
   }
 
-let fanout_binding ~provider_id ~is_default =
+let fanout_binding ~provider_id =
   { Runtime_schema.provider_id
   ; model_id = "qwen"
-  ; table_key = Some "qwen"
-  ; enabled = true
-  ; is_default
-  ; wizard_default = false
   ; antigravity_quota_pool = None
   ; max_context = None
   ; max_concurrent = None
@@ -287,13 +282,12 @@ let fanout_binding ~provider_id ~is_default =
   ; repeat_penalty = None
   ; repeat_last_n = None
   ; return_progress = None
-  ; effort = None
   ; spec = fanout_model
   }
 
 let fanout_runtimes () =
-  let binding_a = fanout_binding ~provider_id:"probe_a" ~is_default:true in
-  let binding_b = fanout_binding ~provider_id:"probe_b" ~is_default:false in
+  let binding_a = fanout_binding ~provider_id:"probe_a" in
+  let binding_b = fanout_binding ~provider_id:"probe_b" in
   let config =
     { Runtime_schema.providers =
         [ fanout_provider ~id:"probe_a" ~url:fanout_url_a

@@ -93,7 +93,6 @@ val connect_method_to_string : connect_method -> string
 (** Why a model of an integration is withheld. [withheld_reason_to_string] is
     the lower-case word the Accounts overlay prints. *)
 type withheld_reason =
-  | Withheld_model_undeclared
   | Withheld_runtime_declaration_invalid
   | Withheld_missing_credential
   | Withheld_invalid_credential

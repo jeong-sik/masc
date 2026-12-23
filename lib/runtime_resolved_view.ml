@@ -32,7 +32,6 @@ type runtime =
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; rate_limit : Runtime_candidate_backpressure.rate_limit option
@@ -105,7 +104,7 @@ let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtim
   ; provider = rt.provider.display_name
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
-  ; model_table_id = rt.model.table_id
+  ; model_table_id = rt.model.id
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =
@@ -135,7 +134,6 @@ let read_runtime ~read_standing ~admission_of (rt : Runtime_instance.t) : runtim
   ; effective_max_context
   ; max_context_source
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
-  ; is_default = rt.binding.is_default
   ; quota_rest = evidence.quota_rest
   ; account_fact_noted_at = evidence.account_fact_noted_at
   ; rate_limit = evidence.rate_limit

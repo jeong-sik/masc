@@ -182,7 +182,6 @@ let connect_method_to_string = function
   | Connect_key -> "key"
 
 type withheld_reason =
-  | Withheld_model_undeclared
   | Withheld_runtime_declaration_invalid
   | Withheld_missing_credential
   | Withheld_invalid_credential
@@ -194,7 +193,6 @@ type withheld_reason =
   | Withheld_account_not_authorized
 
 let withheld_reason_to_string = function
-  | Withheld_model_undeclared -> "model_undeclared"
   | Withheld_runtime_declaration_invalid -> "runtime_declaration_invalid"
   | Withheld_missing_credential -> "missing_credential"
   | Withheld_invalid_credential -> "invalid_credential"
@@ -246,7 +244,6 @@ let connect_method_of_graphql :
 
 let withheld_reason_of_graphql :
     Person_integrations_graphql_t.withheld_reason -> withheld_reason = function
-  | Person_integrations_graphql_t.Model_undeclared -> Withheld_model_undeclared
   | Person_integrations_graphql_t.Runtime_declaration_invalid ->
       Withheld_runtime_declaration_invalid
   | Person_integrations_graphql_t.Missing_credential ->

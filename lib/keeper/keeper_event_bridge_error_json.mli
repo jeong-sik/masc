@@ -16,6 +16,3 @@ val agent_failed_error_projection
   :  Agent_core.Error.t
   -> agent_failed_error_projection
 
-val agent_failed_error_fields
-  :  Agent_core.Error.t
-  -> (string * Yojson.Safe.t) list

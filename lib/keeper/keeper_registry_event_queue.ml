@@ -636,12 +636,6 @@ type hitl_resolution_enqueue_error =
   | Hitl_recipient_absent
   | Hitl_enqueue_failed of string
 
-let hitl_resolution_enqueue_error_to_string = function
-  | Hitl_recipient_absent ->
-    "hitl resolution rejected because the Keeper does not exist"
-  | Hitl_enqueue_failed reason -> reason
-;;
-
 let enqueue_hitl_resolution_durable_result
     ~base_path
     ~keeper_name
@@ -725,11 +719,6 @@ let retain_checkpoint_batch_report ~base_path name ~selections =
   Keeper_event_queue_persistence.retain_checkpoint_batch_report
     ~base_path ~keeper_name:name ~selections
     ~after_commit:(publish_pending ~base_path name) ()
-;;
-
-let retain_checkpoint_batch_result ~base_path name ~selections =
-  retain_checkpoint_batch_report ~base_path name ~selections
-  |> Result.map (fun report -> report.Keeper_event_queue_persistence.failures)
 ;;
 
 let peek_when_result ~base_path name ~now ~ready =

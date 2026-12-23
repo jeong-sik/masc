@@ -380,14 +380,11 @@ let map_content ~public_errors ~redact_text ~redact_approval_args ~redact_approv
     | Native_tool_start _ | Tool_approval_settled _ | Tool_result_ready _ | Tool_transcript_committed _ | Status_block _) as event -> event
 ;;
 
-let mask_content ~public_errors ~redact_text =
-  map_content ~public_errors ~redact_text
+let public_content ~redact_text =
+  map_content ~public_errors:true ~redact_text
     ~redact_approval_args:(Approval_text_mask.redact_arguments ~redact_text)
     ~redact_approval_text:(Approval_text_mask.redact ~redact_text)
 ;;
-
-let redact_content ~redact_text event = mask_content ~public_errors:false ~redact_text event
-let public_content ~redact_text event = mask_content ~public_errors:true ~redact_text event
 
 let mask_approval_values redaction =
   let mask = Keeper_secret_redaction.redact_values redaction in

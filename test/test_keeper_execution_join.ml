@@ -357,8 +357,14 @@ let check_terminal_projection
       error
   =
   let projection = Error_json.agent_failed_error_projection error in
-  let fields = Error_json.agent_failed_error_fields error in
-  let full_projection = Yojson.Safe.to_string (`Assoc fields) in
+  let full_projection =
+    String.concat "\n"
+      [ projection.error
+      ; projection.error_domain
+      ; projection.error_code
+      ; Yojson.Safe.to_string projection.error_detail
+      ]
+  in
   Alcotest.(check string) (label ^ " summary") expected_variant projection.error;
   Alcotest.(check string) (label ^ " domain") "agent" projection.error_domain;
   Alcotest.(check bool)

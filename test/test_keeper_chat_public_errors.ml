@@ -58,9 +58,7 @@ let test_public_terminal_is_safe_and_matches_replay () =
      check string "stable public code" E.public_error_code code;
      check string "fixed public message" E.public_error_message message
    | None -> fail "the live turn failure is not masc.KEEPER_TURN_FAILED");
-  assert_private_absent (Ag_ui.event_to_sse live);
-  check bool "public projection never mutates the private event" true
-    (E.redact_content ~redact_text:Fun.id ending = E.event_error private_detail)
+  assert_private_absent (Ag_ui.event_to_sse live)
 ;;
 
 let test_typed_failure_boundaries () =
@@ -245,9 +243,7 @@ let test_public_protocol_error_keeps_kind_without_diagnostic () =
      check (option string) "provider diagnostic event text stays internal" None safe.event_type
    | _ -> fail "public projection changed the event kind");
   let _,projected = Projection.project ~seq:0 ~timestamp:11. ~redact_text:Fun.id Projection.initial original in
-  assert_private_absent (Ag_ui.event_to_sse (snd (only_frame projected)));
-  check bool "internal typed protocol diagnostic remains exact" true
-    (E.redact_content ~redact_text:Fun.id original = original)
+  assert_private_absent (Ag_ui.event_to_sse (snd (only_frame projected)))
 ;;
 
 let test_public_protocol_error_uses_kind_specific_safe_messages () =

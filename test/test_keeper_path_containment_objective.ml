@@ -35,7 +35,7 @@ let with_roots f =
 ;;
 
 let resolve_read ~base ~sandbox_roots raw_path =
-  Keeper_alerting_path.resolve_keeper_read_path
+  Keeper_alerting_path.resolve_keeper_target_path
     ~config:(Workspace.default_config base)
     ~sandbox_roots
     ~raw_path

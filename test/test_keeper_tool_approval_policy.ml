@@ -22,7 +22,7 @@ let no_input = `Assoc []
    the asking side would make an operator stop reading the questions. *)
 let test_the_split_over_the_real_catalogue () =
   let asked, ran =
-    Descriptor.public_names ()
+    List.concat_map Descriptor.public_names_of_descriptor Descriptor.public_descriptors
     |> List.partition (fun tool_name -> asks ~tool_name ~input:no_input)
   in
   check (slist string String.compare) "public tools requiring this chat approval hook"
@@ -238,7 +238,7 @@ let test_a_known_value_is_masked_whole () =
 
 let test_no_direct_call_became_asked () =
   let asked_now =
-    Descriptor.public_names ()
+    List.concat_map Descriptor.public_names_of_descriptor Descriptor.public_descriptors
     |> List.filter (fun tool_name -> asks ~tool_name ~input:no_input)
   in
   check (slist string String.compare) "the asked set is unchanged"

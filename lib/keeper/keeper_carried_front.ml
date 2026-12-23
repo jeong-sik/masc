@@ -53,12 +53,6 @@ let composer_of_runtime = function
   | None -> Not_materialized
 ;;
 
-let composer_to_string = function
-  | Composes_from_the_history -> "composes_from_the_history"
-  | Hands_over_its_own_list -> "hands_over_its_own_list"
-  | Not_materialized -> "not_materialized"
-;;
-
 (* The response-observed field certifies this range at the producer. A
    runtime can leave today's catalog without changing that historical fact;
    the read checks whether its opening message still opens an atom of this

@@ -234,9 +234,9 @@ let find_tool fixture name =
   match by_name name with
   | Some _ as found -> found
   | None ->
-    (match Masc.Keeper_tool_descriptor_resolution.public_name_for_internal name with
-     | Some public -> by_name public
-     | None -> None)
+    (match Masc.Keeper_tool_descriptor_resolution.public_names_for_internal name with
+     | public :: _ -> by_name public
+     | [] -> None)
 
 let ensure_sample_file fixture =
   let relative = "keeper-tool-matrix.txt" in

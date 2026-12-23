@@ -112,18 +112,14 @@ val read :
   keeper_id:string ->
   ((int * (event, read_error) result) list, file_read_error) result
 
-val fold :
-  keepers_dir:string -> keeper_id:string -> init:'a ->
-  f:('a -> (event, read_error) result -> 'a) -> ('a, file_read_error) result
-(** Stream the same nonblank rows as {!read}, including its final unterminated
-    row. The callback runs in the file worker. *)
-
 type tail_state = Complete_rows | Unterminated_row
 
 val fold_with_tail :
   keepers_dir:string -> keeper_id:string -> init:'a ->
   f:('a -> (event, read_error) result -> 'a) -> ('a * tail_state, file_read_error) result
-(** The same fold with the observed tail state. A writer can replace an
+(** Stream the same nonblank rows as {!read}, including its final unterminated
+    row, and report the observed tail state. The callback runs in the file
+    worker. A writer can replace an
     unterminated tail in place, so a file version alone cannot cache it. *)
 
 type receipt_lookup_error =

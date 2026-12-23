@@ -65,12 +65,6 @@ let core_termination_semantics err =
   | Agent_core.Error.Internal _ | Agent_core.Error.Internal_carried { message = _; _ } -> Core_error_failure
 ;;
 
-let core_termination_semantics_to_string = function
-  | Provider_wall_clock_timeout -> "provider_wall_clock_timeout"
-  | Agent_core_input_required -> "agent_core_input_required"
-  | Core_error_failure -> "core_error_failure"
-;;
-
 (* Typed bridge for agent-core errors. The wire format is the parametrised
    string [Keeper_terminal_reason.code_of_core_error] writes, wrapped in
    [Keeper_turn_terminal_code.Agent_core_error]. *)
@@ -162,10 +156,6 @@ let terminal_reason_code_of_core_error_typed err =
   Keeper_turn_terminal_code.of_core_error
     ~wire:(Keeper_terminal_reason.code_of_core_error err)
     ~timeout:(agent_core_timeout_observation err)
-;;
-
-let api_error_terminal_reason_code_typed err =
-  terminal_reason_code_of_core_error_typed (Agent_core.Error.Api err)
 ;;
 
 let receipt_outcome_kind_of_core_error err =

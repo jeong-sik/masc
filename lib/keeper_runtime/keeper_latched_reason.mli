@@ -11,10 +11,7 @@ and operator_actor =
   | Keeper_down
 
 val to_wire : t -> string
-val of_wire : string -> (t, string) result
 val equal : t -> t -> bool
-val hash : t -> int
-val pp : Format.formatter -> t -> unit
 
 val operator_actor_directive : operator_actor
 val operator_actor_keeper_down : operator_actor

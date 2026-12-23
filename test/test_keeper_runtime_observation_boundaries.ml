@@ -220,7 +220,8 @@ let test_api_specific_bridge_preserves_timeout_phase () =
   let terminal =
     Keeper_turn_terminal.of_disposition
       (Keeper_turn_disposition.Provider_error
-         (Keeper_agent_error.api_error_terminal_reason_code_typed error))
+         (Keeper_agent_error.terminal_reason_code_of_core_error_typed
+            (Agent_core.Error.Api error)))
   in
   check_registry_observation terminal
     ~core_error:(Some (Agent_core.Error.Api error))

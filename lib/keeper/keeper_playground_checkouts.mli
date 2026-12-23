@@ -122,16 +122,6 @@ val join : checkout -> suffix:string -> string
     an empty [suffix] (["repos/masc"], not ["repos/masc/"]) and a root checkout
     (["lib"], not ["./lib"]). *)
 
-type name_resolution =
-  | Resolved of checkout
-  | Not_found
-  | Ambiguous of checkout list
-
-val resolve_by_name : discovery -> name:string -> name_resolution
-(** Find a checkout by basename. Two checkouts can share a basename once the
-    layout is free (a keeper holding both [repos/masc] and [.masc/repos/masc]),
-    so this reports [Ambiguous] rather than picking by sort order. *)
-
 val limit_to_string : limit -> string
 val scan_error_to_string : scan_error -> string
 

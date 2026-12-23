@@ -3,7 +3,7 @@ rfc: "exact-request-waits-only-for-a-seat"
 title: "Exact 요청은 자리만 기다린다"
 status: Draft
 created: 2026-11-18
-updated: 2026-12-19
+updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
@@ -31,7 +31,7 @@ Librarian 이 느린 까닭은 셋이다.
 
 > Exact 요청은 자리만 기다린다. host 가 고른 수를 기다리지 않고, 다른 요청이 끝나기를 기다리지 않는다.
 
-자리는 binding 이 `max-concurrent` 로 선언한 수다. 한 계정이 한 번에 받는 요청 수를 뜻한다.
+자리는 계정이 `max-concurrent` 로 선언한 수다(`[providers.<계정>]`). 그 계정이 한 번에 받는 요청 수를 뜻한다.
 
 이 규칙에서 바뀌는 것이 셋이다.
 
@@ -147,8 +147,8 @@ Librarian 의 다음 요청은 앞 요청의 결과가 반영된 뒤에 생긴�
 
 > Exact 요청은 자리만 기다린다. host 가 고른 수를 기다리지 않고, 다른 요청이 끝나기를 기다리지 않는다.
 
-- 자리는 binding 이 `max-concurrent` 로 선언한 수다. HTTP 는 endpoint identity(종류, base URL, API key)마다, official client 는 provider(계정)마다 센다.
-- host 의 수가 없어지면 Exact 요청을 묶는 것은 자리뿐이다. CLI binding 은 `max-concurrent` 를 선언한다. HTTP binding 은 선언하지 않으면 provider 의 429 가 묶는다(§3.2).
+- 자리는 계정이 `max-concurrent` 로 선언한 수다. HTTP 는 endpoint identity(종류, base URL, API key)마다, official client 는 계정마다 센다.
+- host 의 수가 없어지면 Exact 요청을 묶는 것은 자리뿐이다. CLI 계정은 `max-concurrent` 를 선언한다. HTTP 계정은 선언하지 않으면 provider 의 429 가 묶는다(§3.2).
 - Keeper 턴은 허가를 한도 안에서 기다린다(`complete.ml` 316행·693행). 줄에서 뒤로 밀리면 허가 시간 초과로 실패한다(§1.2 의 84건).
 - `admission-priority-run-limit` 는 이것을 막아 주지 않는다. 한도는 준 자리 수를 세고, 자리를 쥔 시간은 세지 않는다(`slot_scheduler.mli` 20~29행).
   - GLM 에서 Librarian 호출 하나는 Keeper 턴 호출보다 자리를 약 14배 오래 쥔다(413초 대 29.5초).
@@ -204,13 +204,13 @@ walk(slots):   # 선언 순서. 쉬는 slot 과 크기로 거절된 slot 은 빠
 
 HTTP slot 의 자리:
 
-- `max-concurrent` 를 선언하지 않은 HTTP binding 은 masc 가 자리를 세지 않는다는 뜻이다. 지금과 같다. 걷기는 그 slot 을 늘 빈 것으로 본다. 넘치면 provider 가 429 로 거절하고, backpressure 가 그 slot 을 쉬게 한다.
+- HTTP 계정이 `max-concurrent` 를 선언하지 않으면 masc 는 그 계정의 자리를 세지 않는다. 지금과 같다. 걷기는 그 slot 을 늘 빈 것으로 본다. 넘치면 provider 가 429 로 거절하고, backpressure 가 그 slot 을 쉬게 한다.
 - 그래서 HTTP slot 에는 선언을 요구하지 않는다. 운영 runtime.toml 의 Exact lane HTTP slot 은 2026-11-18 에 모두 `max-concurrent` 를 선언했다(GLM 8, OpenRouter 2, 나머지 4).
-- setup 은 계정의 자리 수를 모른다. 요구하면 새로 설치한 서버의 Exact lane 이 비게 된다.
+- 연결할 때 자리 수를 모르는 HTTP 서비스가 있다(`config/model-services.toml`). 요구하면 그런 계정만 가진 서버의 Exact lane 이 비게 된다.
 
 CLI slot 의 자리(CLI 층에서 요구한다. 없으면 로드 오류다):
 
-- Exact lane(`addon_exact_lanes`, `exact_output_lanes`)의 `slots` 에 든 official client binding 은 `max-concurrent` 를 선언한다. official client 하나는 이 기계에서 뜨는 프로세스다. 넘쳐도 멈춰 주는 provider 가 없다.
+- 켜진 Exact lane(`addon_exact_lanes`, `exact_output_lanes`)의 칸이 부르는 official client 계정은 `max-concurrent` 를 선언한다. official client 하나는 이 기계에서 뜨는 프로세스다. 넘쳐도 멈춰 주는 provider 가 없다.
 
 Keeper 턴과 같이 쓰는 provider:
 
@@ -218,15 +218,14 @@ Keeper 턴과 같이 쓰는 provider:
 
 official client 의 자리:
 
-- official client binding 이 `max-concurrent` 를 선언하면 그 provider(계정)의 실행이 모두 자리를 센다. Exact 의 CLI slot 과 Keeper 턴이 같이 센다.
-- 한 계정의 binding 들이 서로 다른 값을 적으면 로드 오류다. HTTP 의 `allowances_of_configs` 와 같은 규칙이다.
-- official client provider 도 `admission-priority-run-limit` 를 선언할 수 있다. 그 provider 의 binding 하나 이상이 `max-concurrent` 를 선언했을 때다. HTTP provider 와 같은 규칙이다.
+- official client 계정이 `max-concurrent` 를 선언하면 그 계정의 실행이 모두 자리를 센다. Exact 의 CLI slot 과 Keeper 턴이 같이 센다.
+- 수는 계정 표에 하나만 적는다. 계정의 모델이 모두 이 수를 나눠 쓴다.
+- official client 계정도 `admission-priority-run-limit` 를 선언할 수 있다. 그 계정이 `max-concurrent` 를 선언했을 때다. HTTP 계정과 같은 규칙이다. 아직 구현하지 않았다. 지금은 거절한다(§1.5).
 - Keeper 턴의 watchdog 은 자리를 기다리는 동안을 멈춤으로 세지 않는다. HTTP 허가 대기와 같은 신호(`permit_wait`)를 official client 의 자리 대기에도 쓴다(`keeper_turn_driver_try_provider.ml` 855~862행).
 
 설정을 만드는 쪽:
 
-- setup 과 lane 편집기는 CLI slot 을 쓸 수 있다(`lib/runtime/runtime.ml` 3360~3373행, `lib/runtime/runtime_lane_edit.ml` 275~277행). 그 binding 의 자리 수를 누가 정하는지는 CLI 층에서 정한다(§9).
-- `cli_slots` 를 선언하는 시험 fixture(약 18개 파일)도 CLI 층에서 고친다.
+- official client 계정을 연결하면 서버가 자리 수를 계정 표에 같이 적는다(`config/model-services.toml` 의 `max-concurrent`).
 
 ### 3.3 host 는 수를 세지 않는다
 
@@ -322,12 +321,12 @@ Librarian lane 의 HTTP slot 이 선언 순서로 A(자리 8, Keeper 턴과 같�
 - 뒤 slot 이 지금보다 많이 불린다. tinker 처럼 쓴 만큼 돈을 내는 slot 은 비용이 는다. 비싼 slot 은 운영자가 뒤로 옮기거나 목록에서 뺀다.
 - 지나친 slot 은 그 요청에서 다시 보지 않는다. 뒤 slot 이 실패한 사이 앞 slot 이 비어도 쓰지 않는다. 영수증 형식을 지키는 값이다(§8).
 - 한 요청이 여러 줄에 같이 서므로, 계정마다 보이는 줄 길이가 실제로 기다리는 요청 수보다 길다. 자리 화면을 읽는 쪽은 이것을 알아야 한다.
-- Exact lane 의 CLI binding 이 `max-concurrent` 를 선언하지 않으면 L3 부터 runtime.toml 이 로드되지 않는다.
+- 켜진 Exact lane 의 칸에 적은 CLI 계정이 `max-concurrent` 를 선언하지 않았으면 runtime.toml 이 로드되지 않는다. 계정을 적지 않은 칸은 선언한 계정만 부르고, 그런 계정이 하나도 없으면 같은 오류다.
 - 매번 실패하는 slot 은 자리가 늘 비어 있어서 걷기가 그리로 간다. 앞 slot 이 꽉 찬 요청은 줄에 서지 않고, 그 slot 에서 1초 만에 실패한 뒤 목록의 그다음 slot 으로 간다.
   - 11-18 운영 Librarian lane 의 마지막 HTTP slot 이 그렇다. 모든 호출에 사용량 한도를 맨 400 으로 답했다.
   - 맨 400 은 slot 탓인지 요청 탓인지 말해 주지 않는다. 그래서 masc 는 이 slot 을 쉬게 하지 않는다. 이런 slot 은 운영자가 lane 에서 뺀다(§7).
 - 선언 없는 HTTP slot 은 걷기가 늘 빈 것으로 본다. 그 slot 이 앞에 있으면 넘친 요청은 provider 의 429 를 받은 뒤에야 다음 slot 으로 간다.
-- official client binding 에 `max-concurrent` 를 적으면 그 계정의 Keeper 턴도 자리를 기다린다. 지금은 그 값이 무시된다.
+- official client 계정에 `max-concurrent` 를 적으면 그 계정의 Keeper 턴도 자리를 기다린다. 지금은 내부 작업과 fork 만 자리를 센다.
 - `Seats_full` variant 를 모르는 옛 빌드는 새 영수증을 읽지 못한다. 빌드를 되돌리면 그 사이 생긴 원본을 읽지 못한다.
 - cycle 이 오래 열린다. 요청이 끊이지 않거나, 요청이 자리를 오래 기다리면 cycle 이 닫히지 않는다. 그동안 그 instance 의 action 과 observation 은 기다린다. quiz 의 예약된 `compose` action 도 여기에 든다. keeper-librarian 은 source 가 없어 observation 이 비어 있다.
 - 결과가 final 이 아니었던 요청은 다음 cycle 에 다시 시도한다. cycle 이 오래 열리면 그만큼 늦게 다시 시도된다. 지금과 같은 성질이다.
@@ -336,9 +335,9 @@ Librarian lane 의 HTTP slot 이 선언 순서로 A(자리 8, Keeper 턴과 같�
 ## 6. 바뀌는 계약과 문서
 
 - `docs/rfc/RFC-operator-quiz-lane.md` §4.4 (§3.3 의 문장)
-- `docs/guides/lane-addon-toml.md` 38행·454행
+- `docs/guides/lane-addon-toml.md` 의 「설치 위치와 예제」와 「host 에게 요청하기」
 - `packages/agent_core/lib/llm_provider/provider_admission.mli` 의 `with_admission_until` 설명, `slot_scheduler.mli`
-- `lib/runtime/runtime_toml_bindings.ml` 의 `max-concurrent` 주석, `lib/runtime/runtime_toml.ml` 의 official client 거절 문구
+- `docs/RUNTIME-TOML-REFERENCE.md` 의 계정 표 `max-concurrent` 와 `admission-priority-run-limit`, `lib/runtime/runtime_toml.ml` 의 official client 거절 문구
 - worker 목록 약속(`exact_protocol`)을 적은 문서
 
 ## 7. 구현 층
@@ -349,7 +348,7 @@ native stack 으로 올린다. 층마다 Draft PR 이다.
 |---|---|---|
 | L1 | 자리 API: `Slot_scheduler.try_acquire`·`acquire_held`·`release`, `Provider_admission.take_first_seat`·`release_seat` (#52995) | 빈 첫 계정 즉시. 선언 없는 계정 즉시. 모두 꽉 참 → 모든 줄에 서고 처음 받은 자리를 쥠. 뒤에 받은 자리는 돌려줌. 취소 → 줄에 남는 것·새는 자리 없음. 두 번 돌려줘도 한 번 |
 | L2 | §3.1 걷기(Agent-Core 와 Exact 소비자 넷), `Seats_full`, 재기·생성이 자리 하나, 바깥 한도 삭제, Exact flow 의 `*_admission_timed_out` 삭제. `Context_overflow` 같은 결과 타입은 건드리지 않는다 | 시험: A 꽉 참·B 빔 → B 만 보냄, A 는 `Seats_full`, A 시도 없음. 모두 꽉 참 → 먼저 빈 B 에서 보냄. 혼자인 slot 이 본문 한도의 두 배를 기다려도 답한다(#52981). 영수증 검사 통과 |
-| L3 | §3.2 CLI 자리와 그 로드 요구, official client run limit 거절 완화, watchdog 의 자리 대기, `cli_slots` fixture | CLI 층에서 자리 수를 넘는 프로세스가 뜨지 않는 시험. 선언 없는 CLI slot 거절. 자리를 기다리는 Keeper 턴을 watchdog 이 멈춤으로 세지 않는 시험 |
+| L3 | §3.2 CLI 자리와 그 로드 요구, official client run limit 거절 완화, watchdog 의 자리 대기 | CLI 층에서 자리 수를 넘는 프로세스가 뜨지 않는 시험. 선언 없는 CLI slot 거절. 자리를 기다리는 Keeper 턴을 watchdog 이 멈춤으로 세지 않는 시험 |
 | L4 | §3.3 host 가 수를 세지 않음, 다시 읽는 조건, 목록 빼기와 `exact_protocol`, 키 삭제 | host walk 시험: 전달 하나 뒤 나머지를 기다리지 않고 다시 읽는다. cycle 도중 host 사건이 다시 읽게 한다. 마지막 요청이 전달 없이 끝나면 cycle 이 끝난다. 돌고 있는 id 는 목록에 없다. 키가 있는 선언은 거절 |
 | L5 | §6 문서 | 문서 안의 `max_exact_in_flight` 가 0개 |
 
@@ -368,7 +367,7 @@ L4 를 내기 전에 확인할 것 둘:
 
 - L1 은 운영자가 할 일이 없다.
 - L2 를 설치하기 전: Exact lane 에서 모든 호출이 실패하는 slot 을 뺀다(§5). 11-18 Librarian lane 에서는 마지막 HTTP slot 이다.
-- L3 을 설치하기 전: Exact lane 이 가리키는 CLI binding 에 `max-concurrent` 를 적는다(Librarian·candle lane 포함).
+- L3 을 설치하기 전: Exact lane 의 칸이 부르는 CLI 계정에 `max-concurrent` 를 적는다(Librarian·Candle lane 포함).
 - L4 를 설치하기 전: 서버를 멈춘 뒤 `keeper-librarian.toml` 의 `max_exact_in_flight` 줄을 지운다.
 - 세 층의 changelog 에 이 일을 `Upgrade notes` 로 적는다.
 
@@ -387,7 +386,6 @@ L4 를 내기 전에 확인할 것 둘:
 
 - L2 배포 전후의 자리 대기. `masc.provider_admission.waited` 사건(§1.2)과 영수증의 `Seats_full` 수로 잰다. L2 뒤에는 한 요청이 여러 줄에 서므로, 사건 수는 요청 수가 아니라 줄 수다.
 - 기다리는 사이 쉬기 시작한 slot. L2 는 그 slot 이 자리를 주면 부르고, 거절을 받은 뒤 다음으로 간다. 받는 순간 쉼을 보고 지나치려면 masc 의 backpressure 를 걷기에 넘겨야 한다. 그 값이 provider 호출 하나를 아끼는지 재고 정한다.
-- setup 과 lane 편집기가 CLI slot 의 자리 수를 어디서 얻는지. L3 에서 정한다.
-- 자리를 쥔 호출이 모두 한도 안에 끝나는지. Exact 호출은 본문 한도가 있다. `body_timeout_s` 가 없는 HTTP binding 과 Keeper 턴의 호출이 자리를 얼마나 오래 쥐는지는 재지 않았다. 자리가 오래 비지 않으면 줄의 요청은 그동안 기다린다.
+- 자리를 쥔 호출이 모두 한도 안에 끝나는지. Exact 호출은 본문 한도가 있다. 본문 한도가 없는 HTTP 계정과 Keeper 턴의 호출이 자리를 얼마나 오래 쥐는지는 재지 않았다. 자리가 오래 비지 않으면 줄의 요청은 그동안 기다린다.
 - durable output 의 floor step 요청도 Keeper 마다 하나인지. history 와 admission 은 확인했다.
 - §7 L4 조건 (a) 의 package 별 결과.

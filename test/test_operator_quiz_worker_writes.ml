@@ -134,8 +134,8 @@ let interrupted_dispute ~retry_other state =
   quiz.host.grade <- status "invalid_output";
   run quiz.host quiz.flow;
   let ask_id = ask_id quiz session in
-  (* Only the first line of a dispute batch reached disk. A later
-     compose can request another question in this same session. *)
+  (* Only the first line of a dispute batch reached disk. The next compose
+     asks for its grade, or the same action does. *)
   let first = Q.Event.Disputed { ask_id; question_id = "q1"; note = "look again"; action_request_id = "d-1" } in
   (match Q.Log.append (Q.Log.create state) [ Q.Event.Grading first ] with
    | Ok () -> ()
@@ -144,8 +144,15 @@ let interrupted_dispute ~retry_other state =
   let worker = start state in
   ignore (observe worker);
   let before = log_events quiz in
-  unknown "d-1" (appeal worker "d-1" ask_id);
-  check_int "no duplicate dispute" before (log_events quiz)
+  let finished = appeal worker "d-1" ask_id in
+  check_string "finished" "confirmed" (str (get "status" finished));
+  let request_id = str (get "grade_request_id" (get "result" finished)) in
+  check_string "a grade of this question" (ask_id ^ "-grade-q1-0") request_id;
+  check_int "only the missing request" (if retry_other then before else before + 1) (log_events quiz);
+  ignore (one "listed once" (List.filter (fun request -> String.equal (str (get "request_id" request)) request_id)
+    (requests worker)));
+  check_string "the same answer again" request_id
+    (str (get "grade_request_id" (get "result" (appeal worker "d-1" ask_id))))
 
 let recovered_regrade ~complete state =
   let module H = Operator_quiz_fake_host in

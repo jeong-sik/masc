@@ -9,6 +9,7 @@ import { exportMidiSource, importMidiSource, midiSourceFromEvents, midiSourceFro
 import { newProject } from '../sequencer-project.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { applySourceEdits, fileSounds, newPartSound, partSoundAt, performanceMidi, trackSoundAt } from '../studio-performance.mjs'
+import { mergedSong } from '../studio-web/song-merge.mjs'
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'masc-studio-test-'))
@@ -257,6 +258,17 @@ test('edits of different notes are one change, so notes can trade places on one 
   assert.deepEqual(saved.tracks[0].notes.map(note => [note.tick, note.duration, note.velocity]), [[0, 240, 60], [1440, 960, 100]])
 })
 
+test('notes that move together after a tie are one change', () => {
+  const events = [0, 240, 480, 720].flatMap(tick => note(tick, 0, 40)).sort((x, y) => x.tick - y.tick)
+  const line = midiSourceFromEvents([...events, { tick: 960, kind: 'meta', type: 0x2f, data: [] }], { ppq: 480 })
+  const [first, second, third, fourth] = midiSourcePattern(line).notes.map(({ id }) => id)
+  // The first note comes to lie in the place that the tied one leaves.
+  const edits = [{ kind: 'tie', id: second, nextId: third }, { kind: 'change', id: first, tick: 480 },
+    { kind: 'change', id: second, tick: 720 }, { kind: 'change', id: fourth, tick: 1200 }]
+  assert.deepEqual(midiSourcePattern(applySourceEdits('midi', line, edits)).notes.map(({ start, duration }) => [start, duration]),
+    [[480, 240], [720, 480], [1200, 240]])
+})
+
 test('native phrases retain stored sound and edit through the common revisioned file', async t => {
   const { root, run } = await setup(t)
   const project = { ...newProject(), sound: { kind: 'soundfont' } }
@@ -277,6 +289,19 @@ test('native phrases retain stored sound and edit through the common revisioned 
   assert.deepEqual(saved.sound, project.sound)
   await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('outside.json').toString('base64url') }))
   await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('../other.json').toString('base64url') }))
+})
+
+test('a volume taken back by undo is gone from a phrase file, and one a Keeper sets meanwhile stays', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const work = await run({ op: 'open', id: 'native-' + Buffer.from('phrase.json').toString('base64url') })
+  // The page keeps a part as it added it. The file writes down every value.
+  const bass = { id: 'bass', name: 'Bass', channel: 8, program: 33, notes: [] }, mine = { tracks: [], parts: [...work.parts, bass] }
+  const softer = await run({ op: 'save', id: work.id, revision: work.revision, parts: [...work.parts, { ...bass, level: 70 }] })
+  const { parts } = await run({ op: 'save', id: work.id, revision: softer.revision, parts: mine.parts })
+  assert.equal(parts.at(-1).level, 100)
+  const theirs = { tracks: [], parts: parts.with(-1, { ...parts.at(-1), level: 40 }) }
+  assert.equal(mergedSong(work, { tracks: [], parts }, mine, theirs), theirs)
 })
 
 test('native phrase save and reopen preserve accepted IDs in the part namespace', async t => {
@@ -302,6 +327,20 @@ test('one concurrent editor wins and added notes cannot invalidate MIDI channel/
   const saves = await Promise.allSettled([run({ ...base, parts: [lead] }), run({ ...base, parts: [] })])
   assert.equal(saves.filter(result => result.status === 'fulfilled').length, 1)
   assert.equal(saves.find(result => result.status === 'rejected').reason.studioCode, 'conflict')
+})
+
+test('an editor that has a song open can ask which save is the latest', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const { projects: [native] } = await run({ op: 'list' })
+  const work = await run({ op: 'import', name: 'test.mid', data: source().toString('base64') })
+  for (const { id } of [work, native]) {
+    const { revision, parts } = await run({ op: 'open', id })
+    assert.deepEqual(await run({ op: 'revision', id }), { revision })
+    const saved = await run({ op: 'save', id, revision, parts: [...parts, { ...lead, notes: [] }] })
+    assert.notEqual(saved.revision, revision)
+    assert.deepEqual(await run({ op: 'revision', id }), { revision: saved.revision })
+  }
 })
 
 test('muting the longest added part preserves the full performance clock for an A/B loop', async t => {

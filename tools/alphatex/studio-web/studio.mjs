@@ -6,6 +6,7 @@ import { applySourceEdits, fileSounds, lacksChannel, neutralSound, newPartSound,
 import { instrumentName, instrumentOptions } from './instruments.mjs'
 import { pianoRoll, pitchName, write, arrangementView, observeStudioGestures, trackColor, studioPalette, rhythmTicks } from './piano-roll.mjs'
 import { editOverlaps, phraseOf, placed, quantized, shifted, stepOccupancy, tieTarget } from './note-edits.mjs'
+import { changedSteps, changedTracks, mergedSong, redoing, restoring, stepTo } from './song-merge.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -38,6 +39,7 @@ function editList(original, edited) {
   }
   return removed.concat(result)
 }
+const isConflict = (error) => ['conflict', 'conflict_cas'].includes(error?.code)
 function download(file, type) {
   const url = URL.createObjectURL(new Blob([decode(file.data)], { type }))
   const a = document.createElement('a')
@@ -327,8 +329,7 @@ export function mountStudio(host, bridge) {
       diagnostic('project_save', 'ok', 'saved')
       return result
     } catch (error) {
-      const conflict = error?.code === 'conflict' || error?.code === 'conflict_cas'
-      if (conflict && error?.studioSaveDisposition !== 'unconfirmed') diagnostic('project_save', 'error', 'conflict')
+      if (isConflict(error) && error?.studioSaveDisposition !== 'unconfirmed') diagnostic('project_save', 'error', 'conflict')
       else if (error?.studioSaveDisposition === 'rejected') diagnostic('project_save', 'error', 'save_rejected')
       else diagnostic('project_save', 'outcome_unknown', 'receipt_unconfirmed')
       throw error
@@ -393,7 +394,7 @@ export function mountStudio(host, bridge) {
   async function previewNote(n) {
     stopTake()
     endPreview()
-    if (!n || mute.has(selectedTrack) || (solo.size && !solo.has(selectedTrack))) return
+    if (!n || !audibleTrackIds().includes(selectedTrack)) return
     const token = previewOwner,
       t = track(),
       timing = { ppq: song.ppq, tempos: song.tempos, tick: n.tick ?? insertionPoint().tick, duration: n.duration ?? step() }
@@ -528,9 +529,12 @@ export function mountStudio(host, bridge) {
       }
     }
   }
+  // When a soloed track is taken away, the others are heard again.
+  const soloed = () => new Set(all().map((t) => t.id).filter((id) => solo.has(id)))
   function audibleTrackIds() {
+    const alone = soloed()
     return all()
-      .filter((t) => !mute.has(t.id) && (!solo.size || solo.has(t.id)))
+      .filter((t) => !mute.has(t.id) && (!alone.size || alone.has(t.id)))
       .map((t) => t.id)
   }
   async function prepareMidi() {
@@ -643,7 +647,7 @@ export function mountStudio(host, bridge) {
   }
   function commit(next) {
     stopTake()
-    past.push(draft)
+    past.push(stepTo(draft))
     future = []
     draft = next
     render()
@@ -1002,7 +1006,7 @@ export function mountStudio(host, bridge) {
       range,
       tracks: all(),
       selected: selectedTrack,
-      solo,
+      solo: soloed(),
       mute,
       length,
       marks,
@@ -1035,7 +1039,10 @@ export function mountStudio(host, bridge) {
       waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
       return
     }
-    if (!track()) selectedTrack = all()[0]?.id
+    if (!track()) {
+      selectedTrack = all()[0]?.id
+      entry = null
+    }
     keepPicked()
     write(ui.trackName, track()?.name ?? '')
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
@@ -1067,9 +1074,20 @@ export function mountStudio(host, bridge) {
   function initialDraft(s) {
     return s.kind === 'audio' ? { audioEdit: s.audio.edit } : { tracks: s.tracks, parts: identified(s.parts) }
   }
-  // Notes are picked by ID, and a part can be stored without them.
-  const identified = (parts) => parts.map((part) => (part.notes.every((n) => n.id != null) ? part
-    : { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: crypto.randomUUID() })) }))
+  // Notes are picked by ID, and a part can be stored without them. A note without
+  // one is named by its place, so it has the same name whenever the song is read.
+  const identified = (parts) => parts.map((part) => {
+    if (part.notes.every((n) => n.id != null)) return part
+    const taken = new Set(part.notes.map((n) => n.id))
+    const named = ({ tick, pitch }) => {
+      let turn = 0, id
+      do id = ['at', tick, pitch, turn++].join(':')
+      while (taken.has(id))
+      taken.add(id)
+      return id
+    }
+    return { ...part, notes: part.notes.map((n) => (n.id != null ? n : { ...n, id: named(n) })) }
+  })
   function install(s) {
     endPreview()
     stop(false)
@@ -1081,6 +1099,7 @@ export function mountStudio(host, bridge) {
     draft = baseline
     past = []
     future = []
+    refused = undefined
     picked = []
     first = 0
     high = 78
@@ -1256,15 +1275,17 @@ export function mountStudio(host, bridge) {
     for (const el of commands) el.disabled = true
     try {
       message('')
+      told = false
       return await fn()
     } catch (e) {
       if (propagate) throw e
       if (active() && id === owner) {
-        if (e.code === 'conflict' || e.code === 'conflict_cas')
-          message(
-            '다른 편집기에서 저장했습니다. 편집본을 다른 이름으로 저장하거나 다시 열어 최신본을 확인하세요.',
-          )
-        else fail(e)
+        if (isConflict(e)) {
+          told = missed = true
+          // What was changed since can go together with it.
+          refused = undefined
+          message('다른 곳에서 이 곡을 먼저 저장해서 하던 일을 마치지 못했습니다. 곡을 확인하고 다시 하세요.')
+        } else fail(e)
       }
     } finally {
       if (active() && id === owner) {
@@ -1273,7 +1294,97 @@ export function mountStudio(host, bridge) {
         ui.document.removeAttribute('aria-busy')
         for (const el of commands) el.disabled = false
         render()
+        if (missed) void catchUp()
       }
+    }
+  }
+  // Shows what another editor saved, with what is not saved here put on top, and
+  // returns the tracks that came changed. From there, undo leads back through what
+  // this page has shown. Where the two do not go together it says so and changes nothing.
+  function takeIn(saved) {
+    const audio = song.kind === 'audio', reimported = saved.source?.data !== song.source?.data
+    const before = baseline, theirs = initialDraft(saved)
+    const next = !dirty() ? theirs : reimported ? undefined : mergedSong(saved, before, draft, theirs)
+    if (!next) {
+      refused = saved.revision
+      message(apartMessage)
+      return undefined
+    }
+    if (reimported) {
+      const state = viewport()
+      install(saved)
+      restoreView(state)
+      remember()
+      return []
+    }
+    const restore = restoring(saved, before, theirs)
+    past = changedSteps([...past, stepTo(draft)], restore)
+    future = changedSteps(future, redoing(saved, before, theirs, restore))
+    // Values that are typed and not applied yet stay in their fields.
+    const shown = () => fields.map((name) => ui[name].value), typed = shown()
+    if (!audio) drawRoll()
+    const drawn = shown()
+    refused = undefined
+    song = saved
+    baseline = theirs
+    draft = next
+    render()
+    fields.forEach((name, i) => { if (typed[i] !== drawn[i]) ui[name].value = typed[i] })
+    if (!audio) refreshSound()
+    remember()
+    return audio ? [] : changedTracks(before, theirs)
+  }
+  const apartMessage = '다른 곳에서 이 곡을 저장했는데 여기서 고친 것과 합치지 못했습니다. 편집본을 다른 이름으로 저장하거나 저장본을 다시 여세요.'
+  function tellTaken(changed) {
+    const names = changed.slice(0, 3).map(({ name }) => name).join(', ') + (changed.length > 3 ? ' 외 ' + (changed.length - 3) + '개' : '')
+    message('다른 곳에서 저장한 변경을 불러왔습니다' + (names && ': ' + names) + '.'
+      + (past.length ? ' 실행 취소로 되돌릴 수 있습니다.' : ' 원본 파일이 바뀌어 실행 취소 기록은 지웠습니다.'))
+  }
+  // What comes in from elsewhere waits until no pointer is down: its message
+  // moves the page, and would move it under a drag.
+  const held = new Set()
+  let handsOff
+  const press = (e) => { if (e.button === 0) held.add(e.pointerId) }
+  const release = (e) => {
+    held.delete(e.pointerId)
+    // The drag or click that ends here comes first.
+    setTimeout(() => handsOff?.())
+  }
+  host.addEventListener('pointerdown', press, true)
+  window.addEventListener('pointerup', release, true)
+  window.addEventListener('pointercancel', release, true)
+  // A menu of the system that opens under a press takes the release with it.
+  const move = (e) => { if (!e.buttons && held.has(e.pointerId)) release(e) }
+  window.addEventListener('pointermove', move, true)
+  // Another editor, such as a Keeper, can save the song that is open here.
+  // `told`: the page already says that the song was saved elsewhere, and what to do.
+  let looking = false, missed = false, told = false, refused, doubt
+  async function catchUp() {
+    missed = true
+    if (looking) return
+    looking = true
+    try {
+      while (missed && song && !busy && !inspecting && active()) {
+        missed = false
+        const { id, revision } = song
+        const latest = await bridge.command({ op: 'revision', id })
+        if (ui.message.textContent === doubt) message('')
+        if ([revision, refused].includes(latest.revision)) continue
+        const saved = await bridge.command({ op: 'open', id })
+        while (held.size) await new Promise((resolve) => { handsOff = resolve })
+        if (!active()) return
+        // Another song or a save here meanwhile makes this one old. An edit does not.
+        if (busy || inspecting || song.id !== id || song.revision !== revision) {
+          missed = true
+          continue
+        }
+        const changed = takeIn(saved)
+        if (changed && !told) tellTaken(changed)
+      }
+    } catch (e) {
+      if (!told) message(doubt = '다른 곳에서 저장한 것이 있는지 확인하지 못했습니다. ' + e.message)
+    } finally {
+      looking = told = false
     }
   }
   function remember() {
@@ -1292,7 +1403,7 @@ export function mountStudio(host, bridge) {
       if (!active() || signal?.aborted) return
       waveEditor = audioEditor(ui.audio, palette, {
         error: fail,
-        change: audioEdit => { if (!busy) commit({ audioEdit }) },
+        change: audioEdit => { if (!busy) commit({ ...draft, audioEdit }) },
         undo: () => undo(past, future),
         redo: () => undo(future, past),
         exportWave: (audioEdit, signal) => bridge.command({ op: 'export', format: 'wav', id: song.id, revision: song.revision, audioEdit }, signal),
@@ -1313,12 +1424,14 @@ export function mountStudio(host, bridge) {
       }
       baseline = prior.baseline
       draft = recover(prior.draft)
-      past = prior.past.map(recover)
-      future = prior.future.map(recover)
+      past = prior.past
+      future = prior.future
     }
     if (prior) restoreView(prior.viewport)
     remember()
     if (command.op !== 'open' || reload) void library()
+    // Unsaved edits are kept with the song they were made on, which can have been saved elsewhere since.
+    if (prior?.song || missed) void catchUp()
   }
   ui.library.onchange = () => {
     ui.libraryMenu.open = false
@@ -1424,6 +1537,7 @@ export function mountStudio(host, bridge) {
     inspecting = false
     render()
     drawScore()
+    if (missed) void catchUp()
   })
   listen(ui.cprImport, pickFile)
   ui.file.onchange = () => {
@@ -1463,14 +1577,31 @@ export function mountStudio(host, bridge) {
   })
   listen(ui.save, () =>
     operation(async () => {
-      const result = await saveProject({ op: 'save', ...body() })
+      let result
+      try {
+        result = await saveProject({ op: 'save', ...body() })
+      } catch (error) {
+        if (!isConflict(error)) throw error
+        const saved = await bridge.command({ op: 'open', id: song.id }).catch(() => { throw error })
+        const here = draft
+        if (!active() || !takeIn(saved)) return
+        if (dirty()) return message('다른 곳에서 먼저 저장했습니다. 그 위에 여기서 고친 것을 얹었으니 확인하고 다시 저장하세요.')
+        // After a save whose answer was lost, the song holds what was here, and perhaps more.
+        const more = song.kind === 'audio' ? [] : changedTracks(here, draft)
+        if (more.length) tellTaken(more)
+        else message('저장했습니다.')
+        return
+      }
       if (active()) {
-        // Saving commits this document without unloading the score or transport.
+        // Saving commits this document without unloading the score or transport,
+        // and leaves the way back and forth.
+        const before = baseline, { lacking } = draft
         song = result
         baseline = initialDraft(result)
         draft = baseline
-        past = []
-        future = []
+        const restore = restoring(song, before, baseline, lacking)
+        past = changedSteps(past, restore)
+        future = changedSteps(future, restore)
         render()
         remember()
         message('저장했습니다.')
@@ -1579,13 +1710,22 @@ export function mountStudio(host, bridge) {
   listen(ui.copyNotes, copyNotes)
   listen(ui.pasteNotes, pasteNotes)
   listen(ui.repeatNotes, repeatNotes)
+  const lackingMessage = '다시 실행한 편집과 합칠 수 없어, 다른 곳에서 저장한 변경을 뺐습니다. 실행 취소로 되돌릴 수 있습니다.'
   function undo(from, to) {
     if (!busy && from.length) {
       stopTake()
-      to.push(draft)
-      draft = from.pop()
+      to.push(stepTo(draft))
+      draft = from.pop()()
       render()
       if (song.kind !== 'audio') refreshSound()
+      // One save can wait while this state leaves out another.
+      const notices = [refused && dirty() && apartMessage, draft.lacking && lackingMessage].filter(Boolean).join(' ')
+      if (notices || ui.message.textContent.endsWith(lackingMessage)) message(notices)
+      // A save that did not go together with the edits here comes in once they are gone.
+      if (refused && !dirty()) {
+        refused = undefined
+        void catchUp()
+      }
     }
   }
   listen(ui.undo, () => undo(past, future))
@@ -1632,6 +1772,7 @@ export function mountStudio(host, bridge) {
   contrast?.addEventListener('change', repaintTheme)
   render()
   void library()
+  const unfollow = bridge.follow?.(() => void catchUp())
   const project = bridge.project ?? bridge.lastProject
   if (project) {
     const request = new AbortController()
@@ -1643,6 +1784,11 @@ export function mountStudio(host, bridge) {
   return () => {
     remember()
     disposed = true
+    unfollow?.()
+    host.removeEventListener('pointerdown', press, true)
+    window.removeEventListener('pointerup', release, true)
+    window.removeEventListener('pointercancel', release, true)
+    window.removeEventListener('pointermove', move, true)
     cancelInitialOpen()
     libraryRequest?.abort()
     selectAccess?.(undefined)

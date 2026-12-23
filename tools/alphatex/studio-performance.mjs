@@ -5,15 +5,16 @@ import { editMidiSourceNotes, encodeMidiFile, exportMidiSource, meterEvent, midi
 const endTrack = tick => ({ tick, kind: 'meta', type: 0x2f, data: [] })
 
 // Edits of different notes are one change to the document. An edit starts a new
-// round when it needs the result of an earlier one: it names the same note, or
-// ties notes that an edit other than a tie may have moved.
+// round when it needs the result of an earlier one: it names the same note. Ties
+// are rounds of their own: they join notes as the edits before them left them, and
+// notes that move together after them can land where the joined one was.
 function editRounds(edits) {
   const rounds = []
   let round = null, named = new Set()
   for (const edit of edits) {
     const ids = [edit.id, edit.nextId].filter(id => id !== undefined)
-    const moved = edit.kind === 'tie' && round?.some(({ kind }) => kind !== 'tie')
-    if (!round || moved || ids.some(id => named.has(id))) {
+    const turned = round && (edit.kind === 'tie') !== (round[0].kind === 'tie')
+    if (!round || turned || ids.some(id => named.has(id))) {
       rounds.push(round = [])
       named = new Set()
     }

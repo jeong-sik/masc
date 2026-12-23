@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { observerHeaders } from '../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../core/auth'
+import { resetObserverStateForTests, startObserverStream, stopObserverStream } from '../core/observer'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { bindMusicStudio, refreshMusicInstallation } from './music'
 
-afterEach(() => { vi.unstubAllGlobals(); resetAuthStateForTests() })
+afterEach(() => { stopObserverStream(); resetObserverStateForTests(); vi.unstubAllGlobals(); resetAuthStateForTests() })
 
 it('sends only to the captured private Lane port and requires a confirmed receipt for this grant', async () => {
   const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
@@ -50,6 +52,35 @@ it('sends only to the captured private Lane port and requires a confirmed receip
   bumpSessionEpoch()
   await expect(fresh.keeperAccess!.set('song', 'music-sensei', false)).rejects.toThrow()
   expect(received).toHaveLength(4)
+})
+
+it('tells the open Studio when the server has observed its Lane again', async () => {
+  const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
+  authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/health?full=1') return Response.json({ paths: workspace })
+    if (url === '/api/v1/music/capabilities') return Response.json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
+      companion_revision: { state: 'matches', revision: 'a'.repeat(64) }, workspace, lanes: [{ instance_id: 'music', incarnation: 'first' }] })
+    throw new Error('Unexpected URL ' + url)
+  }))
+  await refreshMusicInstallation(currentSessionEpoch())
+  let send: (frame: object) => void = () => {}
+  const frames = new ReadableStream<Uint8Array>({ start(stream) {
+    send = (frame) => stream.enqueue(new TextEncoder().encode('event: message\ndata: ' + JSON.stringify(frame) + '\n\n'))
+  } })
+  void startObserverStream({ fetchImpl: async () => new Response(frames, { headers: observerHeaders }), autoReconnect: false })
+  const { follow } = await bindMusicStudio()
+  const changed = vi.fn(), other = vi.fn()
+  const unfollow = follow!(changed)
+  const observed = (instance_id: string) => send({ type: 'workspace_dataset_changed', dataset: 'lane_addons', instance_id, visibility: 'workspace', ts_unix: 1 })
+  observed('radio')
+  observed('music')
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce())
+  unfollow()
+  follow!(other)
+  observed('music')
+  await vi.waitFor(() => expect(other).toHaveBeenCalledOnce())
+  expect(changed).toHaveBeenCalledOnce()
 })
 
 it('retains the Studio writer disposition and leaves a missing receipt unconfirmed', async () => {

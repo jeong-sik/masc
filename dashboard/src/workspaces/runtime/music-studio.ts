@@ -170,7 +170,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
     const url = asset.href
     setError('')
     void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicStudio(abort.signal)])
-      .then(([module, engine, { command, keeperAccess, recordDiagnostic }]) => {
+      .then(([module, engine, { command, keeperAccess, recordDiagnostic, follow }]) => {
         if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
         cleanup = module.mountStudio(node, {
           project,
@@ -186,6 +186,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
           command,
           keeperAccess,
           recordDiagnostic,
+          follow,
           playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (

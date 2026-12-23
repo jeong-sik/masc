@@ -198,25 +198,27 @@ async function createProject(root, request, fork = null, markSaveEffect) {
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
 
+async function latestDocument(folder) {
+  let bytes = await readOwned(join(folder, 'document.json'))
+  // A writer may have published its successor just before exiting, or a late
+  // writer may have replaced the fast-path head with an earlier revision.
+  for (;;) {
+    const parent = hash(bytes)
+    let next
+    try { next = await readOwned(join(folder, 'next-' + parent)) }
+    catch (error) { if (error.code === 'ENOENT') return bytes; throw error }
+    if (JSON.parse(next).parent !== parent) throw fault('invalid', 'Damaged Studio revision history')
+    bytes = next
+  }
+}
+
 async function readProject(root, id, historicalRevision) {
   const { folder, info } = await loadMetadata(root, id)
-  let bytes = await readOwned(join(folder, 'document.json'))
+  let bytes = await (historicalRevision === undefined ? latestDocument(folder) : readOwned(join(folder, 'document.json')))
   if (historicalRevision !== undefined && hash(bytes) !== historicalRevision) {
     if (typeof historicalRevision !== 'string' || !/^[0-9a-f]{64}$/.test(historicalRevision)) throw fault('invalid', 'Invalid base revision')
     bytes = await readOwned(join(folder, 'revision-' + historicalRevision))
     if (hash(bytes) !== historicalRevision) throw fault('invalid', 'Invalid saved revision')
-  }
-  if (historicalRevision === undefined) {
-    // A writer may have published its successor just before exiting, or a late
-    // writer may have replaced the fast-path head with an earlier revision.
-    for (;;) {
-      const parent = hash(bytes)
-      let next
-      try { next = await readOwned(join(folder, 'next-' + parent)) }
-      catch (error) { if (error.code === 'ENOENT') break; throw error }
-      if (JSON.parse(next).parent !== parent) throw fault('invalid', 'Damaged Studio revision history')
-      bytes = next
-    }
   }
   const doc = JSON.parse(bytes)
   if (info.kind === 'audio') {
@@ -376,7 +378,7 @@ async function dispatch(projectRoot, request, markSaveEffect) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
     return createProject(await directory(projectRoot), request, null, markSaveEffect)
   }
-  if (!['open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
+  if (!['revision', 'open', 'save', 'save-as', 'export', 'waveform', 'reimport', 'arrangement', 'waves', 'put_waves', 'levels'].includes(request.op)) {
     throw fault('invalid', 'Unknown Studio command')
   }
   const root = await directory(projectRoot)
@@ -389,6 +391,8 @@ async function dispatch(projectRoot, request, markSaveEffect) {
       midi, parts, sounds, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
     }, markSaveEffect) })
   }
+  // Which save is the latest, for an editor that has the project open.
+  if (request.op === 'revision') return { revision: hash(await latestDocument((await loadMetadata(root, request.id)).folder)) }
   let state = await readProject(root, request.id, request.op === 'save-as' ? request.revision : undefined)
   if (['save', 'reimport'].includes(request.op) || request.revision !== undefined) {
     if (request.revision !== state.revision) throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')

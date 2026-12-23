@@ -5,15 +5,11 @@ module E = Toml_line_editor
 open Result.Syntax
 
 type error =
-  | Preset_absent of string
-  | Preset_exists of string
   | Unaddressable_preset of string
   | Unaddressable_settings
   | Unreadable of string
 
 let error_message = function
-  | Preset_absent name -> Printf.sprintf "preset %s does not exist" name
-  | Preset_exists name -> Printf.sprintf "preset %s already exists" name
   | Unaddressable_preset name ->
     Printf.sprintf
       "preset %s is not one [fusion.presets.%s] table holding all its keys, with only \
@@ -24,8 +20,6 @@ let error_message = function
      edit it in the raw runtime.toml"
   | Unreadable detail -> "runtime.toml does not parse as TOML: " ^ detail
 ;;
-
-type settings = { enabled : bool }
 
 let fusion_path = [ Runtime_toml_namespace.(key Fusion) ]
 let panels_key = "panels"
@@ -129,20 +123,6 @@ let table_header path = "[" ^ render_path path ^ "]"
 let table_array_header path = "[[" ^ render_path path ^ "]]"
 
 let preset_declared toml name = Otoml.path_exists toml (preset_path name)
-
-(* The comments right above [index], with no blank line between: the note a
-   header carries. *)
-let attached_comments_start kinds index =
-  let rec up index =
-    if index > 0
-    then (
-      match kinds.(index - 1) with
-      | Comment -> up (index - 1)
-      | Header _ | Key _ | Blank | Data -> index)
-    else index
-  in
-  up index
-;;
 
 (* ── the preset region ─────────────────────────────────────────────────── *)
 
@@ -556,10 +536,6 @@ let judge_entry_fields (judge : Fusion_policy.judge_spec) =
   ]
 ;;
 
-let settings_fields (settings : settings) =
-  [ "enabled", Always (Flag settings.enabled) ]
-;;
-
 (* The lines of one table body. A key keeps its place and its lines while its
    value is unchanged; a changed value is rewritten where it stands, under its
    note; a key the table no longer carries goes with its note; keys the file
@@ -837,117 +813,4 @@ let upsert_preset content validated =
       let at = insertion_index source.kinds in
       let block = insert_block source ~at rendered in
       Ok (join source (splice source.line_list ~start:at ~stop:at block)))
-;;
-
-let locate content name =
-  let* toml = parse content in
-  let source = read_lines content in
-  match find_region source.kinds name with
-  | Some region ->
-    let* _layout = addressable_layout toml source.lines source.kinds region name in
-    Ok (toml, source, region)
-  | None ->
-    if preset_declared toml name
-    then Error (Unaddressable_preset name)
-    else Error (Preset_absent name)
-;;
-
-let is_blank_kind = function
-  | Blank -> true
-  | Header _ | Key _ | Comment | Data -> false
-;;
-
-let delete_preset content ~name =
-  let* _toml, source, region = locate content name in
-  let kinds = source.kinds in
-  let start = attached_comments_start kinds region.start in
-  (* One blank line separated the preset from what came before. Left behind,
-     it would stack on the blank below, or end the file with a blank line. *)
-  let start =
-    if start > 0
-       && is_blank_kind kinds.(start - 1)
-       && (region.stop >= Array.length kinds || is_blank_kind kinds.(region.stop))
-    then start - 1
-    else start
-  in
-  Ok (join source (splice source.line_list ~start ~stop:region.stop []))
-;;
-
-(* The [\[fusion\]] table's own keys, written like a preset body. [fusion]
-   written without that header (dotted keys at the root, an inline table)
-   cannot take a key by lines. Without any [fusion] the table opens before the
-   first [fusion] sub-table, or at the end of the file. *)
-let write_fusion_table toml (source : source) fields =
-  let kinds = source.kinds in
-  let count = Array.length kinds in
-  let rec find_header index ~matches =
-    if index >= count
-    then None
-    else (
-      match kinds.(index) with
-      | Header header when matches header -> Some index
-      | Header _ | Key _ | Comment | Blank | Data -> find_header (index + 1) ~matches)
-  in
-  let is_fusion_table = function
-    | E.Table path -> List.equal String.equal path fusion_path
-    | E.Table_array _ -> false
-  in
-  match find_header 0 ~matches:is_fusion_table with
-  | Some header ->
-    let reading = read_items source.lines kinds ~stop:count (header + 1) in
-    let rendered = (source.lines.(header) :: render_items reading.read fields) @ reading.after in
-    Ok (join source (splice source.line_list ~start:header ~stop:reading.next rendered))
-  | None ->
-    if Otoml.path_exists toml fusion_path
-    then Error Unaddressable_settings
-    else (
-      let table = table_header fusion_path :: render_items [] fields in
-      let at =
-        match
-          find_header 0 ~matches:(fun header -> has_prefix ~prefix:fusion_path (header_path header))
-        with
-        | Some first -> attached_comments_start kinds first
-        | None -> count
-      in
-      Ok (join source (splice source.line_list ~start:at ~stop:at (insert_block source ~at table))))
-;;
-
-let rename_preset content ~from ~target =
-  if String.equal from target
-  then Result.map (fun _ -> content) (locate content from)
-  else
-    let* toml, source, region = locate content from in
-    if preset_declared toml target
-    then Error (Preset_exists target)
-    else (
-      let old_prefix = preset_path from in
-      let renamed path =
-        preset_path target @ List.filteri (fun index _ -> index >= List.length old_prefix) path
-      in
-      let keep_comment line header =
-        match E.header_trailing_comment line with
-        | None -> header
-        | Some comment -> header ^ comment
-      in
-      let line_list =
-        List.mapi
-          (fun index line ->
-             if index < region.start || index >= region.stop
-             then line
-             else (
-               match source.kinds.(index) with
-               | Header (E.Table path) when has_prefix ~prefix:old_prefix path ->
-                 keep_comment line (table_header (renamed path))
-               | Header (E.Table_array path) when has_prefix ~prefix:old_prefix path ->
-                 keep_comment line (table_array_header (renamed path))
-               | Header (E.Table _ | E.Table_array _) | Key _ | Comment | Blank | Data ->
-                 line))
-          source.line_list
-      in
-      Ok (join source line_list))
-;;
-
-let set_settings content (settings : settings) =
-  let* toml = parse content in
-  write_fusion_table toml (read_lines content) (settings_fields settings)
 ;;

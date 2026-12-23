@@ -6327,9 +6327,9 @@ let read_startup_health ~output_dir ~port ~session_headers =
     Yojson.Safe.Util.(startup |> member "state_ready" |> to_bool);
   json, Yojson.Safe.Util.member "model_runtime" startup
 
-let read_dashboard_runtime_defaults ~output_dir ~port ~session_headers =
+let read_dashboard_runtimes ~output_dir ~port ~session_headers =
   let encoded_query =
-    "%7BruntimeDefaults%7BdefaultRuntimeId%20runtimes%7BruntimeId%7D%7D%7D"
+    "%7BruntimeResolved%7BdefaultRuntime%7BruntimeId%7D%20runtimes%7BruntimeId%7D%7D%7D"
   in
   let headers, body =
     curl_request_capture ~headers:session_headers ~output_dir
@@ -6340,9 +6340,9 @@ let read_dashboard_runtime_defaults ~output_dir ~port ~session_headers =
   Alcotest.(check int) "dashboard runtime settings respond" 200
     (require_http_status_from_headers headers);
   let json = parse_json_response_file body in
-  Alcotest.(check bool) "dashboard runtime defaults query has no errors" true
+  Alcotest.(check bool) "dashboard runtimes query has no errors" true
     (Yojson.Safe.Util.member "errors" json = `Null);
-  Yojson.Safe.Util.(json |> member "data" |> member "runtimeDefaults")
+  Yojson.Safe.Util.(json |> member "data" |> member "runtimeResolved")
 
 let check_model_setup_required model_runtime ~diagnostic =
   let open Yojson.Safe.Util in
@@ -6357,7 +6357,7 @@ let check_model_setup_required model_runtime ~diagnostic =
 let check_no_dashboard_runtime_fallback dashboard =
   let open Yojson.Safe.Util in
   Alcotest.(check bool) "dashboard invents no default runtime" true
-    (dashboard |> member "defaultRuntimeId" = `Null);
+    (dashboard |> member "defaultRuntime" = `Null);
   Alcotest.(check int) "dashboard publishes no rejected runtimes" 0
     (dashboard |> member "runtimes" |> to_list |> List.length)
 
@@ -6397,7 +6397,7 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
           let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
             ~diagnostic:"the catalog does not say how large a window \"startup-uncatalogued-fixture\" has";
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
+          let dashboard = read_dashboard_runtimes ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
 (* A server that is up on the file [write] leaves, where one of two models has
@@ -6442,7 +6442,7 @@ let with_server_on_a_partial_catalog ~write judge =
             curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
           in
           let health, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
+          let dashboard = read_dashboard_runtimes ~output_dir:dir ~port ~session_headers in
           judge ~health ~model_runtime ~dashboard ~log:(read_file log_file)))
 
 let check_only_the_catalogued_model_serves ~model_runtime ~dashboard runtime_id =
@@ -6450,7 +6450,7 @@ let check_only_the_catalogued_model_serves ~model_runtime ~dashboard runtime_id 
   Alcotest.(check string) "catalogued default remains available" "available"
     (model_runtime |> member "status" |> to_string);
   Alcotest.(check string) "dashboard retains configured default" runtime_id
-    (dashboard |> member "defaultRuntimeId" |> to_string);
+    (dashboard |> member "defaultRuntime" |> member "runtimeId" |> to_string);
   Alcotest.(check (list string)) "dashboard lists only admitted runtime" [ runtime_id ]
     (dashboard |> member "runtimes" |> to_list
      |> List.map (fun row -> row |> member "runtimeId" |> to_string))
@@ -6544,7 +6544,7 @@ steps = [{ service = "custom", model = "startup-catalogued-fixture" }]
             (String_util.contains_substring
                Yojson.Safe.Util.(model_runtime |> member "message" |> to_string)
                "runtime.orders.main.steps.1.model");
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
+          let dashboard = read_dashboard_runtimes ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
 let test_main_eio_start_does_not_record_default_without_flag () =

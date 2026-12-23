@@ -381,8 +381,7 @@ let add_routes ~sw ~clock router =
   (* Single resolved-runtime document (bugs #14/#15/#36): effective
      max-context + source per runtime, configured lanes, and the full
      keeper fleet joined against [runtime.assignments] with the
-     [runtime].default rider made explicit. Read-only projection, same
-     public-read posture as Query.runtimeDefaults. *)
+     [runtime].default rider made explicit. Read-only projection. *)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/runtime/resolved" (fun state req reqd ->
          let json =
            Server_dashboard_runtime_resolved_json.build

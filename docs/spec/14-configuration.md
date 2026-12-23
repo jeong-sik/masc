@@ -265,21 +265,21 @@ Secrets are redacted at the typed secret boundary, not by substring matching.
 
 ### Interactive official-client account login
 
-The authenticated setup surface can sign in to Codex, Claude Code, and
-Antigravity from a TUI or browser connected to the server. Login runs in the
+A TUI or a browser connected to the server can sign in to Codex, Claude Code,
+Antigravity, Kimi Code and Mistral Vibe. Login runs in the
 selected account's environment. It never changes the server environment or sends
 operator input to a Keeper.
 
 `POST /api/v1/setup/host-accounts/login` (the operator) and
-`POST /api/v1/setup/accounts/login` (a person) accept `integration_id` and an
-optional `terminal_size`. The row the id names decides the account:
+`POST /api/v1/setup/accounts/login` (a person) accept `integration_id`, the name of
+an account of runtime.toml, and an optional `terminal_size`. For a new account the
+operator sends `service` in place of `integration_id`, such as `codex` or
+`claude-code`:
 
-- An operator's login through a Codex or Claude Code provider that runtime.toml
-  declares signs in again to the `account-home` that provider declares. A
-  provider that declares none runs on the sign-in of the user who runs the
-  server, and its login is refused.
-- An operator's login through a client row of the setup inventory (`codex`,
-  `claude-code`), which no provider declares, makes a new account home.
+- An operator's login through a Codex or Claude Code account signs in again to the
+  `account-home` that account declares. An account that declares none runs on the
+  sign-in of the user who runs the server, and its login is refused.
+- An operator's login for a service makes a new account home.
 - A login of an ACP client signs in to the one account its host store keeps.
 - A person's login always makes a new account.
 
@@ -303,93 +303,42 @@ transient and are not copied into logs or transcripts.
 - `GET /api/v1/setup/accounts/login/<id>` reads the private recovery receipt.
   Controls and receipts require the same authenticated actor and workspace.
 
-An account the operator signed in to through a client row is added to
-runtime.toml with the models the operator chooses:
+The operator's accounts are connected, asked and disconnected through the model
+settings. Each of these takes the Admin permission:
 
-- `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog
-  models of the row's client, each with `id`, `api_name`, `reasoning_effort`,
-  `max_context` and `supports_image_input`. The catalog suggests them. No
-  account was asked, so `account_availability_verified` is `false`.
-- `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and
-  `models`. The login must be the caller's and complete with an
-  `authenticated` observation; a reference alone is not a sign-in. The server
-  appends one provider with the login's `account-home`, and for each model its
-  model table and binding. The first model is the provider's `wizard-default`.
-  No lane, default runtime or Keeper assignment changes. A home that a
-  provider already declares is refused with 409. So is a model table of the
-  account that is already there. Removing an account takes the model tables
-  only its bindings name, so adding the same home again writes them anew; a
-  model table another provider or a model set names stays, and the home stays
-  on disk. The answer names `provider_id` and the added `runtime_ids`.
-  Every refusal the route sends itself carries
-  `"code": "runtime_config_not_written"`, whatever its status: it refused
-  before it replaced runtime.toml. Any other failure, a 5xx without that code
-  included, does not tell whether the rows landed.
-
-The operator's account homes that no provider declares are listed, checked,
-added and removed:
-
-- `GET /api/v1/setup/host-accounts/unused` lists each home under
-  `<.masc>/official-clients/<client>/<account id>` that no provider runs on,
-  newest first: `client` (`codex` or `claude`), `account_id`, `modified_at`
-  and `integration_id`. A provider runs on its `account-home`, or, for Codex
-  and Claude Code without one, on the home its client resolves from
-  `CODEX_HOME` or `CLAUDE_CONFIG_DIR`; paths are compared as spelled and by
-  real path. Only private directories of the server user count, under
-  client and `official-clients` folders that are private directories too
-  and not links. `integration_id` is the setup inventory row of that client
-  that no provider declares; `GET /api/v1/setup/host-accounts/models/<integration_id>`
-  offers its models. It is null when the inventory has no such row.
-  `account` is the account line a provider on that home would show, read
-  from the home's login file without starting the client:
-  `{"state": "read", "email", "plan"}`, or `{"state": "not_read", "cause"}`.
-  `cause` is one of `source_unavailable`, `source_unrecognized`,
-  `not_reported`, `invalid_email` and `environment_credential`, the same
-  closed set GraphQL `SetupAccountNotRead.cause` names as
-  `SetupAccountUnreadCause`. A person's homes are not listed.
-- `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
-  `account_id` and answers `authenticated`: whether the official client of
-  that row reports an account signed in on the home. It holds the home's login
-  key while the client is asked. `false` means the client answered that no
-  account it signs in to is there. When the client gives no answer, the
-  check answers 503 and the reason goes to the server log.
-- `POST /api/v1/setup/host-accounts/unused/add` takes exactly `client`,
-  `account_id` and `models`. It asks the client as `check` does, and refuses
-  with 409 unless an account is signed in on the home. It then writes the rows
-  `host-accounts/add` writes for a login. Both additions check inside the
-  config write lock that the home is still on disk: 409 when a removal took it.
-  Its refusals carry the same `runtime_config_not_written` code.
-- `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
-  `account_id`. It holds the home's login key, so a login running on the home
-  refuses the removal with 409. Inside the config write lock the home must
-  still be unused: 409 when a provider declares it, 404 when it is no unused
-  home. The setup registry forgets the home's references, then the directory
-  is removed; runtime.toml is not written. A removal that stops partway
-  answers 503 and leaves the home listed, so removing it again finishes it.
-  A keychain entry Claude Code made for the home stays. The removal is
+- GraphQL `Query.modelConnections` lists what this computer already has (`found`): the
+  login of the user who runs the server, logins made through MASC that no account
+  uses, keys in the server's environment, and model servers that answer. It also
+  lists the services an account can be connected to.
+- `POST /api/v1/runtime/models/accounts` connects accounts in one save. `with` says how
+  to get in: `own_login`, `kept_login`, `login` (the `login_id` of a login that has
+  just finished, of the same caller), `variable`, `key`, or `address`. The new account
+  goes to the end of the accounts of its service, and `call` puts a step for it at the
+  end of an order. A login, key or address that an account already uses is refused
+  (`already_connected`), and so is a login that has not signed anybody in
+  (`login_not_finished`).
+- `POST /api/v1/runtime/models/check` asks accounts one short question and streams an
+  answer for each. A save calls no model.
+- `POST /api/v1/runtime/models` takes the change `disconnect_account`. The account
+  leaves the file, and a login made through MASC stays on disk, where `found` lists it.
+- `POST /api/v1/runtime/models/logins/remove` takes `service` and `kept_login`, and
+  removes a login that no account uses. It answers 409 when an account uses it or a
+  login or a check runs on it, and 404 when it is not there. runtime.toml is not
+  written. A keychain entry Claude Code made for the login stays. The removal is
   audited as `account_home_removed`.
 
-Codex and Claude expose an `authenticated` native observation. Antigravity reports
-`credential_captured`; this is not a network
-verification. All login receipts retain `invocation_verified:false`. The returned
-reference is used for model discovery and the existing response/tool verification
-before configuration publication. A save calls the runtimes it adds and the
-runtime that becomes the first call in the chain. A runtime already bound in
-`runtime.toml` that stays where it was is not called again. When the save leaves
-any selected runtime uncalled, the receipt reports `readiness: "partly_checked"`
-and lists them under `not_rechecked`; that says nothing about whether they ever
-passed a check, and clients must not show the save as verified. `verified` means
-every selected runtime answered a real check in that save. A runtime whose provider declines the check
-for the account's usage (`quota_exhausted` or `rate_limited`) is still published:
-the save receipt lists those runtimes under `unverified` with their code:
-`readiness: "usage_limited"` when every selected runtime was called, and
-`"partly_checked"` (with `not_rechecked`) when some were not. Any other verification failure refuses the
-save and publishes nothing. `masc setup` applies the same rule when it checks
-the workspace's default runtime: a usage limit is reported and the step succeeds. Antigravity reauthentication publishes a new
-reference, preserving the previous configured reference until an explicit save.
+A save sends the revision the settings were read at, and is refused with 409 when
+runtime.toml changed since.
+
+A login of Codex or Claude Code ends as `authenticated`, which the client itself
+observed. A login of an ACP client ends as `login_completed`: its command ended well,
+and the login is where that client keeps it. All login receipts retain
+`invocation_verified:false`: a login says that somebody signed in, and only an answer
+to a question says that the account works. `masc setup` asks the accounts of the
+default order in turn before it goes on, and one that answers, or has only used up its
+limit for now, is enough.
 
 Cancellation and connection loss preserve already-written credentials and the
-non-secret recovery receipt. Native account references exist before the CLI
-starts. Antigravity captures a reference during normal completion or graceful
-interruption; an abrupt server kill before capture can leave an interrupted
-receipt without a reference. Such a receipt must not be presented as successful.
+non-secret recovery receipt. The reference of a Codex or Claude Code account exists
+before the CLI starts, so an interrupted receipt can have one. Such a receipt must not
+be presented as successful.

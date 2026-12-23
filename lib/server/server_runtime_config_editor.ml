@@ -1,12 +1,11 @@
-(* server_runtime_config_editor — what the Setup routes and the runtime
-   config routes share when they write runtime.toml.
+(* server_runtime_config_editor — what the routes that write runtime.toml
+   share.
 
    The operation a write was, the audit row each write leaves, the JSON the
    editor gets back after a read or a commit, and the commit answer that
    applies the commit to the Skill snapshot. *)
 
 module Http = Http_server_eio
-module Runtime_request = Server_dashboard_runtime_request
 
 let runtime_editor_protocol_json (protocol : Runtime_toml.editor_protocol) =
   let transport =
@@ -141,43 +140,21 @@ let runtime_config_raw_json
       ~routing_applied_at
       ()
   =
-  (* Runtime home expansion, overlay/environment observations and account
-     files make this an IO preparation job, not a pure CPU decoder. The auth
-     check and response writer remain on the HTTP fiber. *)
+  (* The overlay reads the environment, so this is an IO preparation job and
+     not a pure CPU decoder. The auth check and response writer remain on the
+     HTTP fiber. *)
   Eio_guard.with_named_switch "runtime-config-response" (fun () ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let source = Server_runtime_config_source.prepare source_text in
-      Log.Dashboard.debug "runtime_config_response operation=%s syntax_inputs=%s" operation
-        (match source.syntax_inputs with
-         | Server_runtime_config_source.Shared_input -> "shared"
-         | Reader_specific_inputs -> "reader_specific");
-      let validation, keeper_settings, overlay = keeper_setting_payload source.keeper in
-      let source_revision_text = Runtime.config_source_revision_to_string source_revision in
-      let model_bindings =
-        Result.bind
-          (Result.map_error (fun errors -> String.concat "; "
-             (List.map (fun (error : Runtime_toml.parse_error) -> error.path ^ ": " ^ error.message) errors)) source.runtime)
-          Runtime_config_models.of_config
-      in
-      (* Models identifies the accounts in this exact source observation, which
-         may differ from the providers currently loaded by the runtime. *)
-      let account_groups, account_emails =
-        match source.runtime with
-        | Ok config -> Runtime_wizard_inventory.account_groups_json config,
-            Runtime_account_email.inventory_json config
-        | Error _ -> `Null, `Null
+      let validation, keeper_settings, overlay =
+        keeper_setting_payload (Keeper_toml_loader.parse_toml source_text)
       in
       `Assoc
         ([ ("ok", `Bool true)
         ; ( "source_revision"
-          , `String source_revision_text )
+          , `String (Runtime.config_source_revision_to_string source_revision) )
         ; ("path", `String path)
         ; ("file_name", `String Config_dir_resolver.runtime_toml_filename)
-        ; ("source_text", `String source.source_text)
-        ; ("account_groups", account_groups)
-        ; ("account_emails", account_emails)
-        ; ("model_bindings", Runtime_config_models.to_json ~path
-            ~source_revision:source_revision_text model_bindings)
+        ; ("source_text", `String source_text)
         ; ( "application"
           , runtime_config_application_json
               ?skill_application
@@ -208,154 +185,25 @@ let runtime_config_line_count = Server_skill_write_audit.line_count
 
 type runtime_config_write_operation =
   | Runtime_config_raw_save
-  | Runtime_config_api_concurrency of string * int
-  | Runtime_config_spare of string option
-  | Runtime_config_routing of Runtime_request.runtime_route_lane * string option
-  | Runtime_config_routing_list of Runtime_request.runtime_route_lane * string list
-  | Runtime_config_lane_created of string * string list
-  | Runtime_config_lane_removed of string
-  | Runtime_config_lane_renamed of string * string
-  | Runtime_config_exact_slot_appended of Runtime.exact_lane * string
-  | Runtime_config_exact_slot_dropped of Runtime.exact_lane * string
-  | Runtime_config_exact_slot_replaced of Runtime.exact_lane * string * string
-  | Runtime_config_exact_slot_moved of
-      Runtime.exact_lane * string * Runtime.exact_slot_move
-  | Runtime_config_assignment of string * string option
-  | Runtime_config_fusion of string
   | Runtime_config_models of
       { accounts : string list
       ; changes : Runtime_models_edit.change list
       }
-  | Runtime_config_account_removal of string
-  | Runtime_config_account_added of string
   | Runtime_config_tui_preference of Tui_preference.change
 
-let runtime_config_write_operation_details =
-  let open Runtime_request in
-  function
+let runtime_config_write_operation_details = function
   | Runtime_config_raw_save -> [ ("operation", `String "raw_save") ]
-  | Runtime_config_api_concurrency (id, limit) ->
-    [ "operation", `String "api_concurrency"
-    ; "runtime_id", `String id
-    ; "max_concurrent", `Int limit
-    ]
-  | Runtime_config_spare lane_id ->
-    (* The shape of a default write, so the audit summary reads
-       "routing updated: spare -> <lane>" or "routing cleared: spare". *)
-    [ ("operation", `String "routing")
-    ; ("lane", `String "spare")
-    ; ("cleared", `Bool (Option.is_none lane_id))
-    ]
-    @ (match lane_id with
-       | None -> []
-       | Some id -> [ ("runtime_id", `String id) ])
-  | Runtime_config_routing (lane, runtime_id) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String (runtime_route_lane_to_string lane))
-    ; ( "cleared"
-      , `Bool
-          (match runtime_id with
-           | None -> true
-           | Some _ -> false) )
-    ]
-    @
-    (match runtime_id with
-     | None -> []
-     | Some id -> [ ("runtime_id", `String id) ])
-
-  | Runtime_config_routing_list (lane, runtime_ids) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String (runtime_route_lane_to_string lane))
-    ; ("cleared", `Bool (List.length runtime_ids = 0))
-    ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
-    ]
-  | Runtime_config_lane_created (lane_id, runtime_ids) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String lane_id)
-    ; ("action", `String "create")
-    ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
-    ]
-  | Runtime_config_lane_removed lane_id ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String lane_id)
-    ; ("action", `String "remove")
-    ]
-  | Runtime_config_lane_renamed (lane_id, new_lane_id) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String lane_id)
-    ; ("action", `String "rename")
-    ; ("to", `String new_lane_id)
-    ]
-  | Runtime_config_exact_slot_appended (exact, runtime_id) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String (runtime_route_lane_to_string (Runtime_exact_lane exact)))
-    ; ("action", `String "append")
-    ; ("runtime_id", `String runtime_id)
-    ]
-  | Runtime_config_exact_slot_dropped (exact, runtime_id) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String (runtime_route_lane_to_string (Runtime_exact_lane exact)))
-    ; ("action", `String "drop")
-    ; ("runtime_id", `String runtime_id)
-    ]
-  | Runtime_config_exact_slot_moved (exact, runtime_id, move) ->
-    [ ("operation", `String "routing")
-    ; ("lane", `String (runtime_route_lane_to_string (Runtime_exact_lane exact)))
-    ; ("action", `String "move")
-    ; ("runtime_id", `String runtime_id)
-    ; ( "direction"
-      , `String
-          (match move with
-           | Runtime.Move_slot_up -> "up"
-           | Runtime.Move_slot_down -> "down"
-           | Runtime.Move_slot_first -> "first") )
-    ]
-  | Runtime_config_exact_slot_replaced (exact, runtime_id, replacement) ->
-    [ "operation", `String "routing"
-    ; "lane", `String (runtime_route_lane_to_string (Runtime_exact_lane exact))
-    ; "action", `String "replace"
-    ; "runtime_id", `String runtime_id
-    ; "replacement_runtime_id", `String replacement ]
-  | Runtime_config_assignment (keeper_name, runtime_id) ->
-    [ ("operation", `String "assignment")
-    ; ("keeper_name", `String keeper_name)
-    ; ( "cleared"
-      , `Bool
-          (match runtime_id with
-           | None -> true
-           | Some _ -> false) )
-    ]
-    @
-    (match runtime_id with
-     | None -> []
-     | Some id -> [ ("runtime_id", `String id) ])
-  | Runtime_config_fusion edit ->
-    [ ("operation", `String "fusion"); ("edit", `String edit) ]
   | Runtime_config_models { accounts; changes } ->
     [ "operation", `String "models"
     ; "accounts", `List (List.map (fun account -> `String account) accounts)
     ; "changes", `List (List.map Runtime_models_wire.change_to_yojson changes)
     ]
-  | Runtime_config_account_removal integration_id ->
-    [ ("operation", `String "account_removal"); ("integration_id", `String integration_id) ]
-  | Runtime_config_account_added provider_id ->
-    [ ("operation", `String "account_added"); ("provider_id", `String provider_id) ]
   | Runtime_config_tui_preference change ->
     [ ("operation", `String "tui_preference"); ("change", Tui_preference.change_to_yojson change) ]
 
 let runtime_config_write_operation_label = function
   | Runtime_config_raw_save -> "raw_save"
-  | Runtime_config_api_concurrency _ -> "api_concurrency"
-  | Runtime_config_spare _ | Runtime_config_routing _ | Runtime_config_routing_list _
-  | Runtime_config_lane_created _ | Runtime_config_lane_removed _
-  | Runtime_config_lane_renamed _
-  | Runtime_config_exact_slot_appended _ | Runtime_config_exact_slot_dropped _
-  | Runtime_config_exact_slot_moved _ | Runtime_config_exact_slot_replaced _ -> "routing"
-  | Runtime_config_assignment _ -> "assignment"
-  | Runtime_config_fusion _ -> "fusion"
   | Runtime_config_models _ -> "models"
-  | Runtime_config_account_removal _ -> "account_removal"
-  | Runtime_config_account_added _ -> "account_added"
   | Runtime_config_tui_preference _ -> "tui_preference"
 ;;
 

@@ -7061,7 +7061,6 @@ type Query {
   boardHearths: [BoardHearth!]!
   asyncRequests: AsyncRequestsObservation!
   cacheStats: DashboardCacheStats!
-  runtimeDefaults: RuntimeDefaultsSnapshot!
   runtimeResolved: RuntimeResolved!
   modelSettings: ModelSettings!
   modelConnections: ModelConnections!
@@ -7326,26 +7325,6 @@ enum RuntimeCredentialState {
   PERSON_SCOPED
   MISSING
   UNCONFIGURED
-}
-
-type RuntimeDefaultEntry {
-  runtimeId: String!
-  provider: String!
-  model: String!
-  maxContext: Int!
-  isDefault: Boolean!
-  supportsImageInput: Boolean!
-  supportsImageOutput: Boolean!
-}
-
-type RuntimeDefaultsSnapshot {
-  generatedAt: String!
-  configPath: String
-  defaultRuntimeId: String
-  defaultModel: String
-  defaultMaxContext: Int
-  runtimes: [RuntimeDefaultEntry!]!
-  media: RuntimeMediaOverrides!
 }
 
 type RuntimeEventBusContract {
@@ -8526,49 +8505,14 @@ enum SetupAccountUnreadCause {
   ENVIRONMENT_CREDENTIAL
 }
 
-enum SetupCredentialKind {
-  ENV
-  FILE
-  INLINE
-  NONE
-}
-
-enum SetupHostLogin {
-  ADD_ACCOUNT
-  SIGN_IN
-  UNAVAILABLE
-}
-
 type SetupIntegration {
   id: String!
-  displayName: String!
-  protocol: String
-  origin: SetupIntegrationOrigin!
-  setupSupport: SetupSupport!
-  enabled: Boolean
-  credentialKind: SetupCredentialKind
-  hostLogin: SetupHostLogin!
   configuredRuntimeIds: [String!]!
-  apiKeyWritable: Boolean!
-  httpCatalogModelsAvailable: Boolean!
-}
-
-enum SetupIntegrationOrigin {
-  RUNTIME_CONFIG
-  AGENT_CORE_CATALOG
-  MASC_INTEGRATION
 }
 
 type SetupInventory {
-  defaultRuntimeId: String
   integrations: [SetupIntegration!]!
   accountEmails: [SetupAccountEmail!]!
-}
-
-enum SetupSupport {
-  EXISTING_BINDING
-  NEW_CONNECTION
-  UNSUPPORTED
 }
 
 enum SharedStorageAccess {

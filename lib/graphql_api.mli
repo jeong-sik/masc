@@ -9,7 +9,6 @@
     [runtimeObservables : RuntimeObservablesSnapshot!],
     [mcpClients : McpClientsSnapshot!],
     [cacheStats : DashboardCacheStats!],
-    [runtimeDefaults : RuntimeDefaultsSnapshot!],
     [taskLoop(window: TaskLoopWindow!) : TaskLoopResult!],
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]

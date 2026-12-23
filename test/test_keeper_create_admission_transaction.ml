@@ -46,10 +46,11 @@ let read_file path =
     (fun () -> really_input_string channel (in_channel_length channel))
 ;;
 
-let runtime_toml =
-  {|
+let runtime_toml_defaulting_to order =
+  Printf.sprintf
+    {|
 [runtime]
-default = "main"
+default = %S
 
 [providers.test_provider]
 display-name = "Test Provider"
@@ -64,7 +65,10 @@ steps = [{ service = "test_provider", model = "test-model" }]
 max-context = 8192
 tools-support = true
 |}
+    order
 ;;
+
+let runtime_toml = runtime_toml_defaulting_to "main"
 
 let restore_env name = function
   | Some value -> Unix.putenv name value
@@ -498,7 +502,7 @@ activation_mode = "manual"
   (* Complete request ceilings make both configured HTTP bindings writable;
      the non-runtime recovery provider and manual activation make no model call. *)
   let configured =
-    runtime_toml ^ {|
+    runtime_toml_defaulting_to "other" ^ {|
 
 [runtime.orders.other]
 steps = [{ service = "test_provider", model = "other-model" }]
@@ -515,9 +519,6 @@ other = "main"
   write_file runtime_path configured;
   (match Runtime.init_default ~config_path:runtime_path with
    | Ok () -> () | Error detail -> fail detail);
-  (match Runtime.set_runtime_default ~runtime_config_path:runtime_path
-     ~runtime_id:"other" () with
-   | Ok _ -> () | Error detail -> fail detail);
   let before = read_file runtime_path in
   let ctx : _ Profile.context =
     { config; agent_name = "test-agent"; sw; clock = Eio.Stdenv.clock env

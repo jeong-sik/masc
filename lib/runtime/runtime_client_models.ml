@@ -16,21 +16,6 @@ type model =
   ; supports_image_input : bool option
   }
 
-let model_fields (model : model) : (string * Yojson.Safe.t) list =
-  [ "id", `String model.id
-  ; "api_name", `String model.api_name
-  ; ( "reasoning_effort"
-    , match model.reasoning_effort with
-      | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
-      | None -> `Null )
-  ; "max_context", `Int model.max_context
-  ; ( "supports_image_input"
-    , match model.supports_image_input with
-      | Some value -> `Bool value
-      | None -> `Null )
-  ]
-;;
-
 let suggested_entries ?provider client rows =
   let suggested = match client with
     | Claude_code -> Catalog.Claude_code

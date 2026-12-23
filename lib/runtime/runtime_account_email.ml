@@ -20,13 +20,6 @@ let missing_to_string = function
   | Environment_credential ->
     "the client runs on a credential from its environment, not on its login file's account"
 
-let missing_to_wire = function
-  | Source_unavailable -> "source_unavailable"
-  | Source_unrecognized -> "source_unrecognized"
-  | Not_reported -> "not_reported"
-  | Invalid_email -> "invalid_email"
-  | Environment_credential -> "environment_credential"
-
 open Result.Syntax
 
 let parse bytes =
@@ -406,20 +399,3 @@ let observe_providers ~read providers =
            | None -> let email = read source in Source_map.add source email observed, email) in
     observed, {integration_id; email} :: observations) (Source_map.empty, []) selected in
   List.rev observations
-
-let account_fields = function
-  | Ok { email; plan; login = _ } ->
-    [ "state", `String "read"; "email", `String (to_string email)
-    ; "plan", `List (List.map (fun label -> `String label) plan) ]
-  | Error missing -> [ "state", `String "not_read"; "cause", `String (missing_to_wire missing) ]
-
-let account_json read = `Assoc (account_fields read)
-
-let row_json ~integration_id read =
-  `Assoc (("integration_id", `String integration_id) :: account_fields read)
-
-let providers_json providers =
-  `List (List.map (fun observation -> row_json ~integration_id:observation.integration_id observation.email)
-    (observe_providers ~read:read_account providers))
-
-let inventory_json (config : Runtime_schema.config) = providers_json config.providers

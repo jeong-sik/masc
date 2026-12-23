@@ -91,9 +91,9 @@ the workspace.
 
 `masc setup-server` and `masc setup-stop-previous-owner`, the read and the
 stop the setup journey runs, find the server the same way and refuse the
-same owners. So do `masc setup`, `masc runtime-resume` and the commands
-that save runtime.toml through the running server (`masc config set` and
-the setup commands). All of these but `masc setup-server` send the local
+same owners. So do `masc setup` and the commands
+that save runtime.toml through the running server (`masc config set`,
+`masc models connect`). All of these but `masc setup-server` send the local
 operator's credential. It goes only to the process the kernel names as
 lease owner and announcer of the port, which these commands take as a
 `Server_upgrade_preparation.server_listener` that only
@@ -106,7 +106,7 @@ its place. The sentence for each owner is
 did not do; restart words the account server itself, because it is the
 command that replaces one. These reads compare pids and take no handle on
 the lease owner, so a Linux host without `pidfd_open` still runs `masc
-setup-server`, `masc setup`, `masc runtime-resume` and the runtime.toml
+setup-server`, `masc setup` and the runtime.toml
 commands. Only a stop takes a handle, to send its SIGTERM: `masc restart`,
 `masc stop` and `masc setup-stop-previous-owner`.
 

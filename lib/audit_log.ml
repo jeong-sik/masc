@@ -1186,28 +1186,6 @@ let audit_summary ~action ~details =
       | _ -> None)
     | _ -> None
   in
-  let extract_bool key =
-    match details with
-    | `Assoc fields -> (match List.assoc_opt key fields with
-      | Some (`Bool v) -> Some v
-      | _ -> None)
-    | _ -> None
-  in
-  let extract_string_list key =
-    match details with
-    | `Assoc fields ->
-      (match List.assoc_opt key fields with
-       | Some (`List values) ->
-         let rec loop acc = function
-           | [] -> Some (List.rev acc)
-           | `String v :: rest ->
-             loop (audit_summary_field v :: acc) rest
-           | _ :: _ -> None
-         in
-         loop [] values
-       | _ -> None)
-    | _ -> None
-  in
   match action with
   | ToolCall name ->
     (match extract_str "error_msg" with
@@ -1232,34 +1210,6 @@ let audit_summary ~action ~details =
      | None -> "cancel_task")
   | RuntimeConfigWrite ->
     (match extract_str "operation" with
-     | Some "assignment" ->
-       (match extract_str "keeper_name", extract_str "runtime_id", extract_bool "cleared" with
-        | Some keeper, _, Some true ->
-          Printf.sprintf "runtime.toml assignment cleared: %s" keeper
-        | Some keeper, Some runtime_id, _ ->
-          Printf.sprintf "runtime.toml assignment updated: %s -> %s" keeper runtime_id
-        | Some keeper, None, _ ->
-          Printf.sprintf "runtime.toml assignment updated: %s" keeper
-        | None, _, _ -> "runtime.toml assignment updated")
-     | Some "routing" ->
-       (match
-          ( extract_str "lane"
-          , extract_str "runtime_id"
-          , extract_string_list "runtime_ids"
-          , extract_bool "cleared" )
-        with
-        | Some lane, _, _, Some true ->
-          Printf.sprintf "runtime.toml routing cleared: %s" lane
-        | Some lane, Some runtime_id, _, _ ->
-          Printf.sprintf "runtime.toml routing updated: %s -> %s" lane runtime_id
-        | Some lane, None, Some runtime_ids, _ ->
-          Printf.sprintf
-            "runtime.toml routing updated: %s -> [%s]"
-            lane
-            (String.concat ", " runtime_ids)
-        | Some lane, None, None, _ ->
-          Printf.sprintf "runtime.toml routing updated: %s" lane
-        | None, _, _, _ -> "runtime.toml routing updated")
      | Some "raw_save" ->
        (match extract_str "path" with
         | Some p -> Printf.sprintf "runtime.toml raw save: %s" p

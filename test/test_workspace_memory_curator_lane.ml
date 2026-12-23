@@ -984,10 +984,10 @@ let test_rest_is_local ?(soft = false) ~stated () =
     in
     let observation : Runtime_exact_output_registry.runtime_observation =
       { candidate
-      ; quota_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-b"
+      ; quota_scope = Runtime_quota_window.scope_of_credential ~provider_id:"curator-b" None
       ; window = None }
     in
-    let first_scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"curator-a" in
+    let first_scope = Runtime_quota_window.scope_of_credential ~provider_id:"curator-a" None in
     let runtime_observations =
       let second = [ "candidate-1", observation ] in
       if soft then

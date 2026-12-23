@@ -1773,73 +1773,6 @@ let start_goal_verifier ~sw ~clock (state : Mcp_server.server_state) =
   Goal_criterion_agent.start ~sw ~clock ~config:(Mcp_server.workspace_config state);
   Goal_verification_agent.start ~sw ~clock ~config:(Mcp_server.workspace_config state)
 
-let resume_model_configuration () =
-  match Runtime.config_path () with
-  | None ->
-    Error
-      (Server_model_setup_resume.Configuration_unavailable
-         { detail = "this workspace has no runtime.toml path" })
-  | Some path ->
-    let resumed = Runtime.with_config_lock ~runtime_config_path:path (fun () ->
-      let initialized =
-        Runtime.init_default_degraded_report ~config_path:path
-        |> Result.map_error Runtime.strict_init_error_to_string
-      in
-      match initialized with
-      | Error detail ->
-        (* A running runtime stays as it is. While setup is still required,
-           the cause an operator reads becomes this attempt's cause, so a
-           fixed boot error is not reported after a different one replaced it. *)
-        if Runtime_startup_state.requires_setup () then
-          Runtime_startup_state.set
-            (Runtime_startup_state.Setup_required
-               (Runtime_startup_state.Config_invalid { detail }));
-        Error detail
-      | Ok _ ->
-        let registry_published =
-          try publish_exact_output_registry (); true
-          with Env_config_core.Config_error _ -> false
-        in
-        let withdrawn =
-          if registry_published then Ok ()
-          else Runtime.unpublish_exact_output_registry ()
-        in
-        match withdrawn with
-        | Error _ -> Error "authority publication busy"
-        | Ok () ->
-          Runtime_startup_state.set Available;
-          Server_routes_http_runtime.invalidate_full_health_snapshot ();
-          let authority_available =
-            registry_published
-            && (match Runtime.verifier_exact_lane_readiness () with
-                | Ok [] -> true
-                | Ok (_ :: _ as rejections) ->
-                  (* The authority starts, but on fewer slots than runtime.toml
-                     declares. Say so where the decision is made, not only in
-                     the publication report. *)
-                  Log.Server.warn
-                    "exact_output: completion authority starts on a short lane %S: %s"
-                    (Standalone_lane.to_id Standalone_lane.Verifier)
-                    (String.concat
-                       "; "
-                       (List.map
-                          Runtime.verifier_slot_rejection_to_string
-                          rejections));
-                  true
-                | Error detail ->
-                  Log.Server.warn
-                    "exact_output: completion authority stays off because lane %S \
-                     has no dispatchable slot: %s"
-                    (Standalone_lane.to_id Standalone_lane.Verifier)
-                    detail;
-                  false)
-          in
-          Ok authority_available)
-    in
-    Result.map_error
-      (fun detail -> Server_model_setup_resume.Configuration_unavailable { detail })
-      resumed
-
 let start_post_ready_owner_lanes
       ~sw
       ~clock
@@ -1851,9 +1784,6 @@ let start_post_ready_owner_lanes
   (* Keep the transport-neutral post-readiness order in one place. Both HTTP
      and stdio must install the system-LLM authority before maintenance can
      observe or resume AwaitingVerification work. *)
-  Server_model_setup_resume.install ~sw
-    ~base_path:(Mcp_server.workspace_config state).base_path
-    ~resume:resume_model_configuration;
   Candle_status.install_appraiser_check (Server_candle_appraiser.available ~config:(Mcp_server.workspace_config state));
   Candle_status.report_at_start ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_candle_broadcast.start_shop_receipts ~sw

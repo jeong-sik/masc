@@ -18,6 +18,9 @@
 #                 Its login or key is added to it.
 #
 # [own-server.account] is that table for a server connected by its address.
+#
+# [names] is what the other services of the model catalog are called. No screen
+# offers one, so an account of it is written by hand.
 
 # --- Official clients: they answer on the login they keep -------------------
 #
@@ -411,3 +414,15 @@ path = "/api/tags"
 protocol = "openai-compatible-http"
 exact-body-timeout-s = 1200.0
 max-concurrent = 1
+
+[names]
+openai = "OpenAI"
+deepseek-anthropic = "DeepSeek (Anthropic Messages)"
+deepseek-responses = "DeepSeek (Responses)"
+groq = "Groq"
+kimi = "Kimi"
+kimi_coding_anthropic = "Kimi For Coding (Anthropic Messages)"
+minimax_responses = "MiniMax (Responses)"
+mimo = "Xiaomi MiMo"
+nous = "Nous Research"
+siliconflow = "SiliconFlow"

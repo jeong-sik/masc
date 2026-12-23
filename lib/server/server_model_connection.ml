@@ -427,7 +427,7 @@ let saved_key target =
     |> Result.map_error (function
       | Keys.Invalid_secret -> Not_a_key
       | ( Private_storage_unavailable | Provider_not_http | Configuration_rejected
-        | Configuration_changed | Account_scope_changed ) as error ->
+        | Configuration_changed ) as error ->
         Unavailable (Keys.error_message error))
   | Service
       { way_in = Own_login | Kept_login _ | Finished_login _ | Variable _ | Unasked; _ }

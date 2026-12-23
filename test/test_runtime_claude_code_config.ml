@@ -144,7 +144,7 @@ let test_http_transport_is_rejected () =
 ;;
 
 let test_protocol_name_is_exact () =
-  match Runtime_toml.api_format_of_protocol "claude_code" with
+  match Runtime_protocol.resolve "claude_code" with
   | Error _ -> ()
   | Ok _ -> fail "underscore protocol alias was silently accepted"
 ;;

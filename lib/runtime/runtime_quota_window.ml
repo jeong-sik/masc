@@ -471,8 +471,6 @@ let scope_of_acp_driver ~driver =
   | None -> intern (Provider_row client)
 ;;
 
-let scope_of_provider_row ~provider_id = intern (Provider_row ("acp:" ^ provider_id))
-
 let scope_of_key_file path = intern (Credential_file path)
 
 let scope_of_credential ~provider_id (credential : Runtime_schema.credential option) =

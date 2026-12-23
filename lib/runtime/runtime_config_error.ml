@@ -198,6 +198,10 @@ let resolution_suffix (resolution : resolution_failure) : string =
   | None -> Printf.sprintf " not found among %d runtimes" resolution.runtime_count
 ;;
 
+(* What an account connected by its service is written with
+   (config/model-services.toml): nobody has measured the endpoint of this one. *)
+let suggested_exact_body_timeout_s = 1200.0
+
 (* One line per slot: the lane table, the slot, the provider and the key to
    add where it goes. The save refusal lists these, and so do the boot WARN
    and the startup degradation report. *)
@@ -209,7 +213,7 @@ let exact_slot_body_deadline_gap_to_string (gap : exact_slot_body_deadline_gap) 
     gap.slot_id
     gap.provider_id
     Runtime_schema.exact_body_timeout_s_key
-    (Printf.sprintf "%.1f" Runtime_setup_spec.setup_exact_body_timeout_s)
+    (Printf.sprintf "%.1f" suggested_exact_body_timeout_s)
     gap.provider_id
 ;;
 
@@ -581,8 +585,8 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   match failure with
   | Toml_unparsable errors ->
     Printf.sprintf
-      "%s: %d parse error(s) in the file itself. Run masc runtime-probe for the \
-       parser's own report."
+      "%s: %d parse error(s) in the file itself. A server that starts with it writes \
+       the parser's own report to its log."
       config_path
       (List.length errors)
   | Undeclared_bindings _

@@ -2184,21 +2184,25 @@ let test_a_save_changes_an_admitted_allowance_live () =
        Llm_provider.Provider_admission.with_admission ~config:admitted (fun () -> 1)))
 ;;
 
-(* [masc runtime-resume] republishes the file on disk; a hand edit of an
-   admitted account's allowance applies there too. *)
-let test_a_resume_changes_an_admitted_allowance_live () =
+(* A save with no change loads the file on disk; a hand edit of an admitted
+   account's allowance applies there too. *)
+let test_a_hand_edit_changes_an_admitted_allowance_live () =
   let content =
-    two_model_allowance_content ~endpoint:"http://127.0.0.1:1/resumed-allowance/v1"
+    two_model_allowance_content ~endpoint:"http://127.0.0.1:1/edited-allowance/v1"
   in
   with_admitted_account ~first:(content ~max_concurrent:2 ())
   @@ fun ~path ~admitted ->
-  let oc = open_out path in
-  output_string oc (content ~max_concurrent:4 ());
-  close_out oc;
-  (match Runtime.init_default_degraded_report ~config_path:path with
-   | Ok _ -> ()
-   | Error error ->
-     failf "the resume should apply: %s" (Runtime.strict_init_error_to_string error));
+  let edited = content ~max_concurrent:4 () in
+  Out_channel.with_open_bin path (fun oc -> output_string oc edited);
+  let expected_source_revision =
+    Runtime.config_source_revision_to_string
+      (Runtime.config_observation ~path edited).source_revision
+  in
+  (match Runtime.edit_models ~runtime_config_path:path ~expected_source_revision [] with
+   | Ok (_ : Runtime.models_edit) -> ()
+   | Error (Runtime.Models_edit_failed detail) -> failf "the file should load: %s" detail
+   | Error (Runtime.Models_refused _) -> fail "a save with no change was refused"
+   | Error (Runtime.Models_source_conflict _) -> fail "the file changed under the save");
   check int "the running scheduler takes the new permit count" 4 (admitted_permits admitted)
 ;;
 
@@ -6208,7 +6212,6 @@ let context_account id extra = Printf.sprintf
 
 (* One model, served by three accounts that each hold it to another window. *)
 let check_three_windows (cfg : Runtime_schema.config) =
-  let inventory = Runtime_wizard_inventory.to_json cfg |> Yojson.Safe.Util.member "runtimes" |> Yojson.Safe.Util.to_list in
   List.iter (fun (provider_id, expected) ->
     let binding = List.find (fun (binding : Runtime_schema.binding) -> binding.provider_id = provider_id) cfg.bindings in
     let runtime = match Runtime_instance.of_binding cfg binding with
@@ -6216,12 +6219,6 @@ let check_three_windows (cfg : Runtime_schema.config) =
       | Error reason -> failf "coexisting binding must materialize: %s"
           (Runtime_config_error.string_of_drop_reason reason) in
     check string "shared provider API model" "gpt-6.1-sol" runtime.model.api_name;
-    let row = List.find (fun row -> Yojson.Safe.Util.(row |> member "provider_id" |> to_string) = provider_id) inventory in
-    check int "wizard keeps the served binding declaration" expected
-      Yojson.Safe.Util.(row |> member "max_context" |> to_int);
-    check string "wizard reports the declaration scope"
-      (Runtime_instance.resolve_max_context_of_runtime runtime |> Option.get |> snd |> Runtime_instance.max_context_source_to_string)
-      Yojson.Safe.Util.(row |> member "max_context_source" |> to_string);
     check int "independent served window" expected (Runtime_instance.max_context_of_runtime runtime))
     ["standard", 272000; "medium", 400000; "large", 1000000]
 ;;
@@ -6271,12 +6268,8 @@ let scoped_context_catalog =
   "[[models]]\nmodel_id = \"scoped-context-fixture\"\nprovider_name = \"scoped\"\nbase = \"openai_chat\"\nmax_context_tokens = 500000\n"
 ;;
 
-let check_effective_window config ~declared ~effective ~provenance =
+let check_effective_window config ~effective ~provenance =
   let runtime = materialize_scoped_context config in
-  let row = Yojson.Safe.Util.(Runtime_wizard_inventory.to_json config
-    |> member "runtimes" |> index 0) in
-  check int "the editing form keeps the declared value" declared
-    Yojson.Safe.Util.(row |> member "max_context" |> to_int);
   check (option (pair int string)) "the runtime reports the effective value and its source"
     (Some (effective, provenance))
     (Runtime_instance.resolve_max_context_of_runtime runtime
@@ -6301,79 +6294,15 @@ let test_context_scopes_preserve_genuine_catalog_cap () =
              | Some n -> string_of_int n
              | None -> "unknown"))
         [0; -1];
-      List.iter (fun (model_context, provider_context, order_context, declared, effective, provenance) ->
+      List.iter (fun (model_context, provider_context, order_context, effective, provenance) ->
         let config = parse_scoped_context
           (scoped_context_config ~http:true ~model_context ~provider_context ~order_context ()) in
-        check_effective_window config ~declared ~effective ~provenance)
-        [ "max-context = 272000", "", "", 272000, 272000, "binding_override"
-        ; "max-context = 1000000", "", "", 1000000, 500000, "binding_override_clamped_by_capability"
-        ; "max-context = 1000000", "max-context = 800000", "", 800000, 500000, "binding_override_clamped_by_capability"
-        ; "max-context = 1000000", "", "max-context = 500000", 500000, 500000, "binding_override"
-        ; "max-context = 1000000", "max-context = 800000", "max-context = 128000", 128000, 128000, "binding_override" ])
-;;
-
-(* The old tables tell which of the three places won, and the screen that edits
-   them asks. *)
-let test_binding_table_context_scopes_preserve_genuine_catalog_cap () =
-  with_model_catalog_content scoped_context_catalog
-    (fun () ->
-      List.iter (fun (model_context, provider_context, binding_context, scope, declared, effective, provenance) ->
-        let config = parse_scoped_context
-          (binding_table_scoped_config ~http:true ~model_context ~provider_context ~binding_context ()) in
-        let projection = match Runtime_config_models.of_config config with
-          | Ok {bindings = [row]; _} -> row
-          | Ok _ -> fail "expected one binding"
-          | Error message -> fail message in
-        check bool "config projection retains the winning declaration" true
-          (projection.context = Some (scope, declared));
-        check_effective_window config ~declared ~effective ~provenance)
-        [ "max-context = 272000", "", "", Model, 272000, 272000, "override"
-        ; "max-context = 1000000", "", "", Model, 1000000, 500000, "override_clamped_by_capability"
-        ; "max-context = 272000", "max-context = 1000000", "", Provider, 1000000, 500000, "provider_override_clamped_by_capability"
-        ; "max-context = 272000", "max-context = 400000", "max-context = 1000000", Binding, 1000000, 500000, "binding_override_clamped_by_capability"
-        ; "max-context = 272000", "max-context = 400000", "max-context = 500000", Binding, 500000, 500000, "binding_override"
-        ; "max-context = 272000", "max-context = 1000000", "max-context = 128000", Binding, 128000, 128000, "binding_override" ])
-;;
-
-let test_reselect_inherited_context () =
-  let catalog = {|[[models]]
-provider_name = "scoped"
-model_id = "profile-model"
-base = "anthropic"
-|} in
-  with_model_catalog_content catalog @@ fun () ->
-  let config = parse_scoped_context {|
-[providers.scoped]
-protocol = "messages-http"
-kind = "anthropic"
-endpoint = "https://fixture.invalid"
-[models.scoped-example]
-api-name = "profile-model"
-tools-support = true
-streaming = true
-[scoped.scoped-example]
-max-context = 400000
-|} in
-  let runtime = materialize_scoped_context config in
-  let limit = Runtime_instance.max_context_of_runtime runtime in
-  check bool "the selected model inherits a smaller window" true (limit < 400000);
-  let matches context =
-    let json = `Assoc [
-      "choice", `String "messages"; "provider_kind", `String "anthropic";
-      "provider_id", `String "scoped"; "provider_display_name", `String "scoped";
-      "provider_declared", `Bool true; "model_key", `String "example";
-      "endpoint", `String "https://fixture.invalid"; "model", `String "profile-model";
-      "max_context", `Int context; "tools", `Bool true; "streaming", `Bool true
-    ] in
-    let spec = match Result.bind (Runtime_setup_spec.of_json json)
-      (fun spec -> Runtime_setup_spec.resolve_provider spec config.providers) with
-      | Ok spec -> spec
-      | Error e -> fail (Runtime_setup_spec.error_message e) in
-    check string "reselects the existing binding" runtime.id (Runtime_setup_spec.render spec).runtime_id;
-    Runtime_setup_spec.matches_existing_selection spec config
-  in
-  check bool "accept the materialized window" true (matches limit);
-  check bool "reject an uncapped declaration as a different selection" false (matches 400000)
+        check_effective_window config ~effective ~provenance)
+        [ "max-context = 272000", "", "", 272000, "binding_override"
+        ; "max-context = 1000000", "", "", 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 1000000", "max-context = 800000", "", 500000, "binding_override_clamped_by_capability"
+        ; "max-context = 1000000", "", "max-context = 500000", 500000, "binding_override"
+        ; "max-context = 1000000", "max-context = 800000", "max-context = 128000", 128000, "binding_override" ])
 ;;
 
 let test_context_scope_survives_config_edit () =
@@ -6389,58 +6318,6 @@ let test_context_scope_survives_config_edit () =
       check (option int) "provider declaration survives saving" (Some 200000) runtime.provider.max_context;
       check (option int) "order declaration survives saving" (Some 128000) runtime.binding.max_context;
       check int "saved resolution remains scoped" 128000 (Runtime_instance.max_context_of_runtime runtime)))
-;;
-
-let test_api_concurrency_save_updates_shared_allowance () =
-  with_config_save_model_catalog @@ fun () ->
-  let original = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore original) @@ fun () ->
-  let content = {|[providers.local]
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:1/v1"
-[models.sample]
-api-name = "sample"
-max-context = 1024
-[models.lane]
-api-name = "lane"
-max-context = 1024
-[models.dormant]
-api-name = "dormant"
-max-context = 1024
-[local.sample]
-max-concurrent = 8 # shared
-[local.lane]
-max-concurrent = 8
-[local.dormant]
-[runtime]
-default = "local.sample"
-|} in
-  with_temp_runtime_toml content @@ fun path ->
-  (match Runtime.init_default ~config_path:path with
-   | Ok () -> () | Error detail -> failf "fixture setup: %s" detail);
-  let expected_source_revision = Runtime.config_source_revision_to_string
-      (Runtime.config_observation ~path content).source_revision in
-  let save max_concurrent =
-    Runtime.set_api_concurrency_if_revision ~runtime_config_path:path ~runtime_id:"local.sample"
-      ~max_concurrent ~expected_source_revision () in
-  (match save 4 with
-   | Ok _ -> ()
-   | Error (Runtime.Config_edit_failed detail) -> failf "concurrency save: %s" detail
-   | Error (Runtime.Config_source_conflict _) -> fail "fresh revision conflicted");
-  let after = Fs_compat.load_file path in
-  check bool "keeps comment" true
-    (String_util.contains_substring after "max-concurrent = 4 # shared");
-  let binding_limit key =
-    match Runtime.get_runtime_by_id key with
-    | None -> failf "missing runtime %s" key
-    | Some runtime -> runtime.Runtime_instance.binding.max_concurrent in
-  check (option int) "selected binding" (Some 4) (binding_limit "local.sample");
-  check (option int) "other capped binding" (Some 4) (binding_limit "local.lane");
-  check (option int) "uncapped binding" None (binding_limit "local.dormant");
-  (match save 6 with
-   | Error (Runtime.Config_source_conflict _) -> ()
-   | Error (Runtime.Config_edit_failed _) | Ok _ -> fail "a stale save must conflict");
-  check string "conflict preserves source" after (Fs_compat.load_file path)
 ;;
 
 let test_runtime_save_refuses_invalid_stream_timeouts () =
@@ -6898,8 +6775,6 @@ let () =
             test_runtime_save_refuses_invalid_stream_timeouts;
           test_case "Browser settings and machine activity follow the visible config across save failure and reload" `Quick
             test_browser_config_publication_follows_visible_file;
-          test_case "API concurrency updates capped peers at one revision" `Quick
-            test_api_concurrency_save_updates_shared_allowance;
           test_case "same model serves three context windows concurrently" `Quick
             test_same_model_context_windows_coexist;
           test_case "one model table serves three context windows concurrently" `Quick
@@ -6912,10 +6787,6 @@ let () =
             test_context_declarations_reject_nonpositive_and_wrong_type;
           test_case "scoped declarations retain real catalog context caps" `Quick
             test_context_scopes_preserve_genuine_catalog_cap;
-          test_case "binding table declarations retain real catalog context caps" `Quick
-            test_binding_table_context_scopes_preserve_genuine_catalog_cap;
-          test_case "named selections inherit the same model context as execution" `Quick
-            test_reselect_inherited_context;
           test_case "scoped context declarations survive config edits" `Quick
             test_context_scope_survives_config_edit;
           test_case "runtime.json is not a repo config source" `Quick
@@ -7143,8 +7014,8 @@ let () =
             test_runtime_toml_rejects_a_priority_run_limit_on_an_official_client;
           test_case "a save changes an admitted allowance live" `Quick
             test_a_save_changes_an_admitted_allowance_live;
-          test_case "a resume changes an admitted allowance live" `Quick
-            test_a_resume_changes_an_admitted_allowance_live;
+          test_case "a hand edit changes an admitted allowance live" `Quick
+            test_a_hand_edit_changes_an_admitted_allowance_live;
           test_case "runtimes on one account that disagree are refused" `Quick
             test_runtimes_on_one_account_that_disagree_are_refused;
           test_case "standalone lanes use standard/background while chat reserves priority" `Quick

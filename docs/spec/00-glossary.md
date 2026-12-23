@@ -564,7 +564,7 @@ status: reference
   Librarian 인가 lane addon은 `Background`다. `admission-priority-run-limit`은 그 provider에서 `max-concurrent`를
   선언한 binding에만 붙는다. 그런 binding이 없거나 공식 클라이언트 provider이면
   설정을 읽을 때 거절한다. 한 계정의 binding은 칸 수와 연속 한도를 같게 선언해야
-  하고, 다르면 설정 저장과 로드에서 거절한다. 설정 저장이나 `masc runtime-resume`으로
+  하고, 다르면 설정 저장과 로드에서 거절한다. 설정을 저장해
   두 값을 바꾸면 실행 중인 서버에 바로 반영된다. 칸이 늘면 기다리던 요청이 바로
   허가를 받고, 줄면 쓰는 요청 수가 새 칸 수 아래로 내려갈 때까지 새 허가를 내주지 않는다.
   줄을 선 요청은 기다림이 끝날 때 `masc.provider_admission.waited` 이벤트를 하나 남긴다.
@@ -1775,26 +1775,6 @@ status: reference
   그래서 배정 없는 Keeper가 lane을 걷으려면 lane이 그 runtime의 id를 달고 있어야 했다.
   Runtime 편집기는 설정된 default route를 그 entry runtime과 따로 보여준다(#40824).
   → [Runtime.get_default_route](../../lib/runtime/runtime.mli) · [config/runtime.toml](../../config/runtime.toml)
-
-**Exact Lane Slot 교체·이동 (Exact lane slot replacement and move)**
-: TUI 런타임 편집기와 서버의 `/api/v1/runtime/config/routing` API가 exact-output
-  lane의 선언된 후보 하나를 자리 그대로 바꾸거나
-  (`Runtime_route_exact_slot_replaced`, `Runtime.replace_exact_output_lane_slot`)
-  자리를 옮기는 편집(`Runtime_route_exact_slot_moved`의 위로·아래로·맨 처음으로).
-  웹 Dashboard의 슬롯 편집기는 추가·제거·위/아래 이동을 제공하며, 교체와
-  맨 처음으로 이동하는 조작은 제공하지 않는다.
-  교체는 쓰기 잠금 아래 제자리에서 일어난다. 새 후보는 같은 HTTP/CLI 그룹으로
-  분류되고 이 lane 어디에도 선언되지 않은 id여야 하며, 나머지 후보의 순서는
-  보존된다. 그룹을 넘는 교체는 거절되고, 후보 추가는 별개 편집이다.
-  알 수 없는 교체 id가 항상 저장 거절되는 것은 아니다. 카탈로그에서 찾지 못하는
-  후보는 거절 슬롯으로 보고되어 실행 후보에서 제외될 수 있으며, 다른 후보와
-  필수 lane 조건 등 전체 구성 검증을 통과하면 그 선언은 저장될 수 있다.
-  편집 대상은 `exact_output_lane_decl`의 **exact-output 슬롯 순서**이며,
-  Keeper turn의 **Runtime Candidate Order**와는 별개다.
-  → [Runtime.replace_exact_output_lane_slot](../../lib/runtime/runtime.mli) ·
-  [Runtime_exact_output_registry](../../lib/runtime/runtime_exact_output_registry.ml) ·
-  [Runtime_route_exact_slot_replaced](../../lib/server/server_dashboard_runtime_request.mli) ·
-  [Dashboard 슬롯 API](../../dashboard/src/api/dashboard-runtime.ts)
 
 **Attempt Dispatch (실제로 보냈는지 여부)**
 : Keeper turn 실행 중 후보 순서(`Runtime Candidate Order`)의 각 런타임 후보를 시도할 때,

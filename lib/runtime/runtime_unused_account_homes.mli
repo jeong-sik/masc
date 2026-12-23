@@ -1,11 +1,11 @@
 (** The account homes of the operator that runtime.toml does not declare.
 
-    A login through a client row makes a new home under
+    The login of a new account makes a home under
     [<runtime root>/official-clients/<client>/<account id>]
-    ({!Runtime_account_home_layout.home}) and the operator adds it to
-    runtime.toml afterwards; a home whose login was never added, or whose
-    provider was removed, stays on disk with nothing pointing at it. These
-    functions list such homes and remove one. They read and remove only the
+    ({!Runtime_account_home_layout.home}) and connecting the account declares
+    it in runtime.toml afterwards; a home whose login was never connected, or
+    whose account was disconnected, stays on disk with nothing pointing at it.
+    These functions list such homes and remove one. They read and remove only the
     homes of the operator's runtime root: a person's homes are under
     [accounts/] and never listed.
 
@@ -22,8 +22,6 @@ type entry =
 
 (** The wire name of a client, its directory name under [official-clients]. *)
 val client_to_string : Runtime_account_home_layout.client -> string
-
-val client_of_string : string -> Runtime_account_home_layout.client option
 
 val declared : Runtime_schema.config -> string list
 (** The homes the accounts of runtime.toml run on, those they inherit from the

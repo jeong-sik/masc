@@ -23,13 +23,6 @@ let execution_for_binding config binding =
 ;;
 
 
-let set_runtime_lane_candidates ?runtime_config_path ?expected_source_revision
-    ~lane_id ~runtime_ids () =
-  Runtime.set_runtime_lane_candidates ?runtime_config_path ?expected_source_revision
-    ~lane_id ~runtime_ids ()
-  |> Result.map_error Runtime.lane_set_error_to_string
-;;
-
 (* These tests assert on the operator-facing wording, so the typed failure is
    rendered once here instead of at every call below. *)
 let load_list_text ~config_path =
@@ -233,8 +226,7 @@ budgettest = "gpt"
   ^ model_tables
 ;;
 
-(* The same runtimes as binding tables. The lane writers and the first-run
-   writer write tables beside these. *)
+(* The same runtimes as binding tables. *)
 let binding_tables =
   {|
 [providers.runpod_mtp]
@@ -485,17 +477,22 @@ let test_assignment_drives_runtime_id_of_meta () =
       (KMC.runtime_id_of_meta (make_meta "routingtest")))
 ;;
 
+(* What masc_keeper_up and the assignment tool do: one commit inside the
+   transaction of the Keeper. *)
+let assign path ~keeper_name ~runtime_id =
+  match
+    Runtime.with_keeper_assignment_transaction ~runtime_config_path:path ~keeper_name
+      (fun transaction -> Runtime.commit_keeper_assignment transaction ~runtime_id)
+  with
+  | Ok locked -> locked.Runtime.value
+  | Error detail -> Error detail
+;;
+
 let test_runtime_assignment_writer_updates_runtime_toml () =
   with_runtime_file (fun path ->
-    (match
-       Runtime.set_runtime_id_for_keeper
-         ~runtime_config_path:path
-         ~keeper_name:"routingtest"
-         ~runtime_id:"main"
-         ()
-     with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "set_runtime_id_for_keeper failed: %s" msg);
+    (match assign path ~keeper_name:"routingtest" ~runtime_id:(Some "main") with
+     | Ok (_ : Runtime.keeper_assignment_write) -> ()
+     | Error msg -> Alcotest.failf "the assignment failed: %s" msg);
     let config =
       match Runtime_toml.parse_file path with
       | Ok config -> config
@@ -1127,14 +1124,9 @@ let test_runtime_inventory_surfaces_declared_model_capabilities () =
 let test_runtime_assignment_writer_rejects_unknown_runtime_without_write () =
   with_runtime_file (fun path ->
     let before = Fs_compat.load_file path in
-    (match
-       Runtime.set_runtime_id_for_keeper
-         ~runtime_config_path:path
-         ~keeper_name:"routingtest"
-         ~runtime_id:"missing.runtime"
-         ()
-     with
-     | Ok _receipt -> Alcotest.fail "expected unknown runtime assignment to fail"
+    (match assign path ~keeper_name:"routingtest" ~runtime_id:(Some "missing.runtime") with
+     | Ok (_ : Runtime.keeper_assignment_write) ->
+       Alcotest.fail "expected unknown runtime assignment to fail"
      | Error msg ->
        Alcotest.(check bool)
          "error mentions unresolved assignment"
@@ -1152,9 +1144,9 @@ let test_runtime_assignment_writer_rejects_unknown_runtime_without_write () =
 
 let test_runtime_assignment_writer_clears_assignment () =
   with_runtime_file (fun path ->
-    (match Runtime.clear_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest" () with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "clear_runtime_id_for_keeper failed: %s" msg);
+    (match assign path ~keeper_name:"routingtest" ~runtime_id:None with
+     | Ok (_ : Runtime.keeper_assignment_write) -> ()
+     | Error msg -> Alcotest.failf "the assignment was not cleared: %s" msg);
     Alcotest.(check bool)
       "runtime.toml assignment removed"
       false
@@ -1368,12 +1360,9 @@ let test_an_assignment_under_an_inline_runtime_table_is_edited_in_place () =
   with_runtime_text
     (inline_runtime_table ^ account_tables)
     (fun path ->
-       (match
-          Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest"
-            ~runtime_id:"gpt" ()
-        with
-        | Ok { value = Assignment_committed _; _ } -> ()
-        | Ok { value = Assignment_unchanged _; _ } -> Alcotest.fail "the assignment must commit"
+       (match assign path ~keeper_name:"routingtest" ~runtime_id:(Some "gpt") with
+        | Ok (Assignment_committed _) -> ()
+        | Ok (Assignment_unchanged _) -> Alcotest.fail "the assignment must commit"
         | Error detail -> Alcotest.fail detail);
        Alcotest.(check (option string)) "the running process reads the new assignment"
          (Some "gpt") (Runtime.runtime_id_for_keeper "routingtest");
@@ -1400,9 +1389,7 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
          Alcotest.(check (option string)) "the neighbour's route is preserved"
            (Some "gpt") (Runtime.runtime_id_for_keeper "budgettest");
          check_no_table_is_defined_twice "the file a strict reader gets" path))
-    [ (fun path ->
-         Runtime.clear_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest" ()
-         |> Result.map (fun receipt -> receipt.Runtime.value))
+    [ assign ~keeper_name:"routingtest" ~runtime_id:None
     ; (fun path ->
          match Runtime.with_keeper_assignment_transaction ~runtime_config_path:path
            ~keeper_name:"routingtest"
@@ -1420,11 +1407,8 @@ let test_an_assignment_held_in_an_inline_table_can_be_removed () =
    keys for [runtime] leave [runtime.assignments] free to be opened. *)
 let test_a_save_is_not_refused_for_what_the_file_already_has () =
   let assign path =
-    match
-      Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"budgettest"
-        ~runtime_id:"gpt" ()
-    with
-    | Ok _ -> ()
+    match assign path ~keeper_name:"budgettest" ~runtime_id:(Some "gpt") with
+    | Ok (_ : Runtime.keeper_assignment_write) -> ()
     | Error detail -> Alcotest.failf "the assignment must be saved: %s" detail
   in
   with_runtime_text
@@ -1688,55 +1672,6 @@ let test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
     ]
 ;;
 
-let test_runtime_assignment_cas_admits_exactly_one_concurrent_writer () =
-  with_runtime_file (fun path ->
-    (* Both writers must change the observed assignment. Otherwise the writer
-       reasserting the fixture's initial gpt can legitimately finish as
-       Assignment_unchanged before the other writer commits, with no conflict. *)
-    (match Runtime.clear_runtime_id_for_keeper ~runtime_config_path:path
-             ~keeper_name:"routingtest" () with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.failf "clear initial assignment failed: %s" detail);
-    let expected =
-      match Runtime.observe_keeper_assignment ~runtime_config_path:path
-              ~keeper_name:"routingtest" () with
-      | Ok receipt -> receipt.value
-      | Error detail -> Alcotest.failf "assignment observation failed: %s" detail
-    in
-    let write runtime_id =
-      Runtime.set_keeper_assignment_if_revision
-        ~runtime_config_path:path
-        ~keeper_name:"routingtest"
-        ~runtime_id:(Some runtime_id)
-        ~expected
-        ()
-    in
-    let left = Domain.spawn (fun () -> write "main") in
-    let right = Domain.spawn (fun () -> write "gpt") in
-    let outcomes = [ Domain.join left; Domain.join right ] in
-    let committed =
-      List.filter
-        (function
-          | Ok receipt ->
-            (match receipt.Runtime.value with
-             | Runtime.Assignment_committed _ -> true
-             | Runtime.Assignment_unchanged _ -> false)
-          | _ -> false)
-        outcomes
-      |> List.length
-    in
-    let conflicted =
-      List.filter
-        (function
-          | Error (Runtime.Assignment_revision_conflict _) -> true
-          | _ -> false)
-        outcomes
-      |> List.length
-    in
-    Alcotest.(check int) "one writer committed" 1 committed;
-    Alcotest.(check int) "one writer observed a typed conflict" 1 conflicted)
-;;
-
 let test_missing_runtime_config_is_typed_without_fabricated_revision () =
   with_temp_dir "runtime-assignment-missing" @@ fun dir ->
   let path = Filename.concat dir "runtime.toml" in
@@ -1751,434 +1686,6 @@ let test_missing_runtime_config_is_typed_without_fabricated_revision () =
        Alcotest.(check bool) "runtime.toml remains absent" false (Sys.file_exists path)
      | Runtime.Runtime_config_present _ ->
        Alcotest.fail "missing runtime config received a fabricated source revision")
-;;
-
-let test_runtime_assignment_release_warning_reaches_commit_receipt () =
-  with_runtime_file (fun path ->
-    let expected =
-      match Runtime.observe_keeper_assignment ~runtime_config_path:path
-              ~keeper_name:"routingtest" () with
-      | Ok receipt -> receipt.value
-      | Error detail -> Alcotest.fail detail
-    in
-    let lock_path = path ^ ".lock" in
-    let release_failure =
-      { File_lock_eio.lock_path
-      ; phase = File_lock_eio.Release_process_lock
-      ; cause =
-          { File_lock_eio.error = Unix.EIO
-          ; operation = "injected_runtime_release_after_commit"
-          ; argument = lock_path
-          }
-      ; cleanup_failure = None
-      }
-    in
-    match
-      Runtime.Assignment_for_testing.set_with_release_failure
-        ~release_failure
-        ~runtime_config_path:path
-        ~keeper_name:"routingtest"
-        ~runtime_id:(Some "main")
-        ~expected
-        ()
-    with
-    | Error _ -> Alcotest.fail "release uncertainty discarded the committed value"
-    | Ok locked ->
-      Alcotest.(check int) "transaction carries one release warning" 1
-        (List.length locked.warnings);
-      (match locked.value with
-       | Runtime.Assignment_unchanged _ ->
-         Alcotest.fail "assignment update unexpectedly became a no-op"
-       | Runtime.Assignment_committed { receipt; _ } ->
-         Alcotest.(check int) "commit receipt preserves one release warning" 1
-           (List.length receipt.lock_warnings)))
-;;
-
-let test_runtime_route_writer_updates_default () =
-  with_runtime_file (fun path ->
-    (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"gpt" () with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "set_runtime_default failed: %s" msg);
-    Alcotest.(check bool)
-      "runtime.toml default rewritten"
-      true
-      (string_contains (Fs_compat.load_file path) "default = \"gpt\"");
-    Alcotest.(check string)
-      "runtime cache default refreshed"
-      "openai.gpt"
-      (Runtime.get_default_runtime_id ()))
-;;
-
-(* [judges] is whether the selected runtime can judge a completion review.
-   verifier_exact dispatches each of its slots as a judge, so setup leaves that
-   lane alone when the selection cannot: writing it would provision a judge
-   that refuses every review, and a lane with neither transport is a
-   publication error (#37179). Every other lane still takes the selection. *)
-let check_first_run_lanes path runtime_id ~judges =
-  match Runtime_toml.parse_string (read_file path) with
-  | Error _ -> Alcotest.fail "first-run configuration must parse"
-  | Ok config ->
-    Alcotest.(check (option string)) "selected default" (Some runtime_id) config.default_runtime_id;
-    List.iter (fun exact_lane ->
-      let id = Standalone_lane.to_id exact_lane in
-      let is_verifier =
-        match exact_lane with
-        | Runtime.Verifier -> true
-        | Runtime.Librarian | Runtime.Hitl_auto_judge | Runtime.Board_attention
-        | Runtime.Candle_appraiser | Runtime.Librarian_memory
-        | Runtime.Workspace_memory_curator -> false
-      in
-      let expected = if is_verifier && not judges then None else Some [ runtime_id ] in
-      match
-        List.find_opt (fun (lane : Runtime_schema.exact_output_lane_decl) -> String.equal (Runtime_schema.exact_lane_key lane.owner) id)
-          config.exact_output_lane_decls,
-        expected
-      with
-      | None, None -> ()
-      | Some lane, None ->
-        Alcotest.failf
-          "%s must not be provisioned for a selection that cannot judge (slots=[%s])"
-          id (String.concat ", " lane.slot_ids)
-      | None, Some _ -> Alcotest.failf "missing first-run lane %s" id
-      | Some lane, Some expected ->
-        Alcotest.(check (list string)) (id ^ " slots") expected lane.slot_ids)
-      (List.filter
-         (function
-           | Runtime.Candle_appraiser | Runtime.Librarian_memory
-           | Runtime.Workspace_memory_curator -> false
-           | Runtime.Librarian | Runtime.Hitl_auto_judge | Runtime.Board_attention
-           | Runtime.Verifier -> true)
-         Standalone_lane.all);
-    List.iter
-      (fun (lane, what) ->
-         Alcotest.(check bool) (what ^ " is explicitly configured") false
-           (List.exists (fun (decl : Runtime_schema.exact_output_lane_decl) ->
-              String.equal (Runtime_schema.exact_lane_key decl.owner) (Standalone_lane.to_id lane))
-              config.exact_output_lane_decls))
-      [ Standalone_lane.Candle_appraiser, "Candle appraisal"
-      ; Standalone_lane.Librarian_memory, "The Librarian's Memory lane"
-      ; Standalone_lane.Workspace_memory_curator, "The World Memory curator's lane"
-      ]
-;;
-
-let test_first_run_runtime_binds_supporting_lanes () =
-  with_binding_table_file (fun path ->
-    (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"openai.gpt" () with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~judges:true;
-    let before = read_file path in
-    (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"missing.runtime" () with
-     | Error _ -> ()
-     | Ok _ -> Alcotest.fail "unknown setup runtime must fail");
-    Alcotest.(check string) "failed setup does not change any lane" before (read_file path))
-;;
-
-(* A command saving through the running server applies the text edit to the
-   server's text (RFC-0482 §3.2); it has to be the edit the local write
-   commits, or the two writers disagree. *)
-let test_text_edits_are_what_the_writers_commit () =
-  with_runtime_file (fun path ->
-    let original = read_file path in
-    let expected_default =
-      match Runtime.runtime_default_text ~runtime_id:"gpt" original with
-      | Ok text -> text
-      | Error detail -> Alcotest.failf "default: %s" detail
-    in
-    Alcotest.(check bool) "the default edit changes the text" false
-      (String.equal expected_default original);
-    (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"gpt" () with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.fail detail);
-    Alcotest.(check string) "default" expected_default (read_file path);
-    match Runtime.runtime_default_text ~runtime_id:" " (read_file path) with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail "a blank runtime id is refused")
-;;
-
-let test_the_first_run_text_is_what_its_writer_commits () =
-  with_binding_table_file (fun path ->
-    let current = read_file path in
-    let expected_first_run =
-      match Runtime.first_run_runtime_text ~runtime_id:"openai.gpt" current with
-      | Ok text -> text
-      | Error detail -> Alcotest.failf "first run: %s" detail
-    in
-    Alcotest.(check bool) "the first-run edit changes the text" false
-      (String.equal expected_first_run current);
-    (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"openai.gpt" () with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.fail detail);
-    Alcotest.(check string) "first run" expected_first_run (read_file path);
-    match Runtime.first_run_runtime_text ~runtime_id:"missing.runtime" current with
-    | Error _ -> ()
-    | Ok _ -> Alcotest.fail "an unknown runtime is refused by the text edit too")
-;;
-
-(* A connection an older setup wrote declares no [exact-body-timeout-s], and
-   rendering it again yields the same id, so the setup batch keeps its table
-   as it is. Selecting it again points the exact lanes at it; setup writes the
-   key on that provider instead of leaving a file no save would accept
-   (#38779). *)
-let runtime_config_without_exact_deadline =
-  {|
-[runtime]
-default = "openai.gpt"
-
-[providers.openai]
-display-name = "OpenAI"
-protocol = "openai-compatible-http"
-endpoint = "https://api.openai.example/v1"
-
-[models.gpt]
-api-name = "gpt"
-max-context = 64000
-tools-support = true
-streaming = true
-
-[openai.gpt]
-|}
-;;
-
-let test_first_run_writes_the_exact_deadline_on_a_provider_without_one () =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) @@ fun () ->
-  with_model_catalog_content runtime_route_model_catalog @@ fun () ->
-  with_temp_dir "runtime-first-run-exact-deadline" @@ fun dir ->
-  let path = Filename.concat dir "runtime.toml" in
-  write_file path runtime_config_without_exact_deadline;
-  (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"openai.gpt" () with
-   | Ok _ -> ()
-   | Error detail -> Alcotest.failf "setup must add the missing key, got: %s" detail);
-  match Runtime_toml.parse_string (read_file path) with
-  | Error _ -> Alcotest.fail "the config setup wrote must parse"
-  | Ok config ->
-    Alcotest.(check (option (list string))) "setup pointed the Librarian lane at it"
-      (Some [ "openai.gpt" ])
-      (List.find_map
-         (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-            if String.equal (Runtime_schema.exact_lane_key lane.owner) (Standalone_lane.to_id Runtime.Librarian)
-            then Some lane.slot_ids
-            else None)
-         config.exact_output_lane_decls);
-    (match
-       List.find_opt
-         (fun (provider : Runtime_schema.provider) -> String.equal provider.id "openai")
-         config.providers
-     with
-     | None -> Alcotest.fail "setup dropped the provider"
-     | Some provider ->
-       Alcotest.(check (option (float 0.0))) "setup declared the value a new connection gets"
-         (Some 1200.0) provider.exact_body_timeout_s)
-;;
-
-let codex_binding_table_config =
-  {|[providers.codex]
-protocol = "codex-app-server"
-command = "codex"
-
-[models.codex]
-api-name = "gpt-5.6-sol"
-max-context = 400000
-
-[codex.codex]
-max-concurrent = 2
-
-[runtime]
-default = "codex.codex"
-|}
-;;
-
-let test_first_run_cli_runtime_binds_supporting_lanes () =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) (fun () ->
-    with_temp_dir "runtime-cli-first-run" (fun dir ->
-      let path = Filename.concat dir "runtime.toml" in
-      write_file path codex_binding_table_config;
-      (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"codex.codex" () with
-       | Ok _ -> ()
-       | Error detail -> Alcotest.fail detail);
-      check_first_run_lanes path "codex.codex" ~judges:false;
-      (* This is the offline first-run writer. The runtime registry is a
-         server-bootstrap publication, not a side effect of saving a file.
-         test_verifier_official_client exercises that publication through the
-         default selector and a real managed client process. *)
-      (match Runtime_exact_output_registry.current () with
-       | Error Runtime_exact_output_registry.Registry_not_published -> ()
-       | Error error -> Alcotest.fail
-           (Runtime_exact_output_registry.publication_error_to_string error)
-       | Ok _ -> Alcotest.fail "offline setup unexpectedly published a live registry")))
-;;
-
-(* A cli slot runs within the seats its binding declares, and setup does not
-   know how many client processes the account takes. An official client with
-   no [max-concurrent] becomes the default and is written into no
-   exact-output list, so the file setup saves still loads; the operator
-   declares the seats and runs setup again. *)
-let test_first_run_writes_an_official_client_without_declared_seats_into_no_slot () =
-  let snapshot = Runtime.For_testing.snapshot () in
-  Fun.protect ~finally:(fun () -> Runtime.For_testing.restore snapshot) (fun () ->
-    with_temp_dir "runtime-cli-first-run-no-seats" (fun dir ->
-      let path = Filename.concat dir "runtime.toml" in
-      let undeclared =
-        String.concat "" (String.split_on_char '\n' codex_binding_table_config
-          |> List.filter (fun line -> not (String.equal line "max-concurrent = 2"))
-          |> List.map (fun line -> line ^ "\n"))
-      in
-      write_file path undeclared;
-      (match Runtime.set_first_run_runtime ~runtime_config_path:path ~runtime_id:"codex.codex" () with
-       | Ok _ -> ()
-       | Error detail -> Alcotest.fail detail);
-      match Runtime_toml.parse_string (read_file path) with
-      | Error _ -> Alcotest.fail "first-run configuration must parse"
-      | Ok config ->
-        Alcotest.(check (option string)) "selected default" (Some "codex.codex")
-          config.default_runtime_id;
-        List.iter
-          (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-             Alcotest.(check bool)
-               (Runtime_schema.exact_lane_key lane.owner ^ " does not list the undeclared client")
-               false
-               (List.mem "codex.codex" lane.slot_ids))
-          config.exact_output_lane_decls))
-;;
-
-let test_first_run_fallback_order_and_preservation () =
-  with_binding_table_file (fun path ->
-    let extra = {|
-[providers.codex]
-protocol = "codex-app-server"
-command = "codex"
-
-[models.codex]
-api-name = "gpt-5.6-sol"
-max-context = 400000
-
-[codex.codex]
-
-[models.disabled]
-api-name = "small"
-max-context = 32000
-
-[openai.disabled]
-enabled = false
-|} in
-    write_file path (read_file path ^ extra);
-    let select fallbacks = Runtime.set_first_run_runtime ~runtime_config_path:path
-      ~runtime_id:"openai.gpt" ~fallback_runtime_ids:fallbacks () in
-    let candidates = [ "openai.gpt"; "codex.codex"; "runpod_mtp.qwen" ] in
-    (match select [ "codex.codex"; "runpod_mtp.qwen" ] with
-     | Ok _ -> () | Error detail -> Alcotest.fail detail);
-    check_first_run_lanes path "openai.gpt" ~judges:true;
-    (match Runtime.resolve_assignment "openai.gpt" with
-     | `Lane lane -> Alcotest.(check (list string)) "mixed transport order" candidates
-         (Runtime_lane.ordered_candidates lane)
-     | `Missing | `Unavailable _ -> Alcotest.fail "primary lane must resolve");
-    Alcotest.(check (option string)) "other Keeper assignment preserved"
-      (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest");
-    let committed = read_file path in
-    List.iter (fun invalid ->
-      (match select invalid with
-       | Error _ -> () | Ok _ -> Alcotest.fail "invalid fallback accepted");
-      Alcotest.(check string) "invalid fallback leaves every config byte unchanged"
-        committed (read_file path))
-      [ [ "missing.runtime" ]; [ "openai.disabled" ]; [ "openai.gpt" ];
-        [ "codex.codex"; "codex.codex" ]; [ "" ]; [ "bad\nvalue" ] ];
-    (match select [] with
-     | Ok _ -> () | Error detail -> Alcotest.fail detail);
-    match Runtime.resolve_assignment "openai.gpt" with
-    | `Lane lane -> Alcotest.(check (list string)) "reselection removes stale fallbacks"
-        [ "openai.gpt" ] (Runtime_lane.ordered_candidates lane)
-    | `Missing | `Unavailable _ -> Alcotest.fail "reselected primary lane must resolve")
-;;
-
-let test_first_run_preserves_keeper_assignments () =
-  with_binding_table_file (fun path ->
-    write_file path (Runtime_config_text.edit_runtime_assignment_text (read_file path)
-      ~keeper_name:"imp" ~runtime_id:(Some "runpod_mtp.qwen") |> Result.get_ok);
-    (match Runtime.set_first_run_runtime ~runtime_config_path:path
-             ~runtime_id:"openai.gpt" ~fallback_runtime_ids:[ "runpod_mtp.qwen" ] () with
-     | Ok _ -> () | Error detail -> Alcotest.fail detail);
-    Alcotest.(check (option string)) "a Keeper's own assignment is preserved"
-      (Some "runpod_mtp.qwen") (Runtime.runtime_id_for_keeper "imp");
-    Alcotest.(check (option string)) "unrelated Keeper assignment preserved"
-      (Some "openai.gpt") (Runtime.runtime_id_for_keeper "routingtest"))
-;;
-
-let test_runtime_route_writer_rejects_unknown_default_without_write () =
-  with_runtime_file (fun path ->
-    let before = Fs_compat.load_file path in
-    (match Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"missing.runtime" () with
-     | Ok _receipt -> Alcotest.fail "expected unknown default runtime to fail"
-     | Error msg ->
-       Alcotest.(check bool)
-         "error mentions unresolved default"
-         true
-         (string_contains msg "missing.runtime"));
-    Alcotest.(check string)
-      "runtime.toml unchanged after validation failure"
-      before
-      (Fs_compat.load_file path);
-    Alcotest.(check string)
-      "runtime cache unchanged"
-      "runpod_mtp.qwen"
-      (Runtime.get_default_runtime_id ()))
-;;
-
-(* The Runtime screen's failover picker names the lane under the cursor, and
-   those names are runtime ids. Before this writer existed the picker had
-   nowhere to post: the route parser admitted only "default" and
-   "media_failover", so every pick came back "unknown runtime routing lane". *)
-(* A lane created under a name of its own takes a keeper assignment, and while
-   one names it the lane cannot be removed: the assignment would otherwise point
-   at nothing and the next load would fail. Once no keeper names it, removal
-   takes the table out of the file and the resolver forgets it. *)
-let find_lane id =
-  List.find_opt (fun (lane : Runtime_lane.t) -> String.equal lane.id id) (Runtime.lanes ())
-;;
-
-let test_a_created_lane_is_assigned_then_removed () =
-  with_binding_table_file (fun path ->
-    let ok label = function
-      | Ok _ -> ()
-      | Error msg -> Alcotest.failf "%s: %s" label msg
-    in
-    Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-      ~runtime_ids:[ "openai.gpt"; "runpod_mtp.qwen" ] ()
-    |> ok "create";
-    (match find_lane "coding" with
-     | None -> Alcotest.fail "the created lane does not resolve"
-     | Some lane ->
-       Alcotest.(check (list string)) "the created lane walks what it was given"
-         [ "openai.gpt"; "runpod_mtp.qwen" ] (Runtime_lane.ordered_candidates lane));
-    (match
-       Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-         ~runtime_ids:[ "openai.gpt" ] ()
-     with
-     | Ok _ -> Alcotest.fail "a second create replaced an existing lane"
-     | Error _ -> ());
-    Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest"
-      ~runtime_id:"coding" ()
-    |> ok "assign the lane";
-    Alcotest.(check (option string)) "the keeper is assigned the lane"
-      (Some "coding") (Runtime.runtime_id_for_keeper "routingtest");
-    (match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"coding" () with
-     | Ok _ -> Alcotest.fail "an assigned lane was removed"
-     | Error msg ->
-       Alcotest.(check bool) "the refusal names the keeper" true
-         (string_contains msg "routingtest"));
-    Runtime.set_runtime_id_for_keeper ~runtime_config_path:path ~keeper_name:"routingtest"
-      ~runtime_id:"openai.gpt" ()
-    |> ok "assign a runtime";
-    Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"coding" ()
-    |> ok "remove";
-    Alcotest.(check bool) "the table left the file" false
-      (string_contains (Fs_compat.load_file path) "[runtime.lanes.coding]");
-    Alcotest.(check bool) "the resolver forgot the lane" true
-      (Option.is_none (find_lane "coding"));
-    match Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"coding" () with
-    | Ok _ -> Alcotest.fail "removing an undeclared lane reported success"
-    | Error _ -> ())
 ;;
 
 (* A provider the operator turned off ([enabled = false]) is left out of the
@@ -2240,284 +1747,6 @@ let test_a_lane_of_turned_off_candidates_only_is_refused () =
   | Ok _ -> Alcotest.fail "a lane with no candidate that runs loaded"
 ;;
 
-let lane_write_ok label = function
-  | Ok _ -> ()
-  | Error msg -> Alcotest.failf "%s: %s" label msg
-;;
-
-(* A refused write names what refused it, and leaves the file as it was. *)
-let lane_write_refused label ~path ~names result =
-  let before = Fs_compat.load_file path in
-  (match result () with
-   | Ok _ -> Alcotest.failf "%s: the write went through" label
-   | Error msg ->
-     List.iter
-       (fun needle ->
-          if not (string_contains msg needle)
-          then Alcotest.failf "%s: %S does not name %S" label msg needle)
-       names);
-  Alcotest.(check string) (label ^ ": the file is unchanged") before
-    (Fs_compat.load_file path)
-;;
-
-(* Every keeper without an assignment walks [runtime].default, and a lane of
-   that id is read before the runtime. Removing it would move all of them onto
-   the bare runtime with nothing in the refusal to say so. *)
-let test_a_lane_the_default_walks_is_not_removed () =
-  with_binding_table_file (fun path ->
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"runpod_mtp.qwen" ~runtime_ids:[ "runpod_mtp.qwen"; "openai.gpt" ] ()
-    |> lane_write_ok "write the default's lane";
-    lane_write_refused "remove" ~path ~names:[ "[runtime].default" ] (fun () ->
-      Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"runpod_mtp.qwen" ()))
-;;
-
-(* A lane named after a runtime takes that runtime over for every keeper that
-   names it, which is the shape [set_first_run_runtime] writes at install and
-   the one [set_runtime_lane_candidates] has always produced. [create] used to
-   be the only writer refusing it. *)
-let test_a_new_lane_under_a_runtime_id_is_declared () =
-  with_binding_table_file (fun path ->
-    lane_write_ok "create under a runtime id"
-      (Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"openai.small"
-         ~runtime_ids:[ "openai.small"; "openai.gpt" ] ());
-    match find_lane "openai.small" with
-    | None -> Alcotest.fail "the lane was not declared"
-    | Some lane -> (
-      Alcotest.(check (list string))
-        "the lane shadows the runtime with its own candidates"
-        [ "openai.small"; "openai.gpt" ]
-        (Runtime_lane.ordered_candidates lane);
-      (* The point of allowing it: a keeper that names the runtime now walks
-         the lane, which is what [resolve_assignment] reads first. *)
-      (match Runtime.resolve_assignment "openai.small" with
-       | `Lane resolved ->
-         Alcotest.(check (list string))
-           "the assignment resolves through the lane"
-           [ "openai.small"; "openai.gpt" ]
-           (Runtime_lane.ordered_candidates resolved)
-       | `Missing | `Unavailable _ ->
-         Alcotest.fail "the runtime id no longer resolves")))
-;;
-
-(* A lane is a table of its own, and no header can extend a [runtime] written
-   as a closed inline table. *)
-let test_a_lane_is_not_created_under_an_inline_runtime_table () =
-  with_runtime_text
-    ("runtime = { default = \"runpod_mtp.qwen\" }\n" ^ binding_tables)
-    (fun path ->
-       lane_write_refused "create a lane" ~path ~names:[ "inline table" ] (fun () ->
-         Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-           ~runtime_ids:[ "openai.gpt" ] ());
-       check_no_table_is_defined_twice "the file a strict reader gets" path)
-;;
-
-(* A lane written inline has no header for the line editor to remove. With no
-   final newline, comparing the edited text with the input used to call that a
-   removal, and the lane stayed. *)
-let test_an_inline_lane_is_not_reported_removed () =
-  with_binding_table_file (fun path ->
-    write_file path
-      (String.trim binding_table_config
-       ^ "\n\n[runtime.lanes]\ncoding = { candidates = [\"openai.gpt\"] }");
-    lane_write_refused "remove" ~path ~names:[ "not written as its own" ] (fun () ->
-      Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"coding" ()))
-;;
-
-(* An inline exact-output lane still has no structural header even if a
-   multiline string contains the header text on its own line. *)
-let test_an_inline_exact_lane_with_multiline_string_lookalike_is_refused () =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.trim runtime_config
-       ^ "\n\n[turn]\n\
-          wake_prompt = \"\"\"\n\
-          [runtime.exact_output_lanes.verifier_exact]\n\
-          \"\"\"\n\n\
-          [runtime.exact_output_lanes]\n\
-          verifier_exact = { slots = [\"openai.gpt\"] }\n");
-    lane_write_refused "edit inline exact lane" ~path
-      ~names:[ "not written as its own [runtime.exact_output_lanes.verifier_exact] table" ]
-      (fun () ->
-         Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-           ~lane:Runtime.Verifier ~slots:[ "openai.small" ] ()))
-;;
-
-(* Judgement admits a verifier_exact slot as a direct runtime
-   ([Runtime.verifier_exact_slot_admission]) and dispatches that id alone. A
-   slot naming an order that is no runtime used to load and then fail at every
-   judgement; the load refuses it now. *)
-let test_a_verifier_slot_naming_a_lane_is_refused () =
-  with_runtime_file (fun path ->
-    lane_write_refused "name an order in a verifier slot" ~path
-      ~names:[ {|[runtime.exact_output_lanes.verifier_exact].slots entry "gpt"|} ]
-      (fun () ->
-         Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-           ~lane:Runtime.Verifier ~slots:[ "gpt" ] ()))
-;;
-
-let test_lane_candidates_create_the_lane_table () =
-  with_binding_table_file (fun path ->
-    (match
-       set_runtime_lane_candidates
-         ~runtime_config_path:path
-         ~lane_id:"openai.gpt"
-         ~runtime_ids:[ "openai.gpt"; "runpod_mtp.qwen" ]
-         ()
-     with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "set_runtime_lane_candidates failed: %s" msg);
-    let written = Fs_compat.load_file path in
-    Alcotest.(check bool)
-      "the dotted id is quoted, which is the header the file already uses"
-      true
-      (string_contains written {|[runtime.lanes."openai.gpt"]|});
-    Alcotest.(check bool)
-      "both candidates are written in order"
-      true
-      (string_contains written {|"openai.gpt"|}
-       && string_contains written {|"runpod_mtp.qwen"|});
-    match Runtime.resolve_assignment "openai.gpt" with
-    | `Missing | `Unavailable _ -> Alcotest.fail "the lane disappeared after being written"
-    | `Lane lane ->
-      Alcotest.(check (list string))
-        "the resolver reads back the failover order it was given"
-        [ "openai.gpt"; "runpod_mtp.qwen" ]
-        (Runtime_lane.ordered_candidates lane))
-;;
-
-let test_lane_candidates_replace_rather_than_append () =
-  with_binding_table_file (fun path ->
-    let write ids =
-      match
-        set_runtime_lane_candidates
-          ~runtime_config_path:path
-          ~lane_id:"openai.gpt"
-          ~runtime_ids:ids
-          ()
-      with
-      | Ok _ -> ()
-      | Error msg -> Alcotest.failf "write failed: %s" msg
-    in
-    write [ "openai.gpt"; "runpod_mtp.qwen" ];
-    write [ "openai.gpt" ];
-    let written = Fs_compat.load_file path in
-    let headers =
-      String.split_on_char '\n' written
-      |> List.filter (fun l ->
-        String.equal (String.trim l) {|[runtime.lanes."openai.gpt"]|})
-    in
-    Alcotest.(check int) "one lane table, not two" 1 (List.length headers);
-    match Runtime.resolve_assignment "openai.gpt" with
-    | `Missing | `Unavailable _ -> Alcotest.fail "the lane disappeared"
-    | `Lane lane ->
-      Alcotest.(check (list string))
-        "the second write replaced the first"
-        [ "openai.gpt" ]
-        (Runtime_lane.ordered_candidates lane))
-;;
-
-let test_lane_set_revision_refuses_an_intervening_write () =
-  with_binding_table_file (fun path ->
-    let revision () =
-      match Runtime.load_config_observation ~runtime_config_path:path () with
-      | Ok observed -> Runtime.config_source_revision_to_string observed.source_revision
-      | Error detail -> Alcotest.fail detail
-    in
-    let first_revision = revision () in
-    let write expected ids =
-      Runtime.set_runtime_lane_candidates ~runtime_config_path:path
-        ~expected_source_revision:expected ~lane_id:"coding" ~runtime_ids:ids ()
-    in
-    (match write first_revision [ "openai.gpt" ] with
-     | Ok _ -> ()
-     | Error error -> Alcotest.fail (Runtime.lane_set_error_to_string error));
-    let after_first = Fs_compat.load_file path in
-    (match write first_revision [ "openai.small" ] with
-     | Ok _ -> Alcotest.fail "stale whole-order write overwrote another writer"
-     | Error (Runtime.Lane_set_revision_conflict { expected; observed }) ->
-       Alcotest.(check string) "expected revision" first_revision expected;
-       Alcotest.(check string) "observed revision" (revision ()) observed
-     | Error (Runtime.Lane_set_invalid detail) ->
-       Alcotest.failf "stale source revision was not a conflict: %s" detail);
-    Alcotest.(check string) "stale write leaves the file intact" after_first
-      (Fs_compat.load_file path);
-    (match write (revision ()) [ "openai.small" ] with
-     | Ok _ -> ()
-     | Error error -> Alcotest.fail (Runtime.lane_set_error_to_string error));
-    let lane_id = "unassigned-remove-check" in
-    (match Runtime.create_runtime_lane ~runtime_config_path:path ~lane_id
-             ~runtime_ids:[ "openai.gpt" ] () with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.fail detail);
-    let selected_revision = revision () in
-    (match write selected_revision [ "openai.gpt" ] with
-     | Ok _ -> ()
-     | Error error -> Alcotest.fail (Runtime.lane_set_error_to_string error));
-    let latest_revision = revision () in
-    let latest_source = Fs_compat.load_file path in
-    let remove expected_source_revision =
-      Runtime.remove_runtime_lane_if_revision ~runtime_config_path:path
-        ~expected_source_revision ~lane_id ()
-    in
-    (match remove selected_revision with
-     | Error (Runtime.Lane_set_revision_conflict { expected; observed }) ->
-       Alcotest.(check string) "stale delete expected revision" selected_revision expected;
-       Alcotest.(check string) "stale delete observed revision" latest_revision observed
-     | Error (Runtime.Lane_set_invalid message) -> Alcotest.fail message
-     | Ok _ -> Alcotest.fail "stale delete wrote the file");
-    Alcotest.(check string) "stale delete preserves intervening source" latest_source
-      (Fs_compat.load_file path);
-    (match remove latest_revision with
-     | Ok _ -> ()
-     | Error error -> Alcotest.fail (Runtime.lane_set_error_to_string error)))
-;;
-
-(* The routing API's exact/ prefix names [runtime.exact_output_lanes.<name>]
-   walk orders; the writer is the same SSOT path the conversation-lane picker
-   uses, so the Runtime screen can edit both lane kinds the same way. *)
-let test_exact_lane_slots_writer () =
-  with_runtime_file (fun path ->
-    (match
-       Runtime.set_exact_output_lane_slots
-         ~runtime_config_path:path
-         ~lane:Runtime.Verifier
-         ~slots:[ "openai.gpt"; "runpod_mtp.qwen" ]
-         ()
-     with
-     | Ok _receipt -> ()
-     | Error msg -> Alcotest.failf "set_exact_output_lane_slots failed: %s" msg);
-    let written = Fs_compat.load_file path in
-    Alcotest.(check bool)
-      "the exact-output lane table header is written"
-      true
-      (string_contains written {|[runtime.exact_output_lanes.verifier_exact]|});
-    Alcotest.(check bool)
-      "both slots are written in order"
-      true
-      (string_contains written {|"openai.gpt"|}
-       && string_contains written {|"runpod_mtp.qwen"|});
-    let headers =
-      String.split_on_char '\n' written
-      |> List.filter (fun l ->
-        String.equal (String.trim l) {|[runtime.exact_output_lanes.verifier_exact]|})
-    in
-    Alcotest.(check int) "one exact lane table, not two" 1 (List.length headers);
-    match
-      Runtime.set_exact_output_lane_slots
-        ~runtime_config_path:path
-        ~lane:Runtime.Verifier
-        ~slots:[]
-        ()
-    with
-    | Ok _ -> Alcotest.fail "empty slots must not be written"
-    | Error msg ->
-      Alcotest.(check bool)
-        "the refusal names the empty-slot rule"
-        true
-        (string_contains msg "at least one slot"))
-;;
-
 let official_client_tables =
   {|[providers.codex]
 protocol = "codex-app-server"
@@ -2538,184 +1767,6 @@ max-context = 400000
 |}
 ;;
 
-(* The base file, loaded, with the official clients and [lane] written after
-   it, as [test_first_run_fallback_order_and_preservation] extends it: the lane
-   writers read the file and validate the whole text they commit. *)
-let with_official_client_runtime_file ?lane f =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.concat "\n\n"
-         ([ String.trim (read_file path); String.trim official_client_tables ]
-          @ Option.to_list lane));
-    f path)
-;;
-
-(* The slots the file declares for an exact lane, read by the parser the
-   server loads it with. *)
-let exact_lane_slots path lane =
-  match Runtime_toml.parse_string (Fs_compat.load_file path) with
-  | Error _ -> Alcotest.failf "the written %s does not parse" path
-  | Ok config ->
-    (match
-       List.find_opt
-         (fun (decl : Runtime_schema.exact_output_lane_decl) -> String.equal (Runtime_schema.exact_lane_key decl.owner) lane)
-         config.Runtime_schema.exact_output_lane_decls
-     with
-     | Some decl -> decl.slot_ids
-     | None -> Alcotest.failf "the file declares no exact lane %s" lane)
-;;
-
-(* An exact lane lists only the slots the registry admitted, so a pick that
-   rewrote the whole order from that list deleted every declared slot the
-   registry dropped. [append] reads the declaration under the write lock and
-   adds to its end. The default of this file is no order, so nothing answers a
-   lane it does not declare. *)
-let test_an_exact_slot_append_keeps_the_declared_order () =
-  with_binding_table_file (fun path ->
-    Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slots:[ "openai.small"; "openai.gpt" ] ()
-    |> lane_write_ok "declare the lane";
-    Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ()
-    |> lane_write_ok "append a slot";
-    Alcotest.(check (list string)) "the declared slots stay in front, in order"
-      [ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ]
-      (exact_lane_slots path "board_attention_exact");
-    lane_write_refused "append a declared slot" ~path
-      ~names:[ "runpod_mtp.qwen is already a slot of board_attention_exact" ]
-      (fun () ->
-         Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ());
-    Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Hitl_auto_judge ~slot:"openai.gpt" ()
-    |> lane_write_ok "append to an undeclared lane";
-    Alcotest.(check (list string)) "an undeclared lane starts with the slot"
-      [ "openai.gpt" ] (exact_lane_slots path "hitl_auto_judge"))
-;;
-
-let test_an_exact_slot_append_reads_after_lock_admission () =
-  Eio_main.run @@ fun _env ->
-  with_official_client_runtime_file (fun path ->
-    let original = read_file path in
-    Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slots:["openai.small"; "openai.gpt"] ()
-    |> lane_write_ok "declare the original order";
-    Eio.Switch.run @@ fun sw ->
-    let completed, publish_completed = Eio.Promise.create () in
-    let lock_path = path ^ ".lock" in
-    let rec await_waiter () =
-      if File_lock_eio.For_testing.holders_and_waiters ~lock_path >= 2 then ()
-      else match Eio.Promise.peek completed with
-        | Some _ -> Alcotest.fail "the append bypassed the held configuration lock"
-        | None -> Eio.Fiber.yield (); await_waiter ()
-    in
-    Runtime.with_config_lock ~runtime_config_path:path (fun () ->
-      Eio.Fiber.fork ~sw (fun () ->
-        Eio.Promise.resolve publish_completed
-          (Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-             ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ()));
-      await_waiter ();
-      (* The prior writer changes the file after the append is waiting. The
-         published runtime view still holds the old order at this point. *)
-      let intervening = original
-          ^ "\n[runtime.exact_output_lanes.board_attention_exact]\n\
-             slots = [\"openai.small\", \"codex.codex\", \"openai.gpt\"]\n" in
-      write_file path intervening;
-      Ok ())
-    |> lane_write_ok "the preceding writer releases its committed declaration";
-    Eio.Promise.await completed |> lane_write_ok "the waiting append commits";
-    Alcotest.(check (list string)) "the append keeps the latest declaration and its order"
-      ["openai.small"; "codex.codex"; "openai.gpt"; "runpod_mtp.qwen"]
-      (exact_lane_slots path "board_attention_exact"))
-;;
-
-(* A lane's name is its routing key, so a rename is the table header and every
-   reference to it -- assignments, and [runtime].default when it names the lane
-   -- in the one write. A file written with a reference missed would route
-   those keepers to a lane that is no longer declared. *)
-let test_a_rename_carries_the_references_with_it () =
-  with_binding_table_file (fun path ->
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"coding" ~runtime_ids:[ "openai.gpt"; "openai.small" ] ()
-    |> lane_write_ok "declare the lane";
-    Runtime.set_runtime_id_for_keeper ~runtime_config_path:path
-      ~keeper_name:"routingtest" ~runtime_id:"coding" ()
-    |> lane_write_ok "route a keeper through it";
-    Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-      ~new_lane_id:"pairing" ()
-    |> lane_write_ok "rename it";
-    let text = Fs_compat.load_file path in
-    Alcotest.(check bool) "the table took the new name" true
-      (String_util.contains_substring text "[runtime.lanes.pairing]");
-    Alcotest.(check bool) "the old table is gone" false
-      (String_util.contains_substring text "[runtime.lanes.coding]");
-    Alcotest.(check bool) "no reference is left on the old name" false
-      (String_util.contains_substring text "\"coding\"");
-    Alcotest.(check (option (list string))) "the candidates came with it"
-      (Some [ "openai.gpt"; "openai.small" ])
-      (Option.map Runtime_lane.ordered_candidates (find_lane "pairing"));
-    Alcotest.(check (option string)) "the keeper routes to the new name"
-      (Some "pairing") (Runtime.runtime_id_for_keeper "routingtest");
-    (* The reference the rename rewrote is the one [remove] refuses on, so
-       reading it back through that refusal proves both ends moved. *)
-    lane_write_refused "remove the renamed lane" ~path
-      ~names:[ "lane \"pairing\" is in use by" ]
-      (fun () ->
-         Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"pairing" ()))
-;;
-
-(* The name the rename takes has to be free, and the lane it renames has to be
-   a table this editor wrote. *)
-let test_a_rename_refuses_a_name_in_use_and_an_absent_table () =
-  with_binding_table_file (fun path ->
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"coding" ~runtime_ids:[ "openai.gpt" ] ()
-    |> lane_write_ok "declare one";
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"pairing" ~runtime_ids:[ "openai.small" ] ()
-    |> lane_write_ok "declare another";
-    lane_write_refused "rename onto a declared lane" ~path
-      ~names:[ "lane \"pairing\" already exists" ]
-      (fun () ->
-         Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-           ~new_lane_id:"pairing" ());
-    lane_write_refused "rename a lane the file does not declare" ~path
-      ~names:[ "lane \"absent\" is not declared in [runtime.lanes]" ]
-      (fun () ->
-         Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"absent"
-           ~new_lane_id:"present" ());
-    lane_write_refused "rename to the name it has" ~path
-      ~names:[ "already has that name" ]
-      (fun () ->
-         Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"coding"
-           ~new_lane_id:"coding" ());
-    ())
-;;
-
-(* [\[runtime\].default] holds a route, so the rename takes it with the rest.
-   While the entry resolved against runtimes alone, a lane the default reached
-   had to carry that runtime's own id and could not be renamed at all. *)
-let test_a_rename_carries_the_default_route_too () =
-  with_binding_table_file (fun path ->
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"runpod_mtp.qwen" ~runtime_ids:[ "runpod_mtp.qwen"; "openai.gpt" ] ()
-    |> lane_write_ok "declare the lane the default reaches";
-    Runtime.rename_runtime_lane ~runtime_config_path:path
-      ~lane_id:"runpod_mtp.qwen" ~new_lane_id:"primary" ()
-    |> lane_write_ok "rename it";
-    Alcotest.(check string) "the default follows the lane" "primary"
-      (Runtime.get_default_route ());
-    Alcotest.(check string) "and still enters on the lane's head" "runpod_mtp.qwen"
-      (Runtime.get_default_runtime_id ());
-    (* A keeper with no assignment walks the renamed lane, candidates and all. *)
-    match Runtime.resolve_assignment (Runtime.get_default_route ()) with
-    | `Lane lane ->
-      Alcotest.(check (list string)) "the default walks the lane"
-        [ "runpod_mtp.qwen"; "openai.gpt" ]
-        (Runtime_lane.ordered_candidates lane)
-    | `Missing | `Unavailable _ -> Alcotest.fail "the renamed default resolves to nothing")
-;;
-
 (* An order of two steps, both of the [openai] account. *)
 let coding_order =
   {|
@@ -2726,9 +1777,10 @@ steps = [{ service = "openai", model = "gpt" }, { service = "openai", model = "s
 
 (* The default names an order, and the runtime it enters on is another fact. *)
 let test_the_default_names_an_order () =
-  with_runtime_text (runtime_config ^ coding_order) (fun path ->
-    Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"coding" ()
-    |> lane_write_ok "point the default at it";
+  let content =
+    "[runtime]\ndefault = \"coding\"\n" ^ coding_order ^ account_tables ^ model_tables
+  in
+  with_runtime_text content (fun path ->
     Alcotest.(check string) "the route is the order" "coding" (Runtime.get_default_route ());
     Alcotest.(check string) "the runtime it enters on is the order's head" "openai.gpt"
       (Runtime.get_default_runtime_id ());
@@ -2739,92 +1791,6 @@ let test_the_default_names_an_order () =
       "coding" (projection |> J.member "default_route" |> J.to_string);
     Alcotest.(check string) "resolved document names its separate entry runtime"
       "openai.gpt" (projection |> J.member "default_runtime" |> J.member "id" |> J.to_string))
-;;
-
-let test_the_lane_the_default_names_is_not_removed () =
-  with_binding_table_file (fun path ->
-    set_runtime_lane_candidates ~runtime_config_path:path
-      ~lane_id:"coding" ~runtime_ids:[ "openai.gpt"; "openai.small" ] ()
-    |> lane_write_ok "declare a lane with its own name";
-    Runtime.set_runtime_default ~runtime_config_path:path ~runtime_id:"coding" ()
-    |> lane_write_ok "point the default at it";
-    lane_write_refused "remove the lane the default names" ~path
-      ~names:[ "[runtime].default" ]
-      (fun () ->
-         Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"coding" ()))
-;;
-
-(* [drop] and [move] read the same declaration under the same lock, for the
-   same reason: the caller sees the admitted slots and an order rebuilt from
-   them would delete the rest. Each names one slot and the file's order
-   decides where it goes. *)
-let test_exact_candidate_replacement_and_first_preserve_other_slots () =
-  with_official_client_runtime_file (fun path ->
-    Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention
-      ~slots:["codex.codex"; "openai.gpt"; "runpod_mtp.qwen"] ()
-    |> lane_write_ok "declare candidates of both kinds";
-    Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:" openai.gpt " ~replacement:"openai.small" ()
-    |> lane_write_ok "replace at the existing position";
-    Alcotest.(check (list string)) "the other candidates remain"
-      ["codex.codex"; "openai.small"; "runpod_mtp.qwen"]
-      (exact_lane_slots path "board_attention_exact");
-    Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ~move:Runtime.Move_slot_first ()
-    |> lane_write_ok "make the selected candidate first";
-    Alcotest.(check (list string)) "remaining candidates retain their relative order"
-      ["runpod_mtp.qwen"; "codex.codex"; "openai.small"]
-      (exact_lane_slots path "board_attention_exact");
-    lane_write_refused "refuse promoting an already first candidate" ~path
-      ~names:["already first"]
-      (fun () -> Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-        ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ~move:Runtime.Move_slot_first ());
-    lane_write_refused "reject a duplicate replacement" ~path ~names:["already declared"]
-      (fun () -> Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-        ~lane:Runtime.Board_attention ~slot:"openai.small" ~replacement:"runpod_mtp.qwen" ()))
-;;
-
-let test_an_exact_slot_drop_and_move_read_the_declaration () =
-  with_runtime_file (fun path ->
-    Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane:Runtime.Board_attention
-      ~slots:[ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ] ()
-    |> lane_write_ok "declare the lane";
-    Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen"
-      ~move:Runtime.Move_slot_up ()
-    |> lane_write_ok "move a slot up";
-    Alcotest.(check (list string)) "the slot swapped with the one above it"
-      [ "openai.small"; "runpod_mtp.qwen"; "openai.gpt" ]
-      (exact_lane_slots path "board_attention_exact");
-    Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"openai.small" ()
-    |> lane_write_ok "drop the head";
-    Alcotest.(check (list string)) "the rest keep their order"
-      [ "runpod_mtp.qwen"; "openai.gpt" ]
-      (exact_lane_slots path "board_attention_exact");
-    lane_write_refused "move past the head" ~path
-      ~names:[ "runpod_mtp.qwen is already first in board_attention_exact" ]
-      (fun () ->
-         Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen"
-           ~move:Runtime.Move_slot_up ());
-    lane_write_refused "drop a slot the lane does not declare" ~path
-      ~names:[ "is not a slot of board_attention_exact"; "runpod_mtp.qwen, openai.gpt" ]
-      (fun () ->
-         Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"openai.small" ());
-    Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
-    |> lane_write_ok "drop down to one";
-    (* A lane that resolves to nothing fails the boot fail-closed, so the last
-       slot stays; removing the lane is the other edit. *)
-    lane_write_refused "drop the last slot" ~path
-      ~names:[ "is the last slot of board_attention_exact" ]
-      (fun () ->
-         Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ()))
 ;;
 
 (* An official client whose account declares [seats], or no [max-concurrent]. *)
@@ -2971,215 +1937,6 @@ tools-support = true
              (Runtime_config_error.string_of_drop_reason reason))))
 ;;
 
-
-(* An exact lane writes every slot in one list, and the runtime table says
-   which kind each is, so an append puts an official client at the end like
-   any other slot and a set may name both kinds in any order. *)
-let test_an_exact_append_puts_either_kind_at_the_end () =
-  with_official_client_runtime_file
-    ~lane:"[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"openai.small\"]"
-    (fun path ->
-       Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
-       |> lane_write_ok "append an official client";
-       Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
-       |> lane_write_ok "append an HTTP runtime";
-       Alcotest.(check (list string)) "both kinds join the one list at its end"
-         [ "openai.small"; "codex.codex"; "openai.gpt" ]
-         (exact_lane_slots path "board_attention_exact");
-       Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slots:[ "codex.mini"; "openai.gpt" ] ()
-       |> lane_write_ok "set a CLI slot ahead of an HTTP slot";
-       Alcotest.(check (list string)) "the set order is the file order"
-         [ "codex.mini"; "openai.gpt" ]
-         (exact_lane_slots path "board_attention_exact");
-       Alcotest.(check bool) "no cli_slots key is written" false
-         (string_contains (read_file path) "cli_slots"))
-;;
-
-let test_an_exact_replacement_may_cross_kinds () =
-  with_official_client_runtime_file
-    ~lane:"[runtime.exact_output_lanes.board_attention_exact]\n\
-         slots = [\"openai.small\", \"openai.gpt\", \"codex.codex\"]\n\
-         enabled = true\nthinking = false\nmax_output_tokens = 512\n"
-    (fun path ->
-      let declaration () =
-        match Runtime_toml.parse_string (read_file path) with
-        | Error _ -> Alcotest.fail "replacement fixture must parse"
-        | Ok config ->
-          match List.find_opt (fun (lane : Runtime_schema.exact_output_lane_decl) ->
-              (Runtime_schema.exact_lane_key lane.owner) = "board_attention_exact") config.exact_output_lane_decls with
-          | Some lane -> lane
-          | None -> Alcotest.fail "replacement lost the declared exact lane"
-      in
-      let before = declaration () in
-      Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-        ~lane:Runtime.Board_attention ~slot:" codex.codex " ~replacement:" codex.mini " ()
-      |> lane_write_ok "replace a CLI slot at its position";
-      Alcotest.(check bool) "replacement keeps every other slot and lane field" true
-        (declaration ()
-         = { before with slot_ids = [ "openai.small"; "openai.gpt"; "codex.mini" ] });
-      Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-        ~lane:Runtime.Board_attention ~slot:"codex.mini" ~replacement:"runpod_mtp.qwen" ()
-      |> lane_write_ok "a replacement may cross kinds";
-      Alcotest.(check (list string)) "the HTTP slot took the CLI slot's place"
-        [ "openai.small"; "openai.gpt"; "runpod_mtp.qwen" ]
-        (exact_lane_slots path "board_attention_exact");
-      lane_write_refused "a replacement cannot duplicate its own declaration" ~path
-        ~names:["openai.gpt is already declared"] (fun () ->
-          Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-            ~lane:Runtime.Board_attention ~slot:"runpod_mtp.qwen" ~replacement:"openai.gpt" ());
-      lane_write_refused "an original the lane does not declare is named as absent" ~path
-        ~names:["absent is not a slot of board_attention_exact"] (fun () ->
-          Runtime.replace_exact_output_lane_slot ~runtime_config_path:path
-            ~lane:Runtime.Board_attention ~slot:"absent" ~replacement:"codex.codex" ()))
-;;
-
-let test_candle_appraiser_is_explicitly_configured_with_both_transports () =
-  with_official_client_runtime_file (fun path ->
-    let lane = Standalone_lane.Candle_appraiser in
-    let lane_id = Standalone_lane.to_id lane in
-    Alcotest.(check bool) "appraisal does not block startup when absent" true
-      (Standalone_lane.obligation lane = Standalone_lane.Optional);
-    Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-      ~lane ~slots:[ "openai.gpt" ] ()
-    |> lane_write_ok "configure Candle HTTP slot";
-    Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-      ~lane ~slot:"codex.codex" ()
-    |> lane_write_ok "append Candle CLI fallback";
-    Alcotest.(check (list string)) "appraisal order survives the save"
-      [ "openai.gpt"; "codex.codex" ] (exact_lane_slots path lane_id))
-;;
-
-(* An official client's append to an undeclared lane creates the lane with
-   that one slot, written under [slots] like any other. The default is no order,
-   so nothing answers the lane before. *)
-let test_a_cli_append_to_an_undeclared_lane_writes_slots () =
-  with_binding_table_file (fun path ->
-    write_file path (String.trim (read_file path) ^ "\n\n" ^ official_client_tables);
-    Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-      ~lane:Runtime.Board_attention ~slot:"codex.codex" ()
-    |> lane_write_ok "append to an undeclared lane";
-    Alcotest.(check (list string)) "the new lane declares the one slot"
-      [ "codex.codex" ] (exact_lane_slots path "board_attention_exact"))
-;;
-
-(* The lane editor writes the slot and the whole file is validated before it
-   is saved, so an official client whose account declares no seats is refused
-   there, naming the key to add, and the file stays as it was. *)
-let test_a_cli_append_whose_binding_declares_no_seats_is_refused () =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.concat "\n\n"
-         [ String.trim (read_file path); claude_code_tables () ]);
-    lane_write_refused "append an undeclared official client" ~path
-      ~names:[ "claude_cli.sonnet"; "max-concurrent" ]
-      (fun () ->
-         Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"claude_cli.sonnet" ()))
-;;
-
-(* The file order is the walk order, whatever the kinds, so moving a CLI slot
-   above an HTTP slot is a write the next load reads back in that order
-   (RFC exact-lane-walks-one-slot-list section 8). The floor is one slot. *)
-let test_moving_a_cli_slot_above_an_http_slot_persists () =
-  with_official_client_runtime_file
-    ~lane:
-      "[runtime.exact_output_lanes.board_attention_exact]\n\
-       slots = [\"openai.gpt\", \"codex.codex\", \"codex.mini\"]"
-    (fun path ->
-       Runtime.move_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"codex.codex"
-         ~move:Runtime.Move_slot_up ()
-       |> lane_write_ok "move a CLI slot above the HTTP slot";
-       Alcotest.(check (list string)) "the CLI slot now walks first"
-         [ "codex.codex"; "openai.gpt"; "codex.mini" ]
-         (exact_lane_slots path "board_attention_exact");
-       (match Runtime.load_list ~config_path:path with
-        | Ok _ -> ()
-        | Error failure ->
-          Alcotest.failf "the moved file must load: %s"
-            (Runtime_config_error.to_diagnostic_text ~config_path:path failure));
-       Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"openai.gpt" ()
-       |> lane_write_ok "drop the only HTTP slot";
-       Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"codex.mini" ()
-       |> lane_write_ok "drop a CLI slot";
-       Alcotest.(check (list string)) "one CLI slot remains"
-         [ "codex.codex" ] (exact_lane_slots path "board_attention_exact");
-       lane_write_refused "drop the lane's last slot" ~path
-         ~names:[ "codex.codex is the last slot of board_attention_exact" ]
-         (fun () ->
-            Runtime.drop_exact_output_lane_slot ~runtime_config_path:path
-              ~lane:Runtime.Board_attention ~slot:"codex.codex" ()))
-;;
-
-(* The editor writes an exact lane as its own table. A lane declared inline has
-   no header to write under, and a second table would declare it twice and fail
-   the file, so both writers refuse it. *)
-let test_an_inline_exact_lane_is_refused () =
-  with_runtime_file (fun path ->
-    write_file path
-      (String.trim runtime_config
-       ^ "\n\n[runtime.exact_output_lanes]\n\
-          board_attention_exact = { slots = [\"openai.small\"] }");
-    lane_write_refused "append to an inline lane" ~path
-      ~names:[ "board_attention_exact is not written as its own" ]
-      (fun () ->
-         Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slot:"openai.gpt" ());
-    lane_write_refused "set an inline lane" ~path
-      ~names:[ "board_attention_exact is not written as its own" ]
-      (fun () ->
-         Runtime.set_exact_output_lane_slots ~runtime_config_path:path
-           ~lane:Runtime.Board_attention ~slots:[ "openai.gpt" ] ()))
-;;
-
-let test_lane_candidates_reject_an_empty_ladder () =
-  with_binding_table_file (fun path ->
-    let before = Fs_compat.load_file path in
-    (match
-       set_runtime_lane_candidates
-         ~runtime_config_path:path
-         ~lane_id:"openai.gpt"
-         ~runtime_ids:[]
-         ()
-     with
-     | Ok _ -> Alcotest.fail "an empty candidate list must not be written"
-     | Error msg ->
-       Alcotest.(check bool)
-         "the refusal says a lane needs a candidate"
-         true
-         (string_contains msg "at least one candidate"));
-    Alcotest.(check string)
-      "runtime.toml is untouched by the refusal"
-      before
-      (Fs_compat.load_file path))
-;;
-
-let test_lane_candidates_reject_an_unknown_candidate () =
-  with_binding_table_file (fun path ->
-    let before = Fs_compat.load_file path in
-    (match
-       set_runtime_lane_candidates
-         ~runtime_config_path:path
-         ~lane_id:"openai.gpt"
-         ~runtime_ids:[ "openai.gpt"; "missing.runtime" ]
-         ()
-     with
-     | Ok _ -> Alcotest.fail "a candidate that resolves to nothing must not be written"
-     | Error msg ->
-       Alcotest.(check bool)
-         "the refusal names the id it could not find"
-         true
-         (string_contains msg "missing.runtime"));
-    Alcotest.(check string)
-      "runtime.toml is untouched by the refusal"
-      before
-      (Fs_compat.load_file path))
-;;
 
 let test_runtime_config_text_loads_runtime_toml () =
   with_runtime_file (fun path ->
@@ -5139,20 +3896,6 @@ let test_an_acp_client_with_declared_seats_answers_an_exact_lane () =
       (List.mem "muse_acp.ember" (Runtime.exact_output_cli_runtime_ids runtimes))
 ;;
 
-(* The lane editor appends an ACP client to the slots of a lane like any other. *)
-let test_an_acp_client_joins_the_end_of_a_slot_list () =
-  with_official_client_runtime_file
-    ~lane:(acp_client_tables
-           ^ "\n\n[runtime.exact_output_lanes.board_attention_exact]\nslots = [\"openai.gpt\"]")
-    (fun path ->
-       Runtime.append_exact_output_lane_slot ~runtime_config_path:path
-         ~lane:Runtime.Board_attention ~slot:"muse_acp.ember" ()
-       |> lane_write_ok "append an ACP client";
-       Alcotest.(check (list string)) "the ACP client joins the end of the list"
-         [ "openai.gpt"; "muse_acp.ember" ]
-         (exact_lane_slots path "board_attention_exact"))
-;;
-
 (* One official client account runs its client processes under one number,
    so its runtimes declare the same [max-concurrent] (RFC
    exact-lane-walks-one-slot-list section 3.6). Two numbers on one account
@@ -5316,19 +4059,6 @@ steps = [{ service = "openai", model = "gpt" }, { service = "openai", model = "s
   ^ model_tables
 ;;
 
-(* The same spare as a lane table, which the lane writers edit. *)
-let runtime_config_with_spare_lane =
-  {|
-[runtime]
-default = "runpod_mtp.qwen"
-spare = "reserve"
-
-[runtime.lanes.reserve]
-candidates = ["openai.gpt", "openai.small"]
-|}
-  ^ binding_tables
-;;
-
 (* A name no order has is refused when the file is read, and the refusal says
    which kind of id it is. *)
 let test_a_spare_naming_no_lane_is_refused () =
@@ -5351,58 +4081,6 @@ let test_a_spare_naming_no_lane_is_refused () =
       ; "verifier_exact", Spare_names_exact_lane
       ; "openai.gpt", Spare_names_runtime
       ]
-;;
-
-let spare_lane_now () =
-  match (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane with
-  | None -> Alcotest.fail "no spare lane is loaded"
-  | Some lane -> Runtime_lane.id lane, Runtime_lane.ordered_candidates lane
-;;
-
-let test_a_rename_carries_the_spare_too () =
-  with_runtime_text runtime_config_with_spare_lane (fun path ->
-    Alcotest.(check (pair string (list string)))
-      "the spare is the declared lane"
-      ("reserve", [ "openai.gpt"; "openai.small" ])
-      (spare_lane_now ());
-    Runtime.rename_runtime_lane ~runtime_config_path:path ~lane_id:"reserve"
-      ~new_lane_id:"overflow" ()
-    |> lane_write_ok "rename the spare's lane";
-    Alcotest.(check (pair string (list string)))
-      "the spare follows the lane"
-      ("overflow", [ "openai.gpt"; "openai.small" ])
-      (spare_lane_now ()))
-;;
-
-(* No assignment names [reserve]; the refusal names the spare that holds it. *)
-let test_the_lane_the_spare_names_is_not_removed () =
-  with_runtime_text runtime_config_with_spare_lane (fun path ->
-    lane_write_refused "remove the spare's lane" ~path ~names:[ "[runtime].spare" ] (fun () ->
-      Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"reserve" ()))
-;;
-
-(* The settings screen removes the spare with null and sets it back by name;
-   a write naming a runtime instead of an order is refused and changes nothing. *)
-let test_the_writer_sets_and_removes_the_spare () =
-  with_runtime_text (runtime_config_with_spare "reserve") (fun path ->
-    let write lane_id = Runtime.set_runtime_spare ~runtime_config_path:path ~lane_id () in
-    (match write None with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.failf "remove the spare: %s" detail);
-    Alcotest.(check bool) "no spare is loaded" true
-      (Option.is_none (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane);
-    (match write (Some "openai.gpt") with
-     | Ok _ -> Alcotest.fail "a runtime id was saved as the spare"
-     | Error _ -> ());
-    Alcotest.(check bool) "the refused write left no spare" true
-      (Option.is_none (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane);
-    (match write (Some "reserve") with
-     | Ok _ -> ()
-     | Error detail -> Alcotest.failf "set the spare: %s" detail);
-    Alcotest.(check (pair string (list string)))
-      "the spare is the named order again"
-      ("reserve", [ "openai.gpt"; "openai.small" ])
-      (spare_lane_now ()))
 ;;
 
 let () =
@@ -5485,42 +4163,9 @@ let () =
         ; test_case "deleted Keeper's endpoint stays unless it was its alone" `Quick
             test_deleted_keeper_endpoint_stays_unless_the_registry_says_it_was_its_alone
         ; Alcotest.test_case
-            "concurrent assignment CAS admits exactly one writer"
-            `Quick
-            test_runtime_assignment_cas_admits_exactly_one_concurrent_writer
-        ; Alcotest.test_case
             "missing runtime config has a typed revision state"
             `Quick
             test_missing_runtime_config_is_typed_without_fabricated_revision
-        ; Alcotest.test_case
-            "runtime assignment release warning reaches commit receipt"
-            `Quick
-            test_runtime_assignment_release_warning_reaches_commit_receipt
-        ; Alcotest.test_case
-            "dashboard runtime route writer updates default"
-            `Quick
-            test_runtime_route_writer_updates_default
-        ; Alcotest.test_case "first-run HTTP runtime owns supporting lanes" `Quick
-            test_first_run_runtime_binds_supporting_lanes
-        ; Alcotest.test_case "text edits are what the writers commit" `Quick
-            test_text_edits_are_what_the_writers_commit
-        ; Alcotest.test_case "the first-run text is what its writer commits" `Quick
-            test_the_first_run_text_is_what_its_writer_commits
-        ; Alcotest.test_case "first run writes the exact deadline on a provider without one" `Quick
-            test_first_run_writes_the_exact_deadline_on_a_provider_without_one
-        ; Alcotest.test_case "first-run fallback ordering and atomic preservation" `Quick
-            test_first_run_fallback_order_and_preservation
-        ; Alcotest.test_case "first run preserves Keeper assignments" `Quick
-            test_first_run_preserves_keeper_assignments
-        ; Alcotest.test_case "first-run CLI runtime owns supporting lanes" `Quick
-            test_first_run_cli_runtime_binds_supporting_lanes
-        ; Alcotest.test_case
-            "first run writes an official client without declared seats into no slot" `Quick
-            test_first_run_writes_an_official_client_without_declared_seats_into_no_slot
-        ; Alcotest.test_case
-            "unknown default route is rejected before runtime.toml write"
-            `Quick
-            test_runtime_route_writer_rejects_unknown_default_without_write
         ; Alcotest.test_case
             "dashboard raw runtime.toml load returns full source"
             `Quick
@@ -5688,16 +4333,8 @@ let () =
             `Quick
             test_historical_qwen36_context_overflow_fixture_replays_provider_cap
         ] )
-    ; ( "lane candidate writer"
+    ; ( "lanes and accounts"
       , [ Alcotest.test_case
-            "a picked lane gets its own table"
-            `Quick
-            test_lane_candidates_create_the_lane_table
-        ; Alcotest.test_case
-            "a created lane is assigned, then removed once no keeper names it"
-            `Quick
-            test_a_created_lane_is_assigned_then_removed
-        ; Alcotest.test_case
             "a lane walks without a candidate the operator turned off"
             `Quick
             test_a_lane_walks_without_a_turned_off_candidate
@@ -5706,93 +4343,13 @@ let () =
             `Quick
             test_a_lane_of_turned_off_candidates_only_is_refused
         ; Alcotest.test_case
-            "a lane the default walks is not removed"
-            `Quick
-            test_a_lane_the_default_walks_is_not_removed
-        ; Alcotest.test_case
-            "a new lane under a runtime id is refused"
-            `Quick
-            test_a_new_lane_under_a_runtime_id_is_declared
-        ; Alcotest.test_case
-            "a lane is not created under an inline runtime table"
-            `Quick
-            test_a_lane_is_not_created_under_an_inline_runtime_table
-        ; Alcotest.test_case
-            "an inline lane is not reported removed"
-            `Quick
-            test_an_inline_lane_is_not_reported_removed
-        ; Alcotest.test_case
-            "an inline exact lane with a multiline-string lookalike is refused"
-            `Quick
-            test_an_inline_exact_lane_with_multiline_string_lookalike_is_refused
-        ; Alcotest.test_case
-            "a verifier slot naming a lane is refused"
-            `Quick
-            test_a_verifier_slot_naming_a_lane_is_refused
-        ; Alcotest.test_case
-            "an exact slot append keeps the declared order"
-            `Quick
-            test_an_exact_slot_append_keeps_the_declared_order
-        ; Alcotest.test_case
-            "a waiting exact append reads the preceding writer's declaration"
-            `Quick
-            test_an_exact_slot_append_reads_after_lock_admission
-        ; Alcotest.test_case
-            "a rename carries the references with it"
-            `Quick
-            test_a_rename_carries_the_references_with_it
-        ; Alcotest.test_case
-            "a rename refuses a name in use and an absent table"
-            `Quick
-            test_a_rename_refuses_a_name_in_use_and_an_absent_table
-        ; Alcotest.test_case
-            "a rename carries the default route too"
-            `Quick
-            test_a_rename_carries_the_default_route_too
-        ; Alcotest.test_case
             "the default names an order"
             `Quick
             test_the_default_names_an_order
         ; Alcotest.test_case
-            "the lane the default names is not removed"
-            `Quick
-            test_the_lane_the_default_names_is_not_removed
-        ; Alcotest.test_case
-            "an exact slot drop and move read the declaration"
-            `Quick
-            test_an_exact_slot_drop_and_move_read_the_declaration
-        ; Alcotest.test_case "replace and promote preserve other declared candidates"
-            `Quick test_exact_candidate_replacement_and_first_preserve_other_slots
-        ; Alcotest.test_case
-            "an exact append puts either kind at the end"
-            `Quick
-            test_an_exact_append_puts_either_kind_at_the_end
-        ; Alcotest.test_case
-            "an exact replacement may cross kinds" `Quick
-            test_an_exact_replacement_may_cross_kinds
-        ; Alcotest.test_case
             "multiple official client accounts stay distinct"
             `Quick
             test_multiple_official_client_accounts_are_distinct_runtimes
-        ; Alcotest.test_case
-            "Candle appraisal is explicitly configured with both transports"
-            `Quick
-            test_candle_appraiser_is_explicitly_configured_with_both_transports
-        ; Alcotest.test_case
-            "a CLI append to an undeclared lane writes slots"
-            `Quick
-            test_a_cli_append_to_an_undeclared_lane_writes_slots
-        ; Alcotest.test_case
-            "a CLI append whose binding declares no seats is refused" `Quick
-            test_a_cli_append_whose_binding_declares_no_seats_is_refused
-        ; Alcotest.test_case
-            "moving a CLI slot above an HTTP slot persists"
-            `Quick
-            test_moving_a_cli_slot_above_an_http_slot_persists
-        ; Alcotest.test_case
-            "an inline exact lane is refused"
-            `Quick
-            test_an_inline_exact_lane_is_refused
         ; Alcotest.test_case
             "a verifier slot naming a lane is refused at load"
             `Quick
@@ -5817,9 +4374,6 @@ let () =
             "an ACP client with declared seats answers an exact lane" `Quick
             test_an_acp_client_with_declared_seats_answers_an_exact_lane
         ; Alcotest.test_case
-            "an ACP client joins the end of a slot list" `Quick
-            test_an_acp_client_joins_the_end_of_a_slot_list
-        ; Alcotest.test_case
             "official client runtimes of one account declaring two numbers are refused"
             `Quick
             test_official_client_runtimes_of_one_account_declaring_two_numbers_are_refused
@@ -5834,26 +4388,6 @@ let () =
             "a librarian_memory table must declare its reserve"
             `Quick
             test_a_librarian_memory_table_must_declare_its_reserve
-        ; Alcotest.test_case
-            "a second write replaces the ladder"
-            `Quick
-            test_lane_candidates_replace_rather_than_append
-        ; Alcotest.test_case
-            "a stale lane source revision cannot replace another write"
-            `Quick
-            test_lane_set_revision_refuses_an_intervening_write
-        ; Alcotest.test_case
-            "an exact-output lane writes its walk order"
-            `Quick
-            test_exact_lane_slots_writer
-        ; Alcotest.test_case
-            "an empty ladder is refused"
-            `Quick
-            test_lane_candidates_reject_an_empty_ladder
-        ; Alcotest.test_case
-            "an unresolvable candidate is refused"
-            `Quick
-            test_lane_candidates_reject_an_unknown_candidate
         ] )
     ; ( "materialize-failure diagnostics"
       , [ Alcotest.test_case
@@ -5901,12 +4435,6 @@ let () =
             "a spare naming no conversation lane is refused at load"
             `Quick
             test_a_spare_naming_no_lane_is_refused
-        ; Alcotest.test_case "a lane rename carries the spare" `Quick
-            test_a_rename_carries_the_spare_too
-        ; Alcotest.test_case "the lane the spare names is not removed" `Quick
-            test_the_lane_the_spare_names_is_not_removed
-        ; Alcotest.test_case "the writer sets and removes the spare" `Quick
-            test_the_writer_sets_and_removes_the_spare
         ] )
     ]
 ;;

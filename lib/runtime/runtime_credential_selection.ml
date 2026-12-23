@@ -49,15 +49,6 @@ let select_env key =
     candidates
   |> Option.value ~default:(key, "")
 
-let current_quota_scope ~provider_id credential =
-  let reference =
-    match credential with
-    | Some (Runtime_schema.Env key) ->
-      Some (Runtime_schema.Env (fst (select_env key)))
-    | Some (Runtime_schema.File _ | Runtime_schema.Inline _) | None -> credential
-  in
-  Runtime_quota_window.scope_of_credential ~provider_id reference
-
 let materialize ~provider_id ~requires_api_key ~credential =
   let complete ?unread api_key requirement reference =
     {api_key=Llm_provider.Secret.of_string api_key;admission={provider_id;requirement;unread;

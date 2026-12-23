@@ -304,9 +304,5 @@ val scope_of_acp_driver : driver:Runtime_acp_client.driver -> scope
     at materialization, or the client's default directory under HOME is used.
     A missing or non-absolute home is rejected before execution. *)
 
-val scope_of_provider_row : provider_id:string -> scope
-(** Fallback quota scope for an ACP provider row with no declared driver: the
-    row id, never a driver name that happens to collide with one. *)
-
 val reset_for_testing : unit -> unit
 (** Drop every remembered window.  Test-only. *)

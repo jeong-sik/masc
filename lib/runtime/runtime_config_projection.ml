@@ -63,14 +63,6 @@ type keeper_assignment_revision =
       ; assignment : keeper_assignment_state
       }
 
-type keeper_assignment_cas_error =
-  | Assignment_revision_conflict of keeper_assignment_revision
-  | Assignment_io_error of string
-
-type lane_set_error =
-  | Lane_set_revision_conflict of { expected : string; observed : string }
-  | Lane_set_invalid of string
-
 type keeper_assignment_write =
   | Assignment_unchanged of keeper_assignment_revision
   | Assignment_committed of
@@ -111,13 +103,6 @@ type 'a config_lock_receipt =
   }
 
 let config_source_revision_to_string (Config_source_revision revision) = revision
-let lane_set_error_to_string = function
-  | Lane_set_revision_conflict { expected; observed } ->
-    Printf.sprintf
-      "runtime.toml changed since the lane candidates were read (expected %s, observed %s); reload before editing"
-      expected observed
-  | Lane_set_invalid detail -> detail
-;;
 let config_commit_order_to_string (Config_commit_order order) = Int64.to_string order
 let compare_config_commit_order (Config_commit_order left) (Config_commit_order right) =
   Int64.compare left right

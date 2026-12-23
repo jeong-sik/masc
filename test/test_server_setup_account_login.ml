@@ -29,7 +29,8 @@ let request router ~headers ~method_ ~path ~body =
     match String.split_on_char ' ' (Buffer.contents output) with
     | _ :: code :: _ -> code | _ -> fail "missing HTTP status")
 
-(* A workspace that declares Claude Code and no other client. *)
+(* A workspace that declares an account of Claude Code and one of Antigravity,
+   and none of another client. *)
 let declared_toml = {|[runtime]
 default = "main"
 
@@ -37,6 +38,11 @@ default = "main"
 display-name = "Claude Code"
 protocol = "claude-code"
 command = "claude"
+
+[providers.agy]
+protocol = "acp"
+driver = "antigravity"
+command = "agy"
 
 [runtime.orders.main]
 steps = [{ service = "claude-code", model = "claude-sonnet-5" }]
@@ -78,59 +84,46 @@ let boundaries () = Eio_main.run (fun env ->
         List.iter (fun body -> check string "admin malformed login refused" "400"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
           ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
-           {|{"integration_id":"codex","expected_scope_id":null}|};
-           {|{"integration_id":"codex","expected_scope_id":""}|};
-           {|{"integration_id":"codex","expected_scope_id":" x "}|};
-           {|{"integration_id":"codex","expected_scope_id":"a","expected_scope_id":"b"}|};
            {|{"integration_id":"codex","cli-path":"arbitrary"}|};
            {|{"integration_id":"codex","integration_id":"claude"}|};
            {|{"integration_id":"codex","account_ref":"bad"}|};
-           {|{"integration_id":"antigravity_acp","terminal_size":{"rows":0,"columns":120}}|};
-           {|{"integration_id":"antigravity_acp","terminal_size":{"rows":40,"columns":65536}}|};
-           {|{"integration_id":"antigravity_acp","terminal_size":{"rows":300,"columns":300}}|};
-           {|{"integration_id":"antigravity_acp","terminal_size":{"rows":132,"columns":500}}|};
-           {|{"integration_id":"antigravity_acp","terminal_size":{"rows":40,"rows":41}}|}];
+           {|{"integration_id":"agy","terminal_size":{"rows":0,"columns":120}}|};
+           {|{"integration_id":"agy","terminal_size":{"rows":40,"columns":65536}}|};
+           {|{"integration_id":"agy","terminal_size":{"rows":300,"columns":300}}|};
+           {|{"integration_id":"agy","terminal_size":{"rows":132,"columns":500}}|};
+           {|{"integration_id":"agy","terminal_size":{"rows":40,"rows":41}}|}];
         check string "invalid recovery reference refused" "404"
           (request router ~headers:admin_get ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:"");
-        (* An operator logs in to a client the workspace has not declared yet,
-           and to Antigravity. The login gets past the choice of client and
-           stops where it would start one: this process has no environment to
-           start it in, the one reason a start answers 503. A person's login of
-           either is refused before that, with 400. *)
         let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:base) "config" in
         Fs_compat.mkdir_p config;
         Out_channel.with_open_bin (Filename.concat config Config_dir_resolver.runtime_toml_filename)
           (fun out -> output_string out declared_toml);
+        (* A login that gets past the choice of account stops where it would
+           start the client: this process has no environment to start it in,
+           the one reason a start answers 503. *)
         check bool "no environment to start a client in" true (Option.is_none (Eio_context.get_env_opt ()));
-        List.iter (fun integration ->
-          check string ("an operator's login of " ^ integration) "503"
-            (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-               ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
-          ["codex"; "antigravity_acp"];
-        (* The declared Claude Code provider names no account-home: it runs on
-           the sign-in of the server's user, which a login here does not
-           change. *)
-        check string "an operator's login of a provider without an account-home" "400"
-          (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-             ~body:{|{"integration_id":"claude_code"}|});
         List.iter (fun (label, body, status) ->
           check string label status
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body))
-          [ "a new account of a service", {|{"service":"claude-code"}|}, "503";
+          [ "a declared account", {|{"integration_id":"agy"}|}, "503";
+            "an account runtime.toml does not declare", {|{"integration_id":"codex"}|}, "400";
+            (* It runs on the sign-in of the server's user, which a login here
+               does not change. *)
+            "a declared account without an account-home", {|{"integration_id":"claude_code"}|}, "400";
+            "a new account of a service", {|{"service":"claude-code"}|}, "503";
+            "a new account of a service that has none", {|{"service":"codex"}|}, "503";
             "a service a person signs in to at a terminal", {|{"service":"muse_code"}|}, "400";
             "a service that takes a key", {|{"service":"deepseek"}|}, "400";
-            "a service and a row at once",
-            {|{"service":"claude-code","integration_id":"claude_code"}|}, "400";
-            "a new account of an account",
-            {|{"service":"claude-code","expected_scope_id":"a"}|}, "400" ];
+            "a service and an account at once",
+            {|{"service":"claude-code","integration_id":"claude_code"}|}, "400" ];
         check string "valid terminal size reaches the operator login start" "503"
           (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-             ~body:{|{"integration_id":"antigravity_acp","terminal_size":{"columns":120,"rows":40}}|});
+             ~body:{|{"integration_id":"agy","terminal_size":{"columns":120,"rows":40}}|});
         List.iter (fun (rows, columns) ->
           let tui_body =
             Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
-              ~integration_id:"antigravity_acp" ~terminal_size:(rows, columns) ()
+              ~integration_id:"agy" ~terminal_size:(rows, columns) ()
             |> Yojson.Safe.to_string
           in
           check string
@@ -138,44 +131,7 @@ let boundaries () = Eio_main.run (fun env ->
             "503"
             (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
                ~body:tui_body))
-          [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ];
-        let runtime_file = Filename.concat config Config_dir_resolver.runtime_toml_filename in
-        let declare path =
-          Out_channel.with_open_bin runtime_file (fun out ->
-            Printf.fprintf out {|%s
-[providers.art]
-protocol = "acp"
-driver = "antigravity"
-command = "agy"
-[providers.art.credentials]
-type = "file"
-path = %S
-[runtime.orders.art]
-steps = [{ service = "antigravity", model = "claude-sonnet-5" }]
-[runtime.services.antigravity.models.claude-sonnet-5]
-max-context = 1000000
-|} declared_toml path) in
-        let scope path = Runtime_quota_window.(scope_id (scope_of_key_file path)) in
-        let start id expected_scope_id =
-          let body =
-            Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
-              ~integration_id:id ~expected_scope_id () |> Yojson.Safe.to_string
-          in
-          request router ~headers:admin_post ~method_:"POST"
-            ~path:"/api/v1/setup/host-accounts/login" ~body in
-        let private_file = Filename.concat base "selected-file" in
-        declare private_file;
-        check string "a matching scope does not authorize an unrelated store" "400"
-          (start "art" (scope private_file));
-        let host = Filename.concat (Sys.getenv "HOME")
-          ".gemini/antigravity-cli/antigravity-oauth-token" in
-        declare host;
-        check string "same provider and binding now point at a different account" "409"
-          (start "art" (scope private_file));
-        check string "a matching account reaches the client start" "503"
-          (start "art" (scope host));
-        check string "a launcher cannot consume an existing account selection" "409"
-          (start "codex" (scope private_file))))))
+          [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ]))))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]
@@ -257,11 +213,11 @@ max-context = 1000000
   | Ok config -> config
   | Error _ -> fail "valid config must parse"
 
-(* The account a login signs in to follows the row it starts from. Before
-   this, an operator's login through a declared provider made a new home every
-   time, so the provider's own account was never signed in again and the home
-   was left to no provider (2026-12-19: 15 Claude Code and 16 Codex homes). *)
-let a_login_signs_in_to_the_account_of_its_row () =
+(* An operator's login on a declared account signs in to the home that account
+   states. A home made for it instead would be left to no provider, and the
+   account itself never signed in again (2026-12-19: 15 Claude Code and 16
+   Codex homes). *)
+let a_login_signs_in_to_the_account_it_names () =
   let cfg = login_rows () in
   let module Client = Runtime_setup_login_client in
   let shown = function
@@ -272,20 +228,16 @@ let a_login_signs_in_to_the_account_of_its_row () =
   let operator = Server_setup_account_login.Operator { actor = "admin" } in
   let account_of config subject client =
     shown (Server_setup_account_login.For_testing.account_of operator config subject client) in
-  let account integration_id client =
-    account_of cfg (Row { integration_id; expected_scope_id = None }) client in
-  check string "a declared provider signs in to its own home" "declared /srv/accounts/claude-a"
+  let account id client = account_of cfg (Account id) client in
+  check string "a declared account signs in to its own home" "declared /srv/accounts/claude-a"
     (account "claude_code_a" Client.Claude);
-  check string "a provider without a home is refused" "refused"
+  check string "one without a home is refused" "refused"
     (account "claude_code_ambient" Client.Claude);
-  check string "a client row makes a new account" "new home"
-    (account "claude-code" Client.Claude);
-  check string "a declared Codex provider signs in to its own home" "declared /srv/accounts/codex-b"
+  check string "a declared Codex account signs in to its own home" "declared /srv/accounts/codex-b"
     (account "codex_b" Client.Codex);
-  check string "the Codex client row makes a new account" "new home"
-    (account "codex" Client.Codex);
-  check string "an ACP provider signs in to the host store" "host store"
+  check string "an ACP account signs in to the host store" "host store"
     (account "vibe_acp" Client.Mistral_vibe);
+  check string "a name no account has is refused" "refused" (account "codex" Client.Codex);
   (* The first account of a service has the name of the service. *)
   let named_as_its_service =
     match Runtime_toml.parse_string {|
@@ -297,17 +249,14 @@ account-home = "/srv/accounts/codex"
     | Ok config -> config
     | Error _ -> fail "valid config must parse" in
   check string "the account of that name signs in to its own home" "declared /srv/accounts/codex"
-    (account_of named_as_its_service
-       (Row { integration_id = "codex"; expected_scope_id = None }) Client.Codex);
+    (account_of named_as_its_service (Account "codex") Client.Codex);
   check string "another account of the service makes a new one" "new home"
     (account_of named_as_its_service (New_account Codex) Client.Codex);
   (* An ACP client keeps one login, and another would take its place. *)
   check string "the first account of an ACP client" "host store"
     (account_of named_as_its_service (New_account (Acp Mistral_vibe)) Client.Mistral_vibe);
   check string "another one is refused before anybody signs in" "refused"
-    (account_of cfg (New_account (Acp Mistral_vibe)) Client.Mistral_vibe);
-  check string "and so is a row that no provider declares" "refused"
-    (account "mistral-vibe" Client.Mistral_vibe)
+    (account_of cfg (New_account (Acp Mistral_vibe)) Client.Mistral_vibe)
 
 (* A login replaces the refused credential. It says nothing about the
    account's credits, so that refusal stays until a call is answered. *)
@@ -315,54 +264,25 @@ let a_confirmed_login_ends_the_refusal_of_the_replaced_credential () =
   let module Quota = Runtime_quota_window in
   let module Refusal = Runtime_credential_refusal in
   let module Client = Runtime_setup_login_client in
-  let cfg = login_rows () in
-  let scope = Quota.scope_of_claude_code_home (Some "/srv/accounts/claude-a") in
+  let home = "/srv/accounts/claude-a" in
+  let scope = Quota.scope_of_claude_code_home (Some home) in
   let refused_at = 1_000. in
   Quota.note_observed_exhausted_at ~scope ~source:Quota.Payment_refused ~now:refused_at;
   Refusal.note_refused ~scope ~at:refused_at Refusal.Credential_rejected;
-  let sign_in ?(asked_at = refused_at +. 1.) integration_id observed =
-    Server_setup_account_login.For_testing.note_signed_in
-      (Server_setup_account_login.Operator { actor = "admin" }) cfg
-      (Row { integration_id; expected_scope_id = None }) ~asked_at observed in
+  let sign_in ?(asked_at = refused_at +. 1.) account observed =
+    Server_setup_account_login.For_testing.note_signed_in Client.Claude account ~asked_at observed in
   let credential_refused label expected =
     check bool label expected (Option.is_some (Refusal.held_for_person ~scope)) in
-  sign_in "claude-code" Client.Authenticated;
-  credential_refused "a client row makes another account" true;
-  sign_in "claude_code_a" Client.Login_completed;
+  sign_in Client.New_home Client.Authenticated;
+  credential_refused "a login of another account" true;
+  sign_in (Client.Declared_home home) Client.Login_completed;
   credential_refused "a login no client confirmed" true;
-  sign_in ~asked_at:(refused_at -. 1.) "claude_code_a" Client.Authenticated;
+  sign_in ~asked_at:(refused_at -. 1.) (Client.Declared_home home) Client.Authenticated;
   credential_refused "a refusal from after the client was asked" true;
-  sign_in "claude_code_a" Client.Authenticated;
-  credential_refused "the provider's own row" false;
+  sign_in (Client.Declared_home home) Client.Authenticated;
+  credential_refused "a login on the account itself" false;
   check bool "its credits stay refused" true
     ((Quota.read ~scope ~now:refused_at).Quota.unanswered <> [])
-
-(* The add route takes a login as a sign-in only when the client reported the
-   account authenticated and the registry holds its home: a reference alone,
-   or a login that did not finish, adds nothing. *)
-let only_a_signed_in_login_adds_an_account () =
-  let module Receipt = Runtime_setup_login_receipt in
-  let reference = match Runtime_setup_accounts.reference_of_string (Auth.generate_token ()) with
-    | Ok reference -> reference
-    | Error _ -> fail "a generated token is a reference" in
-  let verdict status account =
-    match Server_setup_account_addition.For_testing.signed_in_reference
-            { Receipt.login_id = "login-1"; integration_id = "claude-code"; account; status } with
-    | Ok (_ : Runtime_setup_accounts.reference) -> "adds"
-    | Error (`Bad_request, (_ : string)) -> "400"
-    | Error (`Conflict, (_ : string)) -> "409"
-    | Error (other, (_ : string)) -> Httpun.Status.to_string other in
-  let authenticated = Receipt.Complete Runtime_setup_login_client.Authenticated in
-  check string "signed in, with the home in the registry" "adds"
-    (verdict authenticated (Receipt.Published reference));
-  check (list string) "signed in, with no registry home"
-    [ "400"; "400"; "400" ]
-    (List.map (verdict authenticated) [ Receipt.Unselected; Receipt.Linked; Receipt.Keyring_host ]);
-  check (list string) "not signed in, even with a reference"
-    [ "409"; "409"; "409"; "409"; "409" ]
-    (List.map (fun status -> verdict status (Receipt.Published reference))
-       [ Receipt.Complete Runtime_setup_login_client.Login_completed; Receipt.Running; Receipt.Failed;
-         Receipt.Cancelled; Receipt.Interrupted ])
 
 let auth_hint_sse_frames () =
   let hints : Runtime_setup_login_session.auth_hint list =
@@ -396,10 +316,8 @@ let auth_hint_sse_frames () =
 let () = run "setup-account-login-routes" [
   "boundaries", [test_case "admin and request boundaries" `Quick boundaries];
   "acp_refusals", [test_case "client-specific host-keyring refusal messages" `Quick acp_person_refusals];
-  "row_account", [test_case "a login signs in to the account of its row" `Quick
-    a_login_signs_in_to_the_account_of_its_row;
+  "account", [test_case "a login signs in to the account it names" `Quick
+    a_login_signs_in_to_the_account_it_names;
     test_case "it ends the refusal of the credential it replaced" `Quick
       a_confirmed_login_ends_the_refusal_of_the_replaced_credential];
-  "account_addition", [test_case "only a signed-in login adds an account" `Quick
-    only_a_signed_in_login_adds_an_account];
   "auth_hints", [test_case "opt-in typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]

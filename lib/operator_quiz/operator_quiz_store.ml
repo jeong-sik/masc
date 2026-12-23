@@ -176,10 +176,6 @@ let material store (session : Session.t) ~history =
       else go out checked older in
   go [] 0 (List.rev reads)
 
-let newer_half records =
-  let dropped = List.length records / 2 in
-  List.filteri (fun index _ -> index >= dropped) records
-
 let request_author store (session : Session.t) ~history ~scope records =
   let request_id = Bodies.author_request_id session in
   let rec go records =
@@ -190,9 +186,9 @@ let request_author store (session : Session.t) ~history ~scope records =
                                    digest = key };
            Event.Author_context_recorded { session_id = session.session_id; request_id; history_scope = scope } ]
     else
-      match records with
-      | _ :: _ :: _ -> go (newer_half records)
-      | [] | [ _ ] ->
+      match Quiz_course_laws.smaller records with
+      | Some newer -> go newer
+      | None ->
         (* With no record left to drop, the history alone is too large;
            halving an empty material would never end. *)
         Ok [ Event.Session_failed { session_id = session.session_id;

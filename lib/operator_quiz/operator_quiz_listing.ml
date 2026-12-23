@@ -2,6 +2,7 @@ module Event = Operator_quiz_event
 module Session = Operator_quiz_session
 module Store = Operator_quiz_store
 module Request = Addon_records.Request
+module Course = Quiz_course_laws
 
 type t =
   | Read of { session : Session.t; request : Request.t }
@@ -52,29 +53,19 @@ let resolve store sessions = function
     let body = Operator_quiz_bodies.ask ~ask_id session.posed in
     Ok (Some (Ask { session; ask_id; body }))
 
-let writing (session : Session.t) =
-  match session.state with
-  | Session.Writing ->
-    (match last session.requests with
-     | Some requested -> Some (Pending_author (session, requested))
-     | None -> Some (Next_read session))
-  | Session.Asked | Session.Answered _ | Session.Failed _ | Session.Superseded _ -> None
-
-let grades (session : Session.t) =
-  match session.state with
-  | Session.Answered _ ->
-    List.filter_map (fun (posed : Event.Posed.t) ->
-        Option.map (fun requested -> Pending_grade requested)
-          (Session.outstanding_grade session posed.question_id)) session.posed
-  | Session.Writing | Session.Asked | Session.Failed _ | Session.Superseded _ -> []
-
-let open_ask (session : Session.t) =
-  match session.state with
-  | Session.Asked -> Option.map (fun id -> Open_ask (session, id)) (Session.ask_id session)
-  | Session.Writing | Session.Answered _ | Session.Failed _ | Session.Superseded _ -> None
-
 let pending sessions =
-  List.filter_map writing sessions @ List.concat_map grades sessions @ List.filter_map open_ask sessions
+  let wanted (session : Session.t) = Course.wanted session.state (last session.requests) in
+  List.concat_map (fun ((session : Session.t), want) ->
+      match want with
+      | Course.The_next_record -> [ Next_read session ]
+      | Course.The_questions requested -> [ Pending_author (session, requested) ]
+      | Course.The_grades ->
+        List.filter_map (fun (posed : Event.Posed.t) ->
+            Option.map (fun requested -> Pending_grade requested)
+              (Session.outstanding_grade session posed.question_id)) session.posed
+      | Course.The_answer ->
+        Option.to_list (Option.map (fun ask_id -> Open_ask (session, ask_id)) (Session.ask_id session)))
+    (Course.in_order wanted sessions)
 
 let find store sessions ~request_id =
   let requests = pending sessions in

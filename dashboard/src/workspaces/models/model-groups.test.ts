@@ -3,6 +3,7 @@ import { makeAccount, makeOffer, makeService, makeSettings } from '../../test-su
 import type { ListedModel } from './connect/listed-models'
 import type { Listings } from './listings'
 import { groupsFor, type ModelRow } from './model-groups'
+import { foundApart, withModel } from './step-draft'
 
 const model = (name: string, over: Partial<ListedModel> = {}): ListedModel =>
   ({ model: name, window: 200_000, takesTools: true, takesImages: null, efforts: null, thinkingSwitch: false, ...over })
@@ -21,4 +22,21 @@ it('lists a model once that two accounts have, with both of them and the size ei
 
 it('takes the size of a model its service lists without one from the account that says it', () => {
   expect(rows(heard([model('unsized', { window: 262_144 })])).filter((row) => row.model === 'unsized')).toMatchObject([{ window: 262_144, listed: { window: 262_144 } }])
+})
+
+it('tells an account whose models are left out of the list from one that has no other', () => {
+  const plain = makeSettings({ services: [makeService('box', accounts, { kind: 'API', offers: [makeOffer('sol'), makeOffer('mute', { takesTools: false })] })] })
+  const says = (name: string) => groupsFor(plain, heard([model(name)]), '', ['order']).find((group) => group.id === '+a')?.note
+  expect(says('sol')).toBeTruthy()
+  expect(says('mute')).toBeTruthy()
+  expect(says('mute')).not.toBe(says('sol'))
+})
+
+it('knows of a model found on an account whether the step calls that account', () => {
+  const aside = makeSettings({ services: [makeService('box', [makeAccount('a', 0), makeAccount('b', null)], { kind: 'API' })] })
+  const found = (...foundOn: readonly string[]) => withModel(aside, null, { service: 'box', model: 'nova', listed: model('nova'), foundOn })
+  expect(foundApart(aside, found('b'))).toBe('calls_none')
+  expect(foundApart(aside, { ...found('b'), accounts: ['b'] })).toBeNull()
+  expect(foundApart(aside, { ...found('b'), accounts: ['a', 'b'] })).toBe('calls_others')
+  expect(foundApart(aside, found('a', 'b'))).toBeNull()
 })

@@ -10,7 +10,6 @@ import { say } from './words'
 
 /** What the press is called, `null` for an account that nothing on this screen can let in. */
 export function wayInWords(service: ModelService, account: ModelAccount): string | null {
-  if (account.billing === 'LOCAL') return null
   switch (wayBackIn(service, account).kind) {
     case 'login':
     case 'terminal':
@@ -25,7 +24,7 @@ export function wayInWords(service: ModelService, account: ModelAccount): string
 export function WayIn({ service, account, onGo }: { readonly service: ModelService; readonly account: ModelAccount; readonly onGo: () => void }) {
   const { mayChange } = useModels()
   const words = wayInWords(service, account)
-  if (words === null) return account.billing !== 'LOCAL' && html`<${ProgramKey} />`
+  if (words === null) return html`<${ProgramKey} />`
   return mayChange && html`
     <button
       type="button" className="btn-ghost btn-sm"

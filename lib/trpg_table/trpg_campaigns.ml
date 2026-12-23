@@ -19,9 +19,11 @@ type t = {
   folder : string;
   played : (int, played) Hashtbl.t;
   closed : (int, closed) Hashtbl.t;
+  mutable replayed : (int * Trpg_log.t) option;
 }
 
-let create folder = { folder = Filename.concat folder "campaigns"; played = Hashtbl.create 4; closed = Hashtbl.create 16 }
+let create folder = { folder = Filename.concat folder "campaigns"; played = Hashtbl.create 4; closed = Hashtbl.create 16;
+                      replayed = None }
 let campaign_folder campaigns number = Filename.concat campaigns.folder (string_of_int number)
 let log_path campaigns number = Trpg_log.path (Trpg_log.create (campaign_folder campaigns number))
 
@@ -140,10 +142,24 @@ let tallies campaigns current =
   | None -> Ok []
   | Some table ->
     let last = Laws.number current.state in
-    let earlier = List.filter (fun number -> number > last - Tally.shown) (numbers_below last) in
     let* earlier = Masc_result_list.map (fun number ->
-        Result.map (fun closed -> closed.tally) (close campaigns number)) (List.rev earlier) in
+        Result.map (fun closed -> closed.tally) (close campaigns number)) (List.rev (numbers_below last)) in
     Ok (Tally.of_table last table :: earlier)
+
+let lines campaigns current = match Laws.number current.state with
+  | 0 -> []
+  | number -> (played campaigns number).lines
+
+(* An ended campaign gains only the pictures of its last scenes. Its log is
+   kept while it is read again, so that a line is decoded once. *)
+let ended_lines campaigns number =
+  let log = match campaigns.replayed with
+    | Some (kept, log) when Int.equal kept number -> log
+    | Some _ | None ->
+      let log = Trpg_log.create (campaign_folder campaigns number) in
+      campaigns.replayed <- Some (number, log);
+      log in
+  Trpg_log.read log
 
 let last_log campaigns current = match Laws.number current.state with
   | 0 -> None

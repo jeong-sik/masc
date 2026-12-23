@@ -42,6 +42,18 @@ val shown : t -> (shown, [> Addon_records.Log.error ]) result
 val export : t -> int option -> (string option, [> error ]) result
 (** The log file of this campaign, or of the last one. [None] before the first. *)
 
+(** {1 The screen} *)
+
+type screened = private {
+  table : shown;
+  campaigns : Trpg_tally.t list;  (** Every one, newest first. *)
+  lines : Trpg_log.line list;  (** Of the last campaign. *)
+}
+
+val screened : t -> (screened, [> Addon_records.Log.error ]) result
+val ended_lines : t -> int -> (Trpg_log.line list, [> Addon_records.Log.error ]) result
+(** Of a campaign below the last one. *)
+
 (** {1 Writing}
 
     [Ok] holds the write and the table after it, and nothing is on disk yet. *)

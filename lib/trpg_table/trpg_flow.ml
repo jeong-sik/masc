@@ -46,11 +46,24 @@ let taken result = Result.map_error (function
 
 let words result = Result.map_error (fun why -> `Refused why) result
 
-let shown flow =
+let rec first count = function
+  | one :: rest when count > 0 -> one :: first (count - 1) rest
+  | [] | _ :: _ -> []
+
+let read flow =
   let* current = Campaigns.current flow.campaigns in
-  let* tallies = Campaigns.tallies flow.campaigns current in
+  let* every = Campaigns.tallies flow.campaigns current in
   let designs = Result.map_error Addon_records.Errors.message (Design.Log.read flow.designs) in
-  Ok { current; tallies; designs }
+  Ok ({ current; tallies = first Tally.shown every; designs }, every)
+
+type screened = { table : shown; campaigns : Tally.t list; lines : Trpg_log.line list }
+
+let screened flow =
+  let* table, campaigns = read flow in
+  Ok { table; campaigns; lines = Campaigns.lines flow.campaigns table.current }
+
+let ended_lines flow number = Campaigns.ended_lines flow.campaigns number
+let shown flow = Result.map fst (read flow)
 
 let export flow campaign =
   let* current = Campaigns.current flow.campaigns in
@@ -64,10 +77,6 @@ let export flow campaign =
 
 type line = Plays | Designs of Design.line
 type ready = { events : Event.t list; after : shown; writes : line }
-
-let rec first count = function
-  | one :: rest when count > 0 -> one :: first (count - 1) rest
-  | [] | _ :: _ -> []
 
 let after shown events =
   let* current = Campaigns.after shown.current events in

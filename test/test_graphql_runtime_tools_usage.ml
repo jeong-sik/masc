@@ -136,7 +136,7 @@ let test_authz_and_keeper_surface_access () =
   check_forbidden "narrowed worker on providerUsageHistory" narrowed history_q;
   (* dashboardTools(keeper:) fails closed when authz_state is absent. *)
   let keeper_q =
-    {|{ dashboardTools(keeper: "alpha") { __typename ... on DashboardToolsReady { effectiveKeeperSurface { __typename } } } }|}
+    {|{ dashboardTools(keeper: "alpha") { effectiveKeeperSurface { __typename } } }|}
   in
   check_forbidden "admin without authz_state on dashboardTools(keeper:)"
     (Masc_test_deps.operator_caller ()) keeper_q;
@@ -171,251 +171,119 @@ let test_authz_and_keeper_surface_access () =
         "invalid days omits extensions" None (extension_code err)
   | [] -> Alcotest.fail "invalid days=30 must return a field error"
 
-(* 2. dashboardTools warming snapshot, published ready snapshot, and standalone fallback. *)
-let test_dashboard_tools_warming_ready_and_standalone () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let query =
-    {|{
-      dashboardTools {
-        __typename
-        ... on DashboardToolsWarming {
-          generatedAt
-          staleReason
-        }
-        ... on DashboardToolsReady {
-          generatedAt
-          totalCalls
-          distinctToolsCalled
-          registeredCount
-          neverCalledCount
-          toolDistribution { total publicCount visible hidden }
-          catalogUsage {
-            visibleTotal
-            visibleCalled
-            visibleWithoutObservedCall
-            hiddenCalled
-            outsideCatalogCalled
-          }
-          tools {
-            name
-            backendToolName
-            usage { name callCount failureCount deferredCount p95Ms durationObservedCount }
-            description
-            registeredSchema
-            dispatchRegistered
-            directCallAllowed
-            visibility
-            requiredPermission
-            domain
-            family
-            surfaces
-            docRefs
-            promptHints
-          }
-          usageByTool {
-            name
-            publicNames
-            callCount
-            successCount
-            deferredCount
-            failureCount
-            durationObservedCount
-            p50Ms
-            p95Ms
-            p99Ms
-            meanMs
-          }
-          neverCalled { name publicNames }
-          volumeGcSummary
-          keeperCleanupSummary
-        }
-      }
-    }|}
-  in
-  (* Standalone cold fallback reads live catalog without server hook. *)
-  let standalone = exec_ok ~config query in
-  Alcotest.(check int) "standalone dashboardTools has no errors" 0
-    (List.length (error_list standalone));
-  let s_data = standalone |> member "data" |> member "dashboardTools" in
-  Alcotest.(check string) "standalone typename" "DashboardToolsReady"
-    (s_data |> member "__typename" |> to_string);
-  Alcotest.(check bool) "standalone returns non-empty tool inventory" true
-    (List.length (s_data |> member "tools" |> to_list) > 0);
-  (* Warming published snapshot -> DashboardToolsWarming. *)
-  let warming_json =
-    `Assoc
-      [ ("generated_at", `String "2026-12-15T00:00:00Z")
-      ; ("is_warming", `Bool true)
-      ; ("stale_reason", `String "warming")
-      ]
-  in
-  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-    (Some (fun _ -> Some warming_json))
-    (fun () ->
-      let resp = exec_ok ~config query |> member "data" |> member "dashboardTools" in
-      Alcotest.(check string) "warming typename" "DashboardToolsWarming"
-        (resp |> member "__typename" |> to_string);
-      Alcotest.(check string) "warming staleReason" "warming"
-        (resp |> member "staleReason" |> to_string));
-  (* Ready published snapshot -> full field parity + volumeGc/keeperCleanup summaries. *)
-  let public_names _ = ["BoardList"] in
-  let usage =
-    Fun.protect ~finally:Tool_metrics.clear (fun () ->
-      let seeded = Tool_metrics.replace_samples (fun record ->
-        let call tool_name disposition duration_ms =
-          record {Tool_metrics.tool_name; disposition; duration_ms}
-        in
-        call "masc_board_list" Completed 0.;
-        call "masc_board_list" Deferred 48.;
-        call "masc_board_list" Failed Float.nan;
-        call "BoardList" Completed 900.;
-        call "untimed" Failed (-1.);
-        Ok ())
-      in
-      Result.get_ok seeded;
-      Tool_unified.read ~public_names ())
-  in
-  let unused = (List.hd usage.never_called).name in
-  let tool name backend =
-    `Assoc ["name", `String name; "backend_tool_name", `String backend]
-  in
-  let inventory =
-    `Assoc [ "tools", `List [
-      tool "BoardList" "masc_board_list"; tool "masc_board_list" "masc_board_list";
-      tool "Unmeasured" "untimed"; tool "Uncalled" unused; tool "Unknown" "unknown_backend" ] ]
-  in
-  let publication ?(inventory = inventory) usage =
-    `Assoc
-      [ ("generated_at", `String "2026-12-15T01:00:00Z")
-      ; ("tool_inventory", inventory)
-      ; ("tool_usage", usage)
-      ; ("sandbox_volume_gc_report", `Assoc [ ("outcome", `String "pruned_2") ])
-      ; ("keeper_cleanup", `Assoc [ ("status", `String "idle") ])
-      ]
-  in
-  let read json =
-    Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-      (Some (fun _ -> Some json)) (fun () -> exec_ok ~config query)
-  in
-  let metrics = Tool_unified.to_json usage |> to_assoc in
-  let result = read (publication (`Assoc (("non_public_call_log", `Assoc []) :: metrics))) in
-  Alcotest.(check int) "valid publication" 0 (List.length (error_list result));
-  let resp = result |> member "data" |> member "dashboardTools" in
-  Alcotest.(check int) "aliases do not inflate total" 5 (resp |> member "totalCalls" |> to_int);
-  Alcotest.(check (option string)) "volumeGcSummary" (Some "pruned_2")
-    (resp |> member "volumeGcSummary" |> to_string_option);
-  Alcotest.(check (option string)) "keeperCleanupSummary" (Some "idle")
-    (resp |> member "keeperCleanupSummary" |> to_string_option);
-  let find key name = resp |> member key |> to_list
-      |> List.find (fun row -> member "name" row = `String name) in
-  let original = find "usageByTool" "masc_board_list" in
-  Alcotest.(check (list string)) "publicNames" [ "BoardList" ]
-    (original |> member "publicNames" |> to_list |> List.map to_string);
-  let entry name = find "tools" name in
-  let usage name = entry name |> member "usage" in
-  Alcotest.(check string) "published owner" "masc_board_list"
-    (entry "BoardList" |> member "backendToolName" |> to_string);
-  let row = usage "BoardList" in
-  Alcotest.(check bool) "same backend" true (Yojson.Safe.equal row (usage "masc_board_list"));
-  List.iter (fun field ->
-    Alcotest.(check bool) field true (member field row = member field original))
-    ["name"; "callCount"; "failureCount"; "deferredCount"; "p95Ms"; "durationObservedCount"];
-  Alcotest.(check int) "all outcomes" 3 (row |> member "callCount" |> to_int);
-  Alcotest.(check int) "rank population" 2 (row |> member "durationObservedCount" |> to_int);
-  Alcotest.(check (float 0.)) "unrelated public alias cannot supply p95" 48.
-    (row |> member "p95Ms" |> to_float);
-  List.iter (fun (name, calls) ->
-    let row = usage name in
-    Alcotest.(check int) "call count" calls (row |> member "callCount" |> to_int);
-    Alcotest.(check int) "no duration" 0 (row |> member "durationObservedCount" |> to_int);
-    Alcotest.(check bool) "no percentile" true (row |> member "p95Ms" = `Null))
-    ["Uncalled", 0; "Unmeasured", 1];
-  Alcotest.(check bool) "an absent observation remains unknown" true (usage "Unknown" = `Null);
-  let bad key value =
-    let report = `Assoc ((key, value) :: List.remove_assoc key metrics) in
-    Alcotest.(check bool) "invalid counts fail the field" true
-      (error_list (read (publication report)) <> [])
-  in
-  bad "total_calls" (`Int 0);
-  bad "registered_count" (`Int max_int);
-  List.iter (fun rows ->
-    let inventory = `Assoc ["tools", `List rows] in
-    let result = read (publication ~inventory (`Assoc metrics)) in
-    Alcotest.(check bool) "ambiguous identities fail the field" true
-      (error_list result <> []))
-    [[tool "Read" "one"; tool "Read" "two"];
-     [`Assoc ["name", `String "Read"; "backend_tool_name", `String "one";
-              "backend_tool_name", `String "two"]];
-     [`Assoc ["name", `String "Read"]]]
+(* 2. dashboardTools joins the live tool list with the live measurements. *)
+let seed_metrics calls =
+  match
+    Tool_metrics.replace_samples (fun record ->
+      List.iter
+        (fun (tool_name, disposition, duration_ms) ->
+          record { Tool_metrics.tool_name; disposition; duration_ms })
+        calls;
+      Ok ())
+  with
+  | Ok () -> ()
+  | Error () -> Alcotest.fail "the metrics refused their samples"
 
-let test_catalog_publication_changes () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+let read_tools ~config fields =
   let open Yojson.Safe.Util in
-  let query =
-    {|{ dashboardTools { ... on DashboardToolsReady {
-         generatedAt totalCalls volumeGcSummary keeperCleanupSummary
-         tools { name boundary backendToolName usage { callCount } }
-       } } }|}
+  let answer = exec_ok ~config (Printf.sprintf "{ dashboardTools { %s } }" fields) in
+  Alcotest.(check int) "no errors" 0 (List.length (error_list answer));
+  answer |> member "data" |> member "dashboardTools"
+
+let named name rows =
+  let open Yojson.Safe.Util in
+  match List.find_opt (fun row -> member "name" row = `String name) (to_list rows) with
+  | Some row -> row
+  | None -> Alcotest.failf "no row named %s" name
+
+(* [WebSearch] is the name a model sees for [masc_web_search]. *)
+let backend = "masc_web_search"
+let alias = "WebSearch"
+
+let test_dashboard_tools_joins_list_and_usage () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Fun.protect ~finally:Tool_metrics.clear @@ fun () ->
+  let open Yojson.Safe.Util in
+  seed_metrics
+    [ backend, Completed, 0.
+    ; backend, Deferred, 48.
+    ; backend, Failed, Float.nan
+    ; alias, Completed, 900.
+    ; "outside_the_catalog", Failed, -1.
+    ];
+  let view =
+    read_tools ~config
+      {|generatedAt totalCalls distinctToolsCalled registeredCount neverCalledCount
+        toolDistribution { total publicCount visible hidden }
+        catalogUsage {
+          visibleTotal visibleCalled visibleWithoutObservedCall hiddenCalled outsideCatalogCalled
+        }
+        tools {
+          name backendToolName description dispatchRegistered directCallAllowed visibility
+          requiredPermission domain family surfaces docRefs promptHints
+          usage { name callCount failureCount deferredCount p95Ms durationObservedCount }
+        }
+        usageByTool {
+          name publicNames callCount successCount deferredCount failureCount
+          durationObservedCount p50Ms p95Ms p99Ms meanMs
+        }
+        neverCalled { name publicNames }|}
   in
-  let inventory owner =
-    `Assoc ["tools", `List [`Assoc ["name", `String "Read"; "backend_tool_name", `String owner]]]
+  let tools = view |> member "tools" in
+  Alcotest.(check int) "an alias does not inflate the total" 5
+    (view |> member "totalCalls" |> to_int);
+  let shown = named alias tools |> member "usage" in
+  Alcotest.(check string) "the alias names its backend" backend
+    (named alias tools |> member "backendToolName" |> to_string);
+  Alcotest.(check bool) "both names show one observation" true
+    (Yojson.Safe.equal shown (named backend tools |> member "usage"));
+  let counted = named backend (view |> member "usageByTool") in
+  Alcotest.(check bool) "the count names the alias a model calls" true
+    (List.mem (`String alias) (counted |> member "publicNames" |> to_list));
+  Alcotest.(check int) "every outcome is a call" 3 (shown |> member "callCount" |> to_int);
+  Alcotest.(check int) "only timed calls rank" 2
+    (shown |> member "durationObservedCount" |> to_int);
+  Alcotest.(check (float 0.)) "a call recorded under the alias cannot supply the p95" 48.
+    (shown |> member "p95Ms" |> to_float);
+  let uncalled visibility =
+    to_list tools
+    |> List.filter (fun row ->
+      member "visibility" row = `String visibility
+      && not (List.mem (row |> member "backendToolName") [ `String backend; `String alias ]))
+    |> List.map (member "usage")
   in
-  let report n =
-    Fun.protect ~finally:Tool_metrics.clear (fun () ->
-      let add record =
-        for _ = 1 to n do
-          record { Tool_metrics.tool_name = "observed"; duration_ms = 42.; disposition = Completed }
-        done;
-        Ok ()
-      in
-      Result.get_ok (Tool_metrics.replace_samples add);
-      Tool_unified.summary_report ())
-  in
-  let first = inventory "observed" and one = report 1 and two = report 2 in
-  let publish stamp inv usage =
-    `Assoc ["generated_at", `String stamp; "tool_inventory", inv; "tool_usage", usage;
-            "keeper_cleanup", `Assoc ["status", `String ("keeper-" ^ stamp)];
-            "sandbox_volume_gc_report", `Assoc ["outcome", `String ("volume-" ^ stamp)]]
-  in
-  let current = ref (publish "initial" first one) and exported = ref [] in
-  let read () = exec_ok ~config query in
-  let check stamp calls count boundary =
-    let response = read () in
-    Alcotest.(check int) "no errors" 0 (List.length (error_list response));
-    let view = response |> member "data" |> member "dashboardTools" in
-    let row = view |> member "tools" |> to_list |> List.hd in
-    let text label expected root =
-      Alcotest.(check string) label expected (root |> member label |> to_string)
+  let listed = uncalled "default" and hidden = uncalled "hidden" in
+  Alcotest.(check bool) "a visible tool nobody called shows zero calls and no percentile" true
+    (listed <> []
+     && List.for_all
+          (fun usage -> member "callCount" usage = `Int 0 && member "p95Ms" usage = `Null)
+          listed);
+  Alcotest.(check bool) "a hidden tool nobody called has no observation" true
+    (hidden <> [] && List.for_all (( = ) `Null) hidden)
+
+let test_dashboard_tools_reads_again_each_operation () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Fun.protect ~finally:Tool_metrics.clear @@ fun () ->
+  let open Yojson.Safe.Util in
+  let exported = ref [] in
+  Graphql_runtime_tools_usage.For_testing.with_lane_addon_exported_tools_reader
+    (Some (fun _ -> !exported)) @@ fun () ->
+  let check label ~calls ~addon =
+    let row =
+      read_tools ~config "tools { name boundary usage { callCount } }"
+      |> member "tools" |> named backend
     in
-    text "generatedAt" stamp view;
-    text "volumeGcSummary" ("volume-" ^ stamp) view;
-    text "keeperCleanupSummary" ("keeper-" ^ stamp) view;
-    text "boundary" boundary row;
-    Alcotest.(check int) "total" calls (view |> member "totalCalls" |> to_int);
-    Alcotest.(check (option int)) "resolved by this inventory and observation" count
-      (match row |> member "usage" with
-       | `Null -> None
-       | found -> Some (found |> member "callCount" |> to_int))
+    Alcotest.(check int) (label ^ ": calls") calls
+      (row |> member "usage" |> member "callCount" |> to_int);
+    Alcotest.(check bool) (label ^ ": served by an add-on") addon
+      (member "boundary" row = `String "LANE_ADDON_EXPORT")
   in
-  let module Test = Graphql_runtime_tools_usage.For_testing in
-  Test.with_published_tools_reader (Some (fun _ -> Some !current)) @@ fun () ->
-  Test.with_lane_addon_exported_tools_reader (Some (fun _ -> !exported)) @@ fun () ->
-  check "initial" 1 (Some 1) "INTERNAL_CORE";
-  exported := ["Read"];
-  check "initial" 1 (Some 1) "LANE_ADDON_EXPORT";
-  current := publish "metadata" first one;
-  exported := [];
-  check "metadata" 1 (Some 1) "INTERNAL_CORE";
-  current := publish "usage" first two;
-  check "usage" 2 (Some 2) "INTERNAL_CORE";
-  current := publish "inventory" (inventory "absent") two;
-  check "inventory" 2 None "INTERNAL_CORE";
-  current := publish "broken" first (`Assoc []);
-  Alcotest.(check bool) "invalid metrics cannot reuse a successful decode" true
-    (error_list (read ()) <> []);
-  current := publish "recovered" first two;
-  check "recovered" 2 (Some 2) "INTERNAL_CORE"
+  seed_metrics [ backend, Completed, 1. ];
+  check "first" ~calls:1 ~addon:false;
+  seed_metrics [ backend, Completed, 1.; backend, Completed, 1. ];
+  check "after a call" ~calls:2 ~addon:false;
+  exported := [ backend ];
+  check "after an add-on exports the name" ~calls:2 ~addon:true
 
 (* 3. providerUsageHistory standalone journal fold (all 6 units + retracted +
       reported_no_windows) and server-hook Unavailable projection. *)
@@ -655,12 +523,7 @@ let test_request_aliases () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
   let tools_reads = ref 0 and history_reads = ref 0 in
-  let tools _ =
-    incr tools_reads;
-    if !tools_reads = 1 then Some (`Assoc ["is_warming", `Bool true])
-    else Some (`Assoc ["tool_inventory", `Assoc ["tools", `List []];
-                       "tool_usage", Tool_unified.summary_report ()])
-  in
+  let exported _ = incr tools_reads; [] in
   let history _ ~now ~days =
     incr history_reads;
     if !history_reads = 1 then
@@ -674,7 +537,7 @@ let test_request_aliases () =
         }
     else Error "store unavailable"
   in
-  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader (Some tools) @@ fun () ->
+  Graphql_runtime_tools_usage.For_testing.with_lane_addon_exported_tools_reader (Some exported) @@ fun () ->
   Graphql_runtime_tools_usage.For_testing.with_provider_usage_history_reader (Some history) @@ fun () ->
   let read () =
     exec_ok ~config
@@ -687,7 +550,7 @@ let test_request_aliases () =
   let check data key typename =
     Alcotest.(check string) key typename (data |> member key |> member "__typename" |> to_string)
   in
-  List.iter (fun key -> check first key "DashboardToolsWarming"; check second key "DashboardToolsReady")
+  List.iter (fun key -> check first key "DashboardTools"; check second key "DashboardTools")
     ["t1"; "t2"];
   List.iter (fun key -> check first key "ProviderUsageHistoryReady"; check second key "ProviderUsageHistoryUnavailable")
     ["h1"; "h2"];
@@ -703,10 +566,10 @@ let () =
             `Quick test_authz_and_keeper_surface_access
         ] )
     ; ( "dashboardTools"
-      , [ test_case "warming snapshot, ready snapshot, and standalone catalog"
-            `Quick test_dashboard_tools_warming_ready_and_standalone
-        ; test_case "reuse the inventory while rejoining live usage and add-on boundaries"
-            `Quick test_catalog_publication_changes
+      , [ test_case "the list joins the measurements of each backend"
+            `Quick test_dashboard_tools_joins_list_and_usage
+        ; test_case "every operation reads usage and add-on exports again"
+            `Quick test_dashboard_tools_reads_again_each_operation
         ; test_case "same-operation aliases and fresh next operation"
             `Quick test_request_aliases
         ] )

@@ -17,12 +17,8 @@ type skill_load_reason =
   | Catalog_default
   | Keeper_profile
 
-type projection_basis =
-  | Computed_current
-
 type t =
-  { projection_basis : projection_basis
-  ; keeper_name : string
+  { keeper_name : string
   ; runtime_id : string
   ; official_client_kind : string
   ; tool_delivery : tool_delivery
@@ -259,8 +255,7 @@ let project
         native_posture
     in
     Ok
-      { projection_basis = Computed_current
-      ; keeper_name
+      { keeper_name
       ; runtime_id
       ; official_client_kind
       ; tool_delivery
@@ -517,131 +512,6 @@ let resolve ~config ~keeper_name =
                      ("tool_schema_invalid", Tool_bridge.schema_error_to_string error))))))
 ;;
 
-let string_list values = `List (List.map (fun value -> `String value) values)
-let reference_list values = Skill_reference.list_to_yojson values
-
-let skill_load_reason_to_yojson = function
-  | Catalog_default -> `Assoc [ "kind", `String "catalog_default" ]
-  | Keeper_profile -> `Assoc [ "kind", `String "keeper_profile" ]
-;;
-
-let skill_profile_to_yojson surface profile =
-  let reasons =
-    surface.skill_load_reasons
-    |> List.find_map (fun (reference, reasons) ->
-         if Skill_reference.equal reference profile.Keeper_skill_observability.reference
-         then Some reasons
-         else None)
-    |> Option.value ~default:[]
-  in
-  `Assoc
-    (Keeper_skill_observability.to_fields profile
-     @ [ ( "load_reasons"
-         , `List (List.map skill_load_reason_to_yojson reasons) ) ])
-;;
-
-let tool_delivery_to_yojson = function
-  | Tools_delivered -> `Assoc [ "status", `String "delivered" ]
-  | Tools_suppressed_runtime_unsupported ->
-    `Assoc
-      [ "status", `String "suppressed"
-      ; "reason", `String "runtime_tools_unsupported"
-      ]
-
-let projection_basis_to_string = function
-  | Computed_current -> "computed_current"
-;;
-
-let origin_to_yojson = function
-  | Descriptor -> `Assoc [ "kind", `String "descriptor" ]
-  | Instruction_skill -> `Assoc [ "kind", `String "instruction_skill" ]
-;;
-
-let to_yojson = function
-  | Unavailable { keeper_name; reason; detail } ->
-    `Assoc
-      [ "status", `String "unavailable"
-      ; "keeper_name", `String keeper_name
-      ; "reason", `String reason
-      ; "detail", `String detail
-      ]
-  | Available surface ->
-    `Assoc
-      [ "status", `String "available"
-      ; ( "projection_basis"
-        , `String (projection_basis_to_string surface.projection_basis) )
-      ; "keeper_name", `String surface.keeper_name
-      ; "runtime_id", `String surface.runtime_id
-      ; "official_client_kind", `String surface.official_client_kind
-      ; "tool_delivery", tool_delivery_to_yojson surface.tool_delivery
-      ; ( "native_posture"
-        , match surface.native_posture with
-          | None -> `Null
-          | Some posture -> `String (Runtime_native_tools.to_string posture) )
-      ; "masc_enabled", `Bool surface.masc_enabled
-      ; ( "skill_selection"
-        , match surface.skill_names with
-          | None -> `Assoc [ "mode", `String "all" ]
-          | Some names ->
-            `Assoc
-              [ "mode", `String "names"
-              ; "names", string_list names
-              ] )
-      ; "tool_deny", string_list surface.tool_deny
-      ; ( "unavailable_skill_names"
-        , `List
-            (List.map
-               Keeper_skill_catalog.configured_name_unavailable_to_yojson
-               surface.unavailable_skill_names) )
-      ; ( "current_task_id"
-        , match surface.current_task_id with
-          | None -> `Null
-          | Some task_id -> `String task_id )
-      ; ( "skill_snapshot_revision"
-        , `String
-            (Skill_catalog_snapshot.snapshot_revision_to_string
-               surface.skill_snapshot_revision) )
-      ; ( "skill_resource_read_max_bytes"
-        , match surface.skill_resource_read_max_bytes with
-          | Some max_bytes -> `Int max_bytes
-          | None -> `Null )
-      ; "instruction_skills", reference_list surface.instruction_skills
-      ; ( "skill_profiles"
-        , `List
-            (List.map (skill_profile_to_yojson surface) surface.skill_profiles) )
-      ; "tool_surface_bytes", `Int surface.tool_surface_bytes
-      ; "skill_tool_surface_bytes", `Int surface.skill_tool_surface_bytes
-      ; "skill_discovery_bytes", `Int surface.skill_discovery_bytes
-      ; "skill_body_bytes", `Int surface.skill_body_bytes
-      ; "lane_addon_conflicts", `List (List.map (fun (conflict : Lane_addon_tool_export.conflict) ->
-          `Assoc ["name",`String conflict.name; "instances",string_list conflict.instances;
-            "reason",`String (match conflict.reason with
-              | Reserved_host_name -> "reserved_host_name"
-              | Multiple_installations -> "multiple_installations")]) surface.lane_addon_conflicts)
-      ; "lane_addon_unavailable", `List (List.map (fun (unready : Lane_addon_unready.t) ->
-          `Assoc ["installation",`String unready.installation; "package",`String unready.package_id;
-            "tools",string_list unready.declared_tools;
-            "state",`String (match unready.reason with
-              | Starting -> "starting" | Stopping -> "stopping"
-              | Detaching -> "detaching" | Failed _ -> "failed");
-            "message",`String (Lane_addon_unready.message unready)]) surface.lane_addon_unready)
-      ; "skills_left_out", string_list surface.skills_left_out
-      ; "count", `Int (List.length surface.tools)
-      ; ( "tools"
-        , `List
-            (List.map
-               (fun tool ->
-                  `Assoc
-                    [ "name", `String tool.name
-                    ; "origin", origin_to_yojson tool.origin
-                    ])
-               surface.tools) )
-      ; ( "tool_surface_sha256"
-        , match surface.tool_surface_sha256 with
-          | None -> `Null
-          | Some digest -> `String digest )
-      ]
-;;
 
 module For_testing = struct
   let candidate_ids = candidate_ids

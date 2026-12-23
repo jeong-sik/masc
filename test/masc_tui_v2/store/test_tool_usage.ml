@@ -293,8 +293,7 @@ let test_selection () =
 
 let test_declared_domains () =
   let apply = Runtime_store.apply_tools_dashboard ~observed_at:t0 in
-  let known = List.map (fun d -> Some (Tool_domain.to_wire d)) Tool_domain.all in
-  let groups = known @ [Some "future"; None] in
+  let groups = List.map Tool_domain.to_wire Tool_domain.all @ ["future"] in
   let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
       (List.mapi (fun i _ -> "masc_board_" ^ string_of_int i, "", 0, 0) groups) in
   let entries = List.rev (List.map2
@@ -302,7 +301,7 @@ let test_declared_domains () =
       catalog.entries groups) in
   let state = apply {catalog with entries} Runtime_store.empty in
   let listed = (Runtime_store.tool_catalog state).groups in
-  Alcotest.(check (list (option string))) "declared domains, then unknown and unreported"
+  Alcotest.(check (list string)) "declared domains, then an unknown one"
     groups (List.map (fun (g : Runtime_store.tool_domain_group) -> g.domain) listed);
   let emptied = Runtime_store.apply_tools_dashboard ~observed_at:t1
       (Tui_tools_fixture.snapshot ~observed_at:t1 []) state in
@@ -336,8 +335,8 @@ let test_tool_selection () =
   let catalog = Tui_tools_fixture.snapshot ~observed_at:t0
       [ "one", "", 1, 0; "two", "", 3, 1; "three", "", 7, 1 ] in
   let entries = List.map (fun (row : Wire_runtime.tool_catalog_entry) ->
-    if row.name = "three" then {row with domain = Some "files"}
-    else {row with domain = Some "work"; family = Some "tasks"}) catalog.entries in
+    if row.name = "three" then {row with domain = "files"}
+    else {row with domain = "work"; family = Some "tasks"}) catalog.entries in
   let state = Runtime_store.apply_tools_dashboard ~observed_at:t0 {catalog with entries}
       {Runtime_store.empty with active_tab = Nav.Runtime_tools_usage;
        tools_subview = Runtime_store.Tools_catalog_tree} in

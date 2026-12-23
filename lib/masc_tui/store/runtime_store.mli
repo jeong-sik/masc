@@ -118,7 +118,7 @@ type tool_family_group = {
 type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
 
 type tool_domain_group = {
-  domain : string option;
+  domain : string;
   families : tool_family_group list;
   total_calls : catalog_calls;
 }

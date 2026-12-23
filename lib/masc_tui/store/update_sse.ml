@@ -802,7 +802,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Model_metrics ->
       (* The server sends model_metrics with each decision or cost row it
          writes, and after a row leaves the 24-hour window this slot reads
-         (Server_dashboard_snapshot_sources). *)
+         (Server_cost_24h_refresh). *)
       let runtime =
         {
           (invalidate_efficiency_and_runtime_metrics m.runtime) with
@@ -902,6 +902,8 @@ let apply_observation_changed ~now (m : Model.t)
   | `Gate_queue | `Gate_policy -> reread_gate m
   | `Gate_tool_events -> reread_gate_tool_events m
   | `Gate_connector -> reread_connectors m
+  (* The client list has a row for each agent and each registered Keeper. *)
+  | `Ide_presence -> reread_clients m
   | `Installation_asks -> reread_lane_addon_asks m
   (* The TUI follows these through the Keeper's own events (tool approval
      waits, approval mode, asks, waiting list, event queue); reading on the
@@ -953,7 +955,6 @@ let apply_observation_changed ~now (m : Model.t)
   | `Skill_usage
   | `Skill_activations
   | `Activity
-  | `Ide_presence
   | `Ide_events
   | `Artifact_draft
   | `Connector_inputs

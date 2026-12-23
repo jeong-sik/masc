@@ -121,27 +121,6 @@ let read_keeper_metas ?profile_snapshot config =
     declared_metas;
     owner_metas }
 
-(* Tools needs the boot path's per-filename lookup.
-   A directory snapshot can reject a name claimed by a second file.
-   Keep both successes and failures for this projection alone, and
-   retain the existing lookup for persisted-only or owner-only names. *)
-let read_boot_fleet config =
-  let reading = read_keeper_metas config in
-  let load = reading.profile_for in
-  let profiles =
-    List.fold_left
-      (fun acc name -> String_map.add name (load name) acc)
-      String_map.empty
-      reading.declared_names
-  in
-  let profile_for name =
-    match String_map.find_opt name profiles with
-    | Some profile -> profile
-    | None -> load name
-  in
-  { reading with profile_for }
-;;
-
 (* The effective view of one shared read: the same overlay
    [Keeper_meta_store.read_effective_meta] applies after its own read, over
    the projection's profile table when it holds one. *)
@@ -393,22 +372,6 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
       };
     bootable_names = sorted_unique_strings scan.bootable_names;
   }
-
-(* [Keeper_runtime.bootable_keeper_names] over the shared reads: the boot
-   path's exclusion rule, then a profile that loads. It differs from the meta
-   scan's [bootable_names] in one case: a Keeper whose meta file is
-   unreadable is bootable here only when its profile loads. *)
-let boot_path_bootable_names reading =
-  reading.declared_metas
-  |> List.filter_map (fun { meta_name; meta_read } ->
-    let profile = reading.profile_for meta_name in
-    let excluded =
-      match meta_read with
-      | Ok meta ->
-        Option.is_some (Keeper_runtime.autoboot_exclusion_reason_of_reads ~meta ~profile)
-      | Error _ -> false
-    in
-    if (not excluded) && Result.is_ok profile then Some meta_name else None)
 
 type keeper_phase_counts =
   { running : int

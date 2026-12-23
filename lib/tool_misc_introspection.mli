@@ -2,14 +2,24 @@
 
 type tool_result = Tool_result.result
 
-val tool_inventory_json : Tool_dispatch.Snapshot.t -> Yojson.Safe.t
-(** Includes every built-in inventory row, including non-public entries.
-    The permissions and route flags come from one registry publication.
-    Reuse only if both the registry and the rendered help are unchanged. *)
+type entry =
+  { name : string
+  ; backend : string  (** The tool that runs a call to [name]. *)
+  ; description : string
+  ; domain : Tool_domain.t
+  ; family : string option
+  ; surfaces : Capability_registry.surface list
+  ; dispatch_registered : bool
+  ; metadata : Tool_catalog.metadata option
+    (** [None] for a name the catalog does not register. The catalog's
+        fallback for such a name is a policy, not a fact about the tool. *)
+  ; doc_refs : string list
+  ; prompt_hints : string list
+  }
 
-val dashboard_tools :
-  public_names:(string -> string list) -> Yojson.Safe.t * Tool_unified.t
-(** Inventory and usage report with the same catalog visibility and routes. *)
+val inventory : Tool_dispatch.Snapshot.t -> entry list
+(** Every built-in tool, including those no public surface lists, sorted by
+    name. Metadata and dispatch come from this one registry publication. *)
 
 val handle_config : tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> tool_result
 (** [handle_config ~tool_name ~start_time args] returns the auth-config

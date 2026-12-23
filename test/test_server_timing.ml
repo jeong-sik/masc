@@ -9,51 +9,51 @@ let test_empty_header () =
 
 let test_single_phase_format () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Cache_lookup 12.34;
+  Server_timing.record_ms t Server_timing.Health_paths 12.34;
   let header = Server_timing.to_header_value t in
-  Alcotest.(check string) "microsecond precision" "cache_lookup;dur=12.340" header
+  Alcotest.(check string) "microsecond precision" "health_paths;dur=12.340" header
 ;;
 
 let test_sub_target_durations_remain_visible () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Cache_lookup 0.004;
+  Server_timing.record_ms t Server_timing.Health_paths 0.004;
   Server_timing.record_ms t Server_timing.Json_serialize 0.0996;
   Alcotest.(check string) "sub-target phase and rounding boundary"
-    "cache_lookup;dur=0.004, json_serialize;dur=0.100"
+    "health_paths;dur=0.004, json_serialize;dur=0.100"
     (Server_timing.to_header_value t)
 ;;
 
 let test_multiple_phases_insertion_order () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Cache_lookup 5.0;
-  Server_timing.record_ms t Server_timing.Tools_compute 100.0;
+  Server_timing.record_ms t Server_timing.Health_paths 5.0;
+  Server_timing.record_ms t Server_timing.Health_response 100.0;
   Server_timing.record_ms t Server_timing.Json_serialize 2.5;
   let header = Server_timing.to_header_value t in
   Alcotest.(check string) "insertion order preserved"
-    "cache_lookup;dur=5.000, tools_compute;dur=100.000, json_serialize;dur=2.500"
+    "health_paths;dur=5.000, health_response;dur=100.000, json_serialize;dur=2.500"
     header
 ;;
 
 let test_repeated_phase_accumulates () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Tools_compute 10.0;
-  Server_timing.record_ms t Server_timing.Tools_compute 7.5;
+  Server_timing.record_ms t Server_timing.Health_response 10.0;
+  Server_timing.record_ms t Server_timing.Health_response 7.5;
   let header = Server_timing.to_header_value t in
   Alcotest.(check string) "same phase accumulates"
-    "tools_compute;dur=17.500" header
+    "health_response;dur=17.500" header
 ;;
 
 let test_measure_records_elapsed () =
   let t = Server_timing.create () in
   let _result =
-    Server_timing.measure t Server_timing.Tools_compute (fun () ->
+    Server_timing.measure t Server_timing.Health_response (fun () ->
       Unix.sleepf 0.005;
       42)
   in
   let header = Server_timing.to_header_value t in
   (* The entry exists with the right token; we cannot assert exact ms because
      sleep is approximate, but it must be at least 1ms. *)
-  let prefix = "tools_compute;dur=" in
+  let prefix = "health_response;dur=" in
   Alcotest.(check bool) "entry present"
     true (String.length header > String.length prefix
           && String.sub header 0 (String.length prefix) = prefix)
@@ -78,7 +78,6 @@ let test_measure_records_on_exception () =
 
 let test_phase_token_total_and_lowercase () =
   let all_phases : Server_timing.phase list = [
-    Cache_lookup; Tools_compute;
     Health_build_identity; Health_paths;
     Health_dashboard_surface; Health_response;
     Json_serialize; Mcp_identity; Mcp_dispatch;
@@ -134,7 +133,7 @@ let test_custom_phase_sanitized () =
 
 let test_extra_header_wrap () =
   let t = Server_timing.create () in
-  Server_timing.record_ms t Server_timing.Cache_lookup 1.0;
+  Server_timing.record_ms t Server_timing.Health_paths 1.0;
   match Server_timing.extra_header t with
   | [ (name, value) ] ->
     Alcotest.(check string) "header name is valid for H1 and H2" "server-timing" name;

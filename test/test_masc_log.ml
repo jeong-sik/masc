@@ -347,8 +347,6 @@ let test_restore_preserves_serialized_diagnostics () =
               "invalid agent JSON, pre-upgrade row without diagnostic_kind";
           ]);
     open_file_sink dir;
-    Alcotest.(check int) "pre-upgrade unrecorded rows counted" 2
-      (Log.Ring.unrecorded_diagnostic_count ());
     let restored =
       Log.Ring.recent ~limit:10 ~module_filter:module_name ~order:`Oldest_first ()
     in
@@ -369,9 +367,7 @@ let test_restore_preserves_serialized_diagnostics () =
     Log.emit Log.Info ~module_name "live post-restore entry";
     let live = newest_entry ~module_name in
     Alcotest.(check bool) "live entry has diagnostic_recorded=true" true
-      live.diagnostic_recorded;
-    Alcotest.(check int) "live push does not change unrecorded count" 2
-      (Log.Ring.unrecorded_diagnostic_count ()))
+      live.diagnostic_recorded)
 
 let test_publication_hook_observes_actual_ring_overwrite () =
   Console_sink.For_testing.set_writer (Some (fun _ -> ()));

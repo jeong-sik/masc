@@ -71,20 +71,10 @@ Each step's attempt for a Keeper ends in one outcome:
 
 A step does not wait on the one before it. The server keeps the latest pass
 and, for every Keeper and step, the latest attempt and the time that step last
-ran to its end. `GET /api/v1/dashboard/tools` returns them as
-`keeper_cleanup`. The value lives in server memory: a restart starts empty and
-the next pass fills it again. The server log keeps one line per pass and one
-per attempt that ran its payload, and the guest build step writes its audit
-record.
-
-The TUI shows the value on the Tools surface, in the `저장 공간` pane (`p`
-moves between panes): the host disk as the server measured it, the latest
-pass, and every Keeper's latest attempt. A Keeper whose declaration could not
-be read and a row that failed come first, then a row that ran to its end and
-left entries behind. The pane reads the envelope when it opens and on `r`. It
-shows how long the server has been up beside the results, because they start
-empty at every start. A summary or a row this TUI cannot read is shown as its
-reason, and the rest is still drawn.
+ran to its end. The value lives in server memory: a restart starts empty and
+the next pass fills it again. No screen shows it. Read the server log, which
+keeps one line per pass and one per attempt that ran its payload; the guest
+build step also writes its audit record.
 
 ## Owned output and safety
 

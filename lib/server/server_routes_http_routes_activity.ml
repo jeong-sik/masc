@@ -1009,11 +1009,11 @@ let respond_activity_events ~state req reqd =
   if kinds = [] && after_seq = 0 then begin
     let config = Mcp_server.workspace_config state in
     let base_events =
-      match Dashboard_snapshot.public_activity_events_cached_opt config with
+      match Public_activity_window.kept config with
       | Some cached -> cached
       | None ->
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Dashboard_snapshot.public_activity_events config)
+          Public_activity_window.read config)
     in
     let entry =
       match

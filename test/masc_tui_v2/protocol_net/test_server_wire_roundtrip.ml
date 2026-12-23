@@ -707,7 +707,7 @@ let test_schedule_queue_value_labels_the_run () =
   Alcotest.(check string) "no evidence at all" dispatch_accepted_label
     (label_en row)
 
-let decode_published_tools_via_graphql published_json =
+let read_tools_via_graphql () =
   let id_ok label = function
     | Ok v -> v
     | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
@@ -726,135 +726,81 @@ let decode_published_tools_via_graphql published_json =
       narrowing = Auth.Unnarrowed;
     }
   in
-  let config = Masc.Workspace.default_config (Filename.get_temp_dir_name ()) in
-  Masc.Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-    (Some (fun _ -> Some published_json))
-    (fun () ->
-      let response =
-        Masc.Graphql_api.handle_query ~config ~caller ~allow_mutations:false
-          ~variables_json:(`Assoc [])
-          ~query:Masc_tui_protocol.Dashboard_tools_graphql_query.compact_query
-          ()
-      in
-      (match response.status with
-      | `OK -> ()
-      | `Bad_request ->
-          Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
-      Wire_runtime.decode_tools_dashboard ~observed_at
-        (Yojson.Safe.from_string response.body))
+  let response =
+    Masc.Graphql_api.handle_query
+      ~config:(Masc.Workspace.default_config (Filename.get_temp_dir_name ()))
+      ~caller ~allow_mutations:false ~variables_json:(`Assoc [])
+      ~query:Masc_tui_protocol.Dashboard_tools_graphql_query.compact_query ()
+  in
+  (match response.status with
+  | `OK -> ()
+  | `Bad_request ->
+      Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
+  Yojson.Safe.from_string response.body
 
-(* Query.dashboardTools: usage comes from the server's own summary report.
-   [usageByTool] covers every called tool, past the top 20; a tool the report
-   lists as never called counts 0; a name the report never mentions stays
-   Unreported. *)
+let decode_tools label json : Wire_runtime.tools_dashboard_snapshot =
+  match Wire_runtime.decode_tools_dashboard ~observed_at json with
+  | Ok snapshot -> snapshot
+  | Error e -> Alcotest.failf "%s: tools dashboard decode failed: %s" label e
+
+let tool_entry (snapshot : Wire_runtime.tools_dashboard_snapshot) name =
+  match
+    List.find_opt
+      (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
+      snapshot.entries
+  with
+  | Some entry -> entry
+  | None -> Alcotest.fail (name ^ " missing from catalog")
+
+(* Query.dashboardTools: a row carries the calls of its backend however many
+   tools were called more often, a visible tool nobody called counts 0, and a
+   hidden one stays Unreported. *)
 let test_tools_catalog_roundtrip () =
-  let busy = List.init 20 (fun i -> Printf.sprintf "busy_tool_%02d" i) in
+  let backend = "masc_web_search" and shown = "WebSearch" in
+  let sample tool_name disposition duration_ms =
+    { Tool_metrics.tool_name; disposition; duration_ms }
+  in
   let seeded =
     Tool_metrics.replace_samples (fun add ->
         List.iter
           (fun tool_name ->
             for _i = 1 to 3 do
-              add
-                {
-                  Tool_metrics.tool_name;
-                  disposition = Tool_metrics.Completed;
-                  duration_ms = 5.0;
-                }
+              add (sample tool_name Tool_metrics.Completed 5.0)
             done)
-          busy;
-        add
-          {
-            Tool_metrics.tool_name = "masc_status";
-            disposition = Tool_metrics.Completed;
-            duration_ms = 12.0;
-          };
-        add
-          {
-            Tool_metrics.tool_name = "masc_status";
-            disposition = Tool_metrics.Failed;
-            duration_ms = 30.0;
-          };
+          (List.init 20 (Printf.sprintf "busy_tool_%02d"));
+        add (sample backend Tool_metrics.Completed 12.0);
+        add (sample backend Tool_metrics.Failed 30.0);
         Ok ())
   in
   (match seeded with
   | Ok () -> ()
   | Error () -> Alcotest.fail "seeding tool metrics failed");
   Fun.protect ~finally:Tool_metrics.clear (fun () ->
-      let usage = Masc.Tool_unified.summary_report () in
-      let row_named name row =
-        match Yojson.Safe.Util.member "name" row with
-        | `String n -> String.equal n name
-        | _ -> false
+      let snapshot = decode_tools "seeded" (read_tools_via_graphql ()) in
+      let owner = tool_entry snapshot backend and alias = tool_entry snapshot shown in
+      Alcotest.(check bool) "one observation under both names" true
+        (alias.backend_name = owner.name && alias.observation = owner.observation);
+      Alcotest.(check (option (float 0.))) "its p95" (Some 30.)
+        (Observed.to_option (Wire_runtime.tool_p95 alias));
+      Alcotest.(check (option int)) "its call count" (Some 2)
+        (Observed.to_option (Wire_runtime.tool_calls owner));
+      Alcotest.(check (option (float 0.001))) "its failure rate" (Some 50.0)
+        (Observed.to_option (Wire_runtime.tool_failure_percent owner));
+      let calls visibility =
+        List.filter_map
+          (fun (entry : Wire_runtime.tool_catalog_entry) ->
+            if
+              entry.visibility = Wire_runtime.Field_reported visibility
+              && not (String.equal entry.backend_name backend)
+            then Some (Observed.to_option (Wire_runtime.tool_calls entry))
+            else None)
+          snapshot.entries
+        |> List.sort_uniq compare
       in
-      (match Yojson.Safe.Util.member "top_20" usage with
-      | `List rows ->
-          Alcotest.(check bool) "masc_status ranks past the top 20" false
-            (List.exists (row_named "masc_status") rows)
-      | _ -> Alcotest.fail "summary report without top_20");
-      let never_called_name =
-        match Yojson.Safe.Util.member "never_called" usage with
-        | `List (row :: _) -> (
-            match Yojson.Safe.Util.member "name" row with
-            | `String name -> name
-            | _ -> Alcotest.fail "never_called row without a name")
-        | _ -> Alcotest.fail "the catalog has no never-called tool"
-      in
-      let tool name =
-        `Assoc [ "name", `String name; "backend_tool_name", `String name; "description", `String "d" ]
-      in
-      let body =
-        `Assoc
-          [
-            ( "tool_inventory",
-              `Assoc
-                [
-                  ( "tools",
-                    `List
-                      [
-                        tool "masc_status";
-                        `Assoc ["name", `String "Status"; "backend_tool_name", `String "masc_status"];
-                        tool never_called_name;
-                        tool "not_in_the_usage_report";
-                      ] );
-                ] );
-            ("tool_usage", usage);
-          ]
-      in
-      match decode_published_tools_via_graphql body with
-      | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
-      | Ok (snap : Wire_runtime.tools_dashboard_snapshot) when snap.is_warming ->
-          Alcotest.fail "a ready body decodes as ready"
-      | Ok snap ->
-          let find name =
-            match
-              List.find_opt
-                (fun (t : Wire_runtime.tool_catalog_entry) ->
-                  String.equal t.name name)
-                snap.entries
-            with
-            | Some t -> t
-            | None -> Alcotest.fail (name ^ " missing from catalog")
-          in
-          let status = find "masc_status" and alias = find "Status" in
-          Alcotest.(check bool) "one observation under both names" true
-            (alias.backend_name = status.name && alias.observation = status.observation);
-          Alcotest.(check (option (float 0.))) "p95 below the top twenty" (Some 30.)
-            (Observed.to_option (Wire_runtime.tool_p95 alias));
-          Alcotest.(check (option int))
-            "a tool past the top 20 reports its call count" (Some 2)
-            (Observed.to_option (Wire_runtime.tool_calls status));
-          Alcotest.(check (option (float 0.001)))
-            "failure rate from failure_count / call_count" (Some 50.0)
-            (Observed.to_option (Wire_runtime.tool_failure_percent status));
-          Alcotest.(check (option int)) "a never-called tool counts 0" (Some 0)
-            (Observed.to_option (Wire_runtime.tool_calls (find never_called_name)));
-          Alcotest.(check bool) "a tool the report never names stays Unreported"
-            true
-            (match Wire_runtime.tool_calls (find "not_in_the_usage_report") with
-            | Observed.Unreported -> true
-            | Observed.Loading _ | Observed.Value _ | Observed.Absent
-            | Observed.Failed _ ->
-                false))
+      Alcotest.(check (list (option int))) "a visible tool nobody called counts 0"
+        [ Some 0 ] (calls Wire_runtime.Visibility_default);
+      Alcotest.(check (list (option int))) "a hidden tool nobody called stays Unreported"
+        [ None ] (calls Wire_runtime.Visibility_hidden))
 
 (* Read the actual inventory so projected Keeper aliases cannot accidentally
    acquire the catalog's fallback access values. *)
@@ -864,47 +810,25 @@ let test_tools_access_fields_roundtrip () =
     | Tool_catalog.Default -> Wire_runtime.Visibility_default
     | Tool_catalog.Hidden -> Wire_runtime.Visibility_hidden
   in
-  let decode rows =
-    match
-      decode_published_tools_via_graphql
-        (`Assoc [ "tool_inventory", `Assoc [ "tools", `List rows ];
-                  "tool_usage", Masc.Tool_unified.summary_report () ])
-    with
-    | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
-    | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
-  in
-  let served_rows =
-    Masc.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
-    |> Yojson.Safe.Util.member "tools"
-    |> Yojson.Safe.Util.to_list
-  in
-  let served_entries = decode served_rows in
-  Alcotest.(check int) "every served row decodes" (List.length served_rows)
-    (List.length served_entries);
+  let served = read_tools_via_graphql () in
+  let snapshot = decode_tools "served" served in
+  let served_entries = snapshot.entries in
   let served_as visibility =
     List.exists
       (fun (e : Wire_runtime.tool_catalog_entry) ->
         e.visibility = Wire_runtime.Field_reported visibility)
       served_entries
   in
-  Alcotest.(check bool) "the route serves a default row" true
+  Alcotest.(check bool) "the read serves a default row" true
     (served_as Wire_runtime.Visibility_default);
-  Alcotest.(check bool) "the route serves a hidden row" true
+  Alcotest.(check bool) "the read serves a hidden row" true
     (served_as Wire_runtime.Visibility_hidden);
-  let write =
-    List.find_opt
-      (fun (e : Wire_runtime.tool_catalog_entry) -> String.equal e.name "Write")
-      served_entries
-  in
-  (match write with
-  | None -> Alcotest.fail "inventory is missing the Keeper Write tool"
-  | Some entry ->
-      Alcotest.(check bool)
-        "Write has no catalog permission, visibility or direct-call answer"
-        true
-        (entry.required_permission = Wire_runtime.Field_not_reported
-        && entry.visibility = Wire_runtime.Field_not_reported
-        && Option.is_none entry.direct_call_allowed));
+  let write = tool_entry snapshot "Write" in
+  Alcotest.(check bool)
+    "Write has no catalog permission, visibility or direct-call answer" true
+    (write.required_permission = Wire_runtime.Field_not_reported
+    && write.visibility = Wire_runtime.Field_not_reported
+    && Option.is_none write.direct_call_allowed);
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
       let permission, visibility, direct_call =
@@ -933,18 +857,35 @@ let test_tools_access_fields_roundtrip () =
        (Tool_catalog.metadata_to_fields "not_a_catalog_tool")
     = Some
         (`String (Masc_domain.permission_to_string Masc_domain.CanAdmin)));
+  (* The same answer with one row, spelled as the server spells each
+     permission. *)
+  let with_only_row change =
+    let within name change = function
+      | `Assoc fields ->
+          `Assoc
+            (List.map
+               (fun (key, value) ->
+                 if String.equal key name then (key, change value) else (key, value))
+               fields)
+      | _ -> Alcotest.failf "%s: an object was expected" name
+    in
+    let first = function
+      | `List (row :: _) -> `List [ change row ]
+      | _ -> Alcotest.fail "the served list is empty"
+    in
+    within "data" (within "dashboardTools" (within "tools" first)) served
+  in
   List.iter
     (fun permission ->
       let spelled = Masc_domain.permission_to_string permission in
-      let row =
-        `Assoc
-          [
-            ("name", `String "permission_probe");
-            ("backend_tool_name", `String "permission_probe");
-            ("requiredPermission", `String spelled);
-          ]
+      let set = function
+        | `Assoc fields ->
+            `Assoc
+              (("requiredPermission", `String spelled)
+              :: List.remove_assoc "requiredPermission" fields)
+        | _ -> Alcotest.fail "a tool row is not an object"
       in
-      match decode [ row ] with
+      match (decode_tools spelled (with_only_row set)).entries with
       | [ e ] ->
           Alcotest.(check bool) (spelled ^ " reads back") true
             (e.required_permission = Wire_runtime.Field_reported permission)
@@ -953,66 +894,23 @@ let test_tools_access_fields_roundtrip () =
             (List.length other))
     Masc_domain.all_of_permission
 
-(* The server answers its warming body until the first tools compute
-   finishes; that is not an empty catalog. *)
 let test_tools_declared_groups_roundtrip () =
   let open Tool_name in
-  let inventory =
-    Masc.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
-  in
-  let open Yojson.Safe.Util in
-  let rows = inventory |> member "tools" |> to_list in
-  let entries =
-    match
-      decode_published_tools_via_graphql
-        (`Assoc [ "tool_inventory", inventory; "tool_usage", Masc.Tool_unified.summary_report () ])
-    with
-    | Ok (snapshot : Wire_runtime.tools_dashboard_snapshot) -> snapshot.entries
-    | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
-  in
-  let check_group (name, domain, family) =
-    let row =
-      List.find (fun row -> row |> member "name" |> to_string = name) rows
-    in
-    let entry =
-      List.find (fun (entry : Wire_runtime.tool_catalog_entry) -> entry.name = name)
-        entries
-    in
-    Alcotest.(check string) (name ^ " served domain") domain
-      (row |> member "domain" |> to_string);
-    Alcotest.(check string) (name ^ " served family") family
-      (row |> member "family" |> to_string);
-    Alcotest.(check (option string)) (name ^ " displayed domain") (Some domain) entry.domain;
-    Alcotest.(check (option string)) (name ^ " displayed family") (Some family) entry.family
-  in
-  List.iter check_group
-    [ Task_name.to_string Task_name.Add_task, "work", "tasks"
-    ; Task_name.to_string Task_name.Batch_add_tasks, "work", "tasks"
-    ; Task_name.to_string Task_name.Transition, "work", "tasks"
-    ; Task_name.to_string Task_name.Update_priority, "work", "tasks"
-    ; Board_name.to_string Board_name.Board_list, "board", "board"
-    ; Goal_name.to_string Goal_name.Goal_list, "work", "goals"
-    ];
-  let write =
-    List.find (fun row -> row |> member "name" |> to_string = "Write") rows
-  in
-  Alcotest.(check string) "the projected name inherits its backend domain" "files"
-    (write |> member "domain" |> to_string);
-  Alcotest.(check bool) "no additional family has been declared" false
-    (List.mem "family" (keys write));
-  let alias = List.find (fun (e : Wire_runtime.tool_catalog_entry) -> e.name = "Write") entries in
-  Alcotest.(check bool) "a projection cannot invent a family" true
-    (alias.domain = Some "files" && alias.family = None)
-
-let test_tools_warming_roundtrip () =
-  match
-    decode_published_tools_via_graphql
-      (Server_dashboard_http_runtime_info.dashboard_tools_warming_json ())
-  with
-  | Ok (snap : Wire_runtime.tools_dashboard_snapshot) ->
-      Alcotest.(check bool) "the warming body decodes as warming" true
-        snap.is_warming
-  | Error e -> Alcotest.fail ("warming body decode failed: " ^ e)
+  let snapshot = decode_tools "groups" (read_tools_via_graphql ()) in
+  List.iter
+    (fun (name, domain, family) ->
+      let entry = tool_entry snapshot name in
+      Alcotest.(check string) (name ^ " domain") domain entry.domain;
+      Alcotest.(check (option string)) (name ^ " family") family entry.family)
+    [ Task_name.to_string Task_name.Add_task, "work", Some "tasks"
+    ; Task_name.to_string Task_name.Batch_add_tasks, "work", Some "tasks"
+    ; Task_name.to_string Task_name.Transition, "work", Some "tasks"
+    ; Task_name.to_string Task_name.Update_priority, "work", Some "tasks"
+    ; Board_name.to_string Board_name.Board_list, "board", Some "board"
+    ; Goal_name.to_string Goal_name.Goal_list, "work", Some "goals"
+      (* A projected name inherits its backend's domain and no family. *)
+    ; "Write", "files", None
+    ]
 
 (* GET /api/v1/dashboard/exact-lane-runs: the server projection merges three
    registries, each with its own status words. Every status any of them can
@@ -3943,10 +3841,8 @@ let () =
         ] );
       ( "runtime",
         [
-          Alcotest.test_case "tool usage summary -> decode_tools_dashboard" `Quick
+          Alcotest.test_case "Query.dashboardTools -> decode_tools_dashboard" `Quick
             test_tools_catalog_roundtrip;
-          Alcotest.test_case "warming tools body -> is_warming" `Quick
-            test_tools_warming_roundtrip;
           Alcotest.test_case
             "Tool inventory -> declared visibility and permission only"
             `Quick test_tools_access_fields_roundtrip;

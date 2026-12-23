@@ -150,29 +150,6 @@ let test_all_stats_sorted () =
   Alcotest.(check int) "2 tools" 2 (List.length all);
   Alcotest.(check string) "most called first" "often" (List.hd all).tool_name
 
-let test_to_json () =
-  setup ();
-  M.record (make_result ~name:"j1" ~success:true ~duration_ms:10.0);
-  match M.stats_for "j1" with
-  | Some s ->
-    let json = M.to_json s in
-    (match json with
-     | `Assoc fields ->
-       Alcotest.(check bool) "has tool_name" true
-         (List.exists (fun (k, _) -> k = "tool_name") fields);
-       Alcotest.(check bool) "has p50" true
-         (List.exists (fun (k, _) -> k = "p50_ms") fields)
-     | _ -> Alcotest.fail "expected Assoc")
-  | None -> Alcotest.fail "expected stats"
-
-let test_all_to_json () =
-  setup ();
-  M.record (make_result ~name:"a" ~success:true ~duration_ms:1.0);
-  M.record (make_result ~name:"b" ~success:false ~duration_ms:2.0);
-  match M.all_to_json () with
-  | `List l -> Alcotest.(check int) "2 entries" 2 (List.length l)
-  | _ -> Alcotest.fail "expected List"
-
 let test_replace_samples_is_atomic_and_idempotent () =
   setup ();
   M.record (make_result ~name:"stale" ~success:true ~duration_ms:99.0);
@@ -321,12 +298,7 @@ let test_unavailable_duration_keeps_outcome () =
     let missing = stats "missing" in
     Alcotest.(check int) "failure count" 4 missing.failure_count;
     Alcotest.(check bool) "no duration observations" true (Option.is_none missing.latency);
-    let open Yojson.Safe.Util in
-    let json = M.to_json missing in
-    Alcotest.(check int) "no measurements" 0 (json |> member "duration_observed_count" |> to_int);
-    List.iter (fun name ->
-      Alcotest.(check bool) name true (List.assoc name (to_assoc json) = `Null))
-      [ "p50_ms"; "p95_ms"; "p99_ms"; "mean_ms" ];
+    Alcotest.(check int) "no measurements" 0 (M.duration_observed_count missing);
     let s = stats "mixed" in
     Alcotest.(check (list int)) "dispositions preserved" [ 4; 2; 1; 1 ]
       [ s.call_count; s.success_count; s.deferred_count; s.failure_count ];
@@ -362,8 +334,7 @@ let test_large_finite_mean () =
     M.record (make_result ~name:"large" ~success:true ~duration_ms:Float.max_float)
   done;
   let s = match M.stats_for "large" with Some s -> measured s | None -> Alcotest.fail "missing tool" in
-  Alcotest.(check (float 0.)) "finite mean" Float.max_float s.mean_ms;
-  ignore (M.all_to_json () |> Yojson.Safe.to_string)
+  Alcotest.(check (float 0.)) "finite mean" Float.max_float s.mean_ms
 
 let () =
   Alcotest.run "Tool_metrics" [
@@ -388,8 +359,6 @@ let () =
     ];
     "aggregation", [
       Alcotest.test_case "sorted by count" `Quick test_all_stats_sorted;
-      Alcotest.test_case "to_json" `Quick test_to_json;
-      Alcotest.test_case "all_to_json" `Quick test_all_to_json;
     ];
     "replacement", [
       Alcotest.test_case

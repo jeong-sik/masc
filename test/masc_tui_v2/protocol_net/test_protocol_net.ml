@@ -11254,7 +11254,7 @@ let test_tools_dashboard_access_fields () =
       ; "directCallAllowed", `Null
       ; "visibility", visibility
       ; "requiredPermission", permission
-      ; "domain", `Null
+      ; "domain", `String "operation"
       ; "family", `Null
       ; "surfaces", `List []
       ; "docRefs", `List []
@@ -11266,14 +11266,11 @@ let test_tools_dashboard_access_fields () =
         , `Assoc
             [ ( "dashboardTools"
               , `Assoc
-                  [ "__typename", `String "DashboardToolsReady"
-                  ; "totalCalls", `Int calls
+                  [ "totalCalls", `Int calls
                   ; "distinctToolsCalled", `Int (if calls = 0 then 0 else 1)
                   ; "registeredCount", `Int (List.length tools)
                   ; "tools", `List tools
                   ; "effectiveKeeperSurface", `Null
-                  ; "volumeGcSummary", `Null
-                  ; "keeperCleanupSummary", `Null
                   ] )
             ] )
       ]
@@ -11338,9 +11335,8 @@ let test_tools_dashboard_access_fields () =
   in
   check_states "listed" ~visibility:"reported" ~permission:"reported";
   check_states "hidden" ~visibility:"reported" ~permission:"reported";
-  let unassigned = row "masc_board_probe" in
-  Alcotest.(check bool) "a name prefix cannot supply a missing group" true
-    (unassigned.domain = None && unassigned.family = None);
+  Alcotest.(check (option string)) "a name prefix cannot supply a missing family" None
+    (row "masc_board_probe").family;
   check_states "masc_board_probe" ~visibility:"not reported" ~permission:"not reported";
   check_states "unknown" ~visibility:"unreadable" ~permission:"unreadable";
   Alcotest.(check bool) "default reads as Visibility_default" true

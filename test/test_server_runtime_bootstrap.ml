@@ -1381,14 +1381,12 @@ let test_health_json_surfaces_durable_paused_keepers () =
             true
             (reaction_ledger |> member "operator_action_required" |> to_bool)))
 
-(* The dashboard snapshot rebuilds the light runtime resolution every tick;
-   the full one and /health are built on request. In each, the paused and
-   autoboot scan, the bootable set, the execution owners and the active-task
-   bindings all name a Keeper that is declared, persisted and queue-holding,
-   and that Keeper's metadata file is read once for all of them. The reads
-   are counted through the fail-open decode counter: a metadata file that is
-   JSON but not a Keeper meta bumps it on every read. *)
-let test_fleet_projections_read_each_keeper_meta_once () =
+(* In /health the paused and autoboot scan, the bootable set, the execution
+   owners and the active-task bindings all name a Keeper that is declared,
+   persisted and queue-holding, and that Keeper's metadata file is read once
+   for all of them. The reads are counted through the fail-open decode counter:
+   a metadata file that is JSON but not a Keeper meta bumps it on every read. *)
+let test_health_reads_each_keeper_meta_once () =
   with_temp_dir "light-fleet-meta-read-once" (fun dir ->
     ignore (make_base_path_config_root dir);
     Adopted_workspace.with_adopted (Some dir) @@ fun () ->
@@ -1419,45 +1417,15 @@ let test_fleet_projections_read_each_keeper_meta_once () =
             ~labels:[ ("keeper", "aggregate"); ("site", "meta_parse") ]
             ()
         in
-        let reads_during f =
-          let before = undecodable_meta_reads () in
-          let value = f () in
-          value, undecodable_meta_reads () -. before
-        in
-        let open Yojson.Safe.Util in
-        let tools, tools_reads =
-          reads_during (fun () ->
-            `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ()))
-        in
-        Alcotest.(check int) "the declared Keeper is an autoboot target"
-          1
-          (tools |> member "keeper_fleet_safety"
-           |> member "autoboot_enabled_keeper_count" |> to_int);
-        Alcotest.(check (float 0.0))
-          "one read of the Keeper's metadata per Tools projection" 1.0 tools_reads;
-        Alcotest.(check bool) "Tools omits the unconsumed reaction ledger" false
-          (List.mem_assoc "keeper_reaction_ledger" (to_assoc tools));
-        (* The disk is read from Query.hostDisk. A projection that carried it
-           would change at every probe, with nothing a Tools reader draws. *)
-        Alcotest.(check bool) "Tools carries no disk reading" false
-          (List.mem_assoc "disk_observation" (to_assoc tools));
-        let (_ : Yojson.Safe.t), health_reads =
-          reads_during (fun () ->
-            Server_routes_http_runtime.make_health_json
-              (Httpun.Request.create `GET "/health"))
-        in
-        Alcotest.(check (float 0.0))
-          "one read of the Keeper's metadata per health response"
-          1.0
-          health_reads))
+        let before = undecodable_meta_reads () in
+        ignore
+          (Server_routes_http_runtime.make_health_json (Httpun.Request.create `GET "/health")
+           : Yojson.Safe.t);
+        Alcotest.(check (float 0.0)) "one read of the Keeper's metadata per health response"
+          1.0 (undecodable_meta_reads () -. before)))
 
-(* The full runtime resolution answers bootable with the boot path's rule.
-   [boot_path_bootable_names] must name the set
-   [Keeper_runtime.bootable_keeper_names] names; the meta scan's own
-   [bootable_names] differs for a Keeper whose meta file is unreadable and
-   whose profile does not load, so the full projection must not report it. *)
-let test_full_runtime_resolution_bootable_follows_the_boot_path () =
-  with_temp_dir "full-fleet-bootable-boot-path" (fun dir ->
+let test_health_json_dates_a_paused_keeper () =
+  with_temp_dir "health-paused-elapsed" (fun dir ->
     let config_root = make_base_path_config_root dir in
     Adopted_workspace.with_adopted (Some dir) @@ fun () ->
     let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -1469,72 +1437,20 @@ let test_full_runtime_resolution_bootable_follows_the_boot_path () =
       (fun () ->
         let state = Mcp_server.For_testing.create_state ~base_path:dir in
         Server_auth.For_testing.restore_server_state @@ Some state;
-        let config = Mcp_server.workspace_config state in
-        let keepers_dir = Filename.concat config_root "keepers" in
-        let declare name body =
-          write_file (Filename.concat keepers_dir (name ^ ".toml")) body
-        in
-        let autonomous =
-          "[keeper]\nactivation_mode = \"autonomous\"\ninstructions = \"answer\"\n"
-        in
-        declare "unreadable" "[keeper\n";
-        let unreadable_meta = Keeper_types_profile.keeper_meta_path config "unreadable" in
-        mkdir_p (Filename.dirname unreadable_meta);
-        write_file unreadable_meta "{";
-        declare "held" autonomous;
-        write_keeper_meta_exn config (make_keeper_meta ~paused:true ~name:"held" ());
-        declare "manual"
-          "[keeper]\nactivation_mode = \"manual\"\ninstructions = \"answer\"\n";
-        declare "declared-only" autonomous;
-        let boot_path = List.sort compare (Keeper_runtime.bootable_keeper_names config) in
-        let reading = Server_routes_http_runtime_fleet_scan.read_keeper_metas config in
-        Alcotest.(check (list string))
-          "the boot path admits the declared Keepers that are not held"
-          [ "declared-only"; "example" ]
-          boot_path;
-        Alcotest.(check (list string))
-          "boot_path_bootable_names names the boot path's set"
-          boot_path
-          (Server_routes_http_runtime_fleet_scan.boot_path_bootable_names reading);
-        Alcotest.(check bool)
-          "the meta scan's own bootable counts the unreadable Keeper"
-          true
-          (List.mem "unreadable"
-             (Server_routes_http_runtime_fleet_scan.keeper_fleet_meta_scan reading)
-               .bootable_names);
+        write_file
+          (Filename.concat (Filename.concat config_root "keepers") "held.toml")
+          "[keeper]\nactivation_mode = \"autonomous\"\ninstructions = \"answer\"\n";
+        write_keeper_meta_exn (Mcp_server.workspace_config state)
+          (make_keeper_meta ~paused:true ~name:"held" ());
         let open Yojson.Safe.Util in
-        let tools = `Assoc (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ()) in
-        Alcotest.(check (list string))
-          "the projection reports the boot path's bootable set"
-          boot_path
-          (tools
-           |> member "keeper_fleet_safety"
-           |> member "bootable_keeper_names" |> to_list |> List.map to_string
-           |> List.sort compare);
-        let paused_details =
-          tools |> member "paused_keepers_health" |> member "details" |> to_list
+        let elapsed =
+          Server_routes_http_runtime.make_health_json (Httpun.Request.create `GET "/health")
+          |> member "paused_keepers" |> member "details" |> to_list
+          |> List.map (fun detail -> detail |> member "paused_elapsed_sec" |> to_float)
         in
-        Alcotest.(check bool) "the paused details are populated" true (paused_details <> []);
-        List.iter
-          (fun detail ->
-            let elapsed = detail |> member "paused_elapsed_sec" |> to_float in
-            Alcotest.(check bool) "pause elapsed is finite and nonnegative" true
-              (Float.is_finite elapsed && elapsed >= 0.0))
-          paused_details;
-        let module Scan = Server_routes_http_runtime_fleet_scan in
-        let captured = Scan.read_boot_fleet config in
-        declare "unreadable" autonomous;
-        declare "declared-only"
-          "[keeper]\nactivation_mode = \"manual\"\ninstructions = \"answer\"\n";
-        Alcotest.(check (list string)) "one projection keeps both profile outcomes"
-          boot_path (Scan.boot_path_bootable_names captured);
-        let next = Scan.read_boot_fleet config in
-        Alcotest.(check (list string)) "the next projection sees repair and deactivation"
-          [ "example"; "unreadable" ] (Scan.boot_path_bootable_names next);
-        Alcotest.(check bool) "the earlier scan still admits the original profile"
-          true (List.mem "declared-only" (Scan.keeper_fleet_meta_scan captured).bootable_names);
-        Alcotest.(check bool) "the new scan sees the manual override"
-          false (List.mem "declared-only" (Scan.keeper_fleet_meta_scan next).bootable_names)))
+        Alcotest.(check int) "the paused Keeper is listed" 1 (List.length elapsed);
+        Alcotest.(check bool) "its pause has a finite, nonnegative length" true
+          (List.for_all (fun sec -> Float.is_finite sec && sec >= 0.0) elapsed)))
 
 let test_health_json_observes_owner_turn () =
   with_temp_dir "health-keeper-owner-work" (fun dir ->
@@ -1594,17 +1510,6 @@ let test_health_json_observes_owner_turn () =
             "in-flight work does not require an operator"
             false
             (owner |> member "operator_action_required" |> to_bool);
-          let runtime_resolution =
-            `Assoc
-              (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ())
-          in
-          let runtime_owner =
-            runtime_resolution |> member "keeper_owner"
-          in
-          Alcotest.(check bool)
-            "runtime resolution exposes Owner"
-            true
-            (runtime_owner |> member "schema" |> to_string = "masc.keeper_owner.v1");
           Eio.Promise.resolve set_release ())))
 
 let test_health_json_surfaces_board_event_collection_failure () =
@@ -1649,18 +1554,7 @@ let test_health_json_surfaces_board_event_collection_failure () =
            |> List.map to_string
            |> List.exists
                 (String.equal
-                   "keeper_board_event_collection:board_event_collection_failure"));
-        let runtime_resolution =
-          `Assoc
-            (Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields ())
-        in
-        let runtime_collection =
-          runtime_resolution |> member "keeper_board_event_collection"
-        in
-        Alcotest.(check int)
-          "runtime resolution exposes board collection failure count"
-          1
-          (runtime_collection |> member "failure_count" |> to_int)))
+                   "keeper_board_event_collection:board_event_collection_failure"))))
 
 (* #39269: the full builder carries the skill_catalog section, and a rejected
    [skills] table reaches the top-level operator reasons through it. *)
@@ -5871,11 +5765,11 @@ let () =
             "health json surfaces durable paused keepers"
             `Quick test_health_json_surfaces_durable_paused_keepers;
           Alcotest.test_case
-            "fleet projections read each Keeper meta once"
-            `Quick test_fleet_projections_read_each_keeper_meta_once;
+            "health reads each Keeper meta once"
+            `Quick test_health_reads_each_keeper_meta_once;
           Alcotest.test_case
-            "full runtime resolution bootable follows the boot path"
-            `Quick test_full_runtime_resolution_bootable_follows_the_boot_path;
+            "health dates a paused Keeper"
+            `Quick test_health_json_dates_a_paused_keeper;
           Alcotest.test_case
             "health json surfaces Keeper Owner turn"
             `Quick test_health_json_observes_owner_turn;

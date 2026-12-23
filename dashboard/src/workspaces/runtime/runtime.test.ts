@@ -158,7 +158,6 @@ function emptyDashboardToolsGql(): Response {
   return jsonResponse({
     data: {
       dashboardTools: {
-        __typename: 'DashboardToolsReady',
         tools: [],
       },
     },
@@ -1395,10 +1394,9 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           data: {
             dashboardTools: {
-              __typename: 'DashboardToolsReady',
               tools: [{
                 name: 'masc_board_post', backendToolName: 'board_write_handler',
-                description: 'Post to board', domain: null, family: null, boundary: 'PUBLIC_MCP',
+                description: 'Post to board', domain: 'board', family: null, boundary: 'PUBLIC_MCP',
                 usage: { callCount: 3, deferredCount: 1, failureCount: 1, durationObservedCount: 2, p95Ms: 40 },
               }],
             },
@@ -4148,23 +4146,12 @@ describe('workspaces/runtime', () => {
     expect(soonSummary.isEstimated).toBe(true)
   })
 
-  it('maps backend usage, unknown and deferred observations and the GraphQL result union', () => {
-    const warming = mapDashboardToolsCatalog({
-      __typename: 'DashboardToolsWarming',
-      staleReason: 'warming',
-    })
-    expect(warming.ok).toBe(true)
-    if (warming.ok) {
-      expect(warming.value.isWarming).toBe(true)
-      expect(warming.value.rows).toEqual([])
-    }
-
+  it('maps backend usage, unknown and deferred observations', () => {
     const decoded = mapDashboardToolsCatalog({
-      __typename: 'DashboardToolsReady',
       tools: [
         {
           name: 'Execute', backendToolName: 'tool_execute', description: 'Run shell',
-          domain: null, family: 'sandbox', boundary: 'SPAWNED_AGENT_MCP',
+          domain: 'execution', family: 'sandbox', boundary: 'SPAWNED_AGENT_MCP',
           usage: { callCount: 10, failureCount: 2, deferredCount: 2, durationObservedCount: 7, p95Ms: 420 },
         },
         {
@@ -4173,14 +4160,13 @@ describe('workspaces/runtime', () => {
         },
         {
           name: 'DeferredOnly', backendToolName: 'queued', description: '',
-          domain: null, family: null, boundary: 'PUBLIC_MCP',
+          domain: 'messaging', family: null, boundary: 'PUBLIC_MCP',
           usage: { callCount: 4, failureCount: 0, deferredCount: 4, durationObservedCount: 4, p95Ms: 50 },
         },
       ],
     })
     expect(decoded.ok).toBe(true)
     if (decoded.ok) {
-      expect(decoded.value.isWarming).toBe(false)
       expect(decoded.value.rows).toHaveLength(3)
       expect(decoded.value.rows[0]).toMatchObject({
         name: 'Execute',
@@ -4215,13 +4201,12 @@ describe('workspaces/runtime', () => {
     }
 
     const entry = {
-      name: 'alias', backendToolName: 'real', description: '', domain: null, family: null,
+      name: 'alias', backendToolName: 'real', description: '', domain: 'work', family: null,
       boundary: 'INTERNAL_CORE' as const,
     }
     const idle = { callCount: 0, failureCount: 0, deferredCount: 0, durationObservedCount: 0, p95Ms: null }
     const measured = { ...idle, callCount: 1, durationObservedCount: 1, p95Ms: 0 }
     const sample = mapDashboardToolsCatalog({
-      __typename: 'DashboardToolsReady',
       tools: [
         { ...entry, usage: measured },
         { ...entry, name: 'real', usage: measured },
@@ -4236,17 +4221,11 @@ describe('workspaces/runtime', () => {
       { failureCount: -1 }, { deferredCount: 1, failureCount: 1 }, { callCount: 0.5 },
       { durationObservedCount: 2 }, { durationObservedCount: 0 }, { p95Ms: null }, { p95Ms: -1 },
     ]) {
-      const result = mapDashboardToolsCatalog({
-        __typename: 'DashboardToolsReady', tools: [{ ...entry, usage: { ...measured, ...invalid } }],
-      })
+      const result = mapDashboardToolsCatalog({ tools: [{ ...entry, usage: { ...measured, ...invalid } }] })
       expect(result.ok).toBe(false)
     }
-    const unknownBranch = mapDashboardToolsCatalog({ __typename: '%other' })
-    expect(unknownBranch.ok).toBe(false)
-    if (!unknownBranch.ok) {
-      expect(unknownBranch.error.kind).toBe('decode')
-      expect(unknownBranch.error.code).toBe('invalid_dashboard_tools')
-    }
+    const missing = mapDashboardToolsCatalog(null)
+    expect(!missing.ok && missing.error).toMatchObject({ kind: 'decode', code: 'invalid_dashboard_tools' })
 
     expect(formatIsoTime('2026-11-26T12:34:56Z')).toBe('11-26 12:34:56')
     expect(formatIsoTime(null)).toBe('미보고')

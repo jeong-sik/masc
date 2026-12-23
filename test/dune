@@ -1906,7 +1906,7 @@
   test_tool_agent_timeline_build
   test_masc_log
   test_wiki_resource_topic
-  test_dashboard_snapshot
+  test_public_activity_window
   test_server_runtime_startup_maintenance
   test_server_base_path_diagnostics
   test_server_base_path_guard
@@ -2037,7 +2037,7 @@
   test_tool_agent_timeline_build
   test_masc_log
   test_wiki_resource_topic
-  test_dashboard_snapshot
+  test_public_activity_window
   test_server_runtime_startup_maintenance
   test_server_base_path_diagnostics
   test_server_base_path_guard
@@ -2562,20 +2562,6 @@
  (name test_sse_pumps)
  (modules test_sse_pumps)
  (libraries masc_test_deps masc_server httpun bigstringaf))
-
-; Non-hierarchical Gate HITL runtime-info projection.
-
-(test
- (name test_gate_hitl_runtime_info)
- (modules test_gate_hitl_runtime_info)
- (libraries masc_test_deps masc_server unix))
-
-; Runtime deployment commit identity accepts Git abbreviations.
-
-(test
- (name test_runtime_commit_equal)
- (modules test_runtime_commit_equal)
- (libraries masc_test_deps masc_server))
 
 ; Typed catalog query bridge (RFC-0143 Phase 1).
 
@@ -3113,7 +3099,7 @@
 (include stanzas/test_server_observation_writers.inc)
 (include stanzas/test_dashboard_observation_broadcast.inc)
 (include stanzas/test_observer_notice_script.inc)
-(include stanzas/test_dashboard_snapshot_sources.inc)
+(include stanzas/test_server_cost_24h_refresh.inc)
 (include stanzas/test_dashboard_spa_deep_link.inc)
 (include stanzas/test_pending_confirm_expiry.inc)
 (include stanzas/test_wall_deadline.inc)

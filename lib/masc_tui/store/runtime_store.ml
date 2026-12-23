@@ -100,7 +100,7 @@ type tool_family_group = {
 type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
 
 type tool_domain_group = {
-  domain : string option;
+  domain : string;
   families : tool_family_group list;
   total_calls : catalog_calls;
 }
@@ -2088,7 +2088,7 @@ let filtered_tool_catalog_entries t =
       (fun (e : Wire_runtime.tool_catalog_entry) ->
         contains_ci ~needle:q e.name
         || contains_ci ~needle:q e.backend_name
-        || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.domain
+        || contains_ci ~needle:q e.domain
         || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.family
         || List.exists (contains_ci ~needle:q) e.public_names
         || List.exists (contains_ci ~needle:q) e.surfaces
@@ -2098,19 +2098,14 @@ let filtered_tool_catalog_entries t =
         | None -> false)
       entries
 
-(* The inventory's domain declaration orders known groups. Preserve
-   unfamiliar wire values separately, followed by unassigned rows. *)
+(* The declaration orders the groups this build knows. A newer server's
+   groups follow, by name. *)
 let compare_domains a b =
-  match a, b with
-  | None, None -> 0
-  | None, Some _ -> 1
+  match Tool_domain.of_wire a, Tool_domain.of_wire b with
+  | Some x, Some y -> Stdlib.compare x y
   | Some _, None -> -1
-  | Some a, Some b ->
-    match Tool_domain.of_wire a, Tool_domain.of_wire b with
-    | Some x, Some y -> Stdlib.compare x y
-    | Some _, None -> -1
-    | None, Some _ -> 1
-    | None, None -> String.compare a b
+  | None, Some _ -> 1
+  | None, None -> String.compare a b
 
 let catalog_calls entries =
   let add (seen, sum, reported) (entry : Wire_runtime.tool_catalog_entry) =
@@ -2127,7 +2122,7 @@ let catalog_calls entries =
   else Partial_calls sum
 
 let group_tools entries : tool_domain_group list =
-  let dom_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
+  let dom_tbl : (string, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
     Hashtbl.create (List.length Tool_domain.all)
   in
   List.iter

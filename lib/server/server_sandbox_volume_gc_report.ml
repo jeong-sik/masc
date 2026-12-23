@@ -2,7 +2,7 @@ module Periodic = Keeper_volume_gc_periodic
 
 let report_interval_sec = 6.0 *. Masc_time_constants.hour
 
-(* The loop below is the only writer; the dashboard tools envelope reads it.
+(* The loop below is the only writer; the sandbox list ([Query.sandboxes]) shows it.
    A restart starts empty, and the first pass fills it again. *)
 type observed_pass = { base_path : string; value : Periodic.t }
 let last : observed_pass option Atomic.t = Atomic.make None
@@ -53,7 +53,8 @@ let start ~sw ~clock ~(config : Workspace.config) =
          let observed = pass ~base_path in
          log_pass observed;
          Atomic.set last (Some {base_path; value = observed});
-         Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Tools;
+         (* The notice that reads the sandbox list again on every screen. *)
+         Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk;
          Eio.Time.sleep clock report_interval_sec;
          tick ()
        in

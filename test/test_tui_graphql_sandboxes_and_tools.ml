@@ -79,8 +79,7 @@ let with_workspace f =
       Masc_test_deps.cleanup_test_workspace base_path)
     (fun () ->
       Graphql_sandboxes.For_testing.with_server_fleet_reader None (fun () ->
-        Graphql_runtime_tools_usage.For_testing.with_published_tools_reader None
-          (fun () -> f ~base_path ~config)))
+        f ~base_path ~config))
 
 let worker_caller () : Auth_gate.authenticated =
   { (Masc_test_deps.operator_caller ()) with
@@ -383,40 +382,19 @@ let test_keeper_sandbox_live_roundtrip () =
 
 let test_dashboard_tools_live_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
-  (* 1. Standalone tools catalog -> Ready *)
+  (* 1. The common catalog *)
   let ready_json =
     exec_get_path ~config (Wire_runtime.dashboard_tools_path ())
   in
   let snap =
-    ok_or_fail "decode standalone dashboardTools"
+    ok_or_fail "decode dashboardTools"
       (Wire_runtime.decode_tools_dashboard ~observed_at ready_json)
   in
-  Alcotest.(check bool) "standalone dashboardTools is ready" false
-    snap.is_warming;
-  Alcotest.(check bool) "standalone catalog non-empty" true
+  Alcotest.(check bool) "the catalog is not empty" true
     (List.length snap.entries > 0);
   Alcotest.(check bool) "no keeper filter -> no effective surface" true
     (Option.is_none snap.effective_keeper_surface);
-  (* 2. Warming via published tools reader *)
-  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-    (Some
-       (fun _ ->
-         Some
-           (`Assoc
-              [ ("is_warming", `Bool true)
-              ; ("stale_reason", `String "warming")
-              ])))
-    (fun () ->
-      let warming_json =
-        exec_get_path ~config (Wire_runtime.dashboard_tools_path ())
-      in
-      let warming_snap =
-        ok_or_fail "decode warming dashboardTools"
-          (Wire_runtime.decode_tools_dashboard ~observed_at warming_json)
-      in
-      Alcotest.(check bool) "warming decodes as warming" true
-        warming_snap.is_warming);
-  (* 3. Keeper filter with authz_state -> effective_keeper_surface populated *)
+  (* 2. Keeper filter with authz_state -> effective_keeper_surface populated *)
   Masc_test_rbac_fixture.with_fixture ~base_path
     ~operator_keepers:[ "op-keeper" ]
   @@ fun fx ->
@@ -496,7 +474,7 @@ let () =
             "Query.keeperSandbox live roundtrip (Found/NotFound/InvalidName/Pending/Unavailable/RBAC)"
             `Quick test_keeper_sandbox_live_roundtrip
         ; Alcotest.test_case
-            "Query.dashboardTools live roundtrip (Ready/Warming/KeeperSurface/RBAC)"
+            "Query.dashboardTools live roundtrip (KeeperSurface/RBAC)"
             `Quick test_dashboard_tools_live_roundtrip
         ; Alcotest.test_case
             "GET URL budgets, operation metadata, and 0 bare id"

@@ -92,8 +92,6 @@ val identity_of_yojson : Yojson.Safe.t -> (identity, decode_error) result
 
 val to_yojson : t -> Yojson.Safe.t
 val pp : Format.formatter -> t -> unit
-(** Canonical exact JSON printer used by enclosing derived domain printers. *)
-val list_to_yojson : t list -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, decode_error) result
 (** Decoders are strict: objects reject unknown and duplicate fields.
     Skill-name conformance remains the catalog document parser's authority; an

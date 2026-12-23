@@ -316,20 +316,10 @@ type cache_stats = {
   past_day_records : int;  (** events across them *)
 }
 
-(* P0-4 (masc perf root-cause report, 2026-07-15, item (1)): the 2s
-   [Dashboard_snapshot.refresh_loop] and every non-default HTTP query call
-   [list_events_with_meta] independently, and
-   every call full-reparsed the current-day JSONL via
-   [parse_events_from_file] (measured 1.2 MB typical, 23 MB peak; Yojson
-   lexing dominated idle CPU). Past-day files already get incremental
-   treatment via [past_day_cache] above; this extends the same
-   boundary-keyed design used by [Dated_jsonl.file_count_cache] to the
-   current-day file. Unlike that one (which caches an aggregate), this
-   caches the *parsed event list* itself, since the
-   readers need the raw events, not just a count — so
-   caching here transparently de-duplicates the per-tick call and any
-   non-default HTTP query without threading a shared value through
-   [Dashboard_snapshot.compute]. *)
+(* The parsed events of today's file. Every reader of [list_events_with_meta]
+   needs the whole day, and the file grows to tens of MB, so a read parses only
+   what was appended since the last one. Past days are kept whole by
+   [past_day_cache] above. *)
 type current_day_entry = {
   cd_fingerprint : file_fingerprint;
   cd_events : event list;  (* unsorted — callers always re-sort by [seq] *)

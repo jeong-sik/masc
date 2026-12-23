@@ -82,11 +82,11 @@ let events_http_json ~deps ~state request =
     if is_default_query then
       let config = Mcp_server.workspace_config state in
       let events =
-        match Dashboard_snapshot.public_activity_events_cached_opt config with
+        match Public_activity_window.kept config with
         | Some cached -> cached
         | None ->
           Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Dashboard_snapshot.public_activity_events config)
+            Public_activity_window.read config)
       in
       Some (slice_default_events_to_limit events ~limit)
     else None

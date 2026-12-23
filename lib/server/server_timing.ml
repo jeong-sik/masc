@@ -1,8 +1,6 @@
 (** See [server_timing.mli] for the public contract. *)
 
 type phase =
-  | Cache_lookup
-  | Tools_compute
   | Health_build_identity
   | Health_paths
   | Health_dashboard_surface
@@ -25,8 +23,6 @@ let sanitize_token s =
 ;;
 
 let phase_token = function
-  | Cache_lookup -> "cache_lookup"
-  | Tools_compute -> "tools_compute"
   | Health_build_identity -> "health_build_identity"
   | Health_paths -> "health_paths"
   | Health_dashboard_surface -> "health_dashboard_surface"

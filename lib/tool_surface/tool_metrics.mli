@@ -69,16 +69,6 @@ val all_stats : unit -> tool_stats list
 val duration_observed_count : tool_stats -> int
 (** Number of calls contributing to all four latency statistics. *)
 
-val fields : tool_stats -> (string * Yojson.Safe.t) list
-(** Counts and timings for a single observation. Callers supply the name
-    under the key belonging to their protocol. [duration_observed_count]
-    is zero and all four latency fields are JSON null without measurements. *)
-
-val to_json : tool_stats -> Yojson.Safe.t
-
-(** [all_to_json ()] returns all stats as a JSON array. *)
-val all_to_json : unit -> Yojson.Safe.t
-
 (** [clear ()] resets all metrics (for testing). *)
 val clear : unit -> unit
 

@@ -17,24 +17,10 @@ val read_keeper_metas :
 (** One read of every Keeper's durable metadata for one fleet projection:
     the declared and persisted Keepers, and the registered or queue-holding
     owners. A name in more than one population is read once. The meta scan,
-    {!boot_path_bootable_names}, the execution snapshot and the active-task
-    bindings answer from it, so across those sections a projection decodes
+    the execution snapshot and the active-task bindings answer from it, so across those sections a projection decodes
     each metadata file once and they agree on one observation. Profile
     defaults come from [profile_snapshot] when given, otherwise from each
     Keeper's live profile load. *)
-
-val read_boot_fleet : Workspace.config -> keeper_meta_reading
-(** One full projection. Read each declared profile by its boot filename
-    once, including failures. Other names retain live lookups. *)
-
-val boot_path_bootable_names : keeper_meta_reading -> string list
-(** Declared Keepers the boot path does not exclude and whose profile loads.
-    For a reading taken without a profile snapshot ([read_keeper_metas] with
-    no [profile_snapshot]) this is the set [Keeper_runtime.bootable_keeper_names]
-    answers, in sorted order; with a snapshot the profiles come from it
-    instead of each Keeper's live load. Unlike the meta scan's
-    [bootable_names], a Keeper whose metadata file is unreadable counts only
-    when its profile loads. *)
 
 val pause_kind : Keeper_meta_contract.keeper_meta -> pause_kind
 val pause_kind_to_wire : pause_kind -> string

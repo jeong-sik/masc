@@ -329,7 +329,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
   let entry : Wire_runtime.tool_catalog_entry =
     {
       name = "masc_extreme_tool";
-      domain = Some "ops";
+      domain = "ops";
       family = Some "stress";
       surfaces = [ "mcp"; "http"; "cli" ];
       public_names = [ "masc_extreme_tool_public_alias_0123456789" ];
@@ -381,14 +381,11 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
     base.runtime
     |> Runtime_store.apply_tools_dashboard ~observed_at:t0
          {
-           is_warming = false;
            registered_count = 1;
            distinct_tools_called = 1;
            total_calls = 42;
            entries = [ entry ];
            effective_keeper_surface = None;
-           volume_gc_summary = None;
-           keeper_cleanup_summary = None;
          }
     |> Runtime_store.apply_mcp_tools_list ~observed_at:t0 [ schema ]
     |> Runtime_store.apply_mcp_call_result ~observed_at:t0 mcp_res

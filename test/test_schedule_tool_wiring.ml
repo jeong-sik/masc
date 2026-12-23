@@ -245,9 +245,8 @@ let test_flat_tool_surface () =
   check (list string) "descriptor-projected keeper schedule surface" names
     keeper_schedule_tools;
   let inventory_names =
-    let open Yojson.Safe.Util in
-    Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
-    |> member "tools" |> to_list |> List.map (fun row -> row |> member "name" |> to_string)
+    Tool_misc_introspection.inventory (Tool_dispatch.Snapshot.current ())
+    |> List.map (fun (entry : Tool_misc_introspection.entry) -> entry.name)
   in
   List.iter
     (fun name ->

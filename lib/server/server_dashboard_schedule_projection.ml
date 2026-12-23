@@ -3,12 +3,6 @@
     Sole producer of the [masc.dashboard.scheduled_automation.v1] JSON. Reads
     {!Schedule_store} directly; no other module renders this projection.
 
-    Extracted from [server_dashboard_http_runtime_info.ml], where it sat
-    alongside the tool inventory and was published as a nested field of
-    [/api/v1/dashboard/tools]. The dedicated route
-    [/api/v1/dashboard/scheduled-automation] now serves it, so a surface that
-    needs schedule state no longer fetches the whole tool inventory to get it.
-
     The surrounding HTTP code owns worker dispatch for synchronous store
     reads. The cached list uses the cache worker and direct reads use
     [Domain_pool_ref.submit_io_or_inline].
@@ -24,13 +18,7 @@
    request-local snapshot, while reaction evidence is one request-local batch
    per Keeper. Read failures remain typed projection facts. Telemetry for the
    described actions lives with Schedule_runner for dispatch and
-   Keeper_event_queue for wake intake.
-
-   The telemetry ratchet flags these as new handlers because this module is a
-   new file; the code moved here verbatim from
-   server_dashboard_http_runtime_info.ml, where it was equally untelemetered. *)
-
-let take = Server_dashboard_http_runtime_info_json.take
+   Keeper_event_queue for wake intake. *)
 
 let schedule_projection_request_limit = 20
 
@@ -1398,7 +1386,7 @@ let scheduled_automation_dashboard_page_json
           (fun request -> compare_schedule_request_to_key request key > 0)
           sorted
     in
-    let request_rows = take request_limit remaining in
+    let request_rows = List.take request_limit remaining in
     let next_cursor =
       if List.length remaining <= request_limit then None
       else

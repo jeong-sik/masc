@@ -67,36 +67,24 @@ type dashboard_tool_inventory_entry = {
   direct_call_allowed <json name="directCallAllowed"> : bool nullable;
   ti_visibility <json name="visibility"> : string nullable;
   required_permission <json name="requiredPermission"> : string nullable;
-  ti_domain <json name="domain"> : string nullable;
+  ti_domain <json name="domain"> : string;
   ti_family <json name="family"> : string nullable;
   ti_surfaces <json name="surfaces"> : string list;
   doc_refs <json name="docRefs"> : string list;
 }
 
-type dashboard_tools_ready = {
+type dashboard_tools = {
   total_calls <json name="totalCalls"> : int;
   distinct_tools_called <json name="distinctToolsCalled"> : int;
   registered_count <json name="registeredCount"> : int;
   tools : dashboard_tool_inventory_entry list;
-  ready_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
-  volume_gc_summary <json name="volumeGcSummary"> : string nullable;
-  keeper_cleanup_summary <json name="keeperCleanupSummary"> : string nullable;
+  effective_keeper_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
 }
-
-type dashboard_tools_warming = {
-  stale_reason <json name="staleReason"> : string;
-  warming_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
-}
-
-type dashboard_tools_result = [
-  | DashboardToolsReady <json name="DashboardToolsReady"> of dashboard_tools_ready
-  | DashboardToolsWarming <json name="DashboardToolsWarming"> of dashboard_tools_warming
-] <ocaml repr="classic">
 
 type query_variables = {
   keeper : string nullable;
 }
 
 type query_root = {
-  dashboard_tools <json name="dashboardTools"> : dashboard_tools_result;
+  dashboard_tools <json name="dashboardTools"> : dashboard_tools;
 }

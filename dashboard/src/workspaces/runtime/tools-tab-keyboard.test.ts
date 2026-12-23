@@ -75,7 +75,6 @@ function installFetchMock(opts?: {
       return jsonResponse({
         data: {
           dashboardTools: {
-            __typename: 'DashboardToolsReady',
             tools: TOOL_FIXTURES,
           },
         },

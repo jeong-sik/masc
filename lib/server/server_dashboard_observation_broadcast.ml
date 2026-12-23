@@ -32,7 +32,10 @@ let observations = function
      so each names only its own read. *)
   | Keeper { keeper = name; change = Asks } -> keeper name [`Keeper_asks]
   | Keeper { keeper = name; change = Tool_approval_waits } -> keeper name [`Tool_approval_waits]
-  | Keeper { keeper = name; change = Tool_approval_mode } -> keeper name [`Tool_approval_mode]
+  (* The Tools read answers the native tools a Keeper's client offers, and the
+     approval mode decides those (Keeper_native_posture). *)
+  | Keeper { keeper = name; change = Tool_approval_mode } ->
+      keeper name [`Tool_approval_mode] @ workspace [`Tools]
   | Keeper { keeper = name; change =
       Event_queue
       | Waiting_inventory Keeper_waiting_inventory_broadcast.(Event_queue | Chat_operation) } ->
@@ -44,10 +47,11 @@ let observations = function
   | Keeper { change = Chat; _ } -> []
   (* The runtime document lists each Keeper's lanes and the runtimes on offer
      (Runtime_resolved_view.load). A Keeper made or removed, or a runtime
-     catalogue change, moves it. The Shell lists the Keeper groups. The MCP
-     client list has a row for each registered Keeper. *)
+     catalogue change, moves it. The Shell lists the Keeper groups. The Tools
+     read answers one Keeper's tools through the runtime it is assigned. The
+     MCP client list has a row for each registered Keeper. *)
   | Every_keeper_row ->
-      workspace [`Keeper_row; `Runtime_resolved; `Shell; `Ide_presence]
+      workspace [`Keeper_row; `Runtime_resolved; `Shell; `Tools; `Ide_presence]
   | Gate Approvals -> workspace [`Gate_queue; `Gate_tool_events]
   | Gate Rules -> workspace [`Gate_policy; `Gate_tool_events]
   (* A lane's mode decides which queued rows wait for a person
@@ -118,7 +122,7 @@ let install ~state ~sw ~mono_clock =
           if payload.Sse_event.Types.topic = `Activity || payload.topic = `Ide_events
           then Server_dashboard_http_core_cache.invalidate_ide_file_activity ~base_path;
           if payload.topic = `Activity then
-            Dashboard_snapshot.invalidate_public_activity_events ~base_path;
+            Public_activity_window.invalidate ~base_path;
           (match payload.scope with
            | `Keeper name ->
                (* The composite holds the Keeper's queue depth

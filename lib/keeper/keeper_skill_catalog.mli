@@ -102,7 +102,6 @@ val project_turn : names:string list option -> global:t -> turn_projection
 
 val turn_unavailable_to_string : turn_unavailable -> string
 val configured_names_unavailable : turn_projection -> configured_name_unavailable list
-val configured_name_unavailable_to_yojson : configured_name_unavailable -> Yojson.Safe.t
 val exact_is_executable : turn_projection -> Skill_reference.t -> bool
 
 val empty : t

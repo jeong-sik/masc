@@ -259,77 +259,33 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
 
 let test_tool_boundary_uses_authoritative_addon_reader () =
   with_workspace @@ fun ~base_path:_ ~config ->
-  let fake_tools_json =
-    `Assoc
-      [ ("generated_at", `String "2026-12-20T00:00:00Z")
-      ; ("tool_usage", Tool_unified.summary_report ())
-      ; ( "tool_inventory"
-        , `Assoc
-            [ ( "tools"
-              , `List
-                  [ `Assoc
-                      [ ("name", `String "core_only_tool")
-                      ; ("backend_tool_name", `String "core_only_tool")
-                      ; ("description", `String "Internal")
-                      ; ("surfaces", `List [])
-                      ]
-                  ; `Assoc
-                      [ ("name", `String "public_tool")
-                      ; ("backend_tool_name", `String "public_tool")
-                      ; ("description", `String "Public")
-                      ; ("surfaces", `List [ `String "public_mcp" ])
-                      ]
-                  ; `Assoc
-                      [ ("name", `String "spawned_tool")
-                      ; ("backend_tool_name", `String "spawned_tool")
-                      ; ("description", `String "Spawned")
-                      ; ("surfaces", `List [ `String "spawned_agent_mcp" ])
-                      ]
-                  ; `Assoc
-                      [ ("name", `String "addon_custom_tool")
-                      ; ("backend_tool_name", `String "addon_custom_tool")
-                      ; ("description", `String "Addon")
-                      ; ("surfaces", `List [ `String "public_mcp" ])
-                      ]
-                  ] )
-            ] )
-      ]
-  in
-  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-    (Some (fun _ -> Some fake_tools_json))
-  @@ fun () ->
-  Graphql_runtime_tools_usage.For_testing.with_lane_addon_exported_tools_reader
-    (Some (fun _ -> [ "addon_custom_tool" ]))
-  @@ fun () ->
-  let res =
-    exec_ok ~config
-      {|
-      {
-        dashboardTools {
-          __typename
-          ... on DashboardToolsReady {
-            tools { name boundary }
-          }
-        }
-      }
-      |}
-  in
   let open Yojson.Safe.Util in
-  let boundaries =
-    res |> member "data" |> member "dashboardTools" |> member "tools"
-    |> to_list
-    |> List.map (fun row ->
-           ( row |> member "name" |> to_string
-           , row |> member "boundary" |> to_string ))
+  let addon = "masc_status" in
+  Graphql_runtime_tools_usage.For_testing.with_lane_addon_exported_tools_reader
+    (Some (fun _ -> [ addon ]))
+  @@ fun () ->
+  let rows =
+    exec_ok ~config "{ dashboardTools { tools { name surfaces boundary } } }"
+    |> member "data" |> member "dashboardTools" |> member "tools" |> to_list
   in
-  Alcotest.(check (list (pair string string)))
-    "authoritative boundaries"
-    [ ("core_only_tool", "INTERNAL_CORE")
-    ; ("public_tool", "PUBLIC_MCP")
-    ; ("spawned_tool", "SPAWNED_AGENT_MCP")
-    ; ("addon_custom_tool", "LANE_ADDON_EXPORT")
-    ]
-    boundaries
+  let boundary_of row =
+    let on surface = List.mem (`String surface) (row |> member "surfaces" |> to_list) in
+    if row |> member "name" |> to_string = addon then "LANE_ADDON_EXPORT"
+    else if on "public_mcp" then "PUBLIC_MCP"
+    else if on "spawned_agent_mcp" then "SPAWNED_AGENT_MCP"
+    else "INTERNAL_CORE"
+  in
+  List.iter
+    (fun row ->
+      Alcotest.(check string)
+        (row |> member "name" |> to_string) (boundary_of row)
+        (row |> member "boundary" |> to_string))
+    rows;
+  List.iter
+    (fun boundary ->
+      Alcotest.(check bool) ("the list has a tool at " ^ boundary) true
+        (List.exists (fun row -> member "boundary" row = `String boundary) rows))
+    [ "LANE_ADDON_EXPORT"; "PUBLIC_MCP"; "INTERNAL_CORE" ]
 
 let () =
   Alcotest.run "Graphql_merged_activity"

@@ -2274,7 +2274,6 @@ let test_wave2_tools_artifacts_board_renders () =
       Wire_runtime.decode_tools_dashboard ~observed_at:now_mono
         (Yojson.Safe.from_string
            {|{"data":{"dashboardTools":{
-               "__typename": "DashboardToolsReady",
                "totalCalls": 99,
                "distinctToolsCalled": 1,
                "registeredCount": 2,
@@ -2288,7 +2287,7 @@ let test_wave2_tools_artifacts_board_renders () =
                    "directCallAllowed": true,
                    "visibility": "default",
                    "requiredPermission": null,
-                   "domain": null,
+                   "domain": "board",
                    "family": null,
                    "surfaces": ["keeper", "mcp"],
                    "docRefs": [] },
@@ -2299,7 +2298,7 @@ let test_wave2_tools_artifacts_board_renders () =
                    "directCallAllowed": true,
                    "visibility": "default",
                    "requiredPermission": null,
-                   "domain": null,
+                   "domain": "memory",
                    "family": null,
                    "surfaces": ["keeper"],
                    "docRefs": [] }
@@ -2317,9 +2316,7 @@ let test_wave2_tools_artifacts_board_renders () =
                  "tools": [{ "name": "masc_board_post", "origin": "DESCRIPTOR" }],
                  "skillsLeftOut": [],
                  "laneAddonConflicts": []
-               },
-               "volumeGcSummary": null,
-               "keeperCleanupSummary": null
+               }
              }}}|})
     with
     | Ok d -> d

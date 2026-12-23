@@ -1,52 +1,6 @@
-(** Server_dashboard_http_runtime_info — runtime
-    resolution + dashboard tools projections extracted
-    from the dashboard HTTP facade.
+(** The Runtime probe the dashboard shows, and the list of Runtimes it covers.
 
-    [Server_dashboard_http] does
-    [include Server_dashboard_http_runtime_info], so
-    everything reached unqualified through the facade
-    must be exposed here. Callers use
-    [Server_dashboard_http.X] or a [module Runtime = ...]
-    alias inside [test/test_dashboard_cache].
-
-    External surface:
-    - {b runtime resolution + HTTP routes}
-      ({!dashboard_runtime_probe_http_json},
-      {!dashboard_runtime_probe_payload_json_of_runtimes},
-      {!runtime_inventory_json},
-      {!dashboard_tools_http_json}).
-    - {b runtime probe test seams}
-      ({!set_dashboard_runtime_probe_runner_for_tests},
-      {!clear_dashboard_runtime_probe_runner_for_tests},
-      {!set_dashboard_runtime_provider_http_get_for_tests},
-      {!clear_dashboard_runtime_provider_http_get_for_tests},
-      {!clear_dashboard_runtime_probe_cache_for_tests}).
-    - {b git rev-parse short test seams}
-      ({!git_rev_parse_short},
-      {!git_rev_parse_short_probe_argv},
-      {!set_git_rev_parse_short_probe_hook_for_tests},
-      {!clear_git_rev_parse_short_probe_hook_for_tests},
-      {!clear_git_rev_parse_short_cache_for_tests},
-      {!seed_git_rev_parse_short_cache_for_tests}).
-    - {b upstream tracking-ref test seams}
-      ({!git_upstream_status},
-      {!set_git_upstream_status_probe_hook_for_tests},
-      {!clear_git_upstream_status_probe_hook_for_tests}).
-
-    Internal helpers stay private at this boundary:
-    local string/list helpers, runtime probe cache state,
-    git rev-parse cache state, and JSON sub-renderers used
-    by the surface entries above. *)
-
-(** {1 Runtime resolution} *)
-
-val server_workspace_mismatch_for_tests :
-  server_repo_path:string -> Workspace.config -> bool
-(** Test-only pure seam for the server-checkout/base-path relation in the
-    Tools payload's [runtime_resolution]. It mirrors production normalization
-    without touching fleet or runtime-health state. *)
-
-(** {1 Dashboard HTTP routes} *)
+    [Server_dashboard_http] includes this module. *)
 
 val dashboard_runtime_probe_http_json :
   ?force:bool -> unit -> Yojson.Safe.t
@@ -109,10 +63,6 @@ val dashboard_runtime_probe_payload_json_of_runtimes :
 (** {!dashboard_runtime_probe_of_runtimes} written as the [probe] JSON the
     dashboard reads. *)
 
-val gate_hitl_json : unit -> Yojson.Safe.t
-(** Returns the always-available, nonblocking human-decision handler state
-    surfaced inside the [runtime_resolution] of {!dashboard_tools_http_json}. *)
-
 val admission_json : Runtime_admission.t -> Yojson.Safe.t
 (** Serialize a captured endpoint and credential admission observation. *)
 
@@ -129,41 +79,6 @@ val runtime_inventory_json : unit -> Yojson.Safe.t
     infer defaults outside the Runtime SSOT. The envelope includes
     [assignment_status] so operators can see explicit keeper-runtime
     assignment blast radius without the dashboard parsing TOML independently. *)
-
-val invalidate_dashboard_tools : base_path:string -> unit
-(** Retire the shared HTTP query cache before a successful source-owned Tools
-    publication, including pending computations and exact-Keeper fallbacks. *)
-
-val dashboard_tools_warming_json : unit -> Yojson.Safe.t
-(** The body [/api/v1/dashboard/tools] serves until its first compute
-    finishes ([is_warming: true], empty inventory and usage). *)
-
-val dashboard_tools_http_result :
-  ?read_policy:Dashboard_projection_read.t ->
-  ?keeper:string ->
-  ?timing:Server_timing.t ->
-  Workspace.config ->
-  Dashboard_snapshot.tools_result
-(** The final decorated tools response with producer-owned readiness. Its
-    classification travels with the returned cache payload, so a concurrent
-    fill cannot promote an already-returned warming response. [Current] reads
-    directly on the caller's worker, bypassing the private TTL and any pending
-    HTTP cache fill. Ordinary HTTP readers default to [Reuse].
-    [runtime_resolution] retains the full path, diagnostic, build, deployment
-    and fleet fields, including paused details, except [keeper_reaction_ledger]
-    is omitted without reading that unused summary. Full shell and full health
-    still expose it. This is an intentional Tools wire-field removal. *)
-
-val dashboard_tools_http_json :
-  ?keeper:string ->
-  ?timing:Server_timing.t ->
-  Workspace.config ->
-  Yojson.Safe.t
-(** Renders the registered catalog plus, when [?keeper] is supplied, the
-    exact effective dynamic-tool surface for that Keeper. When [?timing] is
-    provided, internal phases (config_resolution, runtime_resolution,
-    tools_compute) are accumulated into the [Server_timing.t] for surfacing
-    via the [Server-Timing] response header. *)
 
 (** {1 Runtime-probe test seams} *)
 
@@ -206,81 +121,3 @@ val set_dashboard_runtime_probe_cache_for_tests :
     force=1) / stale (older than both) branches of
     {!dashboard_runtime_probe_http_json} deterministically, since unit tests
     have no Eio switch for a real background refresh. *)
-
-(** {1 Git rev-parse short test seams + helper} *)
-
-val git_rev_parse_short : string -> string option
-(** Returns the short commit sha for the repository at
-    [path].  [None] for empty / non-existent paths,
-    failed [git] invocations, or non-repository
-    directories.  Cached for
-    [git_rev_parse_short_ttl_sec] (60 s) per directory;
-    misses go through a sandboxed [git rev-parse
-    --short HEAD] subprocess with a 15 s timeout
-    (#9765 / #9775). *)
-
-val git_rev_parse_short_probe_argv : string -> string list
-(** Returns the [argv] used by the production probe to
-    invoke [git rev-parse --short HEAD].  Pinned because
-    [test/test_dashboard_cache] asserts on the exact
-    argv shape to guard against accidental flag drift. *)
-
-val git_probe_command_available :
-  ?getenv:(string -> string option) -> unit -> bool
-(** Shell-free capability check shared by the rev-parse and upstream probes.
-    A deployment without Git returns [false] before either probe spawns a
-    process. [getenv] is injectable for deterministic tests. *)
-
-val set_git_rev_parse_short_probe_hook_for_tests :
-  (string -> string option) -> unit
-(** Installs a hook that bypasses the production
-    [git] subprocess.  Test-only seam. *)
-
-val clear_git_rev_parse_short_probe_hook_for_tests :
-  unit -> unit
-(** Removes the test hook installed by
-    {!set_git_rev_parse_short_probe_hook_for_tests}. *)
-
-val clear_git_rev_parse_short_cache_for_tests : unit -> unit
-(** Drops the cached commit-sha lookups AND the
-    in-flight refresh set under the cache mutex. *)
-
-val seed_git_rev_parse_short_cache_for_tests :
-  string -> string option -> refreshed_at:float -> unit
-(** Seeds the cache with [(dir, value, refreshed_at)]
-    so the next {!git_rev_parse_short} call against
-    [dir] reads the seeded value (subject to TTL). *)
-
-type git_upstream_status = Server_dashboard_http_runtime_info_json.git_upstream_status = {
-  branch : string option;
-  upstream_ref : string option;
-  upstream_head_commit : string option;
-  ahead_count : int option;
-  behind_count : int option;
-}
-(** Local tracking-ref status for the server checkout.  This deliberately
-    uses only already-fetched refs such as [@{upstream}] and does not perform
-    network access. *)
-
-val git_upstream_status : string -> git_upstream_status option
-(** Returns local tracking-ref status for [path].  Detached checkouts fall back
-    to [refs/remotes/origin/HEAD] when [@{upstream}] is unavailable, still
-    without fetching from the network.  Cached for 60 s per directory; stale
-    values are served while a background refresh is in flight. *)
-
-val set_git_upstream_status_probe_hook_for_tests :
-  (string -> git_upstream_status option) -> unit
-(** Installs a test-only hook for upstream tracking-ref probes. *)
-
-val clear_git_upstream_status_probe_hook_for_tests : unit -> unit
-(** Removes the hook installed by
-    {!set_git_upstream_status_probe_hook_for_tests}. *)
-
-val clear_git_upstream_status_cache_for_tests : unit -> unit
-(** Drops cached upstream-status lookups AND the in-flight refresh set under
-    the cache mutex. *)
-
-val seed_git_upstream_status_cache_for_tests :
-  string -> git_upstream_status option -> refreshed_at:float -> unit
-(** Seeds the upstream-status cache for [path] so tests can exercise stale-first
-    refresh behavior without waiting for wall-clock TTL expiry. *)

@@ -613,8 +613,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      has no latency sample. Failure rates count settled calls only and are
      unavailable when every call is deferred. A metrics notice
      refreshes an open longer period or tool detail with its own GraphQL read.
-   - **Catalog Tree**: Domain → Family → Tool 6-column table joined from live
-     `tool_inventory.tools` × `tool_usage.by_tool`; press `Enter` for **Tool
+   - **Catalog Tree**: Domain → Family → Tool 6-column table, each tool with
+     its measured calls (GraphQL `Query.dashboardTools`); press `Enter` for **Tool
      Detail Dive** (description, schema, live per-tool series, and `[e]`
      stateless MCP `2026-07-28` Tool Executor).
    - **Keeper Surface & Skills**: `<`/`>` steps keepers to inspect live

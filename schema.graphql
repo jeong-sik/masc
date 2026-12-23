@@ -1414,12 +1414,11 @@ type DashboardToolInventoryEntry {
   backendToolName: String!
   usage: DashboardToolUsageRow
   description: String!
-  registeredSchema: Boolean!
   dispatchRegistered: Boolean!
   directCallAllowed: Boolean
   visibility: String
   requiredPermission: String
-  domain: String
+  domain: String!
   family: String
   surfaces: [String!]!
   docRefs: [String!]!
@@ -1451,7 +1450,7 @@ type DashboardToolUsageRow {
   meanMs: Float
 }
 
-type DashboardToolsReady {
+type DashboardTools {
   generatedAt: String!
   totalCalls: Int!
   distinctToolsCalled: Int!
@@ -1462,16 +1461,6 @@ type DashboardToolsReady {
   tools: [DashboardToolInventoryEntry!]!
   usageByTool: [DashboardToolUsageRow!]!
   neverCalled: [DashboardToolNamedEntry!]!
-  effectiveKeeperSurface: DashboardEffectiveKeeperSurface
-  volumeGcSummary: String
-  keeperCleanupSummary: String
-}
-
-union DashboardToolsResult = DashboardToolsReady | DashboardToolsWarming
-
-type DashboardToolsWarming {
-  generatedAt: String!
-  staleReason: String!
   effectiveKeeperSurface: DashboardEffectiveKeeperSurface
 }
 
@@ -7150,7 +7139,7 @@ type Query {
   keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
   candleLedger(keeper: String, limit: Int): CandleLedgerResult!
   goalCandle(expectedBasePath: String!, expectedMascRoot: String!, goalId: String!): GoalCandleResult!
-  dashboardTools(keeper: String): DashboardToolsResult!
+  dashboardTools(keeper: String): DashboardTools!
   providerUsageHistory(days: Int): ProviderUsageHistoryResult!
   dashboardLogs(beforeSeq: Int, category: [String!], excludeCategory: [String!], installation: String, level: String, limit: Int, module: String, sinceSeq: Int): DashboardLogs!
   keeperSandboxLogs(keeper: String!, tail: Int): KeeperSandboxLogsResult!

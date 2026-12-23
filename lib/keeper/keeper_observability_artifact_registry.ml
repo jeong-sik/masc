@@ -91,7 +91,7 @@ let entry = function
     { producer = "Activity_graph.emit"
     ; authority_source = "typed terminal/tool/board observations"
     ; truth_role = Derived_projection
-    ; consumers = [ "Server_activity_http"; "Dashboard_snapshot" ]
+    ; consumers = [ "Server_activity_http"; "Public_activity_window" ]
     ; retention = Dated_jsonl_operator_window
     }
   | Metrics_snapshot ->

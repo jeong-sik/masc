@@ -227,11 +227,6 @@ module Ring : sig
       [exclude_categories] drops them; [limit] counts the kept entries, so a
       rare category fills the slice from the whole ring. *)
 
-  val unrecorded_diagnostic_count : unit -> int
-  (** Count of entries currently retained in the in-memory ring with
-      [not entry.diagnostic_recorded] (retained pre-upgrade JSONL rows that
-      predate the ["diagnostic_kind"] wire field). *)
-
   val entry_to_json : entry -> Yojson.Safe.t
   val entry_of_json : Yojson.Safe.t -> entry
   val to_json : entry list -> Yojson.Safe.t

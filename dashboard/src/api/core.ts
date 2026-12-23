@@ -524,7 +524,7 @@ export function fetchControlPlane(path: string, init: RequestInit): Promise<Resp
  * Baseline measured 2026-08-13 against a live server: initial routes carried
  * 1,741,479 of the 2,132,911 bytes one refresh cycle transfers (81.6%).
  * Expanded in 2026-09 to cover config, keeper-memory-health, tasks history,
- * workspace, planning, and tool-metrics where server-side
+ * workspace, and planning where server-side
  * weak ETags and 304 fast-paths eliminate repetitive JSON transfer and deserialization.
  * Condition 1 excludes dynamic non-repeatable routes that no caching strategy
  * could recover.
@@ -542,7 +542,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/config',
   '/api/v1/dashboard/keeper-memory-health',
   '/api/v1/dashboard/workspace',
-  '/api/v1/tool-metrics',
   '/graphql',
 ])
 

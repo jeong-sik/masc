@@ -12,9 +12,6 @@ val surface : keeper:string -> t -> Wire_runtime.effective_keeper_surface Observ
 val current_surface : t -> Wire_runtime.effective_keeper_surface Observed.t
 (** The slot held for local selection movement, without a fleet model. *)
 
-val summaries : t -> string option * string option
-(** The latest published volume GC and Keeper cleanup summaries. *)
-
 val invalidate : now:Clock.Mono.t -> t -> t
 val select : keeper:string option -> t -> t
 val reserve : keeper:string option -> read:Observed.read -> t -> t

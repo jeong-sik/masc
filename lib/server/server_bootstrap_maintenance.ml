@@ -422,8 +422,7 @@ let host_maintenance_loops ~multi_account =
 
 let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
-  Server_dashboard_snapshot_sources.install ~state ~sw ~clock
-    ~mono_clock:(Eio.Stdenv.mono_clock env);
+  Server_cost_24h_refresh.install ~state ~sw ~clock;
   (* A3-2b (docs/design/multi-account-host-maintenance.md section 3): the two
      workspace/process scoped loops start on every host shape. The Keeper build
      maintenance stays single-account, because it reclaims per-Keeper build

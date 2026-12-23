@@ -20,22 +20,6 @@ type tool_call =
   ; finished_at : float option
   }
 
-let show_tool_call tc =
-  let tool_use_id =
-    match tc.tool_use_id with
-    | Some id -> id
-    | None -> "<missing>"
-  in
-  Printf.sprintf
-    "tool_call(%s:%s started=%.3f error=%b)"
-    tool_use_id
-    tc.tool_name
-    tc.started_at
-    tc.is_error
-;;
-
-let pp_tool_call fmt tc = Format.fprintf fmt "%s" (show_tool_call tc)
-
 (* ── Step ───────────────────────────────────────────────────── *)
 
 type step =
@@ -56,18 +40,6 @@ type step =
       ; ts : float
       }
 
-let show_step = function
-  | Think { content; ts } ->
-    Printf.sprintf "Think(%.3f, %d chars)" ts (String.length content)
-  | Act { tool_call; ts } -> Printf.sprintf "Act(%.3f, %s)" ts tool_call.tool_name
-  | Observe { content; ts } ->
-    Printf.sprintf "Observe(%.3f, %d chars)" ts (String.length content)
-  | Respond { content; ts } ->
-    Printf.sprintf "Respond(%.3f, %d chars)" ts (String.length content)
-;;
-
-let pp_step fmt s = Format.fprintf fmt "%s" (show_step s)
-
 let step_ts = function
   | Think { ts; _ } | Act { ts; _ } | Observe { ts; _ } | Respond { ts; _ } -> ts
 ;;
@@ -84,32 +56,6 @@ type trajectory =
   ; success : bool
   ; error : string option
   }
-
-let show_trajectory t =
-  let n_think, n_act, n_observe, n_respond =
-    List.fold_left
-      (fun (th, ac, ob, re) step ->
-         match step with
-         | Think _ -> th + 1, ac, ob, re
-         | Act _ -> th, ac + 1, ob, re
-         | Observe _ -> th, ac, ob + 1, re
-         | Respond _ -> th, ac, ob, re + 1)
-      (0, 0, 0, 0)
-      t.steps
-  in
-  Printf.sprintf
-    "trajectory(agent=%s model=%s steps=%d [T=%d A=%d O=%d R=%d] success=%b)"
-    t.agent_name
-    t.model
-    (List.length t.steps)
-    n_think
-    n_act
-    n_observe
-    n_respond
-    t.success
-;;
-
-let pp_trajectory fmt t = Format.fprintf fmt "%s" (show_trajectory t)
 
 (* ── Build from Raw_trace records ───────────────────────────── *)
 
@@ -348,179 +294,4 @@ let of_raw_trace_records (records : Raw_trace.record list) : trajectory =
   ; success = final_state.p_success
   ; error = final_state.p_error_msg
   }
-;;
-
-(* ── JSON serialization ─────────────────────────────────────── *)
-
-let tool_call_to_json tc =
-  `Assoc
-    [ ( "tool_use_id"
-      , match tc.tool_use_id with
-        | Some id -> `String id
-        | None -> `Null )
-    ; "source_seq", (match tc.source_seq with Some seq -> `Int seq | None -> `Null)
-    ; "tool_name", `String tc.tool_name
-    ; "tool_input", tc.tool_input
-    ; ( "tool_result"
-      , match tc.tool_result with
-        | Some r -> `String r
-        | None -> `Null )
-    ; "is_error", `Bool tc.is_error
-    ; "started_at", `Float tc.started_at
-    ; ( "finished_at"
-      , match tc.finished_at with
-        | Some f -> `Float f
-        | None -> `Null )
-    ]
-;;
-
-let tool_call_of_json json =
-  let open Yojson.Safe.Util in
-  try
-    Ok
-      { tool_use_id = json |> member "tool_use_id" |> to_string_option
-      ; source_seq = (match json |> member "source_seq" with `Null -> None | value -> Some (to_int value))
-      ; tool_name = json |> member "tool_name" |> to_string
-      ; tool_input = json |> member "tool_input"
-      ; tool_result = json |> member "tool_result" |> to_string_option
-      ; is_error = json |> member "is_error" |> to_bool
-      ; started_at = json |> member "started_at" |> to_float
-      ; finished_at =
-          (match json |> member "finished_at" with
-           | `Null -> None
-           | j -> Some (to_float j))
-      }
-  with
-  | Type_error (msg, _) -> Error msg
-;;
-
-let step_to_json = function
-  | Think { content; ts } ->
-    `Assoc [ "type", `String "think"; "content", `String content; "ts", `Float ts ]
-  | Act { tool_call; ts } ->
-    `Assoc
-      [ "type", `String "act"; "tool_call", tool_call_to_json tool_call; "ts", `Float ts ]
-  | Observe { content; ts } ->
-    `Assoc [ "type", `String "observe"; "content", `String content; "ts", `Float ts ]
-  | Respond { content; ts } ->
-    `Assoc [ "type", `String "respond"; "content", `String content; "ts", `Float ts ]
-;;
-
-let step_of_json json =
-  let open Yojson.Safe.Util in
-  try
-    let ts = json |> member "ts" |> to_float in
-    match json |> member "type" |> to_string with
-    | "think" ->
-      let content = json |> member "content" |> to_string in
-      Ok (Think { content; ts })
-    | "act" ->
-      let tc_json = json |> member "tool_call" in
-      (match tool_call_of_json tc_json with
-       | Ok tool_call -> Ok (Act { tool_call; ts })
-       | Error e -> Error e)
-    | "observe" ->
-      let content = json |> member "content" |> to_string in
-      Ok (Observe { content; ts })
-    | "respond" ->
-      let content = json |> member "content" |> to_string in
-      Ok (Respond { content; ts })
-    | other -> Error (Printf.sprintf "unknown step type: %s" other)
-  with
-  | Type_error (msg, _) -> Error msg
-;;
-
-let to_json t =
-  `Assoc
-    [ "agent_name", `String t.agent_name
-    ; "model", `String t.model
-    ; "prompt", `String t.prompt
-    ; "steps", `List (List.map step_to_json t.steps)
-    ; "started_at", `Float t.started_at
-    ; ( "finished_at"
-      , match t.finished_at with
-        | Some f -> `Float f
-        | None -> `Null )
-    ; "success", `Bool t.success
-    ; ( "error"
-      , match t.error with
-        | Some e -> `String e
-        | None -> `Null )
-    ]
-;;
-
-let of_json json =
-  let open Yojson.Safe.Util in
-  try
-    let steps_json = json |> member "steps" |> to_list in
-    let steps_result =
-      List.fold_left
-        (fun acc j ->
-           match acc with
-           | Error _ as e -> e
-           | Ok ss ->
-             (match step_of_json j with
-              | Ok s -> Ok (s :: ss)
-              | Error e -> Error e))
-        (Ok [])
-        steps_json
-    in
-    match steps_result with
-    | Error e -> Error e
-    | Ok steps ->
-      Ok
-        { agent_name = json |> member "agent_name" |> to_string
-        ; model = json |> member "model" |> to_string
-        ; prompt = json |> member "prompt" |> to_string
-        ; steps = List.rev steps
-        ; started_at = json |> member "started_at" |> to_float
-        ; finished_at =
-            (match json |> member "finished_at" with
-             | `Null -> None
-             | j -> Some (to_float j))
-        ; success = json |> member "success" |> to_bool
-        ; error = json |> member "error" |> to_string_option
-        }
-  with
-  | Type_error (msg, _) -> Error msg
-;;
-
-(* ── Step count ─────────────────────────────────────────────── *)
-
-let count_steps t =
-  List.fold_left
-    (fun (th, ac, ob, re) step ->
-       match step with
-       | Think _ -> th + 1, ac, ob, re
-       | Act _ -> th, ac + 1, ob, re
-       | Observe _ -> th, ac, ob + 1, re
-       | Respond _ -> th, ac, ob, re + 1)
-    (0, 0, 0, 0)
-    t.steps
-;;
-
-(* ── Derived metrics ────────────────────────────────────────── *)
-
-let total_tool_calls t =
-  List.length
-    (List.filter
-       (function
-         | Act _ -> true
-         | Think _ | Observe _ | Respond _ -> false)
-       t.steps)
-;;
-
-let tool_error_count t =
-  List.length
-    (List.filter
-       (function
-         | Act { tool_call; _ } -> tool_call.is_error
-         | Think _ | Observe _ | Respond _ -> false)
-       t.steps)
-;;
-
-let elapsed_s t =
-  match t.finished_at with
-  | Some f -> Some (f -. t.started_at)
-  | None -> None
 ;;

@@ -1,4 +1,4 @@
-(** Tests for trajectory capture and serialization. *)
+(** Tests for trajectory capture. *)
 
 open Agent_core
 
@@ -64,6 +64,19 @@ let make_record
   }
 ;;
 
+(* (think, act, observe, respond) *)
+let step_counts (t : Trajectory.trajectory) =
+  List.fold_left
+    (fun (think, act, observe, respond) step ->
+       match step with
+       | Trajectory.Think _ -> think + 1, act, observe, respond
+       | Trajectory.Act _ -> think, act + 1, observe, respond
+       | Trajectory.Observe _ -> think, act, observe + 1, respond
+       | Trajectory.Respond _ -> think, act, observe, respond + 1)
+    (0, 0, 0, 0)
+    t.steps
+;;
+
 (* ── Trajectory from raw records ─────────────────────────────── *)
 
 let test_basic_trajectory () =
@@ -106,7 +119,7 @@ let test_basic_trajectory () =
   Alcotest.(check string) "model" "glm-5.1" traj.model;
   Alcotest.(check string) "prompt" "hello" traj.prompt;
   Alcotest.(check bool) "success" true traj.success;
-  let think, _act, _obs, respond = Trajectory.count_steps traj in
+  let think, _act, _obs, respond = step_counts traj in
   Alcotest.(check int) "think steps" 1 think;
   Alcotest.(check int) "respond steps" 1 respond;
   (* final_text matches existing respond step, so no duplicate *)
@@ -135,7 +148,7 @@ let test_all_withheld_reasoning_kinds_are_activity () =
       ; withheld "redacted_thinking" 3
       ]
   in
-  let think, _act, _observe, _respond = Trajectory.count_steps trajectory in
+  let think, _act, _observe, _respond = step_counts trajectory in
   Alcotest.(check int) "all reasoning variants remain visible as activity" 3 think
 ;;
 
@@ -180,12 +193,10 @@ let test_tool_call_pairing () =
     ]
   in
   let traj = Trajectory.of_raw_trace_records records in
-  let _think, act, obs, respond = Trajectory.count_steps traj in
+  let _think, act, obs, respond = step_counts traj in
   Alcotest.(check int) "act steps (tool calls)" 1 act;
   Alcotest.(check int) "observe steps (tool results)" 1 obs;
   Alcotest.(check int) "respond steps" 1 respond;
-  Alcotest.(check int) "total tool calls" 1 (Trajectory.total_tool_calls traj);
-  Alcotest.(check int) "tool errors" 0 (Trajectory.tool_error_count traj);
   (* Verify tool_call details *)
   let act_step =
     List.find
@@ -259,7 +270,7 @@ let test_orphan_tool_finish () =
     ]
   in
   let traj = Trajectory.of_raw_trace_records records in
-  let _think, act, _obs, _respond = Trajectory.count_steps traj in
+  let _think, act, _obs, _respond = step_counts traj in
   (* Orphan finish still creates an Act step *)
   Alcotest.(check int) "act steps from orphan" 1 act
 ;;
@@ -294,7 +305,7 @@ let test_unfinished_tool () =
     ]
   in
   let traj = Trajectory.of_raw_trace_records records in
-  let _think, act, _obs, _respond = Trajectory.count_steps traj in
+  let _think, act, _obs, _respond = step_counts traj in
   Alcotest.(check int) "pending tool flushed as act" 1 act;
   (* The flushed tool has no result *)
   let act_step =
@@ -343,7 +354,7 @@ let test_missing_tool_ids_are_not_correlated () =
     ]
   in
   let trajectory = Trajectory.of_raw_trace_records records in
-  let _think, act, observe, _respond = Trajectory.count_steps trajectory in
+  let _think, act, observe, _respond = step_counts trajectory in
   Alcotest.(check int) "each uncorrelated record remains visible" 3 act;
   Alcotest.(check int) "unattributed result is not attached to a start" 0 observe;
   List.iter
@@ -465,175 +476,6 @@ let test_ambiguous_starts_remain_unpaired () =
   | _ -> Alcotest.fail "ambiguous occurrences must not overwrite starts"
 ;;
 
-(* ── JSON round-trip ─────────────────────────────────────────── *)
-
-let test_json_roundtrip () =
-  let records =
-    [ make_record
-        ~seq:1
-        ~ts:600.0
-        ~agent_name:"json-agent"
-        ~record_type:Run_started
-        ~prompt:"roundtrip test"
-        ()
-    ; make_record
-        ~seq:2
-        ~ts:600.1
-        ~agent_name:"json-agent"
-        ~record_type:Assistant_block
-        ~block_kind:"thinking"
-        ~assistant_block:(`Assoc [ "content", `String "hmm" ])
-        ()
-    ; make_record
-        ~seq:3
-        ~ts:600.2
-        ~agent_name:"json-agent"
-        ~record_type:Tool_execution_started
-        ~tool_use_id:"tu-rt"
-        ~tool_turn:1 ~tool_planned_index:0
-        ~tool_name:"search"
-        ~tool_input:(`Assoc [ "q", `String "test" ])
-        ~tool_execution_mode:Tool_contract.Concurrent
-        ()
-    ; make_record
-        ~seq:4
-        ~ts:600.3
-        ~agent_name:"json-agent"
-        ~record_type:Tool_execution_finished
-        ~tool_use_id:"tu-rt"
-        ~tool_turn:1 ~tool_planned_index:0
-        ~tool_name:"search"
-        ~tool_result:"found it"
-        ~tool_error:false
-        ()
-    ; make_record
-        ~seq:5
-        ~ts:600.4
-        ~agent_name:"json-agent"
-        ~record_type:Assistant_block
-        ~block_kind:"text"
-        ~assistant_block:(`Assoc [ "text", `String "result is here" ])
-        ()
-    ; make_record
-        ~seq:6
-        ~ts:600.5
-        ~agent_name:"json-agent"
-        ~record_type:Run_finished
-        ~final_text:"result is here"
-        ()
-    ]
-  in
-  let traj = Trajectory.of_raw_trace_records records in
-  let json = Trajectory.to_json traj in
-  let json_str = Yojson.Safe.to_string json in
-  (* Parse it back *)
-  let json2 = Yojson.Safe.from_string json_str in
-  match Trajectory.of_json json2 with
-  | Error e -> Alcotest.fail (Printf.sprintf "JSON parse failed: %s" e)
-  | Ok traj2 ->
-    Alcotest.(check string) "agent_name roundtrip" traj.agent_name traj2.agent_name;
-    Alcotest.(check string) "model roundtrip" traj.model traj2.model;
-    Alcotest.(check string) "prompt roundtrip" traj.prompt traj2.prompt;
-    Alcotest.(check bool) "success roundtrip" traj.success traj2.success;
-    let th1, ac1, ob1, re1 = Trajectory.count_steps traj in
-    let th2, ac2, ob2, re2 = Trajectory.count_steps traj2 in
-    Alcotest.(check int) "think count" th1 th2;
-    Alcotest.(check int) "act count" ac1 ac2;
-    Alcotest.(check int) "observe count" ob1 ob2;
-    Alcotest.(check int) "respond count" re1 re2
-;;
-
-let test_step_json_roundtrip () =
-  let tc : Trajectory.tool_call =
-    { tool_use_id = Some "tu-step"
-    ; source_seq = Some 7
-    ; tool_name = "grep"
-    ; tool_input = `Assoc [ "pattern", `String "foo" ]
-    ; tool_result = Some "match found"
-    ; is_error = false
-    ; started_at = 1.0
-    ; finished_at = Some 2.0
-    }
-  in
-  let steps =
-    [ Trajectory.Think { content = "thinking"; ts = 0.5 }
-    ; Trajectory.Act { tool_call = tc; ts = 1.0 }
-    ; Trajectory.Observe { content = "saw result"; ts = 2.0 }
-    ; Trajectory.Respond { content = "done"; ts = 3.0 }
-    ]
-  in
-  List.iter
-    (fun step ->
-       let json = Trajectory.step_to_json step in
-       match Trajectory.step_of_json json with
-       | Error e -> Alcotest.fail (Printf.sprintf "step roundtrip failed: %s" e)
-       | Ok step2 ->
-         (* Compare timestamps as a basic check *)
-         Alcotest.(check (float 0.001))
-           "ts roundtrip"
-           (Trajectory.step_ts step)
-           (Trajectory.step_ts step2);
-         (match step, step2 with
-          | Trajectory.Act { tool_call = before; _ }, Trajectory.Act { tool_call = after; _ } ->
-            Alcotest.(check (option int)) "source sequence roundtrip"
-              before.source_seq after.source_seq
-          | _ -> ()))
-    steps
-;;
-
-(* ── count_steps ─────────────────────────────────────────────── *)
-
-let test_count_steps_empty () =
-  let traj : Trajectory.trajectory =
-    { agent_name = "empty"
-    ; model = "m"
-    ; prompt = ""
-    ; steps = []
-    ; started_at = 0.0
-    ; finished_at = None
-    ; success = true
-    ; error = None
-    }
-  in
-  let th, ac, ob, re = Trajectory.count_steps traj in
-  Alcotest.(check int) "think" 0 th;
-  Alcotest.(check int) "act" 0 ac;
-  Alcotest.(check int) "observe" 0 ob;
-  Alcotest.(check int) "respond" 0 re
-;;
-
-(* ── elapsed_s ───────────────────────────────────────────────── *)
-
-let test_elapsed_s () =
-  let traj : Trajectory.trajectory =
-    { agent_name = "t"
-    ; model = "m"
-    ; prompt = ""
-    ; steps = []
-    ; started_at = 100.0
-    ; finished_at = Some 105.5
-    ; success = true
-    ; error = None
-    }
-  in
-  Alcotest.(check (option (float 0.001))) "elapsed" (Some 5.5) (Trajectory.elapsed_s traj)
-;;
-
-let test_elapsed_s_none () =
-  let traj : Trajectory.trajectory =
-    { agent_name = "t"
-    ; model = "m"
-    ; prompt = ""
-    ; steps = []
-    ; started_at = 100.0
-    ; finished_at = None
-    ; success = true
-    ; error = None
-    }
-  in
-  Alcotest.(check (option (float 0.001))) "no elapsed" None (Trajectory.elapsed_s traj)
-;;
-
 (* ── Test suite ──────────────────────────────────────────────── *)
 
 let () =
@@ -661,15 +503,6 @@ let () =
             "missing tool ids are not correlated"
             `Quick
             test_missing_tool_ids_are_not_correlated
-        ] )
-    ; ( "json"
-      , [ Alcotest.test_case "trajectory json roundtrip" `Quick test_json_roundtrip
-        ; Alcotest.test_case "step json roundtrip" `Quick test_step_json_roundtrip
-        ] )
-    ; ( "analysis"
-      , [ Alcotest.test_case "count_steps empty" `Quick test_count_steps_empty
-        ; Alcotest.test_case "elapsed_s" `Quick test_elapsed_s
-        ; Alcotest.test_case "elapsed_s none" `Quick test_elapsed_s_none
         ] )
     ]
 ;;

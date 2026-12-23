@@ -745,6 +745,16 @@ class ModelStep:
     def names(self, accounts):
         return [self.accounts[account]['label'] for account in accounts]
 
+    def account_of(self, service):
+        """An account the workspace has of a service, one that is switched on before one that is not. Or None."""
+        accounts = [row for row in self.found['accounts'] if row['service'] == service]
+        return max(accounts, key=lambda row: row['enabled'])['name'] if accounts else None
+
+    def is_off(self, service):
+        """Whether every account the workspace has of a service was switched off."""
+        account = self.account_of(service)
+        return account is not None and not self.accounts[account]['enabled']
+
     def rows(self):
         """What this computer has that Keepers do not call yet."""
         rows, undecided = [], self.undecided()
@@ -773,8 +783,11 @@ class ModelStep:
                 known_by, price = 'runs on ' + row['variable'] if row['variable'] else 'signed in', ''
         if row['sameLoginAs']:
             known_by += ', like ' + ', '.join(self.names(row['sameLoginAs']))
+        off = account is not None and not self.accounts[account]['enabled']
+        if off:
+            known_by += ', switched off'
         # Two accounts of one login share its limit, so a second one is not marked.
-        marked = not row['sameLoginAs'] and not self.absent & {row['variable'], row['keptLogin']}
+        marked = not off and not row['sameLoginAs'] and not self.absent & {row['variable'], row['keptLogin']}
         choice = self.suggested(service, None if account else way, account)
         return Row((row['label'], known_by, price), marked, lambda: choice)
 
@@ -953,7 +966,7 @@ class ModelStep:
         if not service['installed']:
             self.install(service)
         self.by_hand.add(service['service'])
-        account = next((row['name'] for row in self.found['accounts'] if row['service'] == service['service']), None)
+        account = self.account_of(service['service'])
         return self.suggested(service, None if account else {'own_login': True}, account)
 
     # --- Saving and asking
@@ -963,7 +976,9 @@ class ModelStep:
         default, undecided = self.found['default'], self.undecided()
         name = default['order'] if default else FIRST_ORDER
         before = default['steps'] if default else []
-        steps = [] if undecided else list(before)
+        # A new workspace calls what is chosen here. A step of what somebody switched off stays as well.
+        steps = [step for step in before if not undecided or self.is_off(step['service'])
+                 or any(choice.is_called_by(step) for choice in choices)]
         for choice in choices:
             if not any(map(choice.is_called_by, steps)):
                 steps.append(choice.step())
@@ -980,10 +995,10 @@ class ModelStep:
         left_out = [account for account in self.first_accounts() if account not in chosen]
         changes += [{'change': 'disconnect_account', 'account': account, 'with_steps': True} for account in left_out]
         accounts = [{'service': choice.service, 'with': choice.way} for choice in choices if choice.way is not None]
-        if not accounts and not changes:
+        if not accounts and steps == before:
             # Everything stays as it came, and that does not show that somebody chose it. Who answers does.
-            changes = [{'change': 'set_service', 'service': self.accounts[account]['service'],
-                        'accounts': [account], 'start': 'first'} for account in self.first_accounts()]
+            changes += [{'change': 'set_service', 'service': self.accounts[account]['service'],
+                         'accounts': [account], 'start': 'first'} for account in self.first_accounts()]
         untold = self.names(account for account in left_out if account not in self.told)
         if accounts or changes:
             self.connect(accounts, changes)

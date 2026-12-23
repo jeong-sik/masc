@@ -181,6 +181,23 @@ class OneStop(Screen):
             for name in ('claude-code', 'codex')]}))
         self.assertEqual(self.asked(), [[(CLAUDE['model'], 'claude-code'), (CODEX['model'], 'codex')]] * 2)
 
+    def test_an_account_that_was_switched_off_comes_on_only_when_it_is_chosen(self):
+        off, on = dict(account('codex'), enabled=False), dict(account('codex'), name='codex-2')
+        came = first_settings()['default']
+        new = {'accounts': [account('claude-code'), off], 'default': dict(came, firstAccounts=['claude-code']),
+               'found': [login('claude-code', 'claude-code'), login('codex', 'codex')]}
+        made = {'accounts': [off, on], 'default': dict(came, steps=[CODEX], firstAccounts=[])}
+        # The order stays as it came with it and without it, so each save says that it was chosen.
+        for said, keys, kinds in ((new, [''], ['set_service']),
+                                  (new, ['1,2'], ['set_account', 'set_service']),
+                                  # "Connect something else…", then Codex: its other account is on.
+                                  (made, ['2', '2'], [])):
+            with self.subTest(keys):
+                self.workspace(**said)
+                self.connect(*keys)
+                self.assertEqual([change['change'] for request in self.calls('models', 'connect')
+                                  for change in request['changes']], kinds)
+
     def test_a_second_login_answers_beside_the_one_a_new_workspace_came_with(self):
         self.workspace(found=[login('claude-code', 'claude-code'), login('codex', 'codex'),
                               here('claude-code', 'KEPT_LOGIN', keptLogin='second', login='me@example.org')])

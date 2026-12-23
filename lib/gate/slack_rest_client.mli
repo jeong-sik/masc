@@ -43,7 +43,8 @@ val pp_error : Format.formatter -> error -> unit
 (** One line, the code only for [Slack_api]: log lines read this. *)
 
 val refusal_outcome_of_code : string -> refusal_outcome
-(** The one place an [ok=false] code becomes a typed fact. *)
+(** What the code says about sending the same call again. {!Slack_app} says
+    what a code means for an app's connection. *)
 
 (** What a failed write call did in Slack. *)
 type send_effect =

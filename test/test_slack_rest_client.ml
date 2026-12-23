@@ -203,6 +203,7 @@ let test_opening_call_errors_decide_a_retry () =
     (A.call_error_to_string (decoded (R.Http_status { code = 404; body = "no such method" })));
   check bool "ratelimited retries" true (retries (slack "ratelimited"));
   check bool "service_unavailable retries" true (retries (slack "service_unavailable"));
+  check bool "a fault of Slack's own retries" true (retries (slack "fatal_error"));
   check bool "invalid_auth is a rejected token" true
     (match decoded (slack "invalid_auth") with
      | A.Slack_api (A.Auth_rejected "invalid_auth") -> true

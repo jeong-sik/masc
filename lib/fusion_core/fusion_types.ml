@@ -164,7 +164,6 @@ type judge_role =
 type judge_role_kind =
   | Judge_single
   | Judge_first
-[@@deriving show, eq]
 
 let judge_role_kind = function
   | Single -> Judge_single
@@ -173,11 +172,6 @@ let judge_role_kind = function
 let judge_role_kind_label = function
   | Judge_single -> "single"
   | Judge_first -> "first"
-
-let judge_role_kind_of_label = function
-  | "single" -> Ok Judge_single
-  | "first" -> Ok Judge_first
-  | other -> Error (Printf.sprintf "unknown fusion judge role %S" other)
 
 type tool_judge_actor =
   { role : judge_role

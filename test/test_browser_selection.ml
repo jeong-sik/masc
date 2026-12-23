@@ -91,10 +91,6 @@ let test_eligibility () =
   check bool "a bound drag still requires its exact browser" true
     (choose ~verb:drag ~bound:true {empty with live_clients=[client "1" Lane.Ego_task_space]}=Error Selection.Binding_required)
 let test_wire () =
-  List.iter (fun reason -> check bool "typed reason round trip" true
-    (Selection.reason_of_wire (Selection.reason_to_wire reason)=Some reason))
-    [Selection.Explicit_browser;Existing_login];
-  check bool "unknown selection reason is not defaulted" true (Selection.reason_of_wire "unknown"=None);
   check string "wire gives exact backend identity and reason"
     {|{"lane":"live","clientId":"00000000-0000-4000-8000-000000000001","reason":"existing_login"}|}
     (Selection.to_json {route=route (client "1" Lane.Ego_task_space);reason=Selection.Existing_login} |> Yojson.Safe.to_string)

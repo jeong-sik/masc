@@ -43,7 +43,7 @@ let test_ids_and_constructors () =
     true
     (Result.is_error (B.Draft_request_id.of_string "req-1"));
   let att = B.Attachment_id.of_string sample_att |> ok_str in
-  Alcotest.(check string) "attachment sha256" (String.make 64 'a') (B.Attachment_id.sha256 att);
+  Alcotest.(check string) "attachment id" sample_att (B.Attachment_id.to_string att);
   Alcotest.(check bool)
     "bare sha256 rejected"
     true

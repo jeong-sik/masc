@@ -95,7 +95,7 @@ function joinedWords(through: ChangeThrough): string {
 /** The subject of a revocation, named by its kind. */
 const SUBJECT_WORDS: Readonly<Record<PlainSubjectKind, string>> = Object.freeze({
   grant: 'Grant',
-  credential: 'Provider 계정',
+  credential: '제공자 계정',
   human: '사용자',
   service: '서비스',
   runtime: 'Runtime',

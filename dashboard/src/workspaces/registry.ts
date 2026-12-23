@@ -104,7 +104,7 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   },
   models: {
     id: 'models',
-    title: 'Models',
+    title: '6 Models',
     preloadSubroute: async (_subroute: string, cause: SubroutePreloadCause) => {
       const readEpoch = readEpochAtEvent(cause)
       if (readEpoch === null) return

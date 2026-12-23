@@ -66,6 +66,7 @@ import {
   UNANSWERED_REJECTIONS_LABEL,
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
+import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -196,8 +197,8 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
           <span className="pulse-kv-v">${row.status}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">runtime</span>
-          <span className="pulse-kv-v">${row.runtime_id}</span>
+          <span className="pulse-kv-k">order / model</span>
+          <span className="pulse-kv-v">${row.runtime_id ?? '미확인'}</span>
         </div>
       </div>
       ${hasAny
@@ -218,7 +219,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${row.runtime_path_rest && html`
               <div className="pulse-keeper-error-row">
-                <strong>경로 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id}
+                <strong>모델 휴식</strong>: ${row.runtime_path_rest.runtime_id ?? row.runtime_id ?? '미확인'}
                 ${row.runtime_path_rest.release_at ? ` · 해제 ${row.runtime_path_rest.release_at}` : ''}
                 ${row.runtime_path_rest.release_basis ? ` (${row.runtime_path_rest.release_basis})` : ''}
               </div>
@@ -236,12 +237,12 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             `}
             ${hasLane && html`
               <div className="pulse-keeper-error-row">
-                <strong>폴백 시도</strong>:
+                <strong>부른 모델별 오류</strong>:
                 <div className="pulse-keeper-lane-list">
                   ${laneFailures.map((f, idx) => html`
                     <div className="pulse-keeper-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
                       <div>
-                        <span className="mono">${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span className="mono">${f.runtime_id ?? '순서'}${f.attempt != null ? ` · ${f.attempt + 1}번째` : ''}</span>
                       </div>
                       <div>${f.summary}</div>
                     </div>
@@ -270,7 +271,7 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
                     if (!hasLaneMeta) return null
                     return html`
                       <div className="pulse-raw-diag-row mono" key=${`raw-${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
-                        <span>${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span>${f.runtime_id ?? 'order'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
                         ${f.fault_kind ? html`<span>fault:${f.fault_kind}</span>` : null}
                         ${f.dispatch ? html`<span>dispatch:${f.dispatch}</span>` : null}
                         ${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}
@@ -1286,6 +1287,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
         </div>
       </div>
 
+      <${KeeperForksFleetStrip} />
     </div>
   `
 }

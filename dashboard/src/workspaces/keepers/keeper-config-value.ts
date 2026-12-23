@@ -1,5 +1,8 @@
 import { serializeConfigValue, type ConfigFieldSpec } from '../../api/config-schema'
 
+/** The model order a Keeper goes by, as the schema of a Keeper names it. */
+export const KEEPER_ORDER_FIELD = 'runtime.assignments.runtime'
+
 // Retain the operator's text when a list is switched off, including a typed
 // empty list. Only the declaration below goes into a patch.
 export interface KeeperFieldDraft {

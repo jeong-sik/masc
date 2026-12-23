@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodeRuntimeMetrics24h, enrichQuotaScopes } from './quota-scope-view'
 import { QuotasLimitsOverview, QuotasUsageOverview } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
-import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload, SetupAccountEmail } from './types'
+import type { ProviderUsageScope, RuntimeResolution, RuntimeResolvedPayload } from './types'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { standingShortLabel } from './standing-view'
 
@@ -102,8 +102,8 @@ describe('Quotas overview tabs', () => {
         }],
       },
     ]
-    const emails = new Map<string, SetupAccountEmail>([
-      ['claude_code_ac22c1f2', { integration_id: 'claude_code_ac22c1f2', state: 'read', email: 'alice@example.com', plan: ['max'] }],
+    const emails = new Map([
+      ['claude_code_ac22c1f2', 'alice@example.com'],
     ])
     const runtimes: RuntimeResolution[] = [
       runtimeRow('claude_code_f2458adc.opus', 'claude_code_f2458adc', 'opus'),
@@ -181,7 +181,7 @@ describe('Quotas overview tabs', () => {
     expect(host.querySelectorAll('[data-testid="qo-limit-row"]')).toHaveLength(1)
     expect(overviewText).toContain('Claude Code')
     expect(overviewText).toContain('1 / 2 가용')
-    expect(overviewText).toContain('Claude Code (alice@example.com · max) · opus')
+    expect(overviewText).toContain('Claude Code (alice@example.com) · opus')
     expect(overviewText).not.toContain('claude_code_f2458adc')
     expect(overviewText).not.toContain('claude_code_ac22c1f2')
     expect(overviewText).not.toContain('/secret/home/')
@@ -202,7 +202,7 @@ describe('Quotas overview tabs', () => {
       host.querySelector<HTMLButtonElement>('[data-testid="qo-pool-toggle-client:claude_code"]')!.click()
     })
     expect(host.querySelector('[data-testid="qo-pool-accounts-client:claude_code"]')?.textContent)
-      .toContain('alice@example.com · max')
+      .toContain('alice@example.com')
     expect(host.querySelectorAll('[data-testid="qo-account-cc-2"]')).toHaveLength(1)
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="qo-account-cc-1"]')!.click()
@@ -585,7 +585,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     expect(gaugeText(singleRow)).toBe('잔액 보고 철회')
   })
 
-  it('strips provider prefix from plan tags, places status pill outside ident, and deduplicates row observation timestamps', () => {
+  it('places status pill outside ident, and deduplicates row observation timestamps', () => {
     const scopes: ProviderUsageScope[] = [
       {
         scope: 'account:cc-a',
@@ -659,9 +659,9 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
         ],
       },
     ]
-    const emails = new Map<string, SetupAccountEmail>([
-      ['claude_code_a', { integration_id: 'claude_code_a', state: 'read', email: 'alice@example.com', plan: ['claude_max', 'default_raven', 'default_claude_max_5x'] }],
-      ['claude_code_b', { integration_id: 'claude_code_b', state: 'read', email: 'bob@example.com', plan: ['chatgpt_plus'] }],
+    const emails = new Map([
+      ['claude_code_a', 'alice@example.com'],
+      ['claude_code_b', 'bob@example.com'],
     ])
     const runtimes = [
       runtimeRow('claude_code_a.opus', 'claude_code_a', 'opus'),
@@ -699,11 +699,8 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     const aliceItem = items.find((el) => el.textContent?.includes('alice@example.com'))!
     const bobItem = items.find((el) => el.textContent?.includes('bob@example.com'))!
 
-    expect(aliceItem.querySelector('.qo-acct-primary')?.textContent).toBe('alice@example.com')
-    expect(aliceItem.querySelector('.qo-acct-plan')?.textContent).toBe('max · default_raven · default_claude_max_5x')
-    expect(aliceItem.querySelector('.qo-account')?.textContent).toBe('alice@example.com · max · default_raven · default_claude_max_5x')
-    expect(bobItem.querySelector('.qo-acct-plan')?.textContent).toBe('plus')
-    expect(bobItem.querySelector('.qo-account')?.textContent).toBe('bob@example.com · plus')
+    expect(aliceItem.querySelector('.qo-account')?.textContent).toBe('alice@example.com')
+    expect(bobItem.querySelector('.qo-account')?.textContent).toBe('bob@example.com')
 
     for (const item of items) {
       expect(item.querySelector(':scope > .qo-pill')).not.toBeNull()
@@ -767,7 +764,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     expect(gaugeText(paymentGatedRow)).not.toContain('차단 여부 미확인')
     expect(gaugeText(paymentGatedRow)).not.toContain('한도 수치 미보고')
 
-    // (2) no_runtime pool (runtime_ids: [], standing: null) preserves '런타임 없음'
+    // (2) no_runtime pool (runtime_ids: [], standing: null) preserves '쓰는 모델 없음'
     const noRuntimeScopes: ProviderUsageScope[] = [{
       scope: 'account:no-rt',
       scope_id: 'no-rt-1',
@@ -804,7 +801,7 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       `, { container: host })
     })
     const noRuntimeRow = host.querySelector('[data-testid="qo-limit-row"]')!
-    expect(gaugeText(noRuntimeRow)).toBe('런타임 없음')
+    expect(gaugeText(noRuntimeRow)).toBe('쓰는 모델 없음')
     expect(gaugeText(noRuntimeRow)).not.toContain('한도 수치 미보고')
 
     // (3) Flat table toggle keeps raw wire identifier in parens when humanized

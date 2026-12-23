@@ -20,7 +20,7 @@
 
 .wc-header,
 .wc-controls,
-.wc-period,
+.wc-views,
 .wc-filters,
 .wc-pagination {
   display: flex;
@@ -51,11 +51,7 @@
 
 .wc-header-detail strong { color: var(--fg-1); font-variant-numeric: tabular-nums; }
 
-.wc-period {
-  gap: 0.18rem 0.72rem;
-}
-
-.wc-period button,
+.wc-views button,
 .wc-filters select,
 .wc-pagination button {
   min-height: 2.4rem;
@@ -68,11 +64,11 @@
   border-radius: 0;
 }
 
-.wc-period button,
+.wc-views button,
 .wc-pagination button,
 .wc-link { cursor: pointer; }
 
-.wc-period button[aria-pressed='true'] {
+.wc-views button[aria-pressed='true'] {
   color: var(--atlas-blue, var(--info-fg));
   font-weight: 720;
   text-decoration: underline;
@@ -80,7 +76,7 @@
   text-underline-offset: 0.4em;
 }
 
-.wc-period button:hover,
+.wc-views button:hover,
 .wc-pagination button:not([aria-disabled='true']):hover { color: var(--fg-1); text-decoration: underline; text-underline-offset: 0.4em; }
 
 .wc-axis {
@@ -185,7 +181,7 @@
 .wc-filters select { max-width: 100%; color: var(--fg-2); background: var(--wc-paper); }
 .wc-filters select:focus-visible { color: var(--fg-1); }
 .wc-pagination button { padding-inline: 0.42rem; }
-.wc-period button:focus-visible,
+.wc-views button:focus-visible,
 .wc-filters select:focus-visible,
 .wc-pagination button:focus-visible { outline: 2px solid var(--atlas-blue, var(--info-fg)); outline-offset: 2px; }
 
@@ -392,17 +388,10 @@
   }
   .wc-entry-time { font-size: 0.7rem; }
   .wc-controls { align-items: center; }
-  .wc-period button, .wc-filters select, .wc-pagination button { min-height: 2.3rem; }
+  .wc-views button, .wc-filters select, .wc-pagination button { min-height: 2.3rem; }
 }
 
 .wc-views { gap: 0.15rem clamp(0.55rem, 1.7cqi, 1.2rem); }
-.wc-matrix-period {
-  display: flex;
-  justify-content: flex-end;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.3rem 1rem;
-}
 .wc-chosen { margin-top: 1.15rem; border-block-start: 1px solid var(--wc-rule); }
 .wc-chosen h5 { margin: 0.65rem 0 0; color: var(--fg-2); font-size: 0.8rem; }
 
@@ -463,7 +452,6 @@
 .wc-entry[data-kind='retracted']::before { border-radius: 0; height: 2px; margin-top: 0.13rem; }
 .wc-entry[data-kind='edge_added']::before { border-radius: 0; }
 .wc-coverage { margin: 0.4rem 0; color: var(--fg-2); font-size: 0.75rem; }
-.wc-matrix-period .wc-coverage { margin-inline-end: auto; }
 
 .wm-totals.ov-kpis {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));

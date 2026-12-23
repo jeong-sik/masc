@@ -127,10 +127,10 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 }
 
 .mg-shell--world-explorer .mg-title {
-  font-size: clamp(2rem, 5.1cqi, 4.3rem);
-  font-weight: 695;
-  line-height: 0.99;
-  letter-spacing: -0.067em;
+  font-size: clamp(1.2rem, 2.35cqi, 1.78rem);
+  font-weight: 680;
+  line-height: 1.17;
+  letter-spacing: -0.037em;
 }
 .mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) {
   margin-block-start: 0.48rem;

@@ -1181,15 +1181,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <!-- World Memory & Candle Pulse Digest (flat cards, no nested h2 or double padding) -->
           ${(() => {
             const worldMemoryCard = html`
-              <section className="pulse-card" aria-label="World Memory">
+              <section className="pulse-card" aria-label=${resolveCopy(NAV_SUBTAB_COPY.memory)}>
                 <div className="pulse-card-head">
-                  <h2>World Memory</h2>
+                  <h2>${resolveCopy(NAV_SUBTAB_COPY.memory)}</h2>
                   <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.knowledgeMemory)}>
-                    Memory →
+                    ${resolveCopy(NAV_SUBTAB_COPY.memory)} →
                   </button>
                 </div>
                 ${bundle.worldMemory.kind === 'failed'
-                  ? html`<div className="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`
+                  ? html`<div className="ap-error" role="alert">공유 기억 조회 실패: ${bundle.worldMemory.error.message}</div>`
                   : worldMemory === null
                     ? html`<div className="pulse-empty">${formatObserved(bundle.worldMemory)}</div>`
                     : html`
@@ -1219,7 +1219,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
             if (showCandleBalance && candleDigest !== null) {
               return html`
-                <div className="pulse-digest-grid" aria-label="World Memory 및 Candle 요약">
+                <div className="pulse-digest-grid" aria-label="공유 기억 및 Candle 요약">
                   ${worldMemoryCard}
                   <section className="pulse-card" data-accent="brass" aria-label="Candle">
                     <div className="pulse-card-head">

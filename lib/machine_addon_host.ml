@@ -26,7 +26,7 @@ let mediation ~config ~principal ~participation ~arguments ~handoff ~release_con
     | Ok holder -> Pad.Seen holder
     | Error detail -> Pad.Unseen detail in
   let admitted = Play_participation.with_lock ~base_path:config.Workspace.base_path (fun lock ->
-    match Pad.admit (Authority.eyes ~lock ~config) participation caller ask look with
+    match Pad.check (Authority.eyes ~lock ~config) participation caller ask look with
     | Pad.Refuse why -> Error (refusal why)
     | Pad.Send word -> invoke (Some (Lane_addon_call_context.Controller word))) in
   match admitted with

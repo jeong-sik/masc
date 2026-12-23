@@ -89,7 +89,7 @@ type host_answer =
 | Refuse of refusal
 | Send of admission
 
-val admit :
+val check :
   eyes -> standing -> string option -> ask -> (unit -> look) -> host_answer
 
 type objection =

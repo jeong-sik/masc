@@ -187,7 +187,7 @@ Inductive host_answer :=
   | Send (word : admission).
 
 (** The host looks at the pad last, when nothing else refuses the call. *)
-Definition admit (e : eyes) (s : standing) (caller : option string) (a : ask)
+Definition check (e : eyes) (s : standing) (caller : option string) (a : ask)
   (look_at_the_pad : unit -> look) : host_answer :=
   match caller with
   | None => Refuse Unnamed
@@ -313,7 +313,7 @@ Definition lane (now : pad) (who : string) (t : turn) : pad :=
 Definition free (now : pad) (holder : string) : pad := if holds now holder then None else now.
 
 Definition play (now : pad) (t : turn) : pad :=
-  match admit (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)) with
+  match check (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)) with
   | Refuse _ => now
   | Send word =>
       match recheck (caller t) (asks t) (Some word) (fun _ => Seen now) with
@@ -362,7 +362,7 @@ Proof. intros [x|]; cbn; [apply String.eqb_refl | reflexivity]. Qed.
 (** What the host sent, when it sent anything. *)
 Lemma sent :
   forall e s c a seen word,
-    admit e s c a (fun _ => Seen seen) = Send word ->
+    check e s c a (fun _ => Seen seen) = Send word ->
     exists who, c = Some who /\ caller_refusal e s who = None /\ recipient_refusal e a = None
       /\ word = {| observed_holder := seen;
                    release := match held_by_another seen who with
@@ -371,7 +371,7 @@ Lemma sent :
                               end;
                    handoff_target := target a |}.
 Proof.
-  intros e s [who|] a seen0 word H; unfold admit in H; [|discriminate H].
+  intros e s [who|] a seen0 word H; unfold check in H; [|discriminate H].
   destruct (caller_refusal e s who) eqn:Hc; [discriminate H|].
   destruct (recipient_refusal e a) eqn:Hr; [discriminate H|].
   injection H as H. subst word. exists who. repeat split; assumption.
@@ -390,7 +390,7 @@ Lemma played :
                   /\ gone (sees t) holder = Some why /\ play now t = lane None who t).
 Proof.
   intros now t. unfold play.
-  destruct (admit (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)))
+  destruct (check (sees t) (stands t) (caller t) (asks t) (fun _ => Seen (seen t)))
     as [why|word] eqn:Ha; [left; reflexivity|].
   apply sent in Ha. destruct Ha as (who & Hwho & Hc & Hr & Hw).
   rewrite Hwho. unfold recheck. subst word. cbn [observed_holder release handoff_target].
@@ -516,7 +516,7 @@ Theorem a_pad_left_behind_is_taken_up :
     play (Some holder) t = Some who.
 Proof.
   intros t who holder why Hwho Hne Hseen Hgone Hc Ha He Hj.
-  unfold play, admit, recheck. rewrite Hwho, Hc, Ha, Hseen. cbn [recipient_refusal].
+  unfold play, check, recheck. rewrite Hwho, Hc, Ha, Hseen. cbn [recipient_refusal].
   cbn [observed_holder release handoff_target].
   rewrite same_refl, (another_holds holder who Hne), Hgone.
   unfold free, holds. rewrite String.eqb_refl.
@@ -531,7 +531,7 @@ Theorem a_free_pad_goes_to_whoever_moves_first :
     play None t = Some who.
 Proof.
   intros t who Hwho Hseen Hc Ha He Hj.
-  unfold play, admit, recheck. rewrite Hwho, Hc, Ha, Hseen. cbn.
+  unfold play, check, recheck. rewrite Hwho, Hc, Ha, Hseen. cbn.
   unfold lane, held_by_another. rewrite He, Hj, Ha. reflexivity.
 Qed.
 

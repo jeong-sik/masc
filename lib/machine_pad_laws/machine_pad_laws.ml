@@ -168,10 +168,10 @@ type host_answer =
 | Refuse of refusal
 | Send of admission
 
-(** val admit :
+(** val check :
     eyes -> standing -> string option -> ask -> (unit -> look) -> host_answer **)
 
-let admit e s caller a look_at_the_pad =
+let check e s caller a look_at_the_pad =
   match caller with
   | Some who ->
     (match caller_refusal e s who with

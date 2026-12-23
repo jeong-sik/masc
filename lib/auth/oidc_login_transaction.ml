@@ -178,9 +178,6 @@ let slack_link_label = "slack_link"
 let page_label = "page"
 let dashboard_label = "dashboard"
 
-let optional_string = function
-  | None -> `Null
-  | Some text -> `String text
 ;;
 
 let json_of
@@ -197,12 +194,12 @@ let json_of
     ; started_at_field, `Int started_at_ms
     ; state_field, `String state
     ; code_verifier_field, `String taken.code_verifier
-    ; nonce_field, optional_string nonce
+    ; nonce_field, Json_encode.string_opt nonce
     ; ( invite_field
-      , optional_string (Option.map Authz_invite_event.Token_digest.to_hex taken.invite) )
+      , Json_encode.string_opt (Option.map Authz_invite_event.Token_digest.to_hex taken.invite) )
     ; return_to_field, `String (Local_path.to_string taken.return_to)
     ; ( replaces_field
-      , optional_string (Option.map Authz_types.Session_id.to_string taken.replaces) )
+      , Json_encode.string_opt (Option.map Authz_types.Session_id.to_string taken.replaces) )
     ]
 ;;
 

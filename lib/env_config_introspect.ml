@@ -10,7 +10,7 @@ let server_meta () =
   `Assoc
     [
       ("version", `String Build_version.current);
-      ("git_commit", Json_util.string_opt_to_json git_commit);
+      ("git_commit", Json_encode.string_opt git_commit);
       ("ocaml_version", `String Sys.ocaml_version);
       ("uptime_seconds", `Float (Server_startup_state.elapsed_since_start ()));
       ("pid", `Int (Unix.getpid ()));

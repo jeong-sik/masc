@@ -284,7 +284,6 @@ type json_fields = (string * Yojson.Safe.t) list
 
 let text value : Yojson.Safe.t = `String value
 let texts values : Yojson.Safe.t = `List (List.map text values)
-let nullable write : 'a option -> Yojson.Safe.t = Option.fold ~none:`Null ~some:write
 let whole number : Yojson.Safe.t = `Int number
 let flag value : Yojson.Safe.t = `Bool value
 let effort_json effort = text (Effort.to_string effort)
@@ -333,16 +332,16 @@ let change_fields : change -> string * json_fields = function
     ( "set_order"
     , [ "order", text id
       ; "steps", steps_json steps
-      ; "max_context", nullable whole max_context
+      ; "max_context", Json_encode.option whole max_context
       ] )
   | Rename_order { order; name } -> "rename_order", [ "order", text order; "to", text name ]
   | Remove_order order -> "remove_order", [ "order", text order ]
   | Set_default order -> "set_default", [ "order", text order ]
-  | Set_spare order -> "set_spare", [ "order", nullable text order ]
+  | Set_spare order -> "set_spare", [ "order", Json_encode.option text order ]
   | Assign { keepers; order } ->
     ( "assign"
     , [ "keepers", texts (List.map Keeper_id.Keeper_name.to_string keepers)
-      ; "order", nullable text order
+      ; "order", Json_encode.option text order
       ] )
   | Replace_model { service; model; effort; by } ->
     ( "replace_model"
@@ -351,25 +350,25 @@ let change_fields : change -> string * json_fields = function
       @ [ ( "with"
           , `Assoc
               ([ "service", service_json by.service; "model", text by.model ]
-               @ said "effort" (nullable effort_json) by.effort
-               @ said "thinking" (nullable flag) by.thinking
+               @ said "effort" (Json_encode.option effort_json) by.effort
+               @ said "thinking" (Json_encode.option flag) by.thinking
                @ said "request" request_json by.request) )
         ] )
   | Set_service { service; accounts; start } ->
     ( "set_service"
     , [ "service", service_json service
-      ; "accounts", nullable texts accounts
+      ; "accounts", Json_encode.option texts accounts
       ; "start", text (Runtime_toml_services.start_name start)
       ] )
   | Describe_model { service; model; max_context; tools_support; efforts; images_support } ->
     ( "describe_model"
     , [ "service", service_json service
       ; "model", text model
-      ; "max_context", nullable whole max_context
+      ; "max_context", Json_encode.option whole max_context
       ]
       @ said "tools_support" flag tools_support
-      @ said "efforts" (nullable efforts_json) efforts
-      @ said "images_support" (nullable flag) images_support )
+      @ said "efforts" (Json_encode.option efforts_json) efforts
+      @ said "images_support" (Json_encode.option flag) images_support )
   | Forget_model { service; model } ->
     "forget_model", [ "service", service_json service; "model", text model ]
   | Set_account { account; enabled; label; max_concurrent } ->
@@ -377,23 +376,23 @@ let change_fields : change -> string * json_fields = function
     , [ "account", text account ]
       @ said "enabled" flag enabled
       @ said "label" text label
-      @ said "max_concurrent" (nullable whole) max_concurrent )
+      @ said "max_concurrent" (Json_encode.option whole) max_concurrent )
   | Set_job { job; steps; enabled; max_output_tokens } ->
     ( "set_job"
     , [ "job", text (Schema.exact_lane_key job) ]
-      @ said "steps" (nullable steps_json) steps
+      @ said "steps" (Json_encode.option steps_json) steps
       @ said "enabled" flag enabled
-      @ said "max_output_tokens" (nullable whole) max_output_tokens )
+      @ said "max_output_tokens" (Json_encode.option whole) max_output_tokens )
   | Forget_job job -> "forget_job", [ "job", text (Schema.exact_lane_key job) ]
   | Set_media { seat; step } ->
-    "set_media", [ "seat", text (seat_name seat); "step", nullable step_json step ]
+    "set_media", [ "seat", text (seat_name seat); "step", Json_encode.option step_json step ]
   | Disconnect_account { account; with_steps } ->
     let placed (place, index) : Yojson.Safe.t =
       `Assoc (place_fields place ~step:(Some index))
     in
     ( "disconnect_account"
     , [ "account", text account; "with_steps", `List (List.map placed with_steps) ] )
-  | Set_context_cap tokens -> "set_context_cap", [ "tokens", nullable whole tokens ]
+  | Set_context_cap tokens -> "set_context_cap", [ "tokens", Json_encode.option whole tokens ]
 ;;
 
 let step_to_yojson = step_json

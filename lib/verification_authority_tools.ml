@@ -1073,7 +1073,7 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
         "base_path", `String config.Workspace.base_path;
         "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_to_yojson items)]) in
       let* authority_binding = projection_digest (`Assoc ["purpose", `String "task_review_authority";
-        "ownership_root", Json_util.string_opt_to_json (ownership_root review_tools);
+        "ownership_root", Json_encode.string_opt (ownership_root review_tools);
         "route", route;
         "read_authority", (match review_tools.read_authority with None -> `Null
           | Some authority -> Keeper_sandbox_remote_lane.read_authority_identity authority);
@@ -1140,7 +1140,7 @@ let create_goal_review ~config ~goal_id =
       "submitted_evidence", `List (List.map
         Workspace_verification_store.submitted_evidence_item_to_yojson submitted_evidence)]) in
     let* goal_authority_binding = projection_digest (`Assoc ["purpose", `String "goal_proof_review_authority";
-      "ownership_root", Json_util.string_opt_to_json (ownership_root goal_tools);
+      "ownership_root", Json_encode.string_opt (ownership_root goal_tools);
       "schemas", `List (List.map tool_json (schemas goal_tools))]) in
     (* The report is context, not a grant. A retained original keeps the
        report it was asked with; an updated report cannot revoke that

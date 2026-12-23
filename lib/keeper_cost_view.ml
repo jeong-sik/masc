@@ -62,19 +62,19 @@ let metrics_read_json = function
 let keeper_row_json (row : keeper_row) =
   `Assoc
     ([ "keeper_name", `String row.keeper_name
-     ; "total_cost_usd", Json_util.float_opt_to_json row.total_cost_usd
+     ; "total_cost_usd", Json_encode.float_opt row.total_cost_usd
      ]
      @ sample_counts_fields "cost" row.cost_samples
-     @ [ "total_input_tokens", Json_util.int_opt_to_json row.total_input_tokens
-       ; "total_output_tokens", Json_util.int_opt_to_json row.total_output_tokens
-       ; "total_tokens", Json_util.int_opt_to_json row.total_tokens
-       ; "cache_read_tokens", Json_util.int_opt_to_json row.cache_read_tokens
-       ; "cache_creation_tokens", Json_util.int_opt_to_json row.cache_creation_tokens
-       ; "cache_hit_pct", Json_util.float_opt_to_json row.cache_hit_pct
+     @ [ "total_input_tokens", Json_encode.int_opt row.total_input_tokens
+       ; "total_output_tokens", Json_encode.int_opt row.total_output_tokens
+       ; "total_tokens", Json_encode.int_opt row.total_tokens
+       ; "cache_read_tokens", Json_encode.int_opt row.cache_read_tokens
+       ; "cache_creation_tokens", Json_encode.int_opt row.cache_creation_tokens
+       ; "cache_hit_pct", Json_encode.float_opt row.cache_hit_pct
        ]
      @ sample_counts_fields "tokens" row.tokens_samples
-     @ [ "p50_latency_ms", Json_util.float_opt_to_json row.p50_latency_ms
-       ; "p95_latency_ms", Json_util.float_opt_to_json row.p95_latency_ms
+     @ [ "p50_latency_ms", Json_encode.float_opt row.p50_latency_ms
+       ; "p95_latency_ms", Json_encode.float_opt row.p95_latency_ms
        ; "sample_count", `Int row.sample_count
        ; "metrics_read", metrics_read_json row.metrics_read
        ])

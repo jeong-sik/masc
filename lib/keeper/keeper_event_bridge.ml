@@ -321,13 +321,13 @@ let native_event_to_json (evt : Agent_core.Event_bus.event) : Yojson.Safe.t opti
         ; "task_id", `String task_id
         ; "elapsed_s", `Float elapsed
         ; "request_id", `String request.request_id
-        ; "participant_name", Json_util.string_opt_to_json request.participant_name
+        ; "participant_name", Json_encode.string_opt request.participant_name
         ; "question", `String request.question
         ; ( "schema"
           , match request.schema with
             | Some schema -> schema
             | None -> `Null )
-        ; "timeout_s", Json_util.float_opt_to_json request.timeout_s
+        ; "timeout_s", Json_encode.float_opt request.timeout_s
         ; "created_at", `Float request.created_at
         ]
     in
@@ -560,13 +560,13 @@ let broadcast_drop_marker
       ; "event_type", `String "relay_dropped"
       ; "ts_unix", `Float (Time_compat.now ())
       ; ( "correlation_id"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "correlation_id" pending.json) )
       ; ( "run_id"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "run_id" pending.json) )
       ; ( "agent_name"
-        , Json_util.string_opt_to_json
+        , Json_encode.string_opt
             (Json_util.assoc_string_opt "agent_name" pending.json) )
       ; "attempts", `Int attempts
       ]

@@ -3,11 +3,10 @@ module S = Keeper_fork_store
 module L = Keeper_fork_laws
 
 
-let option f = function Some value -> f value | None -> `Null
 let text str = `String str
 let serial n = text (Int64.to_string n)
-let timestamp = option (fun t -> `Float t)
-let tokens = option (fun n -> `Int n)
+let timestamp = Json_encode.option (fun t -> `Float t)
+let tokens = Json_encode.option (fun n -> `Int n)
 
 let seconds start stop =
   match start,stop with
@@ -70,10 +69,10 @@ let row_fields (r : S.row) =
   let settled = Option.map snd r.settled in
   [
     "ticket",serial r.ticket; "fork_id",text r.id;
-    "kind",text kind; "task_id",option text r.input.task;
+    "kind",text kind; "task_id",Json_encode.option text r.input.task;
     "installation",installation; "ask_id",ask;
     "phase",text (F.phase_name r.phase); "result",status; "station_state",station;
-    "held",`Bool (S.held r); "sequence",option serial (Option.map fst r.settled);
+    "held",`Bool (S.held r); "sequence",Json_encode.option serial (Option.map fst r.settled);
     "created_at",`Float r.created; "claim_count",`Int count;
     "first_claim_at",timestamp first; "last_claim_at",timestamp last;
     "settled_at",timestamp settled; "joined_at",timestamp r.joined;
@@ -81,7 +80,7 @@ let row_fields (r : S.row) =
     "created_to_first_claim_s",seconds (Some r.created) first;
     "last_claim_to_settlement_s",seconds last settled;
     "handoff_s",seconds settled r.joined;
-    "retained_draft_usage",option usage draft
+    "retained_draft_usage",Json_encode.option usage draft
   ]
 ;;
 
@@ -100,7 +99,7 @@ let inspect ~directory ~keeper ~before ~limit =
     let fields, _, recent, next = overview keeper snapshot in
     `Assoc (("schema",text "masc.keeper-forks.v2") :: fields @ [
       "rows",`List (List.map (fun r -> `Assoc (row_fields r)) recent);
-      "next_before",option serial next ]))
+      "next_before",Json_encode.option serial next ]))
 ;;
 
 type view = Recent | Outstanding
@@ -171,7 +170,7 @@ let dashboard ~directory ~keeper ~before ~limit ~view ~trace ~evidence ~now =
       let latest = match turns with
         | [] -> `Null
         | (turn,at) :: _ -> `Assoc ["turn",text (string_of_int turn); "at",`Float at] in
-      let current = option (fun t -> `Bool (String.equal r.input.trace t)) trace in
+      let current = Json_encode.option (fun t -> `Bool (String.equal r.input.trace t)) trace in
       let returned = Option.bind r.claims (fun c -> c.returned) in
       `Assoc (("last_returned_at",timestamp returned) ::
         ("current_trace",current) :: ("latest_opening",latest) ::
@@ -185,5 +184,5 @@ let dashboard ~directory ~keeper ~before ~limit ~view ~trace ~evidence ~now =
     `Assoc (("schema",text "masc.keeper-forks.dashboard.v2") :: fields @ [
       "view",text view_name; "sampled_at",`Float (now ()); "turn_log",text coverage;
       "first_waiting_at",timestamp first_waiting;
-      "rows",`List (List.map describe rows); "next_before",option serial next ]))
+      "rows",`List (List.map describe rows); "next_before",Json_encode.option serial next ]))
 ;;

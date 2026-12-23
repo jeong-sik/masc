@@ -141,12 +141,12 @@ let to_json envelope =
     ; ( "cache"
       , `Assoc
           [ "state", `String (cache_state_to_string envelope.cache.state)
-          ; "key", Json_util.string_opt_to_json envelope.cache.key
-          ; "ttl_s", Json_util.float_opt_to_json envelope.cache.ttl_s
+          ; "key", Json_encode.string_opt envelope.cache.key
+          ; "ttl_s", Json_encode.float_opt envelope.cache.ttl_s
           ; "stale", `Bool envelope.cache.stale
-          ; "stale_reason", Json_util.string_opt_to_json envelope.cache.stale_reason
-          ; "latest_age_s", Json_util.float_opt_to_json envelope.cache.latest_age_s
-          ; "health", Json_util.string_opt_to_json envelope.cache.health
+          ; "stale_reason", Json_encode.string_opt envelope.cache.stale_reason
+          ; "latest_age_s", Json_encode.float_opt envelope.cache.latest_age_s
+          ; "health", Json_encode.string_opt envelope.cache.health
           ] )
     ]
 ;;

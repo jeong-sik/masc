@@ -22,4 +22,5 @@
   masc_log
   unix
   yojson
+  masc.json_encode
   masc.string_util))

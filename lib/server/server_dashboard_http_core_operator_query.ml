@@ -26,8 +26,8 @@ let operator_snapshot_query_json ~actor ~view ~include_messages ~include_keepers
     | None -> if default_summary_request then "summary" else "full"
   in
   `Assoc
-    [ "actor", Json_util.string_opt_to_json actor
-    ; "view", Json_util.string_opt_to_json view
+    [ "actor", Json_encode.string_opt actor
+    ; "view", Json_encode.string_opt view
     ; "effective_actor", `String (Option.value ~default:"dashboard" actor)
     ; "effective_view", `String effective_view
     ; "include_messages", `Bool include_messages
@@ -40,11 +40,11 @@ let operator_snapshot_query_json ~actor ~view ~include_messages ~include_keepers
 let operator_digest_query_json ~actor ~target_type ~target_id ~include_workers
     ~effective_target_type ~default_namespace_request =
   `Assoc
-    [ "actor", Json_util.string_opt_to_json actor
-    ; "target_type", Json_util.string_opt_to_json target_type
-    ; "target_id", Json_util.string_opt_to_json target_id
+    [ "actor", Json_encode.string_opt actor
+    ; "target_type", Json_encode.string_opt target_type
+    ; "target_id", Json_encode.string_opt target_id
     ; "effective_target_type", `String effective_target_type
-    ; "include_workers", Json_util.bool_opt_to_json include_workers
+    ; "include_workers", Json_encode.bool_opt include_workers
     ; "default_namespace_request", `Bool default_namespace_request
     ]
 ;;

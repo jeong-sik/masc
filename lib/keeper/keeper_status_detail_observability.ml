@@ -89,7 +89,7 @@ let lightweight_runtime_contract_json ~runtime_blocker_class ~selected_model
     ; "actual_slots", `Null
     ; "actual_ctx", `Null
     ; "chat_completion_compatible", `Null
-    ; "runtime_blocker", Json_util.string_opt_to_json runtime_blocker_class
+    ; "runtime_blocker", Json_encode.string_opt runtime_blocker_class
     ; "note", `String proof_note
     ]
 
@@ -135,7 +135,7 @@ let attempt_summary_json ~selected_model scope =
         in
         None, summary
   in
-  `Assoc ["summary", `String summary; "attempts_observed", Json_util.int_opt_to_json attempts]
+  `Assoc ["summary", `String summary; "attempts_observed", Json_encode.int_opt attempts]
 
 let model_observability_json ~current_runtime_id ~runtime_blocker_class
     ~runtime_trust reading =
@@ -162,11 +162,11 @@ let model_observability_json ~current_runtime_id ~runtime_blocker_class
       , `Bool runtime_verified )
     ; ( "runtime_observation_scope"
       , `String (runtime_observation_scope_to_string scope) )
-    ; "runtime_observation_turn_id", Json_util.int_opt_to_json (Option.bind sample (fun row -> row.turn_id))
-    ; "runtime_observation_at", Json_util.string_opt_to_json (Option.bind sample (fun row -> row.observed_at))
-    ; "runtime_observation_error", Json_util.string_opt_to_json read_error
+    ; "runtime_observation_turn_id", Json_encode.int_opt (Option.bind sample (fun row -> row.turn_id))
+    ; "runtime_observation_at", Json_encode.string_opt (Option.bind sample (fun row -> row.observed_at))
+    ; "runtime_observation_error", Json_encode.string_opt read_error
     ; ( "selected_model"
-      , Json_util.string_opt_to_json (Option.map fst selected_model) )
+      , Json_encode.string_opt (Option.map fst selected_model) )
     ; "attempt_summary", attempt_summary_json ~selected_model scope
     ; ( "runtime_contract"
       , lightweight_runtime_contract_json ~runtime_blocker_class ~selected_model

@@ -345,9 +345,9 @@ let spawn_with
              , match entry.request_context with
                | Some context -> context
                | None -> `Null )
-           ; "turn_id", Json_util.int_opt_to_json entry.turn_id
-           ; "task_id", Json_util.string_opt_to_json entry.task_id
-           ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+           ; "turn_id", Json_encode.int_opt entry.turn_id
+           ; "task_id", Json_encode.string_opt entry.task_id
+           ; "goal_id", Json_encode.string_opt entry.goal_id
                   ; "partial_context", `Bool (Option.is_none entry.request_context)
            ; ( "observation"
              , match entry.observation with

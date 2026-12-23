@@ -436,14 +436,14 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
               ("keeper", `String name);
               ( "trace_id",
                 `String trace_id );
-              ( "turn_id", Json_util.int_opt_to_json turn_id );
+              ( "turn_id", Json_encode.int_opt turn_id );
               ("manifest_path", `String manifest_scan.path);
               ("manifest_path_present", `Bool (Fs_compat.file_exists manifest_scan.path));
               ( "manifest_total_rows_exact",
                 `Bool rows_exact );
               ( "manifest_scan_diagnostics"
               , runtime_manifest_scan_diagnostics_json manifest_scan );
-              ("older_cursor", Json_util.string_opt_to_json
+              ("older_cursor", Json_encode.string_opt
                    (Option.map Keeper_log_history.cursor_to_string manifest_scan.older_cursor));
               ("manifest_returned_rows", `Int (List.length manifest_rows));
               ("receipt_returned_rows", `Int (List.length receipts));
@@ -454,7 +454,7 @@ let keeper_runtime_trace_json (config : Workspace.config) (name : string)
                 runtime_lens_json ~config ~keeper_name:name ~trace_id ?turn_id
                   manifest_scan );
               ("health", `String health);
-              ( "stale_reason", Json_util.string_opt_to_json stale_reason );
+              ( "stale_reason", Json_encode.string_opt stale_reason );
               ( "linked_artifacts",
                 `Assoc
                   [

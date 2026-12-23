@@ -415,7 +415,7 @@ let reach descriptor = reach_of_handler descriptor.runtime_handler
 let discovery_example ~label ?cwd ~argv () =
   let input =
     `Assoc
-      ([ "argv", Json_util.json_string_list argv ]
+      ([ "argv", Json_encode.string_list argv ]
        @
        match cwd with
        | Some cwd -> [ "cwd", `String cwd ]
@@ -2717,8 +2717,8 @@ let eval_tags_json d =
 ;;
 
 let common_policy_json_fields ~readonly_key policy =
-  [ readonly_key, Json_util.bool_opt_to_json policy.readonly_hint
-  ; "cwd_scope", Json_util.string_opt_to_json policy.cwd_scope
+  [ readonly_key, Json_encode.bool_opt policy.readonly_hint
+  ; "cwd_scope", Json_encode.string_opt policy.cwd_scope
   ]
 ;;
 

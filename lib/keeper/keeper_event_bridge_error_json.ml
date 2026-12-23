@@ -60,14 +60,14 @@ let serving_constraint_to_json
   let evidence = constraint_.evidence in
   `Assoc
     [ "accepted_through", `Int observation.accepted_through
-    ; "rejected_from", Json_util.int_opt_to_json observation.rejected_from
+    ; "rejected_from", Json_encode.int_opt observation.rejected_from
     ; "source_kind",
       `String (serving_constraint_source_kind_to_wire evidence.source_kind)
     ; "source_ref", `String evidence.source_ref
     ; "checked_at_unix_s", `Int evidence.checked_at_unix_s
     ; "confidence",
       `String (serving_constraint_confidence_to_wire evidence.confidence)
-    ; "expires_at_unix_s", Json_util.int_opt_to_json evidence.expires_at_unix_s
+    ; "expires_at_unix_s", Json_encode.int_opt evidence.expires_at_unix_s
     ]
 ;;
 
@@ -92,7 +92,7 @@ let input_capacity_reason_to_json = function
         [ "kind", `String "boundary_unknown"
         ; "input_tokens", `Int input_tokens
         ; "accepted_through", `Int accepted_through
-        ; "rejected_from", Json_util.int_opt_to_json rejected_from
+        ; "rejected_from", Json_encode.int_opt rejected_from
         ]
       | Llm_provider.Serving_constraint.Input_rejected
           { input_tokens; accepted_through; rejected_from } ->
@@ -137,7 +137,7 @@ let rec agent_failed_error_summary = function
 ;;
 
 let retry_after_json hint =
-  Json_util.float_opt_to_json
+  Json_encode.float_opt
     (Option.bind hint Llm_provider.Provider_wire_boundary.usable_retry_after)
 ;;
 
@@ -181,7 +181,7 @@ let core_api_error_fields = function
   | Agent_core.Retry.ContextOverflow { message; limit } ->
     [ "variant", `String "context_overflow"
     ; "message", `String message
-    ; "limit", Json_util.int_opt_to_json limit
+    ; "limit", Json_encode.int_opt limit
     ]
   | Agent_core.Retry.InputCapacity { message; constraint_; reason } ->
     [ "variant", `String "input_capacity"
@@ -203,7 +203,7 @@ let core_api_error_fields = function
     [ "variant", `String "timeout"
     ; "message", `String message
     ; ( "timeout_phase"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map Llm_provider.Http_client.timeout_phase_to_label phase) )
     ]
 ;;
@@ -221,8 +221,8 @@ let core_agent_error_fields = function
     [ "variant", `String "hook_execution_failed"
     ; "hook_name", `String hook_name
     ; "stage", `String stage
-    ; "tool_name", Json_util.string_opt_to_json tool_name
-    ; "tool_use_id", Json_util.string_opt_to_json tool_use_id
+    ; "tool_name", Json_encode.string_opt tool_name
+    ; "tool_use_id", Json_encode.string_opt tool_use_id
     ; "detail_digest", `String (sha256_hex detail)
     ]
   | Agent_core.Error.TerminalToolEffectFailed
@@ -252,7 +252,7 @@ let core_agent_error_fields = function
   | Agent_core.Error.InputRequired { request_id; participant_name; question; _ } ->
     [ "variant", `String "input_required"
     ; "request_id", `String request_id
-    ; "participant_name", Json_util.string_opt_to_json participant_name
+    ; "participant_name", Json_encode.string_opt participant_name
     ; "question", `String question
     ]
 ;;
@@ -432,7 +432,7 @@ let core_provider_error_fields error =
     [ "variant", `String "provider_capacity"
     ; "message", `String message
     ; "capacity_scope", `String (Llm_provider.Error.capacity_scope_to_string scope)
-    ; "affected", Json_util.json_string_list affected
+    ; "affected", Json_encode.string_list affected
     ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail
     ]

@@ -12,7 +12,7 @@ let existing_path_json ?(candidates = []) path_opt =
   in
   `Assoc
     [
-      ("path", Json_util.string_opt_to_json path_opt);
+      ("path", Json_encode.string_opt path_opt);
       ("exists", `Bool exists);
       ("candidates", `List (List.map (fun path -> `String path) candidates));
     ]
@@ -159,27 +159,27 @@ let item ~(config : Workspace.config) requested_name =
         else `String requested_name );
       ( "keeper_toml",
         existing_path_json ~candidates:[ keeper_toml_candidate ] keeper_toml_path );
-      ("default_source_kind", Json_util.string_opt_to_json default_source_kind);
-      ("default_manifest_path", Json_util.string_opt_to_json defaults.manifest_path);
+      ("default_source_kind", Json_encode.string_opt default_source_kind);
+      ("default_manifest_path", Json_encode.string_opt defaults.manifest_path);
       ( "config_error",
-        Json_util.option_to_yojson keeper_toml_config_error_to_json config_error );
+        Json_encode.option keeper_toml_config_error_to_json config_error );
       ( "runtime_meta",
         `Assoc
           [
             ("path", `String live_meta_path);
             ("exists", `Bool live_meta_exists);
-            ("error", Json_util.string_opt_to_json runtime_meta_error);
+            ("error", Json_encode.string_opt runtime_meta_error);
           ] );
       ("registry_present", `Bool (Option.is_some registry_entry));
-      ("phase", Json_util.string_opt_to_json phase);
-      ("runtime_status", Json_util.string_opt_to_json runtime_status);
-      ("autoboot_enabled", Json_util.bool_opt_to_json autoboot_enabled);
+      ("phase", Json_encode.string_opt phase);
+      ("runtime_status", Json_encode.string_opt runtime_status);
+      ("autoboot_enabled", Json_encode.bool_opt autoboot_enabled);
       ("dormant", `Bool dormant_autoboot_disabled);
       ( "dormant_reason",
         if dormant_autoboot_disabled then `String "autoboot_disabled" else `Null );
-      ("paused", Json_util.bool_opt_to_json paused);
-      ("keepalive_running", Json_util.bool_opt_to_json keepalive_running);
-      ("keepalive_started_at", Json_util.float_opt_to_json keepalive_started_at);
+      ("paused", Json_encode.bool_opt paused);
+      ("keepalive_running", Json_encode.bool_opt keepalive_running);
+      ("keepalive_started_at", Json_encode.float_opt keepalive_started_at);
       ("issues", `List (List.map (fun issue -> `String issue) issues));
       ("ok", `Bool (Stdlib.List.length issues = 0));
     ]

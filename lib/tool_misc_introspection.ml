@@ -11,8 +11,6 @@ let family_fields name =
   else []
 ;;
 
-let strings values = `List (List.map (fun s -> `String s) values)
-
 (* The embedded schemas, backend assignments and projection membership are
    immutable. Visibility, dispatch and rendered hints can change after boot. *)
 let entries, surface_summary =
@@ -24,7 +22,7 @@ let entries, surface_summary =
       ; "registered_schema", `Bool true
       ; "backend_tool_name", `String row.backend
       ; "domain", `String (Tool_domain.to_wire row.domain)
-      ; "surfaces", strings (List.map Capability_registry.surface_to_string row.surfaces)
+      ; "surfaces", Json_encode.string_list (List.map Capability_registry.surface_to_string row.surfaces)
       ] @ family_fields row.name
     in
     row.name, fixed
@@ -45,8 +43,8 @@ let build_inventory inventory links =
     let registered = Option.is_some (Tool_dispatch.Snapshot.lookup_tag inventory name) in
     `Assoc
       (("dispatch_registered", `Bool registered)
-       :: ("doc_refs", strings doc_refs)
-       :: ("prompt_hints", strings prompt_hints)
+       :: ("doc_refs", Json_encode.string_list doc_refs)
+       :: ("prompt_hints", Json_encode.string_list prompt_hints)
        :: (Tool_catalog.inventory_metadata_to_fields inventory name @ fields))
   in
   `Assoc

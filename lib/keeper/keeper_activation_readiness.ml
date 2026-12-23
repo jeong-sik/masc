@@ -245,9 +245,9 @@ let autonomous_activation_to_yojson (activation : autonomous_activation) =
       , `String
           (Keeper_lifecycle_admission.state_to_wire activation.lifecycle_state) )
     ; ( "blocker"
-      , Json_util.string_opt_to_json
+      , Json_encode.string_opt
           (Option.map autonomous_blocker_to_wire activation.blocker) )
-    ; "hint", Json_util.string_opt_to_json activation.hint
+    ; "hint", Json_encode.string_opt activation.hint
     ]
 ;;
 

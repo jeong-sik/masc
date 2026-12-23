@@ -128,9 +128,9 @@ let project_context_bundle ~host_context ~keep_newest ~(entry : pending_approval
   let request_identity =
     [ "keeper_name", `String entry.keeper_name
     ; "tool_name", `String entry.tool_name
-    ; "turn_id", Json_util.int_opt_to_json entry.turn_id
-    ; "task_id", Json_util.string_opt_to_json entry.task_id
-    ; "goal_id", Json_util.string_opt_to_json entry.goal_id
+    ; "turn_id", Json_encode.int_opt entry.turn_id
+    ; "task_id", Json_encode.string_opt entry.task_id
+    ; "goal_id", Json_encode.string_opt entry.goal_id
     ; "input", entry.input
     ]
     @

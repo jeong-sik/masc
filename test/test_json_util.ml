@@ -172,12 +172,12 @@ let test_get_array_wrong_type () =
    ================================================================ *)
 
 let test_json_string_list_construction () =
-  let result = Json_util.json_string_list ["x"; "y"] in
+  let result = Json_encode.string_list ["x"; "y"] in
   check string "builds list" {|["x","y"]|}
     (Yojson.Safe.to_string result)
 
 let test_json_string_list_empty () =
-  let result = Json_util.json_string_list [] in
+  let result = Json_encode.string_list [] in
   check string "builds empty list" "[]"
     (Yojson.Safe.to_string result)
 
@@ -332,23 +332,23 @@ let () =
     ];
     "option_to_yojson", [
       test_case "some" `Quick (fun () ->
-        let result = Json_util.option_to_yojson (fun s -> `String s) (Some "x") in
+        let result = Json_encode.option (fun s -> `String s) (Some "x") in
         check yojson "Some wraps" (`String "x") result);
       test_case "none" `Quick (fun () ->
-        let result = Json_util.option_to_yojson (fun s -> `String s) None in
+        let result = Json_encode.option (fun s -> `String s) None in
         check yojson "None -> Null" `Null result);
     ];
     "int_opt_to_json", [
       test_case "some" `Quick (fun () ->
-        check yojson "Some 42" (`Int 42) (Json_util.int_opt_to_json (Some 42)));
+        check yojson "Some 42" (`Int 42) (Json_encode.int_opt (Some 42)));
       test_case "none" `Quick (fun () ->
-        check yojson "None" `Null (Json_util.int_opt_to_json None));
+        check yojson "None" `Null (Json_encode.int_opt None));
     ];
     "string_opt_to_json", [
       test_case "some" `Quick (fun () ->
-        check yojson "Some s" (`String "hi") (Json_util.string_opt_to_json (Some "hi")));
+        check yojson "Some s" (`String "hi") (Json_encode.string_opt (Some "hi")));
       test_case "none" `Quick (fun () ->
-        check yojson "None" `Null (Json_util.string_opt_to_json None));
+        check yojson "None" `Null (Json_encode.string_opt None));
     ];
     "string_opt_to_json_trimmed", [
       test_case "some keeps the text" `Quick (fun () ->
@@ -367,17 +367,17 @@ let () =
     ];
     "float_opt_to_json", [
       test_case "some" `Quick (fun () ->
-        check yojson "Some f" (`Float 3.14) (Json_util.float_opt_to_json (Some 3.14)));
+        check yojson "Some f" (`Float 3.14) (Json_encode.float_opt (Some 3.14)));
       test_case "none" `Quick (fun () ->
-        check yojson "None" `Null (Json_util.float_opt_to_json None));
+        check yojson "None" `Null (Json_encode.float_opt None));
     ];
     "bool_opt_to_json", [
       test_case "some true" `Quick (fun () ->
-        check yojson "Some true" (`Bool true) (Json_util.bool_opt_to_json (Some true)));
+        check yojson "Some true" (`Bool true) (Json_encode.bool_opt (Some true)));
       test_case "some false" `Quick (fun () ->
-        check yojson "Some false" (`Bool false) (Json_util.bool_opt_to_json (Some false)));
+        check yojson "Some false" (`Bool false) (Json_encode.bool_opt (Some false)));
       test_case "none" `Quick (fun () ->
-        check yojson "None" `Null (Json_util.bool_opt_to_json None));
+        check yojson "None" `Null (Json_encode.bool_opt None));
     ];
     "string_assoc_of_json", [
       test_case "reads string members in order" `Quick (fun () ->

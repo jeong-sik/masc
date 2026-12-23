@@ -49,5 +49,5 @@ let summary_to_json (s : agent_health_summary) : Yojson.Safe.t =
     ("failure_count", `Int s.failure_count);
     ( "last_failure"
     , Option.fold ~none:`Null ~some:failure_to_json s.last_failure );
-    ("last_success_at", Json_util.float_opt_to_json s.last_success_at);
+    ("last_success_at", Json_encode.float_opt s.last_success_at);
   ]

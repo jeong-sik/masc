@@ -66,7 +66,7 @@ let write_heartbeat_snapshot
         ; "name", `String meta_current.name
         ; "trace_id", `String (Keeper_id.Trace_id.to_string meta_current.runtime.trace_id)
         ; ( "message_count"
-          , Json_util.option_to_yojson (fun count -> `Int count) message_count )
+          , Json_encode.option (fun count -> `Int count) message_count )
         ; "stage_timing", Keeper_keepalive_signal.stage_timing_to_json stage_timing
         ])
     in

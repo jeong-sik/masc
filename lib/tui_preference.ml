@@ -213,17 +213,13 @@ let key_of_change = function
   | Candle_chosen _ -> Key.Candle
   | Help_hint_retired -> Key.Help_hint_shown
 
-let optional_string = function
-  | None -> `Null
-  | Some value -> `String value
-
 let change_to_yojson change =
   let valued kind value = [ valued_field kind, value ] in
   let value_fields =
     match change with
     | Chat_visited keeper ->
       valued Chat_visited_kind (`String (Keeper_id.Keeper_name.to_string keeper))
-    | Theme_chosen theme -> valued Theme_kind (optional_string theme)
+    | Theme_chosen theme -> valued Theme_kind (Json_encode.string_opt theme)
     | Language_chosen language -> valued Language_kind (`String (language_to_string language))
     | Board_sort_chosen sort ->
       valued Board_sort_kind (`String (Board_dispatch.sort_order_to_string sort))
@@ -452,32 +448,24 @@ let last_chat_keeper_to_yojson = function
   | Error reason -> `Assoc [ "error", `String reason ]
   | Ok keeper -> `Assoc [ "keeper", keeper_json keeper ]
 
-let string_option = function
-  | None -> `Null
-  | Some value -> `String value
-
-let bool_option = function
-  | None -> `Null
-  | Some value -> `Bool value
-
 let settings_fields settings =
     [ "schema", `String settings_schema
     ; "opening", opening_to_yojson settings.opening
     ; "last_chat_keeper", last_chat_keeper_to_yojson settings.last_chat_keeper
-    ; Key.name Key.Theme, string_option settings.theme
-    ; Key.name Key.Language, string_option settings.language
-    ; Key.name Key.Board_sort, string_option settings.board_sort
-    ; Key.name Key.Candle, string_option settings.candle
-    ; Key.name Key.Reduce_motion, bool_option settings.reduce_motion
-    ; Key.name Key.Lift_colours, bool_option settings.lift_colours
-    ; Key.name Key.Table_frame, bool_option settings.table_frame
-    ; Key.name Key.Hints_visible, bool_option settings.hints_visible
-    ; Key.name Key.Help_hint_shown, bool_option settings.help_hint_shown
-    ; Key.name Key.Coalesce_queued_input, bool_option settings.coalesce_queued_input
-    ; "send_on_stop", bool_option settings.send_on_stop
-    ; Key.name Key.User_input_priority_next, bool_option settings.user_input_priority_next
-    ; Key.name Key.Midi_soundfont, string_option settings.midi_soundfont
-    ; Key.name Key.Audio_input_device, string_option settings.audio_input_device
+    ; Key.name Key.Theme, Json_encode.string_opt settings.theme
+    ; Key.name Key.Language, Json_encode.string_opt settings.language
+    ; Key.name Key.Board_sort, Json_encode.string_opt settings.board_sort
+    ; Key.name Key.Candle, Json_encode.string_opt settings.candle
+    ; Key.name Key.Reduce_motion, Json_encode.bool_opt settings.reduce_motion
+    ; Key.name Key.Lift_colours, Json_encode.bool_opt settings.lift_colours
+    ; Key.name Key.Table_frame, Json_encode.bool_opt settings.table_frame
+    ; Key.name Key.Hints_visible, Json_encode.bool_opt settings.hints_visible
+    ; Key.name Key.Help_hint_shown, Json_encode.bool_opt settings.help_hint_shown
+    ; Key.name Key.Coalesce_queued_input, Json_encode.bool_opt settings.coalesce_queued_input
+    ; "send_on_stop", Json_encode.bool_opt settings.send_on_stop
+    ; Key.name Key.User_input_priority_next, Json_encode.bool_opt settings.user_input_priority_next
+    ; Key.name Key.Midi_soundfont, Json_encode.string_opt settings.midi_soundfont
+    ; Key.name Key.Audio_input_device, Json_encode.string_opt settings.audio_input_device
     ; Key.name Key.Pele_timeout_s,
       Option.fold ~none:`Null ~some:(fun seconds -> `Float seconds) settings.pele_timeout_s
     ]

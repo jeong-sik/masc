@@ -526,7 +526,7 @@ let keeper_config_probe_error_to_json
     ({ directory_path; kind; detail } : keeper_config_probe_error)
     : Yojson.Safe.t =
   `Assoc
-    [ ("directory_path", Json_util.string_opt_to_json directory_path)
+    [ ("directory_path", Json_encode.string_opt directory_path)
     ; ("kind", `String (keeper_config_probe_error_kind_to_string kind))
     ; ("detail", `String detail)
     ; ("next_action", `String "repair_keeper_config_directory")

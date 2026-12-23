@@ -23,4 +23,5 @@
   time_compat
   yojson
   eio
-  unix))
+  unix
+  masc.json_encode))

@@ -23,4 +23,5 @@
   masc_process
   fs_compat
   unix
-  yojson))
+  yojson
+  masc.json_encode))

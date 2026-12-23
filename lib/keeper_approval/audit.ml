@@ -574,10 +574,10 @@ let row_json
      ; "keeper", `String keeper_name
      ; "tool", `String tool_name
      ; "decision", `String decision
-     ; "turn_id", Json_util.int_opt_to_json turn_id
-     ; "task_id", Json_util.string_opt_to_json task_id
-     ; "goal_id", Json_util.string_opt_to_json goal_id
-     ; "actor", Json_util.string_opt_to_json actor
+     ; "turn_id", Json_encode.int_opt turn_id
+     ; "task_id", Json_encode.string_opt task_id
+     ; "goal_id", Json_encode.string_opt goal_id
+     ; "actor", Json_encode.string_opt actor
      ; ( "decision_source"
        , match decision_source with
          | Some source -> `String (decision_source_to_string source)
@@ -593,12 +593,12 @@ let row_json
        , match rule_match with
          | Some matched -> rule_match_to_yojson matched
          | None -> `Null )
-     ; "source_approval_id", Json_util.string_opt_to_json source_approval_id
+     ; "source_approval_id", Json_encode.string_opt source_approval_id
      ; ( "decision_kind"
        , match decision_kind with
          | Some kind -> `String (decision_kind_to_string kind)
          | None -> `Null )
-     ; "decision_reason", Json_util.string_opt_to_json decision_reason
+     ; "decision_reason", Json_encode.string_opt decision_reason
      ; ( "summary_status"
        , match summary_status with
          | Some status -> summary_status_to_yojson status
@@ -1282,9 +1282,6 @@ let required_nullable_string ~surface key fields =
   | None -> Error (Printf.sprintf "%s.%s is required" surface key)
 ;;
 
-let nullable_string_json = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
 let required_nullable_nonnegative_int ~surface key fields =
@@ -1374,15 +1371,15 @@ let resolved_approval_json_of_audit_event json =
           ; "event", `String event
           ; "keeper_name", `String keeper_name
           ; "tool_name", `String tool_name
-          ; "held_tool", nullable_string_json held_tool
+          ; "held_tool", Json_encode.string_opt held_tool
           ; "decision", `String decision
           ; "decision_kind", `String (decision_kind_to_string decision_kind)
-          ; "decision_reason", nullable_string_json decision_reason
+          ; "decision_reason", Json_encode.string_opt decision_reason
           ; "resolved_at", `Float resolved_at
           ; "turn_id", turn_id
-          ; "task_id", nullable_string_json task_id
-          ; "goal_id", nullable_string_json goal_id
-          ; "actor", nullable_string_json actor
+          ; "task_id", Json_encode.string_opt task_id
+          ; "goal_id", Json_encode.string_opt goal_id
+          ; "actor", Json_encode.string_opt actor
           ; "decision_source", `String decision_source_raw
           ; "summary_status", summary_status
           ; "exact_attempt", exact_attempt

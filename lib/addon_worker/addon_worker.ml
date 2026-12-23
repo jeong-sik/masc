@@ -49,8 +49,6 @@ let rec finite = function
   | `List items -> List.for_all finite items
   | `Float _ | `Bool _ | `Int _ | `Intlit _ | `Null | `String _ -> true
 
-let json_string = function Some text -> `String text | None -> `Null
-
 let evidence_item item =
   let* fields = object_value "evidence item" item in
   let* sha256 = optional "sha256" (field fields "sha256") in
@@ -59,7 +57,7 @@ let evidence_item item =
       Error "sha256 must be a lowercase SHA-256 digest or null"
     | Some _ | None -> Ok () in
   let* uri = nonempty "evidence.uri" (field fields "uri") in
-  Ok (`Assoc [ "uri", `String uri; "sha256", json_string sha256 ])
+  Ok (`Assoc [ "uri", `String uri; "sha256", Json_encode.string_opt sha256 ])
 
 let evidence = function
   | `List items -> Masc_result_list.map evidence_item items
@@ -86,8 +84,8 @@ let sources_of_json = function
 
 let coverage source =
   `Assoc [ "source_id", `String source.source_id; "incarnation", `String source.incarnation;
-           "cursor", json_string source.cursor; "complete", `Bool source.complete;
-           "detail", json_string source.detail ]
+           "cursor", Json_encode.string_opt source.cursor; "complete", `Bool source.complete;
+           "detail", Json_encode.string_opt source.detail ]
 
 (* Python's [json.dumps] with [ensure_ascii]: the two-character escapes it
    names, [\u00XX] for the other control characters and DEL, and a UTF-16
@@ -146,7 +144,7 @@ let row source observation ~lane ~subject ~title ~fields =
     Ok (`Assoc [
       "id", `String id; "lane_id", `String lane; "kind", `String "event"; "title", `String title;
       "observed_at", `Float observed_at; "subject_id", `String subject; "clock", `Null;
-      "actor", json_string actor;
+      "actor", Json_encode.string_opt actor;
       "fields", `Assoc (("source_id", `String source.source_id)
                         :: ("incarnation", `String source.incarnation)
                         :: ("source_event_id", `String event_id) :: fields);

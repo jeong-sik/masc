@@ -32,7 +32,7 @@ let runtime_lens_gap_json gap =
       ("code", `String gap.code);
       ("severity", `String gap.severity);
       ("lane", `String (lane_to_string gap.lane));
-      ("detail", Json_util.string_opt_to_json gap.detail);
+      ("detail", Json_encode.string_opt gap.detail);
     ]
 
 let runtime_lens_gap_codes_for_lane gaps lane =
@@ -343,7 +343,7 @@ let runtime_lens_swimlane_json scan gaps ~checkpoint_owner ~lane ~label ~events
         `String
           (runtime_lens_swimlane_rendered_completeness ~checkpoint_owner scan
              lane event_count) );
-      ("gap_codes", Json_util.json_string_list gap_codes);
+      ("gap_codes", Json_encode.string_list gap_codes);
       ( "gap_badge",
         match gap_codes with
         | code :: _ -> `String code

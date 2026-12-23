@@ -439,7 +439,7 @@ let fact_diff_entry_fields ~heat_lookup (fact : Types.fact) =
     match heat_lookup id with
     | Some hs ->
       [ "retrieval_count", `Int hs.retrieved_count
-      ; "last_retrieved_at_unix", Json_util.float_opt_to_json hs.last_retrieved_at
+      ; "last_retrieved_at_unix", Json_encode.float_opt hs.last_retrieved_at
       ; "heat", `String (retrieval_heat_to_string hs.heat)
       ]
     | None ->
@@ -509,7 +509,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
         | Unreadable_rows _ | Unavailable_event_source -> None
       in
       let fact_fields = fact_diff_entry_fields ~heat_lookup in
-      let int_opt = Json_util.int_opt_to_json in
+      let int_opt = Json_encode.int_opt in
       let relation = function
         | Diff.Revision -> "revision" | Program_revision -> "program_revision"
         | Program_absorption -> "program_absorption" in
@@ -545,8 +545,8 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
         | Removed { fact; reason; missing } ->
           push retracted [ "memory_id", `String (Types.memory_id fact); "category", `String (Types.category_to_string fact.category)
                          ; "text", `String fact.claim; "removed_at_rev", int_opt p.revision
-                         ; "removed_by", Json_util.string_opt_to_json (Option.map (fun (s : Cur.source) -> Cur.source_kind_to_string s.kind) p.source)
-                         ; "drop_reason", Json_util.string_opt_to_json reason ];
+                         ; "removed_by", Json_encode.string_opt (Option.map (fun (s : Cur.source) -> Cur.source_kind_to_string s.kind) p.source)
+                         ; "drop_reason", Json_encode.string_opt reason ];
           Option.iter (fun ids ->
             push invalidated [ "memory_id", `String (Types.memory_id fact); "text", `String fact.claim
                              ; "at_rev", int_opt p.revision; "missing_premise_ids", `List (List.map (fun s -> `String s) ids) ]) missing);
@@ -596,11 +596,11 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
       Ok (Env.ok ~now
         (`Assoc
            [ "scope", `Assoc [ "kind", `String "keeper"; "keeper", `String keeper_id ]
-           ; "range", `Assoc [ "window", Json_util.string_opt_to_json window
+           ; "range", `Assoc [ "window", Json_encode.string_opt window
                              ; "end_total", int_opt (if partial || beyond_snapshot then None else end_total)
                              ; "from_rev", int_opt (match from_rev with Some _ -> from_rev | None -> first_rev diff.ticks)
                              ; "to_rev", int_opt (match to_rev with Some _ -> to_rev | None -> first_rev (List.rev diff.ticks))
-                             ; "from_unix", Json_util.float_opt_to_json lo_time; "to_unix", Json_util.float_opt_to_json hi_time ]
+                             ; "from_unix", Json_encode.float_opt lo_time; "to_unix", Json_encode.float_opt hi_time ]
            ; "coverage", `Assoc [ "status", `String (if partial then "partial" else "complete")
                                 ; "folded_detail", retention; "retention_applies", `Bool retention_applies
                                 ; "input_limited", `Bool history.input_limited; "output_limited", `Bool (!output_rows || !output_bytes)
@@ -717,7 +717,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
     let emit_fact destination (event : World_memory_types.change_event)
           ~(current : World_memory_types.fact_version) ~previous ~(op : Diff_op.t) =
       let version_text (version : World_memory_types.fact_version) = version.version_text in
-      let before_text = Option.map version_text previous |> Json_util.string_opt_to_json in
+      let before_text = Option.map version_text previous |> Json_encode.string_opt in
       let payload = World_memory_types.change_event_to_json event in
       let fact_fields =
         [ "seq", `Int event.seq
@@ -766,12 +766,12 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         ; "observed_rev", `Int max_seq
         ; ( "range"
           , `Assoc
-              [ "window", Json_util.string_opt_to_json window_label
-              ; "end_total", Json_util.int_opt_to_json end_total
-              ; "from_rev", Json_util.int_opt_to_json from_rev_opt
+              [ "window", Json_encode.string_opt window_label
+              ; "end_total", Json_encode.int_opt end_total
+              ; "from_rev", Json_encode.int_opt from_rev_opt
               ; "to_rev", `Int (Option.value to_rev_opt ~default:max_seq)
-              ; "from_unix", Json_util.float_opt_to_json from_unix_opt
-              ; "to_unix", Json_util.float_opt_to_json to_unix_opt
+              ; "from_unix", Json_encode.float_opt from_unix_opt
+              ; "to_unix", Json_encode.float_opt to_unix_opt
               ] )
         ; ( "counts"
           , `Assoc
@@ -788,7 +788,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
               ; "index_updates", `Int !index_updates
               ; "digest_commits", `Int !digest_commits
               ; "missing_evidence", `Int !missing_evidence
-              ; "retained_from_seq", Json_util.int_opt_to_json retained_from_seq
+              ; "retained_from_seq", Json_encode.int_opt retained_from_seq
               ] )
         ; "retrieval_heat", fleet_retrieval_heat_json ~now ~keepers_dir
         ; "revisions", `List (List.rev !revisions)

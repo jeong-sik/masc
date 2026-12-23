@@ -891,14 +891,8 @@ let ensure_owned_dir t dir =
      | exception Sys_error msg -> Error msg)
 ;;
 
-let int_opt_json = function
-  | Some n -> `Int n
-  | None -> `Null
 ;;
 
-let string_opt_json = function
-  | Some s -> `String s
-  | None -> `Null
 ;;
 
 let meta_to_wire_json (m : meta) : Yojson.Safe.t =
@@ -910,9 +904,9 @@ let meta_to_wire_json (m : meta) : Yojson.Safe.t =
     ; "mime_type", `String m.mime_type
     ; "kind", `String (media_kind_to_string m.kind)
     ; "bytes", `Int m.bytes
-    ; "width", int_opt_json m.width
-    ; "height", int_opt_json m.height
-    ; "filename", string_opt_json m.filename
+    ; "width", Json_encode.int_opt m.width
+    ; "height", Json_encode.int_opt m.height
+    ; "filename", Json_encode.string_opt m.filename
     ; "origin", `String (origin_to_string m.origin)
     ; "created_at_unix", `Float m.created_at_unix
     ; "retention", `String (retention_to_wire_string m.retention)

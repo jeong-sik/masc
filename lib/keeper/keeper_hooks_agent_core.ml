@@ -50,7 +50,7 @@ let broadcast_resolved_turn_complete
   (* A cache count the runtime did not report is null, as with no delta. *)
   let cache_field field =
     match usage_resolution.delta with
-    | Some usage -> Json_util.int_opt_to_json (field usage)
+    | Some usage -> Json_encode.int_opt (field usage)
     | None -> `Null
   in
   let cost_usd =
@@ -175,10 +175,6 @@ include Keeper_hooks_agent_core_cost_events
     closure body never read them; the docstring even admitted [ctx_snapshot]
     was "reserved, unused". State now flows through [meta_ref] (mutable) and
     the explicit [on_tool_executed] callback. *)
-
-let cost_usd_json = function
-  | Some cost -> `Float cost
-  | None -> `Null
 
 let usage_missing_of_usage = function
   | None -> true
@@ -497,8 +493,8 @@ let make_hooks
         let cost_usd_for_event = turn_cost_usd in
         let cost_usd_for_sse =
           match response.usage with
-          | Some usage -> cost_usd_json usage.cost_usd
-          | None -> cost_usd_json None
+          | Some usage -> Json_encode.float_opt usage.cost_usd
+          | None -> Json_encode.float_opt None
         in
         let total_tok = input_tok + output_tok in
         let context_max_log =
@@ -685,7 +681,7 @@ let make_hooks
                [
                  (key_type, `String sse_turn_observation);
                  ("usage_projection", `String "raw_observation");
-                 ("response_id", Json_util.string_opt_to_json
+                 ("response_id", Json_encode.string_opt
                     (String_util.trim_nonempty response.id));
                  (key_name, `String meta.name);
                  (key_turn, `Int turn);
@@ -1330,6 +1326,6 @@ let hook_introspection_json () : Yojson.Safe.t =
 module For_testing = struct
   let tool_input_shape_for_log = tool_input_shape_for_log
   let tool_input_keys_for_log = tool_input_keys_for_log
-  let cost_usd_json = cost_usd_json
+  let cost_usd_json = Json_encode.float_opt
   let usage_missing_of_usage = usage_missing_of_usage
 end

@@ -794,7 +794,7 @@ let cached_surface_cache_json
     ; "last_error_at", diagnostic_field "last_error_at"
     ; "stale_reason", diagnostic_field "stale_reason"
     ; "stale_age_ms", diagnostic_field "stale_age_ms"
-    ; "request_cache_key", Json_util.string_opt_to_json cache_key
+    ; "request_cache_key", Json_encode.string_opt cache_key
     ; "policy", `String "original changes, semantic deadlines and failed-read recovery"
     ]
 ;;
@@ -854,7 +854,7 @@ let with_cached_dashboard_surface_metadata
 
 let execution_query_json ~actor ~full_mode ~light ~default_light_request ~force =
   `Assoc
-    [ "actor", Json_util.string_opt_to_json actor
+    [ "actor", Json_encode.string_opt actor
     ; "full", `Bool full_mode
     ; "light", `Bool light
     ; "default_light_request", `Bool default_light_request

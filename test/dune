@@ -1269,7 +1269,8 @@
  ;; test_fact_retention_reachability reads a thread as a call outside a turn,
  ;; whose principal is the proved laws' Nobody.
  masc.outside_text_laws
- masc.agent_core))
+ masc.agent_core
+ masc.json_encode))
 
 
 (test
@@ -2199,7 +2200,8 @@
   ; test_server_startup_takeover plants v2 lease files whose name is the
   ; digest of the directory's own (st_dev, st_ino) identity.
   masc.agent_core.digest
-  masc.tool_metrics_store)
+  masc.tool_metrics_store
+  masc.json_encode)
  (deps ../bin/main_eio.exe fixtures/skill-ledger-async-actions.json
   (source_tree %{workspace_root}/config/prompts)))
 
@@ -2225,7 +2227,8 @@
   masc.embedded_config
   ; a boot whose port is not announced records no port
   masc.workspace_connection
-  bigstringaf)
+  bigstringaf
+  masc.json_encode)
  (deps ../bin/main_eio.exe)
   (action
    (setenv MASC_MAIN_EIO_EXE %{dep:../bin/main_eio.exe} (run %{test}))))

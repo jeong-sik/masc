@@ -258,9 +258,6 @@ let sha256_json json =
   |> Agent_core_sha256.(fun stable -> digest_string stable |> to_hex)
 ;;
 
-let option_to_yojson f = function
-  | None -> `Null
-  | Some value -> f value
 ;;
 
 let string_option_of_yojson = function
@@ -674,7 +671,7 @@ let actor_to_yojson (actor : actor) =
   `Assoc
     [ "id", `String actor.id
     ; "kind", `String (actor_kind_to_string actor.kind)
-    ; "display_name", option_to_yojson (fun value -> `String value) actor.display_name
+    ; "display_name", Json_encode.option (fun value -> `String value) actor.display_name
     ]
 ;;
 
@@ -877,12 +874,12 @@ let wake_record_to_yojson (wake : wake_record) =
      @ [ "schedule_instance_id", `String wake.schedule_instance_id
     ; "schedule_id", `String wake.schedule_id
     ; "started_at", float_to_yojson wake.started_at
-    ; "finished_at", option_to_yojson float_to_yojson wake.finished_at
+    ; "finished_at", Json_encode.option float_to_yojson wake.finished_at
     ; "due_at", float_to_yojson wake.due_at
     ; "payload_digest", `String wake.payload_digest
     ; "status", `String (wake_status_to_string wake.status)
-    ; "detail", option_to_yojson (fun value -> value) wake.detail
-    ; "error", option_to_yojson (fun value -> `String value) wake.error
+    ; "detail", Json_encode.option (fun value -> value) wake.detail
+    ; "error", Json_encode.option (fun value -> `String value) wake.error
     ])
 ;;
 
@@ -950,16 +947,16 @@ let schedule_request_to_yojson (request : schedule_request) =
     ; "requested_by", actor_to_yojson request.requested_by
     ; "scheduled_by", actor_to_yojson request.scheduled_by
     ; "requested_at", float_to_yojson request.requested_at
-    ; "created_at", option_to_yojson float_to_yojson request.created_at
-    ; "edited_at", option_to_yojson float_to_yojson request.edited_at
+    ; "created_at", Json_encode.option float_to_yojson request.created_at
+    ; "edited_at", Json_encode.option float_to_yojson request.edited_at
     ; "prior_instance_ids", `List (List.map (fun id -> `String id) request.prior_instance_ids)
     ; "due_at", float_to_yojson request.due_at
-    ; "expires_at", option_to_yojson float_to_yojson request.expires_at
+    ; "expires_at", Json_encode.option float_to_yojson request.expires_at
     ; "payload", payload_to_yojson request.payload
     ; "status", `String (schedule_status_to_string request.status)
     ; "source", `String (schedule_source_to_string request.source)
     ; "recurrence", recurrence_to_yojson request.recurrence
-    ; "cancellation", option_to_yojson cancellation_to_yojson request.cancellation
+    ; "cancellation", Json_encode.option cancellation_to_yojson request.cancellation
     ]
     @ (match request.cancelled_at with
        | None -> []

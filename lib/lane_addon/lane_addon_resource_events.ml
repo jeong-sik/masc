@@ -19,8 +19,6 @@ let wire_name = function
   | Release_confirmed -> "masc.lane.resource.release_confirmed"
   | Release_incomplete -> "masc.lane.resource.release_incomplete"
 
-let optional = function Some value -> `String value | None -> `Null
-
 let event lifecycle (resource : resource) =
   Agent_core.Event_bus.mk_event
     ~correlation_id:resource.instance_id
@@ -32,9 +30,9 @@ let event lifecycle (resource : resource) =
            ; ("run_id", `String resource.run_id)
            ; ("package_id", `String resource.package_id)
            ; ("package_revision", `String resource.package_revision)
-           ; ("container_id", optional (Option.bind resource.resource Lane_addon_lifecycle.container_id))
+           ; ("container_id", Json_encode.string_opt (Option.bind resource.resource Lane_addon_lifecycle.container_id))
            ; ("resource", Option.fold ~none:`Null ~some:Lane_addon_lifecycle.resource_to_json resource.resource)
-           ; ("detail", optional resource.detail) ] ))
+           ; ("detail", Json_encode.string_opt resource.detail) ] ))
 
 (* The bus is down for a whole window, not one event: warn once until a
    publish succeeds instead of once per acquire/release. *)

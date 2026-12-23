@@ -686,10 +686,6 @@ let parse_board_context_inference_request = function
           | Ok target_keeper -> Ok { post_id; target_keeper }))
   | _ -> Error "request body must be a JSON object"
 
-let board_context_string_option_json = function
-  | Some value -> `String value
-  | None -> `Null
-
 let board_context_field key value =
   `Assoc [ ("k", `String key); ("v", value) ]
 
@@ -699,7 +695,7 @@ let board_context_comment_json (comment : Board.comment) =
       ("id", `String (Board.Comment_id.to_string comment.id));
       ("post_id", `String (Board.Post_id.to_string comment.post_id));
       ( "parent_id",
-        board_context_string_option_json
+        Json_encode.string_opt
           (Option.map Board.Comment_id.to_string comment.parent_id) );
       ("author", `String (Board.Agent_id.to_string comment.author));
       ("content", `String comment.content);
@@ -724,8 +720,8 @@ let board_context_inference_surface_context (post : Board.post) comments =
             board_context_field "body" (`String post.body);
             board_context_field "post_kind" (`String (Board.post_kind_to_string post.post_kind));
             board_context_field "visibility" (`String (Board.visibility_to_string post.visibility));
-            board_context_field "hearth" (board_context_string_option_json post.hearth);
-            board_context_field "thread_id" (board_context_string_option_json post.thread_id);
+            board_context_field "hearth" (Json_encode.string_opt post.hearth);
+            board_context_field "thread_id" (Json_encode.string_opt post.thread_id);
             board_context_field "reply_count" (`Int post.reply_count);
             board_context_field "comment_count" (`Int page.total);
             board_context_field "older_comments_left_out" (`Int page.offset);

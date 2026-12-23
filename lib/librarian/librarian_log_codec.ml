@@ -331,7 +331,6 @@ let why_kinds =
 
 let kind token = f_kind, `String token
 let digest_json (digest : Digest.digest) = `String (digest :> string)
-let ids_json ids = `List (List.map (fun id -> `String id) ids)
 
 let actor_to_json : Effects.actor -> Yojson.Safe.t = function
   | Keeper -> `Assoc [ kind (actor_kind_token Kind_keeper) ]
@@ -515,7 +514,7 @@ let removal_to_json : Effects.removal -> Yojson.Safe.t = function
       ; f_reason, `String reason
       ]
   | Support_lost { missing } ->
-    `Assoc [ kind (removal_kind_token Kind_support_lost); f_missing, ids_json missing ]
+    `Assoc [ kind (removal_kind_token Kind_support_lost); f_missing, Json_encode.string_list missing ]
   | Molted { reason } ->
     `Assoc [ kind (removal_kind_token Kind_molted); f_reason, `String reason ]
 ;;
@@ -532,7 +531,7 @@ let why_to_json (why : Effects.why_not) =
 let effects_to_json (effects : Effects.t) =
   `Assoc
     ([ f_added, `List (List.map fact_to_json effects.added)
-    ; f_touched, ids_json effects.touched
+    ; f_touched, Json_encode.string_list effects.touched
     ; ( f_removed
       , `List
           (List.map

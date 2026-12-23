@@ -780,14 +780,8 @@ let cursors_to_json name pairs =
          pairs) )
 ;;
 
-let int_opt_to_json = function
-  | Some v -> `Int v
-  | None -> `Null
 ;;
 
-let float_opt_to_json = function
-  | Some v -> `Float v
-  | None -> `Null
 ;;
 
 let gateway_row_to_json (row : Gateway_spend.row) =
@@ -823,8 +817,8 @@ let section_to_json section =
                   ; ("turns", `Int k.turns)
                   ; ("input_tokens", `Int k.input_tokens)
                   ; ("output_tokens", `Int k.output_tokens)
-                  ; ("cache_read_tokens", int_opt_to_json k.cache_read_tokens)
-                  ; ("cache_creation_tokens", int_opt_to_json k.cache_creation_tokens)
+                  ; ("cache_read_tokens", Json_encode.int_opt k.cache_read_tokens)
+                  ; ("cache_creation_tokens", Json_encode.int_opt k.cache_creation_tokens)
                   ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
                   ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
                   ; ("cost_usd", `Float k.cost_usd)
@@ -1267,11 +1261,11 @@ let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_
       ; ("turns", `Int k.turns)
       ; ("input_tokens", `Int k.input_tokens)
       ; ("output_tokens", `Int k.output_tokens)
-      ; ("cache_read_tokens", int_opt_to_json k.cache_read_tokens)
+      ; ("cache_read_tokens", Json_encode.int_opt k.cache_read_tokens)
       ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
       ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
-      ; ("cache_creation_tokens", int_opt_to_json k.cache_creation_tokens)
-      ; ("cache_hit_pct", float_opt_to_json k.cache_hit_pct)
+      ; ("cache_creation_tokens", Json_encode.int_opt k.cache_creation_tokens)
+      ; ("cache_hit_pct", Json_encode.float_opt k.cache_hit_pct)
       ; ("cost_usd", `Float k.cost_usd)
       ; ("cost_complete", `Bool k.cost_complete)
       ; ("calls", `Int k.calls)
@@ -1298,7 +1292,7 @@ let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_
           ; ("input_tokens_per_turn", `Float fleet.input_tokens_per_turn)
           ; ("cost_usd_per_turn", `Float fleet.cost_usd_per_turn)
           ; ("cost_complete", `Bool fleet.cost_complete)
-          ; ("cache_hit_pct", float_opt_to_json fleet.cache_hit_pct)
+          ; ("cache_hit_pct", Json_encode.float_opt fleet.cache_hit_pct)
           ] )
     ; ("keepers", `List (List.map keeper_json keepers))
     ]

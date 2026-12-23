@@ -170,7 +170,6 @@ function toGqlRuntime(
     maxContextSource: String(r.maxContextSource ?? r.max_context_source ?? 'capability'),
     maxOutputTokens: r.maxOutputTokens ?? r.max_output_tokens ?? null,
     isLocal: Boolean(r.isLocal ?? r.is_local ?? false),
-    isDefault: Boolean(r.isDefault ?? r.is_default ?? false),
     credentialState,
     credentialReady,
     reviewModel,

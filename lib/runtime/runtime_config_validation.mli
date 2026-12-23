@@ -14,9 +14,8 @@ val validate_no_dangling_bindings :
   (unit, Runtime_config_error.load_failure) result
 val walked_past :
   dropped_bindings:(string * Runtime_config_error.drop_reason) list -> string -> bool
-(** Whether a lane walks on without this id: the operator turned its binding or
-    provider off ([Binding_disabled], [Provider_disabled]), or this server came
-    up past the step that asks for it ([Passed_over]) or past its account
+(** Whether a lane walks on without this id: the operator turned its provider
+    off ([Provider_disabled]), or this server came up past the step that asks for it ([Passed_over]) or past its account
     ([Account_unread]). *)
 
 val validate_runtime_references :

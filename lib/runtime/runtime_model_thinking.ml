@@ -81,9 +81,8 @@ let request_at snapshot orders service ~model (account : Schema.provider) ~effor
     Runtime_toml_orders.ask_account ~orders ~service account ~model ~effort ~thinking
     |> Result.map_error Runtime_toml_base.text_of_errors
   in
-  let spec = Runtime_binding_effort.apply binding binding.spec in
-  let+ request = Runtime_adapter.http_request ~declarations:snapshot account spec in
-  spec, request
+  let+ request = Runtime_adapter.http_request ~declarations:snapshot account binding.spec in
+  binding.spec, request
 ;;
 
 (* At an account that has a request for the model. An error once the step states

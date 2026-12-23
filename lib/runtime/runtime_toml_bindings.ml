@@ -216,10 +216,6 @@ let parse_binding_row ~(path : string) ~(spec : Runtime_schema.model_spec) (prov
   Ok
     { Runtime_schema.provider_id
     ; model_id = spec.id
-    ; table_key = None
-    ; enabled = true
-    ; is_default = false
-    ; wizard_default = false
     ; antigravity_quota_pool = None
     ; max_context = None
     ; max_concurrent = None
@@ -235,7 +231,6 @@ let parse_binding_row ~(path : string) ~(spec : Runtime_schema.model_spec) (prov
     ; repeat_penalty
     ; repeat_last_n
     ; return_progress
-    ; effort = None
     ; spec
     }
 ;;

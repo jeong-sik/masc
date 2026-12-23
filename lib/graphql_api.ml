@@ -10838,10 +10838,6 @@ let runtime_resolved_runtime_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
             r.max_output_tokens)
-      ; Schema.field "isDefault"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.is_default)
       ; Schema.field "lastAnsweredAt"
           ~typ:Schema.float
           ~args:Arg.[]

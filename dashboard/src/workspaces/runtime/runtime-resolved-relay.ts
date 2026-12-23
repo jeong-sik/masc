@@ -40,7 +40,6 @@ const runtimeResolvedRuntimeFragment = graphql`
     maxContextSource
     maxOutputTokens
     isLocal
-    isDefault
     credentialState
     credentialReady
     reviewModel {
@@ -443,7 +442,6 @@ function mapRuntimeResolution(
         ? null
         : requireFiniteNumber(raw.maxOutputTokens, 'maxOutputTokens'),
     is_local: raw.isLocal,
-    is_default: raw.isDefault,
     credential_state: mapCredentialState(raw.credentialState),
     credential_ready: raw.credentialReady,
     review_model: {

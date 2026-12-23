@@ -316,7 +316,7 @@ let test_a_step_says_how_the_model_reasons () =
     (option string)
     "an effort goes out as written"
     (Some "low")
-    (Option.map Llm_provider.Reasoning_effort.to_string low.effort);
+    (Option.map Llm_provider.Reasoning_effort.to_string (spec low).reasoning_effort);
   check string "and is a word on reasoning" (says As_supported) (asks "own.big-model-1-low");
   check string "the switch is off" (says (Switched false)) (asks "own.big-model-1-thinking-false")
 ;;
@@ -336,7 +336,7 @@ let test_a_step_decides_whether_a_model_reasons () =
     (option string)
     "and is not sent as a level"
     None
-    (Option.map Llm_provider.Reasoning_effort.to_string none.effort);
+    (Option.map Llm_provider.Reasoning_effort.to_string (spec none).reasoning_effort);
   check
     (option bool)
     "an effort leaves it on"

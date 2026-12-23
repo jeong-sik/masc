@@ -397,8 +397,8 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
   let spec =
     { values.spec with
       id = model_id
-    ; table_id = model_id
     ; api_name = step.model
+    ; reasoning_effort = effort
     ; tools_support = facts.tools_support
     ; streaming = facts.streaming
     ; capabilities = facts.capabilities
@@ -418,9 +418,9 @@ let binding_of_account ~cap ~described ~model_id stated (provider : Schema.provi
       provider_id = provider.id
     ; model_id
     ; max_context = narrower cap (narrower provider.max_context facts.max_context)
+    ; max_concurrent = provider.max_concurrent
     ; price_input = Option.bind described (fun model -> model.price_input)
     ; price_output = Option.bind described (fun model -> model.price_output)
-    ; effort
     ; spec
     }
 ;;

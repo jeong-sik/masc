@@ -571,7 +571,6 @@ let parse_model_row ~(path : string) (id : string) (tbl : Otoml.t)
     let* explicit_context_cache_ttl_s = explicit_context_cache_ttl_s_result in
     Ok
       { Runtime_schema.id
-      ; table_id = id
       ; api_name = id
       ; tools_support
       ; max_context

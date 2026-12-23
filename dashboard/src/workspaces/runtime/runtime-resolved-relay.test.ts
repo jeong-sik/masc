@@ -26,7 +26,6 @@ function makeRelayRuntime(
     maxContextSource: 'binding_override',
     maxOutputTokens: 16_384,
     isLocal: false,
-    isDefault: true,
     credentialState: 'CONFIGURED',
     credentialReady: true,
     reviewModel: {
@@ -181,7 +180,6 @@ describe('runtime-resolved-relay', () => {
       api_max_concurrent: 4,
       max_output_tokens: 16_384,
       is_local: false,
-      is_default: true,
       credential_state: 'configured',
       credential_ready: true,
       review_model: {
@@ -408,7 +406,6 @@ describe('runtime-resolved-relay', () => {
                   api_max_concurrent: 3,
                   max_output_tokens: 8192,
                   is_local: false,
-                  is_default: true,
                   credential_state: 'configured',
                   quota_rest: null,
                   failed_attempt: {

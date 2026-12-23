@@ -455,11 +455,9 @@ type thinking_control =
   | Switched of bool
 [@@deriving show, eq]
 
-(** [models.<id>] — capability declaration. A requested model id resolves by
-    exact [api_name] equality; there is no longest-prefix matcher. *)
+(** A model as one step asks for it. *)
 type model_spec =
   { id : string
-  ; table_id : string
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option
@@ -576,19 +574,6 @@ let cache_retention_of_string = Llm_provider.Capability_vocab.cache_retention_of
 type binding =
   { provider_id : string
   ; model_id : string
-  ; table_key : string option
-       [@equal fun _ _ -> true]
-    (** The [[<provider>.<table_key>]] table this binding was read from.
-        [efforts] there expand [model_id] ([wide] into [wide-low]); the key
-        stays. [None] for a binding a model set made, which has no table.
-        It says where the binding is written, not what it does, so equality
-        leaves it out: a reload that moves a binding into its own table
-        keeps the runtime's backpressure. *)
-  ; enabled : bool
-    (** Whether this provider x model binding may be materialized. Omitted
-        [enabled] in TOML defaults to [true]. *)
-  ; is_default : bool
-  ; wizard_default : bool
   ; antigravity_quota_pool : Antigravity_pool.t option
   ; max_context : int option
     (** Context override for this provider/model binding, before provider and model defaults. *)
@@ -625,7 +610,6 @@ type binding =
     (** Ollama [options.repeat_last_n]: how many recent tokens
         [repeat_penalty] looks back over. *)
   ; return_progress : bool option
-  ; effort : Llm_provider.Reasoning_effort.t option
   ; spec : model_spec
     (** The model the step asks for, with what the step sends it. *)
   }

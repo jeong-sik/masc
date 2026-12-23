@@ -83,7 +83,6 @@ type runtime =
   ; effective_max_context : int
   ; max_context_source : Runtime_instance.max_context_source
   ; max_output_tokens : int option
-  ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
   ; account_fact_noted_at : float option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option

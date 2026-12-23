@@ -307,7 +307,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
         onInspect: vi.fn(),
       }), { container })
     })
-    expect(container.querySelector('[data-testid="account-role-restricted"]')?.textContent).toContain('제공자 계정')
+    expect(container.querySelector('[data-testid="account-role-restricted"]')?.textContent).toContain('모델 계정')
     expect(container.querySelector('[data-testid="account-provider-accounts"]')).toBeNull()
     expect(fetchSpy).not.toHaveBeenCalled()
   })

@@ -34,11 +34,18 @@ type calls = [
   | PersonIntegrationCallsRefused <json name="PersonIntegrationCallsRefused"> of calls_refused
 ] <ocaml repr="classic">
 
+(* [efforts] is null when nobody says which ones the model takes. *)
+type person_model = {
+  model : string;
+  efforts : string list nullable;
+  thinking_switch <json name="thinkingSwitch"> : bool;
+}
+
 type integration = {
   integration_id <json name="integrationId"> : string;
   display_name <json name="displayName"> : string;
   connect : connect_method list;
-  models : string list;
+  models : person_model list;
   calls : calls;
 }
 

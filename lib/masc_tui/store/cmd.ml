@@ -1263,8 +1263,9 @@ let post_request_body = function
         ~secret:key ~source_revision ?expected_scope_id ()
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
-  | Post_setup_account_verify { subject; model; _ } ->
+  | Post_setup_account_verify { subject; model; effort; thinking; request_id = _ } ->
       Wire_account.encode_account_verify ~provider_account_id:subject.provider_account_id ~model
+        ~effort ~thinking
   | Post_setup_account_removal_preview { integration_id; _ } ->
       Wire_runtime.encode_account_removal_preview ~integration_id
   | Post_setup_account_remove { integration_id; revision; _ } ->

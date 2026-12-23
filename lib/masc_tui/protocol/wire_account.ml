@@ -59,19 +59,13 @@ type runtime_unread_reason =
   | Unread_template_not_declared
   | Unread_not_materialized
 
-let runtime_unread_reason_to_string = function
-  | Unread_configuration_unavailable -> "configuration_unavailable"
-  | Unread_template_not_declared -> "template_not_declared"
-  | Unread_not_materialized -> "not_materialized"
-
-type provider_runtime_model =
-  | Runtime_model of string
-  | Runtime_model_unread of runtime_unread_reason
-
 type provider_runtime = {
   runtime_id : string;
   provider_account_id : string;
-  model : provider_runtime_model;
+  model : string;
+  effort : string option;
+  thinking : bool option;
+  unread : runtime_unread_reason option;
 }
 
 type provider_accounts_snapshot = {
@@ -108,13 +102,6 @@ let runtime_unread_reason_of_graphql :
   | Provider_accounts_graphql_t.Unread_not_materialized ->
       Unread_not_materialized
 
-let provider_runtime_model_of_graphql :
-    Provider_accounts_graphql_t.model -> provider_runtime_model = function
-  | Provider_accounts_graphql_t.ProviderRuntimeModelKnown k ->
-      Runtime_model k.model
-  | Provider_accounts_graphql_t.ProviderRuntimeModelUnread u ->
-      Runtime_model_unread (runtime_unread_reason_of_graphql u.reason)
-
 let provider_account_of_graphql (a : Provider_accounts_graphql_t.account) :
     provider_account =
   {
@@ -129,7 +116,10 @@ let provider_runtime_of_graphql (r : Provider_accounts_graphql_t.runtime) :
   {
     runtime_id = r.runtime_id;
     provider_account_id = r.provider_account_id;
-    model = provider_runtime_model_of_graphql r.model;
+    model = r.model;
+    effort = r.effort;
+    thinking = r.thinking;
+    unread = Option.map runtime_unread_reason_of_graphql r.unread;
   }
 
 let decode_provider_accounts_snapshot json =
@@ -184,11 +174,17 @@ type integration_calls =
   | Calls_allowed
   | Calls_refused of integration_refusal
 
+type person_model = {
+  model : string;
+  efforts : string list option;
+  thinking_switch : bool;
+}
+
 type person_integration = {
   integration_id : string;
   display_name : string;
   connect : connect_method list;
-  models : string list;
+  models : person_model list;
   calls : integration_calls;
 }
 
@@ -222,13 +218,17 @@ let integration_calls_of_graphql :
   | Person_integrations_graphql_t.PersonIntegrationCallsRefused r ->
       Calls_refused (integration_refusal_of_graphql r.refusal)
 
+let person_model_of_graphql (m : Person_integrations_graphql_t.person_model) :
+    person_model =
+  { model = m.model; efforts = m.efforts; thinking_switch = m.thinking_switch }
+
 let person_integration_of_graphql
     (i : Person_integrations_graphql_t.integration) : person_integration =
   {
     integration_id = i.integration_id;
     display_name = i.display_name;
     connect = List.map connect_method_of_graphql i.connect;
-    models = i.models;
+    models = List.map person_model_of_graphql i.models;
     calls = integration_calls_of_graphql i.calls;
   }
 
@@ -256,13 +256,13 @@ let decode_person_integrations_snapshot json =
 module Verification = Runtime_verification_account
 type account_verify_response = Verification.t
 
-let encode_account_verify ~provider_account_id ~model =
+let encode_account_verify ~provider_account_id ~model ~effort ~thinking =
   Verification.request_json
     {
       Verification.provider_account_id = String.trim provider_account_id;
       model = String.trim model;
-      effort = None;
-      thinking = None;
+      effort;
+      thinking;
     }
 
 let decode_account_verify_response = Verification.of_json

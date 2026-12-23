@@ -49,6 +49,8 @@ type operator_removal = { removal_scope_id : string; removal_phase : removal_pha
 type verification_request = private {
   subject : Wire_account.provider_account;
   model : string;
+  effort : string option;
+  thinking : bool option;
   request_id : int;
 }
 
@@ -107,6 +109,7 @@ val mark_own_provider_forbidden : at:Clock.Mono.t -> reason:string -> t -> t
 
 val begin_verification :
   provider_account_id:string -> integration_id:string -> model:string ->
+  effort:string option -> thinking:bool option ->
   t -> (verification_request * t) option
 (** Start only for the account on which the form opened. The request
     generation stays local and travels back with the HTTP reply. *)
@@ -149,8 +152,20 @@ val runtimes_for_account :
 
 val all_runtimes : t -> Wire_account.provider_runtime list
 
-val integration_by_id :
-  integration_id:string -> t -> Wire_account.person_integration option
+val runtime_name : Wire_account.provider_runtime -> Say.t
+(** The model, with the effort or the switch the person chose. *)
+
+val unread_reason : Wire_account.runtime_unread_reason -> Say.t
+
+(** What the server offers a person of one service. *)
+type offer =
+  | Offer_unread  (** The list of services is not read. *)
+  | Offer_no_service
+      (** The list is read and the service is not in it: it was taken out of the
+          settings after the account was connected. *)
+  | Offer of Wire_account.person_model list
+
+val offer_of : integration_id:string -> t -> offer
 
 val move_selection : rows:account_row list -> delta:int -> t -> t
 (** Move the cursor [delta] rows within [rows], clamped to the ends. *)

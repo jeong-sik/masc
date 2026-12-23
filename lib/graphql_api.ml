@@ -11652,6 +11652,28 @@ let person_calls_as_refused =
                refusal)
          ])
 
+let person_model_typ =
+  Schema.obj "PersonModel"
+    ~fields:
+      [ Schema.field "model"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.model)
+      ; Schema.field "efforts"
+          ~typ:(Schema.list (Schema.non_null Schema.string))
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            Option.map
+              (List.map Llm_provider.Reasoning_effort.to_string)
+              m.Person_integrations_view.efforts)
+      ; Schema.field "thinkingSwitch"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Person_integrations_view.model) ->
+            m.Person_integrations_view.thinking_switch)
+      ]
+
 let person_integration_typ =
   Schema.obj "PersonIntegration"
     ~fields:
@@ -11673,7 +11695,7 @@ let person_integration_typ =
             i.Person_integrations_view.connect)
       ; Schema.field "models"
           ~typ:
-            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            (Schema.non_null (Schema.list (Schema.non_null person_model_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (i : Person_integrations_view.integration) ->
             i.Person_integrations_view.models)
@@ -12285,29 +12307,6 @@ let provider_unread_typ =
          (fun v -> Schema.enum_value (provider_unread_name v) ~value:v)
          Provider_accounts_view.all_unread)
 
-let provider_runtime_model_typ : (ctx, [ `ProviderRuntimeModel ]) Schema.abstract_typ =
-  Schema.union "ProviderRuntimeModel"
-
-let provider_runtime_model_as_known =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelKnown"
-       ~fields:
-         [ Schema.field "model"
-             ~typ:(Schema.non_null Schema.string)
-             ~args:Arg.[]
-             ~resolve:(fun _ (model : string) -> model)
-         ])
-
-let provider_runtime_model_as_unread =
-  Schema.add_type provider_runtime_model_typ
-    (Schema.obj "ProviderRuntimeModelUnread"
-       ~fields:
-         [ Schema.field "reason"
-             ~typ:(Schema.non_null provider_unread_typ)
-             ~args:Arg.[]
-             ~resolve:(fun _ (reason : Provider_accounts_view.unread) -> reason)
-         ])
-
 let provider_runtime_typ =
   Schema.obj "ProviderRuntime"
     ~fields:
@@ -12322,14 +12321,20 @@ let provider_runtime_typ =
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
             r.Provider_accounts_view.provider_account_id)
       ; Schema.field "model"
-          ~typ:(Schema.non_null provider_runtime_model_typ)
+          ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
-            match r.Provider_accounts_view.model with
-            | Provider_accounts_view.Model model ->
-                provider_runtime_model_as_known model
-            | Provider_accounts_view.Unread reason ->
-                provider_runtime_model_as_unread reason)
+            r.Provider_accounts_view.asked.Authz_runtime_event.model)
+      ; Schema.field "effort" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            Option.map Llm_provider.Reasoning_effort.to_string
+              r.Provider_accounts_view.asked.Authz_runtime_event.effort)
+      ; Schema.field "thinking" ~typ:Schema.bool ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.asked.Authz_runtime_event.thinking)
+      ; Schema.field "unread" ~typ:provider_unread_typ ~args:Arg.[]
+          ~resolve:(fun _ (r : Provider_accounts_view.runtime) ->
+            r.Provider_accounts_view.unread)
       ]
 
 let provider_accounts_typ =

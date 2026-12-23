@@ -8,20 +8,13 @@ default = "main"
 [runtime.orders.main]
 steps = [{ service = "deepseek", model = "deepseek-v4-flash" }]
 
-[runtime.exact_output_lanes.hitl_auto_judge]
-slots = ["deepseek.deepseek-v4-flash"]
-
-[runtime.exact_output_lanes.board_attention_exact]
-slots = ["deepseek.deepseek-v4-flash"]
-
 [providers.deepseek]
 display-name = "Transport Harness Smoke"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:9/v1"
 max-concurrent = 1
-# Exact-output slots above run on this provider, and a slot whose provider
-# declares no exact-body-timeout-s is left out at boot (#38779). Nothing here is
-# ever answered, so the value only has to be a valid deadline.
+# An HTTP account that declares no exact-body-timeout-s takes no job (#38779).
+# Nothing here is ever answered, so the value only has to be a valid deadline.
 exact-body-timeout-s = 1200.0
 
 # Use only synthetic authorization; isolated boot must not depend on host tokens.
@@ -36,6 +29,3 @@ streaming = true
 
 [runtime.services.deepseek.models.deepseek-v4-flash.capabilities]
 supports-tool-choice = true
-
-[runtime.exact_output_lanes.candle_appraiser]
-slots = ["deepseek.deepseek-v4-flash"]

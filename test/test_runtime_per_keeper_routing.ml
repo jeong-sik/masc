@@ -2360,7 +2360,7 @@ let test_of_meta_projection_budgets_against_routed_runtime () =
           res.Keeper_context_runtime.effective_budget)
 ;;
 
-let test_route_context_budget_resolves_declared_lane_and_direct_runtime () =
+let test_route_context_budget_resolves_an_order () =
   with_runtime_file (fun path ->
     (match Runtime.save_config_text ~runtime_config_path:path (runtime_config ^ coding_order) with
      | Ok _ -> ()
@@ -2376,18 +2376,6 @@ let test_route_context_budget_resolves_declared_lane_and_direct_runtime () =
          64000 resolution.effective_budget
      | Error err ->
        Alcotest.failf "declared order route must resolve: %s"
-         (Keeper_context_runtime.max_context_resolution_error_to_string err));
-    (match
-       Keeper_context_runtime.resolve_max_context_resolution_for_route
-         ~requested_override:None ~route:"openai.small"
-     with
-     | Ok (resolved_runtime_id, resolution) ->
-       Alcotest.(check string) "direct runtime id preserved"
-         "openai.small" resolved_runtime_id;
-       Alcotest.(check int) "direct runtime budget resolved"
-         32000 resolution.effective_budget
-     | Error err ->
-       Alcotest.failf "direct runtime route must resolve: %s"
          (Keeper_context_runtime.max_context_resolution_error_to_string err));
     (match
        Keeper_context_runtime.resolve_max_context_resolution_for_route
@@ -4229,9 +4217,9 @@ let () =
             `Quick
             test_of_meta_projection_budgets_against_routed_runtime
         ; Alcotest.test_case
-            "route context budget resolves declared lane and direct runtime"
+            "route context budget resolves an order"
             `Quick
-            test_route_context_budget_resolves_declared_lane_and_direct_runtime
+            test_route_context_budget_resolves_an_order
         ; Alcotest.test_case
             "Codex official-client runtime cannot enter AGENT_CORE runner"
             `Quick

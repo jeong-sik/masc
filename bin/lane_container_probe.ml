@@ -226,8 +226,8 @@ let run ~repo_root ~output_dir ~head_sha ~worker_binary =
           |> require |> Llm_provider.Catalog_snapshot.publish;
           let runtime_path = Filename.concat root "runtime.toml" in
           write runtime_path (Printf.sprintf
-            "[runtime]\ndefault=\"%s.sample\"\n[runtime.lanes.%s]\ncandidates=[\"%s.sample\"]\n[providers.%s]\nprotocol=\"openai-compatible-http\"\nendpoint=\"http://127.0.0.1:%d\"\n\n[models.sample]\napi-name=\"container-fixture\"\nmax-context=200000\ntools-support=false\nstreaming=false\n[%s.sample]\n"
-            installation_name installation_name installation_name installation_name port installation_name);
+            "[runtime]\ndefault=%S\n[runtime.orders.%s]\nsteps=[{service=%S,model=\"container-fixture\"}]\n[runtime.services.%s.models.container-fixture]\nmax-context=200000\ntools-support=false\nstreaming=false\n[providers.%s]\nprotocol=\"openai-compatible-http\"\nendpoint=\"http://127.0.0.1:%d\"\n"
+            installation_name installation_name installation_name installation_name installation_name port);
           require (Runtime.init_default ~config_path:runtime_path);
           Server_lane_addon_sampling.register ~config ~net:env#net;
           (* Use the server's actual roster capture and transcript projection.

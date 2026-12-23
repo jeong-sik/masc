@@ -128,6 +128,15 @@ type 'p speaker =
 | Schedule_tick of 'p principal
 | Resumed of 'p principal
 
+type 'p input_speaker =
+| Owner_spoke of 'p option * bool
+| Account_spoke of 'p option
+| Guest_spoke
+| Keeper_spoke
+| Session_spoke
+| Host_woke
+| Host_resumed
+
 type 'p managers = { person_manages : ('p -> bool); console_manages : bool }
 
 type ('p, 's) grant = { granted_record : ('p, 's) identity list;
@@ -821,6 +830,29 @@ let principal_of = function
    | None -> Nobody)
 | Schedule_tick c -> c
 | Resumed c -> c
+
+(** val speaker_of : 'a1 option -> 'a1 input_speaker -> 'a1 speaker **)
+
+let speaker_of owner = function
+| Owner_spoke (verified, accountless) ->
+  (match owner with
+   | Some o -> Dashboard ((Some o), false)
+   | None -> Dashboard (verified, accountless))
+| Account_spoke allowed ->
+  (match owner with
+   | Some o -> Linked_channel_person o
+   | None ->
+     (match allowed with
+      | Some p -> Linked_channel_person p
+      | None -> Unverified_channel_person))
+| Guest_spoke -> Unverified_channel_person
+| Keeper_spoke -> Keeper_sender Nobody
+| Session_spoke -> Agent_session
+| Host_woke -> Autonomous_wake owner
+| Host_resumed ->
+  Resumed (match owner with
+           | Some o -> Person o
+           | None -> Nobody)
 
 (** val asking_writers :
     ('a1 -> 'a1 -> bool) -> 'a1 managers -> ('a2 -> 'a2 -> 'a1 account_fact)

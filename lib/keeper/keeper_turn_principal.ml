@@ -2,46 +2,33 @@ module Laws = Outside_text_laws
 
 type principal = Outside_text_writer.principal
 
-let speaker ~(walk_owner : Keeper_turn_driver.walk_owner)
-    ~(input_speaker : Keeper_input_speaker.t) ~dashboard_sender ~accounts_off ~channel_person
-  : Authz_types.User_id.t Laws.speaker
-  =
-  match walk_owner with
-  | Keeper_turn_driver.Person_keeper_turn { owner; _ } ->
-    (match input_speaker with
-     | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) ->
-       Laws.Autonomous_wake (Some owner)
-     | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume ->
-       Laws.Resumed (Laws.Person owner)
-     | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Laws.Dashboard (Some owner, false)
-     | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
-       Laws.Linked_channel_person owner
-     (* A guest is no person of the account log that this turn may act
-        for, whatever its link: the turn has nobody to act for. *)
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
-  (* A guest's turn of a person's Keeper reads its speaker as an operator
-     Keeper's turn does, and a guest there is nobody to act for. *)
+(* A guest's turn of a person's Keeper is not its owner's, and no other walk
+   has an owner. *)
+let owner_of = function
+  | Keeper_turn_driver.Person_keeper_turn { owner; _ } -> Some owner
   | Keeper_turn_driver.Person_keeper_guest_turn _
   | Keeper_turn_driver.Fleet_keeper_turn _ | Keeper_turn_driver.Fork_walk _
-  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.One_shot_walk ->
-    (match input_speaker with
-     | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) ->
-       Laws.Autonomous_wake None
-     | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume ->
-       Laws.Resumed Laws.Nobody
-     | Keeper_input_speaker.Person Keeper_input_speaker.Owner ->
-       (match dashboard_sender with
-        | Some person -> Laws.Dashboard (Some person, false)
-        | None -> Laws.Dashboard (None, accounts_off ()))
-     | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
-       (match channel_person () with
-        | Some person -> Laws.Linked_channel_person person
-        | None -> Laws.Unverified_channel_person)
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Unverified_channel_person
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_sender Laws.Nobody
-     | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Agent_session)
+  | Keeper_turn_driver.Patch_walk _ | Keeper_turn_driver.One_shot_walk -> None
+;;
+
+(* One constructor for one, as [input_of] in
+   proofs/slack_turn_admission/Composition.v. *)
+let input_of ~dashboard_sender ~accounts_off ~chat_writer = function
+  | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) -> Laws.Host_woke
+  | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume ->
+    Laws.Host_resumed
+  | Keeper_input_speaker.Person Keeper_input_speaker.Owner ->
+    Laws.Owner_spoke (dashboard_sender, accounts_off ())
+  | Keeper_input_speaker.Person (Keeper_input_speaker.External _) ->
+    Laws.Account_spoke (Slack_turn_admission_laws.person_of (Lazy.force chat_writer))
+  | Keeper_input_speaker.Person (Keeper_input_speaker.Guest _) -> Laws.Guest_spoke
+  | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper _) -> Laws.Keeper_spoke
+  | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session _) -> Laws.Session_spoke
+;;
+
+let speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off ~chat_writer =
+  Laws.speaker_of (owner_of walk_owner)
+    (input_of ~dashboard_sender ~accounts_off ~chat_writer input_speaker)
 ;;
 
 let accounts_off () =
@@ -80,20 +67,10 @@ type turn_speaker =
   | Resumes of Keeper_input_speaker.t
 
 let of_turn ~walk_owner ~turn_speaker ~dashboard_sender ~chat_writer =
-  let channel_person () =
-    match Lazy.force chat_writer with
-    | Slack_turn_admission_laws.Allowed person -> Some person
-    | Slack_turn_admission_laws.Guest
-    | Slack_turn_admission_laws.Refused
-    | Slack_turn_admission_laws.Zone_unreadable
-    | Slack_turn_admission_laws.Links_off
-    | Slack_turn_admission_laws.No_environment
-    | Slack_turn_admission_laws.Not_slack -> None
-  in
   let dashboard_sender = dashboard_sender_now dashboard_sender in
   let principal_of_speaker input_speaker =
     Laws.principal_of
-      (speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off ~channel_person)
+      (speaker ~walk_owner ~input_speaker ~dashboard_sender ~accounts_off ~chat_writer)
   in
   match turn_speaker with
   | Spoke input_speaker -> principal_of_speaker input_speaker

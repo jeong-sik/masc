@@ -62,6 +62,10 @@ val same_installation : bool -> bool -> bool
 val same_registration :
   ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
 
+val judged_again :
+  ('a1 -> 'a1 -> bool) -> ('a2 -> bool) -> 'a2 -> 'a1 option -> 'a2 -> 'a1
+  option -> 'a2
+
 type 'r prompt_binding =
 | Matching_prompt
 | Earlier_prompt of 'r

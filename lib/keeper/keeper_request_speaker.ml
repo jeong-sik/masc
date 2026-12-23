@@ -23,30 +23,30 @@ let sender_of_source (source : Keeper_chat_operation_payload.decoded_source) =
 ;;
 
 let person_of_parts ~chat_writer ~sender ~channel ~channel_user_id ~channel_user_name =
-  let account () =
+  let module Laws = Slack_turn_admission_laws in
+  let named = String.trim channel_user_id <> "" in
+  let account =
     { Keeper_input_speaker.channel =
         (let ch = String.trim channel in
          if ch = "" then "gate" else ch)
-    ; user_id = (if String.trim channel_user_id = "" then None else Some channel_user_id)
+    ; user_id = (if named then Some channel_user_id else None)
     ; user_name =
         (let name = String.trim channel_user_name in
          if name = "" then None else Some name)
     }
   in
-  match sender, (chat_writer : Keeper_chat_writer.t) with
-  | Sender_keeper keeper_id, _ -> Keeper_input_speaker.Keeper keeper_id
-  | Agent_session name, _ -> Keeper_input_speaker.Agent_session name
-  | Route_speaker, Slack_turn_admission_laws.Guest -> Keeper_input_speaker.Guest (account ())
-  | ( Route_speaker
-    , ( Slack_turn_admission_laws.Allowed (_ : Authz_types.User_id.t)
-      | Slack_turn_admission_laws.Refused
-      | Slack_turn_admission_laws.Zone_unreadable
-      | Slack_turn_admission_laws.Links_off
-      | Slack_turn_admission_laws.No_environment
-      | Slack_turn_admission_laws.Not_slack ) ) ->
-    if String.trim channel_user_id <> ""
-    then Keeper_input_speaker.External (account ())
-    else Keeper_input_speaker.Owner
+  let from =
+    match sender with
+    | Sender_keeper keeper_id -> Laws.Sent_by_keeper keeper_id
+    | Agent_session name -> Laws.Sent_by_session name
+    | Route_speaker -> Laws.Sent_by_route (account, named)
+  in
+  match Laws.spoken_by_of from (chat_writer : Keeper_chat_writer.t) with
+  | Laws.By_keeper keeper_id -> Keeper_input_speaker.Keeper keeper_id
+  | Laws.By_session name -> Keeper_input_speaker.Agent_session name
+  | Laws.By_guest account -> Keeper_input_speaker.Guest account
+  | Laws.By_account account -> Keeper_input_speaker.External account
+  | Laws.By_owner -> Keeper_input_speaker.Owner
 ;;
 
 let person_of_source ~chat_writer (source : Keeper_chat_operation_payload.decoded_source) =

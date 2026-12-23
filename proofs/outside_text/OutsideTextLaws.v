@@ -183,6 +183,25 @@ Arguments Autonomous_wake {P} personal_owner.
 Arguments Schedule_tick {P} carried.
 Arguments Resumed {P} opened_by.
 
+(** What the input of a turn says about who spoke. The host reads it when the
+    turn opens: the person whom the dashboard route verified, and the person
+    whom the link log allows for a chat account. *)
+Inductive input_speaker (P : Type) : Type :=
+| Owner_spoke (verified : option P) (accountless : bool)
+| Account_spoke (allowed : option P)
+| Guest_spoke
+| Keeper_spoke
+| Session_spoke
+| Host_woke
+| Host_resumed.
+Arguments Owner_spoke {P} verified accountless.
+Arguments Account_spoke {P} allowed.
+Arguments Guest_spoke {P}.
+Arguments Keeper_spoke {P}.
+Arguments Session_spoke {P}.
+Arguments Host_woke {P}.
+Arguments Host_resumed {P}.
+
 (** Who may order the Keeper, as the authorization records say it. A console
     names no person, so the records answer for it apart. *)
 Record managers (P : Type) := mk_managers {
@@ -1285,6 +1304,68 @@ Section Model.
     | Schedule_tick c => c
     | Resumed c => c
     end.
+
+  (** Who opened the turn. [owner] is the person whose own turn this is: the
+      owner of a person's Keeper, whom the host compared with the caller. A
+      guest's turn of that Keeper has none, nor has an operator's Keeper.
+      Another Keeper's message carries no principal yet. *)
+  Definition speaker_of (owner : option P) (i : input_speaker P) : speaker P :=
+    match i with
+    | Owner_spoke verified accountless =>
+        match owner with
+        | Some o => Dashboard (Some o) false
+        | None => Dashboard verified accountless
+        end
+    | Account_spoke allowed =>
+        match owner, allowed with
+        | Some o, _ => Linked_channel_person o
+        | None, Some p => Linked_channel_person p
+        | None, None => Unverified_channel_person
+        end
+    | Guest_spoke => Unverified_channel_person
+    | Keeper_spoke => Keeper_sender Nobody
+    | Session_spoke => Agent_session
+    | Host_woke => Autonomous_wake owner
+    | Host_resumed =>
+        Resumed match owner with Some o => Person o | None => Nobody end
+    end.
+
+  (** L11. A guest is nobody a turn may act for, whosever turn it is. *)
+  Theorem a_guest_is_nobody_to_act_for :
+    forall owner, principal_of (speaker_of owner Guest_spoke) = Nobody.
+  Proof. reflexivity. Qed.
+
+  (** L11. The owner's own turn acts for nobody else. *)
+  Theorem an_owners_turn_acts_for_nobody_else :
+    forall o i q, principal_of (speaker_of (Some o) i) = Person q -> q = o.
+  Proof.
+    intros o i q. destruct i; cbn; intro H; congruence.
+  Qed.
+
+  (** L11. Without an owner, a turn acts for a person only when the dashboard
+      route verified them or the link log allows them for the account that
+      wrote. *)
+  Theorem without_an_owner_a_turn_acts_for_a_verified_person :
+    forall i q, principal_of (speaker_of None i) = Person q ->
+      (exists accountless, i = Owner_spoke (Some q) accountless) \/
+      i = Account_spoke (Some q).
+  Proof.
+    intros i q. destruct i as [[p|] [|]|[p|]| | | | |]; cbn; intro H;
+      try discriminate H; injection H as ->;
+      solve [ right; reflexivity | left; eexists; reflexivity ].
+  Qed.
+
+  (** L11. The operator speaks only at the dashboard of an installation
+      without accounts. *)
+  Theorem the_operator_speaks_only_without_accounts :
+    forall owner i, principal_of (speaker_of owner i) = Operator <->
+      owner = None /\ i = Owner_spoke None true.
+  Proof.
+    intros owner i. split.
+    - destruct owner as [o|], i as [[p|] [|]|[p|]| | | | |]; cbn; intro H;
+        try discriminate H; split; reflexivity.
+    - intros [-> ->]. reflexivity.
+  Qed.
 
   (** L11. A speaker nobody verified has no principal. *)
   Theorem unverified_speakers_have_no_principal :

@@ -2,10 +2,10 @@
     a-turn-that-read-others-text-asks-before-acting-outward §3.2.
 
     The principal is fixed once, when the turn opens, from who spoke and
-    whose Keeper runs the turn. {!speaker} names the turn in the vocabulary
-    of [proofs/outside_text], and the proved {!Outside_text_laws.principal_of}
-    gives the principal. Text the principal wrote has no standing; every
-    other writer has one ({!Outside_text_writer}). *)
+    whose Keeper runs the turn. The proved {!Outside_text_laws.speaker_of}
+    names the speaker, and {!Outside_text_laws.principal_of} gives the
+    principal. Text the principal wrote has no standing; every other writer
+    has one ({!Outside_text_writer}). *)
 
 type principal = Outside_text_writer.principal
 
@@ -14,9 +14,10 @@ val speaker :
   input_speaker:Keeper_input_speaker.t ->
   dashboard_sender:Authz_types.User_id.t option ->
   accounts_off:(unit -> bool) ->
-  channel_person:(unit -> Authz_types.User_id.t option) ->
+  chat_writer:Keeper_chat_writer.t Lazy.t ->
   Authz_types.User_id.t Outside_text_laws.speaker
-(** Who spoke, as the laws name it.
+(** Who spoke, as the laws name it. The host gives the owner of the turn and
+    what the input says; {!Outside_text_laws.speaker_of} decides.
     - A person's Keeper turn ([Person_keeper_turn]) is its owner's, so a
       dashboard message, a channel message, an autonomous wake and a resume
       are the owner's.
@@ -27,12 +28,12 @@ val speaker :
       verified as its writer ([dashboard_sender]). Without one it is the
       console's when the installation runs without accounts
       ([accounts_off]) and nobody's otherwise.
-      A channel message is the person [channel_person] names, or an
+      A channel message is the person [chat_writer] names as [Allowed], or an
       unverified one. An autonomous wake and a resume are nobody's.
     - A message from another Keeper carries no principal yet, and an agent
       session's name is unverified: both are nobody's.
-    [accounts_off] and [channel_person] are asked only for the cases that
-    need them. *)
+    [accounts_off] is asked only for a dashboard message, and [chat_writer]
+    is forced only for a channel message. *)
 
 val accounts_off : unit -> bool
 (** Whether the installation runs without accounts: the access environment
@@ -56,7 +57,7 @@ val of_turn :
     without accounts when the access environment is the test operator's or
     the zone's mode is [Off] or [Not_bootstrapped]; a channel's person is the
     one [chat_writer] names as [Allowed]. A zone that cannot be read gives
-    neither. [chat_writer] is forced only for a channel message.
+    neither.
 
     A resume works for the principal of the turn it continues, judged again
     when the resumed turn opened ([Resumed]): a link removed in between

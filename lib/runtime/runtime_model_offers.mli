@@ -27,6 +27,4 @@ type service =
 
 val of_service :
   Llm_provider.Catalog_snapshot.t -> Runtime_schema.config -> Runtime_service.t -> service
-(** The accounts of the config say what an HTTP model takes. The answers for the
-    catalog and the config asked about last are kept: one reading of runtime.toml
-    is worked out once. *)
+(** The accounts of the config say what an HTTP model takes. *)

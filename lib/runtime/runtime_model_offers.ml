@@ -129,7 +129,7 @@ let describe
   }
 ;;
 
-let work_out snapshot (config : Runtime_schema.config) name =
+let of_service snapshot (config : Runtime_schema.config) name =
   let service =
     List.find_opt
       (fun (service : Runtime_schema.service) -> Runtime_service.equal service.name name)
@@ -165,33 +165,4 @@ let work_out snapshot (config : Runtime_schema.config) name =
   { models
   ; unknown_model_efforts = Thinking.efforts_of_unknown_model snapshot config service.name
   }
-;;
-
-(* To ask what every account would send takes tens of milliseconds, and a screen
-   reads the settings again whenever the usage of an account moves. The catalog
-   and one reading of runtime.toml are values that do not change, so what came of
-   the two asked about last is kept. *)
-type worked_out =
-  { snapshot : Llm_provider.Catalog_snapshot.t
-  ; config : Runtime_schema.config
-  ; services : (Runtime_service.t * service) list
-  }
-
-let latest : worked_out option Atomic.t = Atomic.make None
-
-(* Readers that come at once may each work it out, to the same answer. *)
-let of_service snapshot config name =
-  let services =
-    match Atomic.get latest with
-    | Some kept when kept.snapshot == snapshot && kept.config == config -> kept.services
-    | Some _ | None -> []
-  in
-  match
-    List.find_opt (fun (known, (_ : service)) -> Runtime_service.equal known name) services
-  with
-  | Some (_, service) -> service
-  | None ->
-    let service = work_out snapshot config name in
-    Atomic.set latest (Some { snapshot; config; services = (name, service) :: services });
-    service
 ;;

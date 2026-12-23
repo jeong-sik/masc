@@ -1244,6 +1244,22 @@ let commit_verdict_r
        intake hooks, and notifications cannot deadlock or starve the backlog
        lock (matching [perform_task_transition]). *)
     let run_post_commit label f = run_post_commit ~authority_actor label f in
+    (* The history row first, as an ordinary move writes it. The steps below
+       can take minutes, and a server that stops during them would leave a
+       decided Task without the row of its verdict. *)
+    run_post_commit "verdict_audit" (fun () ->
+      log_event
+        config
+        (`Assoc
+          (( Workspace_task_loop_event.Key.event_type
+           , `String Workspace_task_loop_event.verdict_type )
+           :: ( Workspace_task_loop_event.Key.from_status
+              , `String (task_status_to_string task.task_status) )
+           :: ( Workspace_task_loop_event.Key.to_status
+              , `String (task_status_to_string new_status) )
+           :: (Workspace_task_loop_event.Key.recorded_at, `String now)
+           :: (completion_verdict_fields
+               @ replaced_unreadable_handoff_fields))));
     let reconcile_terminal () =
       run_post_commit "terminal_reconciliation" (fun () ->
         match
@@ -1331,19 +1347,6 @@ let commit_verdict_r
            ; "verification_id", `String verification_id
            ]
            @ verdict_fields));
-    run_post_commit "verdict_audit" (fun () ->
-      log_event
-        config
-        (`Assoc
-          (( Workspace_task_loop_event.Key.event_type
-           , `String Workspace_task_loop_event.verdict_type )
-           :: ( Workspace_task_loop_event.Key.from_status
-              , `String (task_status_to_string task.task_status) )
-           :: ( Workspace_task_loop_event.Key.to_status
-              , `String (task_status_to_string new_status) )
-           :: (Workspace_task_loop_event.Key.recorded_at, `String now)
-           :: (completion_verdict_fields
-               @ replaced_unreadable_handoff_fields))));
     (try (Atomic.get Workspace_hooks.rejection_delivery_requested_fn) config with
      | Eio.Cancel.Cancelled _ as exn -> raise exn
      | exn ->

@@ -2614,6 +2614,49 @@ let read_event_log config =
   end else
     []
 
+(* The steps after a verdict's commit can take minutes, and a server that stops
+   during them runs none of the rest. *)
+let test_a_verdict_row_comes_before_its_follow_ups () =
+  with_test_env (fun config ->
+    let verdict_rows () =
+      List.length
+        (List.filter
+           (fun line ->
+             Workspace_task_loop_event.(
+               match of_json (Yojson.Safe.from_string line) with
+               | Event (Verdict _) -> true
+               | Event (Transition _) | Unreadable_loop_row | Not_a_loop_row -> false))
+           (read_event_log config))
+    in
+    let at_first_step = ref [] in
+    let previous =
+      Atomic.exchange Workspace_hooks.task_terminal_committed_fn
+        (fun _config ~actor:_ ~task:_ ->
+          at_first_step := verdict_rows () :: !at_first_step;
+          Workspace_hooks.Task_terminal_delivered)
+    in
+    Fun.protect
+      ~finally:(fun () -> Atomic.set Workspace_hooks.task_terminal_committed_fn previous)
+      (fun () ->
+        let _ = Workspace.add_task config ~title:"Judged Task" ~priority:1 ~description:"" in
+        let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
+        let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
+        let _ =
+          Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
+            ~action:Masc_domain.Submit_for_verification ~notes:"evidence attached" ()
+        in
+        let approved =
+          Workspace.commit_verdict_r config
+            ~authority:(Masc_domain.Human_operator { operator_id = "operator-test" })
+            ~verdict:Masc_domain.Verdict_approved
+            ~task_id:"task-001"
+            ~verification_id:(verification_id_for_task config "task-001")
+            ()
+        in
+        Alcotest.(check bool) "approved" true (Result.is_ok approved);
+        Alcotest.(check (list int)) "the row is there at the first step" [ 1 ] !at_first_step;
+        Alcotest.(check int) "the row is written once" 1 (verdict_rows ())))
+
 (** BUG-1: Workspace-scoped rejoin records event log *)
 let test_rejoin_event_log () =
   with_test_env (fun config ->
@@ -3639,6 +3682,8 @@ let () =
     (* === Lifecycle Bug Fix Tests (#1655) === *)
     "lifecycle_bugs", [
       Alcotest.test_case "BUG-1: rejoin event log" `Quick test_rejoin_event_log;
+      Alcotest.test_case "a verdict row comes before its follow-ups" `Quick
+        test_a_verdict_row_comes_before_its_follow_ups;
     ];
 
     (* === BUG-006: Task identity mismatch (unsuffixed keeper name) === *)

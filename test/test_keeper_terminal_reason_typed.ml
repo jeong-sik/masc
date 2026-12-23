@@ -336,10 +336,8 @@ let () =
           | Tr.Provider_runtime_failure _
           | Tr.Transcript_corruption
           | Tr.Official_client_session_refused _
-          | Tr.Provider_attempt_effect_fenced
-          | Tr.Tool_correction_lost
+          | Tr.Effect_review_required _
           | Tr.Accept_rejected
-          | Tr.Terminal_effect_failed
           | Tr.Internal_error
           | Tr.No_failure_policy -> false))
     [ "api_error_auth"
@@ -672,10 +670,8 @@ let () =
     | Tr.Provider_runtime_failure _
     | Tr.Transcript_corruption
     | Tr.Official_client_session_refused _
-    | Tr.Provider_attempt_effect_fenced
-    | Tr.Tool_correction_lost
+    | Tr.Effect_review_required _
     | Tr.Accept_rejected
-    | Tr.Terminal_effect_failed
     | Tr.Internal_error
     | Tr.No_failure_policy -> "neither"
   in
@@ -860,7 +856,7 @@ let () =
   let module E = Agent_core.Error in
   let module T = Agent_core.Tool_contract in
   List.iter
-    (fun effect_disposition ->
+    (fun (effect_disposition, expected_code) ->
        let invocation =
          T.Invocation.create
            ~tool_use_id:"artifact-1"
@@ -891,9 +887,13 @@ let () =
             check
               "the receipt keeps the failed invocation and its effect disposition"
               (Json_util.get_string_nonempty row "terminal_reason_code"
-               = Some (Tr.code_of_core_error error)))
+               = Some expected_code))
          [ None, false; None, true; Some applied_lane, false ])
-    [ E.proven_post_terminal_effect; E.unknown_terminal_effect ]
+    [ ( E.proven_post_terminal_effect
+      , "agent_error_terminal_tool_durability_failed:tool_use_id=artifact-1,effect_disposition=proven_post_effect" )
+    ; ( E.unknown_terminal_effect
+      , "agent_error_terminal_tool_durability_failed:tool_use_id=artifact-1,effect_disposition=effect_outcome_unknown" )
+    ]
 ;;
 
 let deferred_lane =
@@ -1152,10 +1152,8 @@ let () =
        | Tr.Authorization_refused
        | Tr.Provider_runtime_failure _
        | Tr.Transcript_corruption
-       | Tr.Provider_attempt_effect_fenced
-       | Tr.Tool_correction_lost
+       | Tr.Effect_review_required _
        | Tr.Accept_rejected
-       | Tr.Terminal_effect_failed
        | Tr.Internal_error
        | Tr.No_failure_policy -> false)
     | Tr.Completed
@@ -1240,10 +1238,10 @@ let class_label = function
   | Tr.Authorization_refused -> "authorization refused"
   | Tr.Transcript_corruption -> "transcript corruption"
   | Tr.Official_client_session_refused _ -> "official-client session refused"
-  | Tr.Provider_attempt_effect_fenced -> "effect fenced"
-  | Tr.Tool_correction_lost -> "tool correction lost"
+  | Tr.Effect_review_required Tr.Provider_attempt_effect_fenced -> "effect fenced"
+  | Tr.Effect_review_required Tr.Tool_correction_lost -> "tool correction lost"
   | Tr.Accept_rejected -> "accept rejected"
-  | Tr.Terminal_effect_failed -> "terminal effect failed"
+  | Tr.Effect_review_required Tr.Terminal_effect_failed -> "terminal effect failed"
   | Tr.Internal_error -> "internal error"
   | Tr.No_failure_policy -> "no failure policy"
 ;;
@@ -3730,7 +3728,8 @@ let () =
           | Tr.Official_client_session_refused decoded -> decoded = refusal
           | Tr.Runtime_exhausted | Tr.Config_invalid | Tr.Authorization_refused
           | Tr.Provider_runtime_failure _ | Tr.Transcript_corruption
-          | Tr.Provider_attempt_effect_fenced | Tr.Tool_correction_lost | Tr.Accept_rejected | Tr.Terminal_effect_failed
+          | Tr.Effect_review_required _
+          | Tr.Accept_rejected
           | Tr.Internal_error | Tr.No_failure_policy -> false);
        let disposition =
          R.operator_disposition

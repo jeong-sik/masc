@@ -25,17 +25,6 @@ val zero_usage : usage
 (** 두 사용량의 합 (패널 N + 심판 회계용). *)
 val add_usage : usage -> usage -> usage
 
-(** {1 재귀 가드} *)
-
-(** 심의 깊이. OpenRouter의 [x-openrouter-fusion-depth] 헤더에 대응하는 타입드
-    가드. 패널/심판은 fusion을 다시 못 부른다 — 1단계로 제한. *)
-module Fusion_depth : sig
-  type t =
-    | Top  (** 키퍼/오퍼레이터가 시작한 최상위 심의 *)
-    | Nested  (** 패널·심판 내부 — 더 내려갈 수 없음 *)
-  [@@deriving yojson, show, eq]
-end
-
 (** {1 패널 결과} *)
 
 (** 패널 한 명(한 모델)이 실패하는 방식. silent default 없이 명시된 닫힌 합
@@ -417,58 +406,12 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-(** {1 트리거} *)
-
-(** fusion 발동 사유 — 게이트 입력(이유 라벨). catch-all 없음.
-
-    게이트는 trigger의 *종류*로 심의 가치를 판정하지 않는다.
-    "이 결정이 심의할 가치가 있나"는 키퍼(이미 LLM)가 스스로 판단해 masc_fusion을
-    호출하는 것으로 표현되고, 게이트는 구조적 안전(enabled/preset/depth)만 본다.
-    따라서 각 변형은 score 비교·문자열 매칭 대상이 아니라 "왜 발동했나"를 기록하는
-    라벨이다 (board meta·로그·메트릭용). *)
-type fusion_trigger =
-  | Explicit_tool_call  (** 키퍼가 masc_fusion을 직접 호출 *)
-  | Low_confidence  (** 키퍼가 자기 답의 확신이 낮다고 *판단*해 요청 *)
-  | High_stakes of string  (** 키퍼가 high-stakes로 판단한 task 설명 (라벨) *)
-  | Contested_board of string  (** post_id — 보드에서 다툼 *)
-  | Operator_requested
-  | Harness_eval  (** eval 하네스가 결정론적으로 구동 *)
-[@@deriving yojson, show, eq]
-
-(** {1 심의 요청} *)
-
-(** 이번 실행만 preset 의 명단 대신 쓰는 자리 경로.
-    [None] 인 칸은 preset 값을 그대로 쓴다. 명단을 preset 에 얹는 규칙과 검사는
-    {!Fusion_policy.with_roster} 한 곳에 있다. [panel_routes = Some []] 은 "바꾸지 않음"
-    이 아니라 빈 명단이고, 검사가 거절한다. *)
-type roster =
-  { judge_route : string option
-      (** preset 의 [judge] 자리 대신 쓸 경로 이름 (lane 이름 또는 런타임 id). JOJ 에서는
-          meta judge 자리다. 1차 judge 명단은 바꾸지 않는다. *)
-  ; panel_routes : string list option
-      (** preset 의 panel 명단 대신 쓸 경로 이름들. 라벨 없는 그룹 하나가 된다. *)
-  }
-[@@deriving yojson, show, eq]
-
-val preset_roster : roster
-(** 두 칸 모두 [None]: preset 명단을 그대로 쓴다. *)
-
-val route_name : string -> string option
-(** 명단에 적힌 자리 경로를 이름으로 읽는다: 앞뒤 공백을 떼고, 남은 것이 없으면
-    [None]. 공백만 다른 두 이름은 같은 경로를 가리키지만 {!Fusion_policy.panelist_id}
-    는 다른 자리로 세므로, 명단을 만드는 자리(도구 인자, CLI 플래그)는 모두 이 함수를
-    지나야 한다. *)
-
 (** {1 게이트 결정} *)
 
 (** 게이트가 심의를 거부하는 사유 — 닫힌 합. 발동 통제가 명시적·테스트 가능. *)
 type deny_reason =
   | Disabled  (** [fusion].enabled = false *)
   | Preset_unknown of string  (** preset 이름이 config에 없음 (fail-fast) *)
-  | Depth_exceeded  (** depth = Nested *)
-  | Roster_invalid of string
-      (** 요청의 명단을 얹은 preset 이 검사를 통과하지 못했다
-          ({!Fusion_policy.with_roster}). payload 는 사람이 읽는 사유다. *)
 [@@deriving yojson, show, eq]
 
 (** 안정적 짧은 라벨 (로깅·메트릭용). *)

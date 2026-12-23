@@ -6,10 +6,10 @@ let first_judge_max_tokens ~(preset : Fusion_policy.preset) (j : Fusion_policy.j
   | None -> preset.judge_max_output_tokens
 ;;
 
-(* 1차 심판의 web tool 주입 여부. [judge_web_tools]는 요청의 web_tools와 패널 그룹
-   설정에서 derive된 값([Fusion_policy.judge_web_tools_of])이고 [jweb_tools]는 이
-   1차 심판 고유 설정이다. 합집합이 옳은 이유: 한 실행의 심판들이 같은
-   [judge_web_tools]를 받아야 심판마다 도구 표면이 갈라지지 않는다. 순수 — 테스트 가능. *)
+(* 1차 심판의 web tool 주입 여부. [judge_web_tools]는 패널 그룹 설정에서 derive된
+   값([Fusion_policy.judge_web_tools_of])이고 [jweb_tools]는 이 1차 심판 고유
+   설정이다. 합집합이 옳은 이유: 한 실행의 심판들이 같은 [judge_web_tools]를 받아야
+   심판마다 도구 표면이 갈라지지 않는다. 순수 — 테스트 가능. *)
 let first_judge_web_tools ~judge_web_tools (j : Fusion_policy.judge_spec) =
   judge_web_tools || j.jweb_tools
 ;;

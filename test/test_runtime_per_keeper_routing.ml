@@ -3265,7 +3265,6 @@ let fusion_section ~min_answered =
     {|
 [fusion]
 enabled = true
-default_preset = "pair"
 
 [fusion.presets.pair]
 panel = ["gpt", "main"]

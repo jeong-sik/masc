@@ -20,12 +20,12 @@ let seat_profile ?(firsts=true) ?(min_answered=1) () =
     judge_max_output_tokens=Some 31;judge_timeout_s=Some 4.;min_answered;
     judges=(if firsts then [first_judge] else [])} in
   let validated = P.Validated_preset.of_preset profile |> Result.map_error P.Validated_preset.invalid_to_string |> ok in
-  validated,{P.enabled=true;default_preset=profile.name;presets=[validated]}
+  validated,{P.enabled=true;presets=[validated]}
 
 let invocation question =
   let request_id = R.make_request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~subject_key:question
       ~event_id:question |> ok in
-  R.build_invocation ~request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~prompt:question |> ok
+  R.build_invocation ~request_id ~preset_slug:"review" ~prompt:question |> ok
 
 let answered text : T.judge_synthesis =
   {consensus=[];contradictions=[];partial_coverage=[];unique_insights=[];blind_spots=[];resolved_answer=text;decision=Answer text}

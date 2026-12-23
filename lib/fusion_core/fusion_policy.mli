@@ -1,8 +1,7 @@
 (** Fusion — preset 과, 심의를 돌리기 전에 하는 구조 검사.
 
-    [\[fusion\]] 이 켜져 있는지, preset 이 있는지, 깊이가 허용되는지만 보는 순수
-    함수다. 심의할 가치가 있는지는 판정하지 않는다. 심의는 Patchbay 케이블이
-    시작한다. *)
+    [\[fusion\]] 이 켜져 있는지, preset 이 있는지만 보는 순수 함수다. 심의할 가치가
+    있는지는 판정하지 않는다. 심의는 Patchbay 케이블이 시작한다. *)
 
 (** 한 패널 그룹 — 공통 설정으로 실행되는 모델 묶음. 한 preset이 이종
     그룹 여럿을 가질 수 있다. 닫힌 record. *)
@@ -122,9 +121,8 @@ val preset_panelist_ids : preset -> string list
     한 invariant로 흡수하고, 서로 다른 라벨의 동일 model은 통과한다. *)
 val preset_duplicate_panelist : preset -> string option
 
-(** 심판 web_tools를 그룹들에서 derive: [req_web_tools] 또는 어느 그룹이든 web_tools.
-    단일 그룹이면 [req_web_tools || group.web_tools] (오늘과 byte-identical). *)
-val judge_web_tools_of : req_web_tools:bool -> panel_group list -> bool
+(** 심판 web_tools를 그룹들에서 derive: 어느 그룹이든 web_tools면 [true]. *)
+val judge_web_tools_of : panel_group list -> bool
 
 (** 검증을 통과한 preset (Parse, don't validate). [t = private preset]이라
     필드는 자유롭게 읽되([preset] 또는 coercion [(vp :> preset)]) 검증 없이 생성할 수
@@ -159,35 +157,18 @@ module Validated_preset : sig
   val preset : t -> preset
 
   val invalid_to_string : invalid -> string
-  (** ["preset <name>"] 뒤에 붙는 서술어 (예: ["has no panel seat"]). 도구·HTTP·
-      설정 편집 경계가 같은 문장을 쓴다. 분기에 쓰지 않는다. *)
+  (** ["preset <name>"] 뒤에 붙는 서술어 (예: ["has no panel seat"]). 분기에 쓰지
+      않는다. *)
 
   val pp : Format.formatter -> t -> unit
   val show : t -> string
   val equal : t -> t -> bool
 end
 
-val with_roster
-  :  preset
-  -> Fusion_types.roster
-  -> (Validated_preset.t, Validated_preset.invalid) result
-(** 요청의 명단을 preset 에 얹은 이번 실행의 preset.
-
-    - [judge_route] 가 있으면 [judge] 를 바꾼다.
-    - [panel_routes] 가 있으면 panel 명단을 라벨 없는 그룹 하나로 바꾼다. 그 그룹의
-      system_prompt·web_tools·max_output_tokens·timeout_s 는 preset 첫 그룹 값이다.
-    - JOJ 1차 judge 명단([judges])과 [min_answered] 는 그대로다.
-
-    결과는 {!Validated_preset.of_preset} 로 다시 검사한다. 빈 명단은 [No_panel_models],
-    같은 경로 두 번은 [Duplicate_panelist], 새 명단보다 큰 [min_answered] 는
-    [Min_answered_above_max] 로 거절하고 값을 줄여 맞추지 않는다. [Fusion_types.preset_roster]
-    를 주면 검사를 통과한 preset 이 그대로 돌아온다. *)
-
 (** 해석된 [fusion] config. {!Fusion_config}가 runtime.toml에서 생성한다.
     [presets]는 검증된 preset만 담는다. *)
 type t =
   { enabled : bool
-  ; default_preset : string
   ; presets : Validated_preset.t list
   }
 [@@deriving show, eq]
@@ -196,19 +177,9 @@ type t =
     검증된 preset을 돌려주므로 호출처는 invariant를 재검증할 필요가 없다. *)
 val find_preset : t -> string -> Validated_preset.t option
 
-(** [\[fusion\]] 이 켜져 있고 preset 이 있는지. 꺼져 있으면 [Disabled], 없으면
-    [Preset_unknown]. *)
-val decide_top_level : policy:t -> preset:string -> (unit, Fusion_types.deny_reason) result
-
-(** {!decide_top_level} 에 깊이 검사를 더한다: [Nested] 는 [Depth_exceeded]. *)
-val admit : policy:t -> preset:string -> depth:Fusion_types.Fusion_depth.t ->
-  (unit, Fusion_types.deny_reason) result
-
-(** 이번 실행이 쓸 preset: 이름으로 찾아 {!with_roster} 로 명단을 얹는다. 없으면
-    [Preset_unknown], 얹은 결과가 검사를 못 넘으면 [Roster_invalid]. 제출하는 쪽과
-    실행하는 쪽이 같은 규칙을 쓰도록 둘 다 이 함수를 부른다. *)
-val effective_preset
+(** 심의가 쓸 preset. [\[fusion\]] 이 꺼져 있으면 [Disabled], 그 이름의 preset 이
+    없으면 [Preset_unknown]. *)
+val admit
   :  policy:t
   -> preset:string
-  -> roster:Fusion_types.roster
   -> (Validated_preset.t, Fusion_types.deny_reason) result

@@ -14,13 +14,6 @@ let add_usage a b =
   ; output_tokens = a.output_tokens + b.output_tokens
   }
 
-module Fusion_depth = struct
-  type t =
-    | Top
-    | Nested
-  [@@deriving yojson, show, eq]
-end
-
 type panel_failure =
   | Timeout
   | Bridge_error of string
@@ -406,40 +399,14 @@ type deliberation_evidence =
   }
 [@@deriving yojson, show, eq]
 
-type fusion_trigger =
-  | Explicit_tool_call
-  | Low_confidence
-  | High_stakes of string
-  | Contested_board of string
-  | Operator_requested
-  | Harness_eval
-[@@deriving yojson, show, eq]
-
-type roster =
-  { judge_route : string option
-  ; panel_routes : string list option
-  }
-[@@deriving yojson, show, eq]
-
-let preset_roster = { judge_route = None; panel_routes = None }
-
-let route_name text =
-  let route = String.trim text in
-  if String.equal route "" then None else Some route
-;;
-
 type deny_reason =
   | Disabled
   | Preset_unknown of string
-  | Depth_exceeded
-  | Roster_invalid of string
 [@@deriving yojson, show, eq]
 
 let deny_reason_label = function
   | Disabled -> "disabled"
   | Preset_unknown _ -> "preset_unknown"
-  | Depth_exceeded -> "depth_exceeded"
-  | Roster_invalid _ -> "roster_invalid"
 
 (* 앞 심판의 종합을 meta 심판 프롬프트에 실어 보낼 lossless 텍스트 렌더. judge_synthesis의
    7필드 + 닫힌 합 decision을 모두 보존한다(CLAUDE.md 워크어라운드 #2 "두 개념을 한 string

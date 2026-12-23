@@ -62,93 +62,75 @@ end
 module Compute_with (Panel : Panel_effect) (Judge : Judge_effect) = struct
 let compute_for_patch ~base_dir ~sw ~net ~policy
     ~(invocation : Patchbay_fusion_receipt.patchbay_fusion_invocation) : compute_outcome =
-  match Fusion_policy.admit ~policy ~preset:invocation.preset ~depth:invocation.depth with
+  match Fusion_policy.admit ~policy ~preset:invocation.preset with
   | Error reason -> Compute_denied reason
-  | Ok () ->
-    (* 요청의 명단을 얹은 preset 을 이 실행의 모든 자리(panel, judge)가 쓴다. *)
-    (match
-       Fusion_policy.effective_preset ~policy ~preset:invocation.preset
-         ~roster:invocation.roster
-     with
-     | Error reason -> Compute_denied reason
-     | Ok vp ->
-          let preset = Fusion_policy.Validated_preset.preset vp in
-          let tool_trace_mutex = Stdlib.Mutex.create () in
-          let tool_traces = ref [] in
-          let record_tool_trace trace =
-            Stdlib.Mutex.protect tool_trace_mutex (fun () ->
-              tool_traces := trace :: !tool_traces)
-          in
-          let panel_seat_routes = ref [] in
-          let judge_seat_routes = ref [] in
-          let groups = preset.Fusion_policy.panels in
-          let effective_groups =
-            List.map
-              (fun (g : Fusion_policy.panel_group) ->
-                { g with
-                  Fusion_policy.web_tools = invocation.web_tools || g.web_tools
-                })
-              groups
-          in
-          let panel =
-            Panel.run ~base_dir ~sw ~net
-              ~groups:effective_groups ~prompt:invocation.prompt
-              ~on_tool_trace:record_tool_trace
-              ~on_seat_routes:(fun routes -> panel_seat_routes := routes)
-              ()
-          in
-          let judge, judges, judge_usage =
-            match
-              Fusion_types.judge_skip_reason ~panel
-                ~min_answered:preset.Fusion_policy.min_answered
-            with
-            | Some reason ->
-              (* typed 그대로 propagate — 패널 전멸이나 정족수 미달이 심판의 실패로
-                 읽히지 않는다. 렌더는 텍스트 경계에서 한다. *)
-              Error (Fusion_types.Panels_unavailable reason), [], Fusion_types.zero_usage
-            | None ->
-              let identity =
-                Fusion_policy.panelist_id ~label:"single" ~model:preset.Fusion_policy.judge
-              in
-              (match
-                 Judge.run ~base_dir ~sw ~net
-                   ?max_tokens:preset.Fusion_policy.judge_max_output_tokens
-                   ?timeout_s:preset.Fusion_policy.judge_timeout_s
-                   ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
-                   ~judge_model:preset.Fusion_policy.judge
-                   ~question:invocation.prompt ~panel
-                   ~web_tools:
-                     (Fusion_policy.judge_web_tools_of ~req_web_tools:invocation.web_tools
-                        groups)
-                   ~tool_trace:
-                     (Fusion_types.Judge_actor { role = Single; identity }, record_tool_trace)
-                   ~seat_route:
-                     (Fusion_types.Single, fun route -> judge_seat_routes := [ route ])
-                   ()
-               with
-               | Ok (synthesis, usage) ->
-                 ( Ok synthesis
-                 , [ Fusion_types.Synthesized { role = Single; synthesis; usage } ]
-                 , usage )
-               | Error (failure, usage) ->
-                 ( Error failure
-                 , [ Fusion_types.Judge_failed { failed_role = Single; failure; usage } ]
-                 , usage ))
-          in
-          List.iter Fusion_metrics.record_judge_execution judges;
-          let tool_trace =
-            Stdlib.Mutex.protect tool_trace_mutex (fun () ->
-              Fusion_types.merge_tool_traces (List.rev !tool_traces))
-          in
-          Computed
-            { Fusion_types.question = invocation.prompt
-            ; panel
-            ; judge
-            ; judges
-            ; judge_usage
-            ; tool_trace
-            ; seat_routes = !panel_seat_routes @ !judge_seat_routes
-            })
+  | Ok vp ->
+    let preset = Fusion_policy.Validated_preset.preset vp in
+    let groups = preset.Fusion_policy.panels in
+    let tool_trace_mutex = Stdlib.Mutex.create () in
+    let tool_traces = ref [] in
+    let record_tool_trace trace =
+      Stdlib.Mutex.protect tool_trace_mutex (fun () ->
+        tool_traces := trace :: !tool_traces)
+    in
+    let panel_seat_routes = ref [] in
+    let judge_seat_routes = ref [] in
+    let panel =
+      Panel.run ~base_dir ~sw ~net ~groups ~prompt:invocation.prompt
+        ~on_tool_trace:record_tool_trace
+        ~on_seat_routes:(fun routes -> panel_seat_routes := routes)
+        ()
+    in
+    let judge, judges, judge_usage =
+      match
+        Fusion_types.judge_skip_reason ~panel
+          ~min_answered:preset.Fusion_policy.min_answered
+      with
+      | Some reason ->
+        (* typed 그대로 propagate — 패널 전멸이나 정족수 미달이 심판의 실패로
+           읽히지 않는다. 렌더는 텍스트 경계에서 한다. *)
+        Error (Fusion_types.Panels_unavailable reason), [], Fusion_types.zero_usage
+      | None ->
+        let identity =
+          Fusion_policy.panelist_id ~label:"single" ~model:preset.Fusion_policy.judge
+        in
+        (match
+           Judge.run ~base_dir ~sw ~net
+             ?max_tokens:preset.Fusion_policy.judge_max_output_tokens
+             ?timeout_s:preset.Fusion_policy.judge_timeout_s
+             ~judge_system_prompt:preset.Fusion_policy.judge_system_prompt
+             ~judge_model:preset.Fusion_policy.judge
+             ~question:invocation.prompt ~panel
+             ~web_tools:(Fusion_policy.judge_web_tools_of groups)
+             ~tool_trace:
+               (Fusion_types.Judge_actor { role = Single; identity }, record_tool_trace)
+             ~seat_route:
+               (Fusion_types.Single, fun route -> judge_seat_routes := [ route ])
+             ()
+         with
+         | Ok (synthesis, usage) ->
+           ( Ok synthesis
+           , [ Fusion_types.Synthesized { role = Single; synthesis; usage } ]
+           , usage )
+         | Error (failure, usage) ->
+           ( Error failure
+           , [ Fusion_types.Judge_failed { failed_role = Single; failure; usage } ]
+           , usage ))
+    in
+    List.iter Fusion_metrics.record_judge_execution judges;
+    let tool_trace =
+      Stdlib.Mutex.protect tool_trace_mutex (fun () ->
+        Fusion_types.merge_tool_traces (List.rev !tool_traces))
+    in
+    Computed
+      { Fusion_types.question = invocation.prompt
+      ; panel
+      ; judge
+      ; judges
+      ; judge_usage
+      ; tool_trace
+      ; seat_routes = !panel_seat_routes @ !judge_seat_routes
+      }
 
 let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
     ~(invocation:Patchbay_fusion_receipt.patchbay_fusion_invocation) =
@@ -156,13 +138,9 @@ let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
   let module T = Fusion_types in
   let module P = Fusion_policy in
   let ( let* ) = Result.bind in
-  let policy_result result = Result.map_error (fun reason -> G.Policy_denied reason) result in
-  let* () = policy_result (P.admit ~policy ~preset:invocation.preset ~depth:invocation.depth) in
-  let* preset = policy_result (P.effective_preset ~policy ~preset:invocation.preset ~roster:invocation.roster) in
-  let* plan = G.validate_preset preset graph in
-  let policy_preset = P.Validated_preset.preset preset in
-  let groups = List.map (fun (group:P.panel_group) ->
-      {group with web_tools=invocation.web_tools || group.web_tools}) plan.panels in
+  let* plan = G.validate ~policy ~preset:invocation.preset graph in
+  let policy_preset = P.Validated_preset.preset plan.preset in
+  let groups = plan.panels in
   let traces = ref [] and panel_routes = ref [] and judge_routes = ref [] in
   let lock = Stdlib.Mutex.create () in
   let record cell entry = Stdlib.Mutex.protect lock (fun () -> cell := entry :: !cell) in
@@ -176,7 +154,7 @@ let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
   if expected<>actual then Error (G.Panel_results_mismatch {expected;actual}) else
   let panels_by_id = List.combine actual panel in
   let question = invocation.prompt in
-  let judge_web_tools = P.judge_web_tools_of ~req_web_tools:invocation.web_tools plan.panels in
+  let judge_web_tools = P.judge_web_tools_of groups in
   let quorum = T.judge_skip_reason ~panel ~min_answered:policy_preset.min_answered in
   let run_step prior (step:G.judge_step) =
     let selected = List.map (fun id -> List.assoc id panels_by_id) step.panel_inputs in

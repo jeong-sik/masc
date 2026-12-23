@@ -25,10 +25,7 @@ let error_message = function
   | Unreadable detail -> "runtime.toml does not parse as TOML: " ^ detail
 ;;
 
-type settings =
-  { enabled : bool
-  ; default_preset : string
-  }
+type settings = { enabled : bool }
 
 let fusion_path = [ Runtime_toml_namespace.(key Fusion) ]
 let panels_key = "panels"
@@ -560,9 +557,7 @@ let judge_entry_fields (judge : Fusion_policy.judge_spec) =
 ;;
 
 let settings_fields (settings : settings) =
-  [ "enabled", Always (Flag settings.enabled)
-  ; "default_preset", Always (Text settings.default_preset)
-  ]
+  [ "enabled", Always (Flag settings.enabled) ]
 ;;
 
 (* The lines of one table body. A key keeps its place and its lines while its
@@ -949,12 +944,7 @@ let rename_preset content ~from ~target =
                  line))
           source.line_list
       in
-      let renamed_content = join source line_list in
-      match Otoml.find_result toml Otoml.get_string (fusion_path @ [ "default_preset" ]) with
-      | Ok current when String.equal current from ->
-        write_fusion_table toml (read_lines renamed_content)
-          [ "default_preset", Always (Text target) ]
-      | Ok _ | Error _ -> Ok renamed_content)
+      Ok (join source line_list))
 ;;
 
 let set_settings content (settings : settings) =

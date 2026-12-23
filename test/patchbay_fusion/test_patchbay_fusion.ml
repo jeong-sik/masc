@@ -151,32 +151,7 @@ let test_settled_evidence_roundtrip () =
       (ES.read_delivery_text ~masc_dir ~run_id:record.run_id
          ~expected_digest:stored.revision_digest |> expect_ok "read the answer as text");
     ignore (ES.read_delivery_text ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
-            |> expect_error "the text is read at the pointer's digest too");
-    let keeper_record : ES.terminal_record =
-      ES.
-        { record with
-          run_id = "keeper-fusion:01"
-        ; target = Keeper_chat_lane "fusion-fixture-keeper"
-        }
-    in
-    let (k_stored : ES.stored_evidence) =
-      expect_ok "write keeper target" (ES.write_terminal ~masc_dir keeper_record)
-    in
-    ignore (ES.read_delivery_result ~masc_dir ~run_id:keeper_record.run_id
-              ~expected_digest:k_stored.revision_digest |> expect_error "private Keeper result");
-    let (k_loaded : ES.stored_evidence) =
-      expect_ok
-        "read keeper target"
-        (ES.read_terminal
-           ~masc_dir
-           ~run_id:keeper_record.ES.run_id
-           ~expected_digest:k_stored.ES.revision_digest
-           ())
-    in
-    Alcotest.(check bool)
-      "keeper record equals"
-      true
-      (ES.equal_terminal_record keeper_record k_loaded.ES.record))
+            |> expect_error "the text is read at the pointer's digest too"))
 
 let test_all_degrade_reasons_roundtrip () =
   with_temp_masc_dir (fun masc_dir ->

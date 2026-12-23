@@ -70,7 +70,7 @@ let order_made (settings : Wire_models.t) name =
       ~ko:(Printf.sprintf "「%s」 순서를 만들었습니다." name)
       ~en:(Printf.sprintf "Made “%s”." name)
   in
-  if settings.orders = [] && not (Models_edit.answers_everybody settings) then
+  if Models_edit.keeps_old_ways settings then
     Say.concat ~sep:" " [ made; Models_reach.keepers_stay ]
   else made
 
@@ -131,14 +131,14 @@ let setting settings = function
   | Set_context_cap { tokens = None } ->
       Say.make
         ~ko:
-          "기본 컨텍스트의 제한을 없앴습니다. 따로 정하지 않은 순서는 받을 수 있는 만큼 씁니다."
+          "기본 컨텍스트 상한을 없앴습니다. 따로 정하지 않은 순서와 내부 작업은 받을 수 있는 만큼 씁니다."
         ~en:
-          "Removed the limit of the default context. An order with no limit of its own uses \
-           all its models take."
+          "Removed the default context limit. Internal jobs and orders with no limit of \
+           their own use all their models take."
   | Set_context_cap { tokens = Some count } ->
       Say.make
-        ~ko:(Printf.sprintf "기본 컨텍스트를 %s 토큰으로 정했습니다." (tokens count))
-        ~en:(Printf.sprintf "Set the default context to %s tokens." (tokens count))
+        ~ko:(Printf.sprintf "기본 컨텍스트 상한을 %s 토큰으로 정했습니다." (tokens count))
+        ~en:(Printf.sprintf "Set the default context limit to %s tokens." (tokens count))
   | Enable_account { account; enabled } ->
       let label = Models_words.account settings account in
       if enabled then
@@ -154,28 +154,15 @@ let setting settings = function
   | Limit_account { account; max_concurrent = Some calls } ->
       let label = Models_words.account settings account in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 계정은 한 번에 %d개까지 부릅니다." label calls)
+        ~ko:(Printf.sprintf "「%s」 계정은 동시에 %d개까지 부릅니다." label calls)
         ~en:(Printf.sprintf "“%s” now takes %d calls at once." label calls)
   | Limit_account { account; max_concurrent = None } ->
       let label = Models_words.account settings account in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 계정이 한 번에 부르는 수를 지웠습니다." label)
+        ~ko:(Printf.sprintf "「%s」 계정이 동시에 부르는 수를 지웠습니다." label)
         ~en:(Printf.sprintf "“%s” says no number of calls at once any more." label)
-  | Disconnect_account { account; with_steps } -> (
-      let label = Models_words.account settings account in
-      match with_steps with
-      | _ :: _ ->
-          Say.make
-            ~ko:
-              (Printf.sprintf
-                 "「%s」 계정의 연결을 끊었습니다. 이 계정만 부르던 칸도 지웠습니다." label)
-            ~en:
-              (Printf.sprintf "Disconnected “%s”. The steps only it answered are gone too."
-                 label)
-      | [] ->
-          Say.make
-            ~ko:(Printf.sprintf "「%s」 계정의 연결을 끊었습니다." label)
-            ~en:(Printf.sprintf "Disconnected “%s”." label))
+  | Disconnect_account { account; with_steps } ->
+      Models_disconnected.says settings ~account ~with_steps
   | Enable_job { job; enabled } ->
       let job = owner (In_job job) in
       if enabled then
@@ -211,8 +198,8 @@ let saved settings : Models_edit.t -> Say.t = function
   | New_order { name; _ } -> order_made settings name
   | Limit_order { order; tokens = None } ->
       Say.make
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본값을 따릅니다." order)
-        ~en:(Printf.sprintf "“%s” now has the default context." order)
+        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트가 기본 상한을 따릅니다." order)
+        ~en:(Printf.sprintf "“%s” now goes by the default context limit." order)
   | Limit_order { order; tokens = Some count } ->
       Say.make
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트를 %s 토큰까지로 정했습니다." order (tokens count))
@@ -222,17 +209,20 @@ let saved settings : Models_edit.t -> Say.t = function
         ~ko:(Printf.sprintf "「%s」 순서를 지웠습니다." order)
         ~en:(Printf.sprintf "Removed “%s”." order)
   | Put_keepers { keepers; order } -> keepers_moved settings keepers order
-  | For_everybody order -> (
-      match List.length (Models_rows.go_by_default settings) with
-      | 0 ->
-          Say.make
-            ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 씁니다." order)
-            ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
-      | count ->
-          let what = Models_reach.jobs count in
-          Say.make
-            ~ko:(Printf.sprintf "모든 Keeper와 %s가 「%s」 순서를 씁니다." what.ko order)
-            ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order))
+  | For_everybody order ->
+      let all =
+        match List.length (Models_rows.go_by_default settings) with
+        | 0 ->
+            Say.make
+              ~ko:(Printf.sprintf "모든 Keeper가 「%s」 순서를 씁니다." order)
+              ~en:(Printf.sprintf "Every Keeper now uses “%s”." order)
+        | count ->
+            let what = Models_reach.jobs count in
+            Say.make
+              ~ko:(Printf.sprintf "모든 Keeper와 %s가 「%s」 순서를 씁니다." what.ko order)
+              ~en:(Printf.sprintf "Every Keeper and %s now use “%s”." what.en order)
+      in
+      Say.concat ~sep:" " (all :: Models_reach.released Did settings)
   | Replace_model { model; with_; _ } ->
       Say.make
         ~ko:(Printf.sprintf "%s 모델을 %s 모델로 모두 바꿨습니다." model with_.model)
@@ -240,9 +230,13 @@ let saved settings : Models_edit.t -> Say.t = function
   | Move_account { service; account; by } -> account_moved settings ~service ~account by
   | Keep_aside { account; _ } ->
       let label = Models_words.account settings account in
-      Say.make
-        ~ko:(Printf.sprintf "「%s」 계정은 이름을 적은 순서에서만 씁니다." label)
-        ~en:(Printf.sprintf "“%s” now answers only steps that name it." label)
+      Say.concat ~sep:" "
+        [
+          Say.make
+            ~ko:(Printf.sprintf "「%s」 계정을 빼 두었습니다." label)
+            ~en:(Printf.sprintf "Put “%s” aside." label);
+          Models_words.only_where_chosen;
+        ]
   | Put_in_order { service; account } ->
       let label = Models_words.account settings account in
       let service = Models_words.service settings service in

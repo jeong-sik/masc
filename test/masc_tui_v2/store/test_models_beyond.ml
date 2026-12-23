@@ -108,6 +108,56 @@ let test_what_a_change_took () =
   is_said "without a limit of its own it goes by another one" true
     (Limit_order { order = "main"; tokens = None })
 
+let test_who_reads_less_after_moving () =
+  let lost says expected (found : Models_movers.lost option) =
+    Alcotest.(check (option (triple (pair int int) (option int) int))) says expected
+      (Option.map
+         (fun ({ only = _; movers; losing; from; to_ } : Models_movers.lost) ->
+           ((losing, movers), from, to_))
+         found)
+  in
+  let will says edit expected = lost says expected (Models_movers.will_lose settings edit) in
+  let everybody = Models_edit.For_everybody "reviewers" in
+  let one = Models_edit.Put_keepers { keepers = [ "planner" ]; order = "reviewers" } in
+  will "one that moves" one (Some ((1, 1), Some 400_000, 272_000));
+  will "all that move, and those who read less already do not"
+    (For_everybody "quick-answers")
+    (Some ((41, 41), None, 200_000));
+  will "some of them" (Put_keepers { keepers = [ "discord-host"; "planner" ]; order = "trial" })
+    (Some ((1, 2), Some 400_000, 272_000));
+  will "nobody reads less" (Put_keepers { keepers = [ "discord-host" ]; order = "main" }) None;
+  will "nobody moves"
+    (Add_step { owner = In_order "main"; call = { spec = (at "main" 0).was; describe = None } })
+    None;
+  let after order : Wire_models.t =
+    let moved (k : Wire_models.keeper) =
+      if String.equal k.name "planner" then { k with order = Some order } else k
+    in
+    { settings with keepers = List.map moved settings.keepers }
+  in
+  let have says edit after expected =
+    lost says expected (Models_movers.have_lost edit ~before:settings after)
+  in
+  have "once it is saved" one (after "reviewers") (Some ((1, 1), Some 400_000, 272_000));
+  have "only of those that are there" everybody (after "reviewers")
+    (Some ((1, 1), Some 400_000, 272_000));
+  have "not when somebody put it elsewhere" one (after "긴 글") None
+
+let test_which_orders_nobody_uses_any_more () =
+  let on order (k : Wire_models.keeper) = { k with order = Some order } in
+  let emptied says expected move =
+    let after = { settings with keepers = List.map move settings.keepers } in
+    Alcotest.(check (list string)) says expected
+      (Models_movers.emptied ~before:settings after)
+  in
+  emptied "one of several leaves" []
+    (fun k -> if String.equal k.name "planner" then on "trial" k else k);
+  emptied "the last one leaves" [ "긴 글" ]
+    (fun k -> if k.order = Some "긴 글" then on "main" k else k);
+  emptied "all go to one, and what nobody used before is not told"
+    [ "main"; "reviewers"; "quick-answers"; "긴 글" ]
+    (on "trial")
+
 let test_what_is_written_down_goes_for_every_step () =
   let purpose = Models_choice.Describe { service = "workshop"; model = mini } in
   let asked = Models_choice.start settings purpose in
@@ -122,6 +172,16 @@ let test_what_is_written_down_goes_for_every_step () =
   is_narrowed "nothing is said of the orders until it is all there" shorter [];
   let harder = Models_choice.turn_manner settings 1 (chosen (Add (In_order "main")) mini) in
   is_new "an effort nobody knew of is written down with the step" harder [ Efforts ]
+
+(* An account can always be asked for more models, and that line stays on the list. *)
+let test_a_name_that_no_model_has () =
+  let finds_nothing says expected typed =
+    Alcotest.(check bool) says expected
+      (Models_choice.finds_nothing settings (chosen (Add (In_order "main")) typed))
+  in
+  finds_nothing "it names a service that is not there" true "no-such-service gpt-9";
+  finds_nothing "it names a model" false "sonnet";
+  finds_nothing "nothing was typed yet" false ""
 
 let test_a_service_that_cannot_be_called () =
   let clock : Models_words.clock = { now = Fixture.now; tz_offset_sec = 0 } in
@@ -149,9 +209,15 @@ let () =
             test_a_step_for_a_new_account;
           Alcotest.test_case "what is written down" `Quick
             test_what_is_written_down_goes_for_every_step;
+          Alcotest.test_case "a name no model has" `Quick test_a_name_that_no_model_has;
           Alcotest.test_case "who cannot be called" `Quick
             test_a_service_that_cannot_be_called;
         ] );
       ( "once it is saved",
-        [ Alcotest.test_case "what a change took" `Quick test_what_a_change_took ] );
+        [
+          Alcotest.test_case "what a change took" `Quick test_what_a_change_took;
+          Alcotest.test_case "who reads less" `Quick test_who_reads_less_after_moving;
+          Alcotest.test_case "which orders are left" `Quick
+            test_which_orders_nobody_uses_any_more;
+        ] );
     ]

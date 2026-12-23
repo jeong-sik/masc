@@ -230,6 +230,12 @@ let test_the_first_order_leaves_who_has_something_else () =
   let order = Set_order { order = "main"; steps = [ spec ]; max_context = None } in
   Alcotest.check changes "whoever was given something else stays with it"
     [ order ] (first answered);
+  let line =
+    Models_choice.current answered (Models_choice.start answered (First_of None))
+  in
+  Alcotest.(check (option string)) "and it is called what a first order always is"
+    (Some "main")
+    (Option.map (Models_decision.new_name answered None) line);
   let waiting (k : keeper) =
     { k with order = None; follows_default = true; outside_orders = false }
   in

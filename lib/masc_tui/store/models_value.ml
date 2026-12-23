@@ -53,8 +53,7 @@ let title settings = function
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트" order)
         ~en:(Printf.sprintf "Context of “%s”" order)
   | Context_of_every_order ->
-      Say.make ~ko:"따로 정하지 않은 순서의 컨텍스트"
-        ~en:"Context of the orders with no limit of their own"
+      Say.make ~ko:"기본 컨텍스트 상한" ~en:"Default context limit"
   | Label_of_account account ->
       let account = Models_words.account settings account in
       Say.make
@@ -63,7 +62,7 @@ let title settings = function
   | Calls_of_account account ->
       let account = Models_words.account settings account in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 계정이 한 번에 부르는 수" account)
+        ~ko:(Printf.sprintf "「%s」 계정이 동시에 부르는 수" account)
         ~en:(Printf.sprintf "Calls “%s” takes at once" account)
   | Answer_of_job job ->
       let job = Models_words.owner (In_job job) in
@@ -73,8 +72,8 @@ let title settings = function
 let context = Say.make ~ko:"컨텍스트는 모델이 한 번에 읽는 양입니다."
     ~en:"The context is how much a model reads at once."
 
-let note settings = function
-  | Name_of_new_order when Models_edit.answers_everybody settings ->
+let note (settings : Wire_models.t) = function
+  | Name_of_new_order when settings.orders = [] ->
       let name = Models_edit.first_order in
       Some
         (Say.make
@@ -90,8 +89,8 @@ let note settings = function
         (Say.concat ~sep:" "
            [
              context;
-             Say.make ~ko:"비우면 기본값을 따릅니다."
-               ~en:"Left empty, it has the default context.";
+             Say.make ~ko:"비우면 기본 상한을 따릅니다."
+               ~en:"Left empty, it goes by the default context limit.";
            ])
   | Context_of_every_order ->
       Some
@@ -107,13 +106,13 @@ let note settings = function
           Some
             (Say.make
                ~ko:
-                 "내부 작업이 이 계정으로 한 번에 부르는 수입니다. Keeper의 답은 세지 않습니다. 비우면 내부 작업은 이 계정을 부르지 않습니다."
+                 "내부 작업이 이 계정으로 동시에 부르는 수입니다. Keeper의 답은 세지 않습니다. 비우면 내부 작업은 이 계정을 부르지 않습니다."
                ~en:
                  "How many calls internal jobs make on it at once. The answers of your \
                   Keepers are not counted. Left empty, internal jobs do not call it.")
       | Some ({ kind = Api; _ }, _) | None ->
           Some
-            (Say.make ~ko:"이 계정으로 한 번에 보내는 요청 수입니다. 비우면 수를 정하지 않습니다."
+            (Say.make ~ko:"이 계정으로 동시에 보내는 요청 수입니다. 비우면 수를 정하지 않습니다."
                ~en:"How many requests go out on it at once. Left empty, there is no limit."))
   | Answer_of_job name ->
       let how =

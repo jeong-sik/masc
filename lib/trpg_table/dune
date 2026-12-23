@@ -1,8 +1,9 @@
 (include_subdirs no)
 
-;; The TRPG table's record: its rulesets, its log events and their JSON lines
-;; (add-on OCaml RFC #60623, layer 4). The rules themselves are the extracted
-;; proofs. The lines keep the byte form that the 0.x Python worker wrote.
+;; The TRPG table's record: its rulesets, its log events and their JSON lines,
+;; the fold of the log into a table, and the campaign folders (add-on OCaml
+;; RFC #60623, layer 4). The rules themselves are the extracted proofs. Its
+;; log lines keep the byte form that the 0.x Python worker wrote.
 
 (library
  (name trpg_table)
@@ -13,6 +14,7 @@
   masc.trpg_campaigns_laws
   masc.trpg_rules_laws
   masc.trpg_scene_laws
+  masc.trpg_turn_laws
   yojson))
 
 ; The package's files that a log is read by. The sandbox holds only these, so

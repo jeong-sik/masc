@@ -48,4 +48,10 @@ module Make (C : CONNECTOR) : sig
   (** The runtime.toml the workspace resolves to, then [C.default]. Which
       inbound messages start a turn is a stance an operator writes down, so it
       is read from the config file and nowhere else. *)
+
+  val resolve_for_base_path : base_path:string -> (C.policy, load_error) result
+  (** {!resolve} for the runtime.toml of the workspace at [base_path]. *)
+
+  val load_error_to_string : load_error -> string
+  (** Names the file, and the key as ["<table>.trigger_policy"]. *)
 end

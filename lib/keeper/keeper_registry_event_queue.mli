@@ -201,12 +201,10 @@ val enqueue_durable_result :
   -> string
   -> Keeper_event_queue.stimulus
   -> (unit, string) result
-(** Identity-deduplicated enqueue with an explicit durable-commit result.
-    Unlike {!enqueue}, this first commits the pending snapshot and only then
-    updates the live queue. Use it when the stimulus is the sole carrier of an
-    external decision and the caller must not acknowledge delivery on a failed
-    write. An existing identical [post_id] is idempotent; the same [post_id]
-    with a different typed payload is an explicit conflict. *)
+(** Commit an external decision and publish the committed pending order to
+    the live Keeper. An identical [post_id] and decision are idempotent.
+    A different typed payload for the same [post_id] is a conflict.
+    A failed commit must not acknowledge delivery. *)
 
 type enqueue_if_missing_durable_result =
   | Enqueued

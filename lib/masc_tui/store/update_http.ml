@@ -4777,22 +4777,26 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next, reads =
         after_preset_restore ~name (Runtime_store.Restore_done rep) m
       in
-      let comments =
+      let of_runtime =
         match rep.runtime_outcome with
-        | Wire_runtime.Preset_runtime_committed { comments_lost = true } ->
-            [ Say.make ~ko:"주석 사라짐" ~en:"comments gone" ]
-        | Wire_runtime.Preset_runtime_committed { comments_lost = false }
-        | Wire_runtime.Preset_runtime_unchanged ->
-            []
+        | Wire_runtime.Preset_runtime_unchanged -> []
+        | Wire_runtime.Preset_runtime_committed { comments_lost; warnings } ->
+            (match warnings with
+            | [] -> []
+            | _ :: _ -> [ Say.make ~ko:"결과 확인 필요" ~en:"see its result" ])
+            @
+            if comments_lost then
+              [ Say.make ~ko:"주석 사라짐" ~en:"comments gone" ]
+            else []
       in
       let notes =
         match List.length rep.skipped with
-        | 0 -> comments
+        | 0 -> of_runtime
         | skipped ->
             Say.make
               ~ko:(Printf.sprintf "건너뜀 %d" skipped)
               ~en:(Printf.sprintf "%d skipped" skipped)
-            :: comments
+            :: of_runtime
       in
       let level =
         if notes = [] then Model.Toast_success else Model.Toast_warning

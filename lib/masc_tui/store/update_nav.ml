@@ -6894,14 +6894,35 @@ let file_peek_display_lines ~width ~wrapped (content : string) :
       raw_lines;
     List.rev !acc
 
+let preset_runtime_warning_say : Wire_runtime.preset_runtime_warning -> Say.t =
+  let of_server = Chat_transcript.scrub_secrets_in_text in
+  function
+  | Preset_disk_unconfirmed detail ->
+      let detail = of_server detail in
+      Say.make
+        ~ko:("runtime.toml 이 디스크에 남았는지 확인하지 못했습니다: " ^ detail)
+        ~en:("Whether runtime.toml reached the disk is not known: " ^ detail)
+  | Preset_commit_warning { code; detail } ->
+      Say.literal (Printf.sprintf "%s: %s" code (of_server detail))
+  | Preset_jobs_kept reason ->
+      let reason = of_server reason in
+      Say.make
+        ~ko:("내부 작업은 이전 설정으로 돕니다: " ^ reason)
+        ~en:("Internal jobs go by the settings from before: " ^ reason)
+  | Preset_jobs_idle reason ->
+      let reason = of_server reason in
+      Say.make
+        ~ko:("내부 작업은 아직 돌지 않습니다: " ^ reason)
+        ~en:("No internal job runs yet: " ^ reason)
+
 let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
-  let runtime, comments =
+  let runtime, warnings =
     match rep.runtime_outcome with
     | Wire_runtime.Preset_runtime_unchanged ->
         (Say.make ~ko:"그대로" ~en:"unchanged", [])
-    | Wire_runtime.Preset_runtime_committed { comments_lost } ->
+    | Wire_runtime.Preset_runtime_committed { comments_lost; warnings } ->
         ( Say.make ~ko:"바뀜" ~en:"changed"
-        , if comments_lost then
+        , (if comments_lost then
             [
               ( Line_warn
               , Say.make
@@ -6913,7 +6934,10 @@ let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
                      from the file. Taking the restore back does not bring them \
                      back." );
             ]
-          else [] )
+          else [])
+          @ List.map
+              (fun warning -> (Line_warn, preset_runtime_warning_say warning))
+              warnings )
   in
   let applied =
     Say.make
@@ -6941,7 +6965,7 @@ let preset_restored_lines (rep : Wire_runtime.preset_restore_report) =
                       (Chat_transcript.scrub_secrets_in_text reason)) ))
              skipped
   in
-  ((Line_ok, applied) :: comments) @ skipped
+  ((Line_ok, applied) :: warnings) @ skipped
 
 let runtime_pp_detail_lines ~width (m : Model.t) : styled_line list =
   let w = max 1 width in

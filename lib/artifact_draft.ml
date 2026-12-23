@@ -508,15 +508,6 @@ let opt_int key fields =
   | Some (`Int n) -> Ok (Some n)
   | Some _ -> Error (key ^ " must be an integer or null")
 
-let list_map_result f xs =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest ->
-      let* y = f x in
-      loop (y :: acc) rest
-  in
-  loop [] xs
-
 let target_to_json (target : target) =
   `Assoc
     [ "artifact_id", `String target.artifact_id
@@ -681,7 +672,7 @@ let save_of_author_json ~is_keeper json =
     | Some (`List items) -> Ok items
     | _ -> Error "save ops must be an array"
   in
-  let* ops = list_map_result (op_of_author_json ~is_keeper) ops_json in
+  let* ops = Masc_result_list.map (op_of_author_json ~is_keeper) ops_json in
   let* answering = opt_string "answering" fields in
   let* () =
     match answering with
@@ -833,7 +824,7 @@ let block_id_list_to_json ids =
 let block_id_list_of_field key fields =
   match List.assoc_opt key fields with
   | Some (`List items) ->
-    list_map_result
+    Masc_result_list.map
       (function
         | `String raw -> Draft_block.Block_id.of_string raw
         | _ -> Error (key ^ " must contain block id strings"))
@@ -956,7 +947,7 @@ let entry_of_json json =
            | Some (`List items) -> Ok items
            | _ -> Error "opened blocks must be an array"
          in
-         let* blocks = list_map_result block_of_json blocks_json in
+         let* blocks = Masc_result_list.map block_of_json blocks_json in
          let* actor = req_string "actor" fields in
          let* at = req_string "at" fields in
          let* () = valid_nonblank "actor" actor in
@@ -997,7 +988,7 @@ let entry_of_json json =
            | Some (`List items) -> Ok items
            | _ -> Error "changed_blocks must be an array"
          in
-         let* changed_blocks = list_map_result block_of_json changed_json in
+         let* changed_blocks = Masc_result_list.map block_of_json changed_json in
          let* deleted_ids = block_id_list_of_field "deleted_ids" fields in
          let* block_order = block_id_list_of_field "block_order" fields in
          let* merged_ids = block_id_list_of_field "merged_ids" fields in
@@ -1109,7 +1100,7 @@ let history_of_opened ~target ~base_publication ~base_sha256 ~blocks ~actor ~at 
   let* () = valid_nonblank "actor" actor in
   let* () = valid_nonblank "at" at in
   let* () =
-    list_map_result valid_block_fields blocks |> Result.map (fun _ -> ())
+    Masc_result_list.map valid_block_fields blocks |> Result.map (fun _ -> ())
   in
   let* _ = doc_nodes_of_blocks blocks in
   let ever_seen_ids =
@@ -1177,7 +1168,7 @@ let replay_entry history = function
           after_del changed_blocks
       in
       let* ordered_blocks =
-        list_map_result
+        Masc_result_list.map
           (fun id ->
              match Block_id_map.find_opt id merged_map with
              | Some b -> Ok b

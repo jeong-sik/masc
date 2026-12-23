@@ -111,14 +111,6 @@ let notify_epoch_committed ?on_epoch_committed ~keepers_dir ~keeper_id anchor =
 
 (* --- Strict JSON codecs --- *)
 
-let decode_list f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* decoded = f item in
-      loop (decoded :: acc) rest
-  in
-  loop [] items
 ;;
 
 let observation_to_json (observation, name) =
@@ -169,7 +161,7 @@ let anchor_of_json = function
            | _ -> Error "archived_epochs_through must be null or an epoch in range"
          in
          let* coverage = Keeper_compaction_atom.coverage_of_json coverage in
-         let* observations = decode_list observation_of_json rows in
+         let* observations = Masc_result_list.map observation_of_json rows in
          Ok { epoch_id; coverage; archived_epochs_through; active_intent; observations }
      | _ -> Error "compaction_anchor field set mismatch")
   | _ -> Error "expected JSON object for compaction_anchor"

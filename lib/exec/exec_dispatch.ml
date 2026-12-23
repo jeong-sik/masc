@@ -744,17 +744,6 @@ let run_simple ?base_host_env ?stdin_content ~use ~on_output_chunk ~timeout (s :
              }
          | outcome -> apply_redirect_plan redirect_plan (target_result outcome))))
 
-(* Each item can dispatch a command. Stop on the first missing outcome,
-   before preparing any more environment bindings, arguments or stages. *)
-let map_until_interrupted f items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-      let* value = f item in
-      loop (value :: acc) rest
-  in
-  loop [] items
-
 let run_prepared on_output_chunk ~child_stderr run value =
   match on_output_chunk with
   | None when child_stderr = "" -> run ~on_output_chunk:None value
@@ -837,7 +826,7 @@ and eval_substitutions ?base_host_env ?stdin_content
        | Ok _ -> Ok (Shell_ir.Lit (strip_trailing_newlines result.stdout, Shell_ir.default_meta))
        | Error _ -> Error result.status)
     | Shell_ir.Concat parts ->
-      let* parts = map_until_interrupted eval_arg parts in
+      let* parts = Masc_result_list.map eval_arg parts in
       Ok (Shell_ir.Concat parts)
     | (Shell_ir.Lit _ | Shell_ir.Var _) as leaf -> Ok leaf
   in
@@ -845,8 +834,10 @@ and eval_substitutions ?base_host_env ?stdin_content
     let* arg = eval_arg arg in
     Ok (key, arg)
   in
-  let* env = map_until_interrupted eval_binding s.env in
-  let* args = map_until_interrupted eval_arg s.args in
+  (* Each item can dispatch a command, so the first missing outcome stops here,
+     before the next binding, argument or stage is prepared. *)
+  let* env = Masc_result_list.map eval_binding s.env in
+  let* args = Masc_result_list.map eval_arg s.args in
   Ok { s with Shell_ir.env; args }
 
 (* --- pipeline + entry point (mutually recursive with simple dispatch) --- *)
@@ -867,7 +858,7 @@ and dispatch_pipeline_with_timeout ~use ?base_host_env ?stdin_content
   let checked = match stages with
     | [] -> Error "empty pipeline not supported in native dispatch"
     | [_] -> Error "single-stage pipeline not supported in native dispatch"
-    | _ :: _ :: _ -> map_until_interrupted stage stages
+    | _ :: _ :: _ -> Masc_result_list.map stage stages
   in
   match checked with
   | Error message ->
@@ -880,7 +871,7 @@ and dispatch_pipeline_with_timeout ~use ?base_host_env ?stdin_content
     then run_prepared on_output_chunk ~child_stderr:"" run simples
     else
       after_substitutions on_output_chunk
-        (fun diagnostics -> map_until_interrupted
+        (fun diagnostics -> Masc_result_list.map
             (eval_substitutions ?base_host_env ?stdin_content ~timeout ~diagnostics) simples)
         run
 

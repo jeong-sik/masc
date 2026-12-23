@@ -25,7 +25,6 @@ type continuity_context = {
 
 let member_assoc = Dashboard_utils.member_assoc
 let string_field = Dashboard_utils.string_field
-let take = List.take
 let compact_text = String_util.compact_text
 let latest_iso_timestamp values =
   let pick_latest best candidate =

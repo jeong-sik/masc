@@ -835,10 +835,10 @@ let observe_current ?actor ?(light = true) ~config ~sw ~clock ~proc_mgr () =
            | Op_active | Op_paused -> true)
         operation_contexts
     in
-    let limited_ops = take 20 active_ops in
+    let limited_ops = List.take 20 active_ops in
     (* Execution queue: first 10 attention-needing keepers in snapshot order.
        Not ranked — the cut is positional, not by severity or recency. *)
-    let limited_queue = take 10 execution_queue in
+    let limited_queue = List.take 10 execution_queue in
     let keepers_unread = match Keeper_snapshot_unread.of_snapshot snapshot_json with
       | Ok unread -> unread | Error detail -> invalid_arg ("dashboard execution: " ^ detail) in
     let keepers_listing = match Keeper_snapshot_unread.listing_of_snapshot snapshot_json with

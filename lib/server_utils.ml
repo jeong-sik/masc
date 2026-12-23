@@ -116,9 +116,6 @@ let evict_oldest_if_full ~max_entries ~age_of cache =
     | Some (k, _) -> Hashtbl.remove cache k
     | None -> ()
 
-let take = List.take
-let drop = List.drop
-
 (** Issue #8449 PR C: HTTP query-param sort_by parser. Delegates to
     [Board_dispatch.sort_order_of_string_opt] instead of duplicating
     the inline match. HTTP semantics keep the "default to Hot" fallback

@@ -61,15 +61,6 @@ let req_target fields =
   | Some j -> Draft.target_of_json j
   | None -> Error "target is required"
 
-let list_map_result f xs =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest ->
-      let* y = f x in
-      loop (y :: acc) rest
-  in
-  loop [] xs
-
 module Action = struct
   type t = Find | Published | Open | Read | Edit | Discuss | Publish
 
@@ -122,7 +113,7 @@ let parse ~is_keeper json =
       | None | Some `Null -> Ok None
       | Some (`List items) ->
         let* ids =
-          list_map_result
+          Masc_result_list.map
             (function
               | `String raw -> Draft_block.Block_id.of_string raw
               | _ -> Error "blocks must contain block id strings")

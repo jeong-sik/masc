@@ -31,9 +31,6 @@ let post_kind_of_string = function
   | _ -> None
 
 
-(** Take at most [n] elements from a list. *)
-let take = List.take
-
 let classify_post_kind (p : post) = p.post_kind
 
 let is_verification_meta (meta : Yojson.Safe.t option) : bool =

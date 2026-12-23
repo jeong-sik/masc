@@ -858,7 +858,7 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
     | Some entries ->
         (* The queue already put newest observations first. Later ones
            cannot enter the displayed prefix, even when timestamps tie. *)
-        take timeline_limit entries
+        List.take timeline_limit entries
         |> List.map (live_pending_approval_timeline_event ~observed_at_unix)
     | None -> []
   in
@@ -875,7 +875,7 @@ let causal_timeline_json ~observed_at_unix ~tool_calls
   approval_events @ transition_events
   @ blocker_events @ live_pending_events @ approval_queue_state_events
   |> sort_timeline_events ~completed_turn:(turn_events ~observed_at_unix turn) ~tool_calls
-  |> take timeline_limit
+  |> List.take timeline_limit
   |> fun items -> `List items
 
 let collect_raw_snapshot_with_pending_reader

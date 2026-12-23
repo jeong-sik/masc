@@ -23,7 +23,6 @@ let text fields key = match List.assoc_opt key fields with
 let object_ = function `Assoc fields -> Ok fields | _ -> Error "expected an object"
 let unique = Lane_addon_json.unique
 let exact ~context required = Json_decode_fields.object_fields ~context ~required
-let traverse = Lane_addon_json.traverse
 let canonical = Lane_addon_json.canonical
 let input_digest json = Agent_core_sha256.hex (Yojson.Safe.to_string json)
 let context instance_id = `Assoc ["instance_id", `String instance_id; "incarnation", `String instance_id]
@@ -109,7 +108,7 @@ let rec schema_node ~object_policy schema =
         | Some _ | None -> Error "object schema requires an explicit additionalProperties policy" in
       let* () = match List.assoc_opt "required" fields with
         | None -> Ok ()
-        | Some (`List values) -> let* names = traverse (function
+        | Some (`List values) -> let* names = Masc_result_list.map (function
             | `String name when List.mem_assoc name properties -> Ok name
             | _ -> Error "schema required must name declared properties") values in
             if List.length names = List.length (List.sort_uniq String.compare names) then Ok ()

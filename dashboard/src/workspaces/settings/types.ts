@@ -14,15 +14,6 @@ import {
 
 export { patchOpForField }
 
-export interface WorldConfigExportResponse {
-  readonly ok: boolean
-  readonly scope?: string
-  readonly bundle?: unknown
-  readonly persons_keepers?: readonly string[]
-  readonly lock_warnings?: readonly unknown[]
-  readonly error?: string
-}
-
 /** The seven settings sections, in sidebar order. */
 export const CANONICAL_SETTINGS_CATEGORIES: readonly { readonly id: SettingsCategoryKey; readonly title: string }[] = [
   { id: 'general', title: SETTINGS_CATEGORY_COPY.general.en },

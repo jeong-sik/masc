@@ -209,7 +209,6 @@ export const COMMON_COPY = Object.freeze({
   viewTable: { ko: '테이블', en: 'Table' },
   previewDiff: { ko: '변경 미리보기', en: 'Preview Diff' },
   applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
-  exportWorldConfig: { ko: '월드 설정 내보내기', en: 'Export World Config' },
   readOnly: { ko: '읽기 전용', en: 'Read-only' },
   paused: { ko: '일시정지', en: 'Paused' },
   secret: { ko: '비밀', en: 'Secret' },

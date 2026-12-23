@@ -6,11 +6,6 @@ let error_message = function
   | Provider_not_http -> "Select an existing HTTP provider connection."
   | Configuration_rejected -> "The connection configuration could not be saved; its existing settings were preserved."
   | Configuration_changed -> "Connection settings changed. Refresh before applying an API key."
-let accepts_api_key (provider : Runtime_schema.provider) =
-  match provider.transport with
-  | Runtime_schema.Http _ -> true
-  | Cli _ -> false
-
 let reference_path pending = pending.path
 let retain pending = pending.retained <- true
 let remove_uncommitted pending =

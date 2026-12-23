@@ -1,5 +1,4 @@
 type client = Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp
-[@@deriving enumerate]
 
 let takes_key : client -> bool = function
   | Claude -> true
@@ -55,10 +54,6 @@ let installation : client -> Runtime_official_cli_install.client = function
   | Mistral_vibe -> Runtime_acp_client.install_client_of_driver Mistral_vibe
   | Kimi_code -> Runtime_acp_client.install_client_of_driver Kimi_code
   | Antigravity_acp -> Runtime_acp_client.install_client_of_driver Antigravity
-
-let of_choice choice =
-  Option.bind (Runtime_setup_spec.official_client choice) (fun selected ->
-    List.find_opt (fun client -> installation client = selected) all_of_client)
 
 let of_service : Runtime_service.t -> client option = function
   | Codex -> Some Codex

@@ -58,6 +58,7 @@ beforeEach(() => {
   resourceCache.clearAll()
   clearWorkspaceMediaCache()
   authSession.value = makeSignedInSession({ role: 'admin' })
+  bumpSessionEpoch()
 })
 
 afterEach(() => {
@@ -317,7 +318,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     })
   })
 
-  it('opens draft editor without render loop and preserves unsaved edits across tab switches', async () => {
+  it('opens draft editor without render loop and preserves unsaved edits across tab switches and other screens', async () => {
     const artA = 'artifact-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const artB = 'artifact-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     const blockA = '01950000-0000-7000-8000-0000000000a1'
@@ -480,6 +481,31 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     } finally {
       await act(async () => { viewportWidth.value = width })
     }
+
+    // Another screen unmounts this one. Coming back opens the draft with the edit still in it.
+    view.unmount()
+    const leave = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leave)
+    expect(leave.defaultPrevented).toBe(true)
+
+    const back = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artA} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => {
+      expect((back.queryByTestId(`draft-block-input-${blockA}`) as HTMLTextAreaElement | null)?.value).toBe(
+        'unsaved edit in A',
+      )
+    })
+
+    // Closing the editor and agreeing to discard leaves nothing to warn about.
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(back.getByRole('button', { name: '닫기' }))
+    await waitFor(() => {
+      expect(back.queryByTestId('artifact-open-draft-btn')).not.toBeNull()
+    })
+    const leaveAgain = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaveAgain)
+    expect(leaveAgain.defaultPrevented).toBe(false)
   })
 })
 

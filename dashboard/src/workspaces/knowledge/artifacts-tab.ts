@@ -87,6 +87,7 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
+import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
   asNonEmptyString,
@@ -122,23 +123,6 @@ function toPublishedArtifactWire(item: PublishedArtifactItem): PublishedArtifact
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
   | { readonly key: string; readonly kind: 'error'; readonly message: string }
-
-/** The strip's dot and a phone's row mark both read this. */
-function hasUnsavedBlocks(dirtyBlocks: Readonly<Record<string, DraftDirtyBlockMap>>, id: string): boolean {
-  return Object.keys(dirtyBlocks[id] ?? {}).length > 0
-}
-
-function dirtyBlockMapsEqual(a: DraftDirtyBlockMap | undefined, b: DraftDirtyBlockMap): boolean {
-  const aKeys = a ? Object.keys(a) : []
-  const bKeys = Object.keys(b)
-  if (aKeys.length !== bKeys.length) return false
-  for (const k of bKeys) {
-    const av = a?.[k]
-    const bv = b[k]!
-    if (!av || av.text !== bv.text || av.baseRev !== bv.baseRev) return false
-  }
-  return true
-}
 
 const IMPORTABLE_DOCUMENT_ACCEPT = Object.values(DOCUMENT_FORMAT_EXTENSIONS).join(',')
 
@@ -199,12 +183,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const artifactsMasterRef = useRef<HTMLDivElement>(null)
   const artifactsListRef = useRef<VirtualListHandle | null>(null)
   useShortcutSearchTarget(artifactsMasterRef)
-  const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
-  const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>({})
+  const unsavedEdits = unsavedArtifactEdits()
+  // An artifact with unsaved edits comes back as it was left: its tab open, in the draft editor.
+  const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => {
+    const unsaved = [...unsavedEdits.keys()]
+    return props.entityId && !unsavedEdits.has(props.entityId) ? [...unsaved, props.entityId] : unsaved
+  })
+  const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>(() =>
+    Object.fromEntries([...unsavedEdits.keys()].map((id) => [id, true])),
+  )
   const [importedDraftsById, setImportedDraftsById] = useState<Readonly<Record<string, DraftFullView>>>({})
-  const [dirtyBlocksByArtifactId, setDirtyBlocksByArtifactId] = useState<
-    Readonly<Record<string, DraftDirtyBlockMap>>
-  >({})
 
   const [showImportPanel, setShowImportPanel] = useState(false)
   const [importAttachmentId, setImportAttachmentId] = useState('')
@@ -576,19 +564,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         id,
         kind: 'artifact' as const,
         title: found?.title ?? id.slice(0, 16),
-        dirty: hasUnsavedBlocks(dirtyBlocksByArtifactId, id),
+        dirty: unsavedEdits.has(id),
         badge: found ? found.format.toUpperCase() : undefined,
       }
     })
-  }, [openTabIds, bundle.artifacts, doc, dirtyBlocksByArtifactId])
+  }, [openTabIds, bundle.artifacts, doc, unsavedEdits])
 
   const closeArtifactTab = useCallback((id: string) => {
-    setDirtyBlocksByArtifactId((prev) => {
-      if (prev[id] === undefined) return prev
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
+    forgetArtifactEdits(id)
     setEditingDraftIds((prev) => {
       if (!prev[id]) return prev
       const next = { ...prev }
@@ -993,7 +976,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                     }}
                   >
                     <div className="kn-row-top">
-                      <span className="kn-row-title">${mobile && hasUnsavedBlocks(dirtyBlocksByArtifactId, a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
+                      <span className="kn-row-title">${mobile && unsavedEdits.has(a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
                       <div className="kn-row-badges">
                         ${isChecked && html`
                           <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
@@ -1029,11 +1012,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       : null
 
   const handleEditorDirtyBlocksChange = useCallback((nextMap: DraftDirtyBlockMap, id: string) => {
-    setDirtyBlocksByArtifactId((prev) =>
-      dirtyBlockMapsEqual(prev[id], nextMap)
-        ? prev
-        : { ...prev, [id]: nextMap },
-    )
+    keepArtifactEdits(id, nextMap)
   }, [])
 
   const handleInitialDraftConsumed = useCallback((id: string) => {
@@ -1061,9 +1040,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return
-    const hasUnsaved = Object.keys(dirtyBlocksByArtifactId[activeEditorId] ?? {}).length > 0
     if (
-      hasUnsaved
+      unsavedEdits.has(activeEditorId)
       && typeof window !== 'undefined'
       && typeof window.confirm === 'function'
       && !window.confirm('저장되지 않은 초안 편집이 있습니다. 편집을 버리고 읽기 보기로 돌아가시겠습니까?')
@@ -1082,13 +1060,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[activeEditorId]
       return next
     })
-    setDirtyBlocksByArtifactId((prev) => {
-      if (prev[activeEditorId] === undefined) return prev
-      const next = { ...prev }
-      delete next[activeEditorId]
-      return next
-    })
-  }, [activeEditorId, dirtyBlocksByArtifactId])
+    forgetArtifactEdits(activeEditorId)
+  }, [activeEditorId, unsavedEdits])
 
   const detailContent = activeEditorId && activeArtifact
     ? html`
@@ -1105,7 +1078,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             artifactRevision=${activeArtifact.revision}
             initialDraft=${importedDraftsById[activeArtifact.id]}
             onInitialDraftConsumed=${handleInitialDraftConsumed}
-            initialDirtyBlocks=${dirtyBlocksByArtifactId[activeArtifact.id]}
+            initialDirtyBlocks=${unsavedEdits.get(activeArtifact.id)}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}
             onPublished=${handleEditorPublished}
             onClose=${handleEditorClose}

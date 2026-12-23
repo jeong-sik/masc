@@ -2,7 +2,7 @@
 
 import { html } from '../../lib/html'
 import { settingsSectionPath } from '../../routes/paths'
-import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, isToldOf, ownSteps, type ModelSettings } from './model-types'
+import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, outlookOf } from './standing-words'
 import { outlookOfTurn } from './walk'
@@ -26,12 +26,14 @@ function showMisfit() {
 export function Headline() {
   const { stored, onNavigate } = useModels()
   const halt = haltOf(stored)
-  const keepers = stored.keepers.filter(isToldOf)
+  // Of a Keeper that is on no order, the server does not say who answers it.
+  const keepers = stored.keepers.filter(walksAnOrder)
   const count = keepers.length
   const stuck = keepers.filter(isStuck).length
   const outlooks = keepers.map((keeper) => outlookOfTurn(stored, keeper))
   const unsure = outlooks.filter((outlook) => outlook === 'retried').length
   const unknown = outlooks.filter((outlook) => outlook === 'unknown').length
+  const outside = outlooks.filter((outlook) => outlook === 'outside').length
   const areAll = count === stored.keepers.length
   // Before the first order nobody has one, and the page says that there is none.
   const without = stored.orders.length > 0 ? stored.keepers.filter(hasNoModel).length : 0
@@ -56,7 +58,7 @@ export function Headline() {
         '설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다.',
         'The settings file is fine, but the server has not read it yet, so no Keeper answers.',
       )}</span>`}
-      ${count > 0 && stuck === 0 && unsure === 0 && unknown === 0 && html`<span>${count === 1
+      ${count > 0 && stuck === 0 && unsure === 0 && unknown === 0 && outside === 0 && html`<span>${count === 1
         ? say(`${lead}Keeper가 답할 수 있습니다.`, `Your Keeper${tail} can answer.`)
         : say(`${lead}Keeper ${count}명 모두 답할 수 있습니다.`, `All ${count} Keepers${tail} can answer.`)}</span>`}
       ${stuck > 0 && halt === null && html`<span data-tone="bad">${say(
@@ -74,6 +76,10 @@ export function Headline() {
       ${unknown > 0 && html`<span data-tone="rest">${say(
         `${lead}Keeper ${count}명 가운데 ${unknown}명은 부를 계정의 상태를 이 화면이 모릅니다. 화면을 새로 고치세요.`,
         `This page does not know the state of the accounts it takes to answer ${unknown} of ${counted(count, 'Keeper')}${tail}. Reload the page.`,
+      )}</span>`}
+      ${outside > 0 && html`<span data-tone="rest">${say(
+        `${lead}Keeper ${count}명 가운데 ${outside}명은 순서 밖의 모델까지 불러야 하는데, 그 모델이 답할지는 이 화면이 모릅니다.`,
+        `For ${outside} of ${counted(count, 'Keeper')}${tail} it is up to a model outside the orders, and this page does not know whether that one answers.`,
       )}</span>`}
       ${passedOn > 0 && html`<span>${say(
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,

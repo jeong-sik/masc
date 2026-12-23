@@ -4,17 +4,13 @@ import { useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
 import { KeeperReason } from './keeper-reason'
-import { isStuck, type ModelKeeper } from './model-types'
+import { haltOf, hasNoModel, isStuck, type ModelKeeper } from './model-types'
+import { useModels } from './models-view'
 import { useInSight } from './use-in-sight'
 import { say } from './words'
 
 /** How many names a card shows before the rest are asked for. */
 const NAMES_SHOWN = 8
-
-/** Those nobody answers, then the rest: the first ones are what a person looks for. */
-function inShownOrder(keepers: readonly ModelKeeper[]): readonly ModelKeeper[] {
-  return [...keepers].sort((a, b) => Number(isStuck(b)) - Number(isStuck(a)))
-}
 
 function KeeperPanel({ keeper, onClose }: { readonly keeper: ModelKeeper; readonly onClose: () => void }) {
   const panel = useInSight<HTMLDivElement>()
@@ -37,8 +33,11 @@ export function OrderKeepers({ keepers, jobs }: {
   const [open, setOpen] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const chips = useRef(new Map<string, HTMLElement>())
+  const isHalted = haltOf(useModels().stored) !== null
   if (keepers.length + jobs === 0) return null
-  const sorted = inShownOrder(keepers)
+  const isUnanswered = (keeper: ModelKeeper) => (isHalted ? !hasNoModel(keeper) : isStuck(keeper))
+  // Those nobody answers, then the rest: the first ones are what a person looks for.
+  const sorted = [...keepers].sort((a, b) => Number(isUnanswered(b)) - Number(isUnanswered(a)))
   const listed = all ? sorted : sorted.slice(0, NAMES_SHOWN)
   const opened = sorted.find((keeper) => keeper.name === open)
   return html`
@@ -57,10 +56,10 @@ export function OrderKeepers({ keepers, jobs }: {
           type="button"
           className="mdl-keeper"
           data-testid="models-keeper"
-          data-stuck=${isStuck(keeper) ? 'true' : undefined}
+          data-stuck=${isUnanswered(keeper) ? 'true' : undefined}
           aria-expanded=${keeper.name === open ? 'true' : 'false'}
           onClick=${() => setOpen(keeper.name === open ? null : keeper.name)}
-        >${isStuck(keeper) && html`<span className="mdl-dot" data-tone="bad" aria-hidden="true" />`}${keeper.name}${isStuck(keeper) && html`<span className="sr-only">${say(' 지금 답할 수 없음', ' cannot answer now')}</span>`}</button>
+        >${isUnanswered(keeper) && html`<span className="mdl-dot" data-tone="bad" aria-hidden="true" />`}${keeper.name}${isUnanswered(keeper) && html`<span className="sr-only">${say(' 지금 답할 수 없음', ' cannot answer now')}</span>`}</button>
       `)}
       ${sorted.length > NAMES_SHOWN && html`
         <button type="button" className="mdl-more" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>

@@ -116,18 +116,12 @@ type answer =
     (** [None] when the settings no longer have the runtime. *)
   }
 
-(** Who answers a new turn. *)
-type next =
-  | At of place
-    (** In the spare order when nobody of its own can be called. As
-        {!order.answers_now}. *)
-  | Outside
-    (** Nobody of its own can be called, and the spare is no order of these. *)
-  | Nobody
-
 type turn_start =
   { order : string
-  ; next : next
+  ; next : place option
+    (** Who answers a new turn: in the spare order when nobody of its own can be
+        called. As {!order.answers_now}. [None] when nobody can be called, or
+        when the first one called is in no order of these. *)
   ; next_after : place list
     (** Whom the turn calls when [next] fails it, and then when each of these
         does, in turn and in the spare order too. An account that waits for a
@@ -135,10 +129,13 @@ type turn_start =
         can say more than that it failed: when it is of an account that has used
         up what it may, the other steps on that account are not called before the
         time it states, or are called last when it states none. *)
+  ; leaves_orders : bool
+    (** Whether the turn also calls what no order of these has, first or later:
+        the spare is then a lane or one runtime. Nothing is said of who that is. *)
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   ; skipped : skip list
-    (** What it passes over to get to [next], and every account when that is
-        [Nobody]. One it only calls last, for what this Keeper or MASC saw of it, is
+    (** What it passes over to get to the one it calls first, and every account
+        when it calls nobody. One it only calls last, for what this Keeper or MASC saw of it, is
         in [next_after] too. *)
   }
 

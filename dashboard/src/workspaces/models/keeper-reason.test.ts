@@ -37,13 +37,13 @@ it('names every step before the next call, with the ones the server lists nowher
   expect(passedOver({ order: 'main', step: 3, account: 'a' })).toEqual(['resting', 'unfit', 'turned off'])
 })
 
-it('does not say that nobody answers a Keeper whom something outside the orders does', () => {
+it('does not say that nobody answers a Keeper that calls something outside the orders', () => {
   const settings = makeSettings({
     orders: [makeOrder('main', [makeStep('codex', 'resting', { calls: [on] })])], keepers: [makeKeeper('planner', 'main', { outsideOrders: true })],
   })
   const view: ModelsView = { stored: settings, now: 0, isBehind: false, onNavigate: () => {} }
   const { container } = render(html`<${ModelsContext.Provider} value=${view}><${KeeperReason} name="planner" /><//>`)
-  expect(container.textContent).toContain('순서 밖의 모델이 답합니다')
+  expect(container.textContent).toContain('순서 밖의 모델을 먼저 부릅니다')
   expect(container.querySelector('[data-tone="bad"]')).toBeNull()
 })
 

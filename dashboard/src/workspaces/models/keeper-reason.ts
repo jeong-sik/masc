@@ -117,16 +117,20 @@ function laterWords(settings: ModelSettings, { order, step: index }: Place, from
   return say(`예비 순서 「${order}」`, `the spare order “${order}”`)
 }
 
-/** Where a turn goes once nobody of its own order has answered. The server says whether it does. */
-function spareWords(settings: ModelSettings, order: ModelKeeper['order']): string {
-  const own = typeof order === 'string' ? orderNamed(settings, order) : undefined
-  return own?.goesOnToSpare && typeof settings.spareOrder === 'string'
-    ? ` ${say(`모두 안 되면 「${settings.spareOrder}」 순서로 넘어갑니다.`, `If all of them fail, it goes on to “${settings.spareOrder}”.`)}`
-    : ''
+/** Where a turn goes once nobody of its own order has answered. The server says whether it does, and names whom it calls there: nobody while all of them rest. */
+function spareWords({ orders, spareOrder }: ModelSettings, { order, nextAfter }: ModelKeeper): string {
+  if (typeof spareOrder !== 'string' || !orders.find(({ name }) => name === order)?.goesOnToSpare) return ''
+  return ` ${nextAfter.some((place) => place.order === spareOrder)
+    ? say(`모두 안 되면 「${spareOrder}」 순서로 넘어갑니다.`, `If all of them fail, it goes on to “${spareOrder}”.`)
+    : say(
+      `모두 안 되면 「${spareOrder}」 순서로 넘어가지만, 거기에도 지금 답할 계정이 없습니다.`,
+      `If all of them fail, it goes on to “${spareOrder}”, where no account can answer now either.`,
+    )}`
 }
 
 /** Who is called when the next call is not answered, as the server lists them: the same model on another account, or the next model. */
-function fallbackWords(settings: ModelSettings, { order, nextAfter, outsideOrders }: ModelKeeper, next: Place): string | null {
+function fallbackWords(settings: ModelSettings, keeper: ModelKeeper, next: Place): string | null {
+  const { order, nextAfter, outsideOrders } = keeper
   const isHere = (place: Place) => place.order === next.order && place.step === next.step
   const [first] = nextAfter
   const isSameModel = first !== undefined && isHere(first)
@@ -137,7 +141,7 @@ function fallbackWords(settings: ModelSettings, { order, nextAfter, outsideOrder
   }
   const then = later ? laterWords(settings, later, next.order, order) : null
   // Whose turn it is in the spare order, or comes there next, is told by that.
-  const goesOn = [next, later].some((place) => place?.order === settings.spareOrder) ? '' : spareWords(settings, order)
+  const goesOn = [next, later].some((place) => place?.order === settings.spareOrder) ? '' : spareWords(settings, keeper)
   if (then === null) {
     return isSameModel ? `${say('안 되면 같은 모델을 다른 계정으로 부릅니다.', 'If that fails, the same model is called on another account.')}${goesOn}` : goesOn.trim() || null
   }

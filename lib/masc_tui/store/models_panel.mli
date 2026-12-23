@@ -1,5 +1,5 @@
-(** What is open over the Models screen: a list to pick from, or one value to
-    write. *)
+(** What is open over the Models screen: a list to pick from, one value to
+    write, an account to get into, or what came of asking the models. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
@@ -27,6 +27,14 @@ type does =
   | Write of Models_value.t
   | Remove of string  (** An order. *)
 
+type cost =
+  | Not_asked  (** The server has not been asked yet. *)
+  | Steps of { steps : Wire_models_write.lone_step list; cursor : int }
+      (** Nobody else answers these, so they go too. *)
+  | Whole_orders of string list
+      (** These would have no step left. They need another model first. *)
+(** What taking an account out does to the steps that call it. *)
+
 type t =
   | Model of Models_choice.t
   | Keepers of keepers_of finder
@@ -37,6 +45,19 @@ type t =
       text : string;
       opened_with : string;  (** What it was then. *)
     }
+  | Connect of Models_connect.t
+  | Get_in of { entry : Models_entry.t; behind : Models_connect.t option }
+      (** [behind] is where a person goes back to. *)
+  | Joining of Models_save.joining
+      (** Open until the account is connected. There is nothing to do in it. *)
+  | Check of Models_check.t
+  | Disconnect of { account : string; cost : cost }
+  | Remove_login of {
+      kept : Models_connect.kept;
+      behind : Models_connect.t;
+      attempt : int option;
+          (** The number it went out with, until the answer comes. *)
+    }  (** Nothing brings the login back, so this is asked first. *)
 
 val find_keepers : Wire_models.t -> string option -> t
 (** Every Keeper, those of the order first. *)
@@ -65,6 +86,17 @@ val order_name : order -> string
 val from_first_keeper : Wire_models.t -> keepers_of finder -> keepers_of finder
 val from_first_order : Wire_models.t -> orders_for finder -> orders_for finder
 (** On the first that the typed words leave. *)
+
+val takes_text : t -> bool
+(** Whether a letter is text there, not a key. *)
+
+val awaits_login : t -> bool
+(** A login that nothing is written for. *)
+
+val joining : t -> Models_save.joining option
+
+val unread : why:Say.t -> t -> t
+(** What it was about to read does not come. *)
 
 val follow : before:Wire_models.t -> after:Wire_models.t -> t -> t
 (** When the settings are read again. A Keeper that is gone goes nowhere. *)

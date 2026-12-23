@@ -69,11 +69,13 @@ type account = {
   enabled : bool;
   billing : billing;
   login : string option;
+  login_command : string option;
   same_login_as : string list;
   standing : Standing.t option;
   refused_at : float option;
   usage : usage list;
   max_concurrent : int option;
+  lists_models : bool;
 }
 
 type offer = {
@@ -95,6 +97,7 @@ type service = {
   accounts : account list;
   undecided : bool;
   offers : offer list;
+  unknown_model_efforts : effort list option;
 }
 
 type keeper_position = {

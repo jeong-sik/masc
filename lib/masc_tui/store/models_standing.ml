@@ -23,18 +23,28 @@ let tone ~enabled (standing : Standing.t option) =
       | Blocked_account -> if is_rest cause then Resting else Needs_person)
   | Some _ | None -> Off
 
-let needs_login ~enabled standing =
+type help = New_login | New_key | Its_environment
+
+let credential (service : service) (account : account) =
+  match service.kind, account.billing with
+  | Client, Subscription -> New_login
+  | Client, (Api_key | Local) -> Its_environment
+  | Api, (Subscription | Api_key | Local) -> New_key
+
+let wants service (account : account) =
   match
-    tone ~enabled standing, Option.bind standing (fun (s : Standing.t) -> s.cause)
+    ( tone ~enabled:account.enabled account.standing
+    , Option.bind account.standing (fun (s : Standing.t) -> s.cause) )
   with
-  | Needs_person, Some Cause_credential -> true
+  | Needs_person, Some Cause_credential -> Some (credential service account)
+  | Needs_person, Some Cause_key_missing -> Some New_key
   | ( Needs_person
     , ( Some
           ( Cause_rate | Cause_window | Cause_payment | Cause_provider
-          | Cause_connection | Cause_request | Cause_key_missing )
+          | Cause_connection | Cause_request )
       | None ) )
   | (Ready | Resting | Off), _ ->
-      false
+      None
 
 let is_unsure (step : step option) ~runtime_id =
   let failed (call : call) =
@@ -45,13 +55,23 @@ let is_unsure (step : step option) ~runtime_id =
   let is_it (c : call) = String.equal c.runtime_id runtime_id && failed c in
   Option.fold ~none:false ~some:(fun (s : step) -> List.exists is_it s.calls) step
 
+let credential_of settings name =
+  Option.map
+    (fun (service, account) -> credential service account)
+    (Models_words.account_named settings name)
+
 (* Why it does not answer, or what a person has to do about it. *)
-let why : Standing.cause option -> Say.t = function
+let why (credential : help option) : Standing.cause option -> Say.t = function
   | Some Cause_rate ->
       Say.make ~ko:"한꺼번에 너무 많이 불렀습니다" ~en:"Called too often at once"
   | Some Cause_window -> Say.make ~ko:"한도를 다 썼습니다" ~en:"Allowance used up"
   | Some Cause_payment -> Say.make ~ko:"결제를 확인하세요" ~en:"Check the payment"
-  | Some Cause_credential -> Say.make ~ko:"로그인하세요" ~en:"Sign in again"
+  | Some Cause_credential -> (
+      match credential with
+      | Some New_key -> Say.make ~ko:"키를 바꾸세요" ~en:"Replace its key"
+      | Some Its_environment ->
+          Say.make ~ko:"이 계정이 거절됐습니다" ~en:"This account was refused"
+      | Some New_login | None -> Say.make ~ko:"다시 로그인하세요" ~en:"Sign in again")
   | Some Cause_key_missing -> Say.make ~ko:"API 키를 넣으세요" ~en:"Add an API key"
   | Some Cause_request ->
       Say.make ~ko:"서비스가 요청을 모두 거절합니다" ~en:"The service refuses every request"
@@ -74,7 +94,8 @@ let called_again ~(clock : Models_words.clock) = function
       Say.make ~ko:"차례가 오면 다시 불러 봅니다" ~en:"Tried again in its turn"
 
 (* What the server says of an account that something calls. *)
-let judged ~clock ({ state; cause; until } : Standing.t) =
+let judged ~clock credential ({ state; cause; until } : Standing.t) =
+  let why = why credential in
   match state, until with
   | Verified, _ -> Say.make ~ko:"쓸 수 있습니다" ~en:"Ready"
   | Unverified, _ -> Say.make ~ko:"아직 써 보지 않았습니다" ~en:"Not used yet"
@@ -104,7 +125,7 @@ let account ~clock settings (account : account) =
   if not account.enabled then Say.make ~ko:"꺼 두었습니다" ~en:"Turned off"
   else
     match account.standing with
-    | Some standing -> judged ~clock standing
+    | Some standing -> judged ~clock (credential_of settings account.name) standing
     | None
       when Option.is_some (Models_rows.halt settings)
            || List.exists is_called (Models_edit.every_step settings) ->
@@ -121,12 +142,18 @@ let refused ~clock (account : account) =
 (* Several accounts share a line there, so each says one thing: when it is
    called again, or else what is wrong. *)
 let named ~clock settings (name, (standing : Standing.t)) =
+  let is_turned_away credential cause =
+    credential = Some Its_environment && cause = Some Standing.Cause_credential
+  in
+  let credential = credential_of settings name in
   let says =
     match standing with
     | { state = Blocked | Deferred | Blocked_account; cause; until } ->
         if is_rest cause && Option.is_some until then called_again ~clock until
-        else why cause
-    | { state = Verified | Unverified; _ } -> judged ~clock standing
+        else if is_turned_away credential cause then
+          Say.make ~ko:"계정이 거절됐습니다" ~en:"Was refused"
+        else why credential cause
+    | { state = Verified | Unverified; _ } -> judged ~clock credential standing
   in
   let account = Models_words.account settings name in
   Say.make ~ko:(account ^ " " ^ says.ko)
@@ -206,7 +233,8 @@ let called ~clock settings (step : step) =
                 | Until_by_masc -> [ again ]
               in
               (tone, ways)
-          | Resting, None | (Ready | Needs_person | Off), _ -> (tone, [ why cause ])))
+          | Resting, None | (Ready | Needs_person | Off), _ ->
+              (tone, [ why (credential_of settings call.account) cause ])))
 
 let step ~clock settings (step : step) =
   match step.refusal with

@@ -267,13 +267,5 @@ val ensure_sandbox_bundle_for_profile :
 val sandbox_roots :
   meta:Keeper_meta_contract.keeper_meta -> string list
 
-(** Resolve a path for read-only access using the same objective containment
-    rule as writes. Existence and I/O errors belong to the leaf operation. *)
-val resolve_keeper_read_path :
-  config:Workspace.config ->
-  sandbox_roots:string list ->
-  raw_path:string ->
-  (string, keeper_path_rejection) result
-
 (** Project the exact [Unix.process_status] to kind/code/signal JSON. *)
 val process_status_to_json : Unix.process_status -> Yojson.Safe.t

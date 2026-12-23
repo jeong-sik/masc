@@ -157,8 +157,6 @@ val composer_of_runtime : Runtime_instance.t option -> composer
     of [None]. Used to classify the forecast's current lane; historical
     response observations do not depend on the current catalog. *)
 
-val composer_to_string : composer -> string
-
 type unreadable_records =
   { count : int  (** At least 1. *)
   ; first_reason : string

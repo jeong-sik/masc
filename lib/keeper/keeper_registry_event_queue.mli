@@ -389,9 +389,6 @@ type hitl_resolution_enqueue_error =
           of replaying a permanent failure at every boot. *)
   | Hitl_enqueue_failed of string
 
-val hitl_resolution_enqueue_error_to_string :
-  hitl_resolution_enqueue_error -> string
-
 val enqueue_hitl_resolution_durable_result :
   base_path:string
   -> keeper_name:string
@@ -432,13 +429,9 @@ val retain_checkpoint_batch_report :
   selections:Keeper_event_queue_state.pending_selection list ->
   (Keeper_event_queue_persistence.checkpoint_retention, string) result
 (** Retain and publish the checkpoint once. Return the withdrawals observed
-    by that same locked transaction along with any per-entry failures. *)
+    by that same locked transaction along with any per-entry failures.
 
-val retain_checkpoint_batch_result :
-  base_path:string -> string ->
-  selections:Keeper_event_queue_state.pending_selection list ->
-  ((Keeper_event_queue_state.pending_selection * string) list, string) result
-(** Retain the exact checkpoint batch and rotate it in one snapshot
+    The exact checkpoint batch is retained and rotated in one snapshot
     transaction. Connector conversations move with their unadmitted pending
     suffix in FIFO order. Withdrawn selections are skipped under the owner
     lock without restoring their sources. Publish only after durable

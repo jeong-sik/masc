@@ -330,13 +330,10 @@ let public_protocol_error_message_of_kind = function
   | Sse_unsupported_response ->
       public_protocol_error_message
 
-let map_content ~public_errors ~redact_text = function
+let public_content ~redact_text = function
   | Text_delta delta -> Text_delta {delta with text = redact_text delta.text}
   | Event_error event ->
-      let message =
-        if public_errors then Keeper_chat_notice.message event.issue else redact_text event.message
-      in
-      Event_error { event with message }
+      Event_error { event with message = Keeper_chat_notice.message event.issue }
   | Reply_details event -> Reply_details {event with reply=redact_text event.reply}
   | Continuation_checkpoint event ->
       Continuation_checkpoint {event with message=redact_text event.message}
@@ -348,9 +345,8 @@ let map_content ~public_errors ~redact_text = function
       Agent_core_media_delta {event with media_ref=redact_text event.media_ref}
   | Agent_core_stream_protocol_error event ->
       Agent_core_stream_protocol_error {event with
-        reason = if public_errors then Some (public_protocol_error_message_of_kind event.kind)
-          else Option.map redact_text event.reason;
-        event_type = if public_errors then None else Option.map redact_text event.event_type}
+        reason = Some (public_protocol_error_message_of_kind event.kind);
+        event_type = None}
   | Tool_call_args event -> Tool_call_args {event with delta=redact_text event.delta}
   | Tool_call_args_snapshot event ->
       Tool_call_args_snapshot {event with snapshot=redact_text event.snapshot}
@@ -380,14 +376,6 @@ let map_content ~public_errors ~redact_text = function
     | Agent_core_content_block_stop _ | Model_content_activity _
     | Agent_core_thinking_signature_delta _ | Tool_call_start _ | Tool_call_admitted _ | Tool_call_end _
     | Native_tool_start _ | Tool_approval_settled _ | Tool_result_ready _ | Tool_transcript_committed _ | Status_block _) as event -> event
-;;
-
-let redact_content ~redact_text event =
-  map_content ~public_errors:false ~redact_text event
-;;
-
-let public_content ~redact_text event =
-  map_content ~public_errors:true ~redact_text event
 ;;
 
 type published =

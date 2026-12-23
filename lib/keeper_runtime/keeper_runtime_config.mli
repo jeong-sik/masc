@@ -53,8 +53,6 @@ type load_failure =
   }
 
 val load_failure_kind_label : load_failure_kind -> string
-val all_load_failure_kinds : load_failure_kind list
-val load_failure_kind_labels : string list
 
 val load_failure_to_string : load_failure -> string
 (** Renders as before: "read <path>: <detail>", "parse …", "validate …". *)

@@ -69,8 +69,6 @@ let hitl_context_summary_schema =
   object_schema ~required:(List.map fst fields) fields
 ;;
 
-let fusion_judge_output_schema = Fusion_judge_parse.output_schema
-
 (* Ask the provider for no wire response format. The call sites that use this
    state their output contract in the prompt and re-validate it in a total
    parser, so a native schema added no guarantee the parser did not already
@@ -110,12 +108,3 @@ let anti_rationalization_reviewer_provider_config provider_cfg =
   }
 ;;
 
-let for_deterministic_subcall ~max_tokens (provider_cfg : Llm_provider.Provider_config.t) =
-  { provider_cfg with
-    Llm_provider.Provider_config.max_tokens
-  ; tool_choice = None
-  ; disable_parallel_tool_use = true
-  ; enable_thinking = Some false
-  ; preserve_thinking = Some false
-  }
-;;

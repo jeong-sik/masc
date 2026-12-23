@@ -50,14 +50,3 @@ let fresh_supervision_cohort_keepers ~base_path (cohort : supervision_cohort) =
     cohort.keepers
 ;;
 
-let iter_supervision_cohorts ?(yield_between = Eio_guard.fair_yield) cohorts ~f =
-  let rec loop = function
-    | [] -> ()
-    | [ cohort ] -> f cohort
-    | cohort :: rest ->
-      f cohort;
-      yield_between ();
-      loop rest
-  in
-  loop cohorts
-;;

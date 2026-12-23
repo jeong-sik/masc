@@ -310,10 +310,6 @@ let fold_with_tail ~keepers_dir ~keeper_id ~init ~f =
        | Error e -> error (Fs_compat.owned_regular_file_read_error_to_string e))
 ;;
 
-let fold ~keepers_dir ~keeper_id ~init ~f =
-  fold_with_tail ~keepers_dir ~keeper_id ~init ~f |> Result.map fst
-;;
-
 let read ~keepers_dir ~keeper_id :
     ((int * (event, read_error) result) list, file_read_error) result =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in

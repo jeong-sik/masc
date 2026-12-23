@@ -879,18 +879,6 @@ let sandbox_roots ~(meta : Keeper_meta_contract.keeper_meta) : string list =
   Keeper_sandbox.sandbox_roots_of_meta ~meta
 ;;
 
-(** Resolve a path for read-only access within the keeper's effective
-    allowlist. The allowlist is usually the keeper sandbox root
-    plus any explicit custom paths. *)
-let resolve_keeper_read_path
-      ~(config : Workspace.config)
-      ~(sandbox_roots : string list)
-      ~(raw_path : string)
-  : (string, keeper_path_rejection) result
-  =
-  resolve_keeper_path_within_sandbox_roots ~config ~sandbox_roots ~raw_path
-;;
-
 let process_status_to_json (st : Unix.process_status) : Yojson.Safe.t =
   Exec_core.process_status_to_json st
 ;;

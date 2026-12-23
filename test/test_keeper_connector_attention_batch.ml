@@ -2484,8 +2484,8 @@ let test_stale_connector_member_preserves_fifo_and_independent_progress () =
     let stale_current = entry_of a1.post_id (pending ()) in
     let c1 = make "conversation-C" "c1" 4. in
     enqueue_exn ~base_path keeper_name c1;
-    let failures = Keeper_registry_event_queue.retain_checkpoint_batch_result
-      ~base_path keeper_name ~selections:admitted |> require in
+    let failures = (Keeper_registry_event_queue.retain_checkpoint_batch_report
+      ~base_path keeper_name ~selections:admitted |> require).Keeper_event_queue_persistence.failures in
     check (list string) "stale exact sources are reported, never silently accepted"
       [a1.post_id;a2.post_id] (List.map (fun ((s : Keeper_event_queue_state.pending_selection), _) ->
         s.source.post_id) failures);

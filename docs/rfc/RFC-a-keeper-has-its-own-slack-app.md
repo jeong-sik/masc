@@ -234,7 +234,7 @@ Keeper 앱을 여는 순서
 - 그 앱의 DM, 그 앱 멘션, 그 앱이 들어간 채널의 메시지가 모두 그 Keeper 몫이다.
 - 멘션인지는 그 앱의 봇 user id 로 가린다. 상태 기계 설정의 `bot_user_id` 가 앱마다 다르다.
 - 에이전트 패널의 멈춤(`agent_session_stopped`)과 피드백 버튼(`block_actions`)도 그 Keeper 몫이다.
-- 트리거 정책(`slack.trigger_policy`)은 모든 앱이 같이 쓴다. DM 은 늘 턴을 시작한다. `user_only` 만 DM 도 그 사람으로 거른다.
+- 트리거 정책(`slack.trigger_policy`)은 모든 앱이 같이 쓴다. DM 은 늘 턴을 시작한다. 앱마다 주인이 다르므로 정책에 사람을 적지 않는다.
 - 봇이 쓴 메시지로는 턴도 주변 메시지도 만들지 않는다(§2). 그래서 한 채널의 Keeper 앱끼리 Slack 에서 서로 답하며 끝없이 이어가지 않는다. Keeper 끼리 할 말은 masc 큐로 보낸다.
 - 메시지에 든 자기 봇 멘션은 Keeper 이름으로 바꿔 넣는다(`rewrite_mentions`). 다른 Keeper 앱의 멘션도 앱 표에 있으면 그 Keeper 이름으로 바꾼다.
 - 운영 중에 Keeper 를 지워도 그 앱은 서버를 다시 켤 때까지 열려 있다.
@@ -258,7 +258,6 @@ Keeper 앱을 여는 순서
 | `Mention_or_thread` | `Emit_thread_message`. 게이트웨이가 턴인지 주변인지 정한다 | 버린다 |
 | `Mention_only` | 주변 메시지 | 버린다 |
 | `All` | 턴 | 버린다 |
-| `User_only` | 그 사람의 글이면 턴, 다른 사람의 글이면 주변 메시지 | 버린다 |
 
 정하는 자리
 

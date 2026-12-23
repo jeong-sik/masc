@@ -325,8 +325,8 @@ seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 �
 **보내기 전에 승인할 수 있는 사람이 있는지 확인한다.**
 
 템플릿을 채운 결과와 직접 작성한 `blocks`에서 `masc.keeper_approval:` 버튼을 찾는다.
-하나라도 있으면 대상이 Operator Keeper이고 그 Slack 연결의 `trigger_policy`가 비어 있지 않은 `user_only:<USER_ID>`인지 확인한다.
-`Mention_or_thread`, `Mention_only`, `All` 설정이나 운영자가 지정되지 않은 연결에서는 첨부 업로드와 메시지 게시 전에 전체 요청을 거절한다.
+하나라도 있으면 대상이 Operator Keeper이고 그 앱에 등록된 주인이 있는지 확인한다.
+주인을 등록하지 않은 앱에서는 첨부 업로드와 메시지 게시 전에 전체 요청을 거절한다.
 Keeper에게 충족되지 않은 설정과 게시하지 않았다는 사실을 알려 준다. 일반 대화 버튼으로 바꾸거나 승인 대기 상태에 넣지 않는다.
 §3.2의 승인 후 재전송과 §3.4의 즉시 답변에도 같은 조건을 적용한다. 이 검사는 게시 후 클릭한 사람을 다시 확인하는 절차와 별개다.
 
@@ -341,7 +341,7 @@ Keeper에게 충족되지 않은 설정과 게시하지 않았다는 사실을 �
   - **Slack Connect** 외부 워크스페이스 사용자(`user.team_id` 가 앱·바인딩의 `team_id` 와 다르거나 외부 공유 채널 게스트인 경우)의 클릭은 거절하고 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 다른 Keeper 이름을 적은 버튼도 여기서 걸러진다.
 - **승인 버튼(`approval`)과 일반 대화 버튼의 인가 분리**:
   - **일반 대화 버튼(`masc.keeper:`)**: 같은 워크스페이스 안에서 그 채널의 `trigger_policy` 로 그 Keeper 를 부를 수 있는 사람이어야 한다. 아니면 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 이 클릭은 일반 대화 상호작용이며 도구 실행이나 권한 승인을 대신하지 않는다.
-  - 승인 선택지(`masc.keeper_approval:`)는 클릭 시점에도 Operator Keeper의 현재 `user_only` 운영자만 누를 수 있다. `Slack_tool_approval.authorize_actor`(`slack_tool_approval.ml:339-360`)로 판정한다. 권한이 없으면 누른 사람에게만 이유를 알리고 턴과 표시를 그대로 둔다. 이 선택은 기존 도구 승인 기록을 변경하지 않는다.
+  - 승인 선택지(`masc.keeper_approval:`)는 클릭 시점에도 Operator Keeper의 앱에 등록된 주인만 누를 수 있다. `Slack_tool_approval.authorize_actor`(`slack_tool_approval.ml:339-360`)로 판정한다. 권한이 없으면 누른 사람에게만 이유를 알리고 턴과 표시를 그대로 둔다. 이 선택은 기존 도구 승인 기록을 변경하지 않는다.
 - **사람 가시 `label` 과 불투명 `value` 분리(프롬프트 인젝션 방지)**: Slack 화면에는 75자 `label` 만 보이고 `value`(템플릿 128자 제한, 원시 블록 최대 2,000B)는 클릭한 사람에게 보이지 않는다. 신뢰할 수 없는 첨부 등에 영향받은 이전 턴 Keeper 가 정상 `label` 뒤에 숨은 지시를 심는 경로를 막기 위해, triggered 길의 턴 본문에서 **사람이 보고 누른 `label`** 과 **이전 턴 작성자가 붙인 불투명 `value`** 를 분리하고, `value` 는 줄바꿈을 풀지 않고 JSON 문자열로 이스케이프해 별도 메타데이터 구획에 실으며 새 사람 지시가 아님을 명시한다. 스레드는 그 메시지의 스레드다.
   ```
   <사람>이 <메시지 링크>의 「승인」 버튼을 눌렀어요.
@@ -368,7 +368,7 @@ Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는
 - 답 스트림 중간에 블록을 끼우지 않는다(§3.4).
 - 모달(`views.*`)과 `input` 블록 제출은 다루지 않는다.
 - 버튼을 누른 뒤 Keeper 가 원래 메시지를 고치는 도구는 만들지 않는다. `once` 처리만 masc 가 한다.
-- 버튼마다 특정인을 지정하는 빈칸(`approver`)은 두지 않는다. `approval`에는 §3.6의 Operator Keeper와 `user_only` 조건을 적용한다.
+- 버튼마다 특정인을 지정하는 빈칸(`approver`)은 두지 않는다. `approval`에는 §3.6의 Operator Keeper와 등록된 주인 조건을 적용한다.
 - Discord·Telegram 템플릿은 다음 일이다.
 - 주변 메시지는 파일 정보를 한 줄씩 덧붙인다(`server_slack_in_process_gateway.ml:1707`). 기록 조회는 파일 필드를 읽지 않고 메시지 본문만 전달한다(`slack_rest_client.ml:415-422`). 두 경로의 파일 다운로드는 다음 일이다.
 - 워크스페이스가 자기 템플릿을 더하는 폴더는 만들지 않는다(§8).
@@ -415,7 +415,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 ## 7. 운영자가 할 일
 
-- 승인 템플릿을 쓰려면 Operator Keeper에 연결하고 `[slack]`의 `trigger_policy`를 `user_only:<USER_ID>`로 지정한다. 일반 채널 설정을 유지할 때는 대화용 템플릿을 사용한다.
+- 승인 템플릿을 쓰려면 Operator Keeper에 연결하고 그 앱의 주인을 등록한다. 주인을 등록하지 않은 앱에서는 대화용 템플릿을 사용한다.
 
 - 앱 봇 scope 에 `files:read`·`files:write` 가 있는지 본다. `docs/CONNECTOR-CONFIG-SCHEMA.md` 의 manifest 에는 있다. 더했으면 앱을 다시 설치한다.
 - 층 6 을 쓰려면 앱의 Interactivity 를 켠다. Socket Mode 라 요청 URL 은 필요 없다.

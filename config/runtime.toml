@@ -739,7 +739,7 @@ enabled = false
 # SSH remote execution endpoint registry: configure under [exec.ssh.endpoints.<name>]
 # (see docs/operations/ssh-endpoints-runbook.md).
 
-# Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all", "user_only:<id>"}.
+# Connectors: trigger_policy in {"mention_or_thread", "mention_only", "all"}; [discord] also takes "user_only:<id>".
 # enabled = false keeps a connector from starting. A workspace file that leaves
 # a key out reads the value here.
 [discord]

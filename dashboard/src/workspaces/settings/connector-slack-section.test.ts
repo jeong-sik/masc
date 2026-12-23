@@ -113,7 +113,7 @@ afterEach(() => {
 })
 
 describe('connector-previews', () => {
-  it('switches SlackPolicyPreview cleanly across all 4 modes and shows a user question without granting approval rights', () => {
+  it('switches SlackPolicyPreview cleanly across its three modes', () => {
     const view = render(html`<${SlackPolicyPreview} policyMode="mention_or_thread" />`)
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('답장 안 함')
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('PR 목록 조회 완료 · 3건')
@@ -124,15 +124,6 @@ describe('connector-previews', () => {
 
     view.rerender(html`<${SlackPolicyPreview} policyMode="all" />`)
     expect(view.getByTestId('slack-policy-preview').textContent).toContain('멘션 없이 바로 응답')
-
-    view.rerender(html`<${SlackPolicyPreview} policyMode="user_only" operatorId="U0123ADMIN" />`)
-    const userOnlyText = view.getByTestId('slack-policy-preview').textContent ?? ''
-    expect(userOnlyText).toContain('답장 안 함 (지정한 사용자만)')
-    expect(userOnlyText).toContain('U0123ADMIN')
-    expect(userOnlyText).toContain('차트로 보기')
-    expect(userOnlyText).toContain('표로 보기')
-    expect(userOnlyText).not.toContain('도구 실행 승인 요청')
-    expect(view.container.querySelectorAll('.conn-preview-choices > span')).toHaveLength(2)
   })
 
   it('renders neutral DiscordPolicyPreview and DiscordStancePreview without fictional names', () => {
@@ -162,6 +153,14 @@ describe('connector-previews', () => {
 })
 
 describe('ConnectorPolicyEditor', () => {
+  function expectShown(view: ReturnType<typeof render>, policy: string): void {
+    const [mode, userId] = policy.split(':')
+    expect((view.getByTestId(`policy-radio-${mode}`) as HTMLInputElement).checked).toBe(true)
+    if (userId !== undefined) {
+      expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe(userId)
+    }
+  }
+
   it('requires a Discord snowflake before writing the user policy', async () => {
     const view = render(html`
       <${ConnectorPolicyEditor} connector="discord" currentPolicy="all" canAdmin=${true} onSaved=${vi.fn()} />
@@ -169,6 +168,7 @@ describe('ConnectorPolicyEditor', () => {
     fireEvent.click(view.getByTestId('policy-radio-user_only'))
     const input = view.getByTestId('policy-operator-id-input')
     const save = view.getByTestId('connector-policy-save-btn') as HTMLButtonElement
+    expect(save.disabled).toBe(true)
     for (const value of ['0', 'U0123', '18446744073709551616']) {
       fireEvent.change(input, { target: { value } })
       expect(save.disabled).toBe(true)
@@ -180,7 +180,10 @@ describe('ConnectorPolicyEditor', () => {
     await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledWith('discord.trigger_policy', 'user_only:18446744073709551615'))
   })
 
-  it.each(['slack', 'discord'] as const)('updates a clean %s policy and preview on refresh', (connector) => {
+  it.each([
+    ['slack', 'mention_or_thread'],
+    ['discord', 'user_only:1234'],
+  ] as const)('updates a clean %s policy and preview on refresh', (connector, later) => {
     const onSaved = vi.fn()
     const editor = (policy: string) => html`
       <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
@@ -197,13 +200,16 @@ describe('ConnectorPolicyEditor', () => {
     expect(save.disabled).toBe(false)
     view.rerender(editor('all'))
     expect(save.disabled).toBe(true)
-    view.rerender(editor('user_only:1234'))
-    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('1234')
+    view.rerender(editor(later))
+    expectShown(view, later)
     expect(save.disabled).toBe(true)
     expect(mockSetRuntimeParam).not.toHaveBeenCalled()
   })
 
-  it.each(['slack', 'discord'] as const)('keeps newer %s server values when save finishes late', async (connector) => {
+  it.each([
+    ['slack', 'mention_or_thread'],
+    ['discord', 'user_only:321'],
+  ] as const)('keeps newer %s server values when save finishes late', async (connector, newer) => {
     let finish!: () => void
     mockSetRuntimeParam.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
     const onSaved = vi.fn()
@@ -217,16 +223,19 @@ describe('ConnectorPolicyEditor', () => {
 
     // The stream echoes the write, then reports another change before the HTTP response.
     view.rerender(editor('all'))
-    view.rerender(editor('user_only:321'))
+    view.rerender(editor(newer))
     await act(async () => { finish() })
     expect(onSaved).toHaveBeenCalledTimes(1)
-    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('321')
+    expectShown(view, newer)
     expect(save.disabled).toBe(true)
-    view.rerender(editor('mention_or_thread'))
-    expect((view.getByTestId('policy-radio-mention_or_thread') as HTMLInputElement).checked).toBe(true)
+    view.rerender(editor('mention_only'))
+    expectShown(view, 'mention_only')
   })
 
-  it.each(['slack', 'discord'] as const)('reconciles %s readbacks without replacing new input', async (connector) => {
+  it.each([
+    ['slack', 'mention_or_thread'],
+    ['discord', 'user_only:456'],
+  ] as const)('reconciles %s readbacks without replacing new input', async (connector, draft) => {
     const onSaved = vi.fn()
     const editor = (refreshNonce: number) => html`
       <${ConnectorPolicyEditor}
@@ -246,15 +255,17 @@ describe('ConnectorPolicyEditor', () => {
     expect((view.getByTestId('policy-radio-all') as HTMLInputElement).checked).toBe(true)
     view.rerender(editor(1))
     expect((view.getByTestId('policy-radio-mention_only') as HTMLInputElement).checked).toBe(true)
-    fireEvent.click(view.getByTestId('policy-radio-user_only'))
-    const input = view.getByTestId('policy-operator-id-input') as HTMLInputElement
-    fireEvent.change(input, { target: { value: '456' } })
+    const [mode, userId] = draft.split(':')
+    fireEvent.click(view.getByTestId(`policy-radio-${mode}`))
+    if (userId !== undefined) {
+      fireEvent.change(view.getByTestId('policy-operator-id-input'), { target: { value: userId } })
+    }
     view.rerender(editor(2))
-    expect((view.getByTestId('policy-operator-id-input') as HTMLInputElement).value).toBe('456')
+    expectShown(view, draft)
     expect(save.disabled).toBe(false)
   })
 
-  it('saves mention_only and user_only:U0123 via setRuntimeParam and rejects empty user ID', async () => {
+  it('saves mention_only via setRuntimeParam and offers no Slack policy that names a person', async () => {
     const onSaved = vi.fn()
     const view = render(
       html`
@@ -282,26 +293,7 @@ describe('ConnectorPolicyEditor', () => {
     expect(onSaved).toHaveBeenCalledTimes(1)
     expect(mockPushShellToast).toHaveBeenCalledTimes(1)
 
-    // Selecting user_only without an ID must fail validation without calling setRuntimeParam.
-    mockSetRuntimeParam.mockClear()
-    fireEvent.click(view.getByTestId('policy-radio-user_only'))
-    expect(view.getByTestId('slack-policy-preview').getAttribute('data-policy-mode')).toBe('user_only')
-    expect(view.getByTestId('policy-user-only-box')).not.toBeNull()
-
-    fireEvent.submit(view.getByTestId('connector-policy-editor-slack'))
-    const alert = await view.findByTestId('connector-policy-error')
-    expect(alert.getAttribute('role')).toBe('alert')
-    expect(mockSetRuntimeParam).not.toHaveBeenCalled()
-
-    // Filling U0123 sends exact wire value `user_only:U0123`.
-    fireEvent.change(view.getByTestId('policy-operator-id-input'), { target: { value: ' U0123 ' } })
-    expect(view.getByTestId('slack-policy-preview').textContent).toContain('U0123')
-    fireEvent.click(view.getByTestId('connector-policy-save-btn'))
-
-    await waitFor(() =>
-      expect(mockSetRuntimeParam).toHaveBeenCalledWith('slack.trigger_policy', 'user_only:U0123'),
-    )
-    expect(onSaved).toHaveBeenCalledTimes(2)
+    expect(view.queryByTestId('policy-radio-user_only')).toBeNull()
   })
 
   it('hides save button and disables controls for non-admin sessions', () => {

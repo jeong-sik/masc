@@ -23,7 +23,9 @@ import { isDiscordSnowflake } from '../../lib/discord-wire'
 import type { Result } from '../../lib/result'
 import { isRecord } from '../../lib/type-guards'
 
-export type TriggerPolicyMode = 'mention_or_thread' | 'mention_only' | 'all' | 'user_only'
+// Slack names no person here: each Keeper's app has its own owner and invited guests.
+export type SlackTriggerPolicyMode = 'mention_or_thread' | 'mention_only' | 'all'
+export type TriggerPolicyMode = SlackTriggerPolicyMode | 'user_only'
 
 export interface ParsedTriggerPolicy {
   readonly mode: TriggerPolicyMode

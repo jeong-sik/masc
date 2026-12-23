@@ -27,10 +27,6 @@ interface ConnectorPolicyCopy {
   readonly liveHint: string
   readonly radioGroupLabel: string
   readonly displayName: string
-  readonly userIdLabel: string
-  readonly userIdPlaceholder: string
-  readonly userIdHelp: string
-  readonly missingUserIdError: string
   readonly options: readonly PolicyOptionSpec[]
 }
 
@@ -39,10 +35,6 @@ const SLACK_COPY: ConnectorPolicyCopy = {
   liveHint: '왼쪽 옵션을 누르면 오른쪽 Slack 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Slack 응답 조건',
   displayName: 'Slack',
-  userIdLabel: '응답을 받을 Slack 멤버 ID',
-  userIdPlaceholder: 'U0123ABCDEF',
-  userIdHelp: 'Slack 프로필 → ⋮ → 멤버 ID 복사',
-  missingUserIdError: 'Slack 프로필에서 복사한 멤버 ID를 입력하세요.',
   options: [
     {
       mode: 'mention_or_thread',
@@ -59,11 +51,6 @@ const SLACK_COPY: ConnectorPolicyCopy = {
       title: '멘션 없이 응답',
       description: '앱이 참여한 채널에서도 주인과 등록된 손님의 메시지에 답합니다.',
     },
-    {
-      mode: 'user_only',
-      title: '지정한 한 사람에게만 응답',
-      description: '지정한 멤버가 쓴 글만 받습니다. 다른 사람이 멘션해도 답하지 않습니다.',
-    },
   ],
 }
 
@@ -72,10 +59,6 @@ const DISCORD_COPY: ConnectorPolicyCopy = {
   liveHint: '왼쪽 옵션을 누르면 오른쪽 Discord 미리보기가 바로 바뀝니다.',
   radioGroupLabel: 'Discord 기본 응답 조건',
   displayName: 'Discord',
-  userIdLabel: '응답을 받을 Discord 사용자 ID',
-  userIdPlaceholder: '123456789012345678',
-  userIdHelp: 'Discord 설정 → 고급 → 개발자 모드 → 프로필 우클릭 → 사용자 ID 복사',
-  missingUserIdError: 'Discord에서 복사한 사용자 숫자 ID를 입력하세요.',
   options: [
     {
       mode: 'mention_or_thread',
@@ -138,7 +121,7 @@ export function ConnectorPolicyEditor({
   const saveSeqRef = useRef(0)
 
   const formattedDraft = formatTriggerPolicy(mode, userId)
-  const invalidDiscordId = connector === 'discord' && mode === 'user_only' && !isDiscordSnowflake(userId.trim())
+  const invalidDiscordId = mode === 'user_only' && !isDiscordSnowflake(userId.trim())
   // A normalized draft can correct a malformed stored ID in one save.
   const isDirty = formattedDraft !== syncedPolicy
   const hasLocalEdits = formattedDraft !== formatTriggerPolicy(parsedCurrent.mode, parsedCurrent.userId)
@@ -189,10 +172,7 @@ export function ConnectorPolicyEditor({
     if (!canAdmin || saving || pendingSaveRef.current || invalidDiscordId) return
 
     const wireValue = formatTriggerPolicy(mode, userId)
-    if (wireValue === null) {
-      setError(copy.missingUserIdError)
-      return
-    }
+    if (wireValue === null) return
 
     const startEpoch = currentSessionEpoch()
     const startConnector = connector
@@ -294,14 +274,14 @@ export function ConnectorPolicyEditor({
 
           ${mode === 'user_only' && html`
             <div className="user-only-box" data-testid="policy-user-only-box">
-              <label htmlFor=${userIdInputId}><strong>${copy.userIdLabel}</strong></label>
+              <label htmlFor=${userIdInputId}><strong>응답을 받을 Discord 사용자 ID</strong></label>
               <input
                 id=${userIdInputId}
                 type="text"
                 className="ap-input mono"
                 data-testid="policy-operator-id-input"
                 aria-invalid=${invalidDiscordId}
-                placeholder=${copy.userIdPlaceholder}
+                placeholder="123456789012345678"
                 value=${userId}
                 disabled=${!canAdmin || saving}
                 onChange=${(ev: SyntheticEvent) => {
@@ -309,17 +289,17 @@ export function ConnectorPolicyEditor({
                   setError(null)
                 }}
               />
-              <span className="conn-muted">${copy.userIdHelp}</span>
+              <span className="conn-muted">Discord 설정 → 고급 → 개발자 모드 → 프로필 우클릭 → 사용자 ID 복사</span>
               ${invalidDiscordId && userId.trim() !== '' && html`
-                <small role="alert" className="ap-error">${copy.missingUserIdError}</small>
+                <small role="alert" className="ap-error">Discord에서 복사한 사용자 숫자 ID를 입력하세요.</small>
               `}
             </div>
           `}
         </div>
 
-        ${connector === 'slack'
-          ? html`<${SlackPolicyPreview} policyMode=${mode} operatorId=${userId} />`
-          : html`<${DiscordPolicyPreview} policyMode=${mode} operatorId=${userId} />`}
+        ${connector === 'discord'
+          ? html`<${DiscordPolicyPreview} policyMode=${mode} operatorId=${userId} />`
+          : mode !== 'user_only' && html`<${SlackPolicyPreview} policyMode=${mode} />`}
       </div>
 
       ${error !== null && html`

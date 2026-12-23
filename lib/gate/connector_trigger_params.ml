@@ -68,9 +68,10 @@ let set_slack_configured policy =
   slack_configured := policy;
   Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack
 
-(* [user_only:<id>] is left out of [choices] on purpose: it carries an id, so
-   it is not a value a picker can offer.  Both parsers still accept it, and the
-   operator types that form. *)
+(* Discord also takes [user_only:<id>], which is left out of [choices] on
+   purpose: it carries an id, so it is not a value a picker can offer. The
+   parser still accepts it, and the operator types that form. Slack names no
+   person here: each Keeper's app has its own owner and invited guests. *)
 let trigger_policy_choices = [ "mention_only"; "mention_or_thread"; "all" ]
 
 (* The two connectors share the values but not what [mention_or_thread]
@@ -79,7 +80,7 @@ let trigger_policy_choices = [ "mention_only"; "mention_or_thread"; "all" ]
 let trigger_policy_description ~mention_or_thread =
   "봇이 언제 응답하는가 — mention_only: 멘션된 글만. mention_or_thread: "
   ^ mention_or_thread
-  ^ ". all: 사람이 쓴 모든 글. user_only:<id> 로 한 사람만 받을 수도 있다"
+  ^ ". all: 사람이 쓴 모든 글"
 
 (* Dropping an existing user restriction at restart would expose the configured
    default, possibly [All]. A malformed stored ID cannot match any author. *)
@@ -99,7 +100,9 @@ let discord =
     ~of_string:Discord_gateway_state.parse_trigger_policy
     ~restore_rejected:restore_discord_restriction
     ~choices:trigger_policy_choices
-    ~description:(trigger_policy_description ~mention_or_thread:"멘션 또는 스레드 안의 모든 글")
+    ~description:
+      (trigger_policy_description ~mention_or_thread:"멘션 또는 스레드 안의 모든 글"
+       ^ ". user_only:<id> 로 한 사람만 받을 수도 있다")
     ()
 
 (** Which Slack messages start a turn. *)

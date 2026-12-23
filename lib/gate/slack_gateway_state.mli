@@ -386,10 +386,8 @@ type gateway_effect =
           [Message_create] from a human author that failed [trigger_policy],
           or a [Reaction_added] from someone other than the bot that
           [trigger_policy] does not take as a turn: one on a message the bot
-          did not write, any under [Mention_only], and under [User_only] one
-          from another person. The
-          I/O layer routes it to the caller's [on_ambient]; it must not start
-          a turn. *)
+          did not write, and any under [Mention_only]. The I/O layer routes it
+          to the caller's [on_ambient]; it must not start a turn. *)
   | Emit_thread_message of delivery
       (** Under [Mention_or_thread], a person's reply in a channel thread
           that does not mention the bot. The host decides: a turn when the
@@ -402,10 +400,11 @@ type gateway_effect =
 (** {1 Configuration} *)
 
 (** Which messages start a turn. A {!Direct_message} or {!App_home_messages}
-    from a person is written to the app itself and goes to the sender gate under every policy except
-    [User_only], which still admits only that person. The app's own replies
-    in that DM ([bot_id] set) start nothing. The policy decides channel
-    messages. *)
+    from a person is written to the app itself and goes to the sender gate under
+    every policy. The app's own replies in that DM ([bot_id] set) start nothing.
+    The policy decides channel messages. It names no person: who may talk to a
+    Keeper is its owner and the guests its owner invited, which the sender gate
+    reads per app, and a Patchbay cable narrows further by writer. *)
 type trigger_policy =
   | Mention_only
       (** Only a mention starts a turn in channels. A reaction, even on the
@@ -415,12 +414,11 @@ type trigger_policy =
           thread without a mention goes to the host as
           {!Emit_thread_message}: a turn only in a thread the Keeper has
           joined. *)
-  | User_only of string (** Slack user id. *)
   | All
 
 val parse_trigger_policy : string -> (trigger_policy, string) result
 (** Decodes a configured [slack.trigger_policy] value. Accepts exactly
-    ["mention_only"], ["mention_or_thread"], ["user_only:<id>"], ["all"]. *)
+    ["mention_only"], ["mention_or_thread"], ["all"]. *)
 
 val trigger_policy_to_string : trigger_policy -> string
 

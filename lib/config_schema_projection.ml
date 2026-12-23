@@ -1101,7 +1101,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ~key:"trigger_policy" ~kind:Config_field_kind.Line
          ~default:Shipped_default ~reload:Hot_reload
          ~description:
-           "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
+           "When Slack bots reply: mention_or_thread, mention_only, or all."
          ();
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"discord" ~key:"enabled"
          ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload

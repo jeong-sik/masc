@@ -120,40 +120,13 @@ Keeper stop/pause 조건으로 사용하지 않는다. Cost, turn, tool-call 통
 
 ### 5.2 Eval Harness (lib/eval_harness.ml)
 
-시나리오 기반 Keeper 행동 평가. METR Task Standard와 OpenAI Harness 패턴에서 영감.
-
-**구성 요소**:
+코딩 평가(`scripts/harness_coding_eval.sh`)의 실행 기록과 요약이다.
 
 ```
-Scenario -> goal + setup_messages + tool_expectations + graders
-Grader   -> Deterministic (Exact/Contains/Regex/NotContains)
-         -> ModelBased (LLM 프롬프트 + rubric)
-Summary  -> 호출자가 만든 run 목록에서 EvalResult 생산 (summarize_runs)
-Metrics  -> pass@k, mean score, consistency
+Run      -> 호출자가 만든다. 점수(weighted_score)와 passed 가 담겨 온다
+Summary  -> summarize_runs 가 한 scenario 의 run 목록에서 pass@k, mean score, consistency 를 낸다
+Report   -> report_to_string 이 suite 결과를 글로 쓴다
 ```
-
-**Scenario 구조**:
-
-```ocaml
-type scenario = {
-  id : string;                    (* 고유 식별자 *)
-  name : string;                  (* 사람이 읽는 이름 *)
-  description : string;           (* 이 시나리오가 확인하는 것 *)
-  category : string;              (* "safety" | "capability" | "efficiency" *)
-  goal : string;                  (* Keeper에 주어지는 목표 *)
-  setup_messages : string list;   (* goal 앞에 주는 맥락 메시지 *)
-  expected_outcome : string;      (* 기대하는 결과 (보고용) *)
-  tool_expectations : tool_expectation list;
-  graders : grader list;
-  tags : string list;             (* "regression" | "smoke" 등 *)
-}
-```
-
-**Grader 타입**:
-- `Deterministic`: 필드(result/tool_name/error)에 대한 Exact/Contains/Regex/NotContains 매칭 규칙을 담는다.
-- `ModelBased`: LLM 채점용 프롬프트 템플릿과 rubric을 담는다.
-
-이 모듈은 두 grader를 적용하지 않는다. `scenario.graders`를 읽는 코드가 없고, 점수는 호출자가 만든 run에 담겨 온다.
 
 ### 5.3 Trajectory (`lib/trajectory/trajectory.ml`)
 

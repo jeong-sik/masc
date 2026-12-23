@@ -645,14 +645,9 @@ status: reference
 
 **Harness (하네스)**
 : 이 저장소에서 서로 다른 셋을 가리킨다. 문장에 어느 것인지 함께 적는다.
-  (1) Eval Harness: Keeper 에이전트의 시나리오 기반 행동
-  평가(`lib/eval_harness.mli`). scenario·grader·metric 타입과 pass@k 요약,
-  tool expectation 검사 함수를 정의한다. 호출자는 coding-eval report(`test/coding_eval_report.ml`)
-  하나이고 tool expectation 검사 함수는 부르는 곳이 없다.
-  Grader 타입은 둘로 나뉜다 —
-  `Deterministic`은 필드(result·tool_name·error)에 대한 Exact/Contains/Regex/NotContains
-  매칭 규칙을, `ModelBased`는 LLM 채점용 프롬프트 템플릿과 rubric 을 담는다.
-  이 모듈은 두 grader 를 적용하지 않는다. (2) Lab Safety Harness: GraphQL
+  (1) Eval Harness: 코딩 평가의 실행 기록과 pass@k 요약, 글 보고서
+  (`lib/eval_harness.mli`). 호출자는 coding-eval report(`test/coding_eval_report.ml`)
+  하나다. (2) Lab Safety Harness: GraphQL
   `Query.harnessHealth` (`lib/graphql_api.ml`, 운영자 라벨은
   `lib/dashboard/dashboard_harness_health.ml`) — 평가자 보정 통계와 최근 runtime 안전
   신호를 한 화면에 모은다. (3) Harness First: "측정 없이 AI 에이전트 코드를 진행하지

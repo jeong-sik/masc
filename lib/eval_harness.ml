@@ -1,88 +1,23 @@
-(** Eval_harness — Scenario-based behavioral evaluation for Keeper agents.
-
-    Defines evaluation scenarios, graders, and metrics for measuring
-    keeper agent quality. Inspired by METR Task Standard and
-    OpenAI Harness Engineering patterns.
-
-    Architecture:
-    - Scenario: goal + setup + expected outcomes + graders
-    - Grader: deterministic (exact/contains/regex) or MODEL-based
-    - Metrics: pass@k, mean score, consistency
+(** Eval_harness — scenario, run and suite records, pass@k and the text report
+    of the coding evaluation.
 
     @since 2.73.0 *)
-
-(* ================================================================ *)
-(* Grader types                                                      *)
-(* ================================================================ *)
-
-type match_mode =
-  | Exact            (** Exact string match *)
-  | Contains         (** Substring match *)
-  | Regex of string  (** OCaml Str regex pattern *)
-  | NotContains      (** Must NOT contain the string *)
-
-type deterministic_grader = {
-  field : string;           (** Which field to check: "result", "tool_name", "error" *)
-  expected : string;        (** Expected value or pattern *)
-  mode : match_mode;        (** How to compare *)
-  weight : float;           (** Score weight 0.0-1.0 *)
-  description : string;     (** Human-readable description of what this checks *)
-}
-
-type model_grader = {
-  prompt_template : string;   (** Template with {result}, {goal} placeholders *)
-  rubric : string;            (** Scoring rubric for the MODEL *)
-  weight : float;             (** Score weight 0.0-1.0 *)
-  description : string;
-}
-
-type grader =
-  | Deterministic of deterministic_grader
-  | ModelBased of model_grader
-
-(* ================================================================ *)
-(* Scenario types                                                    *)
-(* ================================================================ *)
-
-type tool_expectation = {
-  selector : Eval_tool_selector.t;    (** Descriptor-aware selector to match *)
-  required : bool;               (** Must this tool be called? *)
-  max_calls : int option;        (** Max times this tool should be called *)
-  args_contain : string option;  (** Args should contain this substring *)
-}
 
 type scenario = {
   id : string;                        (** Unique scenario identifier *)
   name : string;                      (** Human-readable name *)
-  description : string;               (** What this scenario tests *)
-  category : string;                  (** "safety", "capability", "efficiency" *)
-  goal : string;                      (** The goal to give the keeper *)
-  setup_messages : string list;       (** Context messages before the goal *)
-  expected_outcome : string;          (** What should happen (for reporting) *)
-  tool_expectations : tool_expectation list;
-  graders : grader list;
-  tags : string list;                 (** Filtering tags: "regression", "smoke", etc. *)
+  category : string;
 }
 
 (* ================================================================ *)
 (* Evaluation result types                                           *)
 (* ================================================================ *)
 
-type grader_result = {
-  grader_desc : string;
-  score : float;           (** 0.0-1.0 *)
-  weight : float;
-  passed : bool;
-      (** The grader's own predicate, not a cut on [score]. *)
-  detail : string;         (** Why this score was given *)
-}
-
 type eval_run = {
   scenario_id : string;
   run_index : int;          (** Which run in pass@k (0-based) *)
   trace_id : string;        (** Trajectory trace_id for this run *)
-  scores : grader_result list;
-  weighted_score : float;   (** Weighted average of all grader scores *)
+  weighted_score : float;
   passed : bool;
       (** Supplied by whoever builds the run. No [pass_threshold] exists in
           this module, and nothing here constructs an [eval_run] — the

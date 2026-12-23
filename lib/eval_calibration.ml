@@ -365,9 +365,8 @@ let stored_record_of_json (json : Yojson.Safe.t) : (stored_record, string) resul
 (* Window reader                                                     *)
 (* ================================================================ *)
 
-(* Row bounds for the two windowed calibration readers. *)
+(* Row bound of the divergence scan. *)
 let divergence_scan_rows = 1000
-let calibration_scan_rows = 5000
 
 (* Both branches read at most [max_rows] rows. [read_range] carries no row
    bound, so supplying a date -- which narrows the request -- would remove the
@@ -504,112 +503,3 @@ let format_few_shot_block (examples : calibration_example list) : string =
       |> String.concat "\n\n"
     in
     render Prompt_names.eval_calibration_few_shot [ "examples", examples ]
-
-
-(* ================================================================ *)
-(* Statistics                                                        *)
-(* ================================================================ *)
-
-let calibration_stats ?since ?until ~base_path () : Yojson.Safe.t =
-  let window = read_window ?since ?until ~base_path ~max_rows:calibration_scan_rows () in
-  let max_failure_reasons = 5 in
-  (* Single fold to accumulate all counters and maps immutably *)
-  let approve_count, reject_count,
-      gate_counts, fallback_count,
-      recent_fallback_reasons,
-      verdicts_with_generator, distinct_runtime_count =
-    List.fold_left (fun (ac, rc, gc, fc, fbr, vwg, drc) (record : verdict_record) ->
-      let ac', rc' =
-        match record.verdict with
-        | Task.Anti_rationalization.Approve _ -> ac + 1, rc
-        | Task.Anti_rationalization.Reject _ -> ac, rc + 1
-      in
-      let gate = Task.Anti_rationalization.gate_to_string record.gate in
-      let prev = Option.value ~default:0 (StringMap.find_opt gate gc) in
-      let gc' = StringMap.add gate (prev + 1) gc in
-      let vwg', drc' =
-        match record.generator_runtime with
-        | Some gen_runtime when gen_runtime <> "" && record.evaluator_runtime <> "" ->
-          vwg + 1,
-          (if not (String.equal gen_runtime record.evaluator_runtime) then drc + 1 else drc)
-        | Some _ | None -> vwg, drc
-      in
-      let evaluator_failed =
-        match record.gate with
-        | Task.Anti_rationalization.Invalid_verdict
-        | Task.Anti_rationalization.Evaluator_unavailable -> true
-        | Task.Anti_rationalization.Structured_tool -> false
-      in
-      let fc' = if evaluator_failed then fc + 1 else fc in
-      let fbr' =
-        if evaluator_failed && List.length fbr < max_failure_reasons
-        then (
-          match record.fallback_reason with
-          | Some reason when reason <> "" -> reason :: fbr
-          | Some _ | None -> fbr)
-        else fbr
-      in
-      (ac', rc', gc', fc', fbr', vwg', drc')
-    ) (0, 0, StringMap.empty, 0, [], 0, 0) window.verdicts
-  in
-  let total_verdicts = List.length window.verdicts in
-  let verdict_hashes =
-    newest_by_hash (fun (record : verdict_record) -> record.notes_hash) window.verdicts
-  in
-  let labeled_hashes =
-    newest_by_hash (fun (record : label_record) -> record.notes_hash) window.labels
-  in
-  (* Count divergences *)
-  let false_pos, false_neg, agree =
-    StringMap.fold (fun hash (verdict : verdict_record) (fp, fn, ag) ->
-      match StringMap.find_opt hash labeled_hashes with
-      | None -> (fp, fn, ag)
-      | Some (label : label_record) ->
-          (* Every pair is written out, so a third label_verdict makes the
-             compiler ask where it counts instead of landing in a wildcard. *)
-          (match verdict.verdict, label.human_verdict with
-           | Task.Anti_rationalization.Approve _, Reject_label -> (fp + 1, fn, ag)
-           | Task.Anti_rationalization.Reject _, Approve_label -> (fp, fn + 1, ag)
-           | Task.Anti_rationalization.Approve _, Approve_label
-           | Task.Anti_rationalization.Reject _, Reject_label -> (fp, fn, ag + 1))
-    ) verdict_hashes (0, 0, 0)
-  in
-  let labeled_total = false_pos + false_neg + agree in
-  let agreement_rate =
-    if labeled_total = 0 then 0.0
-    else float_of_int agree /. float_of_int labeled_total
-  in
-  let gate_json = StringMap.bindings gate_counts |> List.map (fun (k, v) -> (k, `Int v)) in
-  let distinct_runtime_rate =
-    if verdicts_with_generator = 0 then `Null
-    else `Float (float_of_int distinct_runtime_count /. float_of_int verdicts_with_generator)
-  in
-  let identity_observation =
-    List.map (fun (record : verdict_record) ->
-      let producer_identity =
-        record.producer_execution
-        |> identity_matching (fun identity -> String.equal identity.Runtime_response_identity.actor record.agent_name) in
-      let evaluator_identity =
-        record.evaluator_execution
-        |> identity_matching (fun identity -> String.equal identity.Runtime_response_identity.runtime_id record.evaluator_runtime) in
-      (producer_identity, evaluator_identity)) window.verdicts
-    |> Runtime_response_identity.summarize_pairs
-    |> Runtime_response_identity.pair_summary_to_yojson in
-  `Assoc [
-    ("total_verdicts", `Int total_verdicts);
-    ("approve_count", `Int approve_count);
-    ("reject_count", `Int reject_count);
-    ("gate_distribution", `Assoc gate_json);
-    ("labeled_count", `Int labeled_total);
-    ("false_positive_count", `Int false_pos);
-    ("false_negative_count", `Int false_neg);
-    ("agreement_rate", `Float agreement_rate);
-    ("fallback_count", `Int fallback_count);
-    ("verdicts_with_generator_runtime", `Int verdicts_with_generator);
-    ("distinct_runtime_count", `Int distinct_runtime_count);
-    ("distinct_runtime_rate", distinct_runtime_rate);
-    ("model_identity_observation", identity_observation);
-    ("recent_fallback_reasons",
-     `List (List.rev_map (fun s -> `String s) recent_fallback_reasons));
-    ("unreadable_record_count", `Int window.unreadable_rows);
-  ]

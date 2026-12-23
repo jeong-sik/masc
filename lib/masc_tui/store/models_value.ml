@@ -53,7 +53,8 @@ let title settings = function
         ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트" order)
         ~en:(Printf.sprintf "Context of “%s”" order)
   | Context_of_every_order ->
-      Say.make ~ko:"모든 순서의 컨텍스트 상한" ~en:"Context limit for all orders"
+      Say.make ~ko:"따로 정하지 않은 순서의 컨텍스트"
+        ~en:"Context of the orders with no limit of their own"
   | Label_of_account account ->
       let account = Models_words.account settings account in
       Say.make
@@ -89,8 +90,8 @@ let note settings = function
         (Say.concat ~sep:" "
            [
              context;
-             Say.make ~ko:"비우면 전체 상한을 따릅니다."
-               ~en:"Left empty, it follows the limit for all orders.";
+             Say.make ~ko:"비우면 기본값을 따릅니다."
+               ~en:"Left empty, it has the default context.";
            ])
   | Context_of_every_order ->
       Some

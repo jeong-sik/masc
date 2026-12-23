@@ -93,7 +93,7 @@ let check store settings (check : Models_check.t) =
       List.map and_stops (get_in settings check @ take_back store check @ [ closes ]);
     ]
 
-(* {1 Taking an account out} *)
+(* {1 Disconnecting an account} *)
 
 let disconnect ~account ~again (cost : Models_panel.cost) =
   let take_out ~with_steps =
@@ -105,13 +105,13 @@ let disconnect ~account ~again (cost : Models_panel.cost) =
   match cost with
   | Not_asked ->
       [
-        on ~key:Enter "Enter" ~ko:"빼기" ~en:"Take it out" (take_out ~with_steps:[]);
+        on ~key:Enter "Enter" ~ko:"연결 끊기" ~en:"Disconnect" (take_out ~with_steps:[]);
         keep;
       ]
   (* It opens by itself, while the Enter that asked can still be held down. *)
   | Steps { steps; cursor = _ } ->
       [
-        on "s" ~ko:"칸도 같이 빼기" ~en:"Take the steps out too"
+        on "s" ~ko:"칸도 지우고 연결 끊기" ~en:"Disconnect and remove the steps"
           (take_out ~with_steps:steps);
         keep;
       ]

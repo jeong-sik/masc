@@ -134,6 +134,8 @@ let locate specs (at : at) =
 let place settings (at : at) =
   Result.to_option (Result.bind (specs settings at.owner) (fun specs -> locate specs at))
 
+let number settings (at : at) = 1 + Option.value ~default:at.step (place settings at)
+
 let number_now settings edit owner step =
   match edit with
   | Move_step { at; by } when at.owner = owner -> (
@@ -192,6 +194,11 @@ let account_order (s : service) =
 
 let service_named settings name =
   List.find_opt (fun (s : service) -> String.equal s.name name) settings.services
+
+let account_number settings ~service ~account =
+  Option.bind (service_named settings service) (fun s ->
+      List.find_index (String.equal account) (account_order s))
+  |> Option.map succ
 
 let on_account settings ~service ~account edit =
   let* s = some_or (Service_missing service) (service_named settings service) in

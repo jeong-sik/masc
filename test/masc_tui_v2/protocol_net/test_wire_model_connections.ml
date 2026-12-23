@@ -296,12 +296,12 @@ let test_a_login_is_looked_up () =
     Wire_model_login.decode_state
       (json (Printf.sprintf {|{"login_id":"l1","status":"%s"}|} status))
   in
-  Alcotest.(check bool) "it is still open, or somebody signed in, or nobody did" true
+  Alcotest.(check bool) "it is still open, somebody signed in, nobody did, or nobody knows" true
     (List.map read [ "running"; "complete"; "failed"; "cancelled"; "interrupted" ]
      = Ok Wire_model_login.Still_runs
        :: Ok Wire_model_login.Somebody_got_in
        :: Ok Wire_model_login.Nobody_got_in
-       :: Ok Wire_model_login.Nobody_got_in
+       :: Ok Wire_model_login.Nobody_knows
        :: [ Ok Wire_model_login.Nobody_knows ]);
   Alcotest.(check bool) "what it does not know is not passed over" true
     (Result.is_error (read "paused"))

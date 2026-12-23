@@ -23,14 +23,30 @@ import './model-parts.css'
 /** What stands there without settings: while they are read, or with the reason they could not be. */
 type WithoutSettings = (trouble: string | null) => ReactNode
 
+function readAtOf({ generatedAt }: ModelSettings): number {
+  const readAtMs = readInstantMs(generatedAt)
+  if (readAtMs === null) throw new Error(`modelSettings.generatedAt: ${generatedAt}`)
+  return readAtMs / 1000
+}
+
+function Returns({ stored }: { readonly stored: ModelSettings }) {
+  useReturns(stored, readAtOf(stored))
+  return null
+}
+
+/** Keeps the settings as they are now for what only names a Keeper's next call. It draws nothing. */
+export function ModelsFollower() {
+  const stored = modelSettings.value
+  useEffect(followModelSettings, [])
+  return stored && html`<${Returns} stored=${stored} />`
+}
+
 function Settings({ stored, isBehind, children }: {
   readonly stored: ModelSettings
   readonly isBehind: boolean
   readonly children?: ReactNode
 }) {
-  const readAtMs = readInstantMs(stored.generatedAt)
-  if (readAtMs === null) throw new Error(`modelSettings.generatedAt: ${stored.generatedAt}`)
-  const now = readAtMs / 1000
+  const now = readAtOf(stored)
   useReturns(stored, now)
   const view = useModelsView({ stored, now, mayChange: canManageWorkspaceContent(authSession.value), isBehind, onNavigate: navigate })
   return html`<${ModelsContext.Provider} value=${view}>${children}<//>`

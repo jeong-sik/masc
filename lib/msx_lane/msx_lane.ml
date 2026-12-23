@@ -56,12 +56,12 @@ let error_to_string = function
   | No_machine -> "no MSX machine is loaded: call masc_msx_load first"
   | Invalid_request message -> message
   | Unreadable message | Effect_unknown message | Dependency_unavailable message -> message
-  | No_room (Machine_checkpoint.Full ({ kept; cap } as full)) ->
+  | No_room (Machine_checkpoint.Full { kept; cap; to_free }) ->
     Printf.sprintf
       "%d slots are saved and this machine keeps %d, so nothing was written: save over a name \
        already kept, or delete %d of them with masc_msx_delete (masc_msx_restore with no slot \
        lists them)"
-      kept (cap :> int) (Machine_checkpoint.to_free full)
+      kept (cap :> int) to_free
   | No_room (Machine_checkpoint.Uncounted message) ->
     "the saved slots cannot be counted, so nothing was written: " ^ message
 ;;
@@ -1259,14 +1259,9 @@ let save ~path ~cap =
     | None -> Error No_machine
     | Some st ->
       let room =
-        if Sys.file_exists path then Ok ()
-        else
-          match
-            Machine_checkpoint.room cap ~dir:(Filename.dirname path)
-              ~suffix:(Filename.extension path) ~counted:(fun _ -> true)
-          with
-          | Ok () -> Ok ()
-          | Error no_room -> Error (No_room no_room)
+        Machine_checkpoint.room cap ~there:(Sys.file_exists path) ~dir:(Filename.dirname path)
+          ~suffix:(Filename.extension path) ~counted:(fun _ -> true)
+        |> Result.map_error (fun no_room -> No_room no_room)
       in
       let* () = room in
       try

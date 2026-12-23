@@ -1,5 +1,9 @@
 (* Named machine checkpoints. See machine_checkpoint.mli. *)
 
+(* What a call asks for, whether a new save fits and what a page shows:
+   proofs/machine_saves/MachineSavesLaws.v. *)
+module Laws = Machine_saves_laws
+
 type machine = Dos | Msx
 
 let machine_to_string = function Dos -> "dos" | Msx -> "msx"
@@ -26,13 +30,57 @@ let slot_of_string s =
 
 let slot_to_string s = s
 let slot_field = "slot"
+let cursor_field = "cursor"
+let limit_field = "limit"
+
+(* [restore_only]: the words that a machine takes only beside a slot. *)
+let word ~restore_only name =
+  if String.equal name slot_field then Laws.Slot
+  else if List.exists (String.equal name) restore_only then Laws.Beside_a_slot name
+  else if String.equal name cursor_field then Laws.Cursor
+  else if String.equal name limit_field then Laws.Limit
+  else Laws.Unknown_word name
+;;
+
+let words ~restore_only fields =
+  List.map (fun (name, value) -> (word ~restore_only name, value)) fields
+;;
+
+let name_of_word = function
+  | Laws.Slot -> slot_field
+  | Laws.Cursor -> cursor_field
+  | Laws.Limit -> limit_field
+  | Laws.Beside_a_slot name | Laws.Unknown_word name -> name
+;;
+
+let refused = function
+  | Laws.Pages_a_list ->
+    "cursor and limit page the list a restore without a slot gives: pass slot to restore, or \
+     cursor and limit alone to list"
+  | Laws.Goes_with_a_slot name ->
+    Printf.sprintf "%s goes with a slot; without one the call only lists" name
+  | Laws.Not_of_a_restore name -> Printf.sprintf "%s is not an argument of a restore" name
+  | Laws.Not_of_a_list name ->
+    Printf.sprintf
+      "a restore without a slot lists the slots and takes only cursor and limit, not %s" name
+  | Laws.Not_of_a_delete word -> name_of_word word ^ " is not an argument of a delete"
+  | Laws.Not_of_a_save _ -> "checkpoint arguments must be an object"
+  | Laws.Names_nothing -> "slot must name the checkpoint to delete; a delete has no default"
+  | Laws.Names_several -> "slot must be one string"
+;;
+
+let slot_of_value = function
+  | `String value -> slot_of_string value
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
+    Error "slot must be one string"
+;;
 
 let slot_of_arguments ~default = function
-  | `Assoc fields when List.for_all (fun (name, _) -> String.equal name "slot") fields -> (
-    match fields with
-    | [] -> slot_of_string default
-    | [ (_, `String value) ] -> slot_of_string value
-    | _ :: _ -> Error "slot must be one string")
+  | `Assoc fields ->
+    (match Laws.save_call (words ~restore_only:[] fields) with
+     | Laws.Saves_as None -> slot_of_string default
+     | Laws.Saves_as (Some value) -> slot_of_value value
+     | Laws.Save_refused why -> Error (refused why))
   | _ -> Error "checkpoint arguments must be an object"
 ;;
 
@@ -323,20 +371,23 @@ let slot_cap_of_int n =
   if n < 1 then Error (Printf.sprintf "a slot cap is 1 or more, not %d" n) else Ok n
 ;;
 
-type full = { kept : int; cap : slot_cap }
-
-let to_free { kept; cap } = kept - cap + 1
+type full = { kept : int; cap : slot_cap; to_free : int }
 
 type no_room =
   | Full of full
   | Uncounted of string
 
-let room cap ~dir ~suffix ~counted =
-  match entries ~dir ~suffix with
-  | Error message -> Error (Uncounted message)
-  | Ok listed ->
-    let kept = List.length (List.filter (fun (e : entry) -> counted e.slot) listed) in
-    if kept < cap then Ok () else Error (Full { kept; cap })
+let room cap ~there ~dir ~suffix ~counted =
+  let count () =
+    match entries ~dir ~suffix with
+    | Error message -> Laws.Not_counted message
+    | Ok listed ->
+      Laws.Counted (List.length (List.filter (fun (e : entry) -> counted e.slot) listed))
+  in
+  match Laws.room_for there cap count with
+  | Laws.Fits -> Ok ()
+  | Laws.Is_full (kept, to_free) -> Error (Full { kept; cap; to_free })
+  | Laws.Cannot_tell message -> Error (Uncounted message)
 ;;
 
 type removal_error =
@@ -349,12 +400,10 @@ let removal_error_to_string = function
 ;;
 
 let slot_to_remove_of_arguments = function
-  | `Assoc [ (name, `String value) ] when String.equal name slot_field -> slot_of_string value
-  | `Assoc [] -> Error "slot must name the checkpoint to delete; a delete has no default"
   | `Assoc fields ->
-    (match List.find_opt (fun (name, _) -> not (String.equal name slot_field)) fields with
-     | Some (name, _) -> Error (name ^ " is not an argument of a delete")
-     | None -> Error "slot must be one string")
+    (match Laws.delete_call (words ~restore_only:[] fields) with
+     | Laws.Deletes value -> slot_of_value value
+     | Laws.Delete_refused why -> Error (refused why))
   | _ -> Error "arguments must be an object"
 ;;
 
@@ -418,19 +467,16 @@ let position_of_cursor ~machine raw =
 
 type listing = { after : position option; limit : limit }
 
-let cursor_field = "cursor"
-let limit_field = "limit"
-
-let listing_of_fields ~machine fields =
+let listing_of_values ~machine ~cursor ~limit =
   let after =
-    match List.assoc_opt cursor_field fields with
+    match cursor with
     | None -> Ok None
     | Some (`String raw) -> Result.map Option.some (position_of_cursor ~machine raw)
     | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
       Error "cursor must be one string"
   in
   let limit =
-    match List.assoc_opt limit_field fields with
+    match limit with
     | None -> Ok default_limit
     | Some (`Int n) -> limit_of_int n
     | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
@@ -445,42 +491,13 @@ type restore_call =
   | List_slots of listing
   | Restore of slot
 
-let is_listing_field name = String.equal name cursor_field || String.equal name limit_field
-
-(* The first field the call may not carry, if any: a restore takes the slot
-   and [restore_only]; a listing takes the cursor and the limit. *)
-let first_stray ~allowed fields =
-  List.find_map (fun (name, _) -> if allowed name then None else Some name) fields
-;;
-
 let restore_call_of_arguments ~machine ~restore_only = function
   | `Assoc fields ->
-    (match List.assoc_opt slot_field fields with
-     | Some value ->
-       let allowed name =
-         String.equal name slot_field || List.exists (String.equal name) restore_only
-       in
-       (match first_stray ~allowed fields with
-        | Some name when is_listing_field name ->
-          Error
-            "cursor and limit page the list a restore without a slot gives: pass slot to \
-             restore, or cursor and limit alone to list"
-        | Some name -> Error (Printf.sprintf "%s is not an argument of a restore" name)
-        | None ->
-          (match value with
-           | `String s -> Result.map (fun slot -> Restore slot) (slot_of_string s)
-           | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _ ->
-             Error "slot must be one string"))
-     | None ->
-       (match first_stray ~allowed:is_listing_field fields with
-        | Some name when List.exists (String.equal name) restore_only ->
-          Error (Printf.sprintf "%s goes with a slot; without one the call only lists" name)
-        | Some name ->
-          Error
-            (Printf.sprintf
-               "a restore without a slot lists the slots and takes only cursor and limit, not %s"
-               name)
-        | None -> Result.map (fun listing -> List_slots listing) (listing_of_fields ~machine fields)))
+    (match Laws.restore_call (words ~restore_only fields) with
+     | Laws.Restores value -> Result.map (fun slot -> Restore slot) (slot_of_value value)
+     | Laws.Lists (cursor, limit) ->
+       Result.map (fun listing -> List_slots listing) (listing_of_values ~machine ~cursor ~limit)
+     | Laws.Restore_refused why -> Error (refused why))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "arguments must be an object"
 ;;
@@ -489,36 +506,17 @@ type 'row page = { rows : 'row list; next : position option }
 
 (* Newest first, then by name within one instant: a total order, so a
    position names exactly one place in it. *)
-let newest_first (a : entry) (b : entry) =
-  match Float.compare b.modified a.modified with
-  | 0 -> String.compare a.slot b.slot
-  | order -> order
-;;
-
-let comes_after { at_modified; at_slot } (e : entry) =
-  match Float.compare e.modified at_modified with
-  | 0 -> String.compare e.slot at_slot > 0
+let before (one : position) (other : position) =
+  match Float.compare other.at_modified one.at_modified with
+  | 0 -> String.compare one.at_slot other.at_slot < 0
   | order -> order < 0
 ;;
 
 let position_of (e : entry) = { at_modified = e.modified; at_slot = e.slot }
 
 let page { after; limit } found =
-  let ordered = List.sort newest_first found in
-  let remaining =
-    match after with
-    | None -> ordered
-    | Some position -> List.filter (comes_after position) ordered
-  in
-  (* [last] is the position of the last row taken; rows left once [limit]
-     are taken make it the next cursor. *)
-  let rec take room last shown = function
-    | [] -> { rows = List.rev shown; next = None }
-    | (e : entry) :: rest ->
-      if room = 0 then { rows = List.rev shown; next = last }
-      else take (room - 1) (Some (position_of e)) (e :: shown) rest
-  in
-  take limit None [] remaining
+  let rows, next = Laws.page position_of before after limit found in
+  { rows; next }
 ;;
 
 type listed = {

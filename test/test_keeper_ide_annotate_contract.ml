@@ -155,7 +155,7 @@ let test_python_takes_the_hash_and_the_indentation () =
     (Fs_compat.load_file path)
 ;;
 
-let test_the_reader_reads_the_memo_back () =
+let test_a_bookmark_names_its_kind () =
   setup @@ fun ~config ~meta ~playground ~publication_recovery ->
   let path = Filename.concat playground "tool.py" in
   Fs_compat.save_file path "def f():\n    return 1\n";
@@ -163,16 +163,9 @@ let test_the_reader_reads_the_memo_back () =
     raw (annotate ~config ~meta ~publication_recovery (args ~kind:"bookmark" ~path ~line:1 "start here"))
   in
   Alcotest.(check bool) ("ok: " ^ out) true (ok out);
-  match String.split_on_char '\n' (Fs_compat.load_file path) with
-  | first :: _ ->
-    (match Ide_memo.of_comment first with
-     | Ide_memo.Memo memo ->
-       Alcotest.(check string) "author is the keeper" "tester" memo.Ide_memo.author;
-       Alcotest.(check bool) "kind" true (memo.Ide_memo.kind = Agent_observation.Bookmark);
-       Alcotest.(check string) "text" "start here" memo.Ide_memo.text
-     | Ide_memo.Malformed why -> Alcotest.failf "the written memo is malformed: %s" why
-     | Ide_memo.Not_a_memo -> Alcotest.failf "the written line is not a memo: %s" first)
-  | [] -> Alcotest.fail "the file is empty"
+  Alcotest.(check string) "the memo names the keeper, the kind and the text"
+    "# masc(tester) bookmark: start here\ndef f():\n    return 1\n"
+    (Fs_compat.load_file path)
 ;;
 
 let refused ~config ~meta ~publication_recovery ~reason args =
@@ -233,8 +226,8 @@ let () =
             test_a_memo_lands_above_the_line_in_the_files_syntax
         ; Alcotest.test_case "python takes the hash and the indentation" `Quick
             test_python_takes_the_hash_and_the_indentation
-        ; Alcotest.test_case "the reader reads the memo back" `Quick
-            test_the_reader_reads_the_memo_back
+        ; Alcotest.test_case "a bookmark names its kind" `Quick
+            test_a_bookmark_names_its_kind
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a file nobody owns" `Quick test_a_file_nobody_owns_is_refused

@@ -1,7 +1,7 @@
 /**
  * The login folders no account uses and the window cannot offer: a login that was given up or signed out of, one whose
  * program is gone, or one more of a login that is offered already. They hold a login or what is left of one, so they can
- * be removed here.
+ * be removed here. They are folded away, as most people come to connect an account.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -10,7 +10,7 @@ import { html } from '../../../lib/html'
 import type { Result } from '../../../lib/result'
 import { isRecord } from '../../../lib/type-guards'
 import { useModels } from '../models-view'
-import { clockWords, say } from '../words'
+import { clockWords, counted, say } from '../words'
 import { Press } from './connect-parts'
 import { findsFound, serviceRow, type ConnectSession } from './connect-session'
 import type { Connections, Found } from './connections-read'
@@ -85,6 +85,7 @@ function LeftRow({ left, found, onLook }: { readonly left: LeftLogin; readonly f
 
 export function LeftLogins({ session, connections, query }: { readonly session: ConnectSession; readonly connections: Connections; readonly query: string }) {
   const [read, setRead] = useState<Result<readonly LeftLogin[], ApiError> | null>(null)
+  const [isOpen, setIsOpen] = useState(false)
   const reading = useRef<AbortController | null>(null)
   const look = useCallback(async () => {
     reading.current?.abort()
@@ -116,21 +117,27 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
   if (rows.length === 0) return null
   return html`
     <section className="mdl-connect-part">
-      <h3>${say('쓰지 않는 로그인 폴더', 'Login folders nobody uses')}</h3>
-      <p className="mdl-hint">${say(
-        '끝내지 못했거나, 로그아웃했거나, 그 프로그램이 이 컴퓨터에 없거나, 위에 이미 있는 로그인입니다. 여기서는 지우기만 합니다.',
-        'A login that was not finished, was signed out of, whose program is not on this computer, or that is there above already. Here they can only be removed.',
-      )}</p>
-      <ul className="mdl-ways">
-        ${rows.map(({ left, found }) => html`<${LeftRow}
-          key=${`${left.service}/${left.id}`} left=${left} found=${found}
-          onLook=${() => {
-            session.flow.forgetLogin(serviceRow(found))
-            void look()
-            void session.lookAgain()
-          }}
-        />`)}
-      </ul>
+      <button type="button" className="mdl-fold" aria-expanded=${isOpen ? 'true' : 'false'} onClick=${() => setIsOpen(!isOpen)}>
+        ${isOpen
+          ? say('쓰지 않는 로그인 폴더 접기', 'Hide the login folders nobody uses')
+          : say(`쓰지 않는 로그인 폴더 ${rows.length}개 보기`, `Show ${counted(rows.length, 'login folder')} nobody uses`)}
+      </button>
+      ${isOpen && html`
+        <p className="mdl-hint">${say(
+          '끝내지 못했거나, 로그아웃했거나, 그 프로그램이 이 컴퓨터에 없거나, 위에 이미 있는 로그인입니다. 여기서는 지우기만 합니다.',
+          'A login that was not finished, was signed out of, whose program is not on this computer, or that is there above already. Here they can only be removed.',
+        )}</p>
+        <ul className="mdl-ways">
+          ${rows.map(({ left, found }) => html`<${LeftRow}
+            key=${`${left.service}/${left.id}`} left=${left} found=${found}
+            onLook=${() => {
+              session.flow.forgetLogin(serviceRow(found))
+              void look()
+              void session.lookAgain()
+            }}
+          />`)}
+        </ul>
+      `}
     </section>
   `
 }

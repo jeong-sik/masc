@@ -293,6 +293,7 @@ module Code = struct
     | Runtime_assignment_revision_conflict
     | Runtime_config_not_written
     | Model_settings_refused
+    | Runtime_account_changed
   [@@deriving enumerate]
 
   type diagnostics =
@@ -632,6 +633,7 @@ module Code = struct
     | Runtime_assignment_revision_conflict -> "runtime_assignment_revision_conflict"
     | Runtime_config_not_written -> "runtime_config_not_written"
     | Model_settings_refused -> "model_settings_refused"
+    | Runtime_account_changed -> "runtime_account_changed"
 
   let diagnostics_to_string = function
     | Invalid_memprof_query -> "invalid_memprof_query"
@@ -941,7 +943,7 @@ module Code = struct
     | Observer_instance_changed -> `Conflict
 
   let runtime_config_default_status : runtime_config -> Httpun.Status.t = function
-    | Runtime_assignment_revision_conflict -> `Conflict
+    | Runtime_assignment_revision_conflict | Runtime_account_changed -> `Conflict
     | Runtime_config_not_written -> `Service_unavailable
     | Model_settings_refused -> `Bad_request
 

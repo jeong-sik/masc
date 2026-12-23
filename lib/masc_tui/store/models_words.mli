@@ -31,12 +31,15 @@ val job : string -> named
 
 val seat : media_seat -> named
 
+val billing : billing -> Say.t
+
 val owner : Wire_models_write.owner -> Say.t
 (** A list of steps, as a sentence names it. *)
 
 val step_of : Wire_models_write.owner -> int -> Say.t
 (** A step of the list, counted from 0. *)
 
+val lone_step : Wire_models_write.lone_step -> Say.t
 val place : Wire_models_answer.place -> Say.t option
 
 val places : ?most:int -> Say.t list -> Say.t
@@ -50,6 +53,13 @@ val account : Wire_models.t -> string -> string
 
 val account_named : Wire_models.t -> string -> (service * account) option
 (** An account by its id, and the service it is of. *)
+
+val scope_of : Wire_models.t -> string -> string option
+(** {!Wire_models.account.scope_id} of the account with this id. *)
+
+val account_of : Wire_models.t -> string -> Say.t
+(** An account with its service, as it is said where neither stands beside it.
+    A label that names the service already says enough. *)
 
 val joined : string list -> string
 (** Quoted and next to each other. *)

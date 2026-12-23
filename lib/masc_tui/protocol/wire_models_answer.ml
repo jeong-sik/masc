@@ -4,6 +4,15 @@ open Json_decode_fields
 
 type place = { owner : owner option; step : int option }
 type named = Order_name | Account_name | Model_name of { service : string }
+type places = { orders : string list; jobs : string list; seats : media_seat list }
+
+let owners { orders; jobs; seats } =
+  List.concat
+    [
+      List.map (fun name -> In_order name) orders;
+      List.map (fun name -> In_job name) jobs;
+      List.map (fun seat -> In_seat seat) seats;
+    ]
 
 type refusal =
   | Unknown_service of { place : place; service : string }
@@ -30,18 +39,25 @@ type refusal =
     }
   | Order_exists of { order : string }
   | Order_absent of { order : string }
-  | Model_in_use of {
-      service : string;
-      model : string;
-      orders : string list;
-      jobs : string list;
-      seats : media_seat list;
-    }
+  | Model_in_use of { service : string; model : string; places : places }
   | Differs_only_in_case of { named : named; name : string; known : string }
-  | Invalid of { path : string; message : string }
+  | Already_connected of { account : string }
+  | Login_not_finished
+  | Not_on_this_computer of { missing : string }
+  | Not_a_key
+  | Key_refused
+  | Not_a_model_server of { detail : string }
+  | Invalid of { message : string }
+
+type connected = { account : string; places : places }
 
 type answer =
-  | Saved of { revision : string; undo : undo option; warnings : string list }
+  | Saved of {
+      revision : string;
+      undo : undo option;
+      warnings : string list;
+      connected : connected option;
+    }
   | Refused of refusal list
   | Revision_conflict
 
@@ -69,6 +85,17 @@ let place json =
         Error "a refusal names more than one of order, job and seat"
   in
   Ok { owner; step }
+
+let places json =
+  let* orders = require_string_list json "orders" in
+  let* jobs = require_string_list json "jobs" in
+  let* tokens = require_string_list json "seats" in
+  let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
+  Ok { orders; jobs; seats }
+
+let efforts json key =
+  let* tokens = require_string_list json key in
+  decode_list key (token_of ~field:key effort_of_token) tokens
 
 (* The step that is refused, and what it calls. *)
 let called json =
@@ -99,10 +126,7 @@ let refusal json =
       Ok (Unknown_window { place; service; model })
   | "effort_not_taken" ->
       let* place = place json in
-      let* tokens = require_string_list json "takes" in
-      let* takes =
-        decode_list "takes" (token_of ~field:"takes" effort_of_token) tokens
-      in
+      let* takes = efforts json "takes" in
       Ok (Effort_not_taken { place; takes })
   | "window_too_small" ->
       let* place = place json in
@@ -160,20 +184,28 @@ let refusal json =
   | "model_in_use" ->
       let* service = required_string_field json "service" in
       let* model = required_string_field json "model" in
-      let* orders = require_string_list json "orders" in
-      let* jobs = require_string_list json "jobs" in
-      let* tokens = require_string_list json "seats" in
-      let* seats = decode_list "seats" (token_of ~field:"seats" seat_of_token) tokens in
-      Ok (Model_in_use { service; model; orders; jobs; seats })
+      let* places = places json in
+      Ok (Model_in_use { service; model; places })
   | "differs_only_in_case" ->
       let* named = named json in
       let* name = required_string_field json "name" in
       let* known = required_string_field json "known" in
       Ok (Differs_only_in_case { named; name; known })
+  | "already_connected" ->
+      let* account = required_string_field json "account" in
+      Ok (Already_connected { account })
+  | "login_not_finished" -> Ok Login_not_finished
+  | "not_on_this_computer" ->
+      let* missing = required_string_field json "missing" in
+      Ok (Not_on_this_computer { missing })
+  | "not_a_key" -> Ok Not_a_key
+  | "key_refused" -> Ok Key_refused
+  | "not_a_model_server" ->
+      let* detail = required_string_field json "detail" in
+      Ok (Not_a_model_server { detail })
   | "invalid" ->
-      let* path = required_string_field json "path" in
       let* message = required_string_field json "message" in
-      Ok (Invalid { path; message })
+      Ok (Invalid { message })
   | other -> Error (Printf.sprintf "refusals: unknown code %S" other)
 
 let renumber number refusal =
@@ -196,7 +228,9 @@ let renumber number refusal =
   (* A seat has one step, and no number. *)
   | ( Reads_no_images _ | Makes_no_images _ | Count_missing _ | Deadline_missing _
     | Limit_missing _ | Accounts_undecided _ | Order_in_use _ | Order_exists _
-    | Order_absent _ | Model_in_use _ | Differs_only_in_case _ | Invalid _ ) as refusal ->
+    | Order_absent _ | Model_in_use _ | Differs_only_in_case _ | Already_connected _
+    | Login_not_finished | Not_on_this_computer _ | Not_a_key | Key_refused
+    | Not_a_model_server _ | Invalid _ ) as refusal ->
       refusal
 
 let undo json =
@@ -207,11 +241,29 @@ let undo json =
       let* changes = required_list_field json "undo" in
       Ok (Some (undo_of_answer changes))
 
-let decode_saved json =
+let account json =
+  let* account = required_string_field json "account" in
+  let* places = places json in
+  Ok { account; places }
+
+let connected changes json =
+  match changes with
+  | Edit _ | Undo _ -> Ok None
+  | Connect { along = []; _ } -> Result.map Option.some (account json)
+  | Connect { along = _ :: _; _ } -> (
+      let* items = required_list_field json "accounts" in
+      let* accounts = decode_list "accounts" account items in
+      match accounts with
+      | [ account ] -> Ok (Some account)
+      | [] | _ :: _ :: _ ->
+          Error (Printf.sprintf "accounts: %d instead of one" (List.length accounts)))
+
+let decode_saved changes json =
   let* revision = required_string_field json "revision" in
   let* undo = undo json in
   let* warnings = require_string_list json "warnings" in
-  Ok (Saved { revision; undo; warnings })
+  let* connected = connected changes json in
+  Ok (Saved { revision; undo; warnings; connected })
 
 let decode_declined json =
   let* code = required_string_field json "code" in

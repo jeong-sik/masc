@@ -554,19 +554,42 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
    | `e` | Replace this model everywhere it is used |
-   | `d` | Take the model out, or remove the order |
+   | `d` | Take the model or the account out, or remove the order |
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |
+   | `a` | Connect an account |
+   | `l` | Sign in to the account again, or see the command that does it, or replace its key |
+   | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
    Models, Keepers and orders are picked from a list, and typing narrows it.
    A change is saved at once. When one is refused, the list it was chosen in
    opens again with the reason. If somebody else saved first, the screen reads
    the new settings and offers the same change again. While a list or a field is
-   open, what you paste goes into it or nowhere. Press `@` to connect an account
-   or to sign in again. The screen reads `Query.modelSettings` and writes
-   `POST /api/v1/runtime/models`, both for operators only.
+   open, what you paste goes into it or nowhere. When the list of models misses
+   one, its line `Find more on …` asks the server of that account which models it
+   has. For a model nobody describes, the window asks how large its context is,
+   and lets you say whether it reads images.
+
+   `a` lists what can be connected: first the logins, keys and model servers
+   that are on this computer already, which `Enter` connects, and then every
+   service. A client's login opens in the window, or the window names the
+   command that signs in. A key is pasted there. When nothing comes of it, the
+   window says why and still holds what you wrote. While no Keeper is answered
+   yet, the first account makes the first order too, and every Keeper goes by it.
+   Later, when no order would call the new account, the window asks where to put
+   it. The new account is asked for one short answer right away. The window says
+   what came of it and what calls the account now, and `u` takes the connection
+   back. When steps call nothing but an account you take out, the window lists
+   them, and `y` takes them out with it. A login that was made here stays on this
+   computer when its account is taken out: `a` lists it again, and `Ctrl+D` on it
+   removes it.
+
+   The screen reads `Query.modelSettings` and `Query.modelConnections`, and
+   writes under `/api/v1/runtime/models`. A login goes to
+   `/api/v1/setup/host-accounts/login`, and another key for an account to
+   `/api/v1/setup/credential`. All of it is for operators only.
 
    | Before | Now |
    |---|---|

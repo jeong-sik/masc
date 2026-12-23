@@ -9,10 +9,13 @@
 import { DEFAULT_GET_TIMEOUT_MS } from '../../../config/constants'
 import { cancelSetupLogin, sendSetupLoginInput, setupLoginBasePath, type SetupLoginInputPayload } from '../../../core/setup-login-stream'
 import { apiGet } from '../../../core/transport'
+import { resolveCopy } from '../../../lib/copy'
 import { isRecord } from '../../../lib/type-guards'
 import { postStream, type StreamOptions } from './post-stream'
+import { OVERTAKEN } from './the-account-shown'
 
-export type SignInFor = { readonly service: string } | { readonly account: string }
+/** `scopeId` is what the settings on the screen say of the account. */
+export type SignInFor = { readonly service: string } | { readonly account: string; readonly scopeId: string | null }
 
 export type SignInEvent =
   /** The login is going on. `id` is what takes a line, ends it, and connects an account once it is done. */
@@ -118,7 +121,9 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   // A proxy can hold the closed stream open, so the server is told as well.
   const cancel = () => { if (running !== null) void cancelSetupLogin(running, 'host') }
   options.signal.addEventListener('abort', cancel, { once: true })
-  const body = 'service' in who ? { service: who.service } : { integration_id: who.account }
+  const body = 'service' in who
+    ? { service: who.service }
+    : { integration_id: who.account, ...(who.scopeId !== null && { expected_scope_id: who.scopeId }) }
   const stream = await postStream(`${setupLoginBasePath('host')}?auth_hints=1`, body, {
     ...options,
     onEvent: (name, data) => {
@@ -136,7 +141,10 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   options.signal.removeEventListener('abort', cancel)
   if (end !== null) return end
   if (stream.kind === 'stopped') return stream
-  if (running === null) return { kind: 'failed', message: stream.kind === 'turned_down' ? stream.message : '' }
+  if (running === null) {
+    if (stream.kind !== 'turned_down') return { kind: 'failed', message: '' }
+    return { kind: 'failed', message: stream.code === 'runtime_account_changed' ? resolveCopy(OVERTAKEN) : stream.message }
+  }
   const said = await recordOf(running, options)
   return options.signal.aborted ? { kind: 'stopped' } : said ?? { kind: 'unheard' }
 }

@@ -116,13 +116,22 @@ type account = {
   enabled : bool;
   billing : billing;
   login : string option;
+  login_command : string option;
+      (** What a person types at a terminal of the server's computer to sign in
+          again. [None] when the server opens the login itself, and when the
+          account has none: it spends a key, or is a server at an address. *)
   same_login_as : string list;
+  scope_id : string option;
+      (** Which login of a client it is, as an id. A login is sent with it, which the
+          server refuses when the account has another one by then. *)
   standing : Wire_runtime_standing.t option;
   refused_at : float option;
       (** When it last refused, while it refuses every call. [None] when only its
           key is missing. *)
   usage : usage list;
   max_concurrent : int option;
+  lists_models : bool;
+      (** Its server can be asked which models it has. *)
 }
 
 type offer = {
@@ -147,6 +156,9 @@ type service = {
   undecided : bool;
       (** Two or more accounts are on and nobody said which goes first. *)
   offers : offer list;
+  unknown_model_efforts : effort list option;
+      (** What the [efforts] of an offer say, of a model that neither the offers
+          nor the server of an account name. *)
 }
 
 type keeper_position = {

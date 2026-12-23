@@ -37,6 +37,17 @@ val post_raw_for : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> body
 
 val post_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:String.t -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
 
+val post_with_refusals :
+  wait:Cmd.post_wait ->
+  Executor_state.t ->
+  path:string ->
+  body:Yojson.Safe.t ->
+  decode:(Yojson.Safe.t -> ('a, string) result) ->
+  decode_declined:(Yojson.Safe.t -> ('a, string) result) ->
+  ('a, Msg.http_error) result
+(** {!post_and_decode} for a request whose refusal is an answer: the body of a
+    declined one says what was wrong. *)
+
 val post_mcp_and_decode : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> method_:string -> tool_name:string option -> path:string -> body:Yojson.Safe.t -> decode:(Yojson.Safe.t -> ('a, string) result) -> ('a, Masc_tui_store.Msg.http_error) result
 
 val post_ack : wait:Masc_tui_store.Cmd.post_wait -> Executor_state.t -> path:string -> body:Yojson.Safe.t -> (unit, Masc_tui_store.Msg.http_error) result

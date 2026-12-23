@@ -280,6 +280,10 @@ optional `terminal_size`. The row the id names decides the account:
   server, and its login is refused.
 - An operator's login through a client row of the setup inventory (`codex`,
   `claude-code`), which no provider declares, makes a new account home.
+- An operator's login through a declared provider also needs
+  `expected_scope_id`, the `scopeId` that `Query.modelSettings` gives of the
+  account. When the file has another login there by now, or the request says
+  none, nothing starts and the answer is 409 `runtime_account_changed`.
 - A login of an ACP client signs in to the one account its host store keeps.
 - A person's login always makes a new account.
 

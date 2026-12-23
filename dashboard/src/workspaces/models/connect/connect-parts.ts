@@ -10,6 +10,7 @@ import { useModels } from '../models-view'
 import { accountName, say, UNHEARD } from '../words'
 import { connectRefusalWords } from './connect-refusals'
 import type { Act, Phase, RowOutcome, Undone } from './row-state'
+import { OVERTAKEN } from './the-account-shown'
 
 export interface PressProps {
   readonly look?: 'primary' | 'ghost' | 'quiet'
@@ -140,7 +141,7 @@ function reasonsOf(why: Undone, settings: ModelSettings): readonly string[] {
     case 'refused':
       return [...new Set(why.refusals.map((refusal) => connectRefusalWords(refusal, settings)))]
     case 'overtaken':
-      return [say('그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 하려면 다시 누르세요.', 'Somebody changed this meanwhile. Press again to do it anyway.')]
+      return [resolveCopy(OVERTAKEN)]
     case 'gone':
       return [why.says ? resolveCopy(why.says) : say('그 사이에 없어졌습니다.', 'It is not there any more.')]
     case 'failed':

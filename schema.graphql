@@ -5379,6 +5379,7 @@ type ModelAccount {
   login: String
   loginCommand: String
   sameLoginAs: [String!]!
+  scopeId: String
   standing: RuntimeStanding
   accountFactNotedAt: Float
   usage: [ModelUsage!]!

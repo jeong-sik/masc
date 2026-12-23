@@ -276,6 +276,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "loginCommand" string (fun (account : Accounts.account) -> account.login_command)
         ; field "sameLoginAs" (all string) (fun (account : Accounts.account) ->
             account.same_login_as)
+        ; field "scopeId" string (fun (account : Accounts.account) -> account.scope_id)
         ; field "standing" standing (fun (account : Accounts.account) -> account.standing)
         ; field "accountFactNotedAt" float (fun (account : Accounts.account) ->
             account.account_fact_noted_at)

@@ -53,6 +53,8 @@ type t = {
   stream_epoch : Epoch.t Atomic.t;
   owned_server : Masc_server_lifecycle.owned_server option Atomic.t;
   active_memory_diagram_cancel : bool Atomic.t option Atomic.t;
+  models_stream_stop : unit Eio.Promise.u option Atomic.t;
+      (** Hangs up on the stream the Models screen follows. *)
   mcp_tools_list_in_flight : bool Atomic.t;
   skill_reads : Skill_reads.t;
   sse_hub : Sse_hub.t;

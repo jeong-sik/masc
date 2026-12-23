@@ -9,7 +9,7 @@ export type StreamEnd =
   /** `signal` was aborted, or the session is another one now. */
   | { readonly kind: 'stopped' }
   /** The server did not begin. */
-  | { readonly kind: 'turned_down'; readonly message: string }
+  | { readonly kind: 'turned_down'; readonly message: string; readonly code: string | null }
   /** The connection broke, before the first event or after it. */
   | { readonly kind: 'cut' }
 
@@ -25,6 +25,8 @@ async function errorOf(response: Response): Promise<ApiError> {
   const body: unknown = await response.json().catch(() => null)
   return classifyHttpError(response.status, body)
 }
+
+const turnedDown = ({ message, code }: ApiError): StreamEnd => ({ kind: 'turned_down', message, code })
 
 /** `until` ends the read early: the server has said the last thing, but keeps the stream open. */
 export async function postStream(path: string, body: unknown, { signal, fetchImpl = fetch, onEvent, until }: StreamOptions & {
@@ -52,11 +54,11 @@ export async function postStream(path: string, body: unknown, { signal, fetchImp
       // Another tab has signed in since, and this one still has the token from before. Nothing was begun with it.
       const fresh = error.kind === 'csrf_rejected' ? await refreshSessionCsrf(fetchImpl) : null
       if (stop.signal.aborted) return { kind: 'stopped' }
-      if (fresh === null || fresh === token) return { kind: 'turned_down', message: error.message }
+      if (fresh === null || fresh === token) return turnedDown(error)
       response = await send()
-      if (!response.ok) return { kind: 'turned_down', message: (await errorOf(response)).message }
+      if (!response.ok) return turnedDown(await errorOf(response))
     }
-    if (!isSseResponse(response)) return { kind: 'turned_down', message: '' }
+    if (!isSseResponse(response)) return { kind: 'turned_down', message: '', code: null }
     await readSse(response.body, (name, data) => {
       if (isEpochCurrent(epoch)) onEvent(name, data)
     }, { signal: stop.signal, idleTimeoutMs: IDLE_MS, ...(until && { until }) })

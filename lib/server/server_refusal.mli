@@ -294,6 +294,9 @@ module Code : sig
     | Model_settings_refused
         (** A change of the model settings cannot stand. [refusals] lists each
             place at fault, and nothing was written. *)
+    | Runtime_account_changed
+        (** The file has another login for the account than the one somebody meant
+            to sign in to. Nothing was started. *)
 
   type diagnostics =
     | Invalid_memprof_query

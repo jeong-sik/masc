@@ -1,39 +1,9 @@
 open Wire_models
+open Wire_models_reader
 module G = Model_settings_graphql_t
 module Standing = Wire_runtime_standing
 
 let ( let* ) = Result.bind
-
-let named table token =
-  List.find_map
-    (fun (value, name) -> if String.equal name token then Some value else None)
-    table
-
-let unknown path token = Error (Printf.sprintf "%s: unknown value %S" path token)
-
-(* A value of a closed set, or an error naming the field it came from. *)
-let closed table path token =
-  match named table token with
-  | Some value -> Ok value
-  | None -> unknown path token
-
-let effort path token =
-  match effort_of_token token with
-  | Some effort -> Ok effort
-  | None -> unknown path token
-
-let optional decode = function
-  | None -> Ok None
-  | Some value -> Result.map Option.some (decode value)
-
-let each path decode items =
-  let rec go index acc = function
-    | [] -> Ok (List.rev acc)
-    | item :: rest ->
-        let* value = decode (Printf.sprintf "%s[%d]" path index) item in
-        go (index + 1) (value :: acc) rest
-  in
-  go 0 [] items
 
 let standing_states =
   [
@@ -151,11 +121,8 @@ let usage path (u : G.usage) : (usage, string) result =
       observed_at = u.observed_at;
     }
 
-let billings =
-  [ (Subscription, "SUBSCRIPTION"); (Api_key, "API_KEY"); (Local, "LOCAL") ]
-
 let account path (a : G.account) : (account, string) result =
-  let* billing = closed billings (path ^ ".billing") a.billing in
+  let* billing = billing (path ^ ".billing") a.billing in
   let* standing = optional (standing (path ^ ".standing")) a.standing in
   let* usage = each (path ^ ".usage") usage a.usage in
   Ok
@@ -166,27 +133,14 @@ let account path (a : G.account) : (account, string) result =
       enabled = a.enabled;
       billing;
       login = a.login;
+      login_command = a.login_command;
       same_login_as = a.same_login_as;
+      scope_id = a.scope_id;
       standing;
       refused_at = a.account_fact_noted_at;
       usage;
       max_concurrent = a.max_concurrent;
-    }
-
-let offer path (o : G.offer) : (offer, string) result =
-  let* efforts =
-    optional (each (path ^ ".efforts") effort) o.efforts
-  in
-  Ok
-    {
-      model = o.model;
-      window = o.window;
-      efforts;
-      thinking_switch = o.thinking_switch;
-      takes_tools = o.takes_tools;
-      takes_images = o.takes_images;
-      makes_images = o.makes_images;
-      described = o.described;
+      lists_models = a.lists_models;
     }
 
 let service path (s : G.service) : (service, string) result =
@@ -196,6 +150,9 @@ let service path (s : G.service) : (service, string) result =
   in
   let* accounts = each (path ^ ".accounts") account s.accounts in
   let* offers = each (path ^ ".offers") offer s.offers in
+  let* unknown_model_efforts =
+    optional (each (path ^ ".unknownModelEfforts") effort) s.unknown_model_efforts
+  in
   Ok
     {
       name = s.name;
@@ -205,6 +162,7 @@ let service path (s : G.service) : (service, string) result =
       accounts;
       undecided = s.undecided;
       offers;
+      unknown_model_efforts;
     }
 
 let skip path (s : G.skip) : (skip, string) result =

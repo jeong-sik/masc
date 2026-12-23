@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
 import { afterEach, expect, it, vi } from 'vitest'
+import { resolveCopy } from '../../../lib/copy'
 import { readSignInEvent, signIn, type SignInEvent } from './sign-in'
+import { OVERTAKEN } from './the-account-shown'
 
 const frames = (...events: readonly (readonly [string, unknown])[]) =>
   events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join('')
@@ -45,13 +47,20 @@ it('ends with the login the account is connected by, or with the reason it did n
   const run = (text: string) => {
     const seen: SignInEvent[] = []
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(text, { headers: { 'Content-Type': 'text/event-stream' } }))
-    return signIn({ account: 'a' }, { signal: new AbortController().signal, fetchImpl, onEvent: (event) => seen.push(event) }).then((end) => ({ end, seen }))
+    return signIn({ account: 'a', scopeId: null }, { signal: new AbortController().signal, fetchImpl, onEvent: (event) => seen.push(event) }).then((end) => ({ end, seen }))
   }
 
   const done = await run(frames(['started', { login_id: 'l1' }], ['device_code', { code: 'AB-12' }], ['input_ready', {}], ['complete', { login_id: 'l1' }]))
   expect(done).toEqual({ end: { kind: 'done', id: 'l1' }, seen: [{ kind: 'started', id: 'l1' }, { kind: 'code', code: 'AB-12' }, { kind: 'delivered' }] })
   expect((await run(frames(['started', { login_id: 'l1' }], ['error', { message: 'cancelled there' }]))).end).toEqual({ kind: 'failed', message: 'cancelled there' })
   expect((await run('')).end).toEqual({ kind: 'failed', message: '' })
+})
+
+it('says which login of the account it is for, and why the server refused another one', async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ error: 'for the log', code: 'runtime_account_changed' }, { status: 409 }))
+  const end = await signIn({ account: 'a', scopeId: 's1' }, { signal: new AbortController().signal, fetchImpl, onEvent: () => {} })
+  expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ integration_id: 'a', expected_scope_id: 's1' })
+  expect(end).toEqual({ kind: 'failed', message: resolveCopy(OVERTAKEN) })
 })
 
 it('asks the server how a login ended when the connection was cut before it said so', async () => {

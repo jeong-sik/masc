@@ -22,8 +22,9 @@ import { IDLE, questionOf, type Act, type Check, type RowAccount, type RowOutcom
 import type { LoginInput, sayTo, signIn, SignInEnd, SignInFor } from './sign-in'
 import { serviceOfAccount, stepToAsk } from './step-to-ask'
 import { namedInstead, takingOut } from './take-out'
+import { scopeOf } from './the-account-shown'
 
-export interface FlowServer extends Pick<LineServer, 'stored' | 'save'> {
+export interface FlowServer extends Pick<LineServer, 'stored' | 'reread' | 'save'> {
   /** What every change of the screen goes out on. Once something was saved on it, the settings have been read again. */
   readonly line: Pick<SaveLine, 'save' | 'sendUndrawn'>
   readonly connect: typeof connectAccount
@@ -60,7 +61,8 @@ export interface ConnectFlow {
   /** Asks an account that is here whether it answers. */
   ask(row: string, account: string): Promise<void>
   /** Another key for an account that is here, and then whether it answers. */
-  replaceKey(row: string, account: string, key: string): Promise<void>
+  /** `false` when it was not replaced. The key is not sent again by itself. */
+  replaceKey(row: string, account: string, key: string): Promise<boolean>
   /** Puts a model of the account into an order. */
   place(row: string, plan: PlacePlan): Promise<void>
   /** Takes the account out again. `agreed` are the steps that go with it, as the person has them on the screen. */
@@ -220,7 +222,9 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     async signInAgain(row, name) {
       const account = inHand(row, name)
       const attempt = begin(row, { phase: { kind: 'signing_in', login: STARTING } })
-      const end = await runLogin(row, { account: name }, attempt)
+      const end = await runLogin(row, { account: name, scopeId: scopeOf(await server.stored(), name) }, attempt)
+      // It can have been refused because the settings are other ones by now.
+      if (end.kind === 'failed') await server.reread()
       if (end.kind === 'done' || end.kind === 'unheard') await ask(attempt, account)
     },
     async say(row, input) {
@@ -242,15 +246,20 @@ export function createConnectFlow(server: FlowServer, { onChanged, onFailed, onM
     async replaceKey(row, name, key) {
       const account = inHand(row, name)
       const attempt = begin(row, { phase: { kind: 'busy', act: 'replace_key' } })
-      let sentOn = ''
-      const done = await server.line.sendUndrawn<'replaced' | 'unheard', never>(({ revision }) => {
-        sentOn = revision
+      const shown = await server.stored()
+      const done = await server.line.sendUndrawn<'replaced' | 'unheard', 'overtaken'>(async ({ revision }) => {
+        // The account can have another address in newer settings, and a key that went there is not taken back.
+        if (revision !== shown?.revision) return { kind: 'refused', refusals: ['overtaken'] }
         return server.replaceKey(revision, name, key)
-      }, (now) => (now.revision === sentOn ? null : 'unheard'))
-      if (done.kind !== 'done') return fail(row, attempt, 'replace_key', done)
+      }, (now) => (now.revision === shown?.revision ? null : 'unheard'))
+      if (done.kind !== 'done') {
+        fail(row, attempt, 'replace_key', done.kind === 'refused' ? { kind: 'overtaken', held: {} } : done)
+        return false
+      }
       // The settings have moved on, which they do for a key as for anything else.
       if (done.value === 'unheard') tell(row, attempt, { kind: 'unheard', act: 'replace_key' })
       await ask(attempt, account)
+      return true
     },
     async place(row, plan) {
       const { account, outcome: told } = stateOf(row)

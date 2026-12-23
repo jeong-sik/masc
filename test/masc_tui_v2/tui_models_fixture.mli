@@ -17,3 +17,15 @@ val undecided : Wire_models.t
 
 val blank : Wire_models.t
 (** Nothing is connected and no order is made. *)
+
+(** {1 Connecting an account} *)
+
+val connections : Wire_model_connections.t
+(** What there is to connect. On this computer are a Codex login no account is
+    on, the login of an account that is connected, the key of a service no order
+    calls, and a model server. Grok Build is not installed. *)
+
+val with_account : service:string -> string -> Wire_models.t -> Wire_models.t
+(** The settings once this account of the service is connected, as revision
+    [r2]: each step that calls whichever account of the service answers calls it
+    too. *)

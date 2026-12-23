@@ -165,7 +165,7 @@ export function RowResult({ flow, row, state, account, label, connectable }: Row
       ${isReplacing
         ? html`<${KeyForm}
             outcome=${outcome} isWaiting=${isWaiting} page=${connectable?.page ?? null}
-            press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
+            press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => flow.replaceKey(row, name, key)}
           />`
         : html`<${OutcomeLines} outcome=${named ? null : outcome} />`}
       ${staying !== null && html`<p className="mdl-hint">${say(

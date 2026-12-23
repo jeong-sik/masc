@@ -6,24 +6,8 @@ open Board_types
 type row = reaction
 
 type read =
-  | Complete of {
-      observation : reactions_source_observation;
-      rows : row list;
-      diagnostics : reactions_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Partial of {
-      observation : reactions_source_observation;
-      rows : row list;
-      errors : reactions_row_error list;
-      diagnostics : reactions_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Unavailable of {
-      failure : reactions_source_failure;
-      diagnostics : reactions_source_diagnostic list;
-      seen : Source_file.seen;
-    }
+  (reactions_source_observation, row, reactions_row_error,
+   reactions_source_diagnostic, reactions_source_failure) Board_source_read.t
 
 val read : store -> read
 val publish_read : store -> read -> unit

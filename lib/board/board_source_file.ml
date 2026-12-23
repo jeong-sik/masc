@@ -177,3 +177,31 @@ let refusal_for cause ~seen =
   match cause with
   | Lasts_while_unchanged -> Read_again_once_changed seen
   | May_end_unchanged -> Read_again
+
+(* A prewrite nonregular obstruction cannot authorize a write. Retain the old
+   expectation so an applied deletion can retry after the original file is
+   restored: Fs must still compare its exact identity and bytes. A real read
+   failure of the source remains a refusal. *)
+let rec contradicts_observation = function
+  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _
+  | Transaction_path_binding_changed _ | Incomplete_transaction_tail _
+  | Ambiguous_transaction_file_identity _ -> true
+  | Transaction_settlement_failed { primary = Transaction_failed error; _ } ->
+    contradicts_observation error
+  | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
+  | Unexpected_transaction_file_kind _ | Invalid_transaction_suffix | Private_jsonl_operation_failed _
+  | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
+  | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
+  | Transaction_append_failed _ -> false
+
+let rec contradicts_or_obstructs_observation = function
+  | Fs_compat.Unexpected_transaction_file_kind _ -> true
+  | Transaction_settlement_failed { primary = Transaction_failed error; _ } ->
+    contradicts_or_obstructs_observation error
+  | ( Cursor_mismatch _ | Transaction_content_changed _ | Transaction_path_binding_changed _
+    | Incomplete_transaction_tail _ | Ambiguous_transaction_file_identity _
+    | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
+    | Invalid_transaction_suffix | Private_jsonl_operation_failed _
+    | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
+    | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
+    | Transaction_append_failed _ ) as error -> contradicts_observation error

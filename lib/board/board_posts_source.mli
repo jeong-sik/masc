@@ -96,6 +96,11 @@ val reserved_transaction :
   (exn * Printexc.raw_backtrace) option
 val definitely_not_written : Fs_compat.private_jsonl_transaction_error -> bool
 
+val settle_reserved :
+  (exn * Printexc.raw_backtrace) option -> ('a, board_error) result -> ('a, board_error) result
+(** The result, unless a reserved cause was found among its diagnostics: then
+    that leaves as [Reserved_settlement] with whether the result was one. *)
+
 val propagate_reserved : exn -> Printexc.raw_backtrace -> unit
 val defer_reserved :
   result:(unit, board_error) result -> exn -> Printexc.raw_backtrace -> unit

@@ -37,10 +37,7 @@ let check store ~io ~workspace ~path ~snapshot ~observe_refusal ~refusal =
       Board_posts_source.reserved_exception);
     unavailable
   | Ok () ->
-    let guard = match io with
-      | None -> Fs_compat.with_private_jsonl_snapshot_guard_result
-      | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io in
-    match guard path ~expected:snapshot ~f:ignore with
+    match Board_source_io.guard io path ~expected:snapshot ~f:ignore with
     | Guard_executed { cleanup_failures = []; _ } -> Ok false
     | Guard_executed { cleanup_failures; _ } ->
       List.iter (fun failure -> defer (Board_posts_source.reserved_transaction

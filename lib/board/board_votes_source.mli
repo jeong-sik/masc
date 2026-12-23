@@ -6,24 +6,8 @@ open Board_types
 type row = Board_vote_key.t * vote_direction * float
 
 type read =
-  | Complete of {
-      observation : votes_source_observation;
-      rows : row list;
-      diagnostics : votes_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Partial of {
-      observation : votes_source_observation;
-      rows : row list;
-      errors : votes_row_error list;
-      diagnostics : votes_source_diagnostic list;
-      entries : Source_file.entries;
-    }
-  | Unavailable of {
-      failure : votes_source_failure;
-      diagnostics : votes_source_diagnostic list;
-      seen : Source_file.seen;
-    }
+  (votes_source_observation, row, votes_row_error,
+   votes_source_diagnostic, votes_source_failure) Board_source_read.t
 
 val read : store -> read
 val publish_read : store -> read -> unit

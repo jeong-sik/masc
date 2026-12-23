@@ -55,15 +55,13 @@ let capture store ~reader ~(target : reaction_target) =
     | Some _ -> unavailable ()
 
 let revalidate store admission =
-  try
+  Board_source_workspace.protected (fun () ->
     let* () = Board_workspace_binding.revalidate store.workspace_binding
         admission.parent.workspace_observation in
     match admission.comment with
     | None -> Ok ()
     | Some comment -> Board_workspace_binding.revalidate store.workspace_binding
-        comment.workspace_observation
-  with exception_ -> Error (Board_workspace_binding.Raised {
-    exception_; backtrace = Printexc.get_raw_backtrace () })
+        comment.workspace_observation)
 
 type dependency = Parent_posts | Parent_comments
 type refusal = {
@@ -75,21 +73,17 @@ type 'a guarded =
   | Refused of refusal
   | Executed of { value : 'a; cleanup_failures : Fs_compat.private_jsonl_guard_failure list }
 
-let with_guard io path ~expected ~f = match io with
-  | None -> Fs_compat.with_private_jsonl_snapshot_guard_result path ~expected ~f
-  | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io path ~expected ~f
-
 let guard admission ~posts_io ~comments_io ~f =
   let parent = admission.parent in
   match admission.comment with
   | None ->
-    (match with_guard posts_io parent.source_path ~expected:parent.snapshot ~f with
+    (match Board_source_io.guard posts_io parent.source_path ~expected:parent.snapshot ~f with
      | Fs_compat.Guard_refused failure -> Refused {
          dependency = Parent_posts; failure; cleanup_failures = [] }
      | Fs_compat.Guard_executed { value; cleanup_failures } -> Executed { value; cleanup_failures })
   | Some comment ->
-    match with_guard posts_io parent.source_path ~expected:parent.snapshot ~f:(fun () ->
-      with_guard comments_io comment.source_path ~expected:comment.snapshot ~f) with
+    match Board_source_io.guard posts_io parent.source_path ~expected:parent.snapshot ~f:(fun () ->
+      Board_source_io.guard comments_io comment.source_path ~expected:comment.snapshot ~f) with
     | Fs_compat.Guard_refused failure -> Refused {
         dependency = Parent_posts; failure; cleanup_failures = [] }
     | Fs_compat.Guard_executed { value = Fs_compat.Guard_refused failure; cleanup_failures } ->

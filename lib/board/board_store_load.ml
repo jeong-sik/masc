@@ -111,19 +111,19 @@ let load_votes_under_persistence store =
       try
         with_lock store (fun () ->
           match outcome with
-          | Source.Complete { rows; _ } ->
+          | Board_source_read.Complete { rows; _ } ->
             Hashtbl.clear store.vote_log;
             install rows;
             (* More rows than votes: a flip whose earlier row is not gone yet. *)
             if Hashtbl.length store.vote_log < List.length rows then
               Board_core_persist.mark_rewrite store Rewrites.Votes;
             recalculate_vote_counts store
-          | Source.Partial { rows; _ } ->
+          | Board_source_read.Partial { rows; _ } ->
             (* The posts' and comments' own rows do not follow their votes, so
                the rows that could be read say more than they do. *)
             install rows;
             recalculate_vote_counts store
-          | Source.Unavailable _ ->
+          | Board_source_read.Unavailable _ ->
             (* Without a vote to count, a post shows the votes its own row had
                when it was written: none, unless it was edited after them. *)
             ());
@@ -138,8 +138,8 @@ let load_votes_under_persistence store =
       (* Preserve a reserved read/cleanup cause before invoking the logger. *)
       let result = finish outcome in
       let loaded = match outcome with
-        | Source.Complete { rows; _ } | Source.Partial { rows; _ } -> List.length rows
-        | Source.Unavailable _ -> 0 in
+        | Board_source_read.Complete { rows; _ } | Board_source_read.Partial { rows; _ } -> List.length rows
+        | Board_source_read.Unavailable _ -> 0 in
       Board_votes_json.log_loaded ~noun:"vote entries" ~loaded ~path
         ~elapsed:(Time_compat.now () -. t0) (Result.map (fun _ -> ()) result);
       result
@@ -167,9 +167,9 @@ let load_reactions_under_persistence store =
     let outcome =
       try Board_core_persist.with_lock store (fun () ->
         (match outcome with
-         | Source.Complete { rows; _ } -> Hashtbl.clear store.reactions; add_rows rows
-         | Source.Partial { rows; _ } -> add_rows rows
-         | Source.Unavailable _ -> ());
+         | Board_source_read.Complete { rows; _ } -> Hashtbl.clear store.reactions; add_rows rows
+         | Board_source_read.Partial { rows; _ } -> add_rows rows
+         | Board_source_read.Unavailable _ -> ());
         Source.publish_read store outcome;
         outcome)
       with exception_ -> Source.fail_read store outcome exception_ (Printexc.get_raw_backtrace ()) in
@@ -178,8 +178,8 @@ let load_reactions_under_persistence store =
     try
       let result = finish outcome in
       let loaded = match outcome with
-        | Source.Complete { rows; _ } | Source.Partial { rows; _ } -> List.length rows
-        | Source.Unavailable _ -> 0 in
+        | Board_source_read.Complete { rows; _ } | Board_source_read.Partial { rows; _ } -> List.length rows
+        | Board_source_read.Unavailable _ -> 0 in
       Board_votes_json.log_loaded ~noun:"reactions" ~loaded ~path
         ~elapsed:(Time_compat.now () -. t0) (Result.map (fun _ -> ()) result);
       result

@@ -117,48 +117,18 @@ let finish_write outcome =
   let result = match outcome with
     | Written { value; _ } -> Ok value
     | Not_written { failure; _ } | Unknown { failure; _ } -> Error (failure_to_board_error failure) in
-  Option.iter (fun (exception_, backtrace) ->
-    Board_posts_source.defer_reserved ~result:(Result.map (fun _ -> ()) result) exception_ backtrace)
-    (reserved_diagnostics (write_diagnostics outcome));
-  result
+  Board_posts_source.settle_reserved (reserved_diagnostics (write_diagnostics outcome)) result
 
 let finish_read outcome =
   let result = match outcome with
     | Complete _ -> Ok ()
     | Partial { errors; _ } -> Error (failure_to_board_error (Comments_rows_rejected errors))
     | Unavailable { failure; _ } | Display_only { failure; _ } -> Error (failure_to_board_error failure) in
-  Option.iter (fun (exception_, backtrace) ->
-    Board_posts_source.defer_reserved ~result exception_ backtrace)
-    (reserved_diagnostics (read_diagnostics outcome));
-  result
-
-let observe_workspace store =
-  try Board_paths.observe_workspace store with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
+  Board_posts_source.settle_reserved (reserved_diagnostics (read_diagnostics outcome)) result
 
 let revalidate store (observation : comments_source_observation) =
-  try Board_workspace_binding.revalidate store.workspace_binding observation.workspace_observation
-  with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-
-let finish_workspace store before =
-  if Board_workspace_binding.workspace_directory_missing before then
-    (match observe_workspace store with
-     | Error _ as error -> error
-     | Ok after when Board_workspace_binding.workspace_directory_missing after ->
-       Error (Board_workspace_binding.Workspace_directory_changed (Board_paths.workspace_masc_dir store))
-     | Ok after -> Ok after)
-  else Result.map (fun () -> before)
-    (Board_workspace_binding.revalidate store.workspace_binding before)
-
-let read_file store path = match store.comments_source_io with
-  | None -> Fs_compat.read_private_jsonl_durable_locked_result path ~after:None
-  | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io path ~after:None
-
-let rewrite_file store path ~expected bytes = match store.comments_source_io with
-  | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result path ~expected bytes
-  | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-      ~io ~before_sync_rewrite_parent:io.before_sync_parent path ~expected bytes
+  Board_source_workspace.protected (fun () ->
+    Board_workspace_binding.revalidate store.workspace_binding observation.workspace_observation)
 
 let missing_allowed store = match history store.comments_source with
   | No_comments_observation -> true
@@ -215,11 +185,11 @@ let read store = match store.comments_source with
       let path = Board_paths.comments_path store in
       let entries = Board_source_file.inspect ~path in
       seen := Source_file.Read_at entries;
-      match observe_workspace store with
+      match Board_source_workspace.observe store with
       | Error rejection -> diagnostics := [Comments_workspace_diagnostic rejection];
         unavailable (Comments_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt (Board_source_io.read store.comments_source_io path) with
         | Error error ->
           diagnostics := [Comments_file_diagnostic error];
           let failure = Comments_transaction_failed error in
@@ -236,7 +206,7 @@ let read store = match store.comments_source with
               match reserved_diagnostics !diagnostics, rows with
               | Some _, _ | None, None -> unavailable failure
               | None, Some (comments, content_diagnostics) ->
-                match finish_workspace store before with
+                match Board_source_workspace.finish store before with
                 | Error rejection ->
                   diagnostics := !diagnostics @ [Comments_workspace_diagnostic rejection];
                   unavailable (Comments_workspace_refused rejection)
@@ -251,7 +221,7 @@ let read store = match store.comments_source with
           match reserved_diagnostics !diagnostics with
           | Some (exception_, backtrace) -> unavailable (Comments_raised { exception_; backtrace })
           | None ->
-            match finish_workspace store before with
+            match Board_source_workspace.finish store before with
             | Error rejection -> diagnostics := !diagnostics @ [Comments_workspace_diagnostic rejection];
               unavailable (Comments_workspace_refused rejection)
             | Ok workspace_observation ->
@@ -329,16 +299,6 @@ let fail_read store outcome ~stage exception_ backtrace =
      refuse store ~seen failure diagnostics);
   Unavailable { failure; diagnostics; seen }
 
-let rec contradicts_observation = function
-  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _ | Transaction_path_binding_changed _
-  | Incomplete_transaction_tail _ | Ambiguous_transaction_file_identity _ -> true
-  | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> contradicts_observation error
-  | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
-  | Unexpected_transaction_file_kind _ | Invalid_transaction_suffix | Private_jsonl_operation_failed _
-  | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
-  | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
-  | Transaction_append_failed _ -> false
-
 (* #55449: a refusal for a cause the directory entries do not hold is read
    again before the next operation, as the posts source is (task-4036). A
    refusal for a cause they hold is read again once its file, its lock file
@@ -362,7 +322,7 @@ let observe_guard_refusal store observation failure =
   match store.comments_source with
   | Comments_readable current when current.observation == observation
       && String.equal failure.Fs_compat.guard_path observation.source_path
-      && contradicts_observation failure.guard_error ->
+      && Board_source_file.contradicts_observation failure.guard_error ->
     refuse store ~seen:Source_file.Unread (Comments_transaction_failed failure.guard_error) [Comments_guard_diagnostic failure]
   | Comments_readable _ | Comments_unobserved | Comments_publishing _
   | Comments_refused _ | Comments_unsettled _ | Comments_recovered _ -> ()
@@ -398,7 +358,7 @@ let write store ~(before : comments_source_observation) ~kind ~content ~rows per
       let diagnostics = Comments_file_diagnostic error :: guard_diagnostics in
       let failure = Comments_transaction_failed error in
       if Board_posts_source.definitely_not_written error then (
-        if contradicts_observation error then refuse store ~seen:Source_file.Unread failure diagnostics;
+        if Board_source_file.contradicts_observation error then refuse store ~seen:Source_file.Unread failure diagnostics;
         not_written failure diagnostics)
       else unknown failure diagnostics in
   let guard_refused failure cleanup =
@@ -440,10 +400,6 @@ let workspace_failure store rejection =
   refuse store ~seen:Source_file.Unread failure diagnostics;
   not_written failure diagnostics
 
-let guard_with_io io path ~expected ~f = match io with
-  | None -> Fs_compat.with_private_jsonl_snapshot_guard_result path ~expected ~f
-  | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io path ~expected ~f
-
 let row_line comment =
   Yojson.Safe.to_string (Board_content_json.persisted_comment_to_yojson comment) ^ "\n"
 
@@ -452,11 +408,8 @@ let not_encoded exception_ backtrace =
     [Comments_raised_diagnostic { stage = Encode_comments; exception_; backtrace }]
 
 let append_line io (before : comments_source_observation) line =
-  Fs_compat.private_jsonl_snapshot_success_receipt (match io with
-    | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
-        before.source_path ~expected:before.snapshot line
-    | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-        ~io before.source_path ~expected:before.snapshot line)
+  Fs_compat.private_jsonl_snapshot_success_receipt
+    (Board_source_io.append io before.source_path ~expected:before.snapshot line)
 
 let append store ~(admission : Board_comment_admission.t) (comment : comment) = match expected store with
   | Error failure -> not_written failure []
@@ -464,15 +417,14 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
     match revalidate store before with
     | Error rejection -> workspace_failure store rejection
     | Ok () ->
-      let workspace = try
+      let workspace = Board_source_workspace.protected (fun () ->
         let open Result.Syntax in
         let* () = Board_workspace_binding.revalidate store.workspace_binding
             admission.parent.workspace_observation in
         match admission.policy with
         | None -> Ok ()
-        | Some policy -> Board_workspace_binding.revalidate store.workspace_binding policy.policy_workspace
-        with exception_ -> Error (Board_workspace_binding.Raised {
-          exception_; backtrace = Printexc.get_raw_backtrace () }) in
+        | Some policy ->
+          Board_workspace_binding.revalidate store.workspace_binding policy.policy_workspace) in
       match workspace with
       | Error rejection -> workspace_failure store rejection
       | Ok () ->
@@ -489,11 +441,11 @@ let append store ~(admission : Board_comment_admission.t) (comment : comment) = 
              IO/source value above; publish source/model state only on return. *)
           let append () = append_line comments_io before line in
           match admission.policy with
-          | None -> Parent_io (admission.parent, guard_with_io parent_io admission.parent.source_path
+          | None -> Parent_io (admission.parent, Board_source_io.guard parent_io admission.parent.source_path
               ~expected:admission.parent.snapshot ~f:append)
-          | Some policy -> Parent_policy_io (admission.parent, policy, guard_with_io parent_io admission.parent.source_path
+          | Some policy -> Parent_policy_io (admission.parent, policy, Board_source_io.guard parent_io admission.parent.source_path
               ~expected:admission.parent.snapshot ~f:(fun () ->
-                guard_with_io policy_io policy.policy_path ~expected:policy.policy_snapshot ~f:append)))
+                Board_source_io.guard policy_io policy.policy_path ~expected:policy.policy_snapshot ~f:append)))
 
 (* The original receipt (and its complete provisional line) is the compare-
    and-append precondition. A duplicate physical ID is already interpreted
@@ -550,13 +502,13 @@ let read_rejections store =
     Option.iter (fun (exn, bt) -> Board_posts_source.propagate_reserved exn bt)
       (Board_workspace_binding.raised why);
     Board_workspace_binding.rejection_to_string why) result in
-  let* before = checked (observe_workspace store) in
+  let* before = checked (Board_source_workspace.observe store) in
   let* rows = Fs_compat.read_private_jsonl_durable_locked_result (rejection_path store) ~after:None
     |> Result.map_error (fun error ->
       Option.iter (fun (exn, bt) -> Board_posts_source.propagate_reserved exn bt)
         (Board_posts_source.reserved_transaction error);
       Fs_compat.private_jsonl_transaction_error_to_string error) in
-  let* _ = checked (finish_workspace store before) in
+  let* _ = checked (Board_source_workspace.finish store before) in
   let decode result json =
     let* acc = result in
     let* witness = Board_work_ref.of_yojson json in
@@ -589,7 +541,7 @@ let rewrite store comments = match expected store with
         let content = Content.of_read bytes in
         match write store ~before ~kind:Comments_rewrite ~content ~rows (fun () ->
           Direct_io (Board_posts_rows.rewrite_snapshot_receipt ~content
-            (rewrite_file store before.source_path ~expected:before.snapshot bytes))) with
+            (Board_source_io.rewrite store.comments_source_io before.source_path ~expected:before.snapshot bytes))) with
         | Written { diagnostics; _ } -> Written { value = (); diagnostics }
         | Not_written { failure; diagnostics } -> Not_written { failure; diagnostics }
         | Unknown { failure; diagnostics } -> Unknown { failure; diagnostics }
@@ -614,7 +566,7 @@ let settle store = match store.comments_source with
         let path = Board_paths.comments_path store in
         if not (String.equal path pending.expected.source_path)
         then inconclusive Comments_source_binding_mismatch
-        else match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
+        else match Fs_compat.private_jsonl_read_success_receipt (Board_source_io.read store.comments_source_io path) with
           | Error error -> transaction_failed error
           | Ok observed ->
             diagnostics := receipt_diagnostics observed.settlement_error;
@@ -627,7 +579,7 @@ let settle store = match store.comments_source with
               else
                 let observed_snapshot = Fs_compat.snapshot_of_read observed.value in
                 match Fs_compat.private_jsonl_cursor_success_receipt
-                  (rewrite_file store path ~expected:observed_snapshot observed.value.bytes) with
+                  (Board_source_io.rewrite store.comments_source_io path ~expected:observed_snapshot observed.value.bytes) with
                 | Error error -> transaction_failed error
                 | Ok proof ->
                   diagnostics := !diagnostics @ receipt_diagnostics proof.settlement_error;

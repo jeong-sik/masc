@@ -49,6 +49,10 @@ let carry_reserved result = function
   | None -> ()
   | Some (exception_, backtrace) -> raise (Reserved_settlement { result; exception_; backtrace })
 
+let settle_reserved reserved result =
+  carry_reserved (Result.map (fun _ -> ()) result) reserved;
+  result
+
 let propagate_reserved exception_ backtrace =
   match reserved_exception (exception_, backtrace) with
   | None -> ()
@@ -120,29 +124,11 @@ let require_readable store =
   |> Result.map (fun _ -> ())
   |> Result.map_error failure_to_board_error
 
-let observe_workspace store =
-  try Board_paths.observe_workspace store with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-
-let finish_workspace store before =
-  try
-    if Board_workspace_binding.workspace_directory_missing before then
-      match observe_workspace store with
-      | Error _ as error -> error
-      | Ok after when Board_workspace_binding.workspace_directory_missing after ->
-        Error (Board_workspace_binding.Workspace_directory_changed (Board_paths.workspace_masc_dir store))
-      | Ok after -> Ok after
-    else Result.map (fun () -> before)
-      (Board_workspace_binding.revalidate store.workspace_binding before)
-  with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-
 (* The store's binding still names the workspace an earlier observation saw.
    Writes revalidate against the observation they act on. *)
 let revalidate_observation store (observation : posts_source_observation) =
-  try Board_workspace_binding.revalidate store.workspace_binding observation.workspace_observation
-  with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
+  Board_source_workspace.protected (fun () ->
+    Board_workspace_binding.revalidate store.workspace_binding observation.workspace_observation)
 
 (* A posts file may be absent only while this store has never observed one, so
    the first load of a fresh workspace starts empty. Once this store observed an
@@ -190,8 +176,7 @@ let finish_write outcome =
      lock releases cleanly; an unknown outcome keeps its evidence and never
      poisons the caller's persistence mutex. Only an explicit non-reserved
      exception crossing [use_rw] poisons it. *)
-  carry_reserved result (reserved_diagnostics (write_diagnostics outcome));
-  result
+  settle_reserved (reserved_diagnostics (write_diagnostics outcome)) result
 
 (* Physical read of the bound posts file, shared by [read] and [reobserve]. *)
 let read_source store =
@@ -207,13 +192,11 @@ let read_source store =
       let path = Board_paths.persist_path store in
       let entries = Board_source_file.inspect ~path in
       seen := Source_file.Read_at entries;
-      match observe_workspace store with
+      match Board_source_workspace.observe store with
       | Error rejection -> add (Workspace_diagnostic rejection);
         unavailable (Posts_workspace_binding_refused rejection)
       | Ok before ->
-        let result = match store.posts_source_io.posts with
-          | None -> Fs_compat.read_private_jsonl_durable_locked_result path ~after:None
-          | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io path ~after:None in
+        let result = Board_source_io.read store.posts_source_io.posts path in
         match Fs_compat.private_jsonl_read_success_receipt result with
         | Error error -> add (File_diagnostic { file = Posts_file; error });
           unavailable (Posts_transaction_failed error)
@@ -228,7 +211,7 @@ let read_source store =
             unavailable (if missing && not (missing_allowed store) then Posts_missing
               else Posts_raised { exception_; backtrace })
           | None ->
-            match finish_workspace store before with
+            match Board_source_workspace.(protected (fun () -> finish store before)) with
             | Error rejection -> add (Workspace_diagnostic rejection);
               unavailable (Posts_workspace_binding_refused rejection)
             | Ok workspace_observation ->
@@ -309,21 +292,6 @@ let rec definitely_not_written = function
      | Sync_rewrite_parent | Inspect_rewritten_data | Truncate_transaction_data
      | Sync_transaction_data | Remove_transaction_data | Sync_removal_parent -> false)
 
-(* A prewrite nonregular obstruction cannot authorize a write. Retain the old
-   expectation so an applied deletion can retry after the original file is
-   restored: Fs must still compare its exact identity and bytes. A real read
-   failure remains a refusal through [publish_read]. *)
-let rec contradicts_observation = function
-  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _
-  | Transaction_path_binding_changed _ | Incomplete_transaction_tail _
-  | Ambiguous_transaction_file_identity _ -> true
-  | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> contradicts_observation error
-  | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
-  | Unexpected_transaction_file_kind _ | Invalid_transaction_suffix | Private_jsonl_operation_failed _
-  | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
-  | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
-  | Transaction_append_failed _ -> false
-
 type file_result =
   (Fs_compat.private_jsonl_snapshot Fs_compat.private_jsonl_success_receipt,
    Fs_compat.private_jsonl_transaction_error) result
@@ -348,7 +316,7 @@ let classify_write store ~pre_write ~kind ~workspace_observation ~intended ~diag
     let diagnostics = File_diagnostic { file = Posts_file; error } :: diagnostics in
     let failure = Posts_transaction_failed error in
     if definitely_not_written error then (
-      if contradicts_observation error then refused store ~seen:Source_file.Unread failure diagnostics
+      if Board_source_file.contradicts_observation error then refused store ~seen:Source_file.Unread failure diagnostics
       else retain_trace store diagnostics;
       Posts_not_written { failure; diagnostics })
     else
@@ -415,7 +383,7 @@ let observe_guard_refusal store observation failure =
   match store.posts_source with
   | Posts_readable current when current.observation == observation
       && String.equal failure.Fs_compat.guard_path observation.source_path
-      && contradicts_observation failure.guard_error ->
+      && Board_source_file.contradicts_observation failure.guard_error ->
     refused store ~seen:Source_file.Unread (Posts_transaction_failed failure.guard_error) [Posts_guard_diagnostic failure]
   | Posts_readable _ | Posts_unobserved | Posts_refused _ | Posts_unsettled _ -> ()
 
@@ -456,11 +424,8 @@ let append store post = match prepare_append store post with
     write store ~pre_write:observation ~kind:Append_write
       ~workspace_observation:observation.workspace_observation ~intended ~diagnostics:[]
       (fun () -> Fs_compat.private_jsonl_snapshot_success_receipt
-        (match store.posts_source_io.posts with
-         | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
-             observation.source_path ~expected:observation.snapshot line
-         | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-             ~io observation.source_path ~expected:observation.snapshot line))
+        (Board_source_io.append store.posts_source_io.posts
+           observation.source_path ~expected:observation.snapshot line))
 
 type creation_append =
   | Creation_append_outcome of posts_write_outcome
@@ -476,10 +441,8 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
   else match prepare_append store post with
   | Error outcome -> ordinary outcome
   | Ok (observation, line, intended) ->
-    let workspace = try Board_workspace_binding.revalidate store.workspace_binding
-        policy.policy_workspace
-      with exception_ -> Error (Board_workspace_binding.Raised {
-        exception_; backtrace = Printexc.get_raw_backtrace () }) in
+    let workspace = Board_source_workspace.protected (fun () ->
+      Board_workspace_binding.revalidate store.workspace_binding policy.policy_workspace) in
     match workspace with
     | Error rejection -> ordinary (workspace_not_written store rejection)
     | Ok () ->
@@ -489,7 +452,7 @@ let append_creation_with_policy store ~(policy : sub_boards_source_observation) 
       let guard_refused ~target failure cleanup =
         let trace = diagnostics (failure :: cleanup) in
         let cause = Posts_transaction_failed failure.Fs_compat.guard_error in
-        if target && contradicts_observation failure.guard_error then refused store ~seen:Source_file.Unread cause trace
+        if target && Board_source_file.contradicts_observation failure.guard_error then refused store ~seen:Source_file.Unread cause trace
         else retain_trace store trace;
         not_written cause trace in
       try
@@ -548,9 +511,6 @@ let rewrite store posts = match expected store with
           ~workspace_observation:observation.workspace_observation
           ~intended:{ content; rows } ~diagnostics:[]
           (fun () ->
-            Board_posts_rows.rewrite_snapshot_receipt ~content (match store.posts_source_io.posts with
-            | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-                observation.source_path ~expected:observation.snapshot bytes
-            | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                ~io ~before_sync_rewrite_parent:io.before_sync_parent
-                observation.source_path ~expected:observation.snapshot bytes))
+            Board_posts_rows.rewrite_snapshot_receipt ~content
+              (Board_source_io.rewrite store.posts_source_io.posts
+                 observation.source_path ~expected:observation.snapshot bytes))

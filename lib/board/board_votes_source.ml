@@ -5,15 +5,8 @@ type row = Board_vote_key.t * vote_direction * float
 let source_path store = Board_paths.store_file_path store Board_paths.Votes
 
 type read =
-  | Complete of { observation : votes_source_observation; rows : row list;
-                  diagnostics : votes_source_diagnostic list;
-                  entries : Source_file.entries }
-  | Partial of { observation : votes_source_observation; rows : row list;
-                 errors : votes_row_error list; diagnostics : votes_source_diagnostic list;
-                 entries : Source_file.entries }
-  | Unavailable of { failure : votes_source_failure;
-                     diagnostics : votes_source_diagnostic list;
-                     seen : Source_file.seen }
+  (votes_source_observation, row, votes_row_error,
+   votes_source_diagnostic, votes_source_failure) Board_source_read.t
 
 type publication = votes_publication
 type write =
@@ -33,10 +26,7 @@ let reserved_diagnostics = List.find_map (function
   | Vote_projection_diagnostic _ -> None)
 
 let finish result diagnostics =
-  Option.iter (fun (exception_, backtrace) ->
-    Board_posts_source.defer_reserved ~result:(Result.map (fun _ -> ()) result) exception_ backtrace)
-    (reserved_diagnostics diagnostics);
-  result
+  Board_posts_source.settle_reserved (reserved_diagnostics diagnostics) result
 
 let history = function
   | Votes_unobserved -> No_votes_observation
@@ -84,46 +74,29 @@ let missing_allowed store = match history store.votes_source with
 let receipt_diagnostics = function
   | None -> [] | Some error -> [Vote_file_diagnostic error]
 
-let read_file store path = match store.votes_source_io with
-  | None -> Fs_compat.read_private_jsonl_durable_locked_result path ~after:None
-  | Some io -> Fs_compat.read_private_jsonl_durable_locked_with_io_for_testing ~io path ~after:None
-
-let observe_workspace store =
-  try Board_paths.observe_workspace store with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-
-let finish_workspace store before =
-  if Board_workspace_binding.workspace_directory_missing before then
-    match observe_workspace store with
-    | Error _ as error -> error
-    | Ok after when Board_workspace_binding.workspace_directory_missing after ->
-      Error (Board_workspace_binding.Workspace_directory_changed (Board_paths.workspace_masc_dir store))
-    | Ok after -> Ok after
-  else Result.map (fun () -> before)
-    (Board_workspace_binding.revalidate store.workspace_binding before)
-
 let read store = match store.votes_source with
   | Votes_unsettled { vote_failure; _ } ->
-    Unavailable { failure = vote_failure; diagnostics = []; seen = Source_file.Unread }
+    Board_source_read.Unavailable { failure = vote_failure; diagnostics = []; seen = Source_file.Unread }
   | Votes_publishing _ ->
-    Unavailable { failure = Votes_publication_pending; diagnostics = []; seen = Source_file.Unread }
+    Board_source_read.Unavailable { failure = Votes_publication_pending; diagnostics = []; seen = Source_file.Unread }
   | Votes_unobserved | Votes_readable _ | Votes_refused _ ->
     let diagnostics = ref [] and saw_present = ref false in
     let seen = ref Source_file.Unread in
     let unavailable failure =
       (if !saw_present then refuse_present else refuse) store ~seen:!seen failure !diagnostics;
-      Unavailable { failure; diagnostics = !diagnostics; seen = !seen } in
+      Board_source_read.Unavailable { failure; diagnostics = !diagnostics; seen = !seen } in
     try
       (* #55465: the first step. Whatever this read then meets, its refusal
          carries what the directory said before it. *)
       let path = source_path store in
       let entries = Board_source_file.inspect ~path in
       seen := Source_file.Read_at entries;
-      match observe_workspace store with
+      match Board_source_workspace.observe store with
       | Error rejection -> diagnostics := [Vote_workspace_diagnostic rejection];
         unavailable (Votes_workspace_refused rejection)
       | Ok before ->
-        match Fs_compat.private_jsonl_read_success_receipt (read_file store path) with
+        match Fs_compat.private_jsonl_read_success_receipt
+            (Board_source_io.read store.votes_source_io path) with
         | Error error ->
           diagnostics := [Vote_file_diagnostic error];
           saw_present := Fs_compat.private_jsonl_transaction_error_is_incomplete_tail error;
@@ -134,29 +107,20 @@ let read store = match store.votes_source with
           match reserved_diagnostics !diagnostics with
           | Some (exception_, backtrace) -> unavailable (Votes_raised { exception_; backtrace })
           | None ->
-            match finish_workspace store before with
+            match Board_source_workspace.finish store before with
             | Error rejection -> diagnostics := !diagnostics @ [Vote_workspace_diagnostic rejection];
               unavailable (Votes_workspace_refused rejection)
             | Ok vote_workspace ->
               if Fs_compat.Private_jsonl_cursor.is_missing receipt.value.cursor && not (missing_allowed store)
               then unavailable Votes_missing
-              else (
-                let rows = ref [] and errors = ref [] in
-                String.split_on_char '\n' receipt.value.bytes |> List.iteri (fun index text ->
-                  if String.trim text <> "" then
-                    match Yojson.Safe.from_string text with
-                    | json ->
-                      (match Board_vote_row.of_yojson json with
-                       | Some row -> rows := row :: !rows
-                       | None -> errors := Invalid_vote_row { line = index + 1 } :: !errors)
-                    | exception Yojson.Json_error detail ->
-                      errors := Invalid_vote_json { line = index + 1; detail } :: !errors);
-                let observation = { vote_path = path;
-                  vote_snapshot = Fs_compat.snapshot_of_read receipt.value; vote_workspace } in
-                match List.rev !errors with
-                | [] -> Complete { observation; rows = List.rev !rows; diagnostics = !diagnostics; entries }
-                | errors ->
-                  Partial { observation; rows = List.rev !rows; errors; diagnostics = !diagnostics; entries })
+              else
+                Board_source_read.of_bytes receipt.value.bytes
+                  ~row_of_json:Board_vote_row.of_yojson
+                  ~invalid_json:(fun ~line ~detail -> Invalid_vote_json { line; detail })
+                  ~invalid_row:(fun ~line -> Invalid_vote_row { line })
+                  ~observation:{ vote_path = path;
+                    vote_snapshot = Fs_compat.snapshot_of_read receipt.value; vote_workspace }
+                  ~diagnostics:!diagnostics ~entries
     with exception_ ->
       let backtrace = Printexc.get_raw_backtrace () in
       diagnostics := !diagnostics @ [Vote_raised_diagnostic { exception_; backtrace }];
@@ -166,20 +130,20 @@ let publish_read store outcome = match store.votes_source with
   | Votes_publishing _ | Votes_unsettled _ -> ()
   | Votes_unobserved | Votes_readable _ | Votes_refused _ ->
     match outcome with
-    | Complete { observation; _ } -> store.votes_source <- Votes_readable observation
-    | Partial { observation; errors; diagnostics; entries; _ } ->
+    | Board_source_read.Complete { observation; _ } -> store.votes_source <- Votes_readable observation
+    | Board_source_read.Partial { observation; errors; diagnostics; entries; _ } ->
       store.votes_source <- Votes_refused {
         vote_history = Votes_observed observation;
         vote_failure = Votes_rows_rejected errors; vote_diagnostics = diagnostics;
         vote_seen = Source_file.Read_at entries }
-    | Unavailable { failure; diagnostics; seen } -> refuse store ~seen failure diagnostics
+    | Board_source_read.Unavailable { failure; diagnostics; seen } -> refuse store ~seen failure diagnostics
 
 let fail_read store outcome exception_ backtrace =
   let diagnostics, observation, seen = match outcome with
-    | Complete { observation; diagnostics; entries; _ }
-    | Partial { observation; diagnostics; entries; _ } ->
+    | Board_source_read.Complete { observation; diagnostics; entries; _ }
+    | Board_source_read.Partial { observation; diagnostics; entries; _ } ->
       diagnostics, Some observation, Source_file.Read_at entries
-    | Unavailable { diagnostics; seen; _ } -> diagnostics, None, seen in
+    | Board_source_read.Unavailable { diagnostics; seen; _ } -> diagnostics, None, seen in
   let failure = Votes_raised { exception_; backtrace } in
   let diagnostics = diagnostics @ [Vote_raised_diagnostic { exception_; backtrace }] in
   (match observation, store.votes_source with
@@ -189,23 +153,11 @@ let fail_read store outcome exception_ backtrace =
    | Some _, (Votes_publishing _ | Votes_unsettled _)
    | None, (Votes_unobserved | Votes_readable _ | Votes_refused _ | Votes_publishing _ | Votes_unsettled _) ->
      refuse store ~seen failure diagnostics);
-  Unavailable { failure; diagnostics; seen }
+  Board_source_read.Unavailable { failure; diagnostics; seen }
 
-let finish_read = function
-  | Complete { rows; diagnostics; _ } -> finish (Ok (List.length rows)) diagnostics
-  | Partial { diagnostics; _ } | Unavailable { diagnostics; _ } ->
-    finish (Error (unavailable_error ())) diagnostics
-
-let rec contradicts_observation = function
-  | Fs_compat.Cursor_mismatch _ | Transaction_content_changed _ | Transaction_path_binding_changed _
-  | Incomplete_transaction_tail _ | Ambiguous_transaction_file_identity _
-  | Unexpected_transaction_file_kind _ -> true
-  | Transaction_settlement_failed { primary = Transaction_failed error; _ } -> contradicts_observation error
-  | Stable_lock_contended _ | Unexpected_stable_lock_permissions _ | Invalid_stable_lock_state _
-  | Invalid_transaction_suffix | Private_jsonl_operation_failed _
-  | Rewrite_stage_failed _ | Rewrite_published_durability_unknown _
-  | Transaction_settlement_failed { primary = Transaction_succeeded _; _ }
-  | Transaction_append_failed _ -> false
+let finish_read outcome =
+  finish (Option.to_result ~none:(unavailable_error ()) (Board_source_read.row_count outcome))
+    (Board_source_read.diagnostics outcome)
 
 (* #55449: a refusal for a cause the directory entries do not hold is read
    again before the next operation, as the posts source is (task-4036). A
@@ -230,7 +182,7 @@ let not_written failure diagnostics = Not_written { failure; diagnostics }
 let observe_guard_refusal store observation failure = match store.votes_source with
   | Votes_readable current when current == observation
       && String.equal failure.Fs_compat.guard_path observation.vote_path
-      && contradicts_observation failure.guard_error ->
+      && Board_source_file.contradicts_or_obstructs_observation failure.guard_error ->
     refuse store ~seen:Source_file.Unread (Votes_transaction_failed failure.guard_error) [Vote_guard_diagnostic failure]
   | Votes_readable _ | Votes_unobserved | Votes_publishing _
   | Votes_refused _ | Votes_unsettled _ -> ()
@@ -263,7 +215,7 @@ let write store ~before ~kind ~content perform =
       let diagnostics = Vote_file_diagnostic error :: parent_diagnostics in
       let failure = Votes_transaction_failed error in
       if Board_posts_source.definitely_not_written error then (
-        if contradicts_observation error then refuse store ~seen:Source_file.Unread failure diagnostics;
+        if Board_source_file.contradicts_or_obstructs_observation error then refuse store ~seen:Source_file.Unread failure diagnostics;
         not_written failure diagnostics)
       else unknown failure diagnostics in
   try match perform () with
@@ -315,21 +267,14 @@ let append store ~admission row = before_write store (fun before ->
       write store ~before ~kind:Vote_append
         ~content:(Fs_compat.Private_jsonl_content.append before.vote_snapshot.content suffix)
         (fun () -> Admitted_io (admission, Board_target_admission.guard admission ~posts_io ~comments_io
-          ~f:(fun () -> Fs_compat.private_jsonl_snapshot_success_receipt (match io with
-            | None -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_result
-                before.vote_path ~expected:before.vote_snapshot suffix
-            | Some io -> Fs_compat.append_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-                ~io before.vote_path ~expected:before.vote_snapshot suffix)))))
+          ~f:(fun () -> Fs_compat.private_jsonl_snapshot_success_receipt (Board_source_io.append io
+            before.vote_path ~expected:before.vote_snapshot suffix)))))
 
 let rewrite store bytes = before_write store (fun before ->
   let io = store.votes_source_io in
   let content = Fs_compat.Private_jsonl_content.of_read bytes in
   write store ~before ~kind:Vote_rewrite ~content (fun () -> Direct_io
-    (Board_posts_rows.rewrite_snapshot_receipt ~content (match io with
-    | None -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_result
-        before.vote_path ~expected:before.vote_snapshot bytes
-    | Some io -> Fs_compat.rewrite_private_jsonl_durable_locked_at_snapshot_with_io_for_testing
-        ~io ~before_sync_rewrite_parent:io.before_sync_parent
+    (Board_posts_rows.rewrite_snapshot_receipt ~content (Board_source_io.rewrite io
         before.vote_path ~expected:before.vote_snapshot bytes))))
 
 type admission_check = {
@@ -342,30 +287,25 @@ let check_admission store ~admission =
   match expected store with
   | Error _ -> failed []
   | Ok before ->
-    let workspace = try
+    let workspace = Board_source_workspace.protected (fun () ->
       let open Result.Syntax in
       let* () = Board_workspace_binding.revalidate store.workspace_binding before.vote_workspace in
-      Board_target_admission.revalidate store admission
-      with exception_ -> Error (Board_workspace_binding.Raised {
-        exception_; backtrace = Printexc.get_raw_backtrace () }) in
+      Board_target_admission.revalidate store admission) in
     match workspace with
     | Error rejection -> failed [Vote_workspace_diagnostic rejection]
     | Ok () ->
       let io = store.votes_source_io in
       let posts_io = store.posts_source_io.posts and comments_io = store.comments_source_io in
       try match Board_target_admission.guard admission ~posts_io ~comments_io ~f:(fun () ->
-          match io with
-          | None -> Fs_compat.with_private_jsonl_snapshot_guard_result
-              before.vote_path ~expected:before.vote_snapshot ~f:(fun () -> ())
-          | Some io -> Fs_compat.with_private_jsonl_snapshot_guard_with_io_for_testing ~io
-              before.vote_path ~expected:before.vote_snapshot ~f:(fun () -> ())) with
+          Board_source_io.guard io before.vote_path ~expected:before.vote_snapshot
+            ~f:(fun () -> ())) with
       | Board_target_admission.Refused refusal ->
         let diagnostics = guard_diagnostics (refusal.failure :: refusal.cleanup_failures) in
         Board_target_admission.observe_refusal store admission refusal;
         failed diagnostics
       | Board_target_admission.Executed { value = Fs_compat.Guard_refused failure; cleanup_failures } ->
         let diagnostics = guard_diagnostics (failure :: cleanup_failures) in
-        if contradicts_observation failure.guard_error then
+        if Board_source_file.contradicts_or_obstructs_observation failure.guard_error then
           refuse store ~seen:Source_file.Unread (Votes_transaction_failed failure.guard_error) diagnostics;
         failed diagnostics
       | Board_target_admission.Executed {

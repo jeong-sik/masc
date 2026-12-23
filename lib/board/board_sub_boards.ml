@@ -14,7 +14,7 @@ let reload_sub_boards_under_persistence store =
     let outcome = try
       with_lock store (fun () ->
         (match outcome with
-         | Board_sub_boards_source.Complete { rows; _ }
+         | Board_source_read.Complete { rows; _ }
          | Partial { rows; _ } ->
            Hashtbl.clear store.sub_boards;
            Hashtbl.clear store.sub_boards_by_slug;

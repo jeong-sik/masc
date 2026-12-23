@@ -78,3 +78,13 @@ val still_due : asked:refusal -> refusal -> bool
     source answered then, the other argument what it answers now. A source
     another call read in between is left as that read left it, unless that
     read met a cause that {!May_end_unchanged}. No IO. *)
+
+val contradicts_observation : Fs_compat.private_jsonl_transaction_error -> bool
+(** The file is not the one the source observed: another identity, other
+    bytes, a torn last line. What holds the observation is then refused and
+    read again. A file that is not a regular one is an obstruction and not a
+    contradiction. *)
+
+val contradicts_or_obstructs_observation : Fs_compat.private_jsonl_transaction_error -> bool
+(** {!contradicts_observation}, or something that is not a regular file is at
+    the source's path. *)

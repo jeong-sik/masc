@@ -13,7 +13,6 @@ Specifications for the code in `packages/agent_core/`, kept beside it.
 | `rfc/` | RFCs governing provider, capability, tool, and streaming behaviour |
 | `design/` | design notes for boundaries that are still live |
 | `provider-capabilities-spec.md` | capability axis definitions |
-| `capability-manifest.md`, `example-capability-manifest.json` | manifest format + sample manifest |
 | `architecture.md`, `api-stability.md` | library shape and module stability tiers |
 | `custom-providers.md` | integration guide |
 | `resource-scoped-execution.md`, `http-request-observation.md`, `PERFORMANCE-SLO.md` | resource wave scheduling, HTTP request observation, and TTFT/prefill SLOs |

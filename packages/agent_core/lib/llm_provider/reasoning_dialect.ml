@@ -627,7 +627,7 @@ let base_for_provider_config (config : Provider_config.t) =
        https://docs.ollama.com/capabilities/tool-calling
        https://docs.ollama.com/capabilities/streaming
 
-       A catalog/manifest override remains authoritative: the transport
+       A catalog override remains authoritative: the transport
        default applies only when the capability row says [Default]. *)
     (match caps.reasoning_replay_override with
      | Default_reasoning_replay | Force_preserve_responses_text ->

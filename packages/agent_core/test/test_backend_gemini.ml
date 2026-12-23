@@ -214,13 +214,13 @@ let test_gemini3_uses_thinking_level () =
 
 let test_native_effort_requires_reasoning_support () =
   List.iter (fun supports_reasoning ->
-    let manifest = `Assoc
-      [ "schema_version", `Int 2
-      ; "models", `List [ `Assoc
-          [ "model_id", `String "native-effort-fixture"
-          ; "supports_reasoning", `Bool supports_reasoning
-          ; "accepted_reasoning_efforts", `List [ `String "high" ] ] ] ] in
-    let capabilities = match Capability_manifest.of_json manifest |> Result.map (fun input -> Model_catalog.model_entries (Model_catalog.with_model_overrides Model_catalog.empty input)) with
+    let rows = Printf.sprintf {|[[models]]
+model_id = "native-effort-fixture"
+supports_reasoning = %b
+accepted_reasoning_efforts = ["high"]
+|} supports_reasoning in
+    let capabilities = match Result.map Model_catalog.model_entries
+        (Model_catalog.of_toml_string ~source:"catalog rows" rows) with
       | Ok [ entry ] -> Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry
       | Ok _ -> fail "expected one capability declaration"
       | Error detail -> fail detail in

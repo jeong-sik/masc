@@ -3,7 +3,6 @@ open Masc_tui_protocol
 open Wire_models
 open Models_binding
 
-let close ~ko ~en = on ~key:Escape "Esc" ~ko ~en (quiet Models_store.close)
 let give_up = close ~ko:"그만두기" ~en:"Cancel"
 
 (* {1 Choosing a model} *)
@@ -20,7 +19,9 @@ let choose settings (choice : Models_choice.t) ~then_ : act =
   match Models_decision.decide settings choice with
   | Save edit ->
       fun t ->
-        let t, requests = Models_store.save_from (Model choice) edit t in
+        let t, requests =
+          Models_store.ask_from (Some (Model choice)) (Change edit) t
+        in
         (then_ t, requests)
   | Ask_first asked -> show (Model asked)
   | Same_as_now -> quiet then_
@@ -60,7 +61,7 @@ let one_more settings choice =
       ]
 
 let turns settings (choice : Models_choice.t) line =
-  let turn change = show (Models_panel.Model (change choice)) in
+  let turn turned = change (Models_panel.Model (turned choice)) in
   let manners =
     match Models_choice.manners choice line with
     | [] | [ _ ] -> []
@@ -94,10 +95,27 @@ let turns settings (choice : Models_choice.t) line =
   in
   manners @ accounts @ values
 
+(* Has the server of the account say which models it has. *)
+let look_further settings choice (account : account) listing =
+  let ko, en =
+    match (listing : Models_items.listing option) with
+    | None -> ("더 찾기", "Find more")
+    | Some (Asked | Answered _ | Not_answered _) -> ("다시 찾기", "Look again")
+  in
+  let ask : act =
+   fun t ->
+    let choice = Models_choice.ask_account settings ~account:account.name choice in
+    ( Models_store.change (Model choice) t
+    , [ Models_request.List_models { account = account.name } ] )
+  in
+  on ~key:Enter "Enter" ~ko ~en ask
+
 let model settings (choice : Models_choice.t) =
   let line = Models_choice.current settings choice in
-  match choice.question with
-  | None ->
+  match choice.question, Models_choice.under_cursor settings choice with
+  | None, Some (More { account; listing; _ }) ->
+      [ look_further settings choice account listing; give_up ]
+  | None, (Some (Line _) | None) ->
       List.concat
         [
           [ saves settings choice ];
@@ -105,15 +123,20 @@ let model settings (choice : Models_choice.t) =
           one_more settings choice;
           [ give_up ];
         ]
-  | Some _ ->
-      let tools =
-        match Option.map (Models_decision.tools settings choice) line with
-        | Some Not_known ->
-            [
-              on ~key:Tab "Tab" ~ko:"도구" ~en:"Tools"
-                (show (Model (Models_choice.turn_tools choice)));
-            ]
+  | Some _, _ ->
+      let when_not_known (ability : Models_decision.ability option) binding =
+        match ability with
+        | Some Not_known -> [ binding ]
         | Some (Its_own | Has_to_have) | None -> []
+      in
+      let known ability = Option.map (ability settings choice) line in
+      let tools =
+        on ~key:Tab "Tab" ~ko:"도구" ~en:"Tools"
+          (change (Model (Models_choice.turn_tools choice)))
+      in
+      let images =
+        let turn by = change (Model (Models_choice.turn_images settings by choice)) in
+        pair "←→" ~ko:"그림" ~en:"Images" [ (Left, turn (-1)); (Right, turn 1) ]
       in
       let back =
         match choice.purpose with
@@ -122,7 +145,14 @@ let model settings (choice : Models_choice.t) =
             on ~key:Escape "Esc" ~ko:"다른 모델 고르기" ~en:"Choose another model"
               (show (Model (Models_choice.stop_asking choice)))
       in
-      (saves settings choice :: tools) @ one_more settings choice @ [ back ]
+      List.concat
+        [
+          [ saves settings choice ];
+          when_not_known (known Models_decision.tools) tools;
+          when_not_known (known Models_decision.images) images;
+          one_more settings choice;
+          [ back ];
+        ]
 
 (* {1 Keepers and orders} *)
 
@@ -148,7 +178,7 @@ let keepers (settings : Wire_models.t)
         in
         let chosen = Models_pick.move Models_panel.keeper_name 1 finder.chosen items in
         on ~key:Tab "Tab" ~ko:"여럿 고르기" ~en:"Choose several"
-          (show (Keepers { finder with subject = { order; marked }; chosen }))
+          (change (Keepers { finder with subject = { order; marked }; chosen }))
       in
       List.concat
         [
@@ -169,7 +199,8 @@ let orders settings (finder : Models_panel.orders_for Models_panel.finder) =
   | Some (order : order) ->
       let saves ~ko ~en edit =
         [
-          on ~key:Enter "Enter" ~ko ~en (Models_store.save_from (Orders finder) edit);
+          on ~key:Enter "Enter" ~ko ~en
+            (Models_store.ask_from (Some (Orders finder)) (Change edit));
           give_up;
         ]
       in
@@ -204,7 +235,8 @@ let value settings (value : Models_value.t) ~opened_with text =
   let saves =
     match Models_value.read settings value ~opened_with text with
     | Same -> quiet Models_store.close
-    | Change edit -> Models_store.save_from (Value { value; text; opened_with }) edit
+    | Change edit ->
+        Models_store.ask_from (Some (Value { value; text; opened_with })) (Change edit)
     | Named named -> show (Model (Models_choice.start settings (First_of named)))
     | Unreadable why -> tell why
   in
@@ -217,12 +249,19 @@ let value settings (value : Models_value.t) ~opened_with text =
   in
   [ on ~key:Enter "Enter" ~ko ~en saves; give_up ]
 
-let bindings settings : Models_panel.t -> Models_binding.t list = function
+let bindings store settings : Models_panel.t -> Models_binding.t list = function
   | Model choice -> model settings choice
   | Keepers finder -> keepers settings finder
   | Orders finder -> orders settings finder
   | Menu { row; chosen } -> menu settings row chosen
   | Value { value = which; text; opened_with } -> value settings which ~opened_with text
+  | Connect connect -> Models_connect_keys.connect settings connect
+  | Get_in { entry; behind } -> Models_connect_keys.get_in settings entry ~behind
+  | Joining _ -> [ close ~ko:"닫기" ~en:"Close" ]
+  | Check check -> Models_check_keys.check store settings check
+  | Disconnect { account; cost } -> Models_check_keys.disconnect ~account cost
+  | Remove_login { kept; behind; attempt } ->
+      Models_connect_keys.remove_login kept ~behind ~attempt
 
 (* {1 Writing and moving} *)
 
@@ -235,16 +274,31 @@ let rewritten settings write (panel : Models_panel.t) : Models_panel.t =
       Orders
         (Models_panel.from_first_order settings { finder with query = write finder.query })
   | Value value -> Value { value with text = write value.text }
-  | Model _ | Menu _ -> panel
+  | Model _ | Menu _ | Connect _ | Get_in _ | Joining _ | Check _ | Disconnect _
+  | Remove_login _ ->
+      panel
 
 let type_text settings text : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.type_text text choice)
-  | (Keepers _ | Orders _ | Value _ | Menu _) as panel ->
+  | Connect connect -> Connect (Models_connect.type_text text connect)
+  | Get_in { entry; behind } -> Get_in { entry = Models_entry.type_text text entry; behind }
+  | ( Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+    | Remove_login _ ) as panel ->
       rewritten settings (fun before -> before ^ text) panel
+
+let paste settings text : Models_panel.t -> Models_panel.t = function
+  | Connect connect -> Connect (Models_connect.paste text connect)
+  | Get_in { entry; behind } -> Get_in { entry = Models_entry.paste text entry; behind }
+  | ( Model _ | Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+    | Remove_login _ ) as panel ->
+      type_text settings text panel
 
 let backspace settings : Models_panel.t -> Models_panel.t = function
   | Model choice -> Model (Models_choice.backspace choice)
-  | (Keepers _ | Orders _ | Value _ | Menu _) as panel ->
+  | Connect connect -> Connect (Models_connect.backspace connect)
+  | Get_in { entry; behind } -> Get_in { entry = Models_entry.backspace entry; behind }
+  | ( Keepers _ | Orders _ | Value _ | Menu _ | Joining _ | Check _ | Disconnect _
+    | Remove_login _ ) as panel ->
       rewritten settings Models_words.without_last panel
 
 let move settings by : Models_panel.t -> Models_panel.t = function
@@ -260,4 +314,12 @@ let move settings by : Models_panel.t -> Models_panel.t = function
   | Menu { row; chosen } ->
       let items = Models_panel.menu settings row in
       Menu { row; chosen = Models_pick.move Models_panel.item_does by chosen items }
-  | Value _ as value -> value
+  | Connect connect -> Connect (Models_connect.move settings by connect)
+  | Check check -> Check (Models_check.move by check)
+  | Disconnect { account; cost = Steps { steps; cursor } } ->
+      let cursor = Int.max 0 (Int.min (List.length steps - 1) (cursor + by)) in
+      Disconnect { account; cost = Steps { steps; cursor } }
+  | ( Value _ | Get_in _ | Joining _
+    | Disconnect { cost = Not_asked | Whole_orders _; _ }
+    | Remove_login _ ) as panel ->
+      panel

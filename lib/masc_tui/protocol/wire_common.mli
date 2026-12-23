@@ -167,6 +167,7 @@ type api_error_code =
   | Answer_unrecorded
   | Conversation_not_deleted
   | Deletion_refused
+  | Runtime_account_changed
   | Other_code of string
 
 type api_error = {

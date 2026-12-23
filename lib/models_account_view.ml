@@ -32,6 +32,7 @@ type account =
   ; login : string option
   ; login_command : string option
   ; same_login_as : string list
+  ; scope_id : string option
   ; standing : Runtime_standing.standing option
   ; account_fact_noted_at : float option
   ; usage : usage list
@@ -219,6 +220,11 @@ let load ~now (config : Runtime_schema.config) =
          | Some (Error _) | None -> None)
     ; login_command = login_command billing provider
     ; same_login_as = same_login_as provider.id
+    ; scope_id =
+        (* As [Server_setup_account_login] works it out from the file. *)
+        Option.map
+          Runtime_quota_window.scope_id
+          (Runtime_wizard_inventory.account_scope provider)
     ; standing =
         Option.bind read (fun (account : Runtime_accounts_view.account) -> account.standing)
     ; account_fact_noted_at =

@@ -83,11 +83,11 @@ let test_only_models_that_can_do_it_are_offered () =
   let settings = Fixture.settings in
   let is_offered model purpose =
     List.exists
-      (fun (line : Models_choice.line) ->
-        match line with
-        | Offered { offer; _ } -> String.equal offer.model model
-        | Written _ -> false)
-      (Models_choice.lines settings (Models_choice.start settings purpose))
+      (fun (item : Models_items.item) ->
+        match item with
+        | Line (Offered { offer; _ }) -> String.equal offer.model model
+        | Line (Listed _ | Written _) | More _ -> false)
+      (Models_choice.items settings (Models_choice.start settings purpose))
   in
   let everywhere model = Models_choice.Everywhere { service = "claude-code"; model } in
   let draws = "x-ai/grok-image-2" and cannot_see = "glm-5.3" in
@@ -279,11 +279,11 @@ let test_a_service_without_an_order_gets_one () =
    context. *)
 let unknown settings purpose =
   let typed = Models_choice.start settings purpose |> Models_choice.type_text "glm-6" in
-  let is_glm : Models_choice.line -> bool = function
-    | Written { service; _ } -> String.equal service.name "glm-coding"
-    | Offered _ -> false
+  let is_glm : Models_items.item -> bool = function
+    | Line (Written { service; _ }) -> String.equal service.name "glm-coding"
+    | Line (Offered _ | Listed _) | More _ -> false
   in
-  let index = List.find_index is_glm (Models_choice.lines settings typed) in
+  let index = List.find_index is_glm (Models_choice.items settings typed) in
   match
     Models_decision.decide settings (Models_choice.move settings (Option.get index) typed)
   with
@@ -376,12 +376,12 @@ let test_a_number_nobody_touched_is_not_saved () =
     (enter ~opened_with:"4" (Calls_of_account "claude-home") " "
     = Change (Set (Limit_account { account = "claude-home"; max_concurrent = None })))
 
-let described ~tools =
+let described ?efforts ~tools () =
   Setting
     (Describe_model
        {
          service = "glm-coding"; model = "glm-6"; max_context = 262_000;
-         tools_support = Some tools;
+         tools_support = Some tools; efforts; images_support = None;
        })
 
 let glm_6 : spec =
@@ -394,7 +394,7 @@ let test_a_model_nobody_knows_is_described_with_the_step () =
   let settings = Fixture.settings in
   Alcotest.check changes "its window goes along, and tools are not a question for an order"
     [
-      described ~tools:true;
+      described ~tools:true ();
       Set_order
         { order = "main"; steps = specs settings "main" @ [ glm_6 ]; max_context = None };
     ]
@@ -415,7 +415,7 @@ let test_a_job_asks_whether_the_model_takes_tools () =
   let without = choice |> Models_choice.turn_tools |> Models_choice.turn_tools in
   Alcotest.check changes "a job can do without them"
     [
-      described ~tools:false;
+      described ~tools:false ();
       Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
     ]
     (sent_for settings without);
@@ -425,10 +425,169 @@ let test_a_job_asks_whether_the_model_takes_tools () =
   in
   Alcotest.check changes "nobody is asked once an order calls it"
     [
-      described ~tools:true;
+      described ~tools:true ();
       Set_job_steps { job = name; steps = Some (own @ [ glm_6 ]) };
     ]
     (sent_for called (unknown called (Add (In_job name))))
+
+(* On a server of one's own. Its window is known, and nothing else is. *)
+let mini : spec = { glm_6 with service = "workshop"; model = "inkling-2-mini" }
+
+let mini_is ?efforts ?images_support () =
+  Setting
+    (Describe_model
+       {
+         service = mini.service; model = mini.model; max_context = 262_144;
+         tools_support = Some true; efforts; images_support;
+       })
+
+let choose_mini settings purpose =
+  Models_choice.start settings purpose |> Models_choice.type_text mini.model
+
+(* The server takes only an effort that was written down for the model. All of
+   them were offered, so all are written: the next choice is among them too. *)
+let test_an_effort_nobody_knows_of_is_written_down () =
+  let settings = Fixture.settings in
+  let main last =
+    Set_order
+      { order = "main"; steps = specs settings "main" @ [ last ]; max_context = None }
+  in
+  let to_high = Models_choice.turn_manner settings 5 in
+  Alcotest.check changes "with a model nobody knows"
+    [
+      described ~tools:true ~efforts:all_efforts ();
+      main { glm_6 with effort = Some Effort_high };
+    ]
+    (sent_for settings (to_high (unknown settings (Add (In_order "main")))));
+  let added = choose_mini settings (Add (In_order "main")) in
+  Alcotest.check changes "with one whose window is known"
+    [ mini_is ~efforts:all_efforts (); main { mini with effort = Some Effort_high } ]
+    (sent_for settings (to_high added));
+  Alcotest.check changes "not when the service decides" [ main mini ] (sent_for settings added);
+  let service = "claude-code" and model = "claude-opus-5-5" in
+  Alcotest.check changes "and what the steps say goes along to the model that takes over"
+    [
+      mini_is ~efforts:all_efforts ();
+      Replace_model
+        {
+          service; model;
+          with_ =
+            {
+              service = mini.service; model = mini.model; effort = Keep; thinking = Keep;
+              drops_request = false;
+            };
+        };
+    ]
+    (sent_for settings (choose_mini settings (Everywhere { service; model })))
+
+(* The server goes past it until somebody writes down which efforts it takes. *)
+let test_a_refused_step_is_corrected_as_it_stands () =
+  let last refusal =
+    let spec = { mini with effort = Some Effort_high } in
+    on_order Fixture.settings "main" (fun o ->
+        { o with steps = o.steps @ [ { (List.hd o.steps) with spec; calls = []; refusal } ] })
+  in
+  let opened settings =
+    let index = List.length (specs settings "main") - 1 in
+    Models_choice.start settings (Change (at settings "main" index))
+  in
+  let called = last None in
+  Alcotest.(check bool) "one that is called has nothing to add" true
+    (Models_decision.decide called (opened called) = Same_as_now);
+  let refused = last (Some "nothing says that it takes this effort") in
+  Alcotest.check changes "saving it as it is writes them down"
+    [
+      mini_is ~efforts:all_efforts ();
+      Set_order { order = "main"; steps = specs refused "main"; max_context = None };
+    ]
+    (sent_for refused (opened refused))
+
+(* Of a name that no list has, only its service can say something. *)
+let test_a_service_says_what_an_unknown_model_takes () =
+  let takes unknown_model_efforts =
+    let of_service (service : service) =
+      if String.equal service.name glm_6.service then { service with unknown_model_efforts }
+      else service
+    in
+    let settings = Fixture.settings in
+    { settings with services = List.map of_service settings.services }
+  in
+  let is_saved settings last =
+    [
+      described ~tools:true ();
+      Set_order
+        { order = "main"; steps = specs settings "main" @ [ last ]; max_context = None };
+    ]
+  in
+  let turned by settings =
+    sent_for settings
+      (Models_choice.turn_manner settings by (unknown settings (Add (In_order "main"))))
+  in
+  let none = takes (Some []) and two = takes (Some [ Effort_low; Effort_high ]) in
+  Alcotest.check changes "none, so there is nothing to choose" (is_saved none glm_6)
+    (turned 1 none);
+  Alcotest.check changes "or only these, which need not be written down"
+    (is_saved two { glm_6 with effort = Some Effort_high })
+    (turned 2 two)
+
+(* The server passes over a model for images while nobody says that it reads
+   them. *)
+let test_whether_a_model_reads_images () =
+  let settings = Fixture.settings in
+  Alcotest.check changes "one that is put where images are read does"
+    [
+      mini_is ~images_support:true ();
+      Set_media { seat = Reads_images; step = Some mini };
+    ]
+    (sent_for settings (choose_mini settings (Add (In_seat Reads_images))));
+  let corrected settings =
+    Models_choice.start settings
+      (Describe { service = mini.service; model = mini.model })
+  in
+  let turned by settings =
+    sent_for settings (Models_choice.turn_images settings by (corrected settings))
+  in
+  Alcotest.check changes "elsewhere nobody has to know it" [ mini_is () ]
+    (sent_for settings (corrected settings));
+  Alcotest.check changes "and whoever does can say so" [ mini_is ~images_support:true () ]
+    (turned 1 settings);
+  let said =
+    let does_not (offer : offer) = { offer with takes_images = Some false } in
+    let of_service (service : service) =
+      if String.equal service.name mini.service then
+        { service with offers = List.map does_not service.offers }
+      else service
+    in
+    { settings with services = List.map of_service settings.services }
+  in
+  Alcotest.check changes "what was said stays" [ mini_is ~images_support:false () ]
+    (sent_for said (corrected said));
+  Alcotest.check changes "until somebody says the other" [ mini_is ~images_support:true () ]
+    (turned 1 said);
+  Alcotest.check changes "whichever way it is turned" (turned 1 said) (turned (-1) said)
+
+(* A file can say so of a model that has no efforts, only the switch. *)
+let test_an_effort_of_none_turns_thinking_off () =
+  let off (s : step) =
+    if String.equal s.spec.model "glm-5.4" then
+      { s with spec = { s.spec with effort = Some Effort_none; thinking = None } }
+    else s
+  in
+  let settings =
+    on_order Fixture.settings "main" (fun o -> { o with steps = List.map off o.steps })
+  in
+  let at = at settings "main" 2 in
+  let choice = Models_choice.start settings (Change at) in
+  Alcotest.(check bool) "the switch is off" true
+    (Option.bind (Models_choice.current settings choice) (Models_choice.manner choice)
+     = Some (Thinks false));
+  Alcotest.(check bool) "and the step stays as it is" true
+    (Models_decision.decide settings choice = Same_as_now);
+  let on = { at.was with effort = None; thinking = Some true } in
+  let before = [ List.nth (specs settings "main") 0; List.nth (specs settings "main") 1 ] in
+  Alcotest.check changes "until it is turned on"
+    [ Set_order { order = "main"; steps = before @ [ on ]; max_context = None } ]
+    (sent_for settings (Models_choice.turn_manner settings (-1) choice))
 
 let test_a_job_leaves_the_default_order_with_its_steps () =
   let settings = Fixture.settings in
@@ -516,6 +675,8 @@ let () =
           Alcotest.test_case "moved" `Quick test_a_moved_step_keeps_what_it_says;
           Alcotest.test_case "at the end" `Quick test_a_step_at_the_end_does_not_move;
           Alcotest.test_case "another effort" `Quick test_another_effort_keeps_the_rest;
+          Alcotest.test_case "thinking turned off" `Quick
+            test_an_effort_of_none_turns_thinking_off;
           Alcotest.test_case "models that cannot do it" `Quick
             test_only_models_that_can_do_it_are_offered;
           Alcotest.test_case "to another service" `Quick
@@ -565,6 +726,14 @@ let () =
             test_a_model_nobody_knows_is_described_with_the_step;
           Alcotest.test_case "the tools of one for a job" `Quick
             test_a_job_asks_whether_the_model_takes_tools;
+          Alcotest.test_case "an effort nobody knows of" `Quick
+            test_an_effort_nobody_knows_of_is_written_down;
+          Alcotest.test_case "a refused step as it stands" `Quick
+            test_a_refused_step_is_corrected_as_it_stands;
+          Alcotest.test_case "the efforts of an unknown model" `Quick
+            test_a_service_says_what_an_unknown_model_takes;
+          Alcotest.test_case "whether it reads images" `Quick
+            test_whether_a_model_reads_images;
         ] );
       ( "an internal job",
         [

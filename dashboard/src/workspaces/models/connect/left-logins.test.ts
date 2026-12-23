@@ -37,7 +37,7 @@ function Scene({ session, query }: { readonly session: ConnectSession; readonly 
 async function open(query = '') {
   const settings = fakeLineServer(makeExample())
   const session = openConnectSession({
-    stored: settings.stored, save: settings.save, line: createSaveLine(settings),
+    stored: settings.stored, reread: settings.reread, save: settings.save, line: createSaveLine(settings),
     connect: vi.fn(), replaceKey: vi.fn(), say: vi.fn(), check: vi.fn(), signIn: vi.fn(),
   }, async () => ok<Connections>({ found: [offered], services: [], ownServer: null }))
   await session.lookAgain()

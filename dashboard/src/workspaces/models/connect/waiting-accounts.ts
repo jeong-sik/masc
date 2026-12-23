@@ -65,7 +65,7 @@ export function AccountAgain({ flow, service, account, connectable }: {
     case 'key':
       return html`<${KeyForm}
         outcome=${outcome} isWaiting=${phase.kind === 'busy'} page=${connectable?.page ?? null}
-        press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => { void flow.replaceKey(row, name, key) }}
+        press=${say('키 바꾸기', 'Replace the key')} waits=${say('바꾸는 중', 'Replacing')} onKey=${(key: string) => flow.replaceKey(row, name, key)}
       />`
   }
 }

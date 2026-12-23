@@ -251,29 +251,37 @@ let note_signed_in owner config subject ~asked_at (observed : Client.observation
 
 (* Runtime accounts may still describe an older in-memory configuration
    when the provider has changed on disk. Bind an account-row request to
-   the selected location before resolving any executable or starting login. *)
+   the selected location before resolving any executable or starting login.
+   So an operator always says which one was selected. A screen that says none
+   saw a row without an account, and one that has an account by now is
+   another. *)
 let check_selection ~owner ~config subject =
   match owner, subject with
-  | (Operator _ | Person _), (New_account _ | Row { expected_scope_id = None; _ }) -> Ok ()
+  | (Operator _ | Person _), New_account _ | Person _, Row { expected_scope_id = None; _ } ->
+    Ok ()
   | Person _, Row { expected_scope_id = Some _; _ } ->
-    Error (`Bad_request, "An operator account cannot select a personal login.")
-  | Operator _, Row { integration_id; expected_scope_id = Some expected } ->
+    Error (`Bad_request, "An operator account cannot select a personal login.", None)
+  | Operator _, Row { integration_id; expected_scope_id } ->
     let current =
       Option.map Runtime_quota_window.scope_id (account_of_row config ~integration_id)
     in
-    if current = Some expected then Ok ()
-    else Error (`Conflict, "The selected account changed. Refresh Accounts and select it again.")
+    if Option.equal String.equal expected_scope_id current then Ok ()
+    else
+      Error
+        ( `Conflict
+        , "The selected account changed. Refresh Accounts and select it again."
+        , Some Server_refusal.Code.(Runtime_config Runtime_account_changed) )
 
 let start ~owner ~base_path ~body request reqd =
   let actor = actor_of owner in
-  let bad_request message = `Bad_request, message in
+  let bad_request message = `Bad_request, message, None in
   let target_error error =
     let open Server_runtime_setup_actions in
     let status = match error with
       | Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) -> `Service_unavailable
       | Invalid_request | Configuration_unavailable _ | Unsupported_connection -> `Bad_request
     in
-    status, error_message error
+    status, error_message error, None
   in
   let prepared =
     let* subject, terminal_size = parse body |> Result.map_error bad_request in
@@ -300,7 +308,7 @@ let start ~owner ~base_path ~body request reqd =
     Ok (config, subject, client, cli_path, spawn_path, selection, terminal_size)
   in
   match prepared, Eio_context.get_env_opt () with
-  | Error (status, message), _ -> respond ~status ~request reqd message
+  | Error (status, message, code), _ -> respond ?code ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
   | Ok (config, subject, client, cli_path, spawn_path, selection, terminal_size), Some env ->
     let integration_id = match subject with

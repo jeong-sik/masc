@@ -1,14 +1,14 @@
 (** What the Models screen of the TUI reads, against the live server.
 
-    Runs the query generated from
+    Runs the queries generated from
     [lib/masc_tui/protocol/model_settings_graphql/model_settings_graphql.atd]
-    against [Masc.Graphql_api.handle_query] and reads the answer as the screen
+    against [Masc.Graphql_api.handle_query] and reads the answers as the screen
     does. A field the server does not have and a name that only one side
     changes fail here and not on the screen. *)
 
 open Alcotest
+module Connections = Masc_tui_protocol.Wire_model_connections
 module Edit = Runtime_models_edit
-module Query = Masc_tui_protocol.Model_settings_graphql_query
 module Schema = Runtime_schema
 module Screen = Masc_tui_protocol.Wire_models
 module Sent = Masc_tui_protocol.Wire_models_write
@@ -109,14 +109,18 @@ let with_server use =
       | Error error ->
           failf "the server did not come up: %s" (Runtime.strict_init_error_to_string error))
 
-let settings config : Screen.t =
+let read config ~query decode =
   let answer =
     Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-      ~allow_mutations:false ~query:Query.compact_query ()
+      ~allow_mutations:false ~query ()
   in
-  match Masc_tui_protocol.Wire_models_read.decode (Yojson.Safe.from_string answer.body) with
-  | Ok settings -> settings
+  match decode (Yojson.Safe.from_string answer.body) with
+  | Ok read -> read
   | Error reason -> failf "the screen cannot read the answer: %s\n%s" reason answer.body
+
+let settings config : Screen.t =
+  read config Masc_tui_protocol.Wire_models_read.decode
+    ~query:Masc_tui_protocol.Model_settings_graphql_query.compact_query
 
 (* {1 The settings} *)
 
@@ -252,6 +256,40 @@ let test_steps_are_sent_back_whole () =
   | Error refusals ->
       failf "refused: %s" (String.concat "\n" (List.map Wire.refusal_text refusals))
 
+(* {1 What can be connected} *)
+
+let test_what_can_be_connected_is_read () =
+  with_server
+  @@ fun config ->
+  let set name value = Masc_test_deps.with_process_env name (Some value) in
+  (* Nobody has signed in to anything in this home. *)
+  set "HOME" config.Masc.Workspace.base_path
+  @@ fun () ->
+  set "DEEPSEEK_API_KEY" "not-a-real-key"
+  @@ fun () ->
+  let { Connections.found; connectable } =
+    read config Connections.decode
+      ~query:Masc_tui_protocol.Model_connections_graphql_query.compact_query
+  in
+  check bool "a key of the environment" true
+    (List.exists
+       (fun (found : Connections.found) ->
+         String.equal found.service "deepseek"
+         && found.source = Environment "DEEPSEEK_API_KEY")
+       found);
+  let way name =
+    List.find_map
+      (function
+        | Connections.Service service when String.equal service.name name -> Some service.way
+        | Service _ | Own_server _ -> None)
+      connectable
+  in
+  check bool "each way in" true
+    (List.map way [ "claude-code"; "muse_code"; "deepseek"; "ollama" ]
+     = [ Some Login; Some (Terminal "muse login"); Some Key; Some Open ]);
+  check bool "and a server of one's own" true
+    (List.mem (Connections.Own_server { connected = 1 }) connectable)
+
 let () =
   let case name test = test_case name `Quick test in
   run "Tui_graphql_model_settings"
@@ -262,4 +300,5 @@ let () =
           case "say who does the jobs of MASC" test_jobs_and_image_seats_are_read;
           case "are sent back whole" test_steps_are_sent_back_whole;
         ] );
+      ("an account", [ case "can be connected" test_what_can_be_connected_is_read ]);
     ]

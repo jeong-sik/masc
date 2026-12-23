@@ -59,4 +59,7 @@ val run_github_login_stream :
     [error = Some _] and always invoke [publish_done], while
     [Eio.Cancel.Cancelled] and {!Io_domain.Closed} propagate unchanged. *)
 
+val hang_up_models : Executor_state.t -> unit
+(** Ends the stream the Models screen follows, when there is one. *)
+
 val execute_post_stream : Executor_state.t -> epoch:Masc_tui_core.Epoch.t -> Masc_tui_store.Cmd.stream_post_request -> unit

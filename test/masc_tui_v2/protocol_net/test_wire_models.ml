@@ -32,17 +32,19 @@ let answer =
     "name": "claude-code", "label": "Claude Code", "kind": "CLIENT", "start": "BY_KEEPER",
     "accounts": [{
       "name": "claude-talk", "label": "Talk", "place": null, "enabled": true,
-      "billing": "SUBSCRIPTION", "login": null, "sameLoginAs": [], "standing": null,
+      "billing": "SUBSCRIPTION", "login": null, "loginCommand": "claude auth login",
+      "sameLoginAs": [], "scopeId": "d41d8cd9", "standing": null,
       "accountFactNotedAt": null,
       "usage": [{ "window": "MINUTES", "minutes": 180, "label": null, "usedFraction": 0.5,
                   "remaining": null, "currency": null, "resetsAt": null,
                   "observedAt": 1797912600.0 }],
-      "maxConcurrent": 4
+      "maxConcurrent": 4, "listsModels": false
     }],
     "undecided": false,
     "offers": [{ "model": "claude-sonnet-5-6", "window": null, "efforts": null,
                  "thinkingSwitch": false, "takesTools": true, "takesImages": true, "makesImages": null,
-                 "described": false }]
+                 "described": false }],
+    "unknownModelEfforts": ["low", "high"]
   }],
   "keepers": [{
     "name": "planner", "order": "main", "followsDefault": true, "outsideOrders": false,
@@ -132,6 +134,32 @@ let test_a_job_gives_its_steps_up () =
     [ Set_job_steps { job = "verifier_exact"; steps = None } ]
     {|[{"change":"set_job","job":"verifier_exact","steps":null}]|}
 
+let test_a_model_is_described_as_far_as_it_is_known () =
+  let service = "workshop" and model = "house-1" and max_context = 32_768 in
+  is_sent "what nobody said is left out"
+    [
+      Setting
+        (Describe_model
+           {
+             service; model; max_context; tools_support = None; efforts = None;
+             images_support = None;
+           });
+    ]
+    {|[{"change":"describe_model","service":"workshop","model":"house-1",
+        "max_context":32768}]|};
+  is_sent "the efforts are those it takes"
+    [
+      Setting
+        (Describe_model
+           {
+             service; model; max_context; tools_support = Some true;
+             efforts = Some [ Effort_low; Effort_high ]; images_support = Some false;
+           });
+    ]
+    {|[{"change":"describe_model","service":"workshop","model":"house-1",
+        "max_context":32768,"tools_support":true,"efforts":["low","high"],
+        "images_support":false}]|}
+
 let test_what_is_not_said_stays_unsaid () =
   let settings = settings () in
   let order = List.hd settings.orders in
@@ -178,6 +206,10 @@ let test_what_is_not_said_stays_unsaid () =
      | _ -> false);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
+  Alcotest.(check bool) "of a model it does not name it says them once" true
+    (service.unknown_model_efforts = Some [ Effort_low; Effort_high ]);
+  Alcotest.(check (option string)) "an account can need a terminal to sign in"
+    (Some "claude auth login") (List.hd service.accounts).login_command;
   Alcotest.(check bool) "a window of minutes keeps its length" true
     ((List.hd (List.hd service.accounts).usage).window = Minutes 180)
 
@@ -267,8 +299,8 @@ let test_a_refusal_names_its_step () =
               Makes_no_images { place = seat Makes_images; model = "m" };
               Model_in_use
                 {
-                  service = "s"; model = "m"; orders = [ "main" ]; jobs = [];
-                  seats = [ Reads_images ];
+                  service = "s"; model = "m";
+                  places = { orders = [ "main" ]; jobs = []; seats = [ Reads_images ] };
                 };
               Differs_only_in_case
                 { named = Model_name { service = "s" }; name = "M"; known = "m" };
@@ -281,7 +313,7 @@ let test_a_refusal_names_its_step () =
     (Result.is_error (declined {|{"ok":false,"error":"the file is locked"}|}))
 
 let undo_of text =
-  match Wire_models_answer.decode_saved (Yojson.Safe.from_string text) with
+  match Wire_models_answer.decode_saved (Edit []) (Yojson.Safe.from_string text) with
   | Ok (Saved { undo; _ }) -> undo
   | Ok (Refused _ | Revision_conflict) | Error _ -> Alcotest.fail "it was saved"
 
@@ -330,6 +362,8 @@ let () =
             test_a_replacement_says_what_it_takes_away;
           Alcotest.test_case "a job without its own steps" `Quick
             test_a_job_gives_its_steps_up;
+          Alcotest.test_case "a described model" `Quick
+            test_a_model_is_described_as_far_as_it_is_known;
         ] );
       ( "the answer to a save",
         [

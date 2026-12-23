@@ -933,6 +933,7 @@ and execute_action ~now (m : Model.t) action =
                   | Cmd.Copy_clipboard _
                   | Cmd.Render_memory_diagram _
                   | Cmd.Cancel_memory_diagram
+                  | Cmd.Hang_up_models
                   | Cmd.Fetch_artifact_and_copy _
                   | Cmd.Export_artifact _
                   | Cmd.Upload_attachment_file _

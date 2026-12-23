@@ -84,6 +84,54 @@ let test_partial_capacity_and_recovery () =
      && List.tl (entries restored) = entries original)
 ;;
 
+let test_single_roundtrip () =
+  let a = receipt 'a' in
+  let pending, _ = admit [ a ] State.empty in
+  let source = (List.hd (entries pending)).source in
+  let valid = { source with urgency = Normal } in
+  let invalid = { source with payload = Tool_result_ready { a with tr_receipt_id = "invalid" } } in
+  List.iter (fun source ->
+    let decodes =
+      source |> Queue.stimulus_to_yojson |> Queue.stimulus_of_yojson |> Result.is_ok in
+    List.iter (fun identity ->
+      check bool "single admission agrees with persisted result identity" decodes
+        (State.plan_admission identity source State.empty |> Result.is_ok))
+      [ State.By_event; State.Unique_post_id ]) [ valid; invalid ]
+;;
+
+let test_pending_update () =
+  let a = receipt 'a' in
+  let pending, _ = admit [ a ] State.empty in
+  let original = (List.hd (entries pending)).source in
+  let invalid = { original with post_id = "another-result"
+    ; payload = Tool_result_ready { a with tr_receipt_id = "invalid" } } in
+  let update source =
+    State.with_pending_at ~admitted_at:10. (Queue.enqueue (State.pending pending) source) pending
+  in
+  check bool "public queue update refuses a broken receipt" true
+    (Result.is_error (update invalid));
+  check bool "an alternate producer post ID is legal" true
+    (Result.is_ok (update { invalid with payload = original.payload }))
+;;
+
+let test_transfer () =
+  let a = receipt 'a' in
+  let pending, _ = admit [ a ] State.empty in
+  let original = (List.hd (entries pending)).source in
+  let project result =
+    let transfer : State.accepted_transfer =
+      { source = { original with payload = Tool_result_ready result }
+      ; source_incarnation = 0L; operator_operation_id = "operator-move"
+      ; from_keeper = "owner"; to_keeper = "receiver"
+      ; target_trace_id = get (Keeper_id.Trace_id.of_string "receiver-trace") }
+    in
+    State.project_accepted_transfer ~admitted_at:11. transfer State.empty
+  in
+  check bool "a valid receipt may move" true (Result.is_ok (project a));
+  check bool "neither a receipt nor its projection can retain an invalid ID" true
+    (Result.is_error (project { a with tr_receipt_id = "invalid" }))
+;;
+
 let test_input_validation () =
   let a = receipt 'a' in
   let refused ~arrived_at ~admitted_at results =
@@ -100,5 +148,8 @@ let () =
     [ "admission",
       [ test_case "pending, outbox and changed priority" `Quick test_pending_and_transition_index
       ; test_case "full, partial and replay" `Quick test_partial_capacity_and_recovery
+      ; test_case "single result wire contract" `Quick test_single_roundtrip
+      ; test_case "pending queue replacement" `Quick test_pending_update
+      ; test_case "transfer projection" `Quick test_transfer
       ; test_case "malformed input" `Quick test_input_validation
       ] ]

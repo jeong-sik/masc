@@ -481,6 +481,10 @@ val fork_completion : stimulus -> fork_completion option
 val validate_fork_completion : stimulus -> (unit, string) result
 (** Validate both digests and their binding to the durable post id. *)
 
+val validate_delivery_identity : stimulus -> (unit, string) result
+(** The fork and tool result identities that may cross the persistence
+    boundary. Both admission paths and the decoder use the same check. *)
+
 val patchbay_event : stimulus -> patchbay_event option
 (** The [Patchbay_event] carried by [stimulus], or [None] for every other
     kind. A reader that counts the patchbay's rows takes them through this

@@ -171,6 +171,25 @@ let test_discovery_publishes_one_revision () =
     check (list string) "publication is not a consumer ACK" ids
       (Keeper_client_tool_outbox.receipt_ids (snapshot config)))
 
+let test_invalid_result_does_not_damage_queue () =
+  with_workspace (fun config _ _ ->
+    retain config (receipt "preserved");
+    notify config;
+    let base_path = config.Workspace.base_path in
+    let selection = only_selection config in
+    let invalid =
+      { selection.source with post_id = "unrelated"
+      ; payload = Tool_result_ready
+          { tr_receipt_id = "invalid"
+          ; tr_channel = Keeper_continuation_channel.unrouted "no route" } } in
+    let outcome =
+      Keeper_registry_event_queue.enqueue_durable_result ~base_path keeper_name invalid in
+    Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+    check bool "the last selection reopens intact" true (only_selection config = selection);
+    get (Keeper_registry_event_queue.ack_pending_result ~base_path keeper_name ~selection);
+    check bool "the writer refused the malformed receipt" true (Result.is_error outcome);
+    check int "the original hint could still be consumed" 0 (List.length (pending config)))
+
 let test_repeated_hint_keeps_operator_priority () =
   with_workspace (fun config _ _ ->
     retain config (receipt "prioritized");
@@ -926,6 +945,8 @@ let test_result_of_a_conversation_leaves_scheduled_work_for_its_own_turn () =
 let () =
   run "Keeper unread tool result recovery"
     ["durable continuation",[
+      test_case "refused receipt leaves the queue readable after reopen" `Quick
+        test_invalid_result_does_not_damage_queue;
       test_case "discovery commits the ordered results together" `Quick
         test_discovery_publishes_one_revision;
       test_case "closing tools respect the observed effect boundary" `Quick

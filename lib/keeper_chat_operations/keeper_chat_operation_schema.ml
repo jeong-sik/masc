@@ -131,7 +131,7 @@ let read_schema_objects db =
               , Sqlite3.column_text stmt 1
               , Sqlite3.column_text stmt 2 )
               :: objects)
-         else Error (Store_unavailable (sqlite_error db "read operation schema" rc))
+         else Error (Store_unavailable (Sqlite_file.failure db "read operation schema" rc))
        in
        loop [])
 ;;
@@ -216,7 +216,7 @@ let validate_saved_state db =
         else if rc = Sqlite3.Rc.ROW then
           let* _execution = Rows.semantic stmt in
           loop ()
-        else Error (Store_unavailable (sqlite_error db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure db operation rc))
       in
       loop ())
 ;;

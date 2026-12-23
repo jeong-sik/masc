@@ -175,8 +175,8 @@ let get_with_db db operation_id =
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.DONE
          then Ok (Some operation)
-         else Error (Store_unavailable (sqlite_error db "complete operation lookup" rc))
-       else Error (Store_unavailable (sqlite_error db "lookup operation" rc)))
+         else Error (Store_unavailable (Sqlite_file.failure db "complete operation lookup" rc))
+       else Error (Store_unavailable (Sqlite_file.failure db "lookup operation" rc)))
 ;;
 
 let batch_execution_with_db db operation_id =
@@ -187,7 +187,7 @@ let batch_execution_with_db db operation_id =
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then
         Rows.batch_membership stmt |> Result.map Option.some
-      else Error (Store_unavailable (sqlite_error db "read batch membership" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "read batch membership" rc)))
 ;;
 let project_batch_with_db db (operation : Operation.t) =
   let* batch_membership = batch_execution_with_db db operation.operation_id in
@@ -221,7 +221,7 @@ let list_failed store =
         else if rc = Sqlite3.Rc.ROW then
           let* operation = Rows.operation stmt in
           read (operation :: acc)
-        else Error (Store_unavailable (sqlite_error store.db "read durable failed operations" rc)) in
+        else Error (Store_unavailable (Sqlite_file.failure store.db "read durable failed operations" rc)) in
       read [])
 ;;
 
@@ -280,7 +280,7 @@ let operations_beginning_with store ~prefix ~counted =
                | No_counted_operation -> read (One_counted_operation operation_id)
                | One_counted_operation _ | Several_counted_operations ->
                  Ok Several_counted_operations)
-        else Error (Store_unavailable (sqlite_error store.db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure store.db operation rc))
       in
       read No_counted_operation)
 ;;
@@ -305,7 +305,7 @@ let batch_operations store ~operation_id =
           else if rc = Sqlite3.Rc.ROW then
             let* member = Rows.batch_member stmt in
             read (member :: acc)
-          else Error (Store_unavailable (sqlite_error store.db "read ordered batch" rc)) in read []) in
+          else Error (Store_unavailable (Sqlite_file.failure store.db "read ordered batch" rc)) in read []) in
     List.fold_left (fun result (id, original_input, digest) -> let* acc = result in
       let* operation = get store id in match operation with
       | Some operation ->
@@ -326,8 +326,8 @@ let optional_text db ~operation sql =
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE
       then Ok (Some value)
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc))
-    else Error (Store_unavailable (sqlite_error db operation rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc))
+    else Error (Store_unavailable (Sqlite_file.failure db operation rc)))
 ;;
 
 let queued_inventory db =
@@ -339,13 +339,13 @@ let queued_inventory db =
     (fun stmt ->
        let rc = Sqlite3.step stmt in
        if rc <> Sqlite3.Rc.ROW
-       then Error (Store_unavailable (sqlite_error db operation rc))
+       then Error (Store_unavailable (Sqlite_file.failure db operation rc))
        else
          let count = Sqlite3.column_int64 stmt 0 in
          let oldest = Rows.float_option stmt 1 in
          let rc = Sqlite3.step stmt in
          if rc <> Sqlite3.Rc.DONE
-         then Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc))
+         then Error (Store_unavailable (Sqlite_file.failure db (operation ^ " completion") rc))
          else
            match Int64.equal count 0L, oldest with
            | true, None | false, Some _ -> Ok (count, oldest)
@@ -512,7 +512,7 @@ let semantic_get_with_db db id =
           let* current = Rows.semantic stmt in
           let* () = expect_done db stmt ~operation:"complete semantic lookup" in
           Ok (Some current)
-      else Error (Store_unavailable (sqlite_error db "lookup semantic execution" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "lookup semantic execution" rc)))
 ;;
 
 let read_semantic_rows db ~operation ~where ~keep =
@@ -526,7 +526,7 @@ let read_semantic_rows db ~operation ~where ~keep =
         else if rc = Sqlite3.Rc.ROW then
             let* execution = Rows.semantic stmt in
             loop (if keep execution then execution :: acc else acc)
-        else Error (Store_unavailable (sqlite_error db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure db operation rc))
       in loop [])
 ;;
 
@@ -599,7 +599,7 @@ let input_checkpoint_with_db db ~trace_id =
         let* reference = Rows.input_checkpoint stmt in
         let* () = expect_done db stmt ~operation:"finish input checkpoint lookup" in
         Ok (Some reference)
-      else Error (Store_unavailable (sqlite_error db "read input checkpoint" rc)))
+      else Error (Store_unavailable (Sqlite_file.failure db "read input checkpoint" rc)))
 
 let input_observation_with_db db ~trace_id =
   let* reference = input_checkpoint_with_db db ~trace_id in
@@ -622,7 +622,7 @@ let input_checkpoint_rows db =
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
           let* reference = Rows.input_checkpoint stmt in read (reference::acc)
-        else Error (Store_unavailable (sqlite_error db "inspect input checkpoints" rc))
+        else Error (Store_unavailable (Sqlite_file.failure db "inspect input checkpoints" rc))
       in read [])
 
 (* The executions that own checkpoint references, for a commit's release:
@@ -816,7 +816,7 @@ let read_batch_member_inputs db =
         else if rc = Sqlite3.Rc.ROW then
           let* input = Rows.retained_batch_input stmt in
           read (input :: acc)
-        else Error (Store_unavailable (sqlite_error db "inspect durable batch member inputs" rc))
+        else Error (Store_unavailable (Sqlite_file.failure db "inspect durable batch member inputs" rc))
       in read [])
 ;;
 
@@ -996,7 +996,7 @@ let request_index_slice db index ~next_sequence ~scan_limit =
                 Error (Integrity_error "request index sender is not text")
             in
             read (remaining - 1) (Int64.succ sequence) candidates
-        else Error (Store_unavailable (sqlite_error db operation rc))
+        else Error (Store_unavailable (Sqlite_file.failure db operation rc))
     in
     read scan_limit index.through_sequence index.candidates)
 ;;
@@ -1016,7 +1016,7 @@ let request_index_exact db ~sender ~validate_source cursor =
       else Error (Integrity_error "indexed request admission no longer matches the journal")
     else if rc = Sqlite3.Rc.DONE
     then Error (Integrity_error "indexed request no longer establishes the sender")
-    else Error (Store_unavailable (sqlite_error db operation rc)))
+    else Error (Store_unavailable (Sqlite_file.failure db operation rc)))
 ;;
 
 let request_index_page db index ~sender ~validate_source ~before ~limit =
@@ -1116,7 +1116,7 @@ let inspect_store_with ~scope ~path =
                 | All_durable_records -> true
                 | Outstanding_integrity_audit | Pending_inputs -> not (Operation.is_terminal operation.state) in
               read (if keep then operation :: acc else acc)
-            else Error (Store_unavailable (sqlite_error db "inspect durable operations" rc))
+            else Error (Store_unavailable (Sqlite_file.failure db "inspect durable operations" rc))
           in read [])
     in
     let* batch_member_inputs =
@@ -1281,7 +1281,7 @@ let prioritize_admission db select (incoming : Operation.t) =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
         else if rc = Sqlite3.Rc.ROW then let* row = Rows.operation stmt in read (row :: rows)
-        else Error (Store_unavailable (sqlite_error db "read admission queue" rc)) in
+        else Error (Store_unavailable (Sqlite_file.failure db "read admission queue" rc)) in
       read []) in
   let rec fresh rows = function
     | [] -> Ok (List.rev rows)
@@ -1556,7 +1556,7 @@ let claimable_queued_with_db ~may_start store ~now ~release_due =
               (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked
              || not (may_start operation)
           then read () else Ok (Some operation)
-        else Error (Store_unavailable (sqlite_error db "read claimable original operations" rc)) in
+        else Error (Store_unavailable (Sqlite_file.failure db "read claimable original operations" rc)) in
       read ())
 
 let has_claimable_queued ?(may_start=fun _ -> true) store ~now =
@@ -1618,7 +1618,7 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
           if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
           else if rc = Sqlite3.Rc.ROW then let* operation = Rows.operation stmt in
               read (operation :: acc)
-          else Error (Store_unavailable (sqlite_error db "read batch candidates" rc)) in read []) in
+          else Error (Store_unavailable (Sqlite_file.failure db "read batch candidates" rc)) in read []) in
     (* A continuation remains a queued turn in FIFO order even though it
        cannot join a fresh batch. Filtering it out before selection would let
        a later fresh message cross that turn and join the head's execution. *)
@@ -1782,7 +1782,7 @@ let list_queued store ~after_sequence ~limit =
           let* operation = Rows.operation stmt in
           let* operation = project_batch_with_db store.db operation in
           loop (operation :: operations)
-        else Error (Store_unavailable (sqlite_error store.db "list queued operations" rc))
+        else Error (Store_unavailable (Sqlite_file.failure store.db "list queued operations" rc))
       in
       loop [])
 ;;
@@ -1894,7 +1894,7 @@ let move_queued_to_front store ~now ~operation_id =
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
             let* row = Rows.operation stmt in read (row :: rows)
-          else Error (Store_unavailable (sqlite_error store.db "read queue order" rc)) in
+          else Error (Store_unavailable (Sqlite_file.failure store.db "read queue order" rc)) in
         read []) in
     match queued with
     | first :: _ when Id.equal first.operation_id operation_id -> Ok ()
@@ -1953,7 +1953,7 @@ let move_queued_priority_cohort_to_front store ~now ~operation_id ~predecessors 
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
             let* row = Rows.operation stmt in read (row :: rows)
-          else Error (Store_unavailable (sqlite_error store.db "read queue order" rc)) in
+          else Error (Store_unavailable (Sqlite_file.failure store.db "read queue order" rc)) in
         read []) in
     let* () =
       if List.exists (fun (row : Operation.t) ->
@@ -3376,7 +3376,7 @@ let running_operations_with_db db =
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
           let* operation = Rows.operation statement in read (operation :: acc)
-        else Error (Store_unavailable (sqlite_error db "read interrupted direct operations" rc)) in
+        else Error (Store_unavailable (Sqlite_file.failure db "read interrupted direct operations" rc)) in
       read [])
 
 let running_native_calls store =

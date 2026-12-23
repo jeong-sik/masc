@@ -2,8 +2,6 @@
     domain writes. Callers publish effects only after [with_immediate] returns
     [Ok]. *)
 
-val sqlite_error : Sqlite3.db -> string -> Sqlite3.Rc.t -> string
-
 val exec :
   Sqlite3.db -> operation:string -> string -> (unit, Store_error.t) result
 

@@ -518,28 +518,6 @@ let append_answered events ~thread_id ~draft_revision ~actor ~at =
 let exact_object allowed json =
   Json_decode_fields.object_fields ~context:"artifact discussion object" ~required:[] ~optional:allowed json
 
-let req_string key fields =
-  match List.assoc_opt key fields with
-  | Some (`String s) -> Ok s
-  | _ -> Error (key ^ " must be a string")
-
-let opt_string key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`String s) -> Ok (Some s)
-  | Some _ -> Error (key ^ " must be a string or null")
-
-let req_int key fields =
-  match List.assoc_opt key fields with
-  | Some (`Int n) -> Ok n
-  | _ -> Error (key ^ " must be an integer")
-
-let opt_int key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`Int n) -> Ok (Some n)
-  | Some _ -> Error (key ^ " must be an integer or null")
-
 let anchor_to_json (a : anchor) =
   `Assoc
     [ "block", `String (Draft_block.Block_id.to_string a.block)
@@ -550,9 +528,9 @@ let anchor_to_json (a : anchor) =
 
 let anchor_of_json json =
   let* fields = exact_object [ "block"; "quote"; "prefix"; "suffix" ] json in
-  let* block_raw = req_string "block" fields in
+  let* block_raw = Artifact_record_fields.string "block" fields in
   let* block = Draft_block.Block_id.of_string block_raw in
-  let* quote = req_string "quote" fields in
+  let* quote = Artifact_record_fields.string "quote" fields in
   let* prefix =
     match List.assoc_opt "prefix" fields with
     | None -> Ok ""
@@ -589,9 +567,9 @@ let mention_receipt_to_json (m : mention_receipt) =
 
 let mention_receipt_of_json json =
   let* fields = exact_object [ "keeper"; "request_id" ] json in
-  let* keeper_raw = req_string "keeper" fields in
+  let* keeper_raw = Artifact_record_fields.string "keeper" fields in
   let* keeper = Keeper_id.Keeper_name.of_string keeper_raw in
-  let* request_id = req_string "request_id" fields in
+  let* request_id = Artifact_record_fields.string "request_id" fields in
   let* () = valid_nonblank "request_id" request_id in
   Ok { keeper; request_id }
 
@@ -623,7 +601,7 @@ let command_to_json = function
 let decode_command ~decode_inline json =
   match json with
   | `Assoc fields ->
-    let* kind = req_string "kind" fields in
+    let* kind = Artifact_record_fields.string "kind" fields in
     (match kind with
      | "comment" ->
        let* fields =
@@ -641,11 +619,11 @@ let decode_command ~decode_inline json =
          | None -> Error "comment requires body"
        in
        let* body = decode_inline body_json in
-       let* proposal = opt_string "proposal" fields in
+       let* proposal = Artifact_record_fields.string_or_null "proposal" fields in
        Ok (Comment { anchor; body; proposal })
      | "reply" ->
        let* fields = exact_object [ "kind"; "thread_id"; "body" ] json in
-       let* thread_id = req_string "thread_id" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
        let* body_json =
          match List.assoc_opt "body" fields with
          | Some j -> Ok j
@@ -655,26 +633,26 @@ let decode_command ~decode_inline json =
        Ok (Reply { thread_id; body })
      | "resolve" ->
        let* fields = exact_object [ "kind"; "thread_id" ] json in
-       let* thread_id = req_string "thread_id" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
        Ok (Resolve thread_id)
      | "reopen" ->
        let* fields = exact_object [ "kind"; "thread_id" ] json in
-       let* thread_id = req_string "thread_id" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
        Ok (Reopen thread_id)
      | "accept" ->
        let* fields = exact_object [ "kind"; "thread_id" ] json in
-       let* thread_id = req_string "thread_id" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
        Ok (Accept thread_id)
      | "reject" ->
        let* fields = exact_object [ "kind"; "thread_id" ] json in
-       let* thread_id = req_string "thread_id" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
        Ok (Reject thread_id)
      | _ -> Error ("unknown discussion command kind: " ^ kind))
   | _ -> Error "discussion command must be a JSON object"
 
 let decode_request ~decode_inline json =
   let* fields = exact_object [ "id"; "command" ] json in
-  let* id = req_string "id" fields in
+  let* id = Artifact_record_fields.string "id" fields in
   let* cmd_json =
     match List.assoc_opt "command" fields with
     | Some j -> Ok j
@@ -725,7 +703,7 @@ let event_to_json = function
 let event_of_json json =
   match json with
   | `Assoc fields ->
-    let* kind = req_string "event_kind" fields in
+    let* kind = Artifact_record_fields.string "event_kind" fields in
     (match kind with
      | "command" ->
        let* fields =
@@ -739,15 +717,15 @@ let event_of_json json =
          | None -> Error "discussion event requires request"
        in
        let* request = request_of_json req_json in
-       let* actor = req_string "actor" fields in
-       let* at = req_string "at" fields in
+       let* actor = Artifact_record_fields.string "actor" fields in
+       let* at = Artifact_record_fields.string "at" fields in
        let* mentions =
          match List.assoc_opt "mentions" fields with
          | None -> Ok []
          | Some (`List items) -> Masc_result_list.map mention_receipt_of_json items
          | Some _ -> Error "mentions must be an array"
        in
-       let* applied_revision = opt_int "applied_revision" fields in
+       let* applied_revision = Artifact_record_fields.int_or_null "applied_revision" fields in
        let* () = valid_nonblank "actor" actor in
        let* () = valid_nonblank "at" at in
        let* () = validate_mentions mentions in
@@ -756,10 +734,10 @@ let event_of_json json =
        let* fields =
          exact_object [ "event_kind"; "thread_id"; "draft_revision"; "actor"; "at" ] json
        in
-       let* thread_id = req_string "thread_id" fields in
-       let* draft_revision = req_int "draft_revision" fields in
-       let* actor = req_string "actor" fields in
-       let* at = req_string "at" fields in
+       let* thread_id = Artifact_record_fields.string "thread_id" fields in
+       let* draft_revision = Artifact_record_fields.int "draft_revision" fields in
+       let* actor = Artifact_record_fields.string "actor" fields in
+       let* at = Artifact_record_fields.string "at" fields in
        let* () = valid_request_id "thread_id" thread_id in
        let* () = valid_nonblank "actor" actor in
        let* () = valid_nonblank "at" at in

@@ -486,28 +486,6 @@ let replace_block_in blocks updated =
 let exact_object allowed json =
   Json_decode_fields.object_fields ~context:"artifact draft object" ~required:[] ~optional:allowed json
 
-let req_string key fields =
-  match List.assoc_opt key fields with
-  | Some (`String s) -> Ok s
-  | _ -> Error (key ^ " must be a string")
-
-let opt_string key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`String s) -> Ok (Some s)
-  | Some _ -> Error (key ^ " must be a string or null")
-
-let req_int key fields =
-  match List.assoc_opt key fields with
-  | Some (`Int n) -> Ok n
-  | _ -> Error (key ^ " must be an integer")
-
-let opt_int key fields =
-  match List.assoc_opt key fields with
-  | None | Some `Null -> Ok None
-  | Some (`Int n) -> Ok (Some n)
-  | Some _ -> Error (key ^ " must be an integer or null")
-
 let target_to_json (target : target) =
   `Assoc
     [ "artifact_id", `String target.artifact_id
@@ -516,8 +494,8 @@ let target_to_json (target : target) =
 
 let target_of_json json =
   let* fields = exact_object [ "artifact_id"; "generation" ] json in
-  let* artifact_id = req_string "artifact_id" fields in
-  let* generation = req_string "generation" fields in
+  let* artifact_id = Artifact_record_fields.string "artifact_id" fields in
+  let* generation = Artifact_record_fields.string "generation" fields in
   let target = { artifact_id; generation } in
   let* () = valid_target target in
   Ok target
@@ -548,7 +526,7 @@ let block_of_json json =
   let* fields =
     exact_object [ "id"; "parent"; "body"; "rev"; "edited_by"; "edited_at" ] json
   in
-  let* id_raw = req_string "id" fields in
+  let* id_raw = Artifact_record_fields.string "id" fields in
   let* id = Draft_block.Block_id.of_string id_raw in
   let* parent = opt_block_id_of_field "parent" fields in
   let* body_json =
@@ -557,9 +535,9 @@ let block_of_json json =
     | None -> Error "block requires body"
   in
   let* body = Draft_block.body_of_json body_json in
-  let* rev = req_int "rev" fields in
-  let* edited_by = req_string "edited_by" fields in
-  let* edited_at = req_string "edited_at" fields in
+  let* rev = Artifact_record_fields.int "rev" fields in
+  let* edited_by = Artifact_record_fields.string "edited_by" fields in
+  let* edited_at = Artifact_record_fields.string "edited_at" fields in
   let b = { id; parent; body; rev; edited_by; edited_at } in
   let* () = valid_block_fields b in
   Ok b
@@ -605,11 +583,11 @@ let op_to_json = function
 let op_of_author_json ~is_keeper json =
   match json with
   | `Assoc fields ->
-    let* kind = req_string "op" fields in
+    let* kind = Artifact_record_fields.string "op" fields in
     (match kind with
      | "insert" ->
        let* fields = exact_object [ "op"; "id"; "at"; "body" ] json in
-       let* id_raw = req_string "id" fields in
+       let* id_raw = Artifact_record_fields.string "id" fields in
        let* id = Draft_block.Block_id.of_string id_raw in
        let* at_json =
          match List.assoc_opt "at" fields with
@@ -626,7 +604,7 @@ let op_of_author_json ~is_keeper json =
        Ok (Insert { id; at; body })
      | "update" ->
        let* fields = exact_object [ "op"; "id"; "body" ] json in
-       let* id_raw = req_string "id" fields in
+       let* id_raw = Artifact_record_fields.string "id" fields in
        let* id = Draft_block.Block_id.of_string id_raw in
        let* body_json =
          match List.assoc_opt "body" fields with
@@ -637,7 +615,7 @@ let op_of_author_json ~is_keeper json =
        Ok (Update { id; body })
      | "move" ->
        let* fields = exact_object [ "op"; "id"; "at" ] json in
-       let* id_raw = req_string "id" fields in
+       let* id_raw = Artifact_record_fields.string "id" fields in
        let* id = Draft_block.Block_id.of_string id_raw in
        let* at_json =
          match List.assoc_opt "at" fields with
@@ -648,7 +626,7 @@ let op_of_author_json ~is_keeper json =
        Ok (Move { id; at })
      | "delete" ->
        let* fields = exact_object [ "op"; "id" ] json in
-       let* id_raw = req_string "id" fields in
+       let* id_raw = Artifact_record_fields.string "id" fields in
        let* id = Draft_block.Block_id.of_string id_raw in
        Ok (Delete id)
      | _ -> Error ("unknown draft op: " ^ kind))
@@ -664,8 +642,8 @@ let save_of_author_json ~is_keeper json =
     | None -> Error "save requires target"
   in
   let* target = target_of_json target_json in
-  let* expected = req_int "expected" fields in
-  let* request_raw = req_string "request" fields in
+  let* expected = Artifact_record_fields.int "expected" fields in
+  let* request_raw = Artifact_record_fields.string "request" fields in
   let* request = Draft_block.Draft_request_id.of_string request_raw in
   let* ops_json =
     match List.assoc_opt "ops" fields with
@@ -673,7 +651,7 @@ let save_of_author_json ~is_keeper json =
     | _ -> Error "save ops must be an array"
   in
   let* ops = Masc_result_list.map (op_of_author_json ~is_keeper) ops_json in
-  let* answering = opt_string "answering" fields in
+  let* answering = Artifact_record_fields.string_or_null "answering" fields in
   let* () =
     match answering with
     | None -> Ok ()
@@ -906,11 +884,11 @@ let entry_to_jsonl_line entry =
 let entry_of_json json =
   match json with
   | `Assoc fields ->
-    let* schema_val = req_string "schema" fields in
+    let* schema_val = Artifact_record_fields.string "schema" fields in
     if not (String.equal schema_val schema) then
       Error ("unsupported draft journal schema: " ^ schema_val)
     else
-      let* kind = req_string "kind" fields in
+      let* kind = Artifact_record_fields.string "kind" fields in
       (match kind with
        | "opened" ->
          let* fields =
@@ -932,12 +910,12 @@ let entry_of_json json =
            | None -> Error "opened entry requires target"
          in
          let* target = target_of_json target_json in
-         let* base_publication = req_int "base_publication" fields in
+         let* base_publication = Artifact_record_fields.int "base_publication" fields in
          let* () =
            if base_publication >= 1 then Ok ()
            else Error "base_publication must be positive"
          in
-         let* base_sha256 = req_string "base_sha256" fields in
+         let* base_sha256 = Artifact_record_fields.string "base_sha256" fields in
          let* () =
            if Attachment_store.is_valid_sha256 base_sha256 then Ok ()
            else Error "base_sha256 must be 64 lowercase hex"
@@ -948,8 +926,8 @@ let entry_of_json json =
            | _ -> Error "opened blocks must be an array"
          in
          let* blocks = Masc_result_list.map block_of_json blocks_json in
-         let* actor = req_string "actor" fields in
-         let* at = req_string "at" fields in
+         let* actor = Artifact_record_fields.string "actor" fields in
+         let* at = Artifact_record_fields.string "at" fields in
          let* () = valid_nonblank "actor" actor in
          let* () = valid_nonblank "at" at in
          Ok (Opened { target; base_publication; base_sha256; blocks; actor; at })
@@ -971,16 +949,16 @@ let entry_of_json json =
              ]
              json
          in
-         let* rev = req_int "rev" fields in
-         let* req_raw = req_string "request" fields in
+         let* rev = Artifact_record_fields.int "rev" fields in
+         let* req_raw = Artifact_record_fields.string "request" fields in
          let* request = Draft_block.Draft_request_id.of_string req_raw in
-         let* fingerprint = req_string "fingerprint" fields in
+         let* fingerprint = Artifact_record_fields.string "fingerprint" fields in
          let* () =
            if Attachment_store.is_valid_sha256 fingerprint then Ok ()
            else Error "saved fingerprint must be 64 lowercase hex"
          in
-         let* actor = req_string "actor" fields in
-         let* at = req_string "at" fields in
+         let* actor = Artifact_record_fields.string "actor" fields in
+         let* at = Artifact_record_fields.string "at" fields in
          let* () = valid_nonblank "actor" actor in
          let* () = valid_nonblank "at" at in
          let* changed_json =
@@ -992,7 +970,7 @@ let entry_of_json json =
          let* deleted_ids = block_id_list_of_field "deleted_ids" fields in
          let* block_order = block_id_list_of_field "block_order" fields in
          let* merged_ids = block_id_list_of_field "merged_ids" fields in
-         let* answering = opt_string "answering" fields in
+         let* answering = Artifact_record_fields.string_or_null "answering" fields in
          let* () =
            match answering with
            | None -> Ok ()
@@ -1023,7 +1001,7 @@ let entry_of_json json =
            | None -> Error "discussed entry requires event"
          in
          let* event = Artifact_discussion.event_of_json ev_json in
-         let* rev = opt_int "rev" fields in
+         let* rev = Artifact_record_fields.int_or_null "rev" fields in
          let* changed_block =
            match List.assoc_opt "changed_block" fields with
            | None | Some `Null -> Ok None
@@ -1045,15 +1023,15 @@ let entry_of_json json =
              ]
              json
          in
-         let* publication = req_int "publication" fields in
-         let* base_sha256 = req_string "base_sha256" fields in
+         let* publication = Artifact_record_fields.int "publication" fields in
+         let* base_sha256 = Artifact_record_fields.string "base_sha256" fields in
          let* () =
            if Attachment_store.is_valid_sha256 base_sha256 then Ok ()
            else Error "published base_sha256 must be 64 lowercase hex"
          in
-         let* draft_revision = req_int "draft_revision" fields in
-         let* actor = req_string "actor" fields in
-         let* at = req_string "at" fields in
+         let* draft_revision = Artifact_record_fields.int "draft_revision" fields in
+         let* actor = Artifact_record_fields.string "actor" fields in
+         let* at = Artifact_record_fields.string "at" fields in
          let* () = valid_nonblank "actor" actor in
          let* () = valid_nonblank "at" at in
          Ok (Published { publication; base_sha256; draft_revision; actor; at })
@@ -1070,17 +1048,17 @@ let entry_of_json json =
              ]
              json
          in
-         let* format_raw = req_string "format" fields in
+         let* format_raw = Artifact_record_fields.string "format" fields in
          let* format =
            match Export_format.of_string format_raw with
            | Some f -> Ok f
            | None -> Error ("unsupported export format: " ^ format_raw)
          in
-         let* attachment_raw = req_string "attachment" fields in
+         let* attachment_raw = Artifact_record_fields.string "attachment" fields in
          let* attachment = Draft_block.Attachment_id.of_string attachment_raw in
-         let* draft_revision = req_int "draft_revision" fields in
-         let* actor = req_string "actor" fields in
-         let* at = req_string "at" fields in
+         let* draft_revision = Artifact_record_fields.int "draft_revision" fields in
+         let* actor = Artifact_record_fields.string "actor" fields in
+         let* at = Artifact_record_fields.string "at" fields in
          let* () = valid_nonblank "actor" actor in
          let* () = valid_nonblank "at" at in
          Ok (Exported { format; attachment; draft_revision; actor; at })

@@ -16,10 +16,6 @@ val status_to_string : Unix.process_status -> string
     ["exited(N)"], ["signaled(N)"] or ["stopped(N)"], where [N] is the exit
     code or signal number. Intended for log and probe-error text. *)
 
-val status_phrase : Unix.process_status -> string
-(** The status as the end of a sentence about the program: ["exited with N"],
-    ["was killed by signal N"] or ["was stopped by signal N"]. *)
-
 val with_process_args_in :
   string -> string array -> (in_channel -> 'a) -> 'a * Unix.process_status
 (** [with_process_args_in prog argv f] opens [prog] with exact argv control,

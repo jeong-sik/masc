@@ -86,15 +86,12 @@ let test_query_fits_get_budget () =
 
 (* The server accepts the generated query and its answer decodes: the Claude
    account that reported carries its two windows as variants, the Codex
-   account that has not reported reads as silent, draws as unreported and
-   carries the time it refused. *)
+   account that has not reported reads as silent and draws as unreported. *)
 let test_live_roundtrip_via_atdgen () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () ->
-      Runtime_quota_window.reset_for_testing ();
-      Runtime.For_testing.restore saved)
+    ~finally:(fun () -> Runtime.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_toml;
@@ -131,12 +128,6 @@ let test_live_roundtrip_via_atdgen () =
               }
             ]
         };
-      let refused_at = Unix.gettimeofday () in
-      (match Runtime.quota_scope_of_runtime_id "tr_codex.gpt-5.6-sol" with
-       | Some scope ->
-           Runtime_quota_window.note_observed_exhausted_at ~now:refused_at ~scope
-             ~source:Runtime_quota_window.Payment_refused
-       | None -> Alcotest.fail "tr_codex.gpt-5.6-sol has no quota scope");
       let resp =
         Graphql_api.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
@@ -190,9 +181,7 @@ let test_live_roundtrip_via_atdgen () =
         (codex.state = Wire_runtime.Account_not_reported_since_start);
       Alcotest.(check string) "an unreported account draws as unreported"
         "? Unreported"
-        (Format_val.format_cost codex.cost_state ~lang:Say.Lang_en);
-      Alcotest.(check (option (float 0.001))) "the account says when it refused"
-        (Some refused_at) codex.account_fact_noted_at)
+        (Format_val.format_cost codex.cost_state ~lang:Say.Lang_en))
 
 (* The value names of [enum <name> { ... }] in the schema. *)
 let enum_values sdl name =
@@ -283,7 +272,6 @@ let test_every_schema_enum_value_decodes () =
             ; ("windows", `List windows)
             ] )
       ; ("standing", standing)
-      ; ("accountFactNotedAt", `Float 3.0)
       ]
   in
   let standing ~state ~cause ~until =
@@ -329,8 +317,6 @@ let test_every_schema_enum_value_decodes () =
         (List.length accounts) (List.length u.accounts);
       List.iter
         (fun (a : Wire_runtime.account_usage) ->
-          Alcotest.(check (option (float 0.))) "when the account said it"
-            (Some 3.0) a.account_fact_noted_at;
           match a.state with
           | Wire_runtime.Account_reported ws ->
               Alcotest.(check int) "every window survives"

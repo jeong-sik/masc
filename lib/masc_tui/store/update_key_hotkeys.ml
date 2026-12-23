@@ -77,29 +77,6 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
             match m.nav.workspace with
             | Nav.Runtime -> (
                 match printable_char with
-                | Some "R"
-                  when Nav.equal_runtime_tab m.runtime.active_tab
-                         Nav.Runtime_failover_lanes -> (
-                    match Runtime_store.selected_lane m.runtime with
-                    | Some lane when Wire_runtime.is_named_routing_lane lane.id
-                      ->
-                        Update_nav.open_inline_modal m
-                          (Nav.Lane_rename_form { lane = lane.id })
-                    | Some _ ->
-                        ( Model.with_toast ~now ~level:Model.Toast_warning
-                            (Say.make ~ko:"일반 레인 이름만 변경할 수 있습니다"
-                               ~en:"Only named lanes can be renamed")
-                            m
-                        , [] )
-                    | None -> (m, []))
-                | Some "D"
-                  when Nav.equal_runtime_tab m.runtime.active_tab
-                         Nav.Runtime_failover_lanes -> (
-                    match Observed.to_option m.runtime.exact_lane_runs with
-                    | Some (first :: _) ->
-                        Update_nav.open_inspector m
-                          (Nav.Exact_run_inspector first.run_id)
-                    | Some [] | None -> (m, []))
                 | Some "O"
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser -> (

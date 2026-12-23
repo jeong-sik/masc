@@ -272,7 +272,6 @@ let apply_move (m : Model.t) dir =
                   | Nav.Goal_confirmation_proof
                   | Nav.Memory_act_form
                   | Nav.Wiki_edit_form
-                  | Nav.Runtime_assign_form
                   | Nav.Setup_account_key_form
                   | Nav.Setup_login_start_form
                   | Nav.Ma_provider_login_form
@@ -298,14 +297,9 @@ let apply_move (m : Model.t) dir =
                   | Nav.Prompt_override_form _
                   | Nav.Preset_create_form
                   | Nav.Runtime_param_set_form _
-                  | Nav.Default_route_edit
-                  | Nav.Lane_rename_form _
                   | Nav.Addon_decl_form _
                   | Nav.Addon_act_form _
                   | Nav.Browser_interact_form _
-                  | Nav.Runtime_lane_create
-                  | Nav.Runtime_lane_edit _
-                  | Nav.Runtime_lane_delete _
                   | Nav.Task_create_form
                   | Nav.Task_transition_form _
                   | Nav.Task_link_goal _
@@ -343,7 +337,6 @@ let apply_move (m : Model.t) dir =
               | Nav.Goal_confirmation_proof
               | Nav.Memory_act_form
               | Nav.Wiki_edit_form
-              | Nav.Runtime_assign_form
               | Nav.Setup_account_key_form
               | Nav.Setup_login_start_form
               | Nav.Ma_provider_login_form
@@ -369,14 +362,9 @@ let apply_move (m : Model.t) dir =
               | Nav.Prompt_override_form _
               | Nav.Preset_create_form
               | Nav.Runtime_param_set_form _
-              | Nav.Default_route_edit
-              | Nav.Lane_rename_form _
               | Nav.Addon_decl_form _
               | Nav.Addon_act_form _
               | Nav.Browser_interact_form _
-              | Nav.Runtime_lane_create
-              | Nav.Runtime_lane_edit _
-              | Nav.Runtime_lane_delete _
               | Nav.Task_create_form
               | Nav.Task_transition_form _
               | Nav.Task_link_goal _
@@ -1975,9 +1963,6 @@ let apply_move (m : Model.t) dir =
                     in
                     let is_detail_scroll =
                       match rt.active_tab, pane_index with
-                      | Nav.Runtime_quotas_credits, 0
-                      | Nav.Runtime_failover_lanes, 1 ->
-                          true
                       | Nav.Runtime_addons_browser, 1 when rt.addon_catalog_mode
                         ->
                           true
@@ -1997,9 +1982,9 @@ let apply_move (m : Model.t) dir =
                         when Runtime_store.equal_tools_subview rt.tools_subview
                                Runtime_store.Tools_prompts_presets ->
                           true
-                      | ( ( Nav.Runtime_quotas_credits
+                      | ( ( Nav.Runtime_models
                           | Nav.Runtime_efficiency_spend
-                          | Nav.Runtime_failover_lanes
+                          | Nav.Runtime_job_runs
                           | Nav.Runtime_tools_usage
                           | Nav.Runtime_connectors
                           | Nav.Runtime_addons_browser )
@@ -2015,39 +2000,6 @@ let apply_move (m : Model.t) dir =
                     in
                     let eff_viewport_rows =
                       match rt.active_tab, pane_index with
-                      | Nav.Runtime_failover_lanes, 0 ->
-                          let bp = ui_bp m in
-                          let br = ui_body_rect m in
-                          let body_rect =
-                            match
-                              Masc_tui_ui.Layout.split_v br
-                                [
-                                  Masc_tui_ui.Layout.Fixed 1;
-                                  Masc_tui_ui.Layout.Flex 1;
-                                ]
-                            with
-                            | [ _; b ] -> b
-                            | _ -> br
-                          in
-                          let left_rect, _ =
-                            let left_ratio =
-                              Model.effective_split_ratio_for_width
-                                ~total_w:body_rect.w ~base:0.56 m
-                            in
-                            Masc_tui_ui.Layout.adaptive_split_2
-                              ~stack_on_compact:true ~left_ratio
-                              ~top_ratio:0.54 bp body_rect
-                          in
-                          let inner = ui_card_inner left_rect in
-                          let _, outside =
-                            Runtime_store.active_and_outside_probes rt
-                          in
-                          let reserve_ext =
-                            if rt.show_outside_lane_probes && outside <> [] then
-                              min 5 (1 + List.length outside)
-                            else 0
-                          in
-                          max 1 (inner.h - reserve_ext)
                       | Nav.Runtime_addons_browser, pane ->
                           let bp = ui_bp m in
                           let br = ui_body_rect m in
@@ -2324,16 +2276,15 @@ let apply_move (m : Model.t) dir =
                                 ui_card_inner target_r |> ui_pad_content ~bp
                               in
                               max 1 (c.h - 2))
-                      | ( ( Nav.Runtime_quotas_credits
+                      | ( ( Nav.Runtime_models
                           | Nav.Runtime_efficiency_spend
-                          | Nav.Runtime_failover_lanes
+                          | Nav.Runtime_job_runs
                           | Nav.Runtime_connectors )
                         , _ ) ->
                           viewport_rows
                     in
                     let next_rt =
-                      Runtime_store.move_selection
-                        ~now_unix:m.freshness.last_wall_unix ~pane_index
+                      Runtime_store.move_selection ~pane_index
                         ~viewport_rows:eff_viewport_rows ?max_detail_scroll
                         ~delta:eff_delta rt
                     in

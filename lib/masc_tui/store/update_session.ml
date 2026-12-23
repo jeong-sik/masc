@@ -128,6 +128,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           exact_lane_runs = Observed.unreported;
           exact_run_detail = Observed.unreported;
           runtime_config_raw = Observed.unreported;
+          models = Models_store.empty;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
           (* The operator's account usage is an admin read (RFC
@@ -141,7 +142,6 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           async_requests_auth_denied = false;
           addon_last_action_receipt = Observed.unreported;
           browser_last_receipt = Observed.unreported;
-          runtime_raw_preview = Observed.unreported;
         }
     in
     let r2 =

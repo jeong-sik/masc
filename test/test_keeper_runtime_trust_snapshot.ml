@@ -2224,6 +2224,47 @@ let with_tool_rows f =
   f config name trace append receipt observe
 ;;
 
+(* The timeline shows twelve rows. A row with no readable time gets a place
+   only when the dated rows leave one. The approval itself is counted either
+   way. *)
+let test_dated_rows_come_before_observations () =
+  with_tool_rows @@ fun config name _ append _ _ ->
+  let open Yojson.Safe.Util in
+  let audit =
+    Dated_jsonl.open_store
+      Dated_jsonl.Store.(at (root_of_base_path ~base_path:config.base_path) Root.Audit_approvals)
+  in
+  let resolve ts =
+    Dated_jsonl.append audit
+      (`Assoc [ "event", `String "resolved"; "ts", `Float ts; "keeper", `String name
+              ; "tool", `String "work" ])
+  in
+  let request =
+    `Assoc [ "id", `String "a"; "requested_at", `Float 1e18
+           ; "keeper_name", `String name; "tool_name", `String "work" ]
+  in
+  let meta = make_meta name in
+  let check label expected =
+    let full = K.For_testing.snapshot_json_inner_with_pending_reader ~config ~meta
+        ~read_pending:(fun ~base_path:_ -> Ok [ request ])
+    in
+    let rows = member "causal_timeline" full |> to_list in
+    let observed = List.filter (fun row -> member "observation_only" row |> to_bool) rows in
+    Alcotest.(check int) "twelve rows" 12 (List.length rows);
+    Alcotest.(check (list string)) label expected
+      (List.map (fun row -> member "kind" row |> to_string) observed);
+    Alcotest.(check int) "the approval is counted" 1
+      (full |> member "approval" |> member "pending_count" |> to_int)
+  in
+  List.iter (fun i ->
+    append name (Printf.sprintf "call-%d" i) (1_700_000_000. +. float_of_int i))
+    (List.init 6 Fun.id);
+  List.iter (fun i -> resolve (1_700_000_100. +. float_of_int i)) (List.init 5 Fun.id);
+  check "eleven dated rows leave one place" [ "approval_pending_live" ];
+  resolve 1_700_000_200.;
+  check "twelve dated rows leave none" []
+;;
+
 let test_prior_turn_is_history source () =
   with_tool_rows @@ fun config name trace append receipt observe ->
   let module Registry = Masc.Keeper_registry in
@@ -3898,6 +3939,8 @@ let () =
             test_impossible_approval_clocks_stay_visible
         ; Alcotest.test_case "turns with impossible clocks stay visible" `Quick
             test_impossible_turn_clocks_stay_visible
+        ; Alcotest.test_case "dated rows come before observations" `Quick
+            test_dated_rows_come_before_observations
         ; Alcotest.test_case "direct turn completion and fractional tool times" `Quick test_tool_then_receipt
         ; Alcotest.test_case "turn boundary at equal timestamps" `Quick (test_calls_tie_across_turns 0.)
         ; Alcotest.test_case "turn boundary at equal subsecond timestamps" `Quick (test_calls_tie_across_turns 0.125)

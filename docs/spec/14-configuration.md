@@ -238,6 +238,10 @@ operator sends `service` in place of `integration_id`, such as `codex` or
 - An operator's login through a Codex or Claude Code account signs in again to the
   `account-home` that account declares. An account that declares none runs on the
   sign-in of the user who runs the server, and its login is refused.
+- An operator's login through an account of the file also needs `expected_scope_id`, the
+  `scopeId` that `Query.modelSettings` gives of the account. When the file has another
+  login there by now, or the request says none, nothing starts and the answer is 409
+  `runtime_account_changed`.
 - An operator's login for a service makes a new account home.
 - A login of an ACP client signs in to the one account its host store keeps.
 - A person's login always makes a new account.

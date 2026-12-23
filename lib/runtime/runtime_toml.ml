@@ -797,27 +797,43 @@ let source_reading content =
     reading
 ;;
 
-let parse_string (content : string) : (Runtime_schema.config, parse_error list) result =
-  let unparsable message = Error [ { path = "<parse>"; message } ] in
-  match source_reading content with
-  | Interpreted result -> result
-  | Syntax_refused (position, message) ->
-    unparsable (Otoml.Parser.format_parse_error position message)
-  | Duplicate_key_refused message -> unparsable message
-  | Otoml_failed message -> unparsable (Printf.sprintf "otoml internal error: %s" message)
+type unread =
+  | Not_toml of parse_error
+  | Refused of parse_error list
+
+let errors_of_unread = function
+  | Not_toml error -> [ error ]
+  | Refused errors -> errors
 ;;
+
+let read_text (content : string) : (Runtime_schema.config, unread) result =
+  let not_toml message = Error (Not_toml { path = "<parse>"; message }) in
+  match source_reading content with
+  | Interpreted result -> Result.map_error (fun errors -> Refused errors) result
+  | Syntax_refused (position, message) ->
+    not_toml (Otoml.Parser.format_parse_error position message)
+  | Duplicate_key_refused message -> not_toml message
+  | Otoml_failed message -> not_toml (Printf.sprintf "otoml internal error: %s" message)
+;;
+
+let parse_string content = Result.map_error errors_of_unread (read_text content)
 
 (* A duplicate key and an Otoml failure leave as the exceptions
    [Otoml.Parser.from_file] raised for them. *)
-let read_file (path : string) : (string * Runtime_schema.config, parse_error list) result =
+let read_file (path : string) : (string * Runtime_schema.config, unread) result =
   match In_channel.with_open_bin path In_channel.input_all with
-  | exception Sys_error message -> Error [ { path; message } ]
+  | exception Sys_error message -> Error (Refused [ { path; message } ])
   | content ->
     (match source_reading content with
-     | Interpreted result -> Result.map (fun config -> content, config) result
-     | Syntax_refused (_, message) -> Error [ { path; message } ]
+     | Interpreted result ->
+       result
+       |> Result.map (fun config -> content, config)
+       |> Result.map_error (fun errors -> Refused errors)
+     | Syntax_refused (_, message) -> Error (Not_toml { path; message })
      | Duplicate_key_refused message -> raise (Otoml.Duplicate_key message)
      | Otoml_failed message -> failwith message)
 ;;
 
-let parse_file path = Result.map snd (read_file path)
+let parse_file path =
+  read_file path |> Result.map snd |> Result.map_error errors_of_unread
+;;

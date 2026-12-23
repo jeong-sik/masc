@@ -154,7 +154,7 @@ val error_of_account_fault : string * Runtime_account_fault.t -> Runtime_toml.pa
 (** The fault of the account of that provider id, at the key to repair. *)
 
 type load_failure =
-  | Toml_unparsable of Runtime_toml.parse_error list
+  | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
@@ -208,9 +208,9 @@ type load_failure =
   | Exact_lane_cli_slot_seats_undeclared of exact_lane_cli_slot_seats_undeclared
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
-          {!drop_reason} keeps one level down. [Toml_unparsable] is the one case
-          whose text comes from the parser and can quote operator input; the
-          rest name ids and config keys this repository authored. *)
+          {!drop_reason} keeps one level down. [File_unread (Not_toml _)] is the
+          one case whose text comes from the parser and can quote operator input;
+          the rest name ids and config keys this repository authored. *)
 
 
 val to_diagnostic_text : config_path:string -> load_failure -> string
@@ -219,9 +219,9 @@ val to_diagnostic_text : config_path:string -> load_failure -> string
     surface where parser text is unwelcome should match on the case instead. *)
 
 val to_operator_text : config_path:string -> load_failure -> string
-(** The same account with the parser's own text withheld: {!Toml_unparsable}
-    renders as a count and where that text goes, every other case identically to
-    {!to_diagnostic_text}. *)
+(** The same account with the parser's own text withheld: a file that is not
+    TOML renders as that and where the parser's text goes, every other case
+    identically to {!to_diagnostic_text}. *)
 
 
 val dangling_reference_reason : drop_reason -> string option

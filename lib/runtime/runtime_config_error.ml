@@ -107,11 +107,11 @@ type order_refusal =
 
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
    instead of matching rendered text — the contract [drop_reason] already keeps
-   one level down. [Toml_unparsable] is the single case whose text comes from
-   the parser and can quote what the operator wrote; every other case names ids
-   and config keys this repository authored. *)
+   one level down. [File_unread (Not_toml _)] is the single case whose text comes
+   from the parser and can quote what the operator wrote; every other case names
+   ids and config keys this repository authored. *)
 type load_failure =
-  | Toml_unparsable of Runtime_toml.parse_error list
+  | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list
   | Orders_refused of order_refusal list
   | Default_runtime_absent
@@ -384,7 +384,8 @@ let lines_of_errors errors =
 ;;
 
 let to_diagnostic_text ~(config_path : string) : load_failure -> string = function
-  | Toml_unparsable errors ->
+  | File_unread unread ->
+    let errors = Runtime_toml.errors_of_unread unread in
     Printf.sprintf
       "runtime config parse failed (%s): %d error(s):\n%s"
       config_path
@@ -533,12 +534,12 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
    belongs instead of falling into a default. *)
 let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   match failure with
-  | Toml_unparsable errors ->
+  | File_unread (Not_toml _) ->
     Printf.sprintf
-      "%s: %d parse error(s) in the file itself. A server that starts with it writes \
-       the parser's own report to its log."
+      "%s: the file is not TOML. A server that starts with it writes the parser's own \
+       report to its log."
       config_path
-      (List.length errors)
+  | File_unread (Refused _)
   | Undeclared_bindings _
   | Orders_refused _
   | Default_runtime_absent

@@ -225,7 +225,7 @@ let start_lines ~base_path =
   | Error
       Server_runtime_setup_actions.(
         Configuration_unavailable
-          (Unreadable (_ : string) | Unparsable (_ : Runtime_toml.parse_error list))) -> []
+          (Unreadable (_ : string) | Unparsable (_ : Runtime_toml.unread))) -> []
   | Error
       (Server_runtime_setup_actions.(
          ( Invalid_request

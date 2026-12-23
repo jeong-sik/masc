@@ -1,10 +1,10 @@
 (** The workspace runtime.toml as the setup surface reads it, and the official
     client that logs in to an account it declares. Callers bind [base_path] to
     the authenticated workspace. *)
-type config_unread = Unreadable of string | Unparsable of Runtime_toml.parse_error list
+type config_unread = Unreadable of string | Unparsable of Runtime_toml.unread
 (** Why the workspace runtime.toml could not be used: [Unreadable] carries the
-    loader's account of a file it could not read, [Unparsable] the parser's
-    errors for a file it read. *)
+    loader's account of a file it could not read, [Unparsable] why a file it
+    read states no settings. *)
 type error = Invalid_request | Configuration_unavailable of config_unread | Unsupported_connection
   | Executable_path_unavailable of Runtime_official_cli_install.path_error
 (** [Invalid_request]: runtime.toml declares no provider of the id.

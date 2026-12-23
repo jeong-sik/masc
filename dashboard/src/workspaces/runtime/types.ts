@@ -603,34 +603,12 @@ export interface KeeperGatewaySpendPayload {
 export interface KeeperEfficiencyRow {
   readonly keeper: string
   readonly turns: number
-  readonly input_tokens: number
-  readonly output_tokens: number
-  readonly cache_read_tokens?: number | null
-  readonly cache_paired_read_tokens?: number | null
-  readonly cache_paired_input_tokens?: number | null
-  readonly cache_hit_pct?: number | null
-  readonly cost_usd: number
-  readonly cost_complete?: boolean
-  readonly calls: number
-  readonly failed: number
-  readonly deferred: number
-  readonly tool_ms: number
+  readonly cache_hit_pct: number | null
 }
 
+/** Query.keeperEfficiency: this month, per Keeper. */
 export interface KeeperEfficiencyPayload {
-  readonly month: string
-  readonly generated_at: number
-  readonly days_covered: number
   readonly keepers: readonly KeeperEfficiencyRow[]
-  readonly fleet: {
-    readonly turns_total: number
-    readonly calls_per_turn: number
-    readonly tool_s_per_turn: number
-    readonly output_tokens_per_turn: number
-    readonly input_tokens_per_turn: number
-    readonly cost_usd_per_turn: number
-    readonly cost_complete?: boolean
-  }
 }
 
 export interface RuntimeProbeProviderRow {
@@ -1310,13 +1288,6 @@ export function decodeKeeperCostsPayload(raw: unknown): KeeperCostsPayload {
   const rec = expectWireRecord(raw, ctx)
   const keepers = expectOptionalRecordArrayField<KeeperCostRow>(rec, 'keepers', ctx)
   return { ...(rec as unknown as KeeperCostsPayload), keepers }
-}
-
-export function decodeKeeperEfficiencyPayload(raw: unknown): KeeperEfficiencyPayload {
-  const ctx = 'GET /api/v1/keeper-efficiency'
-  const rec = expectWireRecord(raw, ctx)
-  const keepers = expectOptionalRecordArrayField<KeeperEfficiencyRow>(rec, 'keepers', ctx)
-  return { ...(rec as unknown as KeeperEfficiencyPayload), keepers }
 }
 
 // The server writes one of four refresh states

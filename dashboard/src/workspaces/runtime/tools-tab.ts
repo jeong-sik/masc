@@ -1054,7 +1054,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       <header className="ov-head">
         <div>
           <h1>도구</h1>
-          <p className="ov-sub">Keeper가 부르는 도구와 읽는 스킬, 이 서버에 붙은 MCP 클라이언트를 봅니다.</p>
         </div>
       </header>
 

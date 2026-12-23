@@ -18,13 +18,14 @@ type external_acceptance = Unobserved of { completed_tasks : int }
 let external_acceptance_to_yojson (Unobserved { completed_tasks }) =
   `Assoc [ "kind", `String "unobserved"; "completed_tasks", `Int completed_tasks ]
 
-let external_acceptance_of_yojson = function
-  | `Assoc fields when List.length fields = 2 ->
-    (match List.assoc_opt "kind" fields, List.assoc_opt "completed_tasks" fields with
-     | Some (`String "unobserved"), Some (`Int completed_tasks) when completed_tasks >= 0 ->
-       Ok (Unobserved { completed_tasks })
-     | _ -> Error "external acceptance must be unobserved with nonnegative completed_tasks")
-  | _ -> Error "invalid external acceptance observation"
+let external_acceptance_of_yojson json =
+  let open Result.Syntax in
+  let* fields = Json_decode_fields.object_fields ~context:"external acceptance"
+    ~required:[ "kind"; "completed_tasks" ] json in
+  match List.assoc "kind" fields, List.assoc "completed_tasks" fields with
+  | `String "unobserved", `Int completed_tasks when completed_tasks >= 0 ->
+    Ok (Unobserved { completed_tasks })
+  | _ -> Error "external acceptance must be unobserved with nonnegative completed_tasks"
 
 let pp_external_acceptance formatter (Unobserved { completed_tasks }) =
   Format.fprintf formatter "Unobserved { completed_tasks = %d }" completed_tasks

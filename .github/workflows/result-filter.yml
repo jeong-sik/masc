@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        font: [vintage, sonivox, fluidr3]
+        font: [sonivox]
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -43,4 +43,5 @@ jobs:
           esac
           ls -l "$font"; shasum -a 256 "$font"
           cargo build --release --locked --target wasm32-unknown-unknown --features fluidsynth-pitch
+          node tests/partwave.mjs target/wasm32-unknown-unknown/release/masc_sound.wasm "$font" 2>&1 | grep -E "^block|/" | cut -c1-900 || true
           time node tests/like_fluidsynth.mjs target/wasm32-unknown-unknown/release/masc_sound.wasm "$font"

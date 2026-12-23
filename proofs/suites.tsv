@@ -54,6 +54,7 @@ proofs/reasoning_replay	MascReasoningReplay	ReasoningReplayLaws.v	reasoning_repl
 proofs/trpg_campaigns	MascTrpgCampaigns	TrpgCampaignsLaws.v	trpg_campaigns_laws	lib/trpg_campaigns_laws	19
 proofs/trpg_turns	MascTrpgTurns	TrpgTurnLaws.v	trpg_turn_laws	lib/trpg_turn_laws	8
 proofs/trpg_scenes	MascTrpgScenes	TrpgSceneLaws.v	trpg_scene_laws	lib/trpg_scene_laws	8
+proofs/trpg_answers	MascTrpgAnswers	TrpgAnswerLaws.v	trpg_answer_laws	lib/trpg_answer_laws	6
 proofs/keeper_fork_effects	MascKeeperForkEffects	KeeperForkEffectsLaws.v	keeper_fork_effects_laws	lib/keeper_scheduling_laws	53
 proofs/shadow_comparison	MascShadowComparison	ShadowComparisonLaws.v	shadow_comparison_laws	lib/radio_clock_laws	18
 proofs/record_reading	MascRecordReading	RecordReadingLaws.v	record_reading_laws	lib/record_reading_laws	4

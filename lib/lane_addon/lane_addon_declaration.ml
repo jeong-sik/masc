@@ -161,7 +161,7 @@ let create ~replace_file ~directory ~(document : document) =
        | Ok () ->
            try
              remove_stage ();
-             Keeper_fs_durable_directory.fsync_directory directory;
+             Directory_fsync.run directory;
              Ok {document;state=Created;durability=Durable}
            with Unix.Unix_error (error,call,path) ->
              Ok {document;state=Created;durability=Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error)})
@@ -193,7 +193,7 @@ let write_with ~replace_file ~packages ~workspace ~directory request = protect (
           let sync = try
             let fd = Unix.openfile path [Unix.O_RDONLY;Unix.O_CLOEXEC] 0 in
             Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd);
-            Keeper_fs_durable_directory.fsync_directory directory;
+            Directory_fsync.run directory;
             Durable
           with Unix.Unix_error (error,call,path) -> Unconfirmed (call ^ " " ^ path ^ ": " ^ Unix.error_message error) in
           Ok {document;state=Unchanged;durability=sync}

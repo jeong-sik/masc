@@ -247,7 +247,7 @@ let transaction_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
               | Some version -> Error (Other_format version) in
             let* () = exec ~operation:"commit webhook inbox" "COMMIT" in
             after_commit db;
-            if write then Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
+            if write then Directory_fsync.run (Filename.dirname path);
             Ok value)
     with
     | Unix.Unix_error (code,operation,_) -> Error (sql_error ~operation ~detail:(Unix.error_message code))

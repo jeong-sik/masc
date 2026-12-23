@@ -10,7 +10,8 @@
       change was saved, and nothing is sent again until then.
     - A change that was not saved stays with its reason until the person sends
       it again, lets it go or does something else. What was asked for after it
-      is saved then. *)
+      is saved then. A job that leaves the default order does so without the
+      models that cannot do its work, and that is said once it is saved. *)
 
 open Masc_tui_core
 open Masc_tui_protocol

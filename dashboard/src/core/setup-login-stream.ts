@@ -6,8 +6,8 @@
  * & `lib/runtime/runtime_setup_login_session.ml:34-47`.
  * - Reads `text/event-stream` (`started`, `output`, `screen`, `auth_url`,
  *   `device_code`, `input_ready`, `complete`, `error`).
- * - Strips ANSI escapes and auto-extracts `https://` OAuth URLs & device codes
- *   so callers can auto-open the browser once per session without manual copy/paste.
+ * - Relies on server-emitted structured `auth_url` & `device_code` SSE events
+ *   rather than client-side regex extraction over raw CLI output.
  */
 
 import {
@@ -52,41 +52,21 @@ export interface StreamSetupLoginOutcome {
 }
 
 const ANSI_ESCAPE_RE = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~])/g
-const HTTPS_URL_RE = /https:\/\/[^\s"'<>()[\]]+/gi
-const DEVICE_CODE_CONTEXT_RE = /(?:code|enter|one-time|verify)[^A-Z0-9\n]{0,24}\b([A-Z0-9]{4}-[A-Z0-9]{4,5})\b/i
-const BARE_DEVICE_CODE_RE = /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/
 
 export function stripAnsi(text: string): string {
   return text.replace(ANSI_ESCAPE_RE, '')
 }
 
-export function extractOAuthUrl(rawText: string): string | null {
-  const clean = stripAnsi(rawText)
-  const matches = clean.match(HTTPS_URL_RE)
-  if (!matches) return null
-  for (const raw of matches) {
-    const trimmed = raw.replace(/[.,;:!?)'"\]]+$/, '')
-    try {
-      const parsed = new URL(trimmed)
-      if (parsed.protocol === 'https:') {
-        return parsed.toString()
-      }
-    } catch {
-      // keep scanning
-    }
+export function parseHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' ? parsed.toString() : null
+  } catch {
+    return null
   }
-  return null
-}
-
-export function extractDeviceCode(rawText: string): string | null {
-  const clean = stripAnsi(rawText)
-  const ctx = DEVICE_CODE_CONTEXT_RE.exec(clean)
-  if (ctx?.[1]) return ctx[1].toUpperCase()
-  const bare = BARE_DEVICE_CODE_RE.exec(clean)
-  if (bare?.[1] && /[A-Z]/.test(bare[1]) && /[0-9]/.test(bare[1])) {
-    return bare[1].toUpperCase()
-  }
-  return null
 }
 
 function asNonEmptyStr(v: unknown): string | null {
@@ -123,8 +103,8 @@ export function setupLoginBasePath(scope: SetupLoginScope = 'personal'): string 
 
 /**
  * Streams `POST /api/v1/setup/accounts/login`, the login of a person's own account, as SSE
- * (`text/event-stream`) with epoch-fenced cancellation and automatic ANSI-stripped OAuth URL &
- * device-code extraction.
+ * (`text/event-stream`) with epoch-fenced cancellation and server-emitted `auth_url` & `device_code`
+ * events.
  */
 export async function streamSetupAccountLogin(params: {
   readonly integrationId: string
@@ -156,19 +136,6 @@ export async function streamSetupAccountLogin(params: {
   let announcedUrl: string | null = null
   let announcedCode: string | null = null
 
-  const maybeNotifyExtracted = (text: string) => {
-    const url = extractOAuthUrl(text)
-    if (url && url !== announcedUrl) {
-      announcedUrl = url
-      params.callbacks.onAuthUrl?.(url)
-    }
-    const code = extractDeviceCode(text)
-    if (code && code !== announcedCode) {
-      announcedCode = code
-      params.callbacks.onDeviceCode?.(code, announcedUrl)
-    }
-  }
-
   const handleEvent = (eventName: string, rawData: string) => {
     if (!isEpochCurrent(startEpoch) || controller.signal.aborted) return
     let parsed: unknown = null
@@ -189,7 +156,6 @@ export async function streamSetupAccountLogin(params: {
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
       if (text) {
         params.callbacks.onOutput?.(stream, text)
-        maybeNotifyExtracted(text)
       }
       return
     }
@@ -197,12 +163,11 @@ export async function streamSetupAccountLogin(params: {
       const text = typeof parsed.text === 'string' ? stripAnsi(parsed.text) : ''
       if (text) {
         params.callbacks.onScreen?.(text)
-        maybeNotifyExtracted(text)
       }
       return
     }
     if (eventName === 'auth_url' && isRecord(parsed)) {
-      const url = extractOAuthUrl(String(parsed.url ?? ''))
+      const url = parseHttpsUrl(parsed.url)
       if (url && url !== announcedUrl) {
         announcedUrl = url
         params.callbacks.onAuthUrl?.(url)
@@ -216,7 +181,7 @@ export async function streamSetupAccountLogin(params: {
         : typeof parsed.url === 'string'
           ? parsed.url
           : null
-      const url = rawUri ? extractOAuthUrl(rawUri) : announcedUrl
+      const url = rawUri ? parseHttpsUrl(rawUri) : announcedUrl
       if (url && url !== announcedUrl) {
         announcedUrl = url
         params.callbacks.onAuthUrl?.(url)
@@ -253,9 +218,7 @@ export async function streamSetupAccountLogin(params: {
   }
 
   try {
-    // Opt into server-side structured `auth_url` / `device_code` SSE hint frames
-    // (gated behind `?auth_hints=1` to stay backwards-compatible with legacy clients).
-    const res = await fetchImpl(resolveWorkspaceUrl(`${setupLoginBasePath()}?auth_hints=1`), {
+    const res = await fetchImpl(resolveWorkspaceUrl(setupLoginBasePath()), {
       method: 'POST',
       credentials: 'same-origin',
       headers: ssePostHeaders(true),

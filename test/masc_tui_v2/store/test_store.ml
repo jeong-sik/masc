@@ -22433,8 +22433,8 @@ let test_oauth_auto_open_input_and_event_reads () =
   Alcotest.(check (option string)) "extract_device_code rejects colon label"
     None
     (Wire_runtime.extract_device_code "Enter AUTH-CODE: pending");
-  Alcotest.(check string) "setup login start path opts into auth_hints=1"
-    "/api/v1/setup/accounts/login?auth_hints=1"
+  Alcotest.(check string) "setup login start path uses unconditional hint stream"
+    "/api/v1/setup/accounts/login"
     (Cmd.post_request_path
        (Cmd.Post_setup_login_start
           {

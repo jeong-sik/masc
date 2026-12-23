@@ -70,7 +70,6 @@ let boundaries () = Eio_main.run (fun env ->
         let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
           (Http_server_eio.Router.create ()) in
         let paths = ["POST","/api/v1/setup/host-accounts/login";
-          "POST","/api/v1/setup/host-accounts/login?auth_hints=1";
           "POST","/api/v1/setup/host-accounts/login/invalid/input";
           "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
           "GET","/api/v1/setup/host-accounts/login/invalid";
@@ -364,26 +363,18 @@ let auth_hint_sse_frames () =
     ; Device_code { code = "WDJB-MJHT"; verification_uri = None }
     ]
   in
-  let frames query =
-    let request = Httpun.Request.create `POST (Auth_preview.connect_path ^ query) in
-    let emitted = ref [] in
-    let send event json = emitted := (event, Yojson.Safe.to_string json) :: !emitted in
-    let on_auth_hint =
-      Server_setup_account_login.For_testing.auth_hint_sender request ~login_id:"login-123" ~send
-    in
-    Option.iter (fun emit -> List.iter emit hints) on_auth_hint;
-    List.rev !emitted
-  in
+  let emitted = ref [] in
+  let send event json = emitted := (event, Yojson.Safe.to_string json) :: !emitted in
+  let emit = Server_setup_account_login.For_testing.auth_hint_sender ~login_id:"login-123" ~send in
+  List.iter emit hints;
   let frame = pair string string in
-  check (list frame) "existing clients receive no extra frames" [] (frames "");
-  check (list frame) "unrecognized version keeps the existing contract" [] (frames "?auth_hints=2");
-  check (list frame) "opted-in clients receive typed frames bound to the login"
+  check (list frame) "unconditionally emits typed frames bound to the login"
     [ "auth_url", {|{"login_id":"login-123","url":"https://auth.openai.com/codex/device"}|}
     ; "device_code",
       {|{"login_id":"login-123","code":"A1B2-C3D4E","verification_uri":"https://auth.openai.com/codex/device"}|}
     ; "device_code", {|{"login_id":"login-123","code":"WDJB-MJHT"}|}
     ]
-    (frames "?auth_hints=1")
+    (List.rev !emitted)
 
 let () = run "setup-account-login-routes" [
   "boundaries", [test_case "admin and request boundaries" `Quick boundaries];
@@ -392,4 +383,4 @@ let () = run "setup-account-login-routes" [
     a_login_signs_in_to_the_account_it_names;
     test_case "it ends the refusal of the credential it replaced" `Quick
       a_confirmed_login_ends_the_refusal_of_the_replaced_credential];
-  "auth_hints", [test_case "opt-in typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]
+  "auth_hints", [test_case "unconditional typed auth_url and device_code SSE frames" `Quick auth_hint_sse_frames]]

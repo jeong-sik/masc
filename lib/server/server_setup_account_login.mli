@@ -47,9 +47,8 @@ val start : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
 (** Starts the account login stream. The body is [integration_id], or for the
     operator the [service] a new account is of ({!subject}), and an optional
-    [terminal_size]. [auth_hints=1] in the start request opts into
-    [auth_url] and [device_code] events. The default stream retains the
-    original set of events for existing clients. *)
+    [terminal_size]. Emits structured [auth_url] and [device_code] SSE events
+    unconditionally alongside [output] and [screen]. *)
 
 val control : owner:owner -> base_path:string -> body:string ->
   Httpun.Request.t -> Http_reqd.t -> unit
@@ -226,8 +225,7 @@ module For_testing : sig
     -> (Runtime_setup_login_receipt.account, string) result
 
   val auth_hint_sender
-    :  Httpun.Request.t
-    -> login_id:string
+    :  login_id:string
     -> send:(string -> Yojson.Safe.t -> unit)
-    -> (Runtime_setup_login_session.auth_hint -> unit) option
+    -> Runtime_setup_login_session.auth_hint -> unit
 end

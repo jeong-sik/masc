@@ -127,10 +127,10 @@ let run_setup_login_stream
                             terminal_published := true;
                             interrupt (Msg.Transport (Health.Other_io err_msg))
                         | (Some _ | None), (Some _ | None) ->
-                            (* With ?auth_hints=1 enabled, rely exclusively on
-                               server-side auth_url / device_code SSE events so
-                               partial PTY/pipe chunks never race ahead with
-                               truncated URLs or false-positive device codes. *)
+                            (* Rely exclusively on server-side auth_url and
+                               device_code SSE events so partial PTY/pipe
+                               chunks never race ahead with truncated URLs or
+                               false-positive device codes. *)
                             let text =
                               Option.value (string_field fields "text")
                                 ~default:""

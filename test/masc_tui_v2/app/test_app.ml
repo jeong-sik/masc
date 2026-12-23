@@ -4096,7 +4096,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   (match outputs with
   | [ (_, u1, c1); (_, u2, c2); (_, u3, c3); (t4, u4, c4) ] ->
       Alcotest.(check (option string))
-        "raw output chunk does not race ?auth_hints=1 with half-URL scrape"
+        "raw output chunk does not race structured auth hints with half-URL scrape"
         None u1;
       Alcotest.(check (option string))
         "raw output chunk does not scrape unguarded device code" None c1;

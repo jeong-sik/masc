@@ -11,8 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
   bumpSessionEpoch,
-  extractDeviceCode,
-  extractOAuthUrl,
   releaseAllViewStreams,
   resetAuthStateForTests,
   resetObserverStateForTests,
@@ -369,10 +367,6 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
 
   it('(C-1) Provider CLI OAuth reads SSE stream, auto-opens URL, surfaces /input, and checks the account once the login completes', async () => {
     expect(stripAnsi('\x1b[32mhttps://auth.openai.com/device\x1b[0m')).toBe('https://auth.openai.com/device')
-    expect(extractOAuthUrl('Visit \x1b[4mhttps://auth.openai.com/authorize?state=123\x1b[0m to continue.')).toBe(
-      'https://auth.openai.com/authorize?state=123',
-    )
-    expect(extractDeviceCode('Enter one-time code: ABCD-1234 now')).toBe('ABCD-1234')
 
     const openedUrls: string[] = []
     vi.spyOn(window, 'open').mockImplementation((url) => {
@@ -389,13 +383,15 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       const url = String(input)
       const read = signedInCodexGql(graphqlOperation(url, init))
       if (read !== null) return read
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+      if (url === '/api/v1/setup/accounts/login' && init?.method === 'POST') {
         const encoder = new TextEncoder()
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
             controller.enqueue(encoder.encode(
               `event: started\ndata: ${JSON.stringify({ login_id: 'login-77', integration_id: 'codex_subscription', status: 'running' })}\n\n`
-              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`,
+              + `event: output\ndata: ${JSON.stringify({ stream: 'stdout', text: '\x1b[36mOpen https://auth.openai.com/device and enter code WXYZ-9876\x1b[0m\n' })}\n\n`
+              + `event: auth_url\ndata: ${JSON.stringify({ login_id: 'login-77', url: 'https://auth.openai.com/device' })}\n\n`
+              + `event: device_code\ndata: ${JSON.stringify({ login_id: 'login-77', code: 'WXYZ-9876', verification_uri: 'https://auth.openai.com/device' })}\n\n`,
             ))
             await streamGate
             controller.enqueue(encoder.encode(
@@ -465,7 +461,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
     expect(verifyBodies).toEqual([{ provider_account_id: 'acct-ref-77', model: 'gpt-5-codex', effort: null, thinking: null }])
 
     // 2) Premature EOF on setup login SSE invokes onError instead of silently stopping,
-    //    and typed `auth_url`/`device_code` hints opt in via `?auth_hints=1`.
+    //    typed `auth_url`/`device_code` hints arrive without asking for them,
+    //    and text in the raw output is never read as a hint.
     const requestedHintUrls: string[] = []
     const hintUrls: string[] = []
     const hintCodes: string[] = []
@@ -475,6 +472,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         requestedHintUrls.push(String(input))
         return sseResponse([
           { event: 'started', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'running' } },
+          { event: 'output', data: { stream: 'stdout', text: 'Status HTTP-4000 see https://ignored.example/raw\n' } },
+          { event: 'screen', data: { text: 'Noise ABCD-1234\n' } },
           { event: 'auth_url', data: { url: 'https://auth.openai.com/authorize?state=h1' } },
           { event: 'device_code', data: { user_code: 'HINT-4321', verification_uri: 'https://auth.openai.com/device' } },
           { event: 'complete', data: { login_id: 'login-hint', integration_id: 'codex_subscription', status: 'complete' } },
@@ -485,7 +484,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         onDeviceCode: (c) => hintCodes.push(c),
       },
     })
-    expect(requestedHintUrls).toEqual(['/api/v1/setup/accounts/login?auth_hints=1'])
+    expect(requestedHintUrls).toEqual(['/api/v1/setup/accounts/login'])
     expect(hintUrls).toEqual(['https://auth.openai.com/authorize?state=h1', 'https://auth.openai.com/device'])
     expect(hintCodes).toEqual(['HINT-4321'])
     expect(hintRes.completed).toBe(true)
@@ -586,7 +585,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       const url = String(input)
       const read = signedInCodexGql(graphqlOperation(url, init))
       if (read !== null) return read
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1') {
+      if (url === '/api/v1/setup/accounts/login') {
         const signal = init!.signal!
         streams.push(signal)
         const receipt = {
@@ -658,7 +657,7 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
       const url = String(input)
       const read = signedInCodexGql(graphqlOperation(url, init))
       if (read !== null) return read
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1') {
+      if (url === '/api/v1/setup/accounts/login') {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             loginStream = controller
@@ -784,6 +783,8 @@ describe('Layer 8 — Chat 3-Block Toggles & Zero-Manual Web OAuth', () => {
         githubStreamCalled = true
         return sseResponse([
           { event: 'output', data: { stream: 'stdout', text: 'Open https://github.com/login/device and enter code GHAB-5678\n' } },
+          { event: 'auth_url', data: { url: 'https://github.com/login/device' } },
+          { event: 'device_code', data: { code: 'GHAB-5678', verification_uri: 'https://github.com/login/device' } },
           { event: 'complete', data: { observation: { ok: true, keeper: 'sangsu', stored: { authenticated: true } } } },
         ])
       }

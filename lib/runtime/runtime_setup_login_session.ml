@@ -454,6 +454,83 @@ let extract_auth_hints raw =
 
 let max_pipe_hint_buffer = 65536
 
+let make_hint_emitter on_auth_hint =
+  let seen_urls = Hashtbl.create 4 in
+  let seen_codes = Hashtbl.create 4 in
+  let last_auth_url = ref None in
+  let saw_device_context = ref false in
+  fun ?include_trailing_token raw ->
+    let prior_context = Option.is_some !last_auth_url || !saw_device_context in
+    let urls, codes, saw_context =
+      extract_urls_and_codes ?include_trailing_token ~prior_context raw
+    in
+    if saw_context then saw_device_context := true;
+    List.iter
+      (fun url ->
+        if not (Hashtbl.mem seen_urls url) then (
+          Hashtbl.add seen_urls url ();
+          last_auth_url := Some url;
+          on_auth_hint (Auth_url { url })))
+      urls;
+    List.iter
+      (fun code ->
+        if not (Hashtbl.mem seen_codes code) then (
+          Hashtbl.add seen_codes code ();
+          on_auth_hint (Device_code { code; verification_uri = !last_auth_url })))
+      codes
+
+module Pipe_hints = struct
+  type t =
+    { emit : ?include_trailing_token:bool -> string -> unit
+    ; stdout_buf : Buffer.t
+    ; stderr_buf : Buffer.t
+    }
+
+  let create ~on_auth_hint =
+    { emit = make_hint_emitter on_auth_hint
+    ; stdout_buf = Buffer.create 256
+    ; stderr_buf = Buffer.create 256
+    }
+
+  let feed t pipe text =
+    let buf =
+      match pipe with
+      | Stdout -> t.stdout_buf
+      | Stderr -> t.stderr_buf
+    in
+    Buffer.add_string buf text;
+    let content = Buffer.contents buf in
+    match String.rindex_opt content '\n' with
+    | Some nl ->
+      let completed = String.sub content 0 nl in
+      let tail = String.sub content (nl + 1) (String.length content - nl - 1) in
+      Buffer.clear buf;
+      (* A pipe read can coalesce separate lines. Admit their context in order. *)
+      List.iter (fun line -> t.emit line) (String.split_on_char '\n' completed);
+      let tlen = String.length tail in
+      if tlen > max_pipe_hint_buffer then t.emit tail
+      else (
+        Buffer.add_string buf tail;
+        if tlen > 0 && is_token_separator tail.[tlen - 1] then t.emit tail)
+    | None ->
+      let clen = String.length content in
+      if clen > max_pipe_hint_buffer then (
+        Buffer.clear buf;
+        t.emit content)
+      else if clen > 0 && is_token_separator content.[clen - 1] then
+        t.emit content
+
+  let flush t =
+    let flush_buf buf =
+      if Buffer.length buf > 0 then (
+        let pending = Buffer.contents buf in
+        Buffer.clear buf;
+        t.emit pending)
+    in
+    flush_buf t.stdout_buf;
+    flush_buf t.stderr_buf
+end
+
 let run_with interpreter t ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~terminal_size ~is_closed ~on_ready ~on_input_ready ~on_output =
   let clock = Eio.Stdenv.clock env in
   Atomic.set t.terminal terminal;
@@ -501,70 +578,20 @@ let run_with interpreter t ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~t
        byte at most sixfold. This is a wire-frame bound, never a login budget. *)
     let reader = Eio.Buf_read.of_flow ~max_size:(6 * 65536 + 1024) stdout_r in
     let screen = if terminal then Some (terminal_screen terminal_size) else None in
-    let emit_hints =
-      match on_auth_hint with
-      | None -> fun ?include_trailing_token:_ _ -> ()
-      | Some on_auth_hint ->
-        let seen_urls = Hashtbl.create 4 in
-        let seen_codes = Hashtbl.create 4 in
-        let last_auth_url = ref None in
-        let saw_device_context = ref false in
-        fun ?include_trailing_token raw ->
-          let prior_context = Option.is_some !last_auth_url || !saw_device_context in
-          let urls, codes, saw_context =
-            extract_urls_and_codes ?include_trailing_token ~prior_context raw
-          in
-          if saw_context then saw_device_context := true;
-          List.iter
-            (fun url ->
-              if not (Hashtbl.mem seen_urls url) then (
-                Hashtbl.add seen_urls url ();
-                last_auth_url := Some url;
-                on_auth_hint (Auth_url { url })))
-            urls;
-          List.iter
-            (fun code ->
-              if not (Hashtbl.mem seen_codes code) then (
-                Hashtbl.add seen_codes code ();
-                on_auth_hint (Device_code { code; verification_uri = !last_auth_url })))
-            codes
+    let pipe_hints =
+      Option.map (fun on_auth_hint -> Pipe_hints.create ~on_auth_hint) on_auth_hint
     in
-    let stdout_hint_buf = Buffer.create 256 in
-    let stderr_hint_buf = Buffer.create 256 in
+    let emit_hints ?include_trailing_token raw =
+      match pipe_hints with
+      | None -> ()
+      | Some hints -> hints.Pipe_hints.emit ?include_trailing_token raw
+    in
     let pending_screen = ref None in
-    let feed_pipe_hints buf text =
-      if Option.is_some on_auth_hint then (
-        Buffer.add_string buf text;
-        let content = Buffer.contents buf in
-        match String.rindex_opt content '\n' with
-        | Some nl ->
-          let completed = String.sub content 0 nl in
-          let tail = String.sub content (nl + 1) (String.length content - nl - 1) in
-          Buffer.clear buf;
-          (* A pipe read can coalesce separate lines. Admit their context in order. *)
-          List.iter (fun line -> emit_hints line) (String.split_on_char '\n' completed);
-          let tlen = String.length tail in
-          if tlen > max_pipe_hint_buffer then emit_hints tail
-          else (
-            Buffer.add_string buf tail;
-            if tlen > 0 && is_token_separator tail.[tlen - 1] then emit_hints tail)
-        | None ->
-          let clen = String.length content in
-          if clen > max_pipe_hint_buffer then (
-            Buffer.clear buf;
-            emit_hints content)
-          else if clen > 0 && is_token_separator content.[clen - 1] then
-            emit_hints content)
+    let feed_pipe_hints pipe text =
+      Option.iter (fun hints -> Pipe_hints.feed hints pipe text) pipe_hints
     in
     let flush_hints () =
-      let flush buf =
-        if Buffer.length buf > 0 then (
-          let pending = Buffer.contents buf in
-          Buffer.clear buf;
-          emit_hints pending)
-      in
-      flush stdout_hint_buf;
-      flush stderr_hint_buf;
+      Option.iter Pipe_hints.flush pipe_hints;
       match !pending_screen with
       | None -> ()
       | Some rendered ->
@@ -613,11 +640,11 @@ let run_with interpreter t ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~t
            (match List.assoc_opt "stream" fields, List.assoc_opt "text" fields, screen with
             | Some (`String "stdout"), Some (`String text), None ->
               on_output (Piped (Stdout, text));
-              feed_pipe_hints stdout_hint_buf text;
+              feed_pipe_hints Stdout text;
               receive ()
             | Some (`String "stderr"), Some (`String text), None ->
               on_output (Piped (Stderr, text));
-              feed_pipe_hints stderr_hint_buf text;
+              feed_pipe_hints Stderr text;
               receive ()
             | Some (`String "terminal"), Some (`String text), Some screen -> draw screen text; receive ()
             | _ -> Error Transport_failed)

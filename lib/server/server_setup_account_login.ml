@@ -216,13 +216,9 @@ let auth_hint_sse_event ~login_id = function
     in
     "device_code", `Assoc ([ "login_id", `String login_id; "code", `String code ] @ uri_field)
 
-let auth_hint_sender request ~login_id ~send =
-  match Server_utils.query_param request "auth_hints" with
-  | Some "1" ->
-    Some (fun hint ->
-      let event, payload = auth_hint_sse_event ~login_id hint in
-      send event payload)
-  | Some _ | None -> None
+let auth_hint_sender ~login_id ~send hint =
+  let event, payload = auth_hint_sse_event ~login_id hint in
+  send event payload
 
 (* The account of a row, as the runtimes on it name it. *)
 let account_of_row (config : Runtime_schema.config) ~integration_id =
@@ -402,12 +398,12 @@ let start ~owner ~base_path ~body request reqd =
               let stream = match pipe with Session.Stdout -> "stdout" | Stderr -> "stderr" in
               send "output" (`Assoc ["stream", `String stream; "text", `String text])
             | Screen text -> send "screen" (`Assoc ["text", `String text]) in
-          let on_auth_hint = auth_hint_sender request ~login_id ~send in
+          let on_auth_hint = auth_hint_sender ~login_id ~send in
           let on_input_ready () = send "input_ready" (`Assoc []) in
           let completed =
             try
               Session.monitor session ~env ~is_closed (fun () ->
-                let* () = Session.run ?on_auth_hint ?terminal_size
+                let* () = Session.run ~on_auth_hint ?terminal_size
                   session ~env ~child_env ~cwd:(Client.home_dir home)
                   ~argv:(Client.argv ~cli_path:spawn_path home) ~terminal:(Client.is_pty home)
                   ~is_closed ~on_ready ~on_output ~on_input_ready

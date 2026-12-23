@@ -124,7 +124,7 @@ export async function signIn(who: SignInFor, { onEvent, ...options }: StreamOpti
   const body = 'service' in who
     ? { service: who.service }
     : { integration_id: who.account, ...(who.scopeId !== null && { expected_scope_id: who.scopeId }) }
-  const stream = await postStream(`${setupLoginBasePath('host')}?auth_hints=1`, body, {
+  const stream = await postStream(setupLoginBasePath('host'), body, {
     ...options,
     onEvent: (name, data) => {
       const read = readSignInEvent(name, data)

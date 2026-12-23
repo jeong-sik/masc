@@ -330,6 +330,20 @@ let terminal_auth_hints_split_url_no_half_emit () = run_process (fun env path se
     !hints;
   Ok ())
 
+let pipe_hints_split_github_device_flow () =
+  let hints = ref [] in
+  let emitter = S.Pipe_hints.create ~on_auth_hint:(fun h -> hints := !hints @ [ h ]) in
+  S.Pipe_hints.feed emitter S.Stderr "! First copy your one-time code: GHAB-";
+  S.Pipe_hints.feed emitter S.Stderr "5678\n";
+  S.Pipe_hints.feed emitter S.Stdout "Open https://github.com/login/";
+  S.Pipe_hints.feed emitter S.Stdout "device";
+  S.Pipe_hints.flush emitter;
+  check (list hint_testable) "Pipe_hints reassembles split stderr/stdout chunks and flushes tail"
+    [ S.Device_code { code = "GHAB-5678"; verification_uri = None }
+    ; S.Auth_url { url = "https://github.com/login/device" }
+    ]
+    !hints
+
 let () = run "setup-login-session" ["ownership", [test_case "scope and physical account locks" `Quick isolated_scope];
   "process lifetime", [test_case "normal exit" `Quick normal_exit;
     test_case "terminal screen" `Quick terminal_screen;
@@ -339,6 +353,7 @@ let () = run "setup-login-session" ["ownership", [test_case "scope and physical 
     test_case "disconnect" `Quick disconnect; test_case "pipe EOF" `Quick pipe_eof; test_case "server shutdown" `Quick server_shutdown];
   "auth hints", [
     test_case "ANSI stripping and structured extraction" `Quick auth_hint_extraction;
+    test_case "Pipe_hints reassembles split stderr/stdout chunks" `Quick pipe_hints_split_github_device_flow;
     test_case "piped multi-chunk device code preserves context" `Quick piped_auth_hints_multiline_device_code;
     test_case "piped chunk reassembly and deduplication" `Quick piped_auth_hints_dedup_and_chunk_reassembly;
     test_case "terminal redraws deduplicated per session" `Quick terminal_auth_hints_dedup_across_redraws;

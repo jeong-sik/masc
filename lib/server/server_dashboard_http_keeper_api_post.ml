@@ -95,6 +95,41 @@ let handle_keeper_github_login_post ~sw ~clock state req reqd =
           reqd (Httpun.Response.create ~headers `OK)
       in
       Server_sse_response.close_after response (fun () ->
+          let send_auth_hint = function
+            | Runtime_setup_login_session.Auth_url { url } ->
+              github_login_stream_send response "auth_url" (`Assoc [ "url", `String url ])
+            | Runtime_setup_login_session.Device_code { code; verification_uri } ->
+              let uri_field =
+                match verification_uri with
+                | Some uri -> [ "verification_uri", `String uri ]
+                | None -> []
+              in
+              github_login_stream_send
+                response
+                "device_code"
+                (`Assoc (("code", `String code) :: uri_field))
+          in
+          let pipe_hints =
+            Runtime_setup_login_session.Pipe_hints.create ~on_auth_hint:send_auth_hint
+          in
+          let send_event event json =
+            match event, json with
+            | "output", `Assoc fields ->
+              github_login_stream_send response event json;
+              let stream =
+                match List.assoc_opt "stream" fields with
+                | Some (`String "stderr") -> Runtime_setup_login_session.Stderr
+                | Some _ | None -> Runtime_setup_login_session.Stdout
+              in
+              (match List.assoc_opt "text" fields with
+               | Some (`String text) ->
+                 Runtime_setup_login_session.Pipe_hints.feed pipe_hints stream text
+               | Some _ | None -> ())
+            | ("complete" | "error"), _ ->
+              Runtime_setup_login_session.Pipe_hints.flush pipe_hints;
+              github_login_stream_send response event json
+            | _, _ -> github_login_stream_send response event json
+          in
           match
             Keeper_github_identity.stream_login
               ~config
@@ -106,10 +141,11 @@ let handle_keeper_github_login_post ~sw ~clock state req reqd =
               ~make_lane:(fun () ->
                 Keeper_github_login_lane.for_keeper ~config ~meta ~hostname)
               ~is_closed:(fun () -> Server_sse_response.is_closed response)
-              ~send_event:(github_login_stream_send response)
+              ~send_event
           with
           | Ok () -> ()
           | Error message when not (Server_sse_response.is_closed response) ->
+            Runtime_setup_login_session.Pipe_hints.flush pipe_hints;
             github_login_stream_send
               response
               "error"

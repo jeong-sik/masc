@@ -12,7 +12,7 @@ let setup_inventory_read_path = Setup_inventory_graphql_query.get_path
 let setup_credential_path = "/api/v1/setup/credential"
 
 let setup_login_base_path = "/api/v1/setup/accounts/login"
-let setup_login_start_path = setup_login_base_path ^ "?auth_hints=1"
+let setup_login_start_path = setup_login_base_path
 
 let setup_login_status_path ~login_id =
   setup_login_base_path ^ "/" ^ percent_encode login_id

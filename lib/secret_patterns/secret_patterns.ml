@@ -474,9 +474,24 @@ let normalize_pieces pieces =
     [] pieces
   |> List.rev
 
-let replace_matches ?(replacement = "[REDACTED]") ?prefix_group pattern pieces =
-  let text = render_pieces pieces in
-  let matches = Re.all pattern text in
+(* [Re.bow] and [Re.eow] count the Latin-1 letters as word characters. Read
+   that way, nearly every byte that starts a character outside ASCII is a
+   letter, and so are three of the bytes that can end one. A token written
+   right against such a character (a Korean particle behind it, a syllable in
+   front of it) had no boundary on that side and stayed in the open. The
+   structural patterns are therefore matched on this reading of the text,
+   where a byte outside ASCII is always the same non-word byte. It is as long
+   as the text, so the offsets of a match are the text's own. No structural
+   pattern names a byte outside ASCII. A PEM block has no word boundary and is
+   found the same on either. *)
+let is_ascii c = Char.code c < 0x80
+let non_word_byte = '\x80'
+
+let with_ascii_words text =
+  if String.for_all is_ascii text then text
+  else String.map (fun c -> if is_ascii c then c else non_word_byte) text
+
+let replace_groups ?(replacement = "[REDACTED]") ?prefix_group matches pieces =
   match matches with
   | [] -> pieces
   | _ :: _ ->
@@ -492,7 +507,7 @@ let replace_matches ?(replacement = "[REDACTED]") ?prefix_group pattern pieces =
            let copied, remaining = take_output (first - position) remaining in
            let matched, remaining = take_output (past - first) remaining in
            match matched with
-           | [] -> invalid_arg "Secret_patterns.replace_matches: empty match range"
+           | [] -> invalid_arg "Secret_patterns.replace_groups: empty match range"
            | first_piece :: rest ->
                let source = List.fold_left (fun source piece ->
                  let next = source_of_piece piece in
@@ -505,7 +520,15 @@ let replace_matches ?(replacement = "[REDACTED]") ?prefix_group pattern pieces =
   in
   normalize_pieces (List.rev_append reversed remaining)
 
-let mask_matches pattern pieces = replace_matches pattern pieces
+let replace_matches ?replacement ?prefix_group pattern pieces =
+  replace_groups ?replacement ?prefix_group
+    (Re.all pattern (with_ascii_words (render_pieces pieces)))
+    pieces
+
+(* An exact value may hold bytes outside ASCII, so it is matched on the text
+   as it came. *)
+let mask_matches pattern pieces =
+  replace_groups (Re.all pattern (render_pieces pieces)) pieces
 
 (** Common secret-bearing value patterns. Specific prefixes are listed before
     any generic matcher so short, well-known tokens are not missed when they
@@ -552,6 +575,8 @@ let any_secret_re =
        ; masc_credential_token
        ])
 
+let has_any_secret text = Re.execp any_secret_re (with_ascii_words text)
+
 (* Sensitive HTTP headers: field name, colon, and the rest of the line.
    Longer hyphenated names precede their suffixes so [proxy-authorization],
    [set-cookie], and [x-goog-api-key] match whole. The name and colon stay;
@@ -586,8 +611,8 @@ let sensitive_header_re =
 let redact_pieces pieces =
   let pieces = mask_matches pem_private_key_re pieces in
   let pieces = replace_matches ~prefix_group:1 sensitive_header_re pieces in
-  if Re.execp any_secret_re (render_pieces pieces)
-  then List.fold_left (fun pieces pattern -> mask_matches pattern pieces) pieces secret_res
+  if has_any_secret (render_pieces pieces)
+  then List.fold_left (fun pieces pattern -> replace_matches pattern pieces) pieces secret_res
   else pieces
 
 (* Synthetic word-character lookbehind used by incremental stream redaction.
@@ -612,24 +637,14 @@ let redact_pieces_with_lookbehind ~prev_ended_word pieces =
           invalid_arg
             "Secret_patterns.redact_pieces_with_lookbehind: synthetic prefix consumed"
 
-(* Exact match to [Re.Category.from_char] in [re], so prefix-safety decisions
-   agree bit-for-bit with [Re.bow] and [Re.eow] even on non-ASCII UTF-8 bytes. *)
-let is_re_alnum = function
-  | 'a' .. 'z'
-  | 'A' .. 'Z'
-  | '0' .. '9'
-  | '\170' | '\181' | '\186'
-  | '\192' .. '\214'
-  | '\216' .. '\246'
-  | '\248' .. '\255' -> true
-  | _ -> false
-
-let is_word_char c = Char.equal c '_' || is_re_alnum c
-
 (* Exact match to [ascii_alnum], the body of the token patterns. *)
 let is_ascii_alnum = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true
   | _ -> false
+
+(* What [Re.bow] and [Re.eow] count as a word character on the reading of
+   [with_ascii_words], so the decisions of the stream agree with the masks. *)
+let is_word_char c = Char.equal c '_' || is_ascii_alnum c
 
 let is_sk_body c = is_ascii_alnum c || Char.equal c '-'
 let is_stripe_body c = is_ascii_alnum c || Char.equal c '_'
@@ -950,6 +965,7 @@ let cut_before_straddling_match ~prev_ended_word text cut =
     let scan_text, offset =
       if prev_ended_word then "_" ^ text, 1 else text, 0
     in
+    let scan_text = with_ascii_words scan_text in
     let tighten_from_matches re acc =
       List.fold_left
         (fun acc group ->
@@ -1053,7 +1069,7 @@ let redact_url_query_secrets (text : string) : string =
 let redact_structural_values ?(replacement = "[REDACTED]") text =
   let pieces = copied_text text in
   let pieces = replace_matches ~replacement pem_private_key_re pieces in
-  if Re.execp any_secret_re (render_pieces pieces)
+  if has_any_secret (render_pieces pieces)
   then
     List.fold_left
       (fun pieces pattern -> replace_matches ~replacement pattern pieces)
@@ -1064,7 +1080,7 @@ let redact_structural_values ?(replacement = "[REDACTED]") text =
 ;;
 
 let has_secret_token_shape text =
-  Re.execp pem_private_key_re text || Re.execp any_secret_re text
+  Re.execp pem_private_key_re text || has_any_secret text
 ;;
 
 (* A key is text too: a map keyed by URL (registry [auths], remote lists)

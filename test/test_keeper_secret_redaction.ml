@@ -1165,6 +1165,7 @@ let test_token_incremental_exhaustive_structural_patterns () =
     ; "masc msvc_", "tok=" ^ "msvc_" ^ "svc1.cafebabe5678 end", [ "cafebabe5678" ]
     ; "aws AKIA", "id=" ^ "AKIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
     ; "aws ASIA", "id=" ^ "ASIA" ^ "1234567890123456 ok", [ "1234567890123456" ]
+    ; "aws AKIA between Korean characters", "통" ^ "AKIA" ^ "1234567890123456은 ok", [ "1234567890123456" ]
     ; "url credential", "go https://user:pass" ^ "@example.com/path", [ "user:pass" ]
     ; "url credential with @ and :", "go https://user:p@ss:word" ^ "@example.com/path", [ "p@ss:word" ]
     ; "Authorization header", "Authorization: Bearer supersecret123\nnext", [ "supersecret123" ]

@@ -59,7 +59,9 @@ val redact_pieces_with_lookbehind :
     a word split across incremental stream releases (e.g. ["ta"] + ["sk-1234"]). *)
 
 val is_word_char : char -> bool
-(** Whether [Re.bow]/[Re.eow] classifies this byte as a word character. *)
+(** Whether the byte is a word character to the structural patterns: an ASCII
+    letter, an ASCII digit or [_]. A byte of a character outside ASCII is not,
+    so a token written right against such a character has a boundary there. *)
 
 val has_unclosed_pem_block : string -> bool
 (** [true] when the string has a complete PEM private-key [BEGIN] header with no
@@ -105,7 +107,8 @@ val cut_before_straddling_match : prev_ended_word:bool -> string -> int -> int
 val mask_matches : Re.re -> source_piece list -> source_piece list
 (** Replace nonempty matches with [[REDACTED]], preserving mapped provenance.
     This shares the replacement engine with structural masking; Keeper exact
-    values supply their existing compiled patterns in the existing order. *)
+    values supply their existing compiled patterns in the existing order. The
+    pattern is matched on the text's own bytes, so a value may hold any. *)
 
 val is_sensitive_key : string -> bool
 (** Case-insensitive exact match against the sensitive JSON key list

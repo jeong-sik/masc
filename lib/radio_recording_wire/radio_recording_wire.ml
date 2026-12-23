@@ -1,6 +1,6 @@
 module R = Radio_recording
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type op = Plan | Select | Pair | Split [@@deriving enumerate]
 

@@ -3,7 +3,7 @@ module Event = Trpg_event
 module Turns = Trpg_turn_laws
 module Answers = Trpg_answer_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type host = { narrate : Trpg_prompt.t; draw : string; fits : Yojson.Safe.t -> bool }
 type special = (Turns.line * (State.t -> (Event.t list, string) result)) list

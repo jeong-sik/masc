@@ -6,7 +6,7 @@ module Lines = Keeper_chat_store_append_once
 module Codec = Keeper_chat_store_row_codec
 module Paths = Keeper_chat_store_paths
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let answer_row ~receipt = "msg-fork-" ^ Keeper_fork.digest (`String receipt)
 

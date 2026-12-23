@@ -1,8 +1,7 @@
 (* Strict JSON reading: no [Yojson.Safe.Util], every reader returns the path
    of the value it could not take, and a field nobody named is an error. *)
 
-let ( let* ) = Result.bind
-let ( let+ ) x f = Result.map f x
+open Result.Syntax
 
 let json_kind : Yojson.Safe.t -> string = function
   | `Null -> "null"

@@ -110,7 +110,7 @@ let register ~key ~default ~validate ~serialize ~deserialize ?restore_rejected ?
     Ok ()
   in
   let checked json =
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* v = entry.deserialize json in
     let* () = entry.validate v in
     Ok v

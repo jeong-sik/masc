@@ -151,7 +151,7 @@ let left_to_json (entry : left) =
 
 let left_of_json = function
   | `Assoc fields ->
-    let ( let* ) = Result.bind in
+    let open Result.Syntax in
     let* () = Types.exact_field_names_result [ "fact"; "removal"; "at"; "line_at" ] fields in
     let* fact_json = Types.wire_json_field "fact" fields in
     let* fact = Types.wire_at (Types.Wire_field "fact") (Types.fact_of_json fact_json) in

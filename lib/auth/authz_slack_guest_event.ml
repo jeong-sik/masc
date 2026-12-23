@@ -2,7 +2,7 @@
 
 open Authz_types
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type subject =
   | By_code of

@@ -49,7 +49,7 @@ let unpaired = "a \\u escape leaves a surrogate unpaired"
 (* Every value is checked, those a later key replaces too: json.loads reads
    them before the dict drops them. *)
 let rec settle value =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match value with
   | `Null | `Bool _ | `Int _ -> Ok value
   | `Float x when Float.is_finite x -> Ok value

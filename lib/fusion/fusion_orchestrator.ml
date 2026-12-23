@@ -137,7 +137,7 @@ let compute_graph_for_patch ~base_dir ~sw ~net ~policy ~graph
   let module G = Fusion_seat_graph in
   let module T = Fusion_types in
   let module P = Fusion_policy in
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* plan = G.validate ~policy ~preset:invocation.preset graph in
   let policy_preset = P.Validated_preset.preset plan.preset in
   let groups = plan.panels in

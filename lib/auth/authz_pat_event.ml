@@ -3,7 +3,7 @@
 open Authz_types
 module Digest = Authz_credential_token.Pat.Digest
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type t =
   | Issued of

@@ -43,7 +43,7 @@ type admission = {
 
 type receipt = { admission : admission; outcome : outcome option }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let unavailable = "Discord reply receipt is unavailable"
 let invalid_receipt = Error unavailable
 let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)

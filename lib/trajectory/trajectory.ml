@@ -256,7 +256,7 @@ let decode_tool_call ?since (json : Yojson.Safe.t) : decoded_tool_call option =
            missing [tool_name] as [""]: a call the keeper never made, sorted
            before every real one in the dashboard. [result] and [error] are
            written as null when absent, and [execution_id] only when known. *)
-        let ( let* ) = Option.bind in
+        let open Option.Syntax in
         let member key = Json_util.assoc_member_opt key json in
         let number key =
           match member key with

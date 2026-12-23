@@ -252,7 +252,7 @@ let identity_to_json (identity : identity) : Yojson.Safe.t =
 ;;
 
 let identity_of_json (json : Yojson.Safe.t) : (identity, string) result =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match json with
   | `Assoc fields ->
     let text name =

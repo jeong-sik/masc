@@ -14,7 +14,7 @@ module Runtime = struct
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let unwrap = function Ok value -> value | Error message -> fail message
 let member = Yojson.Safe.Util.member

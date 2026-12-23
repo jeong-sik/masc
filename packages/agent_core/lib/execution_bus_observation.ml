@@ -1,6 +1,6 @@
 module Event = Execution_event
 module Journal = Execution_journal
-open Result_syntax
+open Result.Syntax
 
 type error =
   | Missing_node of Event.Node_id.t

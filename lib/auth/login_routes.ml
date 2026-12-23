@@ -4,7 +4,7 @@ module Bs = Authz_browser_session
 module Q = Authz_browser_request
 module T = Oidc_login_transaction
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type status =
   | Ok_200

@@ -46,7 +46,7 @@ type rejection =
   | Other_major of string
   | Resume_present
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse fmt = Printf.ksprintf (fun detail -> Error (Not_run_agent_input detail)) fmt
 
 (* One JSON value and nothing after it: Yojson.Safe.from_string refuses

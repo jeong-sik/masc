@@ -1,5 +1,5 @@
 open Types
-open Result_syntax
+open Result.Syntax
 
 type record_type =
   | Run_started

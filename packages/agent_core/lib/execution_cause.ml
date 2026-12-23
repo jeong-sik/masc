@@ -1,4 +1,4 @@
-open Result_syntax
+open Result.Syntax
 
 module External_source = struct
   type t = External_source of string

@@ -441,7 +441,7 @@ let validate_turn_timeouts source_text =
   let invalid_value =
     List.find_map
       (fun key ->
-         let ( let* ) = Option.bind in
+         let open Option.Syntax in
          let* value = List.assoc_opt key doc in
          let* row = Keeper_runtime_setting_registry.find_by_toml_key key in
          validate_setting_value key row value)

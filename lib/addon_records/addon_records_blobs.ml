@@ -4,7 +4,7 @@ module Json = Addon_records_json
 type t = { directory : string }
 type error = [ Addon_records_errors.log_error | Addon_records_errors.io_error ]
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let create directory = { directory }
 let directory blobs = blobs.directory
 let hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false

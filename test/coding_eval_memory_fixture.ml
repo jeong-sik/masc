@@ -4,7 +4,7 @@
 module Facts = Masc.Keeper_memory_os_types
 module Codec = Masc.Keeper_memory_os_snapshot_codec
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let read_claims () =
   match Yojson.Safe.from_channel stdin with

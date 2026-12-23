@@ -3,7 +3,7 @@ module Json = Addon_records.Json
 
 type log_error = Addon_records.Errors.log_error
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let refuse format = Printf.ksprintf (fun text -> Error (`Log_error text)) format
 
 let exact value keys label =

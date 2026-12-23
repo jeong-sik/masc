@@ -572,7 +572,7 @@ let tool_result_answer ~success_status result =
    [actor_field] in the arguments, whatever the body says. *)
 let board_actor_write ~reader ~state ~agent_name ~tool_name ~actor_field ~success_status
     args =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* args =
     validate_write_workspace ~config:(Mcp_server.workspace_config state) args
   in

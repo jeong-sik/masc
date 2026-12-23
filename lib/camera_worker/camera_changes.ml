@@ -1,4 +1,4 @@
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type port = { key : string; masc_port : int; installation : string; binding : string }
 

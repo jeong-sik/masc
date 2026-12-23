@@ -223,7 +223,7 @@ let pending_window ~(snapshot : Observer.snapshot) ~registered_at ~head ~receipt
   let timestamp at =
     if at > 0. && at <= snapshot.ts && Float.is_finite at then Some at else None
   in
-  let ( let* ) = Option.bind in
+  let open Option.Syntax in
   let* first = Option.bind head timestamp in
   let* registered = timestamp registered_at in
   let start = Float.max first registered in

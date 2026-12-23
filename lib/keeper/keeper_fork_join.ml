@@ -2,7 +2,7 @@ module Store = Keeper_fork_store
 module Queue = Keeper_event_queue
 module Channel = Keeper_continuation_channel
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let channel (input : Keeper_fork.input) =
   match input.source with

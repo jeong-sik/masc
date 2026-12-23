@@ -1,7 +1,7 @@
 open Trpg_json
 module Laws = Trpg_rules_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type bounds = {
   choices : Laws.range;

@@ -6,7 +6,7 @@ module Types = Lane_addon_types
 
 type failure = Absent of string | Unreadable of string
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let absent result = Result.map_error (fun detail -> Absent detail) result
 let unreadable result = Result.map_error (fun detail -> Unreadable detail) result
 

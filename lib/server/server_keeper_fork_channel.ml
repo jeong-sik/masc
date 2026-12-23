@@ -7,7 +7,7 @@ module Capture = External_activity_capture
 module Reactions = Server_slack_turn_reactions
 module Discord = Channel_gate_discord_state
 
-let ( let* ) = Result.bind
+open Result.Syntax
 let check condition message = if condition then Ok () else Error message
 
 let compose ~base_path ~keeper (address : D.address) raw =

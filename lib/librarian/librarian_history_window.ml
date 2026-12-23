@@ -351,7 +351,7 @@ let read_with_formation ~current ~range ~max_bytes path =
       | (Row.Started _ | Row.Committed _) :: _ when predecessor = 0 -> None
       | (Row.Started _ | Row.Committed _) :: rest -> from rest
     in
-    let ( let* ) = Option.bind in
+    let open Option.Syntax in
     match from (List.rev_map Evidence.ordinary_row !live) with
     | Some rows ->
       let* _ = Evidence.project ~current !live in

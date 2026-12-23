@@ -119,7 +119,7 @@ let string_field ~corrupt fields name =
   | Some (`String s) -> Ok s
   | Some _ | None -> Error (corrupt (Printf.sprintf "field %s is not a string" name))
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let status_of_json ~corrupt json =
   match json with

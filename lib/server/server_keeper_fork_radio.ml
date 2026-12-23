@@ -7,8 +7,7 @@ module Lane = Keeper_lane_addon_runtime
 module Export = Lane_addon_tool_export
 module Surface = Keeper_capability_surface
 
-let ( let* ) = Result.bind
-let ( let+ ) result f = Result.map f result
+open Result.Syntax
 let check condition message = if condition then Ok () else Error message
 
 type delivery = { wire : Radio.wire; origin : Source.origin; event : string }

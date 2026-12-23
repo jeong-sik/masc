@@ -54,7 +54,7 @@ type approved_write =
    was approved for the endpoint its effect names
    ([declared_root_write_gate_input]); a host write names none. *)
 let approved_write_of_gate_input input =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   match input with
   | `Assoc fields ->
     let field name = List.assoc_opt name fields in

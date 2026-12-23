@@ -1,6 +1,6 @@
 module Schema = Runtime_schema
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type error =
   | Template_not_declared of string

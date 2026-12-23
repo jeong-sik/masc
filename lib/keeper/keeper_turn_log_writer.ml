@@ -64,7 +64,7 @@ let opening ~trace (turn : Store.open_turn option) =
 let replaced_start ~(point : Log.mark) ~trace = { point with trace; closed_messages = 0 }
 ;;
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let closed ~at ~covered ~(point : Log.mark) ~(now : Log.mark) ~(open_turn : Store.open_turn)
   ~reset_since outcome

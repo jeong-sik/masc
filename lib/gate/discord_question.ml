@@ -124,7 +124,7 @@ type initial =
   | Refuse
 
 module W = Connector_choice.Wire
-let ( let* ) = Option.bind
+open Option.Syntax
 let guard condition = if condition then Some () else None
 let kind key n node = W.field key node = Some (`Int n)
 let only = function [ x ] -> Some x | [] | _ :: _ :: _ -> None

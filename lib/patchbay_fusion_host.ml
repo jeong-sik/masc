@@ -2,7 +2,7 @@ module FR = Patchbay_fusion_receipt
 module ES = Fusion_evidence_store
 module OS = Patchbay_owed_signals
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type emit =
   happened_at:float ->

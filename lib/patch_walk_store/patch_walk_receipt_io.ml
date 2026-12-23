@@ -9,7 +9,7 @@ module J = Patch_walk_store_json
 module K = Patch_walk_key
 module L = Patch_walk_laws
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 (* A time is written to JSON as a number; NaN and the infinities have no
    JSON form, so they are refused before anything is written. *)

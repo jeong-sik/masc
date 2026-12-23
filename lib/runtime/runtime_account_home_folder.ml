@@ -1,6 +1,6 @@
 (* See the interface. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let directory ~private_ path =
   let stat = Unix.lstat path in

@@ -1,6 +1,6 @@
 (* See keeper_tool_call_view.mli. *)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type line_range = Keeper_file_change_evidence.line_range
 

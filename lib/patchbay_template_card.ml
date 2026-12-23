@@ -53,7 +53,7 @@ let value_kind = function
   | Otoml.TomlTableArray _ -> "array of tables"
 
 let schema fmt = Printf.ksprintf (fun msg -> Error (Invalid_schema msg)) fmt
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let wrong_type key expected value =
   schema "[card].%s must be %s, got %s" key expected (value_kind value)

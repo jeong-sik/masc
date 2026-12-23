@@ -16,7 +16,7 @@ type channel =
   ; settled : Store.row -> unit
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let wake keeper expected =
   match Keeper_registry.wakeup_running_exact ~intent:Keeper_registry.Reactive_signal expected with

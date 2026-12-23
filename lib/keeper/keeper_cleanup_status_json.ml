@@ -118,7 +118,7 @@ type reading =
   ; unknown_fields : string list
   }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let object_fields ~surface : Yojson.Safe.t -> ((string * Yojson.Safe.t) list, string) result
   = function

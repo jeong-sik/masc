@@ -115,7 +115,7 @@ let browser_scope_query scope =
      |> List.map (fun (name, json) -> name, [ value json ]))
 
 let browser_scope_of_fields fields =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* source =
     match List.assoc_opt "source" fields with
     | Some (`String source) ->
@@ -167,7 +167,7 @@ let browser_scope_of_fields fields =
   Ok { source; client_id; tab_id; view }
 
 let browser_observation_of_fields fields =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   (* A browser observation names each part of its target once. A field list
      that names one part twice does not say which value the sender meant, and
      reading the first of them would let a second, contradictory target ride

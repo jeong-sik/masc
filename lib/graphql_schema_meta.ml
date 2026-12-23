@@ -1,7 +1,7 @@
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let max_query_depth = 16
 let max_selection_visits = 2048

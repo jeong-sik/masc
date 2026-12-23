@@ -57,7 +57,7 @@ type recorded =
       ; at : Store.appended
       }
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 let mark_at place ~closed_messages =
   let* ends =

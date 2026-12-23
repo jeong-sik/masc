@@ -64,7 +64,7 @@ let whole_rows store path =
 ;;
 
 let read ~session_dir ~base_path ~keeper_name =
-  let ( let* ) = Result.bind in
+  let open Result.Syntax in
   let* history_bytes =
     after_last_line_break Official_history (Keeper_turn_fragments.path ~session_dir Main)
   in

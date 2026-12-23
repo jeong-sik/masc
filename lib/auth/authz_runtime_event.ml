@@ -3,7 +3,7 @@
 open Authz_types
 module Effort = Llm_provider.Reasoning_effort
 
-let ( let* ) = Result.bind
+open Result.Syntax
 
 type asked =
   { model : string

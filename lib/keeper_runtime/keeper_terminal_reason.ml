@@ -111,10 +111,14 @@ let effect_review_reason_of_wire name =
     [ Provider_attempt_effect_fenced; Tool_correction_lost; Terminal_effect_failed ]
 ;;
 
+let terminal_effect_disposition_to_wire effect_disposition =
+  Keeper_internal_error.failure_effect_disposition_of_core effect_disposition
+  |> Tool_result.failure_effect_disposition_to_string
+;;
+
 let terminal_call_code kind id effect_disposition =
-  let disposition = Keeper_internal_error.failure_effect_disposition_of_core effect_disposition in
   Printf.sprintf "%s:tool_use_id=%s,effect_disposition=%s"
-    kind id (Tool_result.failure_effect_disposition_to_string disposition)
+    kind id (terminal_effect_disposition_to_wire effect_disposition)
 ;;
 
 let agent_error_code = function

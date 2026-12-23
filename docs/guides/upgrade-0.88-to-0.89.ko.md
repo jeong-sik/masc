@@ -957,7 +957,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      if [ -s "$LINKED" ]; then tar -tf "${BACKUP%.tar}-linked.tar" > /dev/null; fi
      if [ ! -e "$DOING" ]; then
        R="$(cd "$M" && pwd -P)"
-       { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+       { echo "$R"; awk 1 "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
          while IFS= read -r p; do
            if [ -e "$p.masc-0.89.0" ]; then echo "이미 있습니다: $p.masc-0.89.0" >&2; exit 1; fi
          done
@@ -979,7 +979,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      aside "$R"
      mkdir "$R"
      tar -C "$R" -xpf "$BACKUP"
-     while IFS= read -r p; do aside "$p"; done < "$LINKED"
+     while IFS= read -r p || [ -n "$p" ]; do aside "$p"; done < "$LINKED"
      if [ -s "$LINKED" ]; then tar -C / -xpf "${BACKUP%.tar}-linked.tar"; fi
      aside "$BASE/masc-0.88.0-aside"
      rm "$DOING"
@@ -1016,7 +1016,7 @@ curl -fsS -X POST "$SERVER/api/v1/keepers/$KEEPER/memory/act" \
      DOING="$BASE/masc-0.88.0-backup-restoring.txt"
      IFS= read -r R < "$DOING"
      echo canceling >> "$DOING"
-     { echo "$R"; cat "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
+     { echo "$R"; awk 1 "$LINKED"; echo "$BASE/masc-0.88.0-aside"; } |
        while IFS= read -r p; do
          [ -e "$p.masc-0.89.0" ] || continue
          if [ -e "$p" ]; then

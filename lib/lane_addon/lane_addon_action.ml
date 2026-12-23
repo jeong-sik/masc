@@ -23,9 +23,7 @@ let text fields key = match List.assoc_opt key fields with
   | _ -> Error ("missing non-blank " ^ key)
 let object_ = function `Assoc fields -> Ok fields | _ -> Error "expected an object"
 let unique = Lane_addon_json.unique
-let exact names json = let* fields = object_ json in
-  if List.sort String.compare (List.map fst fields) = List.sort String.compare names then Ok fields
-  else Error ("expected exactly fields: " ^ String.concat ", " names)
+let exact ~context required = Json_decode_fields.object_fields ~context ~required
 let traverse = Lane_addon_json.traverse
 let canonical = Lane_addon_json.canonical
 let input_digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
@@ -33,7 +31,7 @@ let context instance_id = `Assoc ["instance_id", `String instance_id; "incarnati
 let arguments ~instance_id ~request_id ~action = `Assoc ["context", context instance_id;
   "request_id", `String request_id; "action", action]
 let of_json json =
-  let* fields = exact ["instance_id"; "incarnation"; "request_id"; "requester"; "executor";
+  let* fields = exact ~context:"Add-on action" ["instance_id"; "incarnation"; "request_id"; "requester"; "executor";
     "input_sha256"; "action"; "state"; "result"; "detail"] json in
   let* instance_id = text fields "instance_id" in let* incarnation = text fields "incarnation" in
   let* request_id = text fields "request_id" in let* requester = text fields "requester" in
@@ -299,7 +297,7 @@ let validate ~schema ~name input =
   let* () = validate_schema schema in
   validate_input ~schema ~name input
 let decode_result ~store json =
-  let* fields = exact ["status"; "result"; "output"] json in
+  let* fields = exact ~context:"Add-on action answer" ["status"; "result"; "output"] json in
   let* status = Lane_action_wire.status_of_json (List.assoc "status" fields) in
   let* result = match List.assoc "result" fields with
     | `Assoc _ as value -> canonical value

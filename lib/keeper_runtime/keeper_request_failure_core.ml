@@ -71,24 +71,17 @@ let to_yojson { category; message } =
 ;;
 
 let of_yojson json =
-  match json with
-  | `Assoc fields ->
-    let actual = List.sort String.compare (List.map fst fields) in
-    if not (List.equal String.equal actual [ "category"; "message" ])
-    then
-      Error
-        (Printf.sprintf
-           "core failure fields must be exactly [category,message], got [%s]"
-           (String.concat "," actual))
-    else (
-      match List.assoc_opt "category" fields, List.assoc_opt "message" fields with
-      | Some (`String category), Some (`String message) ->
-        (match category_of_string category with
-         | Some category -> Ok { category; message }
-         | None ->
-           Error
-             (Printf.sprintf "core failure has unknown category %S" category))
-      | _ -> Error "core failure category and message must both be strings")
-  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-    Error "core failure is not an object"
+  let open Result.Syntax in
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"core failure"
+      ~required:[ "category"; "message" ]
+      json
+  in
+  match List.assoc_opt "category" fields, List.assoc_opt "message" fields with
+  | Some (`String category), Some (`String message) ->
+    (match category_of_string category with
+     | Some category -> Ok { category; message }
+     | None -> Error (Printf.sprintf "core failure has unknown category %S" category))
+  | _ -> Error "core failure category and message must both be strings"
 ;;

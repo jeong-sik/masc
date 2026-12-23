@@ -60,8 +60,9 @@ type decode_error =
       ; repeated : string list
       ; missing : string list
       }
-      (** Every name that is wrong, of all three kinds; at least one list is
-          not empty. *)
+      (** Every name that is wrong; at least one list is not empty. [unknown]
+          holds each name the decoder does not state, as often as it occurs.
+          [repeated] and [missing] hold only names the decoder states. *)
   | Field_type_mismatch of { field : string; expected : string; actual : string }
   | Invalid_field_value of { field : string; reason : string }
   | Element_error of { context : string; index : int; cause : decode_error }

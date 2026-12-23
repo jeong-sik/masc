@@ -60,6 +60,16 @@ let keeper_attention_summary ~name ~reason ~runtime_blocker_summary =
       (Keeper_types_profile.short_preview ~max_len:160 summary)
   | None -> Printf.sprintf "%s: %s" name reason
 
+(* What the digest could not read, by name. Why it did not read goes to the
+   log: a decoder quotes the file, and a Keeper's queue holds what other
+   people wrote. *)
+let unread what = function
+  | [] -> []
+  | details ->
+    Log.Dashboard.warn "operator digest: %s did not read: %s" what
+      (String.concat "; " details);
+    [ what ]
+
 (* Waiting connector messages are read off the event queue, not off the
    attention log. The queue is what makes a Keeper judge a message: a turn
    consumes the stimulus and settles it, and nothing else does. The attention
@@ -77,9 +87,10 @@ let connector_attention_pending_selections ~base_path ~keeper_name =
       ~keeper_name
   in
   let read_errors =
-    List.map (fun (error : Keeper_event_queue_persistence.snapshot_read_error) ->
-      Printf.sprintf "Keeper %s queue: %s" keeper_name error.message)
-      snapshot.read_errors in
+    List.map
+      (fun (error : Keeper_event_queue_persistence.snapshot_read_error) -> error.message)
+      snapshot.read_errors
+    |> unread (Printf.sprintf "Keeper %s event queue" keeper_name) in
   let selections = snapshot.Keeper_event_queue_persistence.pending
   |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
     match selection.Keeper_event_queue_state.source.payload with
@@ -151,18 +162,35 @@ let connector_attention_projection ~base_path ~keeper_name =
       } in
   attention, read_errors
 
-let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta) =
+(* The workspace has one approval queue. It is read once for all Keepers, so
+   they are counted at one moment, and a queue that does not read is one unread
+   thing however many Keepers there are. *)
+let approval_queue_attention ~base_path =
+  let details = List.map Keeper_approval_queue_result.storage_error_to_string in
+  match
+    Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace ~base_path
+  with
+  | Error error ->
+    ( (fun ~keeper_name:_ -> Keeper_status_bridge.Approval_queue_unavailable error)
+    , unread "approval queue" (details [ error ]) )
+  | Ok (entries, entry_errors) ->
+    let waiting ~keeper_name =
+      List.filter
+        (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+           String.equal entry.keeper_name keeper_name)
+        entries
+      |> List.length
+    in
+    ( (fun ~keeper_name -> Keeper_status_bridge.Approval_queue_ready (waiting ~keeper_name))
+    , unread "part of the approval queue" (details entry_errors) )
+
+let keeper_attention ~approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
   let runtime_blocker = Keeper_status_bridge.runtime_blocker_surface_opt config meta in
-  let approval_queue = Keeper_status_bridge.read_approval_queue_attention config meta in
-  let read_errors = match approval_queue with
-    | Keeper_status_bridge.Approval_queue_ready _ -> []
-    | Approval_queue_unavailable error ->
-      [ Printf.sprintf "Keeper %s approval queue: %s" meta.name
-          (Keeper_approval_queue_result.storage_error_to_string error) ] in
+  let approval_queue = approval_queue ~keeper_name:meta.name in
   let attention =
     Keeper_status_bridge.attention_of_surface config meta runtime_blocker approval_queue
   in
-  let item = match attention with
+  match attention with
   | None -> None
   | Some reason ->
     let blocker_fields =
@@ -190,7 +218,7 @@ let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta)
           ("runtime_blocker", `Assoc blocker_fields);
         ]
     in
-    let attention_item =
+    Some
       {
         kind = keeper_attention_kind reason;
         severity;
@@ -202,9 +230,6 @@ let keeper_attention_projection config (meta : Keeper_meta_contract.keeper_meta)
         actor = Some meta.name;
         evidence;
       }
-    in
-    Some attention_item in
-  item, read_errors
 
 (* The attention rows of every Keeper, and what could not be read for them. A
    Keeper that is only missing here would read as a Keeper with nothing
@@ -213,13 +238,17 @@ let keeper_attention_items config =
   let keeper_names, listing_errors =
     match Keeper_meta_store.keeper_names_result config with
     | Ok names -> names, []
-    | Error detail -> [], [ "Keeper roster: " ^ detail ]
+    | Error detail -> [], unread "Keeper roster" [ detail ]
+  in
+  let approval_queue, approval_errors =
+    approval_queue_attention ~base_path:config.Workspace.base_path
   in
   let status_attention name =
-    match Keeper_meta_store.read_meta config name with
-    | Ok (Some meta) -> keeper_attention_projection config meta
-    | Ok None -> None, []
-    | Error detail -> None, [ Printf.sprintf "Keeper %s metadata: %s" name detail ]
+    match Keeper_meta_store.read_meta_presence config name with
+    | Ok (Meta_present meta) -> keeper_attention ~approval_queue config meta, []
+    | Ok Meta_absent -> None, []
+    | Ok (Meta_not_current detail) | Error detail ->
+      None, unread (Printf.sprintf "Keeper %s metadata" name) [ detail ]
   in
   let connector_attention keeper_name =
     connector_attention_projection ~base_path:config.base_path ~keeper_name
@@ -228,7 +257,8 @@ let keeper_attention_items config =
     List.split
       (List.map status_attention keeper_names @ List.map connector_attention keeper_names)
   in
-  List.filter_map Fun.id items, listing_errors @ List.concat read_errors
+  ( List.filter_map Fun.id items
+  , listing_errors @ approval_errors @ List.concat read_errors )
 
 let workspace_state_json config =
   if not (Workspace.is_initialized config) then
@@ -280,7 +310,7 @@ let compute_digest ~actor ~target_type (config : Workspace.config) =
               ("health", `String (health_from_attention_items attention_items));
               ("attention_items", `List (List.map attention_item_to_yojson attention_items));
               ("attention_summary", summary_of_attention_items attention_items);
-              ("read_errors", `List (List.map (fun detail -> `String detail) read_errors));
+              ("read_errors", `List (List.map (fun what -> `String what) read_errors));
               ("pending_confirm_summary", pending_confirm_summary_json_of_scope confirm_scope);
               ("workspace", workspace_state_json);
             ])

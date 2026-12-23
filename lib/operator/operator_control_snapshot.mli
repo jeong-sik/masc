@@ -100,9 +100,11 @@ val snapshot_json :
   Yojson.Safe.t
 (** The operator snapshot, computed from its sources on every call: the
     operator CAS commands take the versions it answers. [actor] picks the
-    pending confirmations listed. What could not be read is named where it
-    belongs: an unread Keeper under [keepers], a ledger in
-    [board_attention_status], the backlog in [workspace].
+    pending confirmations listed. An unread Keeper is named under [keepers],
+    an unread ledger in [board_attention_status] and an unread backlog in
+    [workspace]. A trust section that did not read is [null], and the Keepers
+    that are only declared are left out when the Keeper directory does not
+    list; the log says why.
 
     The Keeper rows take a processor for about two seconds on a fleet of
     fifty, so it is computed on the worker pool.

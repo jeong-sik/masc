@@ -295,6 +295,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 ### D5. 운영 보기는 운영자 Keeper 행에만 사적인 칸을 싣고, 실행 화면은 싣지 않는다
 
 - 운영자가 정했다(2026-12-04). 운영 보기의 사람 Keeper 행에서 사적인 칸만 뺀다. `CanAdmin` 은 사람 Keeper 의 사적인 내용을 읽는 권한이 아니다(§1.7).
+- 뒤에 운영 보기에서도 이 다섯 칸을 모두 지웠다. 그리는 화면이 없었다. 그래서 아래의 종류를 가르는 판정(`operator_view_private_fields`)도 지금 코드에 없고, 어떤 Admin 도 운영 보기로 사적인 칸을 읽지 않는다.
 - 사적인 칸은 Keeper 가 스스로 한 일과 말이다. 다섯이다(§1.5).
   - `latest_tool_names`, `recent_tool_names`: 최근 턴의 도구 이름.
   - `last_proactive_reason`: 마지막 자율 턴의 까닭. 도구 이름을 싣는다.

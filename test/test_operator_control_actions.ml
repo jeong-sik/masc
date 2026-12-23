@@ -250,13 +250,11 @@ let test_digest_names_the_keeper_it_could_not_read () =
       in
       Alcotest.(check (list string)) "nothing to read, nothing unread" [] (read_errors ());
       Workspace_utils.mkdir_p (Workspace.keepers_runtime_dir config);
-      write_text (Keeper_types_profile.keeper_meta_path config "unread") "{";
-      match read_errors () with
-      | [ detail ] ->
-        Alcotest.(check bool) "the Keeper is named" true
-          (String.starts_with ~prefix:"Keeper unread metadata: " detail)
-      | details ->
-        Alcotest.failf "expected one read error, got %d" (List.length details))
+      List.iter
+        (fun (what, content) ->
+           write_text (Keeper_types_profile.keeper_meta_path config "unread") content;
+           Alcotest.(check (list string)) what [ "Keeper unread metadata" ] (read_errors ()))
+        [ "a file that is not JSON", "{"; "a file of another format", "{}" ])
 
 let test_operator_action_rejects_legacy_action_aliases () =
   let retired_actions =
@@ -849,7 +847,7 @@ let () =
             `Quick
             test_a_body_actor_cannot_confirm_another_actors_action
         ; Alcotest.test_case
-            "pending-confirm mutations invalidate snapshot views"
+            "the snapshot follows pending confirmations"
             `Quick
             test_the_snapshot_follows_pending_confirmations
         ; Alcotest.test_case

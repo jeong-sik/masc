@@ -153,11 +153,6 @@ val attention_of_surface :
     {!attention_fields_json} carries it as [needs_attention],
     [attention_reason] and [next_human_action]. *)
 
-val read_approval_queue_attention :
-  Workspace_utils.config -> keeper_meta -> approval_queue_attention
-(** The Keeper's pending approval count from the workspace queue, or why it
-    could not be read. *)
-
 val attention_fields_json_of :
   keeper_meta ->
   approval_queue_attention ->

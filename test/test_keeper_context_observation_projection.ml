@@ -80,7 +80,6 @@ let sample_record
   }
 ;;
 
-(* The row fields one observation writes. *)
 let append_record config record =
   let store =
     Masc.Keeper_types_support.keeper_turn_record_store config record.Turn_record.keeper

@@ -902,11 +902,6 @@ let discuss ?is_keeper ?(actor_is_keeper = false) ~base_path ~actor ~(target : D
       in
       attempt ())
 
-let link_update_field key = function
-  | Published_artifact.Unspecified -> []
-  | Published_artifact.Clear -> [ key, `Null ]
-  | Published_artifact.Set value -> [ key, `String value ]
-
 let is_unspecified = function
   | Published_artifact.Unspecified -> true
   | Published_artifact.Clear | Published_artifact.Set _ -> false
@@ -931,8 +926,8 @@ let make_revise_request
   Published_artifact.request_of_json
     (`Assoc
        (base_fields
-        @ link_update_field "task_id" task_id
-        @ link_update_field "goal_id" goal_id))
+        @ Published_artifact.link_update_fields "task_id" task_id
+        @ Published_artifact.link_update_fields "goal_id" goal_id))
 
 let publish_impl
     ~after_publish

@@ -919,11 +919,6 @@ let default_import_title ~filename ~format =
       let stem = String.trim (Filename.remove_extension trimmed) in
       if stem = "" then trimmed else stem
 
-let link_update_fields key = function
-  | Published_artifact.Unspecified -> []
-  | Published_artifact.Clear -> [ key, `Null ]
-  | Published_artifact.Set value -> [ key, `String value ]
-
 let pdf_error_response err =
   let refused = json_error ~status:(`Code 422) ~code:"document_refused" in
   match err with
@@ -1103,8 +1098,8 @@ let import_draft
                         ; "format", `String "markdown"
                         ; "content", `String normalized_md
                         ]
-                        @ link_update_fields "task_id" task_id
-                        @ link_update_fields "goal_id" goal_id)
+                        @ Published_artifact.link_update_fields "task_id" task_id
+                        @ Published_artifact.link_update_fields "goal_id" goal_id)
                    in
                    (match Published_artifact.request_of_json pub_json with
                     | Error msg ->

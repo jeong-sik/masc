@@ -12331,6 +12331,7 @@ max_context_tokens = 200000
 max_output_tokens = 4096
 supports_native_streaming = true
 supports_tools = true
+recommended_temperature = 1.0
 |} in
   let reset_timeouts = Masc.Keeper_runtime_resolved.reset_for_tests in
   with_model_catalog_content catalog (fun () ->
@@ -12414,6 +12415,13 @@ supports_tools = true
     let models = List.rev_map (fun body ->
       Yojson.Safe.from_string body |> Yojson.Safe.Util.member "model" |> Yojson.Safe.Util.to_string)
         !requests in
+    List.iter (fun body ->
+      let json = Yojson.Safe.from_string body in
+      let field name = Yojson.Safe.Util.member name json in
+      Alcotest.(check (option (float 1e-9))) "each model is sent its own temperature"
+        (if field "model" = `String "test-next" then Some 1.0 else None)
+        (Yojson.Safe.Util.to_number_option (field "temperature")))
+      !requests;
     let sent = ["test-model"; "test-model"; "test-model"; "test-next"] in
     let owners = [primary.id; primary.id; primary.id; next.id] in
     Alcotest.(check (list string)) "invocation journal retains the original owner"

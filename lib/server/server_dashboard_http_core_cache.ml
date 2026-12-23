@@ -54,7 +54,7 @@ let invalidate_planning_projections ?base_path () =
    them so the SSE-triggered refetch reads the write instead of the
    previous projection for the rest of the TTL. *)
 let board_projection_cache_prefixes =
-  [ "board:memory:"; "board:list:"; "board:chains:"; "board:hearths:" ]
+  [ "board:memory:"; "board:list:"; "board:hearths:" ]
 ;;
 
 let invalidate_board_projections () =

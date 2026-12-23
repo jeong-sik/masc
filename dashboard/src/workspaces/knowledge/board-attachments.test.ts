@@ -68,7 +68,7 @@ function gqlBoardPost(overrides: Record<string, unknown> = {}): Record<string, u
     attachments: [],
     metaJson: null,
     closed: null,
-    isSignal: true,
+    successionChainRootId: null, chainDepth: 0, isSignal: true,
     ...overrides,
   }
 }
@@ -108,7 +108,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
       body: '공유 원본에서 읽은 본문입니다.',
       author: 'keeper-a',
       votes: 2,
-      isSignal: true,
+      successionChainRootId: null, chainDepth: 0, isSignal: true,
     })
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
@@ -190,7 +190,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
       origin: { turnRef: 'board-origin-trace#19', source: null },
       hearth: 'design',
       postKind: 'HUMAN',
-      isSignal: true,
+      successionChainRootId: null, chainDepth: 0, isSignal: true,
       votes: 2,
       replyCount: 1,
       createdAtIso: '2026-11-27T01:00:00Z',
@@ -377,7 +377,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
       author: 'keeper-a',
       hearth: 'design',
       postKind: 'HUMAN',
-      isSignal: true,
+      successionChainRootId: null, chainDepth: 0, isSignal: true,
       votes: 1,
       replyCount: 0,
       createdAtIso: '2026-11-27T01:00:00Z',

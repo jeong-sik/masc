@@ -74,7 +74,7 @@ function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string
     attachments: [],
     metaJson: null,
     closed: null,
-    isSignal: true,
+    successionChainRootId: null, chainDepth: 0, isSignal: true,
     ...overrides,
   }
 }

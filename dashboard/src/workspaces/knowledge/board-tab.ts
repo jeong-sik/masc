@@ -7,7 +7,7 @@
  *   (`Query.boardHearths`), sub-boards (`Query.boardSubBoards`), and post
  *   detail / comment pagination (`Query.boardPost`) via GraphQL/Relay.
  * - Sub-boards & Hearths filter (`Query.boardHearths`, `Query.boardSubBoards`).
- * - Succession Chain folding (closed posts with `successor_id` fold into head thread).
+ * - Succession Chain folding (the server says which posts are one chain).
  * - Zero-count emoji reactions collapsed behind a single `[+☺]` trigger (`#29` V2!).
  * - Member CRUD (Admin + Worker): create post, reply/comment, upvote/downvote, react.
  * - Admin moderation: pin, delete.
@@ -366,6 +366,8 @@ const boardTabPostsQuery = graphql`
           successorId
           summary
         }
+        successionChainRootId
+        chainDepth
         isSignal
       }
     }
@@ -581,11 +583,12 @@ const boardTabPostQuery = graphql`
   }
 `
 
-type RelayBoardPost = BoardTabPostsQuery['response']['boardPosts']['posts'][number]
+type RelayBoardListPost = BoardTabPostsQuery['response']['boardPosts']['posts'][number]
 type RelayBoardPostFound = Extract<
   BoardTabPostQuery['response']['boardPost'],
   { readonly __typename: 'BoardPostFound' }
 >
+type RelayBoardPost = RelayBoardListPost | RelayBoardPostFound['post']
 type RelayBoardComment = RelayBoardPostFound['comments'][number]
 type RelayBoardAttachment = RelayBoardPost['attachments'][number]
 type RelayBoardAudience = NonNullable<RelayBoardPost['audience']>
@@ -792,6 +795,7 @@ function mapRelayBoardReactions(
   return reactions
 }
 
+/** The open post is read without its place in a chain, which only the list folds by. */
 function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
   if (!raw) return null
   const id = asNonEmptyString(raw.postId)
@@ -838,6 +842,8 @@ function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostIte
     attachments: mapRelayBoardAttachments(raw.attachments),
     typedMedia: parseRelayTypedMedia(raw.metaJson),
     closed,
+    successionChainRootId: 'successionChainRootId' in raw ? raw.successionChainRootId ?? null : null,
+    chainDepth: 'chainDepth' in raw ? raw.chainDepth : 0,
     isSignal: typeof raw.isSignal === 'boolean' ? raw.isSignal : null,
   }
 }

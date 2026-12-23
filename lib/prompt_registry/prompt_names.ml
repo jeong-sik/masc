@@ -709,18 +709,7 @@ let keeper_gate_replay_background_start_not_authorized =
   "keeper.gate_replay.background_start_not_authorized"
 ;;
 
-(* exec_policy.* — the short block reasons surfaced via
-   [Exec_policy.block_reason_to_string] and the cwd sibling-dirs hint. *)
-let exec_policy_block_reason_empty_command = "exec_policy.block_reason.empty_command"
-
-let exec_policy_block_reason_process_substitution =
-  "exec_policy.block_reason.process_substitution"
-;;
-
-let exec_policy_block_reason_pipes_not_allowed =
-  "exec_policy.block_reason.pipes_not_allowed"
-;;
-
+(* exec_policy.* — the cwd sibling-dirs hint. *)
 let exec_policy_cwd_existing_siblings_hint = "exec_policy.cwd_existing_siblings_hint"
 
 (* subset_rewrite.* — the advice templates [Subset_rewrite.to_string]

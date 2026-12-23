@@ -12,10 +12,8 @@
     one [verdict], which validation, telemetry, native dispatch, path
     validation, and exit classification all share.
 
-    The lib-root [Masc.Shell_command_gate] transition facade has
-    been retired. Raw-string boundaries use [gate_raw] to cross into
-    Shell IR once; typed callers use [gate_typed] or
-    [lower_typed_pipeline] directly.
+    Callers that hold Shell IR use {!gate_typed}. {!decide_raw} parses a
+    string and gives the same verdict without a log line.
 
     Output verdict separates the four operational classes the Plan's
     Goal Tree distinguishes:
@@ -47,8 +45,8 @@ type parse_reason =
 
 (** Constructs that parsed but the Phase 1 subset declines to handle.
     [Unsupported_nested_pipeline] is a Phase 1 invariant, not a
-    parser limitation — the bash_subset grammar can yield nested
-    pipelines through [lower_typed_pipeline]; the facade rejects them
+    parser limitation — a typed caller can hand {!gate_typed} a pipeline
+    whose stages are pipelines; the facade rejects them
     here so callers do not need a flatten policy in their own code.
 
     [Unsupported_construct] mirrors
@@ -117,44 +115,17 @@ val gate_typed
 (** Policy-aware typed entrypoint for callers that already have a
     {!Masc_exec.Shell_ir.t}. This bypasses raw Bash parsing but shares
     the same syntax, sandbox, and nested
-    pipeline handling as the legacy [gate] entrypoint. *)
+    pipeline handling as {!decide_raw}. *)
 
 val decide_raw
   :  text:string
   -> syntax_policy:syntax_policy
   -> sandbox:sandbox_context
   -> verdict
-(** The same verdict {!gate_raw} produces, without its log line.  For a caller
+(** Parse [text] and give the verdict, without a log line.  For a caller
     that is classifying text it is not about to run: a shadow classification
     must not emit a line indistinguishable from a real raw dispatch, or the
     signal it exists to measure is the signal it pollutes. *)
-
-val gate_raw
-  :  text:string
-  -> syntax_policy:syntax_policy
-  -> sandbox:sandbox_context
-  -> unit
-  -> verdict
-(** Raw-string entrypoint for shell frontends that have not yet crossed
-    the Shell IR boundary. Centralizing this parser call keeps
-    [Bash.parse_string] ownership inside this command-gate library
-    while preserving the same {!verdict} surface as {!gate_typed}. *)
-
-val lower_typed_pipeline
-  :  stages:Masc_exec.Shell_ir.simple list
-  -> sandbox:sandbox_context
-  -> unit
-  -> verdict
-(** Lower a stage list assembled by the caller into the same {!verdict}
-    shape. Not from {!Keeper_tool_execute_typed_input}: since #32662 that
-    module's [source] is [Argv] or [Command] and it lowers to a single
-    [Shell_ir.Simple], so it can no longer hand this function more than one
-    stage. Empty input yields {!Cannot_parse
-    Parse_error}; a single stage yields [Allow] with a [Simple] AST;
-    multiple stages yield [Allow] with a non-nested
-    [Pipeline]. Nested pipelines are forbidden because the input type
-    already guarantees [Simple] stages — this helper exists so typed
-    input shares the {!verdict} surface with raw input. *)
 
 (** {1 Tags for telemetry} *)
 
@@ -162,9 +133,3 @@ val verdict_tag : verdict -> string
 val reject_reason_tag : reject_reason -> string
 val parse_reason_tag : parse_reason -> string
 val too_complex_reason_tag : too_complex_reason -> string
-
-(** {1 Context inspection} *)
-
-val stage_count : parsed_context -> int
-val last_stage_bin : parsed_context -> string option
-val is_pipeline : parsed_context -> bool

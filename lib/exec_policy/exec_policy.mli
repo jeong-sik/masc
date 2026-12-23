@@ -4,25 +4,6 @@
     [tool_execute] and code-shell surfaces. Tool bundles should adapt to this
     policy layer instead of becoming the policy owner. *)
 
-type block_reason =
-  | Empty_command
-  | Injection
-  | Process_substitution
-  | Unsafe_redirect
-  | Pipes_not_allowed
-
-(** The model-facing sentence for a block reason. The short reasons render
-    from managed templates ([config/prompts/exec_policy.md]); on render
-    failure the bare variant tag is returned and the miss is logged. *)
-val block_reason_to_string : block_reason -> string
-
-val parse_string_to_ir : string -> (Masc_exec.Shell_ir.t, block_reason) result
-
-val validate_command_tool_execute :
-  ?allow_pipes:bool ->
-  Masc_exec.Shell_ir.t ->
-  (unit, block_reason) result
-
 (** Filesystem path normalization and allowlist checks. Exposed so callers can
     reach [validate_path] via [Exec_policy.Paths] (e.g. test keepers). *)
 module Paths = Exec_policy_paths
@@ -63,13 +44,6 @@ val validate_shell_ir_paths :
     roots declared for the machine the command runs on (an ssh endpoint's
     [allowed_paths], compared lexically); pass [[]] for the default boundary.
     Runtime sandbox containment remains authoritative for the process itself. *)
-
-(** Flatten all literal stage words from a parsed shell IR.
-    Replaces the historical string-era extractors. *)
-val flat_stage_words : Masc_exec.Shell_ir.t -> string list
-
-(** All typed callers now route through {!parse_string_to_ir} +
-    {!Exec_policy_literal_words.flat_stage_words}. *)
 
 val sanitize_command_for_log_of_ir :
   fallback_cmd:string -> Masc_exec.Shell_ir.t -> string

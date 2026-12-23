@@ -9,8 +9,8 @@
 
     Domain-specific guidance keeps its own local variant next to the producer
     ([Keeper_tool_filesystem_guidance.t], the [keeper.gate_replay]
-    state arms, [Exec_policy.block_reason], [Subset_rewrite.t]); this type is
-    only for guidance with no single domain home. *)
+    state arms, [Subset_rewrite.t]); this type is only for guidance with no
+    single domain home. *)
 
 type t =
   | Broadcast_delivery_rejected of { request_id : string }

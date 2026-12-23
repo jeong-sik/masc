@@ -2,7 +2,6 @@ module Manifest = Operator_quiz_worker_manifest
 module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
 module Reply = Operator_quiz_worker_reply
-module S = Mcp_protocol.Mcp_types
 
 let text_result = Reply.text_result
 
@@ -35,23 +34,7 @@ let answer ?id worker name arguments =
   | "lane_host_result" -> answered python_text (State.host_result worker arguments)
   | _ -> text_result ~is_error:true "unknown tool"
 
-let empty_error : S.tool_result =
-  {content = []; structured_content = None; is_error = Some true; _meta = None}
-
-let empty_error_bound = Reply.bytes empty_error
-let oversized = text_result ~is_error:true
-  "The reply exceeds max_reply_bytes. Check the recorded state before retrying."
-
-let can_reply worker id =
-  let limit = State.max_reply_bytes worker in
-  match id with
-  | (Mcp_protocol.Jsonrpc.Int _ | Null) when empty_error_bound <= limit -> true
-  | Int _ | Null | String _ -> Lane_worker_reply.bytes ~id empty_error <= limit
-
-(* All tool results, even refusal and exception text, use the same frame. *)
-let bounded ?id worker result =
-  let fits reply = Lane_worker_reply.bytes ?id reply <= State.max_reply_bytes worker in
-  if fits result then result else if fits oversized then oversized else empty_error
+let bounded ?id worker result = Lane_worker_server.bounded ?id ~max_reply_bytes:(State.max_reply_bytes worker) result
 
 let call worker name arguments = bounded worker (answer worker name arguments)
 
@@ -67,33 +50,12 @@ let options_of_args = function
   | _ -> Error usage
 
 module Server (T : Mcp_protocol.Transport.S) = struct
+  module Bounded = Lane_worker_server.Make (T)
+
   let run worker (manifest : Manifest.t) ~transport =
-    (* Generic_server reads and dispatches one message at a time. The
-       tool context omits the JSON-RPC id. Keep it local to this server
-       invocation and replace it on every read, including notifications. *)
-    let request_id = ref None in
-    let module Framed = struct
-      include T
-      let read transport =
-        match T.read transport with
-        | Some (Ok (Mcp_protocol.Jsonrpc.Request request)) as message ->
-            request_id := Some request.id;
-            if can_reply worker request.id then message else None
-        | (None | Some (Error _ | Ok (Notification _ | Response _ | Error _))) as message ->
-            request_id := None;
-            message
-    end in
-    let module Generic = Mcp_protocol_eio.Generic_server.Make (Framed) in
-    let server = List.fold_left (fun server (tool : S.tool) ->
-        Generic.add_tool tool (fun _context name arguments ->
-          let id = !request_id in
-          let result = match answer ?id worker name arguments with
-            | result -> result
-            | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-            | exception exn -> text_result ~is_error:true (name ^ " raised " ^ Printexc.to_string exn) in
-          Ok (bounded ?id worker result)) server)
-        (Generic.create ~name:"masc-operator-quiz" ~version:manifest.revision ()) Tools.all in
-    Generic.run server ~transport ()
+    Bounded.run ~name:"masc-operator-quiz" ~version:manifest.revision
+      ~max_reply_bytes:(State.max_reply_bytes worker) ~tools:Tools.all
+      (fun ?id name arguments -> answer ?id worker name arguments) ~transport
 end
 
 module Stdio_server = Server (Mcp_protocol_eio.Stdio_transport)

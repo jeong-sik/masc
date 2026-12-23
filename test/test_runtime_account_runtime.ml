@@ -360,13 +360,18 @@ let a_model_on_the_list_is_made () =
 
 (* A person cannot write in the table of a service. Where it does not say which
    efforts a model takes, a request over HTTP that states one is refused, so
-   none is offered. An official client is handed any. *)
+   none is offered. Codex is handed any. *)
 let an_effort_nobody_wrote_down () =
   let config =
     parsed
       (claude_code_toml
        ^ {|
-[runtime.services.claude-code.models.claude-house]
+[providers.codex]
+display-name = "Codex"
+protocol = "codex-app-server"
+command = "/usr/bin/true"
+
+[runtime.services.codex.models.codex-house]
 max-context = 200000
 
 [providers.house]
@@ -406,7 +411,7 @@ tools-support = true
            (model ^ " at an effort")
            answer
            (outcome (asked_at ~effort:Effort.High root config offer model)))
-      [ "claude_code", "claude-house", None, "ok acct-1.claude-house-high"
+      [ "codex", "codex-house", None, "ok acct-1.codex-house-high"
       ; "house", "house-model", Some [], "refused"
       ])
 ;;

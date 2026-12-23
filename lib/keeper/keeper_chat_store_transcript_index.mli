@@ -70,6 +70,23 @@ val update_indexed_transcript :
     an Eio fiber's update it never returns; called outside Eio it raises
     [Sys_error]. *)
 
+val read_index :
+  base_dir:string ->
+  keeper_name:string ->
+  (Keeper_chat_store_provenance_index.provenance_index -> ('a, string) result) ->
+  ('a, string) result
+(** An update of the Keeper's transcript that appends nothing and answers with
+    what the function read of the index. *)
+
+val delivered_row_id :
+  base_dir:string ->
+  keeper_name:string ->
+  Keeper_chat_delivery_identity.delivery_provenance ->
+  (string option, string) result
+(** The id of the row that a delivery left in one slot, or [None] when it left
+    none. The index answers, so an absent row costs no look through the
+    transcript. *)
+
 val purge_indexed_transcript : string -> remove:(string -> 'a) -> 'a
 (** [purge_indexed_transcript path ~remove] runs [remove path] while no
     [update_indexed_transcript] of [path] is in flight, then removes the

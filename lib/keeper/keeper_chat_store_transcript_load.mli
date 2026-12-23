@@ -1,27 +1,51 @@
-(** The readers that return a whole transcript, or a page of it, from the file.
+(** The readers of a transcript file: from its last row back, a page of it, or
+    all of it.
 
-    [load_all] returns every valid row in source order and is the reader that
-    uses the cache: when the file is the one the cache was built from, it
-    parses only the rows after the last parsed boundary, and otherwise it
-    reloads the transcript through [load_transcript_fully]. A missing file is
-    empty.
-    [load_all_using] reads the durable file without the cache and hands its
-    rows to a parser. [load_all_result] (every message) and
+    [open_transcript] notes where the file stands and [fold_back] hands its
+    rows to [f], the last one first, until [f] stops. [find_back] is the newest
+    row that answers a question. A reader whose answer lies near the end reads
+    that far and no more. [continues] says that what was read of an earlier
+    opening still holds.
+    [load_all] returns every valid row in source order and leaves out one that
+    does not decode. A missing file is empty.
+    [load_all_using] hands the rows of the file to a parser.
+    [load_all_result] (every message) and
     [load_captured_result] (the captured rows that [select] picks) are built on
     it: an unreadable row or an incomplete final row is a [strict_decode_error],
     never a shorter history.
     [load_result] returns the window of [load] from the strict reader, and
     [load_history_page_result] returns a [history_page] in file append order
     with the cursor of the next page.
-    [purge_transcript] removes a transcript through the caller's [remove] and
-    forgets both things this process keeps from reading it: the [load_all]
-    cache and the provenance index of the append-once writers.
+    [purge_transcript] is
+    {!Keeper_chat_store_transcript_index.purge_indexed_transcript}.
     [Keeper_chat_store] includes this module. *)
 open Keeper_chat_types
 open Keeper_chat_store_line_decode
 open Keeper_chat_store_transcript_rows
 
 val purge_transcript : string -> remove:(string -> 'a) -> 'a
+
+type transcript = private
+  { path : string
+  ; first_row : string
+  ; rows_end : int
+  ; redaction : Keeper_secret_redaction.t
+  }
+
+val open_transcript :
+  base_dir:string -> keeper_name:string -> (transcript option, string) result
+
+val continues : transcript -> earlier:transcript -> bool
+
+val fold_back :
+  transcript ->
+  init:'acc ->
+  f:('acc -> at:int -> chat_message -> ('acc, 'stop) Private_jsonl_scan.step) ->
+  (('acc, 'stop) Private_jsonl_scan.folded, string) result
+
+val find_back :
+  base_dir:string -> keeper_name:string -> (chat_message -> 'a option) ->
+  ('a option, string) result
 
 val load_all :
   base_dir:string -> keeper_name:string -> chat_message list
@@ -30,16 +54,6 @@ val load_all_or_read_error :
   base_dir:string -> keeper_name:string -> (chat_message list, string) result
 (** The rows [load_all] returns, or [Error] when the file is there and could not
     be read, which [load_all] shows as an empty transcript. *)
-
-val load_observation :
-  base_dir:string -> keeper_name:string -> Keeper_chat_observation_index.t
-(** Shares [load_all]'s parsed prefix and invalidation rules, updating the
-    immutable observation indexes only for newly parsed rows. An unchanged
-    transcript returns the same snapshot without traversing its history.
-    Rows retain the redaction policy from their load. A policy change rebuilds
-    the next loaded snapshot; it does not rewrite snapshots already retained
-    by callers. Index update/rebuild costs are documented in
-    {!Keeper_chat_observation_index}; parsing and redaction are separate. *)
 
 val load_captured_result : select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
   (captured_row list, strict_decode_error) result

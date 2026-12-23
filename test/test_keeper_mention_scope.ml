@@ -200,7 +200,7 @@ let keeper_speaker = speaker_with Store.Keeper
 
 let agent_surface = Some Masc.Surface_ref.Agent
 let fleet_contents fms = List.map (fun (f : MS.fleet_message) -> f.fleet_content) fms
-let fleet ~limit messages = MS.fleet_messages_of_messages ~limit ~targets messages
+let fleet ~limit messages = MS.fleet_messages_of_messages ~limit messages
 
 let test_projected_broadcast_reaches_the_layer () =
   let messages =
@@ -928,40 +928,182 @@ let test_mentions_do_not_size_a_persons_turn () =
       (List.for_all (fun text -> String.length text > String.length long) operators))
 ;;
 
-let test_index_preserves_historical_answers_and_first_ack () =
-  let module Index = Masc.Keeper_chat_observation_index in
-  let module Identity = Keeper_chat_delivery_identity in
-  let request = Identity.Request_id.of_string "replayed-delivery" |> Result.get_ok in
-  let provenance slot = Some { Identity.delivery_key = Identity.Operation request; transcript_slot = slot } in
-  let answered =
-    { (msg ~role:Store.Role.Assistant ~id:"answered" "done") with
-      delivery_provenance = provenance Identity.Terminal_result }
+(* A row the test wrote, and what it means to the Keeper that reads it. *)
+type written =
+  { id : string
+  ; asks : bool  (** Addressed to the Keeper, so it owes the row an answer. *)
+  ; news : bool  (** Of the fleet layer. *)
+  ; answers : string option  (** The row this one answers. *)
+  }
+
+(* What a wake reads of a transcript, from its last row back, is what the rows
+   it was written from mean: the ones that ask for an answer after the
+   acknowledged row and have none, and the newest fleet rows. The rows come at
+   random, a few before each wake, and the acknowledged row is any of them, one
+   that is not in the file, or none. *)
+let test_a_wake_reads_back_what_the_rows_mean () =
+  let base_path = Filename.temp_dir "mention-scope-back" "" in
+  Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  let name = "alice" and fleet_limit = 3 in
+  let config = Masc.Workspace.default_config base_path in
+  let meta =
+    Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String name; "trace_id", `String "trace-back" ])
+    |> Result.get_ok
   in
-  let answered_turn = msg ~role:Store.Role.Assistant ~id:"answered-turn" ~turn_ref:(turn_ref 3) "done" in
-  let ack = msg ~role:Store.Role.System ~id:"ack" "checkpoint" in
-  let prefix = Index.of_messages [ answered; answered_turn; ack ] in
-  let replay =
-    { (msg ~role:Store.Role.User ~id:"replay" "@alice repeated delivery") with
-      delivery_provenance = provenance Identity.Accepted_user }
+  let random = Random.State.make [| 20261223 |] in
+  let pick_from list = List.nth list (Random.State.int random (List.length list)) in
+  let request id = Keeper_chat_delivery_identity.Request_id.of_string id |> Result.get_ok in
+  let path = Store.chat_path ~base_dir:base_path ~keeper_name:name in
+  Masc.Keeper_fs.ensure_dir (Filename.dirname path) |> ignore;
+  let append ~id ~role ?(surface = Masc.Surface_ref.Broadcast) ?(authority = Store.Keeper)
+        ?disposition ~delivery_key ~transcript_slot content =
+    let line =
+      Masc.Keeper_chat_store_row_codec.encode_line ~role ~content ~ts:1.0 ~message_id:id ~surface
+        ~speaker:{ speaker_id = Some "peer"; speaker_name = Some "peer"; speaker_authority = authority }
+        ~mentions:(Lane.mention_ids_of_content content)
+        ~provenance:{ Keeper_chat_delivery_identity.delivery_key; transcript_slot }
+        ?disposition ()
+    in
+    Out_channel.with_open_gen [ Open_append; Open_creat; Open_binary ] 0o600 path (fun output ->
+      output_string output (line ^ "\n"))
   in
-  let fresh = msg ~role:Store.Role.User ~id:"fresh" "@alice new request" in
-  let suffix =
-    [ replay; msg ~role:Store.Role.User ~id:"turn-replay" ~turn_ref:(turn_ref 3) "@alice repeated turn"
-    ; fresh; ack; msg ~role:Store.Role.User ~id:"last" "@alice last request" ]
+  let write earlier index =
+    let id = Printf.sprintf "row-%d" index in
+    let operation id = Keeper_chat_delivery_identity.Operation (request id) in
+    let user ?(delivery_key = operation id) =
+      append ~id ~role:Store.Role.User ~delivery_key ~transcript_slot:Accepted_user
+    in
+    let row = { id; asks = false; news = false; answers = None } in
+    match Random.State.int random 7, List.filter (fun row -> row.asks) earlier with
+    | 0, _ ->
+      user ~surface:(Masc.Surface_ref.Dashboard { session_id = None }) ~authority:Store.Owner
+        "a direct line";
+      { row with asks = true }
+    | 1, _ ->
+      user "@alice a mention";
+      { row with asks = true }
+    | 2, _ ->
+      user "news";
+      { row with news = true }
+    | 3, _ ->
+      user "@bob for another";
+      row
+    | 4, _ ->
+      user "a line of a fork" ~disposition:Store.Fork_exchange
+        ~delivery_key:(Connector_message (request ("fork-" ^ String.make 64 'a')));
+      row
+    | 5, (_ :: _ as asked) ->
+      let answered = (pick_from asked).id in
+      append "done" ~id ~role:Store.Role.Assistant ~delivery_key:(operation answered)
+        ~transcript_slot:Terminal_result;
+      { row with answers = Some answered }
+    | _, _ ->
+      user "@alice overheard" ~disposition:Store.Passive_row;
+      row
   in
-  let index = Index.append prefix suffix in
-  let ids rows = List.map (fun (m : Store.chat_message) -> m.id) rows in
-  check (list string) "old answers suppress replay after the first duplicate ack"
-    [ "fresh"; "last" ] (ids (Index.pending_users ~ack_id:"ack" index));
-  check (list string) "appending does not mutate an older reader snapshot"
-    [] (ids (Index.pending_users prefix));
-  let missing = Index.of_messages [ fresh; ack ] in
-  check (list string) "missing acknowledgement retains older pending input"
-    [ "fresh" ] (ids (Index.pending_users ~ack_id:"absent" missing));
-  let completed = Index.append index [ msg ~role:Store.Role.Assistant ~id:"future-answer" ~turn_ref:(turn_ref 5) "done" ] in
-  let late = Index.append completed [ msg ~role:Store.Role.User ~id:"late-replay" ~turn_ref:(turn_ref 5) "@alice replay" ] in
-  check (list string) "answers added after the first load also suppress later replay"
-    [ "fresh"; "last" ] (ids (Index.pending_users ~ack_id:"ack" late))
+  let ids_after ack rows =
+    match Option.bind ack (fun id -> List.find_index (fun row -> String.equal row.id id) rows) with
+    | None -> rows
+    | Some index -> List.drop (index + 1) rows
+  in
+  let wake rows =
+    let ack_id =
+      match Random.State.int random 4 with
+      | 0 -> None
+      | 1 -> Some "not-in-the-file"
+      | _ -> Some (pick_from rows).id
+    in
+    let meta = { meta with runtime = { meta.runtime with message_scope_ack_id = ack_id } } in
+    let pending, fleet = MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit in
+    let answered = List.filter_map (fun row -> row.answers) rows in
+    let owed =
+      ids_after ack_id rows
+      |> List.filter_map (fun row ->
+        if row.asks && not (List.mem row.id answered) then Some row.id else None)
+    in
+    let news = List.filter_map (fun row -> if row.news then Some row.id else None) rows in
+    let place = Printf.sprintf "%d rows, ack %s" (List.length rows) (Option.value ~default:"none" ack_id) in
+    check (list string) ("owed: " ^ place) owed
+      (List.map (fun (message : MS.pending_message) -> message.message_id) pending);
+    check (list string) ("fleet: " ^ place)
+      (List.drop (List.length news - fleet_limit |> Int.max 0) news)
+      (List.map (fun (message : MS.fleet_message) -> message.fleet_message_id) fleet);
+    let row = pick_from rows in
+    check (result bool string) ("one row is owed as the list says: " ^ place)
+      (Ok (List.mem row.id owed))
+      (MS.owes ~base_dir:base_path ~meta ~message_id:row.id);
+    let direct = MS.collect_recent_direct_conversation ~limit:5 ~config ~meta () in
+    check bool ("the preview is the whole transcript's: " ^ place) true
+      (direct
+       = MS.recent_direct_conversation_of_messages ~limit:5
+           (Store.load_all ~base_dir:base_path ~keeper_name:name))
+  in
+  let rec wakes count rows =
+    if count > 0
+    then (
+      let next = List.length rows in
+      let rows =
+        List.fold_left (fun rows index -> rows @ [ write rows index ]) rows
+          (List.init (1 + Random.State.int random 6) (fun offset -> next + offset))
+      in
+      wake rows;
+      wakes (count - 1) rows)
+  in
+  wakes 60 []
+;;
+
+(* The fleet rows a wake found are kept, so the next one does not go past its
+   acknowledged row for them. The first row of this file does not decode, and a
+   wake that reads it reports it. *)
+let test_a_wake_does_not_read_again_what_one_looked_through () =
+  let base_path = Filename.temp_dir "mention-scope-kept" "" in
+  Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs @@ fun () ->
+  let name = "alice" in
+  let config = Masc.Workspace.default_config base_path in
+  let path = Store.chat_path ~base_dir:base_path ~keeper_name:name in
+  Masc.Keeper_fs.ensure_dir (Filename.dirname path) |> ignore;
+  (* Rows are decoded a chunk at a time, so each of these fills one. *)
+  let long = String.make Masc.Private_jsonl_scan.inline_chunk_bytes '.' in
+  let news id =
+    Masc.Keeper_chat_store_row_codec.encode_line ~role:Store.Role.User ~content:long ~ts:1.0
+      ~message_id:id ~surface:Masc.Surface_ref.Broadcast ?speaker:keeper_speaker ()
+    ^ "\n"
+  in
+  let write mode rows =
+    Out_channel.with_open_gen [ mode; Open_wronly; Open_creat; Open_binary ] 0o600 path (fun output ->
+      output_string output (String.concat "" rows))
+  in
+  let unread () =
+    Masc.Otel_metric_store.metric_total Masc.Otel_metric_store.metric_persistence_read_drops
+  in
+  let wake ack_id =
+    let meta =
+      Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String name; "trace_id", `String "trace-kept" ])
+      |> Result.get_ok
+    in
+    let meta = { meta with runtime = { meta.runtime with message_scope_ack_id = Some ack_id } } in
+    snd (MS.collect_message_scope_and_fleet ~config ~meta ~fleet_limit:4)
+    |> List.map (fun (message : MS.fleet_message) -> message.fleet_message_id)
+  in
+  write Open_trunc [ "{broken\n"; news "one"; news "two" ];
+  let before = unread () in
+  check (list string) "the first wake looks for four rows and finds two" [ "one"; "two" ]
+    (wake "two");
+  check (float 0.) "it went to the first row" (before +. 1.) (unread ());
+  write Open_append [ news "three" ];
+  check (list string) "the next one adds what came after" [ "one"; "two"; "three" ] (wake "two");
+  check (float 0.) "and read no further than it had to" (before +. 1.) (unread ());
+  write Open_trunc [ news "new file"; news "four"; news "five"; news "six" ];
+  check (list string) "another file in its place is read for itself"
+    [ "new file"; "four"; "five"; "six" ] (wake "six")
 ;;
 
 let test_fleet_before_ack_and_changed_targets () =
@@ -977,14 +1119,10 @@ let test_fleet_before_ack_and_changed_targets () =
   let messages = [ broadcast; direct; directed; ack ] in
   check (list string) "a primary mention remains addressed after its alias changes"
     [] (fleet_contents (fleet ~limit:1 [ primary ]));
-  let fleet_ids targets =
-    MS.fleet_messages_of_messages ~limit:1 ~targets messages
-    |> List.map (fun (f : MS.fleet_message) -> f.fleet_message_id)
-  in
   check (list string) "a stored copy for another Keeper cannot displace an announcement"
-    [ broadcast.id ] (fleet_ids targets);
-  check (list string) "changing aliases never turns a mention into fleet context"
-    [ broadcast.id ] (fleet_ids [ "bob" ]);
+    [ broadcast.id ]
+    (MS.fleet_messages_of_messages ~limit:1 messages
+     |> List.map (fun (f : MS.fleet_message) -> f.fleet_message_id));
   check (list string) "the named recipient still sees the pending request"
     [ directed.content ]
     (MS.pending_messages_of_messages ~targets:[ "bob" ] [ directed ]
@@ -1047,8 +1185,10 @@ let () =
             test_passive_row_is_in_no_pending_lane
         ; test_case "unrelated_assistant_does_not_clear" `Quick
             test_unrelated_assistant_does_not_clear_pending
-        ; test_case "indexed historical answers and first ack" `Quick
-            test_index_preserves_historical_answers_and_first_ack
+        ; test_case "a wake reads back what the rows mean" `Quick
+            test_a_wake_reads_back_what_the_rows_mean
+        ; test_case "a wake does not read again what one looked through" `Quick
+            test_a_wake_does_not_read_again_what_one_looked_through
         ; test_case "fleet before ack and changed targets" `Quick
             test_fleet_before_ack_and_changed_targets
         ; test_case "ack_clears_only_injected_prefix" `Quick

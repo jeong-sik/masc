@@ -7,9 +7,7 @@
    2. Memory OS soft threshold: commits past facts_max_bytes SUCCEED (zero hard refusal!)
       -> fire non-blocking structural molt signal (Memory_growth_molt_requested) into Librarian_machine
       -> lock-free off-domain reads (read_classified, read_for_keepers_dir, read_retirement_context,
-         capture_program_anchor, resume_program_anchor) never stall sibling Keepers!
-   3. Bounded RAM & Object GC:
-      -> transcript_caches O(1) LRU caps count and refuses oversized entries *)
+         capture_program_anchor, resume_program_anchor) never stall sibling Keepers! *)
 
 open Alcotest
 module Canonical = Masc.Keeper_canonical_turn_store
@@ -18,7 +16,6 @@ module Current = Masc.Keeper_memory_os_current
 module Memory_types = Masc.Keeper_memory_os_types
 module Render = Masc.Keeper_memory_os_render
 module Lifecycle = Masc.Librarian_lifecycle
-module Transcript_rows = Masc.Keeper_chat_store_transcript_rows
 
 let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
 
@@ -411,44 +408,7 @@ let test_memory_os_structural_molt_and_lock_free_reads () =
   | Error err -> fail (Tool_blob_maintenance.error_to_string err)
 ;;
 
-(* ── Test 3: Bounded RAM Caches ── *)
-
-let test_bounded_ram_caches () =
-  with_temp_dir @@ fun root ->
-  (* 1. transcript_caches O(1) LRU bounds entry count and rejects oversized entries. *)
-  Transcript_rows.with_transcript_cache_limits
-    ~max_entries:2
-    ~max_entry_bytes:512
-    ~max_total_bytes:1024
-    (fun () ->
-       let redaction = Masc.Keeper_secret_redaction.empty in
-       let empty_obs = Masc.Keeper_chat_observation_index.empty in
-       let mk_entry ~parsed_end : Transcript_rows.transcript_cache =
-         { device = 1; inode = parsed_end; parsed_end; observation = empty_obs; redaction }
-       in
-       let p1 = Filename.concat root "k1.jsonl" in
-       let p2 = Filename.concat root "k2.jsonl" in
-       let p3 = Filename.concat root "k3.jsonl" in
-       let p_huge = Filename.concat root "khuge.jsonl" in
-       Transcript_rows.remember_transcript p1 (mk_entry ~parsed_end:100);
-       Transcript_rows.remember_transcript p2 (mk_entry ~parsed_end:100);
-       (* Touch p1 so p2 becomes LRU. *)
-       check bool "p1 hit promotes MRU" true
-         (Option.is_some (Transcript_rows.lookup_transcript p1));
-       Transcript_rows.remember_transcript p3 (mk_entry ~parsed_end:100);
-       check bool "p2 evicted by O(1) LRU" true
-         (Option.is_none (Transcript_rows.lookup_transcript p2));
-       check bool "p1 retained as MRU" true
-         (Option.is_some (Transcript_rows.lookup_transcript p1));
-       check bool "p3 retained" true
-         (Option.is_some (Transcript_rows.lookup_transcript p3));
-       (* Oversized transcript (> max_entry_bytes=512) is never retained in RAM. *)
-       Transcript_rows.remember_transcript p_huge (mk_entry ~parsed_end:2048);
-       check bool "oversized transcript not pinned in RAM" true
-         (Option.is_none (Transcript_rows.lookup_transcript p_huge)))
-;;
-
-(* ── Test 4: Live Librarian_writers Molt, Asking-State Latch, Non-Spin & Wire Protocol ── *)
+(* ── Test 3: Live Librarian_writers Molt, Asking-State Latch, Non-Spin & Wire Protocol ── *)
 
 let test_declared_lane () : Masc.Librarian_machine.declared =
   { value =
@@ -693,7 +653,7 @@ let test_live_librarian_writers_molt_latch_and_wire_protocol () =
    | _ -> fail "unexpected sequence of molt triggers")
 ;;
 
-(* ── Test 5: Concurrent 2-Domain Memory OS Readers & Writers (Zero Errors, Zero Deadlocks) ── *)
+(* ── Test 4: Concurrent 2-Domain Memory OS Readers & Writers (Zero Errors, Zero Deadlocks) ── *)
 
 let test_concurrent_memory_os_readers_and_writers_2_domains () =
   with_eio_pool @@ fun _env _sw ->
@@ -920,7 +880,7 @@ let test_concurrent_memory_os_readers_and_writers_2_domains () =
       (List.length final_snap.facts)
 ;;
 
-(* ── Test 6: Stopped/Uninstalled 4x Hard Backstop & Stopped-State Molt Resume Preservation ── *)
+(* ── Test 5: Stopped/Uninstalled 4x Hard Backstop & Stopped-State Molt Resume Preservation ── *)
 
 let test_backstop_when_stopped_or_uninstalled_and_stopped_resume_latch () =
   with_eio_pool @@ fun _env _sw ->
@@ -1144,10 +1104,6 @@ let () =
             "Memory OS soft molt trigger + lock-free off-domain reads"
             `Quick
             test_memory_os_structural_molt_and_lock_free_reads
-        ; test_case
-            "bounded transcript LRU caches"
-            `Quick
-            test_bounded_ram_caches
         ; test_case
             "live Librarian_writers growth molt, 101-burst coalescing latch, non-spin & wire protocol"
             `Quick

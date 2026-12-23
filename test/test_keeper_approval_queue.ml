@@ -155,6 +155,16 @@ let pending_entry_exn id =
   AQ.For_testing.get_pending_entry_unchecked ~id |> require_some ("pending approval not found: " ^ id)
 ;;
 
+let chat_holds_approval_phase ~base_dir ~keeper_name ~approval_id ~phase =
+  Chat_store.load_all ~base_dir ~keeper_name
+  |> List.exists (fun (message : Chat_store.chat_message) ->
+    match message.approval_lifecycle with
+    | Some lifecycle ->
+      String.equal lifecycle.Chat_store.approval_id approval_id
+      && lifecycle.Chat_store.phase = phase
+    | None -> false)
+;;
+
 let drop_resolution ~base_path ~keeper_name resolution =
   let post_id = Keeper_event_queue.hitl_resolution_post_id resolution in
   let acked =
@@ -3725,7 +3735,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
        Alcotest.(check bool)
          "failed replay is visible in chat"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3753,7 +3763,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
        Alcotest.(check bool)
          "continuation receipt survives restart"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3829,7 +3839,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
        Alcotest.(check bool)
          "the failed receipt is visible in chat"
          true
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3837,7 +3847,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
        Alcotest.(check bool)
          "the failed receipt is not a recorded receipt"
          false
-         (Chat_store.approval_lifecycle_phase_present
+         (chat_holds_approval_phase
             ~base_dir:base_path
             ~keeper_name
             ~approval_id
@@ -3860,7 +3870,10 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
          |> List.filter (fun (message : Chat_store.chat_message) ->
            match message.approval_lifecycle with
            | Some lifecycle ->
-             Chat_store.approval_lifecycle_is_continuation lifecycle.Chat_store.phase
+             (match lifecycle.Chat_store.phase with
+              | Keeper_approval_lifecycle.Approval_continuation_recorded
+              | Approval_continuation_failed -> true
+              | _ -> false)
            | None -> false)
        in
        Alcotest.(check int) "one continuation row" 1 (List.length continuation_rows);

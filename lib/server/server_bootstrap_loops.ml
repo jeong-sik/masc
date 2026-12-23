@@ -287,10 +287,23 @@ let workspace_message_speaker ~is_registered_keeper ~from_agent ~sender_origin
 
 (* Older projections can occupy the same accepted-user slot as a direct
    request. Check its surface and provenance before acknowledging or waking. *)
-let direct_user_index ~base_path ~keeper_name ~delivery_key message_id =
-  let index = Keeper_chat_store.load_observation ~base_dir:base_path ~keeper_name in
-  if Keeper_chat_observation_index.contains_direct_user ~message_id ~delivery_key index
-  then Some index else None
+let confirm_direct_intake ~base_path ~keeper_name ~delivery_key row_id =
+  let open Result.Syntax in
+  let is_direct (row : Keeper_chat_store.chat_message) =
+    row.role = Keeper_chat_store.Role.User
+    && Option.equal Surface_ref.equal row.surface (Some Surface_ref.Agent)
+    && Option.equal Keeper_chat_delivery_identity.delivery_provenance_equal
+         row.delivery_provenance
+         (Some { Keeper_chat_delivery_identity.delivery_key; transcript_slot = Accepted_user })
+  in
+  let* direct =
+    Keeper_chat_store.find_back ~base_dir:base_path ~keeper_name (fun row ->
+      if String.equal row.id row_id then Some (is_direct row) else None)
+  in
+  match direct with
+  | Some true -> Ok ()
+  | Some false | None -> Error "Direct intake at the named Keeper could not be confirmed"
+;;
 
 let prior_workspace_mention ~base_path ~recipient ~request_id =
   let open Result.Syntax in
@@ -299,10 +312,9 @@ let prior_workspace_mention ~base_path ~recipient ~request_id =
   let delivery_key = Keeper_chat_delivery_identity.Workspace_message request_id in
   let* row = Keeper_chat_store.accepted_user_row_id ~base_dir:base_path ~keeper_name ~delivery_key in
   match row with
-  | Some message_id when Option.is_some
-      (direct_user_index ~base_path ~keeper_name ~delivery_key message_id) ->
-    Ok true
-  | Some _ -> Error "Direct intake at the named Keeper could not be confirmed"
+  | Some row_id ->
+    let+ () = confirm_direct_intake ~base_path ~keeper_name ~delivery_key row_id in
+    true
   | None -> Ok false
 ;;
 
@@ -518,23 +530,18 @@ let deliver_broadcast_mention_with
              request_wake ();
              Workspace_broadcast.Accepted
            | Ok (Some (Keeper_chat_store.Already_present {row_id})) ->
-             (match direct_user_index ~base_path ~keeper_name:target ~delivery_key row_id with
-              | None ->
+             let still_owed =
+               let open Result.Syntax in
+               let* () = confirm_direct_intake ~base_path ~keeper_name:target ~delivery_key row_id in
+               Keeper_world_observation_message_scope.owes ~base_dir:base_path ~meta ~message_id:row_id
+             in
+             (match still_owed with
+              | Error detail ->
                Log.Keeper.error
-                 "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s"
-                 target delivery.request_id row_id;
+                 "broadcast mention direct intake unconfirmed keeper=%s request_id=%s row_id=%s: %s"
+                 target delivery.request_id row_id detail;
                Workspace_broadcast.Deferred Workspace_broadcast.Intake_store_unavailable
-              | Some index ->
-               let pending =
-                 Keeper_world_observation_message_scope.pending_messages_of_index
-                   ?ack_id:meta.runtime.message_scope_ack_id
-                   ~targets:
-                     (Keeper_world_observation_message_scope.message_feed_targets meta)
-                   index
-                 |> List.exists
-                      (fun (pending : Keeper_world_observation_message_scope.pending_message) ->
-                         String.equal pending.message_id row_id)
-               in
+              | Ok pending ->
                if pending then request_wake ();
                Log.Keeper.info
                  "broadcast mention was already accepted keeper=%s request_id=%s seq=%d pending=%b"

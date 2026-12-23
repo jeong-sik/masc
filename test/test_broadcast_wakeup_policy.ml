@@ -331,10 +331,6 @@ let check_indexed_retry ?ack_id ?(running = true) ~rows ~outcome ~pending () =
      check string "accepted row identity" "accepted" row_id
    | Ok (Keeper_chat_store.Appended _) -> fail "retry fixture was not already accepted"
    | Error detail -> failf "retry fixture append failed: %s" detail);
-  let snapshot () =
-    Keeper_chat_store.load_observation ~base_dir:config.base_path ~keeper_name:target
-  in
-  let before = snapshot () in
   let wakes = ref 0 in
   let retry () =
     let result = Broadcast_wakeup.deliver_broadcast_mention
@@ -347,8 +343,7 @@ let check_indexed_retry ?ack_id ?(running = true) ~rows ~outcome ~pending () =
   retry ();
   check int "only pending running input wakes" (if pending && running then 2 else 0) !wakes;
   check int "only pending input enters the queue, once" (if pending then 1 else 0)
-    (List.length (queued_workspace_messages ~base_path:config.base_path ~keeper_name:target));
-  check bool "unchanged retries keep the same observation snapshot" true (before == snapshot ())
+    (List.length (queued_workspace_messages ~base_path:config.base_path ~keeper_name:target))
 ;;
 
 let accepted_retry_row provenance content =
@@ -363,13 +358,13 @@ let test_indexed_retry_after_ack () =
     ~outcome:Workspace_broadcast.Already_accepted ~pending:false ()
 ;;
 
-let test_indexed_retry_with_historical_answer () =
+let test_indexed_retry_of_answered_request () =
   check_indexed_retry ~ack_id:"ack"
     ~rows:(fun provenance ->
-      [ retry_row ~provenance:(provenance Keeper_chat_delivery_identity.Terminal_result)
-          ~id:"answer" ~role:"assistant" "already answered"
-      ; retry_row ~id:"ack" ~role:"system" "checkpoint"
-      ; accepted_retry_row provenance "@beta request" ])
+      [ retry_row ~id:"ack" ~role:"system" "checkpoint"
+      ; accepted_retry_row provenance "@beta request"
+      ; retry_row ~provenance:(provenance Keeper_chat_delivery_identity.Terminal_result)
+          ~id:"answer" ~role:"assistant" "already answered" ])
     ~outcome:Workspace_broadcast.Already_accepted ~pending:false ()
 ;;
 
@@ -880,7 +875,7 @@ let test_multiple_addresses_keep_only_named_context () =
     (Scope.pending_messages_of_messages ~targets:[ "qa" ] messages
      |> List.map (fun (m : Scope.pending_message) -> m.content));
   check int "addressed row never becomes fleet context" 0
-    (List.length (Scope.fleet_messages_of_messages ~limit:1 ~targets:[ "qa" ] messages))
+    (List.length (Scope.fleet_messages_of_messages ~limit:1 messages))
 ;;
 
 let test_korean_broadcast_aliases () =
@@ -2628,7 +2623,7 @@ let () =
         ; test_case "indexed retry after exact ack does not wake" `Quick
             test_indexed_retry_after_ack
         ; test_case "indexed retry keeps answers before ack" `Quick
-            test_indexed_retry_with_historical_answer
+            test_indexed_retry_of_answered_request
         ; test_case "indexed retry finds pending duplicate IDs after ack" `Quick
             test_indexed_retry_with_duplicate_ids
         ; test_case "indexed retry with missing ack remains pending" `Quick

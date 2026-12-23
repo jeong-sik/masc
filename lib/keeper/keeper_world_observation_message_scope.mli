@@ -126,44 +126,42 @@ val writers : recent_direct_line list -> Outside_text_writer.identity list
     a-turn-that-read-others-text-asks-before-acting-outward §7 item 8 holds
     back. *)
 
-(** Pure source-ordered classification after the optional durable ack row.
-    Paired turns are acknowledged by an assistant utterance with the same
-    typed [turn_ref], or by a terminal assistant transcript row with the same
-    typed delivery key. An unrelated assistant row and a transport-failure row
-    never clear input. A passive row is never in a lane. *)
+(** The lines of [messages], in file order, that this Keeper owes an answer: the
+    ones in a lane after the row [ack_id] names, all of them when no row has
+    that id. A line is answered by a later assistant utterance with the same
+    typed [turn_ref] or the same typed delivery key. An unrelated assistant row
+    and a transport-failure row never clear input. A passive row is never in a
+    lane. *)
 val pending_messages_of_messages
   :  ?ack_id:string
   -> targets:string list
   -> Keeper_chat_store.chat_message list
   -> pending_message list
 
-val pending_messages_of_index
-  :  ?ack_id:string
-  -> targets:string list
-  -> Keeper_chat_observation_index.t
-  -> pending_message list
-(** The same classification using an already-loaded immutable snapshot. Visits
-    user rows after the first exact acknowledgement and retains historical
-    answer identities. Duplicate message IDs remain separate candidate rows;
-    this does not select only the first row with a given ID. *)
+(** Whether the Keeper of [meta] still owes the stored row [message_id] an
+    answer, by the same reading. [Error] when its transcript was not read. *)
+val owes
+  :  base_dir:string
+  -> meta:keeper_meta
+  -> message_id:string
+  -> (bool, string) result
 
-(** [fleet_messages_of_messages ~limit ~targets messages] returns the newest
+(** [fleet_messages_of_messages ~limit messages] returns the newest
     [limit] keeper broadcasts projected into this transcript, in arrival order.
     Only unaddressed [Surface_ref.Broadcast] or [Surface_ref.Agent] rows
-    outside the reactive lanes qualify. An addressed broadcast can
-    enter its recipient's pending messages but never the fleet layer.
-    [limit <= 0] returns
+    outside the reactive lanes qualify, so the answer is the same whoever reads
+    them. An addressed broadcast can enter its recipient's pending messages but
+    never the fleet layer. [limit <= 0] returns
     the empty list. No watermark: unlike the lanes this is standing context,
     and lane acknowledgement only advances on autonomous turns. Pure. *)
 val fleet_messages_of_messages
   :  limit:int
-  -> targets:string list
   -> Keeper_chat_store.chat_message list
   -> fleet_message list
 
-(** Refreshes one indexed transcript snapshot and derives both layers from it.
-    Reactive lookup starts after the exact acknowledgement while retaining all
-    historical answer identities. Fleet selection remains independent of ack.
+(** Both layers of the Keeper's stored transcript, in one read from its last row
+    back. It goes to the acknowledged row, and past it only for a fleet row that
+    no earlier call found, so what it costs is not the length of the file.
 
     On a Keeper that a person owns, [fleet_limit] also bounds the mentions, and
     a mention or a fleet row comes in as one preview line: other people write

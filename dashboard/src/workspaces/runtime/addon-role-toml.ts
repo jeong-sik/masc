@@ -22,11 +22,11 @@ export class RoleError extends Error {}
 const BARE_TOML_KEY = /^[A-Za-z0-9_-]+$/
 
 /** One part of a table's name, quoted when TOML asks for it. */
-export function renderTomlKeySegment(segment: string): string {
+function renderTomlKeySegment(segment: string): string {
   return BARE_TOML_KEY.test(segment) ? segment : JSON.stringify(segment)
 }
 
-const unsupported = () => new Error('이 설정은 안전하게 부분 변경할 수 없습니다. 런타임 설정에서 원문을 확인해 주세요.')
+const unsupported = () => new Error('이 설정은 안전하게 부분 변경할 수 없습니다. 설정 → 고급에서 runtime.toml 원문을 확인하세요.')
 
 function table(value: unknown): value is TomlTable {
   return !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
@@ -219,7 +219,7 @@ export function missingLimits(text: string, clients: readonly ClientSlot[], cata
   for (const rt of clients) {
     const change = bindingWithoutLimit(doc, rt, limits)
     if (change === 'account_required') {
-      throw new RoleError(`${rt.provider_id} 계정의 동시 실행 한도를 런타임 설정에서 먼저 지정해 주세요.`)
+      throw new RoleError(`${rt.provider_id} 계정의 동시 실행 한도를 모델 화면의 「한 번에 부르는 수」에서 먼저 정하세요.`)
     }
     if (!change) continue
     const { provider, binding, limit } = change
@@ -264,7 +264,7 @@ export function writeRoles(text: string, id: string, allowed: readonly string[],
     seen.add(output)
     const original = readRoute(node, output, followsDefault)
     if (original?.order) throw unsupported()
-    if (original && !original.enabled) throw new Error('사용을 중지한 역할은 런타임 설정에서 먼저 켜 주세요.')
+    if (original && !original.enabled) throw new Error('꺼 둔 역할은 설정 → 고급의 runtime.toml 원문에서 먼저 켜세요.')
     if (original && sameSlots(original.slots, slots)) continue
     if (original) {
       next = replaceSlots(next, id, output, slots)

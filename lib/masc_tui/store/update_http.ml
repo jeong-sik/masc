@@ -4820,10 +4820,14 @@ let apply_http_reply ~now (m : Model.t) reply =
               preset_restore = Some (name, Runtime_store.Restore_failed reason);
             }
           in
+          (* A name the list does not hold has no detail to say it. *)
           ( Model.with_toast ~now ~level:Model.Toast_error
-              (Say.make
-                 ~ko:("복원 실패: " ^ name ^ " · 까닭은 프리셋 상세에 있습니다")
-                 ~en:("Restore failed: " ^ name ^ " · its detail says why"))
+              (Say.concat ~sep:" · "
+                 [
+                   Say.make ~ko:("복원 실패: " ^ name)
+                     ~en:("Restore failed: " ^ name);
+                   Msg.http_error_summary err;
+                 ])
               { next with runtime }
           , cmds )
       | Msg.Write_unknown ->

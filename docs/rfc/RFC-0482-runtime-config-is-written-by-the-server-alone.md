@@ -3,7 +3,7 @@ rfc: "0482"
 title: "runtime.toml 은 서버만 쓴다"
 status: Draft
 created: 2026-11-04
-updated: 2026-11-04
+updated: 2026-12-23
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -26,7 +26,7 @@ TUI Config 화면은 2초마다 `GET /api/v1/runtime/config/raw` 로 runtime.tom
 
 ### 1.1 서버 프로세스
 
-모두 `commit_config_text_locked` 를 지난다. `edit_config_text`, `save_config_text*`, `commit_runtime_config_text` 가 그 함수를 부른다. 대시보드 원문 저장(`POST /api/v1/runtime/config/raw`), keeper 배정, prompt preset, web search·voice·credential·account 설정 route, lane 편집이 여기에 든다. #48036 의 독립 리뷰가 호출처를 하나씩 확인했다.
+모두 `commit_config_text_locked` 를 지난다. `edit_config_text`, `save_config_text*`, `commit_runtime_config_text` 가 그 함수를 부른다. 대시보드 원문 저장(`POST /api/v1/runtime/config/raw`), 모델 설정(`POST /api/v1/runtime/models`), keeper 배정, prompt preset, web search·voice·credential·account 설정 route 가 여기에 든다. #48036 의 독립 리뷰가 호출처를 하나씩 확인했다.
 
 시작할 때의 rollback 과 config-root 시드는 이 함수를 지나지 않는다. 둘 다 알림 fiber 와 listener 가 서기 전에 돌아서, 그 쓰기를 놓치는 reader 는 없다.
 
@@ -81,7 +81,7 @@ TUI 는 서버에 붙어서만 돈다. 그러니 화면 설정을 쓸 때 서버
 
 `masc config set`, `masc web-search-setup`, `masc voice-local-setup` 은 이렇게 쓴다.
 
-- 서버 찾기: port 는 다른 CLI 명령과 같은 순서로 정한다(`--port`, `MASC_HTTP_PORT`, 워크스페이스에 저장된 port, 기본값). 이 워크스페이스의 서버가 누구인지는 커널에 묻는다(`Server_upgrade_preparation.owner_without_making`). 워크스페이스 lease 를 쥔 프로세스가 그 port 의 알림 바이트(`<lease>.single-user-server`)도 쥐고 있으면 그 프로세스가 서버다. port 가 뭐라고 답하는지는 판정에 쓰지 않는다. 그 서버의 `/health/ready` 가 200 이면, `masc login` 이 저장한 토큰(`Auth_login.read_persisted_http_token`)으로 서버에 보낸다. 토큰을 보낼 때마다 직전에 커널에 다시 묻고, 서버가 바뀌었으면 더 보내지 않는다. `masc runtime-resume` 도 같은 방식이다(`bin/masc_cli_model_resume.ml`).
+- 서버 찾기: port 는 다른 CLI 명령과 같은 순서로 정한다(`--port`, `MASC_HTTP_PORT`, 워크스페이스에 저장된 port, 기본값). 이 워크스페이스의 서버가 누구인지는 커널에 묻는다(`Server_upgrade_preparation.owner_without_making`). 워크스페이스 lease 를 쥔 프로세스가 그 port 의 알림 바이트(`<lease>.single-user-server`)도 쥐고 있으면 그 프로세스가 서버다. port 가 뭐라고 답하는지는 판정에 쓰지 않는다. 그 서버의 `/health/ready` 가 200 이면, `masc login` 이 저장한 토큰(`Auth_login.read_persisted_http_token`)으로 서버에 보낸다. 토큰을 보낼 때마다 직전에 커널에 다시 묻고, 서버가 바뀌었으면 더 보내지 않는다. `masc models` 도 같은 방식으로 서버를 찾는다(`bin/masc_cli_models.ml`).
 - 커널이 말한 서버가 준비됐으면: `GET /api/v1/runtime/config/raw` 로 서버가 읽는 원문과 revision·경로를 받고, 같은 편집을 그 원문에 한다. `expected_source_revision`·`expected_source_path` 와 함께 `POST /api/v1/runtime/config/raw` 를 보낸다. 서버가 저장하고 발행하고 알린다. 저장 route 가 preview 와 같은 검사를 하고 거절 이유를 돌려주므로 preview 는 따로 부르지 않는다. 그사이 파일이 바뀌었으면(409) 저장하지 않고 다시 실행하라고 알린다.
 - 서버가 아직 준비 중이거나, 답하지 않거나, sign-in 토큰이 없으면: 쓰지 않고 멈춘다. 서버 몰래 파일을 쓰게 되기 때문이다.
 - lease 를 쥔 프로세스가 있는데 그 port 를 한 사용자 서버로 알리지 않으면: 쓰지 않고 멈춘다. 다른 port 를 알리면 그 port 를 알려 준다. 아무 port 도 알리지 않으면 pid 를 알려 준다. 뜨는 중인지, 끝나는 중인지, 127.0.0.1 이 닿지 않는 주소에서 듣는지, 포트를 알리지 않는 옛 MASC 가 띄웠는지는 커널이 가르지 않는다. 계정 서버면 계정 서버라고 알려 준다. 어느 경우에도 토큰을 보내지 않는다.

@@ -478,7 +478,7 @@ status: reference
   가리킨다. 상태 줄의 `running N/M`에서 M은 부팅할 Keeper 수여서 일시정지된 Keeper는
   들어가지 않는다. Keeper 목록은 Keepers에서, 각 Keeper의 최근 활동과 도구 호출은
   Keepers의 `Trace` 탭과 Infra의 `Activity & Logs`에서 확인한다. 이미지를 대신
-  읽는 런타임 후보(`[runtime.media].vision_reader` 또는 설정된 vision 가능 런타임에서 자동 파생)는 Keeper가 아니므로 vision runtimes라고 부른다.
+  읽는 모델(`[runtime.media].vision_reader`, 또는 MASC가 찾은 이미지를 읽는 모델)은 Keeper가 아니므로 이 묶음에 들지 않는다.
 
 **Keeper Census (키퍼 명부 조사)**
 : 워크스페이스의 Keeper 이름을 `.masc/keepers/` 안의 영속 JSON 메타데이터에서 열거하는 기본 목록 읽기
@@ -561,12 +561,12 @@ status: reference
   `Standard`를 상속하며, 단독 판정 레인은 `Priority`를 쓰지 않는다),
   `Verifier`·`Hitl_auto_judge`·`Board_attention`·`Candle_appraiser`와 비배경 lane
   addon·일반 요청은 `Standard`, `Librarian`·`Librarian_memory`·`Workspace_memory_curator`와
-  Librarian 인가 lane addon은 `Background`다. `admission-priority-run-limit`은 그 provider에서 `max-concurrent`를
-  선언한 binding에만 붙는다. 그런 binding이 없거나 공식 클라이언트 provider이면
-  설정을 읽을 때 거절한다. 한 계정의 binding은 칸 수와 연속 한도를 같게 선언해야
-  하고, 다르면 설정 저장과 로드에서 거절한다. 설정 저장이나 `masc runtime-resume`으로
-  두 값을 바꾸면 실행 중인 서버에 바로 반영된다. 칸이 늘면 기다리던 요청이 바로
-  허가를 받고, 줄면 쓰는 요청 수가 새 칸 수 아래로 내려갈 때까지 새 허가를 내주지 않는다.
+  Librarian 인가 lane addon은 `Background`다. `admission-priority-run-limit`은 `max-concurrent`를
+  적은 HTTP 계정에만 붙는다. 그 값이 없거나 공식 클라이언트 계정이면 설정을 읽을 때 거절한다.
+  같은 `admission-account`를 적은 계정은 자리 수와 연속 한도를 같게 선언해야 하고, 다르면 설정
+  저장과 로드에서 거절한다. 두 값을 바꿔 저장하면 실행 중인 서버에 바로 반영된다. 파일을 편집기로
+  직접 고쳤으면 모델 화면의 **다시 읽기**, `masc runtime-resume`, 서버 다시 시작 가운데 하나를 해야
+  반영된다. 자리가 늘면 기다리던 요청이 바로 허가를 받고, 줄면 쓰는 요청 수가 새 자리 수 아래로 내려갈 때까지 새 허가를 내주지 않는다.
   줄을 선 요청은 기다림이 끝날 때 `masc.provider_admission.waited` 이벤트를 하나 남긴다.
   기다림은 제공자가 보낸 429 관측인 Runtime Rate Limit이나 후보 실패 분류의
   `Binding Admission`과 다른 단계다. 코드에서 이 허용량은 `allowance`라 부르며
@@ -1011,7 +1011,7 @@ status: reference
   런타임이 provider dispatch 전에 설정값을 거부한 경우(`Keeper_terminal_reason.Config_invalid`)로
   운영자가 runtime toml을 고치고, `Reason_authorization_refused`는 provider가 권한 사유로 요청을
   거절한 경우(`Keeper_terminal_reason.Authorization_refused`)로 wire에 주간·5시간 사용량 한도가 실려
-  운영자가 슬롯을 옮긴다.
+  다른 계정이나 모델이 답해야 한다.
 
   영수증을 읽을 때는 두 키가 한 번씩 나오고 작성기가 실제로 만들 수 있는 조합이어야 한다.
   누락·중복·모순이 있으면 판정은 `null`이다. `unknown`은 작성기가 직접 기록한 판정이다.
@@ -1672,24 +1672,37 @@ status: reference
   [Keeper_execution_scope_id](../../lib/keeper_execution_scope/keeper_execution_scope_id.mli),
   [Keeper_chat_operation](../../lib/keeper_chat_operations/keeper_chat_operation.mli)
 
-**Provider**
-: 모델에 접속하는 protocol·transport·credential을 소유하는 설정 항목.
-  → [Runtime_schema.provider](../../lib/runtime/runtime_schema.mli)
+**Provider (모델 계정)**
+: 모델에 접속하는 protocol·transport·credential을 소유하는 설정 항목. `[providers.<계정>]`
+  표 하나가 로그인 하나, 키 하나, 또는 서버 하나이고, 화면과 명령은 이것을 계정(account)이라고
+  부른다. 계정은 서비스 하나에 답한다. 한 서비스에 계정이 여럿일 수 있다.
+  → [Runtime_schema.provider](../../lib/runtime/runtime_schema.mli) · [모델 안내서](../guides/models.md)
+
+**Model Service (모델 서비스)**
+: 순서의 칸이 말하는, 답하는 쪽의 이름. 공식 클라이언트는 `claude-code`·`codex`와 ACP
+  `driver` 이름이고, HTTP는 카탈로그 provider 행의 id다. 카탈로그에 없는 서버는 계정 이름이
+  그대로 서비스 이름이다. 구독으로 도는 Claude Code와 API로 부르는 Claude는 서로 다른
+  서비스라서, 구독 한도가 차도 적지 않은 API 과금으로 넘어가지 않는다.
+  `[runtime.services.<서비스>]`는 계정이 답하는 차례와 카탈로그가 모르는 모델을 적는다.
+  → [Runtime_service](../../lib/runtime/runtime_service.mli) ·
+  [runtime.toml 참고 문서](../RUNTIME-TOML-REFERENCE.md)
 
 **Runtime**
-: Provider·Model·Binding을 해석해 얻은 실행 후보 하나. 코드가 이 후보를 `candidate`라
+: 순서의 칸 하나에 계정 하나가 답하는 부름. 계정·모델·요청 값을 해석해 얻는다. id는
+  `<계정>.<모델>`이고, 칸이 강도나 요청 값을 적으면 모델 뒤에 `-`로 붙는다
+  (`claude-code.claude-opus-5-6-high`). 코드가 이 부름을 `candidate`라
   부르는 자리가 있다(`Runtime_candidate_backpressure.candidate` — 시도한 런타임과 그
   process-local 관측). Board Attention Candidate와 다른 뜻이다.
   → [Runtime.t](../../lib/runtime/runtime.mli)
 
-**[runtime.media] (미디어 오버라이드)**
-: 텍스트 전용 런타임이 이미지를 대신 읽을 때(`vision_reader`)와 이미지를 생성할 때(`image_generator`)
-  선택하는 선택적 오버라이드 표(`[runtime.media]`).
-  두 키 모두 생략할 수 있으며, 생략하면 설정된 런타임의 모델 카탈로그·전송 계약에서
-  vision 가능 런타임과 이미지 생성 대상을 자동으로 찾는다.
-  `vision_reader`를 명시하면 의도하지 않은 유료 공급자로 넘치지 않도록 해당 런타임으로
-  엄격하게 고정한다. Keeper turn 자체는 여기로 보내지 않고, turn의 이미지 재라우팅은 자기 lane 안에 머문다.
-  Keeper turn이 실패했을 때 다음 runtime을 고르는 **Runtime Candidate Order**와는 다른 장치다.
+**[runtime.media] (이미지를 읽고 그리는 칸)**
+: 이미지를 못 읽는 모델 대신 읽을 모델(`vision_reader`)과 이미지를 그릴 모델(`image_generator`)을
+  칸 하나씩으로 고르는 선택적 표.
+  두 키 모두 생략할 수 있으며, 생략하면 설정된 계정이 부르는 모델의 카탈로그·전송 계약에서
+  이미지를 읽는 모델과 그리는 모델을 자동으로 찾는다.
+  `vision_reader`를 적으면 그 칸만 부른다. 의도하지 않은 유료 서비스로 넘치지 않는다.
+  Keeper turn 자체는 여기로 보내지 않고, turn의 이미지 재라우팅은 자기 순서 안에 머문다.
+  Keeper turn이 실패했을 때 다음 부름을 고르는 **Model Order**와는 다른 장치다.
   → [Runtime.media_overrides](../../lib/runtime/runtime.mli) · [Runtime_agent.vision_reader_candidates_of](../../lib/runtime/runtime_agent.mli) · [keeper_vision_tool](../../lib/keeper/keeper_vision_tool.mli)
 
 **Lane**
@@ -1703,10 +1716,10 @@ status: reference
   `Librarian_memory`·`Workspace_memory_curator`는 `None`). Verifier 검토는
   Task·Goal 검증 기록에 남는다. `Librarian_memory`와 `Workspace_memory_curator`는
   실행 기록을 남기지 않는다(`Lane_run_identity.keeps_run_records`). 그 경로를 선언하는 설정은
-  `Exact-output route`이고, Keeper turn이 runtime 후보를 시도하는 순서
-  (`Runtime Candidate Order`)와 다른 층이다.
+  `Exact-output route`이고, Keeper turn이 모델을 부르는 순서
+  (**Model Order**)와 다른 층이다.
   경계: 코드와 문서가 lane이라는 말을 네 곳에 더 쓴다. 뜻이 모두 다르다.
-  `[runtime.lanes.<이름>]` 표와 `Runtime_lane.t`는 **Runtime Candidate Order**다.
+  `Runtime_lane.t`는 **Model Order**의 칸을 계정마다 풀어 놓은 값이다.
   공식 클라이언트가 turn을 도는 경로는 **Official Client Lane**이다.
   `Keeper_memory_lane`은 Keeper 하나의 Librarian 작업을 줄 세우는 **Memory queue**다.
   `Keeper_lane.t`는 Keeper 하나가 turn을 도는 fiber다. 넷 다 이름만 같고 이 항목의
@@ -1768,56 +1781,32 @@ status: reference
   [Play_seat](../../lib/play/play_seat.mli) ·
   [PLAY-ROOM guide](../guides/PLAY-ROOM.md)
 
-**Runtime Candidate Order (런타임 후보 순서)**
-: Keeper turn이 배정된 runtime이 실패했을 때 시도할 runtime 후보의 순서 있는 목록.
-  `[runtime.lanes.<이름>]` 표가 이름을 붙이고 `Runtime_lane.t`(`{id; candidates}`)가
-  그 값이다. TUI 화면은 "runtime candidate order"로 읽는다. Keeper를
-  특정 lane에 배정할 수 있고, 배정된 Keeper는 그 lane의 후보 순서를 따른다.
-  Dashboard Settings는 선언된 후보 순서를 편집하며, 저장 전에 읽은 source revision이
-  바뀌었으면 충돌로 거절해 새 순서를 덮어쓰지 않는다. 빈 후보 목록은 lane 제거와
-  다른 편집이므로 거절되고, lane 제거는 별도 동작이다.
-  `[runtime.media].vision_reader`(또는 자동 파생되는 vision runtimes)와
-  exact-output lane의 slot 우선순위 failover(`docs/spec/05-keeper-agent.md`의
-  "8.x Keeper별 exact-output lane 우선순위")는
-  런타임 후보 순서와 별개 축이다. 다만 후보 나열이 별개여도 rate-limit 증거 셀은
-  공유한다 — exact lane은 `Runtime_candidate_backpressure.candidate`를 읽고 자기
-  관측을 되돌려 써서, 쉬는 슬롯을 형제 뒤로 강등한다(`Demotion`의 후보 강등과 같은
-  불변식; #39077).
-  → [Runtime_lane.t](../../lib/runtime/runtime_lane.mli)
+**Model Order (모델 순서)**
+: Keeper turn이 부르는 모델의 차례. `[runtime.orders.<이름>]` 표 하나이고, 적힌 것을
+  칸(step)이라고 부른다. 칸은 서비스와 모델 하나를 말하고, 그 서비스의 계정이 차례로 답한다.
+  한 칸의 계정이 모두 답하지 못하면 다음 칸으로 간다. 계정이 몇이든 모델은 한 번만 적는다.
+  Keeper는 `[runtime.assignments]`에 적힌 순서를 쓰고, 적히지 않은 Keeper는
+  **Default Order**를 쓴다. 운영자 Keeper는 자기 순서를 다 부른 뒤 `[runtime].spare`가
+  말하는 순서로 이어 간다. 그 순서의 칸을 계정마다 풀어 놓은 값이 `Runtime_lane.t`이고,
+  코드는 부름 하나를 candidate라고 부른다.
+  저장은 `POST /api/v1/runtime/models`가 받는다. 읽을 때의 revision이 바뀌었으면 충돌로
+  거절해 새 순서를 덮어쓰지 않는다. 칸이 없는 순서는 거절하고, 순서를 지우는 것은 별도
+  동작이다.
+  `[runtime.media]`의 칸과 내부 작업의 칸(**Exact-output route**)은 이 순서와 별개 축이다.
+  다만 쉬는 근거는 공유한다 — exact lane은 `Runtime_candidate_backpressure.candidate`를
+  읽고 자기 관측을 되돌려 써서, 쉬는 슬롯을 형제 뒤로 강등한다(`Demotion`의 후보 강등과
+  같은 불변식; #39077).
+  → [Runtime_schema.order](../../lib/runtime/runtime_schema.mli) ·
+  [Runtime_lane.t](../../lib/runtime/runtime_lane.mli) · [모델 안내서](../guides/models.md)
 
-**Default Route (기본 경로)**
-: `[runtime].default`가 파일에 적힌 그대로의 값 — 선언된 lane의 id이거나 runtime의 id다.
-  배정이 없는 Keeper는 이 route로 해석된다. `Runtime.resolve_assignment`를 거쳐 해석되므로,
-  route가 lane을 이름하면 그 lane의 후보 순서를 걷는다. **Entry runtime**은 그 route가
-  진입하는 runtime이고, route가 lane을 이름하면 그 lane의 head 후보다.
-  `Runtime.get_default_route`는 파일이 적은 route를, `Runtime.get_default_runtime_id`는
-  진입 runtime을 답한다. 둘은 원래 한 값이었다 — default가 runtime만 이름할 수 있었고,
-  그래서 배정 없는 Keeper가 lane을 걷으려면 lane이 그 runtime의 id를 달고 있어야 했다.
-  Runtime 편집기는 설정된 default route를 그 entry runtime과 따로 보여준다(#40824).
+**Default Order (기본 순서)**
+: `[runtime].default`가 말하는 순서의 이름. 배정이 없는 Keeper와, 칸을 적지 않은 내부
+  작업이 이 순서를 쓴다. `Runtime.get_default_route`는 파일이 적은 이름을,
+  `Runtime.get_default_runtime_id`는 그 순서가 처음 부르는 런타임을 답한다.
   → [Runtime.get_default_route](../../lib/runtime/runtime.mli) · [config/runtime.toml](../../config/runtime.toml)
 
-**Exact Lane Slot 교체·이동 (Exact lane slot replacement and move)**
-: TUI 런타임 편집기와 서버의 `/api/v1/runtime/config/routing` API가 exact-output
-  lane의 선언된 후보 하나를 자리 그대로 바꾸거나
-  (`Runtime_route_exact_slot_replaced`, `Runtime.replace_exact_output_lane_slot`)
-  자리를 옮기는 편집(`Runtime_route_exact_slot_moved`의 위로·아래로·맨 처음으로).
-  웹 Dashboard의 슬롯 편집기는 추가·제거·위/아래 이동을 제공하며, 교체와
-  맨 처음으로 이동하는 조작은 제공하지 않는다.
-  교체는 쓰기 잠금 아래 제자리에서 일어난다. 새 후보는 같은 HTTP/CLI 그룹으로
-  분류되고 이 lane 어디에도 선언되지 않은 id여야 하며, 나머지 후보의 순서는
-  보존된다. 그룹을 넘는 교체는 거절되고, 후보 추가는 별개 편집이다.
-  알 수 없는 교체 id가 항상 저장 거절되는 것은 아니다. 카탈로그에서 찾지 못하는
-  후보는 거절 슬롯으로 보고되어 실행 후보에서 제외될 수 있으며, 다른 후보와
-  필수 lane 조건 등 전체 구성 검증을 통과하면 그 선언은 저장될 수 있다.
-  편집 대상은 `exact_output_lane_decl`의 **exact-output 슬롯 순서**이며,
-  Keeper turn의 **Runtime Candidate Order**와는 별개다.
-  → [Runtime.replace_exact_output_lane_slot](../../lib/runtime/runtime.mli) ·
-  [Runtime_exact_output_registry](../../lib/runtime/runtime_exact_output_registry.ml) ·
-  [Runtime_route_exact_slot_replaced](../../lib/server/server_dashboard_runtime_request.mli) ·
-  [Dashboard 슬롯 API](../../dashboard/src/api/dashboard-runtime.ts)
-
 **Attempt Dispatch (실제로 보냈는지 여부)**
-: Keeper turn 실행 중 후보 순서(`Runtime Candidate Order`)의 각 런타임 후보를 시도할 때,
+: Keeper turn 실행 중 순서(**Model Order**)의 각 런타임 후보를 시도할 때,
   해당 시도가 실제 제공자 또는 클라이언트로 보내져 실행되었는지를 구분하는 닫힌 두 값
   (`Keeper_attempt_dispatch.t` = `Runtime_attempt_dispatch.t`: `Dispatched` ·
   `Rejected_before_dispatch`). 로그 및 이벤트 wire 문자열은 각각 `"dispatched"`,
@@ -2395,10 +2384,12 @@ status: reference
 
 **Exact-output route**
 : Keeper의 목적별 단독 모델 작업(Librarian, Workspace memory curator, HITL auto judge,
-  Board attention)이 쓰는 실행 경로(`Agent_core.Exact_output`). 설정은 API slot과 후속 CLI
-  후보 순서를 선언한다(`exact_output_lane_decl`). 대부분의 exact route는 도구를 쓰지
+  Board attention)이 쓰는 실행 경로(`Agent_core.Exact_output`). 설정은 작업마다 칸의 목록을
+  `[runtime.exact_output_lanes.<작업>]`의 `steps`에 적고(`exact_output_lane_decl`), 적지 않은
+  작업은 **Default Order**를 따른다. 칸 하나에 계정 하나가 답하는 부름을 슬롯이라고 부른다.
+  대부분의 exact route는 도구를 쓰지
   않고 단일 완결 응답을 받아 도메인 검증기가 유효성을 판정하며, Keeper turn의
-  Runtime Candidate Order와는 다른 층이다. 단 **verifier_exact은 예외로 도구를 호출한다** —
+  **Model Order**와는 다른 층이다. 단 **verifier_exact은 예외로 도구를 호출한다** —
   판정(verdict)을 `report_review_verdict` 도구 호출 한 번으로 낸다
   (`lib/task/anti_rationalization.ml`: "The verdict channel is the
   report_review_verdict tool call, so every slot needs a tool-calling model"). 이 lane의
@@ -2434,8 +2425,8 @@ status: reference
     (`token-count measurement`)은 별개 외부 호출이며 생성 발송 사실로 계수하지
     않는다(#38525).
   - **Exact-output registry와 설정 저장**: exact 요청이 쓰는 target 목록
-    (`Runtime_exact_output_registry`). target은 이 파일의 HTTP 바인딩에서 만들고, 슬롯의
-    전체 기한은 그 provider의 `exact-body-timeout-s`다.
+    (`Runtime_exact_output_registry`). target은 이 파일의 HTTP 계정과 모델에서 만들고, 슬롯의
+    전체 기한은 그 계정의 `exact-body-timeout-s`다.
     registry는 부팅 때 만들고, 서버를 거친 설정 저장마다 같은 커밋에서 다시 만든다
     (#38850). 부팅 때 만들지 못한 registry도 저장이 만든다. 저장 응답의
     `application.exact_output_registry`는 셋 가운데 하나다 —
@@ -2446,8 +2437,8 @@ status: reference
     만들지 않는다. startup report에 `exact_output_registry_stale`로 남는다). 저장한 글이
     registry를 만들지 못하면 쓰기 전에 거절하되, 디스크의 파일도 못 만드는 경우는 통과시킨다
     — 이미 있던 결함이 keeper 배정 같은 저장을 막지 않게 하려는 것이다.
-  - **슬롯 본문 기한 빈칸 (`exact_slot_body_deadline_gap`)**: `slots`의 HTTP 슬롯이 가리키는
-    runtime의 provider가 `exact-body-timeout-s`를 선언하지 않은 슬롯. 부팅은 막지 않고
+  - **슬롯 본문 기한 빈칸 (`exact_slot_body_deadline_gap`)**: 작업의 칸에 답하는 HTTP
+    계정이 `exact-body-timeout-s`를 선언하지 않은 슬롯. 부팅은 막지 않고
     degrade한다 — 그 슬롯을 lane에서 빼고, 슬롯마다 WARN 한 줄을 남기고, startup report
     (`/health`의 `runtime_startup_degradation`)에 `exact_slot_body_deadline_gaps`로 올린다.
     HTTP 슬롯이 모두 빠진 lane은 남은 CLI 슬롯으로 걷고, 아무것도 남지 않은 lane만 unavailable
@@ -2488,7 +2479,7 @@ status: reference
 
 **Parallel Tool Calls**
 : 모델 응답 하나에 여러 도구 호출이 들어오는 것. 모델의 지원 여부는 카탈로그의
-  `supports_parallel_tool_calls`, 실행별 억제는 runtime binding의
+  `supports_parallel_tool_calls`, 실행별 억제는 칸(**Model Order**)의
   `disable-parallel-tool-use`가 정한다. 억제 요청을 받아들이는 provider 계약은
   provider catalog의 `supports_parallel_tool_suppression`이며, 미선언이면 억제를
   요청할 수 없다. 이 요청 정책은 도구를 실행할 때의 동시성이나
@@ -2897,15 +2888,14 @@ status: reference
   → [Fusion_judge_parse](../../lib/fusion_core/fusion_judge_parse.mli)
 
 **Fusion Route (경로 이름)**
-: Fusion 자리에 적히는 값. Keeper 배정과 같은 규칙(`Runtime.resolve_assignment`)으로
-  푼다 — `[runtime.lanes.<이름>]`이 있으면 그 lane 의 후보 목록, 없고 런타임 id 이면 그
-  런타임 하나짜리 후보 목록. 한 자리는 후보를 적힌 순서로 시도하고 처음 쓸 수 있는
-  답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 적힌 이름이
-  로드된 lane 도 런타임도 아니면 `Unknown_route`, 런타임의 카탈로그 행이 없으면
-  `Route_unavailable` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이 선언한 lane
-  이나 `[provider.model]` 바인딩이어야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
+: Fusion 자리에 적히는 순서의 이름. Keeper 배정과 같은 규칙(`Runtime.resolve_assignment`)으로
+  푼다. 한 자리는 그 순서의 계정과 칸을 차례로 부르고 처음 쓸 수 있는
+  답에서 멈춘다(panel 은 비어 있지 않은 글, judge 는 파싱을 통과한 종합). 순서 대신 런타임 id 를
+  적으면 그 런타임 하나만 부른다. 적힌 이름이 순서도 런타임도 아니면 `Unknown_route`, 런타임의
+  카탈로그 행이 없으면 `Route_unavailable` typed 실패다. 배포 preset 의 자리 이름은 같은 파일이
+  선언한 순서여야 하며, 아니면 첫 실행이 아니라 빌드에서 잡힌다.
   용어집 `Exact-output route`(Librarian 같은 단독 모델 작업의 목적별 실행 경로)와 다른
-  층이다 — 이쪽은 Fusion 자리의 runtime 후보 순서를 지목한다.
+  층이다 — 이쪽은 **Model Order**를 지목한다.
   → [Fusion_seat](../../lib/fusion/fusion_seat.mli)
 
 **Gate**

@@ -66,12 +66,8 @@ let check_json component = function
   | Refused {command;detail} -> `Assoc ["component",`String component;"command",`String command;
       "status",`String "failed";"detail",`String detail;"process",`Null]
   | Failed {command;status;detail} ->
-    let process = match status with
-      | Unix.WEXITED code -> `Assoc ["exit_code",`Int code]
-      | Unix.WSIGNALED signal -> `Assoc ["signal",`Int signal]
-      | Unix.WSTOPPED signal -> `Assoc ["stopped_signal",`Int signal] in
     `Assoc ["component",`String component;"command",`String command;"status",`String "failed";
-      "process",process;"detail",`String detail]
+      "process",Program_probe.process_to_json status;"detail",`String detail]
 let to_json checks = `Assoc ["schema",`String "masc.presentation_tools_readiness.v1";
   "status",`String (if available checks then "tools_available" else "unavailable");
   "scope",`String "workspace_host_runtime";"base_path",`String checks.base_path;

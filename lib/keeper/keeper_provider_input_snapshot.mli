@@ -15,17 +15,12 @@
     The administrator-only endpoints list a row's parts and
     return one listed part's bytes at a time. *)
 
-type artifact =
-  { art_bytes : int
-  ; art_content_ref : string
-  }
-
 type message =
   { msg_index : int
   ; msg_role : Agent_core.Types.role
   ; msg_origin : Agent_core.Types.message_origin option
     (** [None] when the capture recorded only the role. *)
-  ; msg_artifact : artifact
+  ; msg_artifact : Keeper_capture_row.artifact
   ; msg_media : (string * Agent_core.History.stored) list
     (** The [Stored] media the message blob names, with their media types.
         Blob retention reads this row, not the message blob, so the row
@@ -35,7 +30,7 @@ type message =
 type tool_schema =
   { ts_index : int
   ; ts_name : string
-  ; ts_artifact : artifact
+  ; ts_artifact : Keeper_capture_row.artifact
   }
 
 type pending_ordinary_digest
@@ -95,7 +90,7 @@ type t =
         from an automatic digest. It makes no claim about historical replay. *)
   ; automatic_world_recall : automatic_world_recall option
     (** Exact World facts from a fresh host System-context carrier. *)
-  ; system_prompt : artifact option
+  ; system_prompt : Keeper_capture_row.artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
   }
@@ -138,14 +133,7 @@ type read_error =
   | Store_read_failed of Dated_jsonl.read_error
   | Malformed_snapshot of string
   | Snapshot_not_found of Ids.Turn_ref.t
-  | Invalid_artifact_reference of string
-  | Artifact_read_failed of string
-  | Artifact_missing of string
-  | Artifact_length_mismatch of
-      { sha256 : string
-      ; expected : int
-      ; actual : int
-      }
+  | Artifact_unreadable of Keeper_capture_row.artifact_error
   | Part_not_found of
       { turn_ref : Ids.Turn_ref.t
       ; index : int

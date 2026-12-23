@@ -92,6 +92,5 @@ let resolve ~(config : Workspace.config) ~keeper ~reply_id ~expected_turn =
        | Error (Snapshot.Snapshot_not_found _) -> Ok (Capture_unavailable turn_ref)
        | Ok _
        | Error (Snapshot.Unknown_keeper _ | Store_read_failed _ | Malformed_snapshot _
-               | Part_not_found _ | Invalid_artifact_reference _ | Artifact_read_failed _
-               | Artifact_missing _ | Artifact_length_mismatch _) -> Error Unavailable)
+               | Part_not_found _ | Artifact_unreadable _) -> Error Unavailable)
 ;;

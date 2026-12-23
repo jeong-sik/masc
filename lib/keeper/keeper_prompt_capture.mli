@@ -181,14 +181,7 @@ type read_error =
   | Turn_not_captured of Ids.Turn_ref.t
   | Store_read_failed of Dated_jsonl.read_error
   | Malformed of string
-  | Invalid_artifact_reference of string
-  | Artifact_read_failed of string
-  | Artifact_missing of string
-  | Artifact_length_mismatch of
-      { sha256 : string
-      ; expected : int
-      ; actual : int
-      }
+  | Artifact_unreadable of Keeper_capture_row.artifact_error
 
 val read_error_to_string : read_error -> string
 

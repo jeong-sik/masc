@@ -1,6 +1,7 @@
 (** See [keeper_prompt_capture.mli]. *)
 
 open Result.Syntax
+open Keeper_capture_row
 
 type block =
   { id : Prompt_block_id.t
@@ -146,14 +147,7 @@ type read_error =
   | Turn_not_captured of Ids.Turn_ref.t
   | Store_read_failed of Dated_jsonl.read_error
   | Malformed of string
-  | Invalid_artifact_reference of string
-  | Artifact_read_failed of string
-  | Artifact_missing of string
-  | Artifact_length_mismatch of
-      { sha256 : string
-      ; expected : int
-      ; actual : int
-      }
+  | Artifact_unreadable of Keeper_capture_row.artifact_error
 
 let read_error_to_string = function
   | Unknown_keeper keeper -> Printf.sprintf "invalid keeper name: %s" keeper
@@ -162,16 +156,7 @@ let read_error_to_string = function
     Printf.sprintf "no prompt capture for %s" (Ids.Turn_ref.to_string turn_ref)
   | Store_read_failed error -> Dated_jsonl.read_error_to_string error
   | Malformed detail -> Printf.sprintf "capture could not be decoded: %s" detail
-  | Invalid_artifact_reference detail ->
-    "prompt capture artifact reference is invalid: " ^ detail
-  | Artifact_read_failed detail -> "prompt capture artifact read failed: " ^ detail
-  | Artifact_missing sha256 -> "prompt capture artifact is absent: " ^ sha256
-  | Artifact_length_mismatch { sha256; expected; actual } ->
-    Printf.sprintf
-      "prompt capture artifact length mismatch sha256=%s expected=%d actual=%d"
-      sha256
-      expected
-      actual
+  | Artifact_unreadable error -> artifact_error_to_string ~store:"prompt capture" error
 ;;
 
 let row_schema = "masc.prompt-capture-row.v1"
@@ -183,11 +168,6 @@ let text_mime = "text/plain;charset=utf-8"
 (* Internal persisted row representation: every text body lives in
    [Tool_blob_store] behind a canonical [Tool_output] marker, matching
    [Keeper_provider_input_snapshot]. *)
-type artifact =
-  { art_bytes : int
-  ; art_content_ref : string
-  }
-
 type stored_block =
   { sb_id : Prompt_block_id.t
   ; sb_artifact : artifact
@@ -206,17 +186,6 @@ type stored_row =
   ; row_system_prompt_partition : Yojson.Safe.t option
   }
 
-module Artifact_key = struct
-  type t = string * string
-
-  let compare (left_sha, left_mime) (right_sha, right_mime) =
-    match String.compare left_sha right_sha with
-    | 0 -> String.compare left_mime right_mime
-    | order -> order
-  ;;
-end
-
-module Artifact_map = Map.Make (Artifact_key)
 module String_set = Set.Make (String)
 
 (* --- System Prompt Partition Helpers --- *)
@@ -287,48 +256,6 @@ let destination_of_block ~system_blocks id =
 ;;
 
 (* --- Strict JSON Codecs for Persisted Rows --- *)
-
-let exact_fields expected fields =
-  List.length expected = List.length fields
-  && List.for_all (fun name -> List.mem_assoc name fields) expected
-;;
-
-let field name fields =
-  match List.assoc_opt name fields with
-  | Some value -> Ok value
-  | None -> Error ("missing field " ^ name)
-;;
-
-let nonempty_string name = function
-  | `String value when not (String.equal value "") -> Ok value
-  | `String _ | `Assoc _ | `List _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-    Error (name ^ " must be a non-empty string")
-;;
-
-let nonnegative_int name = function
-  | `Int value when value >= 0 -> Ok value
-  | `Int _ | `Assoc _ | `List _ | `String _ | `Bool _ | `Intlit _ | `Float _ | `Null ->
-    Error (name ^ " must be a non-negative integer")
-;;
-
-let artifact_to_json artifact =
-  `Assoc
-    [ "bytes", `Int artifact.art_bytes
-    ; "content_ref", `String artifact.art_content_ref
-    ]
-;;
-
-let artifact_of_json = function
-  | `Assoc fields when exact_fields [ "bytes"; "content_ref" ] fields ->
-    let* bytes_json = field "bytes" fields in
-    let* bytes = nonnegative_int "artifact.bytes" bytes_json in
-    let* content_ref_json = field "content_ref" fields in
-    let* content_ref = nonempty_string "artifact.content_ref" content_ref_json in
-    Ok { art_bytes = bytes; art_content_ref = content_ref }
-  | `Assoc _ -> Error "artifact fields are not exact"
-  | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-    Error "artifact must be an object"
-;;
 
 let stored_block_to_json sb =
   `Assoc
@@ -526,44 +453,18 @@ let row_of_recent_entry = function
 (* --- Artifact Reuse & Blob I/O --- *)
 
 let artifact_reference artifact =
-  match Tool_output.decode_from_agent_core artifact.art_content_ref with
-  | Tool_output.Decoded reference when reference.bytes = artifact.art_bytes ->
-    Ok reference
-  | Tool_output.Decoded reference ->
-    Error
-      (Invalid_artifact_reference
-         (Printf.sprintf
-            "declared bytes %d do not match marker bytes %d"
-            artifact.art_bytes
-            reference.bytes))
-  | Tool_output.Not_marker ->
-    Error (Invalid_artifact_reference "value is not an artifact marker")
-  | Tool_output.Invalid_marker { detail } ->
-    Error (Invalid_artifact_reference detail)
+  artifact_reference artifact |> Result.map_error (fun error -> Artifact_unreadable error)
 ;;
 
-let reusable_artifacts row =
-  let add reusable artifact =
-    match Tool_output.decode_from_agent_core artifact.art_content_ref with
-    | Tool_output.Decoded reference when reference.bytes = artifact.art_bytes ->
-      Artifact_map.add (reference.sha256, reference.mime) artifact reusable
-    | Tool_output.Decoded _ | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
-      reusable
-  in
-  let reusable =
-    List.fold_left
-      (fun reusable sb -> add reusable sb.sb_artifact)
-      Artifact_map.empty
-      row.row_blocks
-  in
-  let reusable =
-    match row.row_assembled with
-    | Some art -> add reusable art
-    | None -> reusable
-  in
-  match row.row_system_prompt with
-  | Some art -> add reusable art
-  | None -> reusable
+let fetch_artifact blob_store artifact =
+  fetch_artifact blob_store artifact
+  |> Result.map_error (fun error -> Artifact_unreadable error)
+;;
+
+let artifacts_of_row row =
+  List.map (fun sb -> sb.sb_artifact) row.row_blocks
+  @ Option.to_list row.row_assembled
+  @ Option.to_list row.row_system_prompt
 ;;
 
 let latest_row_for_reuse store =
@@ -575,43 +476,6 @@ let latest_row_for_reuse store =
   | Ok None -> Ok None
   | Ok (Some (Ok row)) -> Ok (Some row)
   | Ok (Some (Error error)) -> Error error
-;;
-
-let store_artifact blob_store ~reusable payload =
-  let bytes_length = String.length (Tool_blob_store.prepared_bytes payload) in
-  let sha256 = Tool_blob_store.prepared_sha256 payload in
-  match Artifact_map.find_opt (sha256, text_mime) reusable with
-  | Some artifact when artifact.art_bytes = bytes_length -> artifact, reusable
-  | Some _ | None ->
-    let reference =
-      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Tool_blob_store.put_prepared_durable_reuse blob_store ~payload ~mime:text_mime)
-    in
-    let reference = Tool_output.with_preview reference "" in
-    let artifact =
-      { art_bytes = bytes_length
-      ; art_content_ref =
-          Tool_output.encode_for_agent_core (Tool_output.Stored reference)
-      }
-    in
-    artifact, Artifact_map.add (sha256, text_mime) artifact reusable
-;;
-
-let fetch_artifact blob_store artifact =
-  let* reference = artifact_reference artifact in
-  match Tool_blob_store.fetch blob_store ~sha256:reference.sha256 with
-  | Error error ->
-    Error (Artifact_read_failed (Tool_blob_store.fetch_error_to_string error))
-  | Ok None -> Error (Artifact_missing reference.sha256)
-  | Ok (Some content) when String.length content = artifact.art_bytes ->
-    Ok (reference.sha256, content)
-  | Ok (Some content) ->
-    Error
-      (Artifact_length_mismatch
-         { sha256 = reference.sha256
-         ; expected = artifact.art_bytes
-         ; actual = String.length content
-         })
 ;;
 
 (* --- Write --- *)
@@ -661,20 +525,21 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
     let store = Keeper_types_support.keeper_prompt_capture_store config keeper in
     let blob_store = Tool_blob_store.create ~base_path:config.Workspace.base_path in
     let reusable =
-      match latest_row_for_reuse store with
-      | Ok (Some row) -> reusable_artifacts row
-      | Ok None -> Artifact_map.empty
-      | Error error ->
-        Log.Keeper.warn
-          ~keeper_name:keeper
-          "prompt capture artifact reuse unavailable: %s"
-          (read_error_to_string error);
-        Artifact_map.empty
+      reusable
+        (match latest_row_for_reuse store with
+         | Ok (Some row) -> artifacts_of_row row
+         | Ok None -> []
+         | Error error ->
+           Log.Keeper.warn
+             ~keeper_name:keeper
+             "prompt capture artifact reuse unavailable: %s"
+             (read_error_to_string error);
+           [])
     in
     let reusable, row_blocks =
       List.fold_left_map
         (fun reusable (id, payload) ->
-           let art, reusable = store_artifact blob_store ~reusable payload in
+           let art, reusable = store_artifact blob_store ~reusable ~mime:text_mime payload in
            reusable, { sb_id = id; sb_artifact = art })
         reusable
         block_payloads
@@ -683,14 +548,14 @@ let write ~config ~keeper ~trace_id ~absolute_turn ~ordinary_memory_ids ~blocks 
       match assembled_payload with
       | None -> None, reusable
       | Some payload ->
-        let art, reusable = store_artifact blob_store ~reusable payload in
+        let art, reusable = store_artifact blob_store ~reusable ~mime:text_mime payload in
         Some art, reusable
     in
     let row_system_prompt, _ =
       match system_payload with
       | None -> None, reusable
       | Some payload ->
-        let art, reusable = store_artifact blob_store ~reusable payload in
+        let art, reusable = store_artifact blob_store ~reusable ~mime:text_mime payload in
         Some art, reusable
     in
     let row =

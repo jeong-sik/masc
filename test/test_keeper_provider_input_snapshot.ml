@@ -387,9 +387,9 @@ let test_the_list_reads_no_blob () =
        ] -> ()
      | _ -> fail "manifest should retain different origins for the same role without opening blobs");
     match read_part config 7 0 with
-    | Error (Snapshot.Artifact_missing _) -> ()
+    | Error (Snapshot.Artifact_unreadable (Keeper_capture_row.Missing _)) -> ()
     | Error error ->
-      failf "expected Artifact_missing, got %s" (Snapshot.read_error_to_string error)
+      failf "expected a missing artifact, got %s" (Snapshot.read_error_to_string error)
     | Ok _ -> fail "a removed blob was read")
 ;;
 

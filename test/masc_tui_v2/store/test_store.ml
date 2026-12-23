@@ -32541,8 +32541,11 @@ let () =
                               });
                      })
               in
-              Alcotest.(check bool) "the whole reason stays in the detail" true
-                (detail_says why m_failed);
+              Alcotest.(check (pair bool bool))
+                "the whole reason stays in the detail, over a refresh too"
+                (true, true)
+                ( detail_says why m_failed
+                , detail_says why (fst (press "r" m_failed)) );
               let m_done =
                 answered m_sent
                   (Msg.Reply_preset_restore

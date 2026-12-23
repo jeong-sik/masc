@@ -3395,7 +3395,6 @@ let mark_stale_all ~now t =
     presets_absent = false;
     presets_auth_denied = false;
     preset_detail = Observed.invalidate t.preset_detail;
-    preset_restore = None;
     runtime_params = Observed.invalidate t.runtime_params;
     runtime_params_absent = false;
     connectors = Observed.invalidate t.connectors;

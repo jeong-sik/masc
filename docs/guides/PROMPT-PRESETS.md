@@ -23,9 +23,9 @@ was loaded. The web save does not replace an existing snapshot.
 
 To restore, choose the snapshot, open its restore confirmation, review its scope
 and confirm. The server saves `runtime.toml` first. When the file does not take
-the settings of the preset, the answer gives the reason and nothing else has
-changed, `_autosave` included. Otherwise `_autosave` now holds the configuration
-from before the restore, and the server applies the prompts and the Keeper
+the settings of the preset, nothing is changed, `_autosave` included, and the
+answer gives the reason. Otherwise `_autosave` now holds the configuration from
+before the restore, and the server applies the prompts and the Keeper
 instructions. Every later restore replaces that one backup. Inspect the result
 for each surface: a restore can still skip a Keeper or a prompt.
 

@@ -873,6 +873,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
+        (* The next server may hold another preset of that name. *)
+        preset_restore = None;
       }
     in
     let knowledge =

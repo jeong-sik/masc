@@ -674,25 +674,25 @@ let test_concurrent_atomic_writes_never_empty () =
        (`Assoc [ ("name", `String "init") ]));
   let empty_seen = ref false in
   let iterations = 200 in
-  Eio.Switch.run @@ fun sw ->
-  (* Writer fiber: rapidly update the file *)
-  Eio.Fiber.fork ~sw (fun () ->
-    for i = 1 to iterations do
-      let json =
-        `Assoc [ ("name", `String (Printf.sprintf "v%d" i)) ]
-      in
-      require_write_ok "concurrent write" (Workspace_utils.write_json_local path json);
-      Eio.Fiber.yield ()
-    done);
-  (* Reader fiber: read concurrently *)
-  Eio.Fiber.fork ~sw (fun () ->
-    for _ = 1 to iterations do
-      (try
-         let content = Fs_compat.load_file path in
-         if String.trim content = "" then empty_seen := true
-       with _ -> ());
-      Eio.Fiber.yield ()
-    done);
+  (* Both loops must end before the check reads [empty_seen] and before the
+     cleanup removes the directory the writer still needs. *)
+  Eio.Fiber.both
+    (fun () ->
+      for i = 1 to iterations do
+        let json =
+          `Assoc [ ("name", `String (Printf.sprintf "v%d" i)) ]
+        in
+        require_write_ok "concurrent write" (Workspace_utils.write_json_local path json);
+        Eio.Fiber.yield ()
+      done)
+    (fun () ->
+      for _ = 1 to iterations do
+        (try
+           let content = Fs_compat.load_file path in
+           if String.trim content = "" then empty_seen := true
+         with _ -> ());
+        Eio.Fiber.yield ()
+      done);
   check bool "concurrent reads never see empty file" false !empty_seen;
   (try Unix.unlink path with _ -> ());
   (try Unix.rmdir dir with _ -> ())

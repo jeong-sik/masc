@@ -24,25 +24,8 @@ let parse_stream_lifecycle ~path json =
   | `List items -> parse_items [] items
   | _ -> invalid "stream_lifecycle field is not a list"
 
-let is_trim_space = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-;;
-
-let is_blank_string s =
-  let len = String.length s in
-  let rec loop idx =
-    if idx >= len
-    then true
-    else if is_trim_space (String.unsafe_get s idx)
-    then loop (idx + 1)
-    else false
-  in
-  loop 0
-;;
-
 let nonblank_string_of_json = function
-  | Some (`String value) when not (is_blank_string value) -> Some value
+  | Some (`String value) when not (String_util.is_blank value) -> Some value
   | Some _ | None -> None
 ;;
 

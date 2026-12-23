@@ -38,28 +38,6 @@ let json_error_result ~file_path detail =
     ~detail;
   { message = None; strict_decode_error = None }
 
-let is_trim_space = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-;;
-
-let is_blank_string s =
-  let len = String.length s in
-  let rec loop idx =
-    if idx >= len
-    then true
-    else if is_trim_space (String.unsafe_get s idx)
-    then loop (idx + 1)
-    else false
-  in
-  loop 0
-;;
-
-let nonblank_string_of_field = function
-  | Some (`String value) when not (is_blank_string value) -> Some value
-  | Some _ | None -> None
-;;
-
 let string_of_field_default ~default = function
   | Some (`String value) -> value
   | Some _ | None -> default
@@ -327,11 +305,11 @@ let parse_json_decoded ~file_path json : parsed_line =
         | Some (`Float f) -> Some f
         | Some _ | None -> None
       in
-      let tool_call_id = nonblank_string_of_field scanned.tool_call_id in
+      let tool_call_id = nonblank_string_of_json scanned.tool_call_id in
       let execution_id_result =
         match scanned.execution_id with
         | None -> Ok None
-        | Some (`String raw) when not (is_blank_string raw) ->
+        | Some (`String raw) when not (String_util.is_blank raw) ->
           Ok (Some (Ids.Execution_id.of_string raw))
         | Some (`String _) -> Error "row execution_id must not be blank"
         | Some _ -> Error "row execution_id must be a string"
@@ -341,7 +319,7 @@ let parse_json_decoded ~file_path json : parsed_line =
         | Ok execution_id -> execution_id
         | Error _ -> None
       in
-      let tool_call_name = nonblank_string_of_field scanned.tool_call_name in
+      let tool_call_name = nonblank_string_of_json scanned.tool_call_name in
       let surface, surface_error =
         match scanned.surface with
         | None -> None, None
@@ -361,14 +339,14 @@ let parse_json_decoded ~file_path json : parsed_line =
                   ~detail:(Printf.sprintf "invalid surface field: %s" detail);
                 None, Some (Invalid_surface detail))
       in
-      let conversation_id = nonblank_string_of_field scanned.conversation_id in
-      let external_message_id = nonblank_string_of_field scanned.external_message_id in
-      let workspace_id = nonblank_string_of_field scanned.workspace_id in
-      let sender_workspace_id = nonblank_string_of_field scanned.sender_workspace_id in
+      let conversation_id = nonblank_string_of_json scanned.conversation_id in
+      let external_message_id = nonblank_string_of_json scanned.external_message_id in
+      let workspace_id = nonblank_string_of_json scanned.workspace_id in
+      let sender_workspace_id = nonblank_string_of_json scanned.sender_workspace_id in
       let speaker, speaker_error =
-        let speaker_id = nonblank_string_of_field scanned.speaker_id in
-        let speaker_name = nonblank_string_of_field scanned.speaker_name in
-        match nonblank_string_of_field scanned.speaker_authority with
+        let speaker_id = nonblank_string_of_json scanned.speaker_id in
+        let speaker_name = nonblank_string_of_json scanned.speaker_name in
+        match nonblank_string_of_json scanned.speaker_authority with
         | Some label -> (
             match authority_of_label label with
             | Some speaker_authority ->
@@ -511,7 +489,7 @@ let parse_json_decoded ~file_path json : parsed_line =
       let turn_ref =
         (* Parse the join key; a malformed value is surfaced as
            a read drop and reads as [None] — never repaired. *)
-        match nonblank_string_of_field scanned.turn_ref with
+        match nonblank_string_of_json scanned.turn_ref with
         | None -> None
         | Some s -> (
             match Ids.Turn_ref.of_string s with
@@ -755,7 +733,7 @@ let parse_json_decoded ~file_path json : parsed_line =
                | Role.System
                | Role.Request_failure
                | Role.Tool ) as role) ->
-              (match nonblank_string_of_field scanned.id, ts with
+              (match nonblank_string_of_json scanned.id, ts with
                | None, _ ->
                    report_persistence_read_drop
                      ~reason:Read_drop_reason.Invalid_payload

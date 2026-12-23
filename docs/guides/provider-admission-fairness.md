@@ -1,58 +1,52 @@
 # Sharing provider capacity between Keeper calls and memory work
 
-In Dashboard, open **Runtime → Lanes → Routing and lane settings** and select
-an API runtime under **API runtime concurrency**. In the TUI, use
-`/lane concurrency <runtime-id> <positive-integer>`. Both controls edit an
-existing cap and update the enabled, capped API bindings that share the same
-named admission account, or their endpoint and credential when an account is omitted. The server checks the configuration revision
-before saving and republishes the allowance to the running admission scheduler.
+`max-concurrent` of an account says how many calls of it run at once
+([runtime.toml reference](../RUNTIME-TOML-REFERENCE.md#2-providersaccount--an-account)).
+Set it on the **Models** screen: choose **Calls at once** in the menu of the account.
+In the terminal UI, open **Runtime → Models** (`Ctrl+L`) and press `Enter` on the
+account. The server checks the configuration revision before saving and republishes the
+allowance to the running admission scheduler.
 
-Disabled bindings and bindings of disabled providers keep their configured
-values. Before enabling one on a shared account, use the raw `runtime.toml`
-editor to align its `max-concurrent` with the account's current cap. MASC
-rejects conflicting caps when both bindings are enabled.
+An account that is off keeps its value. Before turning one on that shares its capacity
+with another, give both the same `max-concurrent`: MASC refuses accounts that are on
+and disagree.
 
-Set `admission-account` on HTTP providers whose keys or endpoints consume the
+Set `admission-account` on HTTP accounts whose keys or endpoints consume the
 same upstream concurrency allowance. Use a public configuration name, for
-example `studio-plan`. Both aliases in this example have bindings capped at
-one request.
+example `studio-plan`. Both accounts in this example take one request at a time.
 
 ```toml
 [providers.primary]
 admission-account = "studio-plan"
-# The primary provider's protocol, endpoint and credentials are configured here.
+max-concurrent = 1
+# The protocol, endpoint and credentials of the account are configured here.
 
 [providers.rotated]
 admission-account = "studio-plan"
-# This provider uses the replacement credential.
-
-[primary.chat]
 max-concurrent = 1
-
-[rotated.chat]
-max-concurrent = 1
+# This account uses the replacement key.
 ```
 
-A Keeper or Exact call holding the permit makes the other alias wait. The
-account also shares the configured queue policy. Each endpoint keeps its own
-physical ceiling for callers built with an older binding. All capped
-declarations for the same endpoint and credential must agree on their account.
-When introducing or renaming an account across previously independent pools,
+A call of a Keeper or of an internal job that holds the permit makes the other account
+wait. Accounts of one name also share the queue policy. Each endpoint keeps its own
+physical ceiling for callers built under an older setting. Accounts with the same
+endpoint and credential must name the same `admission-account`.
+When introducing or renaming one across previously independent pools,
 drain outstanding work on those pools before switching. Future rotations can
-keep the same account name while old requests finish.
+keep the same name while old requests finish.
 
 The schedule belongs to one MASC process. Separate server processes have
-separate counters. An omitted account uses provider kind, endpoint, and
-credential. A binding without `max-concurrent` runs directly. A permit covers
-one provider request and returns before tool execution.
+separate counters. Without `admission-account` the queue goes by the kind, endpoint and
+credential of the account. An account without `max-concurrent` runs its calls directly.
+A permit covers one provider request and returns before tool execution.
 
-An account whose bindings declare `max-concurrent` queues waiting requests in
+An account that declares `max-concurrent` queues waiting requests in
 three request classes (`Slot_scheduler`):
 
 | Class | MASC callers | Service without `admission-priority-run-limit` (default) | Service with `admission-priority-run-limit = N` |
 | --- | --- | --- | --- |
-| Priority | Reserved for interactive Keeper chat turns (`Interactive_chat` in `Standalone_lane.admission_class_of_caller`; not yet wired by live Keeper HTTP bindings, and never used by standalone judgment lanes) | First, in arrival-order FIFO | Before Standard, up to `N` consecutive grants while Standard waits |
-| Standard | Standalone judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`), other non-Librarian lane addons, and ordinary provider requests (including current Keeper HTTP bindings via `Provider_config.make`'s default) | After Priority is empty, in arrival-order FIFO | After Priority yields or empties, while foreground grants remain within `N` |
+| Priority | Reserved for interactive Keeper chat turns (`Interactive_chat` in `Standalone_lane.admission_class_of_caller`; not yet used by the HTTP calls of Keepers, and never by standalone judgment lanes) | First, in arrival-order FIFO | Before Standard, up to `N` consecutive grants while Standard waits |
+| Standard | Standalone judgment lanes (`Verifier`, `Hitl_auto_judge`, `Board_attention`, `Candle_appraiser`), other non-Librarian lane addons, and ordinary provider requests (including the HTTP calls of Keepers, by `Provider_config.make`'s default) | After Priority is empty, in arrival-order FIFO | After Priority yields or empties, while foreground grants remain within `N` |
 | Background | `Librarian`, `Librarian_memory`, `Workspace_memory_curator`, and Librarian-authorized lane addons | Only when both Priority and Standard queues are empty (may use up to all `max-concurrent` slots when foreground queues are empty) | Receives the next available permit once `N` consecutive Priority/Standard grants have passed it |
 
 Strict **`Priority` → `Standard` → `Background`** ordering therefore holds by
@@ -62,8 +56,8 @@ default even when `admission-priority-run-limit` is omitted. In
 `Standard` so judgment loops never contend at `Priority`, and assigns
 `Librarian`, `Librarian_memory`, and `Workspace_memory_curator` to
 `Background`. `Priority` is reserved by
-`Standalone_lane.admission_class_of_caller` for `Interactive_chat` only (live
-Keeper HTTP bindings currently inherit `Provider_config.make`'s `Standard`
+`Standalone_lane.admission_class_of_caller` for `Interactive_chat` only (the HTTP
+calls of Keepers take `Provider_config.make`'s `Standard`
 default until call sites pass `Interactive_chat`, and still drain strictly
 ahead of `Background`). FIFO arrival order is preserved within each class, and
 no class is ever inferred from a model name, prompt, or request duration.
@@ -95,18 +89,18 @@ background synthesis whenever possible (see
   14×–57× occupancy asymmetry in live fleet measurements), sharing a single
   account still blocks arriving Keepers whenever active `Background` calls fill
   the pool.
-- Allocate a dedicated HTTP account or local runtime (see
+- Give `[runtime.exact_output_lanes.librarian_exact]` and
+  `[runtime.exact_output_lanes.librarian_memory]` `steps` on an account or a model
+  server that no Keeper calls. A step can name its accounts, for example
+  `{ service = "claude", model = "claude-haiku-5-5", accounts = ["claude_b"] }`, and
+  leave that one out of the `accounts` of the service (see
   [Several accounts of one catalog provider](#several-accounts-of-one-catalog-provider)
-  below) to `[runtime.exact_output_lanes.librarian_exact]` and
-  `[runtime.exact_output_lanes.librarian_memory]`, removing shared Keeper seats
-  from their `slots`. With dedicated seats and
-  `admission-priority-run-limit` unset, Librarian uses the full slot capacity
-  when idle and never delays Keepers.
-- On single-key or single-subscription hosts without a separate runtime, set
+  below). Without `steps` both follow the default order, on the accounts Keepers call.
+  With an account of its own and `admission-priority-run-limit` unset, the Librarian
+  uses the full capacity when idle and never delays Keepers.
+- With a single key or subscription, set
   `enabled = false` on optional `[runtime.exact_output_lanes.librarian_memory]`.
-- At config load, MASC checks enabled `librarian_exact` and `librarian_memory`
-  `slots`, HTTP and CLI alike, against Keeper-reachable runtimes and logs
-  overlap warnings if both share the same account or credential identity.
+- MASC does not check whether Keepers and the Librarian share an account.
 
 ## Bound Background starvation on an intentionally shared account
 
@@ -121,7 +115,7 @@ leaving `admission-priority-run-limit` unset (strict `Priority` → `Standard` �
 
 When you still want an explicit starvation backstop on a shared pool rather
 than frequent yields, pick a much larger bound so `Background` only takes an
-occasional turn. Use the existing provider table and its actual account
+occasional turn. Use the table of the account and its actual
 capacity. For example, an operator sharing a concurrency pool of four who
 intentionally permits one waiting `Background` request only after every `16`
 foreground grants (rather than every `1` or `4`) can configure:
@@ -129,21 +123,15 @@ foreground grants (rather than every `1` or `4`) can configure:
 ```toml
 [providers.ollama_cloud]
 # Keep the endpoint and credentials already configured here.
+max-concurrent = 4
 # Omit this key on dedicated accounts or when Keepers should always drain ahead of Background.
 admission-priority-run-limit = 16
-
-[ollama_cloud.chat_model]
-max-concurrent = 4
-
-[ollama_cloud.memory_model]
-max-concurrent = 4
 ```
 
-The binding names are examples. Leave `admission-priority-run-limit` unset when
-strict Keeper-first ordering is desired. Every admitted binding sharing that
-endpoint and credential must agree on the account allowance. A run limit on an
-account without any `max-concurrent` binding is rejected. A binding with no
-permit declaration bypasses admission and cannot benefit from queue ordering.
+Leave `admission-priority-run-limit` unset when
+strict Keeper-first ordering is desired. Accounts that share the capacity must agree on
+both numbers. A run limit on an account without `max-concurrent` is refused, because
+nothing waits there.
 
 Read the current source with the authenticated
 `GET /api/v1/runtime/config/raw`, preview the edited source with
@@ -223,10 +211,10 @@ the provider. The response's `usage` still belongs to the reported response.
 
 Give each account its own `[providers.<id>]` table and credential, and name
 the catalog row it speaks as with `catalog-provider`. The catalog then answers
-for the account's dialect, capabilities and request policy, and the account can
-be an Exact-output lane slot. Permits, quota windows and slot rests stay per
-account, because they are keyed by credential and runtime id, not by the
-catalog row.
+for the account's dialect, models and request policy, and the account answers for the
+service of that name: a step on `claude` is answered by each of its accounts, and MASC's
+own jobs can call it. Permits, quota windows and rests stay per
+account, because they are keyed by its credential, not by the catalog row.
 
 ```toml
 [providers.claude_a]
@@ -234,16 +222,26 @@ protocol = "messages-http"
 endpoint = "https://api.anthropic.com"
 catalog-provider = "claude"
 exact-body-timeout-s = 1200.0
+max-concurrent = 4
 [providers.claude_a.credentials]
 type = "env"
 key = "ANTHROPIC_API_KEY_A"
 
-[models.haiku]
-api-name = "claude-haiku-5-5"
-
-[claude_a.haiku]
+[providers.claude_b]
+protocol = "messages-http"
+endpoint = "https://api.anthropic.com"
+catalog-provider = "claude"
+exact-body-timeout-s = 1200.0
 max-concurrent = 4
+[providers.claude_b.credentials]
+type = "env"
+key = "ANTHROPIC_API_KEY_B"
+
+[runtime.services.claude]
+accounts = ["claude_a", "claude_b"]
 ```
+
+With more than one account of a service on, `accounts` says which answers first.
 
 - Remove `kind` when you add `catalog-provider`: the catalog owns it, and a
   file that states both is refused with the key to remove. `endpoint` and
@@ -251,24 +249,16 @@ max-concurrent = 4
 - Write the row id exactly as the catalog spells it (`claude`, not `Claude`
   or an alias). The exact-output resolver matches the id as written, so
   another spelling is refused with the id to write.
-- A `catalog-provider` that names no catalog row refuses the whole file, as a
-  binding that names a missing `[providers.<id>]` row does. So does a provider
-  whose own id is already a catalog row. These checks run for a provider an
-  enabled binding names.
-- The setup wizard and model discovery still look the account up by its own
-  id, so their model list and context window for it come from runtime.toml,
-  not from the catalog row.
+- A `catalog-provider` that names no catalog row refuses the whole file. So does one on
+  an account whose own id is already a catalog row. These checks run for an account
+  that is on and that a step calls.
 - An official client (`claude-code`, `codex-app-server`, …) may not declare it.
-- A lane slot the catalog cannot admit is left out at boot, and the lane runs
-  with the slots that remain. The deployment preflight refuses the same
-  runtime.toml and names the lane, the slot's position and id, and what to
-  write, so an install does not quietly shorten a lane. That covers an
-  account without `catalog-provider` and a binding that resolves to no
-  catalog row. With the default catalog, an id that names no runtime is
-  refused earlier, at load. A slot whose binding or provider is switched off
-  with `enabled = false` is left out on purpose: boot logs it as turned off
-  and the preflight passes it. A lane switched off with `enabled = false` is
-  not checked.
+- A step the server cannot call is passed over at boot, and the order or the job goes
+  on with the steps that remain. The deployment preflight refuses the same
+  runtime.toml and names the step and what is wrong with it, so an install does not
+  quietly shorten an order. A step whose accounts are all off is passed over on
+  purpose: boot logs it and the preflight passes it. A job switched off with
+  `enabled = false` is not checked.
 - The admission wait record carries the catalog row in its provider field, so
   `masc:provider_admission:waited` no longer separates these accounts by
   provider.
@@ -277,8 +267,8 @@ max-concurrent = 4
 
 Cooperating workers can use one workspace server as their dispatch authority for
 a named host account. Its SQLite ledger lives on the authority's local disk.
-Built-in native Ollama and OpenAI Responses HTTP bindings can use this authority for each Keeper,
-Exact and standalone sample generation. Each host retains its process scheduler.
+An HTTP account that speaks native Ollama or OpenAI Responses can use this authority for each
+Keeper, internal job and standalone sample generation. Each host retains its process scheduler.
 Every sender sharing the upstream plan needs the same authority and account name.
 
 The workspace's local operator provisions the ledger with
@@ -287,7 +277,7 @@ The workspace's local operator provisions the ledger with
 authenticated HTTPS origin in each participating worker. Provisioning a healthy
 authority returns its original ID.
 
-Declare the worker settings below on each participating provider.
+Declare the worker settings below on each participating account.
 Use the authority ID returned by provisioning and the credential file for a
 service delegated to this account. Create the worker directory with mode 0700
 on durable local storage. The credential file must be owner-private. The
@@ -295,7 +285,7 @@ control timeout bounds each HTTPS exchange with the authority.
 
 ```toml
 [providers.ollama-team]
-# Alongside this provider's existing native protocol and endpoint settings.
+# Alongside this account's existing protocol, endpoint and max-concurrent.
 admission-account = "team-plan"
 
 [providers.ollama-team.shared-dispatch]
@@ -359,8 +349,9 @@ body to `POST /api/v1/provider-dispatch/delegations`.
 A service authenticates its own calls with its existing MASC service credential.
 Setting `permitted` to `false` blocks fresh claims for that service and account.
 The sender can still inspect and settle its own earlier calls while authenticated.
-The local operator may also act as a sender. Only capped host bindings in the
-published runtime catalogue supply capacity for this API.
+The local operator may also act as a sender. Capacity for this API comes from the
+accounts that are on, that a step calls, and that declare both `admission-account` and
+`max-concurrent`.
 
 1. Before one physical upstream POST, persist a new UUIDv7 `call_id`, the named
    account, and a random 32-byte settlement key encoded as 64 lowercase hex

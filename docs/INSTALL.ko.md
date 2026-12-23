@@ -299,8 +299,8 @@ Apple Container, SSH 서버, 브라우저/확장, Slack/Discord 계정, 자동 �
 화면이 다시 나오고, 고칠 방법(로그인, 다른 키, 다시 묻기)이 맨 위에 옵니다.
 
 MASC는 끝낸 일이 정말 끝났는지 확인하는 것 같은 일을 같은 계정으로 직접 합니다. 연결한 계정이
-아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 Codex만 연결하면 끝낸 일을 확인하지
-못합니다. MASC가 검토자에게 주는 도구를 Codex가 받지 않기 때문입니다.
+아무도 못 하는 일이 있으면 setup이 알려 줍니다. 예를 들어 모델 카탈로그에 없는 서버를 직접
+띄워 그것만 연결하면, Keeper의 답은 하지만 이런 일은 하지 못합니다.
 
 직접 띄운 서버의 모델이 한 번에 받는 글의 양은 그 서버에서 읽습니다. Ollama는 고른 모델을
 불러온 뒤 실행 중인 컨텍스트를 읽고, 모델 구조상 최대치는 쓰지 않습니다. 단일 모델
@@ -391,7 +391,7 @@ setup 여정을 나가도 준비된 서버는 계속 실행됩니다. 다른 작
   Apple Container, nerdctl/Kata, microsandbox면 `microvm`을 고르고 **microVM 런타임**에서 그 백엔드를 고릅니다.
   `remote_ssh`면 **원격 SSH 연결**에 연결할 곳을 적습니다.
 - **샌드박스 이미지**: `docker`와 `microvm`일 때 묻습니다. setup이 고른 백엔드에 만든 이미지는 `base`입니다.
-- **런타임**: 모델 연결입니다. 아직 모델을 설정하지 않았으면 창이 나중에 고르라고 알려 줍니다.
+- **모델 순서**: 답할 모델입니다. 그대로 두면 기본 순서를 따릅니다. setup이 연결한 모델이 거기에 들어 있습니다.
 
 나머지 설정은 만든 뒤 Keeper의 **Config** 탭에서 바꿉니다.
 
@@ -809,7 +809,7 @@ Keeper 설정과 Goal 상태를 현재 스키마로 읽을 수 있는지 확인�
 - 별도로 시작하려면 사용하지 않는 디렉터리를 골라
   앞에서 받은 검증된 installer로
   `bash /tmp/masc-install.sh --version "$TAG" --base-path "$HOME/masc-new-workspace" --wizard`를
-  실행해 runtime을 선택합니다. 이어서
+  실행해 모델을 연결합니다. 이어서
   `masc setup --base-path "$HOME/masc-new-workspace"`를 실행합니다. 원래 workspace는 그대로 남습니다.
 - 원래 workspace를 검토하려면 setup을 중단하고 표시된 파일과
   `CHANGELOG.md`의 `Fresh state required` 항목을 확인합니다. 기존 로그는

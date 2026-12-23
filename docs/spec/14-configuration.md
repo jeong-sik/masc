@@ -8,9 +8,8 @@ status: reference
 
 For Dashboard editing, draft retention, revision conflicts and workspace changes,
 see [runtime.toml drafts](../guides/runtime-toml-drafts.md).
-For the key-by-key reference of the provider/model/binding/lane tables
-(`[providers.<id>]`, `[models.<id>]`, `[<provider>.<model>]`, lanes,
-exact-output lanes, assignments), see
+For every key of the tables that say which model answers (accounts, services, orders
+and MASC's own jobs), see
 [Runtime TOML reference](../RUNTIME-TOML-REFERENCE.md).
 For configuration-preserving Exact Lane activity and its Required/Optional
 boundary, see [Exact Lane activity](../guides/exact-lane-activity.md).
@@ -33,26 +32,28 @@ observable.
 | Configuration | Owner | Rule |
 |---|---|---|
 | provider/model catalog and call features | agent core | generic; imports no MASC concept |
-| runtime id and fallback membership | agent core config, referenced by MASC | MASC stores ids, not vendor branches |
+| accounts, services and orders | MASC runtime config | a Keeper names an order; no vendor branches |
 | Keeper instructions/world/runtime | MASC Keeper config | one immutable snapshot per Keeper cycle |
 | Tool descriptors and schemas | registered tool modules | no parallel policy table |
 | Gate mode and judge runtime | MASC Gate config | generic, no product/tool cases |
 | Scheduler conditions | MASC Scheduler | explicit time/event expressions |
 | Connector bindings | Connector config | typed external space identity |
-| Fusion panel/Judge | Fusion config | explicit members and runtime ids |
+| Fusion panel/Judge | Fusion config | explicit members, each the name of an order |
 
 Checked-in constants are preferred when a value is an invariant rather than an
 operator choice. Configurability is not added speculatively.
 
-## 3. Keeper runtime selection
+## 3. Which model answers a Keeper
 
-`.masc/config/runtime.toml` uses a five-table schema:
+`.masc/config/runtime.toml` says it in four kinds of table:
 
-1. `[providers.<id>]` — transport protocol (`openai`, `anthropic`, `gemini`, `codex-app-server`, `claude-code`, `acp`, etc.), endpoint/command, and account or credential reference;
-2. `[models.<id>]` — `api-name`, `max-context`, and model capability declarations;
-3. `[<provider>.<model>]` — concrete runtime binding combining a provider and model (with optional binding-level overrides such as `max-context`);
-4. `[runtime.lanes]` and `[runtime.exact_output_lanes]` — ordered candidate lists of `<provider>.<model>` bindings for general turns and structured exact-output system tasks;
-5. `[runtime.assignments]` — maps a Keeper name (or `default`) to a declared lane id or single `<provider>.<model>` binding.
+1. `[providers.<account>]` — one login, one key or one server: the protocol, the endpoint or command, and the account home or credentials;
+2. `[runtime.services.<service>]` — which accounts answer for a service, in which order, and under `models` what a model is when the catalog does not say;
+3. `[runtime.orders.<order>]` — the steps of an order, each a service and a model with its effort;
+4. the places that name an order or a step — `default`, `spare` and `max-context` of `[runtime]`, `[runtime.assignments]`, `[runtime.exact_output_lanes.<job>]`, `[runtime.addon_exact_lanes.<declaration>.<output>]` and `[runtime.media]`.
+
+[Accounts, orders and models](../guides/models.md) explains them with
+examples and says how to change them on a screen.
 
 The configurable builtin exact-output routes are `librarian_exact`,
 `hitl_auto_judge`, `board_attention_exact`, `verifier_exact`,
@@ -62,37 +63,29 @@ Required; the other builtin routes are Optional according to `Standalone_lane.ob
 `librarian_memory` is the lane the Librarian asks through for one Keeper's
 Memory changes. It is a separate table from `librarian_exact`: the two ask
 different questions with different output sizes. A new workspace states its
-`max_output_tokens` alone, so it asks the models of the default order. Like
-`verifier_exact`, every `slots` id must name a configured runtime, and an enabled
-table must declare `max_output_tokens`, or runtime.toml refuses to load. Each slot's
-window comes from its binding's `max-context` (then provider, then model, then
-the capability catalog), and a slot whose window cannot be resolved leaves the
-lane without a value. Its asks keep no per-ask run record.
+`max_output_tokens` alone, so it asks the models of the default order. An enabled
+table must declare `max_output_tokens`, or runtime.toml refuses to load. Its asks keep
+no per-ask run record.
 
 `workspace_memory_curator` is the lane the in-process World Memory curator
 asks through, for classification and for the briefing. A new workspace has it
-off. Without this table the curator asks the models of the default order, or
-none when `[runtime].default` names no order; declaring
+off. Without this table the curator asks the models of the default order; declaring
 `librarian_memory` does not start it. Its asks
 keep no run record: what the curator committed is in the World Memory log and
 ledger. The curator does not read the Addon tables.
 
-A Keeper assignment (`[runtime.assignments]`, or a lane id in
-`[runtime.lanes]`) names a routing id, not a binding. `resolve_assignment`
-takes a declared lane first; an id naming a bare runtime resolves to a lane
-holding that runtime alone. A lane walks exactly the candidates it declares,
-in declaration order — an explicit ordered membership, not a health tier,
-score, or vendor-specific branch. A candidate that failed on timeout, 5xx or
-network is deprioritized behind remaining healthy candidates until it answers
+A Keeper names an order in `[runtime.assignments]`, and uses `[runtime].default`
+without a line there. A turn calls the accounts of the first step one after another,
+then those of the next step — an explicit ordered membership, not a health tier,
+score, or vendor-specific branch. An account that failed on timeout, 5xx or
+network is deprioritized behind the remaining healthy ones until it answers
 (`#36935`, `#43375`). One refused for a rate limit or quota stays behind them
 until the time the provider stated, or the fallback floor (429) or cap (quota)
 when it stated none (RFC-provider-path-rest §3.3); an answer ends a rate limit
-or an unstated quota sooner. Keyed HTTP providers must
-declare `[providers.<id>.credentials]` explicitly (`#42927`, `#42933`); a turn
-goes past one that declares none. An assignment pointing at a slot the lane does
-not list falls back to declaration order (`#39037`). Provider outcomes are
-recorded and returned to the Keeper/LLM; MASC does not turn them into cooldown
-or admission policy.
+or an unstated quota sooner. An account of a service that takes a key names it in
+`[providers.<account>.credentials]`; a turn goes past an account without that table
+(`#42927`, `#42933`). Provider outcomes are recorded and returned to the
+Keeper/LLM; MASC does not turn them into cooldown or admission policy.
 
 Per-Keeper deployment files live at `<base-path>/.masc/config/keepers/<name>.toml`
 and declare `[keeper]` (`instructions`, `mention_targets`, `board_interests`,
@@ -110,82 +103,49 @@ Runtime declarations describe capabilities reported by agent core, including tex
 tool use, reasoning/thinking, multi-turn, image/audio/voice, streaming, and
 structured output. MASC must not guess these features from model-name strings.
 
-### Context window precedence
+### Request path
 
-HTTP providers may declare `request-path` as an endpoint-relative absolute
+An HTTP account may declare `request-path` as an endpoint-relative absolute
 path, for example `/responses` or `/v1/responses`. It cannot contain an origin,
-query, fragment or whitespace. An absent declaration uses the provider catalog
-or protocol default. Setup preserves the catalog's request surface on generated
-account providers; an OpenAI-compatible Responses surface selects the Responses
+query, fragment or whitespace. Without it the provider catalog or the protocol
+decides. An OpenAI-compatible Responses path selects the Responses
 request and response codec. The path is part of connection identity, so chat and
-Responses endpoints cannot accidentally reuse each other's provider.
+Responses endpoints cannot accidentally reuse each other's connection.
 
-Setup reuses an enabled configured provider only when its transport, credential
-reference, account home and HTTP surface match. It does not enable disabled
-providers. The terminal renderer's `--base-path` prepares model identities against
-that workspace before selection, and the batch writer repeats the match while
-checking the source revision. Operator-owned provider IDs and settings survive a
-new model or context variant; ambiguous matching accounts are refused.
+### Context window
 
-`max-context` is an optional positive integer on a binding (`[provider.model]`),
-a provider (`[providers.provider]`) or a model (`[models.model]`). The binding
-wins, then the provider, then the model default; without a declaration, a known
-provider/model capability supplies the window. A genuine catalog hard limit
-still clamps an oversized declaration. Model defaults synthesized into custom
-capabilities do not limit a more specific declaration.
+The window of a call is the one of its model: `max-context` of the model's table
+under `[runtime.services.<service>.models]`, never more than the catalog says, or else
+the catalog's. `max-context` of the account narrows it, and so does the one of the
+order, or of `[runtime]` when the order states none. Nothing makes a window wider.
+[How wide a turn is](../RUNTIME-TOML-REFERENCE.md#7-how-wide-a-turn-is) has the rules.
 
-A provider-level default applies to every binding under that provider and
-outranks each model default. Use a binding-level declaration when a model
-needs a smaller deployment window.
-
-The same model can therefore serve different windows without duplicating its
-model definition:
+The same model can therefore serve different windows without being described twice:
 
 ```toml
-[models.sol]
-api-name = "gpt-6.1-sol"
-max-context = 272000
+[runtime]
+default = "main"
+max-context = 200000
 
-[providers.codex_standard]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/absolute/path/to/codex-account"
+[runtime.orders.main]
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
 
-[providers.codex_extended]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/absolute/path/to/codex-account"
+[runtime.orders.long]
+steps = [{ service = "codex", model = "gpt-6.2-sol", effort = "medium" }]
 max-context = 400000
-
-[providers.codex_large]
-protocol = "codex-app-server"
-command = "codex"
-account-home = "/absolute/path/to/codex-account"
-max-context = 400000
-
-[codex_standard.sol]
-# Inherits the model default: 272000.
-
-[codex_extended.sol]
-# Inherits the provider default: 400000.
-
-[codex_large.sol]
-# Overrides the provider default: 1000000.
-max-context = 1000000
 ```
 
 These values declare deployment intent; they do not prove an account supports
 that window. The resolved MASC window is passed to Codex on start and resume,
-independently of the selected account home's config. Runtime context metadata
-reports whether the binding, provider, model or capability supplied the value,
-including capability clamping. Config edits preserve these declarations in the
-runtime TOML; account login does not change their precedence.
+independently of the selected account home's config. `/api/v1/runtime/resolved`
+reports the window of each call and whether the settings or the catalog decided it.
+Signing in to an account does not change it.
 
 ### Official-client accounts
 
 Claude Code, Codex, Antigravity and ACP official clients own their model/tool
-loops. MASC owns Keeper routing, durable session bindings, attached MASC tools
-and process lifetime. Select the account used by the server process; a browser
+loops. MASC owns which order a Keeper uses, durable session bindings, attached MASC
+tools and process lifetime. Select the account used by the server process; a browser
 login on a separate machine does not select that account.
 
 | Client | Provider protocol | Account selection |
@@ -194,14 +154,13 @@ login on a separate machine does not select that account.
 | Codex | `codex-app-server` | `account-home` selects `CODEX_HOME` |
 | ACP (`agy`, `kimi`, `vibe-acp`, `muse acp`, `grok agent stdio`) | `acp` | Driver-native login (e.g. host keyring / CLI config) or optional file credential (`oauth_source` for Antigravity) |
 
-`masc setup` and the web model picker offer the official clients. Declared
-`account-home` values survive setup unchanged. A new Claude Code or Codex
-connection first selects an existing account directory; the browser selects
-only the account declared on the server or its CLI default and retains an
-opaque account reference. It cannot send arbitrary credential paths or commands.
-The native wizard can select another absolute account directory and runs vendor
-sign-in with that selected `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-Saving a connection then requires the separate response and MCP tool challenge.
+`masc setup` and the **Models** screen connect the official clients. An
+`account-home` that the file declares stays as it is. For Claude Code and Codex, a
+login that a person made on the server's computer is one account, and each login made
+through MASC is another one, in a folder of its own under `.masc/official-clients/`.
+The other clients keep one login on a computer. No request sends a folder, a
+credential path or a command: a new account names a login that is there, or one that
+has just finished.
 
 ## 4. Gate modes
 
@@ -265,21 +224,21 @@ Secrets are redacted at the typed secret boundary, not by substring matching.
 
 ### Interactive official-client account login
 
-The authenticated setup surface can sign in to Codex, Claude Code, and
-Antigravity from a TUI or browser connected to the server. Login runs in the
+A TUI or a browser connected to the server can sign in to Codex, Claude Code,
+Antigravity, Kimi Code and Mistral Vibe. Login runs in the
 selected account's environment. It never changes the server environment or sends
 operator input to a Keeper.
 
 `POST /api/v1/setup/host-accounts/login` (the operator) and
-`POST /api/v1/setup/accounts/login` (a person) accept `integration_id` and an
-optional `terminal_size`. The row the id names decides the account:
+`POST /api/v1/setup/accounts/login` (a person) accept `integration_id`, the name of
+an account of runtime.toml, and an optional `terminal_size`. For a new account the
+operator sends `service` in place of `integration_id`, such as `codex` or
+`claude-code`:
 
-- An operator's login through a Codex or Claude Code provider that runtime.toml
-  declares signs in again to the `account-home` that provider declares. A
-  provider that declares none runs on the sign-in of the user who runs the
-  server, and its login is refused.
-- An operator's login through a client row of the setup inventory (`codex`,
-  `claude-code`), which no provider declares, makes a new account home.
+- An operator's login through a Codex or Claude Code account signs in again to the
+  `account-home` that account declares. An account that declares none runs on the
+  sign-in of the user who runs the server, and its login is refused.
+- An operator's login for a service makes a new account home.
 - A login of an ACP client signs in to the one account its host store keeps.
 - A person's login always makes a new account.
 
@@ -303,93 +262,42 @@ transient and are not copied into logs or transcripts.
 - `GET /api/v1/setup/accounts/login/<id>` reads the private recovery receipt.
   Controls and receipts require the same authenticated actor and workspace.
 
-An account the operator signed in to through a client row is added to
-runtime.toml with the models the operator chooses:
+The operator's accounts are connected, asked and disconnected through the model
+settings. Each of these takes the Admin permission:
 
-- `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog
-  models of the row's client, each with `id`, `api_name`, `reasoning_effort`,
-  `max_context` and `supports_image_input`. The catalog suggests them. No
-  account was asked, so `account_availability_verified` is `false`.
-- `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and
-  `models`. The login must be the caller's and complete with an
-  `authenticated` observation; a reference alone is not a sign-in. The server
-  appends one provider with the login's `account-home`, and for each model its
-  model table and binding. The first model is the provider's `wizard-default`.
-  No lane, default runtime or Keeper assignment changes. A home that a
-  provider already declares is refused with 409. So is a model table of the
-  account that is already there. Removing an account takes the model tables
-  only its bindings name, so adding the same home again writes them anew; a
-  model table another provider or a model set names stays, and the home stays
-  on disk. The answer names `provider_id` and the added `runtime_ids`.
-  Every refusal the route sends itself carries
-  `"code": "runtime_config_not_written"`, whatever its status: it refused
-  before it replaced runtime.toml. Any other failure, a 5xx without that code
-  included, does not tell whether the rows landed.
-
-The operator's account homes that no provider declares are listed, checked,
-added and removed:
-
-- `GET /api/v1/setup/host-accounts/unused` lists each home under
-  `<.masc>/official-clients/<client>/<account id>` that no provider runs on,
-  newest first: `client` (`codex` or `claude`), `account_id`, `modified_at`
-  and `integration_id`. A provider runs on its `account-home`, or, for Codex
-  and Claude Code without one, on the home its client resolves from
-  `CODEX_HOME` or `CLAUDE_CONFIG_DIR`; paths are compared as spelled and by
-  real path. Only private directories of the server user count, under
-  client and `official-clients` folders that are private directories too
-  and not links. `integration_id` is the setup inventory row of that client
-  that no provider declares; `GET /api/v1/setup/host-accounts/models/<integration_id>`
-  offers its models. It is null when the inventory has no such row.
-  `account` is the account line a provider on that home would show, read
-  from the home's login file without starting the client:
-  `{"state": "read", "email", "plan"}`, or `{"state": "not_read", "cause"}`.
-  `cause` is one of `source_unavailable`, `source_unrecognized`,
-  `not_reported`, `invalid_email` and `environment_credential`, the same
-  closed set GraphQL `SetupAccountNotRead.cause` names as
-  `SetupAccountUnreadCause`. A person's homes are not listed.
-- `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
-  `account_id` and answers `authenticated`: whether the official client of
-  that row reports an account signed in on the home. It holds the home's login
-  key while the client is asked. `false` means the client answered that no
-  account it signs in to is there. When the client gives no answer, the
-  check answers 503 and the reason goes to the server log.
-- `POST /api/v1/setup/host-accounts/unused/add` takes exactly `client`,
-  `account_id` and `models`. It asks the client as `check` does, and refuses
-  with 409 unless an account is signed in on the home. It then writes the rows
-  `host-accounts/add` writes for a login. Both additions check inside the
-  config write lock that the home is still on disk: 409 when a removal took it.
-  Its refusals carry the same `runtime_config_not_written` code.
-- `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
-  `account_id`. It holds the home's login key, so a login running on the home
-  refuses the removal with 409. Inside the config write lock the home must
-  still be unused: 409 when a provider declares it, 404 when it is no unused
-  home. The setup registry forgets the home's references, then the directory
-  is removed; runtime.toml is not written. A removal that stops partway
-  answers 503 and leaves the home listed, so removing it again finishes it.
-  A keychain entry Claude Code made for the home stays. The removal is
+- GraphQL `Query.modelConnections` lists what this computer already has (`found`): the
+  login of the user who runs the server, logins made through MASC that no account
+  uses, keys in the server's environment, and model servers that answer. It also
+  lists the services an account can be connected to.
+- `POST /api/v1/runtime/models/accounts` connects accounts in one save. `with` says how
+  to get in: `own_login`, `kept_login`, `login` (the `login_id` of a login that has
+  just finished, of the same caller), `variable`, `key`, or `address`. The new account
+  goes to the end of the accounts of its service, and `call` puts a step for it at the
+  end of an order. A login, key or address that an account already uses is refused
+  (`already_connected`), and so is a login that has not signed anybody in
+  (`login_not_finished`).
+- `POST /api/v1/runtime/models/check` asks accounts one short question and streams an
+  answer for each. A save calls no model.
+- `POST /api/v1/runtime/models` takes the change `disconnect_account`. The account
+  leaves the file, and a login made through MASC stays on disk, where `found` lists it.
+- `POST /api/v1/runtime/models/logins/remove` takes `service` and `kept_login`, and
+  removes a login that no account uses. It answers 409 when an account uses it or a
+  login or a check runs on it, and 404 when it is not there. runtime.toml is not
+  written. A keychain entry Claude Code made for the login stays. The removal is
   audited as `account_home_removed`.
 
-Codex and Claude expose an `authenticated` native observation. Antigravity reports
-`credential_captured`; this is not a network
-verification. All login receipts retain `invocation_verified:false`. The returned
-reference is used for model discovery and the existing response/tool verification
-before configuration publication. A save calls the runtimes it adds and the
-runtime that becomes the first call in the chain. A runtime already bound in
-`runtime.toml` that stays where it was is not called again. When the save leaves
-any selected runtime uncalled, the receipt reports `readiness: "partly_checked"`
-and lists them under `not_rechecked`; that says nothing about whether they ever
-passed a check, and clients must not show the save as verified. `verified` means
-every selected runtime answered a real check in that save. A runtime whose provider declines the check
-for the account's usage (`quota_exhausted` or `rate_limited`) is still published:
-the save receipt lists those runtimes under `unverified` with their code:
-`readiness: "usage_limited"` when every selected runtime was called, and
-`"partly_checked"` (with `not_rechecked`) when some were not. Any other verification failure refuses the
-save and publishes nothing. `masc setup` applies the same rule when it checks
-the workspace's default runtime: a usage limit is reported and the step succeeds. Antigravity reauthentication publishes a new
-reference, preserving the previous configured reference until an explicit save.
+A save sends the revision the settings were read at, and is refused with 409 when
+runtime.toml changed since.
+
+A login of Codex or Claude Code ends as `authenticated`, which the client itself
+observed. A login of an ACP client ends as `login_completed`: its command ended well,
+and the login is where that client keeps it. All login receipts retain
+`invocation_verified:false`: a login says that somebody signed in, and only an answer
+to a question says that the account works. `masc setup` asks the accounts of the
+default order in turn before it goes on, and one that answers, or has only used up its
+limit for now, is enough.
 
 Cancellation and connection loss preserve already-written credentials and the
-non-secret recovery receipt. Native account references exist before the CLI
-starts. Antigravity captures a reference during normal completion or graceful
-interruption; an abrupt server kill before capture can leave an interrupted
-receipt without a reference. Such a receipt must not be presented as successful.
+non-secret recovery receipt. The reference of a Codex or Claude Code account exists
+before the CLI starts, so an interrupted receipt can have one. Such a receipt must not
+be presented as successful.

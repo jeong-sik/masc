@@ -88,11 +88,6 @@ def check_source(path, *, extraction=None):
     outputs, imports, targets = [], [], []
     for match in re.finditer(r'\S.*?(?:\.(?=\s|$)|\Z)', text, re.S):
         command = match[0]
-        # Inline the FIFO helper so it stays out of the extracted interface.
-        if extraction == "keeper_queue_operation_laws" and re.fullmatch(
-            r"Extraction\s+Inline\s+Fifo\.normalize\.", command
-        ):
-            continue
         if re.fullmatch(
             r"(?:From\s+[\w.']+\s+Require\s+Import\s+[\w.'\s]+"
             r"|Extraction\s+Language\s+OCaml|Unset\s+Extraction\s+Optimize"

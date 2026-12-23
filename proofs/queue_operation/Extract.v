@@ -11,7 +11,6 @@ Extract Inlined Constant List.app => "Stdlib.List.append".
 (* Keep saturating predecessor specialized to machine integers. *)
 Extract Inlined Constant Init.Nat.pred =>
   "(fun n -> if n = 0 then 0 else n - 1)".
-Extraction Inline Fifo.normalize.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.

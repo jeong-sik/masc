@@ -214,11 +214,6 @@ module Fifo =
     | [] -> None
     | x :: xs ->
       Some (x,
-        (match xs with
-         | [] ->
-           { front = (Stdlib.List.rev_append q.back_rev []); back_rev = [];
-             size = ((fun n -> if n = 0 then 0 else n - 1) q.size) }
-         | _ :: _ ->
-           { front = xs; back_rev = q.back_rev; size =
-             ((fun n -> if n = 0 then 0 else n - 1) q.size) }))
+        (normalize xs q.back_rev
+          ((fun n -> if n = 0 then 0 else n - 1) q.size)))
  end

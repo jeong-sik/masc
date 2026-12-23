@@ -1820,7 +1820,8 @@ describe('runtime.toml raw config API', () => {
   })
 
   it.each([
-    [{ status: 'unpublished', requires_restart: true }, 'unpublished'],
+    [{ status: 'unpublished', requires_restart: false, reason: 'verifier_exact has no usable slot' }, 'unpublished'],
+    [{ status: 'unpublished', requires_restart: false, reason: null }, 'unpublished'],
     [{ status: 'kept', requires_restart: false, next_boot_publishes: false, reason: 'catalog read failed' }, 'kept'],
     [{ status: 'kept', requires_restart: false, reason: 'catalog read failed' }, undefined],
     [{ status: 'applied', requires_restart: false }, 'applied'],

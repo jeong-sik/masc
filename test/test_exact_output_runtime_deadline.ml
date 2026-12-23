@@ -196,7 +196,9 @@ let with_runtime_fixture f =
   Fs_compat.mkdir_p config_root;
   let path = Filename.concat config_root "runtime.toml" in
   (* What a server does at boot: load the runtimes, then publish the
-     exact-output registry from them. *)
+     exact-output registry from them. A save publishes the first one after a
+     boot that could not. *)
+  Runtime.install_first_registry Server_runtime_bootstrap.first_registry;
   let boot text =
     Fs_compat.save_file path text;
     (match Runtime.init_default ~config_path:path with
@@ -551,7 +553,7 @@ let test_saved_body_deadline_reaches_published_target () =
     | Ok receipt ->
       (match receipt.Runtime.exact_output_registry with
        | Runtime.Exact_output_registry_replaced -> ()
-       | Runtime.Exact_output_registry_unpublished
+       | Runtime.Exact_output_registry_unpublished _
        | Runtime.Exact_output_registry_kept _ ->
          failf "%s: the receipt does not name a registry rebuilt from the bindings" label)
     | Error detail -> failf "%s: save refused: %s" label detail
@@ -669,6 +671,46 @@ let test_save_that_breaks_the_registry_is_refused () =
   | Ok () -> fail "the preview promised a save the commit refuses"
   | Error _ -> ()
 
+let require_replaced label (receipt : Runtime.config_commit_receipt) =
+  match receipt.exact_output_registry with
+  | Runtime.Exact_output_registry_replaced -> ()
+  | Runtime.Exact_output_registry_unpublished _
+  | Runtime.Exact_output_registry_kept _ ->
+    failf "%s: the receipt does not name a registry rebuilt from the bindings" label
+
+(* After a boot whose file did not load, nothing is published. A text no
+   registry can be built from says why, in the preview as in the save, and the
+   server still leaves the wait: its Keepers have a model. *)
+let test_the_first_save_publishes_a_registry_or_says_why () =
+  with_runtime_fixture @@ fun ~path ~boot:_ ~save ->
+  Fs_compat.save_file path "[runtime]\ndefault = \"gone\"\n";
+  Runtime.enter_setup_required
+    ~reason:(Runtime_startup_state.Config_invalid { detail = "no order \"gone\"" })
+    ();
+  let preview text =
+    match Runtime.preview_config_text ~runtime_config_path:path text with
+    | Ok warnings -> warnings
+    | Error detail -> failf "the preview refused a text that loads: %s" detail
+  in
+  let said = preview (calling No_catalog_row) in
+  (match save (calling No_catalog_row) with
+   | Ok
+       { Runtime.exact_output_registry = Exact_output_registry_unpublished { reason = Some reason }
+       ; _
+       } ->
+     (match said with
+      | [ warning ] ->
+        check bool "the preview gives the reason of the save" true (contains ~needle:reason warning)
+      | warnings -> failf "expected one sentence, got %d" (List.length warnings))
+   | Ok _ -> fail "the save does not say why there is no registry"
+   | Error detail -> failf "a text that loads was refused: %s" detail);
+  check bool "the server no longer waits for a model" false
+    (Runtime_startup_state.requires_setup ());
+  check (list string) "nothing to say of a text that gives one" [] (preview (calling Luna));
+  match save (calling Luna) with
+  | Ok receipt -> require_replaced "the first registry" receipt
+  | Error detail -> failf "the save that gives a registry was refused: %s" detail
+
 let test_kept_registry_follows_committed_cli () =
   let module Usage = Runtime_provider_usage_window in
   with_runtime_fixture @@ fun ~path ~boot ~save ->
@@ -761,7 +803,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
         failf "kept for an unexpected reason: %s"
           (Registry.publication_error_to_string reason)
       | Runtime.Exact_output_registry_replaced
-      | Runtime.Exact_output_registry_unpublished ->
+      | Runtime.Exact_output_registry_unpublished _ ->
         fail "the receipt claims a registry the text does not rebuild")
    | Error detail -> failf "a save over an already broken file was refused: %s" detail);
   check string "the save reaches the file" next (Fs_compat.load_file path);
@@ -785,7 +827,7 @@ let test_save_over_a_file_that_already_breaks_the_registry_keeps_it () =
    | Ok receipt ->
      (match receipt.Runtime.exact_output_registry with
       | Runtime.Exact_output_registry_replaced -> ()
-      | Runtime.Exact_output_registry_unpublished | Runtime.Exact_output_registry_kept _ ->
+      | Runtime.Exact_output_registry_unpublished _ | Runtime.Exact_output_registry_kept _ ->
         fail "the fixing save did not replace the registry")
    | Error detail -> failf "the fixing save was refused: %s" detail);
   let fixed = health () in
@@ -808,13 +850,6 @@ let first_mandatory_lane () =
   match Standalone_lane.required_ids with
   | lane :: _ -> lane
   | [] -> fail "no mandatory exact-output lane"
-
-let require_replaced label (receipt : Runtime.config_commit_receipt) =
-  match receipt.exact_output_registry with
-  | Runtime.Exact_output_registry_replaced -> ()
-  | Runtime.Exact_output_registry_unpublished
-  | Runtime.Exact_output_registry_kept _ ->
-    failf "%s: the receipt does not name a registry rebuilt from the bindings" label
 
 (* Boot with a provider that has only [connect-timeout-s]: every lane is all
    gaps, so every lane is emptied and excused, and the registry publishes
@@ -981,6 +1016,8 @@ let () =
           test_save_that_breaks_the_registry_is_refused;
         test_case "a save over a file that already breaks the registry keeps it" `Quick
           test_save_over_a_file_that_already_breaks_the_registry_keeps_it;
+        test_case "the first save publishes a registry or says why" `Quick
+          test_the_first_save_publishes_a_registry_or_says_why;
         test_case "kept HTTP registry observes current CLI bindings" `Quick
           test_kept_registry_follows_committed_cli;
         test_case "saving the key restores an emptied mandatory lane" `Quick

@@ -24,7 +24,7 @@ type config_commit_error =
 
 type exact_output_registry_application =
   | Exact_output_registry_replaced
-  | Exact_output_registry_unpublished
+  | Exact_output_registry_unpublished of { reason : string option }
   | Exact_output_registry_kept of
       { reason : Runtime_exact_output_registry.publication_error }
 
@@ -300,17 +300,22 @@ let config_commit_receipt_to_yojson receipt =
 ;;
 
 (* The exact-output registry is its own row, not part of [routing]: the
-   runtime cache and the registry are published by different code, and a
-   commit made while no registry is published leaves exact lanes unavailable
-   although routing applied (#38779). *)
+   runtime cache and the registry are published by different code, and a text
+   no registry can be built from leaves exact lanes unavailable although
+   routing applied (#38779). *)
 let exact_output_registry_application_to_yojson
       (application : exact_output_registry_application)
   =
   match application with
   | Exact_output_registry_replaced ->
     `Assoc [ "status", `String "applied"; "requires_restart", `Bool false ]
-  | Exact_output_registry_unpublished ->
-    `Assoc [ "status", `String "unpublished"; "requires_restart", `Bool true ]
+  | Exact_output_registry_unpublished { reason } ->
+    (* A restart would not help: boot builds from the same file. *)
+    `Assoc
+      [ "status", `String "unpublished"
+      ; "requires_restart", `Bool false
+      ; "reason", Json_util.string_opt_to_json reason
+      ]
   | Exact_output_registry_kept { reason } ->
     (* A restart would not help: boot rebuilds from the same file, which
        publishes no registry, so exact output would be unavailable until the

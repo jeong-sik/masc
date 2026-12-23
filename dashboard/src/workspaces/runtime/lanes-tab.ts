@@ -93,7 +93,7 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { holdsCallsBack, standingBadge } from './standing-view'
-import { contextWindowLabel, runtimeIdentityParts, standingTone } from './runtime-info-format'
+import { contextWindowLabel, idleJobsNotice, runtimeIdentityParts, standingTone } from './runtime-info-format'
 import { buildRoutingOverviewModel, type RoutingQuickEditTarget } from './routing-overview-model'
 import { RoutingOverviewTable } from './routing-overview-table'
 import { LATER_READINESS, runtimeAnswers, runtimeTargetOffer, targetChoiceLabel, targetNotAnsweringReason } from './runtime-target-offer'
@@ -353,7 +353,8 @@ function configCommitWarnings(receipt: CommittedRuntimeTomlConfig, kind: ConfigW
   if (application.routing.requires_restart) warnings.push('라우팅 변경은 서버를 다시 시작해야 적용됩니다.')
   if (kind === 'lane-apply') {
     const registry = application.exact_output_registry
-    if (registry.status === 'unpublished') warnings.push('Exact Output 레인은 서버를 다시 시작해야 적용됩니다.')
+    const idleJobs = idleJobsNotice(registry)
+    if (idleJobs !== null) warnings.push(idleJobs)
     if (registry.status === 'kept') warnings.push(`Exact Output 레인은 이전 설정으로 실행됩니다: ${registry.reason}`)
   }
   return warnings

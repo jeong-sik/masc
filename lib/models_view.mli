@@ -132,7 +132,8 @@ type t =
   { revision : Runtime.config_source_revision
     (** The text these settings were read from. *)
   ; changed_revision : Runtime.config_source_revision option
-    (** The text on disk, when it is another one. *)
+    (** The text on disk, when the server runs another one or, before it runs any,
+        when it would load this one. A save with no change reads it in. *)
   ; context_cap : int option
   ; default_order : string option
   ; spare_order : string option

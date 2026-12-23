@@ -14,6 +14,10 @@ type t =
   | External_cancel
   | Input_required
   | Runtime_attempts_exhausted
+  | Effect_review_required of
+      { reason : Keeper_terminal_reason.effect_review_reason
+      ; code : Code.t
+      }
   | Provider_error of Code.t
   | Unknown of { raw_error : string }
 
@@ -28,9 +32,20 @@ let severity = function
   | Input_required -> Ok
   | External_cancel
   | Runtime_attempts_exhausted -> Warn
-  | Provider_error _ -> Bad
+  | Effect_review_required _ | Provider_error _ -> Bad
   | Unknown _ -> Unknown_bad
 ;;
+
+let effect_review_summary = function
+  | Keeper_terminal_reason.Provider_attempt_effect_fenced ->
+    "The provider attempt stopped. Check what its tools did before repeating the request."
+  | Keeper_terminal_reason.Tool_correction_lost ->
+    "The turn stopped during tool correction. Check earlier tool effects before repeating the request."
+  | Keeper_terminal_reason.Terminal_effect_failed ->
+    "The closing tool or its receipt failed. Check the destination before repeating the request."
+;;
+
+let effect_review_action = "review_effect_before_retry"
 
 let summary = function
   | Success -> "turn completed"
@@ -39,6 +54,7 @@ let summary = function
   | External_cancel -> "keeper turn was cancelled before completion"
   | Runtime_attempts_exhausted ->
     "runtime attempts exhausted; inspect per-attempt root causes"
+  | Effect_review_required { reason; _ } -> effect_review_summary reason
   | Provider_error code -> Printf.sprintf "keeper turn ended with %s" (Code.to_wire code)
   | Unknown { raw_error = "" } ->
     "keeper turn failed without a classified terminal reason"
@@ -50,6 +66,7 @@ let next_action = function
   | Input_required -> Some "provide_input_or_decline"
   | External_cancel -> Some "rerun_if_still_relevant"
   | Runtime_attempts_exhausted -> Some "inspect_runtime_attempts"
+  | Effect_review_required _ -> Some effect_review_action
   | Provider_error _ | Unknown _ -> Some "inspect_latest_error"
 ;;
 
@@ -59,7 +76,7 @@ let to_wire = function
   | Input_required -> "input_required"
   | External_cancel -> "external_cancel"
   | Runtime_attempts_exhausted -> "runtime_attempts_exhausted"
-  | Provider_error code -> Code.to_wire code
+  | Effect_review_required { code; _ } | Provider_error code -> Code.to_wire code
   | Unknown { raw_error } -> raw_error
 ;;
 
@@ -97,6 +114,7 @@ let is_success = function
   | External_cancel
   | Input_required
   | Runtime_attempts_exhausted
+  | Effect_review_required _
   | Provider_error _
   | Unknown _ -> false
 ;;
@@ -106,6 +124,7 @@ let requires_attention = function
   | External_cancel
   | Input_required
   | Runtime_attempts_exhausted
+  | Effect_review_required _
   | Provider_error _
   | Unknown _ -> true
 ;;
@@ -117,6 +136,8 @@ let equal a b =
   | Input_required, Input_required
   | External_cancel, External_cancel
   | Runtime_attempts_exhausted, Runtime_attempts_exhausted -> true
+  | Effect_review_required a, Effect_review_required b ->
+    a.reason = b.reason && String.equal (Code.to_wire a.code) (Code.to_wire b.code)
   | Provider_error a, Provider_error b -> String.equal (Code.to_wire a) (Code.to_wire b)
   | Unknown a, Unknown b -> String.equal a.raw_error b.raw_error
   | ( Success
@@ -124,6 +145,7 @@ let equal a b =
     | Input_required
     | External_cancel
     | Runtime_attempts_exhausted
+    | Effect_review_required _
     | Provider_error _
     | Unknown _ ), _ -> false
 ;;

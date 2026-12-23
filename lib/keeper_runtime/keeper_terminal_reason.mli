@@ -88,6 +88,9 @@ type effect_review_reason =
   (** The closing tool failed or its result could not be recorded durably.
       Its effect is confirmed or uncertain. Check the effect before replay. *)
 
+val effect_review_reason_to_wire : effect_review_reason -> string
+val effect_review_reason_of_wire : string -> effect_review_reason option
+
 (** The receipt disposition's view of a failed turn. Every error lands in
     exactly one class through exhaustive matches on its constructors. *)
 type failure_class =

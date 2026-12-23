@@ -95,11 +95,30 @@ let api_error_code (err : Agent_core.Error.api_error) =
   | Agent_core.Retry.Timeout _ -> "api_error_timeout"
 ;;
 
+type effect_review_reason =
+  | Provider_attempt_effect_fenced
+  | Tool_correction_lost
+  | Terminal_effect_failed
+
+let effect_review_reason_to_wire = function
+  | Provider_attempt_effect_fenced -> Keeper_internal_error.provider_attempt_effect_fenced_kind
+  | Tool_correction_lost -> Keeper_internal_error.tool_correction_lost_kind
+  | Terminal_effect_failed -> Keeper_internal_error.terminal_effect_failed_kind
+;;
+
+let effect_review_reason_of_wire name =
+  List.find_opt (fun reason -> String.equal (effect_review_reason_to_wire reason) name)
+    [ Provider_attempt_effect_fenced; Tool_correction_lost; Terminal_effect_failed ]
+;;
+
 let terminal_effect_disposition_to_wire effect_disposition =
-  match Agent_core.Error.terminal_effect_disposition effect_disposition with
-  | Agent_core.Tool_contract.Proven_pre_effect -> "proven_pre_effect"
-  | Agent_core.Tool_contract.Proven_post_effect -> "proven_post_effect"
-  | Agent_core.Tool_contract.Effect_outcome_unknown -> "effect_outcome_unknown"
+  Keeper_internal_error.failure_effect_disposition_of_core effect_disposition
+  |> Tool_result.failure_effect_disposition_to_string
+;;
+
+let terminal_call_code kind id effect_disposition =
+  Printf.sprintf "%s:tool_use_id=%s,effect_disposition=%s"
+    kind id (terminal_effect_disposition_to_wire effect_disposition)
 ;;
 
 let agent_error_code = function
@@ -111,17 +130,12 @@ let agent_error_code = function
     Printf.sprintf "agent_error_hook_execution_failed:hook=%s,stage=%s" hook_name stage
   | Agent_core.Error.TerminalToolEffectFailed
       { tool_use_id; effect_disposition; detail = _ } ->
-    Printf.sprintf
-      "%s:tool_use_id=%s,effect_disposition=%s"
-      Keeper_internal_error.terminal_effect_failed_kind
-      tool_use_id
-      (terminal_effect_disposition_to_wire effect_disposition)
+    terminal_call_code (effect_review_reason_to_wire Terminal_effect_failed)
+      tool_use_id effect_disposition
   | Agent_core.Error.TerminalToolDurabilityFailed
       { invocation; effect_disposition; detail = _ } ->
-    Printf.sprintf
-      "agent_error_terminal_tool_durability_failed:tool_use_id=%s,effect_disposition=%s"
-      (Agent_core.Tool_contract.Invocation.tool_use_id invocation)
-      (terminal_effect_disposition_to_wire effect_disposition)
+    terminal_call_code "agent_error_terminal_tool_durability_failed"
+      (Agent_core.Tool_contract.Invocation.tool_use_id invocation) effect_disposition
   | Agent_core.Error.InputRequired { request_id; question = _; _ } ->
     Printf.sprintf "agent_error_input_required:request_id=%s" request_id
 ;;
@@ -221,11 +235,6 @@ type provider_retry =
   | Transient
   | Persistent
   | Request_rejected
-
-type effect_review_reason =
-  | Provider_attempt_effect_fenced
-  | Tool_correction_lost
-  | Terminal_effect_failed
 
 type failure_class =
   | Runtime_exhausted

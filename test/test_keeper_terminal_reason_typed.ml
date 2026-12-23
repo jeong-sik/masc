@@ -125,6 +125,55 @@ let terminal_effect_tool_failure =
        })
 ;;
 
+let () =
+  let module T = Masc.Keeper_turn_terminal in
+  let module D = Masc.Keeper_turn_disposition in
+  List.iter
+    (fun error ->
+       let wire = Tr.code_of_core_error error in
+       let terminal = T.of_failure ~raw_error:"no diagnostic text" error in
+       let row = T.to_json terminal in
+       check "the ledger keeps the typed error's original code"
+         (T.code terminal = wire && Json_util.get_string_nonempty row "code" = Some wire);
+       check "a turn with a possible tool effect asks for a check before another attempt"
+         (Json_util.get_string_nonempty row "next_action" = Some "review_effect_before_retry");
+       let decoded = Option.get (T.of_json row) in
+       check "review reason and diagnostic code survive the ledger"
+         (D.equal terminal.disposition decoded.disposition && T.code decoded = wire
+          && decoded.next_action = terminal.next_action);
+       let fields = Yojson.Safe.Util.to_assoc row in
+       check "duplicate review reason is not authoritative"
+         (T.of_json (`Assoc (("effect_review_reason", `String "unknown") :: fields)) = None);
+       check "a conflicting diagnostic is not a typed review"
+         (T.of_json (`Assoc (("code", `String "success") :: List.remove_assoc "code" fields)) = None);
+       let contradictory =
+         ("code", `String "success") :: ("disposition", `String "success")
+         :: (fields |> List.remove_assoc "code" |> List.remove_assoc "disposition")
+       in
+       check "a review cannot bless two matching success labels"
+         (T.of_json (`Assoc contradictory) = None);
+       check "an action on a success row cannot establish a review"
+         (T.of_json (`Assoc (List.remove_assoc "effect_review_reason" contradictory)) = None);
+       check "a persisted code alone cannot confer typed replay authority"
+         (not (D.equal terminal.disposition (D.of_wire wire))))
+    [ KIE.core_error_of_masc_internal_error fenced_error
+    ; KIE.core_error_of_masc_internal_error lost_error
+    ; terminal_effect_tool_failure
+    ];
+  List.iter (fun fields ->
+    check "an ambiguous legacy result has no verdict" (T.of_json (`Assoc fields) = None))
+    [ [ "code", `String "success"; "disposition", `String "checkpoint" ]
+    ; [ "code", `String "success"; "code", `String "checkpoint" ]
+    ; [ "disposition", `String "success"; "disposition", `String "checkpoint" ]
+    ];
+  let ordinary =
+    T.of_failure ~raw_error:KIE.terminal_effect_failed_kind
+      (Agent_core.Error.Api (Agent_core.Retry.Overloaded { message = "server busy" }))
+  in
+  check "a lookalike diagnostic cannot redirect a provider failure"
+    (ordinary.next_action = Some "inspect_latest_error")
+;;
+
 let corpus : (string * Tr.t) list =
   [ "success", Tr.Completed
   ; "checkpoint", Tr.Checkpoint
@@ -529,6 +578,31 @@ let base_receipt : R.t =
 ;;
 
 let () =
+  let scope = "empty-turn" in
+  let cause =
+    KIE.Fenced_masc
+      (KIE.Accept_rejected
+         { scope; model = None; reason_kind = Some KIE.Accept_no_usable_progress
+         ; response_shape = Some KIE.Accept_response_empty; stop_reason = None
+         ; reason = "empty assistant turn" })
+  in
+  List.iter (fun (effect_disposition, review) ->
+    let error = KIE.core_error_of_masc_internal_error
+      (KIE.Provider_attempt_effect_fenced { runtime_id = scope; effect_disposition; cause }) in
+    let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+    let receipt = { base_receipt with terminal_reason = Tr.Failed error } in
+    let expected =
+      if review then R.Disp_effect_review_required, R.Reason_provider_attempt_effect_fenced
+      else R.Disp_retry_later, R.Reason_transient_runtime_retry
+    in
+    check "receipt and ledger share the empty-turn effect evidence"
+      (R.operator_disposition receipt = expected
+       && (terminal.next_action = Some Masc.Keeper_turn_disposition.effect_review_action) = review))
+    Keeper_provider_attempt_effect_core.[ No_effect_observed, false; Effect_attempted, true
+                                       ; Observation_unavailable, true ]
+;;
+
+let () =
   let module Evidence = Keeper_runtime_walk_evidence in
   let errors =
     [Evidence.observe_failure ~runtime_id:"first.runtime" ~attempt:0
@@ -869,6 +943,15 @@ let () =
            (E.TerminalToolDurabilityFailed
               { invocation; effect_disposition; detail = "receipt persistence failed" })
        in
+       let terminal = Masc.Keeper_turn_terminal.of_failure ~raw_error:"" error in
+       check "the ledger directs a lost tool receipt to the same effect review"
+         (terminal.next_action = Some "review_effect_before_retry"
+          && Masc.Keeper_turn_terminal.code terminal = expected_code);
+       let module T = Masc.Keeper_turn_terminal in
+       check "durability errors use the same review codec"
+         (Option.exists (fun (read : T.t) ->
+            Masc.Keeper_turn_disposition.equal read.disposition terminal.disposition)
+            (T.of_json (T.to_json terminal)));
        List.iter
          (fun (degraded_retry_applied, runtime_fallback_applied) ->
             let receipt =

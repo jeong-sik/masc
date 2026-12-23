@@ -227,6 +227,26 @@ let test_membership_observer_sees_commits_outside_lock () =
         (List.rev !observations))
 ;;
 
+let test_observer_failure_preserves_commits () =
+  KR.For_testing.clear ();
+  let calls = ref 0 in
+  KR.install_state_change_observer (fun ~base_path:_ ->
+    incr calls;
+    failwith "injected observer failure");
+  Fun.protect
+    ~finally:(fun () -> KR.install_state_change_observer (fun ~base_path:_ -> ()))
+    (fun () ->
+      let entry = register "alice" in
+      check bool "the registration is committed" true
+        (Option.is_some (KR.get ~base_path "alice"));
+      (match KR.unregister_exact entry with
+       | KR.Exact_unregistered -> ()
+       | _ -> fail "the registration could not be removed");
+      check bool "the removal is committed" true
+        (Option.is_none (KR.get ~base_path "alice"));
+      check int "the observer heard both" 2 !calls)
+;;
+
 let test_unregistration_observer_cancellation_preserves_commit () =
   KR.For_testing.clear ();
   let entry = register "alice" in
@@ -1439,7 +1459,7 @@ let () =
             `Quick
             test_update_entry_exact_preserves_replacement_lane
         ] )
-    ; ( "failure_observer"
+    ; ( "roster_rows"
       , [ test_case "registry swaps announce roster rows" `Quick
             test_registry_swaps_announce_roster_rows
         ; test_case "heartbeat recovery leaves the turn cause" `Quick
@@ -1458,6 +1478,8 @@ let () =
     ; ( "membership_observer"
       , [ test_case "sees committed membership outside the lock" `Quick
             test_membership_observer_sees_commits_outside_lock
+        ; test_case "an observer failure keeps the commit" `Quick
+            test_observer_failure_preserves_commits
         ; test_case "unregistration keeps observer cancellation unchanged" `Quick
             test_unregistration_observer_cancellation_preserves_commit
         ; test_case "unregistration keeps cleanup and cancellation precedence" `Quick

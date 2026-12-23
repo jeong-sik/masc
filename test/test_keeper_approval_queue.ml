@@ -7838,7 +7838,6 @@ let test_incomplete_tail_predicate_matches_the_recovered_errors () =
 ;;
 
 let test_approval_waiting_invalidation_follows_committed_state () =
-  let module Waiting = Masc.Keeper_waiting_inventory_broadcast in
   let module Sse = Masc.Sse in
   let base_path = temp_dir () in
   let keeper_name = "waiting-approval" in
@@ -7851,7 +7850,14 @@ let test_approval_waiting_invalidation_follows_committed_state () =
     if member "type" payload = `String "keeper_waiting_inventory_changed"
        && member "keeper_name" payload = `String keeper_name
        && (kind = `String "approval_count" || kind = `String "approval_detail")
-    then sink := kind :: !sink in
+    then (
+      let pending =
+        match AQ.list_pending_entries_for_workspace ~base_path with
+        | Ok entries -> List.length entries
+        | Error error ->
+          Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+      in
+      sink := (to_string kind, pending) :: !sink) in
   AQ.For_testing.reset_runtime_state ();
   Fun.protect
     ~finally:(fun () ->
@@ -7873,9 +7879,10 @@ let test_approval_waiting_invalidation_follows_committed_state () =
        | Ok false -> Alcotest.fail "summary did not change"
        | Error _ -> Alcotest.fail "summary transition failed");
       reject_and_cleanup ~base_path approval_id;
-      Alcotest.(check (list string)) "only committed approval changes notify the TUI"
-        [ "approval_count"; "approval_detail"; "approval_count" ]
-        (List.rev !events |> List.map Yojson.Safe.Util.to_string);
+      Alcotest.(check (list (pair string int)))
+        "each notice goes out after the pending list it announces is stored"
+        [ "approval_count", 1; "approval_detail", 1; "approval_count", 0 ]
+        (List.rev !events);
       Sse.subscribe_external ~may_read:(fun _ -> true) ~id:"approval-waiting-cancel"
         ~callback:(fun (event : Sse.external_event) ->
           if Yojson.Safe.Util.member "type" event.ext_payload

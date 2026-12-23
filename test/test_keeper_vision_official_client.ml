@@ -334,6 +334,12 @@ let test_claude_without_the_key_of_its_file () =
    | _ -> fail "an account without its key kept the image from the next one");
   check bool "the client is not started" false (Sys.file_exists started)
 
+let stored_frame ~root bytes =
+  let sha256 = Agent_core_sha256.(digest_string bytes |> to_hex) in
+  match Attachment_store.get_bytes_by_sha256 (Attachment_store.create ~base_path:root) ~sha256 with
+  | Ok stored -> stored
+  | Error err -> fail (Attachment_store.get_error_to_string err)
+
 let test_frame_store_in_pool () =
   with_fixture "valid" @@
   fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
@@ -343,34 +349,32 @@ let test_frame_store_in_pool () =
     | Ok stored -> stored.V.handle
     | Error detail -> fail detail
   in
-  let store = Attachment_store.create ~base_path:root in
-  let sha256 = Multimodal.Vision_artifact_store.to_string handle in
-  match Attachment_store.get_bytes_by_sha256 store ~sha256 with
-  | Ok (Some stored) ->
-    check string "frame stored in Attachment_store from Eio fiber through installed pool"
-      bytes stored
-  | Ok None -> fail "stored frame missing from Attachment_store"
-  | Error err -> fail (Attachment_store.get_error_to_string err)
+  check string "the handle is the content hash"
+    Agent_core_sha256.(digest_string bytes |> to_hex)
+    (Multimodal.Vision_artifact_store.to_string handle);
+  check (option string)
+    "frame stored in Attachment_store from Eio fiber through installed pool"
+    (Some bytes) (stored_frame ~root bytes)
 
 let test_cancelled_frame_store_does_not_start () =
   with_fixture "valid" @@
-  fun ~root:_ ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
-  let dir = V.frames_dir ~keeper_name:"vision-fixture" () in
+  fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let bytes = Base64.decode_exn png in
   let cancelled =
     try
       Eio.Cancel.sub (fun context ->
         Eio.Cancel.cancel context (Failure "cancel artifact store");
-        ignore (V.store_frame ~keeper_name:"vision-fixture" (Base64.decode_exn png)));
+        ignore (V.store_frame ~keeper_name:"vision-fixture" bytes));
       false
     with Eio.Cancel.Cancelled _ -> true
   in
   check bool "cancelled caller rejected before pool submission" true cancelled;
-  check bool "cancelled caller did not create a frame directory" false
-    (Sys.file_exists dir)
+  check (option string) "cancelled caller stored no frame" None (stored_frame ~root bytes)
 
 let test_cancelled_queued_frame_store_does_not_start () =
   with_fixture "valid" @@
-  fun ~root:_ ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  fun ~root ~load:_ ~run:_ ~execute:_ ~capture:_ ~fallback_capture:_ ->
+  let bytes = Base64.decode_exn png in
   Eio.Switch.run @@ fun sw ->
   let pool = Option.get (Domain_pool_ref.get ()) in
   let occupied, signal_occupied = Eio.Promise.create () in
@@ -389,7 +393,7 @@ let test_cancelled_queued_frame_store_does_not_start () =
         try
           Eio.Cancel.sub (fun cc ->
             Eio.Promise.resolve signal_context cc;
-            ignore (V.store_frame ~keeper_name:"vision-fixture" (Base64.decode_exn png)));
+            ignore (V.store_frame ~keeper_name:"vision-fixture" bytes));
           false
         with Eio.Cancel.Cancelled _ -> true)
       in
@@ -402,8 +406,8 @@ let test_cancelled_queued_frame_store_does_not_start () =
         (Eio.Promise.await_exn cancelled);
       Eio.Promise.resolve release_worker ();
       Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () -> ());
-      check bool "cancelled queued store creates no frame directory" false
-        (Sys.file_exists (V.frames_dir ~keeper_name:"vision-fixture" ())))
+      check (option string) "cancelled queued store stored no frame" None
+        (stored_frame ~root bytes))
 
 let () =
   run "Keeper standalone official-client vision"

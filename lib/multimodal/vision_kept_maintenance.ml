@@ -89,9 +89,9 @@ let is_canonical_name name =
 exception Sweep_stop of error
 
 (* Root entries only: the sweep's store is the [<keeper>.vision] root.
-   [frames/] is not in scope -- it has its own size-capped retention
-   (#38634) -- and anything non-canonical is left exactly where it is. The
-   byte size comes back so the report can say what a sweep would reclaim. *)
+   [frames/] is not in scope, and anything non-canonical is left exactly
+   where it is. The byte size comes back so the report can say what a sweep
+   would reclaim. *)
 let kept_entries ~dir =
   let names = Sys.readdir dir in
   let items =

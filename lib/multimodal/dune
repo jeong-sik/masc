@@ -6,4 +6,4 @@
  ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
  (flags
   (:standard -w +4 -w +33 -w +37))
- (libraries unix yojson fs_compat masc.agent_core.digest eio masc_log masc_string_util))
+ (libraries unix yojson fs_compat masc.agent_core.digest masc_log masc_string_util))

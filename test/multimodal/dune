@@ -2,4 +2,4 @@
  (names
   test_vision_artifact_store
   test_vision_analyze)
- (libraries multimodal unix))
+ (libraries multimodal masc.agent_core.digest fs_compat unix))

@@ -353,38 +353,6 @@ val load_agent_core_tail_for_save :
   from:int ->
   (tail, checkpoint_load_error) result
 
-module Read_observation : sig
-  (** Process-local evidence for reusing a derived read result. The witness
-      retains only file identities and typed graph references, never
-      checkpoint messages, header JSON or bodies. A load witnesses every
-      fully verified object. *)
-  type t
-  type revalidation =
-    | Unchanged
-    | Refreshed of t
-    | Changed
-    | Unavailable of checkpoint_load_error
-
-  val load : session_dir:string -> session_id:string ->
-    (Agent_core.Checkpoint.t * t, checkpoint_load_error) result
-  val revalidate : t -> revalidation
-  (** [Unchanged] permits reuse. [Refreshed witness] also permits reuse after
-      a changed head's complete header, identical session/object graph and
-      all prior object snapshots have been checked; retain the new witness.
-      Otherwise discard the derived result and load the current source,
-      preserving its current errors. *)
-
-  module For_testing : sig
-    val load_after_object_read :
-      after_object_read:(Agent_core.Checkpoint_objects.digest -> unit) ->
-      session_dir:string -> session_id:string ->
-      (Agent_core.Checkpoint.t * t, checkpoint_load_error) result
-    val revalidate_after_object_read :
-      after_object_read:(Agent_core.Checkpoint_objects.digest -> unit) ->
-      t -> revalidation
-  end
-end
-
 (** Drops the proofs the store keeps for [keeper_name]'s checkpoints under
     [session_root], or for every Keeper of that name when [session_root]
     was never resolved by this process and no longer resolves. The store

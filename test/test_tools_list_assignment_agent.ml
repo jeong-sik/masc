@@ -45,15 +45,14 @@ let with_workspace f =
           in
           f ~base_path ~token list_tools)))
 
-let assigned_agents () =
-  match Telemetry.read_recent ~n:50 with
-  | Error msg -> fail msg
-  | Ok events ->
-    List.filter_map
-      (function
-        | Telemetry.Assigned { agent_id; _ } -> Some agent_id
-        | Telemetry.Called _ | Telemetry.Completed _ -> None)
-      events
+let telemetry_location base_path =
+  Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Tool_events)
+
+let assigned_agents base_path =
+  let open Yojson.Safe.Util in
+  Dated_jsonl.read_recent (Dated_jsonl.open_store (telemetry_location base_path)) 50
+  |> List.filter (fun row -> row |> member "event_type" |> to_string = "Assigned")
+  |> List.map (fun row -> row |> member "agent_id" |> to_string)
 
 let rec file_contents dir =
   if not (Sys.file_exists dir) then []
@@ -73,11 +72,14 @@ let test_the_assignment_names_the_credential_owner () =
   with_workspace (fun ~base_path ~token list_tools ->
     list_tools ();
     check (list string) "the assignment names the credential's owner" [ "worker1" ]
-      (assigned_agents ());
+      (assigned_agents base_path);
     check bool "tools/call can find it by that name" true
       (Option.is_some (Telemetry.find_latest_assignment_id ~agent_id:"worker1"));
+    let telemetry = file_contents (Dated_jsonl.Store.dir (telemetry_location base_path)) in
+    check bool "the assignment is in a telemetry file" true
+      (List.exists (contains ~sub:"worker1") telemetry);
     check bool "the bearer is in no telemetry file" false
-      (List.exists (contains ~sub:token) (file_contents (Filename.concat base_path "data"))))
+      (List.exists (contains ~sub:token) telemetry))
 
 let () =
   run "tools_list_assignment_agent"

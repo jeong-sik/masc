@@ -1155,13 +1155,6 @@ let decode_header ~system_prompt ~tools head =
     Error (Head_invalid "head.checkpoint must be an object")
 ;;
 
-let validate_header ~read_object head =
-  let* system_prompt = header_object ~read_object head.header_objects.system_prompt in
-  let* tools = header_object ~read_object head.header_objects.tools in
-  let+ _header = decode_header ~system_prompt ~tools head in
-  ()
-;;
-
 let system_prompt ~read_object head =
   let digest = head.header_objects.system_prompt in
   let* json = header_object ~read_object digest in

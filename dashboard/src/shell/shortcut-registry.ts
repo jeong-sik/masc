@@ -210,8 +210,8 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: ['u'],
     label: { ko: '모델 설정 되돌리기', en: 'Undo a model change' },
     description: {
-      ko: '방금 저장한 모델 설정을 되돌립니다.',
-      en: 'Take back the model change that was just saved.',
+      ko: '마지막으로 저장한 모델 설정을 되돌립니다.',
+      en: 'Take back the last model change that was saved.',
     },
     keywords: ['u', 'undo', 'revert', 'model', '되돌리기', '모델'],
     workspaces: ['models'],

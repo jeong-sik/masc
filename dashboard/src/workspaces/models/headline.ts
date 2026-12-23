@@ -1,10 +1,10 @@
 /** Whether everybody can answer, in a sentence or two, and what a person has to do about it. */
 
 import { html } from '../../lib/html'
-import { settingsSectionPath } from '../../routes/paths'
+import { openConnect } from './connect/opening'
 import { callAt, haltOf, hasNoModel, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
-import { askedOf, outlookOf } from './standing-words'
+import { askedOf, outlookOf, type Asked } from './standing-words'
 import { outlookOfTurn } from './walk'
 import { counted, say } from './words'
 
@@ -24,7 +24,7 @@ function showMisfit() {
 }
 
 export function Headline() {
-  const { stored, mayChange, onNavigate } = useModels()
+  const { stored, mayChange } = useModels()
   const halt = haltOf(stored)
   // Of a Keeper that is on no order, the server does not say who answers it.
   const keepers = stored.keepers.filter(walksAnOrder)
@@ -47,7 +47,7 @@ export function Headline() {
   const logins = asked.filter((what) => what === 'login').length
   const keys = asked.length - logins
   const misfits = countMisfits(stored)
-  const toAccounts = () => onNavigate(settingsSectionPath('providers'))
+  const toAccounts = (what: Asked) => () => openConnect(stored.services.find(({ kind, accounts }) => accounts.some((account) => askedOf(kind, account) === what))?.name)
   return html`
     <p className="mdl-headline">
       ${halt?.kind === 'refused' && html`
@@ -85,11 +85,11 @@ export function Headline() {
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
-      ${logins > 0 && html`<button type="button" className="mdl-link" onClick=${toAccounts}>${say(
+      ${logins > 0 && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${toAccounts('login')}>${say(
         `계정 ${logins}개에 다시 로그인하세요.`,
         `Sign in again to ${counted(logins, 'account')}.`,
       )}</button>`}
-      ${keys > 0 && html`<button type="button" className="mdl-link" onClick=${toAccounts}>${say(
+      ${keys > 0 && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${toAccounts('key')}>${say(
         `계정 ${keys}개에 맞는 키를 넣으세요.`,
         keys === 1 ? 'Give 1 account a key that works.' : `Give ${keys} accounts keys that work.`,
       )}</button>`}

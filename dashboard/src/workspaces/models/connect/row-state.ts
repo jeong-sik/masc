@@ -60,7 +60,7 @@ export type RowOutcome =
   | { readonly kind: 'unheard'; readonly act: 'sign_in' | 'sign_in_again' | 'replace_key' }
   /** No answer came to a connection, and this account is new since. Only the person can say whether it is theirs. */
   | { readonly kind: 'perhaps'; readonly account: string; readonly put: Put; readonly first: FirstModel | null }
-  | { readonly kind: 'taken_back'; readonly warnings: readonly string[] }
+  | { readonly kind: 'taken_back'; readonly warnings: readonly BilingualCopy[] }
 
 /** What stays of an outcome once its row has moved on: only what the person is asked. */
 export const questionOf = (outcome: RowOutcome | null): RowOutcome | null => (outcome?.kind === 'perhaps' ? outcome : null)

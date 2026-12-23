@@ -181,7 +181,7 @@ export function outcomeWords(outcome: RowOutcome, settings: ModelSettings): stri
       )
     }
     case 'taken_back':
-      return [say('연결을 되돌렸습니다.', 'Took the connection back.'), ...outcome.warnings].join(' ')
+      return [say('연결을 되돌렸습니다.', 'Took the connection back.'), ...outcome.warnings.map((words) => resolveCopy(words))].join(' ')
   }
 }
 

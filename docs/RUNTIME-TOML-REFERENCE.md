@@ -825,8 +825,8 @@ does not have it:
   and, under `capabilities`, `accepted-reasoning-efforts`,
   `supports-response-format-json`, `supports-structured-output` and
   `max-output-tokens`.
-- `verifier_exact` judges with the tools MASC hands it, so its model takes tools
-  and a system prompt. Codex runs tools of its own and cannot be kept to these.
+- `verifier_exact` judges with the tools MASC hands it, so its model must
+  support tools, and an HTTP model must also take a system prompt.
 - MASC writes the request for the lane's one question. Of the request values a
   step takes only `provider-only` and `provider-ignore`, and none at an official
   client. A review goes out like a turn of a Keeper, so an HTTP step of

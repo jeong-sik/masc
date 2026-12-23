@@ -326,9 +326,9 @@ and setup says why. When no account answers, the screen stays and starts with
 what would help: a sign-in, another key, or asking again.
 
 MASC does some work itself with the same accounts, such as checking that a task
-is done. When none of them can do such a job, setup names it. Codex alone cannot
-check finished work, for example, because it does not take the tools MASC gives a
-reviewer.
+is done. When none of them can do such a job, setup names it — for example, when
+no connected model declares tool support or takes the answer shape a reviewer
+needs.
 
 Setup reads how much text a model on your own server takes in one request from
 that server. For Ollama it loads the model you picked and reads the running
@@ -659,13 +659,7 @@ not guaranteed to be the same on Linux. With `nerdctl_kata`, use
 `network_mode = "none"` or `"inherit"`. When `network_mode = "inherit"` is
 used on a host whose `/etc/resolv.conf` only lists loopback, link-local, or
 unspecified resolvers, set `microvm_dns` under `[sandbox]` in `runtime.toml`
-to an upstream DNS server the guest can reach. `scripts/smoke-nerdctl-kata-volume.sh`
-checks Kata's volume and isolation. To verify as far as an installed Keeper,
-set `release_run` of the `Kata volume smoke` workflow to the run number of a
-Release whose Linux x64 job succeeded. That path installs that release's
-binary and shim and confirms image creation, Keeper tool execution, the
-canonical checkpoint, and file preservation after guest recreation. Passing
-the plain volume check alone does not guarantee that an installed Keeper runs.
+to an upstream DNS server the guest can reach.
 For per-Keeper destination allowlists, use the Apple Container backend. See
 the [egress policy runbook](operations/egress-policy-runbook.md#availability).
 For Microsandbox boot status and volume differences, see the

@@ -98,6 +98,7 @@ depends: [
   "matrix" {>= "0.2.0" & < "0.3.0"}
   "atdgen" {build & >= "4.2.0"}
   "atdgen-runtime" {>= "4.2.0"}
+  "js_of_ocaml-compiler" {build & >= "6.4"}
   "atd" {build & >= "4.2.0"}
   "opentelemetry" {= "0.13"}
   "ambient-context"

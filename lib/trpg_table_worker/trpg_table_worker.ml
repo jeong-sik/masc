@@ -42,21 +42,26 @@ let retry = 5.0
 
 let hex bytes = String.concat "" (List.map (fun byte -> Printf.sprintf "%02x" (Char.code byte)) (List.of_seq (String.to_seq bytes)))
 
-(* How many random bytes the seed of a campaign has. *)
-let seed_bytes = 6
+let random env count = Eio.Buf_read.take count (Eio.Buf_read.of_flow ~max_size:count (Eio.Stdenv.secure_random env))
+
+(* 62 bits, all that an int holds. The table shows the scores and the dice that
+   came from the seed, so a short one could be found by trying each. *)
+let seed env () = match random env 8 with
+  | bytes -> Ok (Int64.to_int (Int64.shift_right_logical (String.get_int64_be bytes 0) 2))
+  | exception (End_of_file | Eio.Io _ as raised) ->
+    Error ("the system gave no random number for the dice: " ^ Printexc.to_string raised)
 
 let run options (env : Eio_unix.Stdenv.base) =
-  let drawn count = hex (Eio.Buf_read.take count (Eio.Buf_read.of_flow ~max_size:count (Eio.Stdenv.secure_random env))) in
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
   let status = ref (Status.Waiting options.port) and since = ref (now ()) in
   let set next = if next <> !status then begin status := next; since := now () end in
   let worker = State.create ~state:options.state options.manifest ~now
-      ~seed:(fun () -> int_of_string ("0x" ^ drawn seed_bytes))
+      ~seed:(seed env)
       ~screen:(fun () -> Status.row !status ~since:!since) in
   (* A new name each start: a page that followed the worker before this one
      starts over. *)
-  let reader = drawn 8 in
+  let reader = hex (random env 8) in
   let frames = Frames.create (State.flow worker) ~reader in
   let serve_once () =
     Eio.Switch.run (fun sw ->

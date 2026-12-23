@@ -1127,20 +1127,21 @@ let test_holder_edges_answer_keepers () =
   Alcotest.(check int) "every edge shares one reader" 1 !readers;
   Alcotest.(check int) "the turn census is read once" 1 !censuses
 
-let read_state_only_caller () =
+let narrowed_caller ~role permissions =
   { (Masc_test_deps.operator_caller ()) with
-    Auth_gate.role = Masc_domain.Worker
+    Auth_gate.role
   ; narrowing =
       Auth.Narrowed_by
         { permission_set_id =
             id_or_fail "permission set"
               (Authz_types.Permission_set_id.of_string "ps-holder-edges")
         ; name = "read-state"
-        ; permissions =
-            Authz_permission_set_event.Permissions.of_list
-              [ Masc_domain.CanReadState ]
+        ; permissions = Authz_permission_set_event.Permissions.of_list permissions
         }
   }
+
+let read_state_only_caller () =
+  narrowed_caller ~role:Masc_domain.Worker [ Masc_domain.CanReadState ]
 
 let error_codes json =
   Yojson.Safe.Util.(
@@ -1402,7 +1403,8 @@ let named_edges json =
 
 (* A row that names a Keeper points at it. A name the roster does not list is
    null without an error, and a caller the roster refuses still reads the row
-   and the name. *)
+   and the name: here an admin's token that names no roster permission, since
+   the approval rows are an admin's to read whole. *)
 let test_named_keeper_edges () =
   with_workspace_clock @@ fun ~clock ~base_path ~config ->
   with_gate_state @@ fun () ->
@@ -1435,7 +1437,13 @@ let test_named_keeper_edges () =
       (`Assoc [ ("id", `String (keeper_global_id "alpha")); ("name", `String "alpha") ])
   in
   check "the roster lists alpha only" [ ("alpha", alpha); ("visitor", "null") ] json;
-  let refused = read ~caller:(read_state_only_caller ()) () in
+  let refused =
+    read
+      ~caller:
+        (narrowed_caller ~role:Masc_domain.Admin
+           [ Masc_domain.CanReadState; Masc_domain.CanAdmin ])
+      ()
+  in
   Alcotest.(check (list string)) "a refused edge is FORBIDDEN" [ "FORBIDDEN" ]
     (error_codes refused);
   Alcotest.(check int) "every edge of every row says so"

@@ -136,6 +136,10 @@ val source_authority : string -> (authority, string) result
 val source_enabled : string -> (bool, string) result
 (** The [enabled] line, read the same way. A text without the line is on. *)
 
+val source_manifest : directory:string -> string -> (string option, string) result
+(** The manifest path the text names, from the folder of declarations. [None]
+    when it names a package this server carries. The path is not opened. *)
+
 type package_references = private {
   carried : Lane_addon_carried.id list;
   manifests : string list;

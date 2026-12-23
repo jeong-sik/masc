@@ -1,0 +1,60 @@
+(include_subdirs no)
+
+;; The proved rules of the music player as one JavaScript module for the page's
+;; audio thread. music-rules.mjs is committed, because the job that builds the
+;; dashboard for a release has no OCaml. `@check` compiles it again and compares
+;; the bytes; `dune promote` takes over a new one.
+
+(executable
+ (name music_rules)
+ (modules music_rules)
+ (modes byte)
+ (libraries masc.music_timeline_laws js_of_ocaml-compiler.runtime))
+
+(rule
+ (targets rules-in-a-world.js)
+ (action
+  (run
+   js_of_ocaml
+   --target-env=browser
+   --wrap-with-fun=musicRulesIn
+   --opt=3
+   %{dep:music_rules.bc}
+   -o
+   %{targets})))
+
+(rule
+ (targets music-rules.built.mjs)
+ (action
+  (with-stdout-to
+   %{targets}
+   (progn
+    (cat %{dep:head.mjs})
+    (cat %{dep:rules-in-a-world.js})
+    (cat %{dep:world.mjs})))))
+
+(rule
+ (alias check)
+ (action
+  (diff music-rules.mjs music-rules.built.mjs)))
+
+;; The same questions for the OCaml functions and for the JavaScript module. It
+;; takes seconds, so a pull request answers them too, in its type check.
+
+(executable
+ (name ask)
+ (modules ask)
+ (libraries masc.music_timeline_laws))
+
+(rule
+ (targets answers.jsonl)
+ (action
+  (with-stdout-to
+   %{targets}
+   (run ./ask.exe))))
+
+(rule
+ (aliases check runtest)
+ (deps music-rules.mjs)
+ (action
+  (run node %{dep:compare.mjs} %{dep:answers.jsonl})))

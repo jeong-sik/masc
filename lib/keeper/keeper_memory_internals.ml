@@ -113,9 +113,9 @@ let read ~(config : Workspace.config) ~keeper =
 ;;
 
 let dashboard_surface = "/api/v1/keepers/:name/memory-os-internals"
-let string_opt = Json_util.string_opt_to_json
-let int_opt = Json_util.int_opt_to_json
-let float_opt = Json_util.float_opt_to_json
+let string_opt = Json_encode.string_opt
+let int_opt = Json_encode.int_opt
+let float_opt = Json_encode.float_opt
 
 let compaction_json (c : compaction) =
   `Assoc

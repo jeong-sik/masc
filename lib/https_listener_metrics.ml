@@ -173,7 +173,7 @@ let json ?now () =
   in
   `Assoc
     [ "status", `String (status_to_string (Atomic.get status_cell))
-    ; "port", Json_util.int_opt_to_json (Atomic.get port_cell)
+    ; "port", Json_encode.int_opt (Atomic.get port_cell)
     ; "certificate", certificate_json (Atomic.get certificate_cell)
     ; "active_connections", `Int (Atomic.get active)
     ; "accepted_total", `Int (Atomic.get accepted)
@@ -182,8 +182,8 @@ let json ?now () =
     ; "alpn_none_total", `Int (Atomic.get alpn_none)
     ; "handshake_failures_total", `Int (Atomic.get handshake_failures)
     ; "accept_errors_total", `Int (Atomic.get accept_errors)
-    ; "last_accept_unix", Json_util.float_opt_to_json last_accept_unix
-    ; "last_accept_age_seconds", Json_util.float_opt_to_json last_accept_age_seconds
-    ; "last_error", Json_util.string_opt_to_json (Atomic.get last_error)
+    ; "last_accept_unix", Json_encode.float_opt last_accept_unix
+    ; "last_accept_age_seconds", Json_encode.float_opt last_accept_age_seconds
+    ; "last_error", Json_encode.string_opt (Atomic.get last_error)
     ]
 ;;

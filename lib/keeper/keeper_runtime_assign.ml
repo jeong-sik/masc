@@ -94,9 +94,6 @@ let assign ~runtime_config_path ~keeper_name ~runtime_id =
     with_lock_warnings (List.map lock_warning locked.Runtime_config_file.warnings) locked.value
 ;;
 
-let string_or_null = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
 let warning_to_yojson = function
@@ -124,7 +121,7 @@ let outcome_fields ~keeper_name outcome =
   match outcome with
   | Committed { previous; runtime_id; warnings } ->
     [ keeper
-    ; "previous", string_or_null previous
+    ; "previous", Json_encode.string_opt previous
     ; "runtime_id", `String runtime_id
     ; "applied", `Bool true
     ; warnings_field warnings
@@ -138,7 +135,7 @@ let outcome_fields ~keeper_name outcome =
     ]
   | Unknown_runtime { previous; runtime_id; choices } ->
     [ keeper
-    ; "previous", string_or_null previous
+    ; "previous", Json_encode.string_opt previous
     ; "runtime_id", `String runtime_id
     ; error
     ; "choices", `List (List.map (fun id -> `String id) choices)
@@ -147,7 +144,7 @@ let outcome_fields ~keeper_name outcome =
     [ keeper; "runtime_id", `String runtime_id; error; "reason", `String reason ]
   | Write_failed { previous; runtime_id; reason } ->
     [ keeper
-    ; "previous", string_or_null previous
+    ; "previous", Json_encode.string_opt previous
     ; "runtime_id", `String runtime_id
     ; error
     ; "reason", `String reason

@@ -157,9 +157,6 @@ type context =
   ; keepers : R.keeper_names
   }
 
-let string_or_null = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
 let title_preview title =
@@ -256,15 +253,15 @@ let row_json row =
   `Assoc
     [ "number", `Int pull.R.number
     ; "placement", `String (P.to_string row.placement)
-    ; "title", string_or_null (Option.map title_preview pull.R.title)
+    ; "title", Json_encode.string_opt (Option.map title_preview pull.R.title)
     ; "draft", `Bool pull.R.draft
     ; "checks", `String (R.check_state_to_string pull.R.checks)
     ; "review", `String (R.review_state_to_string pull.R.review)
     ; "mergeable", `String (R.mergeable_to_string pull.R.mergeable)
     ; "head_review", `String (R.head_review_to_string row.head_review)
-    ; "head_oid", string_or_null pull.R.head_oid
-    ; "author", string_or_null pull.R.author
-    ; "keeper", string_or_null row.keeper
+    ; "head_oid", Json_encode.string_opt pull.R.head_oid
+    ; "author", Json_encode.string_opt pull.R.author
+    ; "keeper", Json_encode.string_opt row.keeper
     ; "reviews", reviews_json pull
     ]
 ;;
@@ -377,7 +374,7 @@ let answer ~now ~caller request (snapshot : R.snapshot) =
       let body =
         `Assoc
           [ "reader", R.reader_to_yojson snapshot.reader
-          ; "repositories_error", string_or_null snapshot.repositories_error
+          ; "repositories_error", Json_encode.string_opt snapshot.repositories_error
           ; "keepers_listed", `Bool (keepers_are_listed snapshot.keepers)
           ; "repositories", `List (List.map (entry_json context) entries)
           ]

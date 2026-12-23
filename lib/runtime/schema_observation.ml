@@ -384,15 +384,14 @@ let site_name = function
   | Built_surface -> "built_surface" | Agent_core_surface -> "agent_core_surface"
   | Request_surface -> "request_surface" | Worker_queue_and_await -> "worker_queue_and_await"
   | Worker_work -> "worker_work"
-let option_json encode = function None -> `Null | Some value -> encode value
 let id_json value = `String (Int64.to_string value)
 let string_json value = `String value
 let int_json value = `Int value
 let wake_json wake =
   `Assoc ["wake_id", id_json wake.wake_id; "keeper", `String wake.keeper
     ; "trace_id", `String wake.trace_id; "absolute_turn", `Int wake.absolute_turn
-    ; "execution_scope", option_json string_json wake.execution_scope
-    ; "cause", option_json string_json wake.cause]
+    ; "execution_scope", Json_encode.option string_json wake.execution_scope
+    ; "cause", Json_encode.option string_json wake.cause]
 let attempt_json attempt =
   `Assoc ["routing_run_id", `String attempt.routing_run_id
     ; "lane_attempt_index", `Int attempt.lane_attempt_index; "runtime_id", `String attempt.runtime_id]
@@ -400,18 +399,18 @@ let provider_turn_json turn =
   `Assoc ["candidate_id", id_json turn.candidate_id; "ordinal", `Int turn.ordinal]
 let definition_json definition =
   `Assoc ["descriptor_id", id_json definition.descriptor_id
-    ; "addon_owner_id", option_json id_json definition.addon_owner_id]
+    ; "addon_owner_id", Json_encode.option id_json definition.addon_owner_id]
 let scope_to_json scope =
-  `Assoc ["observer_id", id_json scope.observer_id; "wake", option_json wake_json scope.wake
-    ; "attempt", option_json attempt_json scope.attempt
-    ; "provider_turn", option_json provider_turn_json scope.provider_turn
-    ; "definition", option_json definition_json scope.definition
-    ; "parent_site", option_json (fun site -> `String (site_name site)) scope.parent_site]
+  `Assoc ["observer_id", id_json scope.observer_id; "wake", Json_encode.option wake_json scope.wake
+    ; "attempt", Json_encode.option attempt_json scope.attempt
+    ; "provider_turn", Json_encode.option provider_turn_json scope.provider_turn
+    ; "definition", Json_encode.option definition_json scope.definition
+    ; "parent_site", Json_encode.option (fun site -> `String (site_name site)) scope.parent_site]
 let measurement_json measurement =
   `Assoc ["started_ns", id_json measurement.started_ns; "finished_ns", id_json measurement.finished_ns
     ; "elapsed_ns", id_json measurement.elapsed_ns; "entry_domain", `Int measurement.entry_domain
     ; "exit_domain", `Int measurement.exit_domain
-    ; "calling_domain_allocated_bytes", option_json (fun n -> `Float n) measurement.allocated_bytes]
+    ; "calling_domain_allocated_bytes", Json_encode.option (fun n -> `Float n) measurement.allocated_bytes]
 let json_lookup_name = function Existing_json -> "existing_json" | Created_json -> "created_json"
 let cache_json = function
   | Json_lookup outcome ->
@@ -428,18 +427,18 @@ let payload_json = function
   | Span_started {span_id; operation_kind; site; schema_id} ->
     `Assoc ["kind", `String "span_started"; "span_id", id_json span_id
       ; "operation", `String (operation_kind_name operation_kind)
-      ; "site", `String (site_name site); "schema_id", option_json id_json schema_id]
+      ; "site", `String (site_name site); "schema_id", Json_encode.option id_json schema_id]
   | Span_finished {span_id; operation_kind; site; schema_id; completion; byte_count; measurement} ->
     `Assoc ["kind", `String "span_finished"; "span_id", id_json span_id
       ; "operation", `String (operation_kind_name operation_kind)
-      ; "site", `String (site_name site); "schema_id", option_json id_json schema_id
-      ; "completion", `String (completion_name completion); "byte_count", option_json int_json byte_count
-      ; "measurement", option_json measurement_json measurement]
+      ; "site", `String (site_name site); "schema_id", Json_encode.option id_json schema_id
+      ; "completion", `String (completion_name completion); "byte_count", Json_encode.option int_json byte_count
+      ; "measurement", Json_encode.option measurement_json measurement]
   | Surface {site; schema_ids} ->
     `Assoc ["kind", `String "surface"; "site", `String (site_name site)
-      ; "schema_ids", `List (List.map (option_json id_json) schema_ids)]
+      ; "schema_ids", `List (List.map (Json_encode.option id_json) schema_ids)]
   | Cache {schema_id; outcome} ->
-    `Assoc ["kind", `String "cache"; "schema_id", option_json id_json schema_id; "outcome", cache_json outcome]
+    `Assoc ["kind", `String "cache"; "schema_id", Json_encode.option id_json schema_id; "outcome", cache_json outcome]
 let event_json (event : event) =
   `Assoc ["sequence", `Int event.sequence; "scope", scope_to_json event.scope; "payload", payload_json event.payload]
 let allocation_scope = "calling_domain_interval_not_process_or_exclusive_operation"
@@ -447,7 +446,7 @@ let overhead_scope = "bookkeeping_estimate_inclusive_nested_calls_excludes_its_p
 let report_header_fields report =
   ["schema_version", `Int 1; "observer_id", id_json report.report_observer_id
     ; "mode", `String (mode_name report.report_mode)
-    ; "clock_origin_ns", option_json id_json report.clock_origin_ns
+    ; "clock_origin_ns", Json_encode.option id_json report.clock_origin_ns
     ; "clock_domain", `String "process_monotonic_ns"
     ; "allocation_scope", `String allocation_scope; "overhead_scope", `String overhead_scope
     ; "coverage", `String (if report.failures = 0 && report.active_spans = 0 then "complete" else "incomplete")
@@ -665,8 +664,8 @@ let validate_scope failures identities (scope : scope) =
     | None -> Ok identities
     | Some turn -> bind_identity identities turn.candidate_id
         (`Assoc ["kind", `String "candidate"; "value", provider_turn_json turn
-          ; "wake_id", option_json id_json (Option.map (fun wake -> wake.wake_id) scope.wake)
-          ; "attempt", option_json attempt_json scope.attempt]) in
+          ; "wake_id", Json_encode.option id_json (Option.map (fun wake -> wake.wake_id) scope.wake)
+          ; "attempt", Json_encode.option attempt_json scope.attempt]) in
   match scope.definition with
   | None -> Ok identities
   | Some {addon_owner_id = None; _} when failures > 0 ->

@@ -19,9 +19,6 @@ let turn_fields turn_ref =
   ]
 ;;
 
-let float_or_null = function
-  | Some value -> `Float value
-  | None -> `Null
 ;;
 
 let ended_fields = function
@@ -43,7 +40,7 @@ let tool_count_json (count : tool_count) =
 let turn_json turn =
   `Assoc
     (turn_fields turn.turn_ref
-     @ [ "opened_at", float_or_null turn.opened_at
+     @ [ "opened_at", Json_encode.float_opt turn.opened_at
        ; "first_call_at", `Float turn.first_call_at
        ; "last_call_at", `Float turn.last_call_at
        ]
@@ -77,7 +74,7 @@ let to_json summary =
     ; "calls", `Int summary.calls
     ; "calls_outside_turns", `Int summary.calls_outside_turns
     ; "truncated", `Bool summary.truncated
-    ; "ledger_from", float_or_null summary.ledger_from
+    ; "ledger_from", Json_encode.float_opt summary.ledger_from
     ; "counted_from", `Float summary.counted_from
     ; "turns", `List (List.map turn_json summary.turns)
     ; "attention", `List (List.map attention_json summary.attention)

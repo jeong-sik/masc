@@ -49,12 +49,12 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
     | Some { reported_cache_usage = Some reported; _ } ->
       let creation =
         match reported.cache_creation_input_tokens with
-        | Some _ -> Json_util.int_opt_to_json delta.cache_creation_input_tokens
+        | Some _ -> Json_encode.int_opt delta.cache_creation_input_tokens
         | None -> `Null
       in
       let read =
         match reported.cache_read_input_tokens with
-        | Some _ -> Json_util.int_opt_to_json delta.cache_read_input_tokens
+        | Some _ -> Json_encode.int_opt delta.cache_read_input_tokens
         | None -> `Null
       in
       creation, read
@@ -138,7 +138,7 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
         ("unclaimed_task_count", `Int observation.unclaimed_task_count);
         ( "claimable_task_count"
         , `Int (Keeper_world_observation.claimable_task_count observation) );
-        ("backlog_revision", Json_util.int_opt_to_json observation.backlog_revision);
+        ("backlog_revision", Json_encode.int_opt observation.backlog_revision);
         ("prompt_fingerprint", `String result.prompt_metrics.fingerprint);
         ("prompt", Keeper_agent_run.prompt_metrics_to_json result.prompt_metrics);
         ("ctx_composition", Keeper_agent_run.ctx_composition_to_json result.ctx_composition);
@@ -152,8 +152,8 @@ let append_metrics_snapshot ~(config : Workspace.config) ~(meta : keeper_meta)
                (usage_trust_reasons usage_trust)) );
         ("latency_ms", `Int latency_ms);
         ("cost_usd", cost_json);
-        ("checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes);
-        ("message_count", Json_util.int_opt_to_json message_count);
+        ("checkpoint_bytes", Json_encode.int_opt checkpoint_bytes);
+        ("message_count", Json_encode.int_opt message_count);
         ("turn_mode", `String (turn_mode_to_string turn_mode));
         ("tool_call_count", `Int tool_call_count);
         ("tools_used", `List (List.map (fun tool -> `String tool) tools_used));

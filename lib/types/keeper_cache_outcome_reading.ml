@@ -236,9 +236,6 @@ let tagged label kind (fields : (string * Yojson.Safe.t) list) : Yojson.Safe.t =
 
 let turn_ref_json turn_ref : Yojson.Safe.t = `String (Ids.Turn_ref.to_string turn_ref)
 
-let optional (to_json : 'a -> Yojson.Safe.t) : 'a option -> Yojson.Safe.t = function
-  | Some value -> to_json value
-  | None -> `Null
 ;;
 
 let request_to_json (request : request) : Yojson.Safe.t =
@@ -247,12 +244,12 @@ let request_to_json (request : request) : Yojson.Safe.t =
     ; runtime_id_key, `String request.runtime_id
     ; scope_key, `String (Runtime_usage_scope.to_string request.scope)
     ; ended_at_key, `Float request.ended_at
-    ; latency_ms_key, optional (fun ms -> `Int ms) request.latency_ms
-    ; cache_read_tokens_key, optional (fun count -> `Int count) request.cache_read_tokens
+    ; latency_ms_key, Json_encode.option (fun ms -> `Int ms) request.latency_ms
+    ; cache_read_tokens_key, Json_encode.option (fun count -> `Int count) request.cache_read_tokens
     ; ( cache_creation_tokens_key
-      , optional (fun count -> `Int count) request.cache_creation_tokens )
+      , Json_encode.option (fun count -> `Int count) request.cache_creation_tokens )
     ; ( cache_write_lifetime_key
-      , optional
+      , Json_encode.option
           (fun lifetime ->
              `String (Llm_provider.Types.cache_write_lifetime_to_string lifetime))
           request.lifetime )
@@ -334,7 +331,7 @@ let outcome_to_json outcome =
      | First_request { request; other_runtime_since; earlier } ->
        [ request_key, request_to_json request
        ; ( other_runtime_since_key
-         , optional (fun runtime_id -> `String runtime_id) other_runtime_since )
+         , Json_encode.option (fun runtime_id -> `String runtime_id) other_runtime_since )
        ; earlier_key, earlier_to_json earlier
        ])
 ;;

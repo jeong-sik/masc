@@ -46,6 +46,7 @@
   masc.shared_types
   masc.time_codec
   unix
-  yojson)
+  yojson
+  masc.json_encode)
  (preprocess
   (pps ppx_enumerate)))

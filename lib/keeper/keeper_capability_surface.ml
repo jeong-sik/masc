@@ -350,7 +350,7 @@ let catalog_status_to_string = function
 
 let availability_detail_fields = function
   | Node_tools_outside_surface { tools } ->
-    [ "outside_node_tools", Json_util.json_string_list tools ]
+    [ "outside_node_tools", Json_encode.string_list tools ]
   | Active
   | Outside_skill_surface
   | Not_model_invocable
@@ -363,7 +363,7 @@ let tool_capability_to_yojson capability =
   `Assoc
     (Keeper_tool_descriptor.discovery_fields capability.descriptor
      @ [ ( "model_names"
-         , Json_util.json_string_list
+         , Json_encode.string_list
              (Keeper_tool_descriptor.keeper_model_names capability.descriptor) )
        ; ( "availability"
          , `String

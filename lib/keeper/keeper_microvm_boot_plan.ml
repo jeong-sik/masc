@@ -43,9 +43,8 @@ let compare_string_pair (kl, vl) (kr, vr) =
   if c <> 0 then c else String.compare vl vr
 
 let label_key = "masc.mcp.boot_plan"
-let strings values = `List (List.map (fun value -> `String value) values)
 let pairs values =
-  `List (List.map (fun (key, value) -> strings [key; value])
+  `List (List.map (fun (key, value) -> Json_encode.string_list [key; value])
     (List.sort compare_string_pair values))
 
 let mount_json = function
@@ -65,9 +64,9 @@ let canonical_sockets sockets =
 
 let digest (plan : t) =
   let network = match plan.network with
-    | Network_none -> strings ["none"]
-    | Network_inherit -> strings ["inherit"]
-    | Network_policy {name} -> strings ["policy"; name]
+    | Network_none -> Json_encode.string_list ["none"]
+    | Network_inherit -> Json_encode.string_list ["inherit"]
+    | Network_policy {name} -> Json_encode.string_list ["policy"; name]
   in
   (* A list with no entries has no key, so a plan that adds no capability and
      publishes no socket is the same identity as one that never names them. *)
@@ -82,13 +81,13 @@ let digest (plan : t) =
      ; "cpus", `Int (Keeper_microvm_guest_size.cpus_count plan.guest_size.cpus)
      ; "user", `String plan.user
      ; "working_directory", `String plan.working_directory
-     ; "command", strings plan.command
-     ; "mounts", strings (canonical_mounts plan.mounts)
-     ; "isolation", strings (List.map Keeper_microvm_backend.guest_constraint_to_string
+     ; "command", Json_encode.string_list plan.command
+     ; "mounts", Json_encode.string_list (canonical_mounts plan.mounts)
+     ; "isolation", Json_encode.string_list (List.map Keeper_microvm_backend.guest_constraint_to_string
          plan.isolation |> List.sort String.compare)
      ]
      @ unless_empty "capabilities_added"
-         (strings (List.map capability_to_string plan.capabilities_added
+         (Json_encode.string_list (List.map capability_to_string plan.capabilities_added
                    |> List.sort String.compare))
          plan.capabilities_added
      @ unless_empty "published_sockets" (pairs (canonical_sockets plan.published_sockets))

@@ -9,8 +9,7 @@
     Surface ownership:
     - receipt row matching ({!receipt_row_matches}, {!read_receipt_rows})
       — operate on raw [Yojson.Safe.t] rows + paths;
-    - generic JSON helpers ({!unique_ints}, {!json_int_list},
-      {!Json_util.json_string_list}) — local single-use sugar;
+    - generic JSON helpers ({!unique_ints}, {!json_int_list});
     - per-section scan summaries ({!event_bus_summary_json})
       — fold the manifest scan record into a
       single [`Assoc] for dashboard payload;
@@ -50,8 +49,8 @@ let event_bus_summary_json
   let run_ids = scan.event_bus_run_ids |> List.rev |> Json_util.dedupe_keep_order in
   `Assoc
     [ "event_bus_correlated_count", `Int scan.event_bus_count
-    ; "correlation_ids", Json_util.json_string_list correlation_ids
-    ; "run_ids", Json_util.json_string_list run_ids
+    ; "correlation_ids", Json_encode.string_list correlation_ids
+    ; "run_ids", Json_encode.string_list run_ids
     ]
 ;;
 

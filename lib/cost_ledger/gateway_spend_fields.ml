@@ -8,21 +8,15 @@ let billing_source_key = "gateway_billing_source"
 let list_cost_usd_key = "gateway_list_cost_usd"
 let allowance_usd_key = "gateway_allowance_usd"
 
-let label_or_null = function
-  | Some label -> `String label
-  | None -> `Null
 ;;
 
-let amount_or_null = function
-  | Some amount -> `Float amount
-  | None -> `Null
 ;;
 
 let to_fields = function
   | Some { billing_source; list_cost_usd; allowance_usd } ->
-    [ billing_source_key, label_or_null billing_source
-    ; list_cost_usd_key, amount_or_null list_cost_usd
-    ; allowance_usd_key, amount_or_null allowance_usd
+    [ billing_source_key, Json_encode.string_opt billing_source
+    ; list_cost_usd_key, Json_encode.float_opt list_cost_usd
+    ; allowance_usd_key, Json_encode.float_opt allowance_usd
     ]
   | None ->
     [ billing_source_key, `Null

@@ -22,7 +22,6 @@ let version (s : snapshot) = s.generation, s.revision
 let empty = { sources = []; previous = None; unavailable = []; withheld = []; execution_basis = None }
 open Result.Syntax
 let digest bytes = Agent_core_sha256.(digest_string bytes |> to_hex)
-let strings xs = `List (List.map (fun x -> `String x) xs)
 (* A source can leave an existing context while another source continues that
    context through an explicit merge. Source-only IDs would then assign the
    old context's identity to the new group as well. Bind new identities to the
@@ -34,7 +33,7 @@ let fresh_id ?previous_version sources =
     | Some (generation, revision) -> `List [`String generation; `Int revision] in
   "context-" ^ digest (Yojson.Safe.to_string (`Assoc
     ["previous_version", previous;
-     "sources", strings (List.sort String.compare sources)]))
+     "sources", Json_encode.string_list (List.sort String.compare sources)]))
 let event_reference_prefix = "event:"
 let source_of_event (selection : Keeper_event_queue_state.pending_selection) =
   { reference = Printf.sprintf "%s%s:%Ld" event_reference_prefix (Keeper_event_queue_state.source_snapshot_ref selection.source) selection.admitted_revision
@@ -58,16 +57,15 @@ let public_source (s : source) =
     else project ["source"; "continuation_channel"] s.content
   in
   {s with content}
-let nullable_string = function None -> `Null | Some x -> `String x
 let completeness_json = function Current -> `String "current" | Needs_reconsideration -> `String "needs_reconsideration"
 let pockets_to_json pockets = `List (List.map (fun (p : pocket) -> `Assoc
-  ["merge_contexts", strings p.merge_contexts; "sources", strings p.sources; "context", `String p.context; "next_steps", strings p.next_steps]) pockets)
+  ["merge_contexts", Json_encode.string_list p.merge_contexts; "sources", Json_encode.string_list p.sources; "context", `String p.context; "next_steps", Json_encode.string_list p.next_steps]) pockets)
 let stored_pockets_json pockets = `List (List.map (fun (p : pocket) -> `Assoc
-  ["id", `String p.id; "sources", strings p.sources; "context", `String p.context;
-   "next_steps", strings p.next_steps; "completeness", completeness_json p.completeness]) pockets)
+  ["id", `String p.id; "sources", Json_encode.string_list p.sources; "context", `String p.context;
+   "next_steps", Json_encode.string_list p.next_steps; "completeness", completeness_json p.completeness]) pockets)
 let source_json (s : source) = `Assoc ["reference", `String s.reference; "content", s.content]
 let snapshot_json (s : snapshot) = `Assoc
-  ["generation", `String s.generation; "revision", `Int s.revision; "execution_basis", nullable_string s.execution_basis;
+  ["generation", `String s.generation; "revision", `Int s.revision; "execution_basis", Json_encode.string_opt s.execution_basis;
    "sources", `List (List.map source_json s.sources); "pockets", stored_pockets_json s.pockets]
 let public_snapshot_json (s : snapshot) =
   snapshot_json {s with sources = List.map public_source s.sources}
@@ -126,9 +124,9 @@ let prompt_json (input : input) =
          repeat a growing history merely to continue the same situation. *)
       `List (List.mapi (fun i (p : pocket) -> `Assoc
         ["context_id", `String (Printf.sprintf "c%d" (i + 1)); "context", `String p.context;
-         "source_count", `Int (List.length p.sources); "next_steps", strings p.next_steps;
+         "source_count", `Int (List.length p.sources); "next_steps", Json_encode.string_list p.next_steps;
          "completeness", completeness_json p.completeness]) snapshot.pockets)
-  in `Assoc ["sources", `List sources; "previous", previous; "unavailable", strings input.unavailable]
+  in `Assoc ["sources", `List sources; "previous", previous; "unavailable", Json_encode.string_list input.unavailable]
 let filename_suffix = ".working-context.json"
 let path ~keepers_dir ~keeper_id = Filename.concat keepers_dir (keeper_id ^ filename_suffix)
 let decode json =
@@ -407,7 +405,7 @@ let render (input : input) =
       let current = progress_current && p.completeness = Current && List.for_all (fun r -> List.mem r current_refs) p.sources in
       `Assoc ["context_id", `String p.id; "source_count", `Int (List.length p.sources);
         "context", `String p.context; "completeness", completeness_json p.completeness;
-        "next_steps", (if current then strings p.next_steps else `Null); "requires_source_revalidation", `Bool (not current)]) snapshot.pockets in
+        "next_steps", (if current then Json_encode.string_list p.next_steps else `Null); "requires_source_revalidation", `Bool (not current)]) snapshot.pockets in
     if pockets = [] then Ok None
     else
       Prompt_registry.render_prompt_template Prompt_names.keeper_context_librarian_working []

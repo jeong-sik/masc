@@ -25,7 +25,7 @@ let create_response_json ~name ~trace_id ~instructions ~activation_mode
     ; ("trace_id", `String trace_id)
     ; ("instructions", `String instructions)
     ; ("activation_mode", Keeper_activation_mode.to_yojson activation_mode)
-    ; ("max_context_override", Json_util.int_opt_to_json max_context_override)
+    ; ("max_context_override", Json_encode.int_opt max_context_override)
     ; ("sandbox_profile", `String (sandbox_profile_to_string sandbox_profile))
     ; ("network_mode", `String (network_mode_to_string network_mode))
     ]

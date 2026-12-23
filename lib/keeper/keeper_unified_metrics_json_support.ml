@@ -28,7 +28,7 @@ let provider_context_json ~(meta : keeper_meta) ?executed_runtime_id
   in
   `Assoc
     [ ("runtime_id", `String (runtime_id_of_meta meta))
-    ; ("executed_runtime_id", Json_util.string_opt_to_json executed_runtime_id)
+    ; ("executed_runtime_id", Json_encode.string_opt executed_runtime_id)
     ; ("selected_model", `Null)
     ]
 
@@ -36,8 +36,8 @@ let redacted_runtime_attempt_to_json
     (attempt : Runtime_observation.runtime_attempt) : Yojson.Safe.t =
   `Assoc
     [ "attempt_index", `Int attempt.attempt_index
-    ; ( "latency_ms", Json_util.int_opt_to_json attempt.latency_ms )
-    ; ( "error", Json_util.string_opt_to_json attempt.error )
+    ; ( "latency_ms", Json_encode.int_opt attempt.latency_ms )
+    ; ( "error", Json_encode.string_opt attempt.error )
     ]
 ;;
 

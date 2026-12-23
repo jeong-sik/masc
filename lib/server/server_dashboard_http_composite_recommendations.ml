@@ -7,8 +7,8 @@ let fleet_fsm_action_payload ~keeper_name ~kind ~reason ~snapshot ~execution =
     ; "kind", `String kind
     ; "keeper", `String keeper_name
     ; "reason", `String reason
-    ; "phase", Json_util.string_opt_to_json (json_string "phase" snapshot)
-    ; "turn_phase", Json_util.string_opt_to_json (json_string "turn_phase" snapshot)
+    ; "phase", Json_encode.string_opt (json_string "phase" snapshot)
+    ; "turn_phase", Json_encode.string_opt (json_string "turn_phase" snapshot)
     ; "execution", execution
     ]
 ;;

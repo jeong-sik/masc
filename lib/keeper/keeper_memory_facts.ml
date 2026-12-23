@@ -293,6 +293,6 @@ let to_json t =
     ; "source_bound", store_json source_bound_fields t.source_bound
     ; "search_history", search_history_json t.search_history
     ; "events_unreadable_lines", `Int t.events_unreadable_lines
-    ; "events_read_error", Json_util.string_opt_to_json t.events_read_error
+    ; "events_read_error", Json_encode.string_opt t.events_read_error
     ]
 ;;

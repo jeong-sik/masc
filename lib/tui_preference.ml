@@ -81,14 +81,11 @@ let kind_of_change = function
 let kind_field_name = "change"
 let change_kind change = kind_name (kind_of_change change)
 
-let optional_string = function
-  | None -> `Null
-  | Some value -> `String value
 
 let change_to_yojson change =
   let value =
     match change with
-    | Theme_chosen theme -> optional_string theme
+    | Theme_chosen theme -> Json_encode.string_opt theme
     | Language_chosen language -> `String (language_to_string language)
     | Board_sort_chosen sort -> `String (Board_dispatch.sort_order_to_string sort)
   in

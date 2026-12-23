@@ -181,8 +181,6 @@ let missing_sandbox_profile_message =
     (spellings Keeper_types_profile_sandbox.valid_sandbox_profile_strings)
 ;;
 
-let string_list_json values = `List (List.map (fun value -> `String value) values)
-
 (* Without --host the command finds the address the server binds. A server
    bound to 0.0.0.0 holds 127.0.0.1 at its port, so it is reached there, as
    restart reaches it. An IPv6 wildcard leaves 127.0.0.1 at that port to
@@ -262,17 +260,17 @@ let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
           let mention_targets =
             match flags.mention_targets with
             | [] -> []
-            | targets -> [ "mention_targets", string_list_json targets ]
+            | targets -> [ "mention_targets", Json_encode.string_list targets ]
           in
           let board_interests =
             match flags.board_interests with
             | [] -> []
-            | interests -> [ "board_interests", string_list_json interests ]
+            | interests -> [ "board_interests", Json_encode.string_list interests ]
           in
           let skills =
             match flags.skills with
             | None -> []
-            | Some names -> [ "skills", `Assoc [ "names", string_list_json names ] ]
+            | Some names -> [ "skills", `Assoc [ "names", Json_encode.string_list names ] ]
           in
           let max_context_override =
             match flags.max_context_override with

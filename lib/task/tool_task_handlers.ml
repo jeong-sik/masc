@@ -209,15 +209,15 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
                (`Assoc
                   [ "ok", `Bool true
                   ; "task_id", `String created.task_id
-                  ; "creation_request_id", Json_util.string_opt_to_json
+                  ; "creation_request_id", Json_encode.string_opt
                       (Option.map Masc_domain.task_creation_request_id_to_string creation_request_id)
                   ; "summary", `String created.summary
                   ; "title", `String trimmed_title
                   ; "priority", `Int priority
                   ; "description", `String description
-                  ; "goal_id", Json_util.string_opt_to_json goal_id
+                  ; "goal_id", Json_encode.string_opt goal_id
                   ; ( "predecessor_task_id"
-                    , Json_util.string_opt_to_json predecessor_task_id )
+                    , Json_encode.string_opt predecessor_task_id )
                   ])
              ()
          | Error (Workspace.Goal_source_unavailable unavailable) ->

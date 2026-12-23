@@ -138,7 +138,7 @@ let agent_events (config : Workspace.config) ~agent_name :
                        ("workspace", `String "default");
                        ( "status",
                          `String (Masc_domain.agent_status_to_string a.status) );
-                       ( "current_task", Json_util.string_opt_to_json a.current_task );
+                       ( "current_task", Json_encode.string_opt a.current_task );
                      ];
                }
          | None -> None)
@@ -201,7 +201,7 @@ let task_events (config : Workspace.config) ~agent_name :
                            ("task_id", `String task.id);
                            ("title", `String task.title);
                            ("priority", `Int task.priority);
-                           ( "notes", Json_util.string_opt_to_json notes );
+                           ( "notes", Json_encode.string_opt notes );
                          ];
                    }
              | None -> None)
@@ -219,7 +219,7 @@ let task_events (config : Workspace.config) ~agent_name :
                          [
                            ("task_id", `String task.id);
                            ("title", `String task.title);
-                           ( "reason", Json_util.string_opt_to_json reason );
+                           ( "reason", Json_encode.string_opt reason );
                          ];
                    }
              | None -> None)
@@ -251,7 +251,7 @@ let message_events (config : Workspace.config) ~agent_name ~limit :
                      [
                        ("content", `String m.content);
                        ("type", `String m.msg_type);
-                       ( "mention", Json_util.string_opt_to_json m.mention );
+                       ( "mention", Json_encode.string_opt m.mention );
                      ];
                }
          | None -> None)
@@ -309,14 +309,14 @@ let tool_call_events (config : Workspace.config) ~agent_name ~limit :
              `Assoc
                [
                  ("tool_name", `String tool_name);
-                 ("success", Json_util.bool_opt_to_json success);
+                 ("success", Json_encode.bool_opt success);
                  ("duration_ms", `Int duration_ms);
-                 ("error", Json_util.string_opt_to_json error_str);
-                 ("source", Json_util.string_opt_to_json source_str);
-                 ("keeper_turn_id", Json_util.int_opt_to_json keeper_turn_id);
-                 ("agent_core_turn", Json_util.int_opt_to_json agent_core_turn);
-                 ("task_id", Json_util.string_opt_to_json task_id);
-                 ("provider", Json_util.string_opt_to_json provider);
+                 ("error", Json_encode.string_opt error_str);
+                 ("source", Json_encode.string_opt source_str);
+                 ("keeper_turn_id", Json_encode.int_opt keeper_turn_id);
+                 ("agent_core_turn", Json_encode.int_opt agent_core_turn);
+                 ("task_id", Json_encode.string_opt task_id);
+                 ("provider", Json_encode.string_opt provider);
                  ("typed_outcome", typed_outcome);
                ];
          })
@@ -391,16 +391,16 @@ let turn_completed_events (config : Workspace.config) ~agent_name ~limit :
              `Assoc
                ([
                  ("keeper_name", `String keeper_name);
-                 ("input_tokens", Json_util.int_opt_to_json input_tokens);
-                 ("output_tokens", Json_util.int_opt_to_json output_tokens);
-                 ("cache_creation_tokens", Json_util.int_opt_to_json cache_creation_tokens);
-                 ("cache_read_tokens", Json_util.int_opt_to_json cache_read_tokens);
-                 ("cache_miss_input_tokens", Json_util.int_opt_to_json cache_miss_input_tokens);
-                 ("cost_usd", Json_util.float_opt_to_json cost_usd);
-                 ("latency_ms", Json_util.int_opt_to_json latency_ms);
+                 ("input_tokens", Json_encode.int_opt input_tokens);
+                 ("output_tokens", Json_encode.int_opt output_tokens);
+                 ("cache_creation_tokens", Json_encode.int_opt cache_creation_tokens);
+                 ("cache_read_tokens", Json_encode.int_opt cache_read_tokens);
+                 ("cache_miss_input_tokens", Json_encode.int_opt cache_miss_input_tokens);
+                 ("cost_usd", Json_encode.float_opt cost_usd);
+                 ("latency_ms", Json_encode.int_opt latency_ms);
                  ("model_used", `String model_used);
                  ("work_kind", `String work_kind);
-                 ("context_ratio", Json_util.float_opt_to_json context_ratio);
+                 ("context_ratio", Json_encode.float_opt context_ratio);
                  ("tools_used", `List (List.map (fun s -> `String s) tools_used));
                ] @ optional_fields);
          })
@@ -449,9 +449,9 @@ let chat_events (lines : chat_line list) : timeline_event list =
             [
               ("role", `String (chat_role_to_string l.cl_role));
               ("content", `String l.cl_content);
-              ("source", Json_util.string_opt_to_json l.cl_connector);
+              ("source", Json_encode.string_opt l.cl_connector);
               ( "conversation_id",
-                Json_util.string_opt_to_json l.cl_conversation_id );
+                Json_encode.string_opt l.cl_conversation_id );
             ];
       })
     lines

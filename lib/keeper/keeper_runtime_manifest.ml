@@ -227,20 +227,12 @@ let make_for_context ctx ~event ?agent_core_turn_count ?logical_seq ?runtime_id
     ~event ?runtime_id ?status ?decision ?receipt_path ?checkpoint_path
     ?tool_call_log_path ()
 
-let json_of_string_opt = function
-  | None -> `Null
-  | Some value -> `String value
-
-let json_of_int_opt = function
-  | None -> `Null
-  | Some value -> `Int value
-
 let links_to_json links =
   `Assoc
     [
-      ("receipt_path", json_of_string_opt links.receipt_path);
-      ("checkpoint_path", json_of_string_opt links.checkpoint_path);
-      ("tool_call_log_path", json_of_string_opt links.tool_call_log_path);
+      ("receipt_path", Json_encode.string_opt links.receipt_path);
+      ("checkpoint_path", Json_encode.string_opt links.checkpoint_path);
+      ("tool_call_log_path", Json_encode.string_opt links.tool_call_log_path);
     ]
 
 (* Allowlist-based public projection: public filtering uses explicit
@@ -374,11 +366,11 @@ let to_json manifest =
       ("ts", `String manifest.ts);
       ("keeper_name", `String manifest.keeper_name);
       ("trace_id", `String manifest.trace_id);
-        ("keeper_turn_id", json_of_int_opt manifest.keeper_turn_id);
-      ("agent_core_turn_count", json_of_int_opt manifest.agent_core_turn_count);
-      ("logical_seq", json_of_int_opt manifest.logical_seq);
+        ("keeper_turn_id", Json_encode.int_opt manifest.keeper_turn_id);
+      ("agent_core_turn_count", Json_encode.int_opt manifest.agent_core_turn_count);
+      ("logical_seq", Json_encode.int_opt manifest.logical_seq);
       ("event", `String (event_kind_to_string manifest.event));
-      ("runtime_id", json_of_string_opt manifest.runtime_id);
+      ("runtime_id", Json_encode.string_opt manifest.runtime_id);
       ("status", `String manifest.status);
       ("decision", manifest.decision);
       ("links", links_to_json manifest.links);
@@ -410,11 +402,11 @@ let public_to_json manifest =
       ("ts", `String manifest.ts);
       ("keeper_name", `String manifest.keeper_name);
       ("trace_id", `String manifest.trace_id);
-      ("keeper_turn_id", json_of_int_opt manifest.keeper_turn_id);
-      ("agent_core_turn_count", json_of_int_opt manifest.agent_core_turn_count);
-      ("logical_seq", json_of_int_opt manifest.logical_seq);
+      ("keeper_turn_id", Json_encode.int_opt manifest.keeper_turn_id);
+      ("agent_core_turn_count", Json_encode.int_opt manifest.agent_core_turn_count);
+      ("logical_seq", Json_encode.int_opt manifest.logical_seq);
       ("event", `String (event_kind_to_string manifest.event));
-      ("runtime_id", json_of_string_opt manifest.runtime_id);
+      ("runtime_id", Json_encode.string_opt manifest.runtime_id);
       ("status", `String manifest.status);
       ("decision", public_decision manifest);
       ("links", links_to_json manifest.links);

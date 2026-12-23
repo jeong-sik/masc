@@ -520,39 +520,36 @@ let event_to_string = function
   | History_reset -> "history_reset"
 ;;
 
-let int_opt = function
-  | Some n -> `Int n
-  | None -> `Null
 ;;
 
 let to_json t =
   `Assoc
     [ "prefix_digest", `String t.prefix_digest
-    ; "total_tokens", int_opt t.total_tokens
-    ; "measured_end_atom", int_opt t.measured_end_atom
+    ; "total_tokens", Json_encode.int_opt t.total_tokens
+    ; "measured_end_atom", Json_encode.int_opt t.measured_end_atom
     ; "known_tokens", `Int (known_tokens t)
     ; "unmeasured_atoms", `Int (unmeasured_atoms t)
     ; "first_atom", `Int t.last.first_atom
     ; "atom_count", `Int t.last.atom_count
     ; "tail_bytes", `Int t.last.tail_bytes
     ; "turn_context", `Bool t.last.turn_context
-    ; "turn_boundary", int_opt t.last.turn_boundary
+    ; "turn_boundary", Json_encode.int_opt t.last.turn_boundary
     ; "demote_before", `Int t.last.demote_before
     ; "blocks", `Int (List.length t.blocks)
     ; ( "measured_blocks"
       , `Int (List.length (List.filter (fun b -> Option.is_some b.tokens) t.blocks)) )
     ; ( "cache_read_input_tokens"
-      , int_opt (Option.bind t.last_usage (fun u -> u.cache_read_input_tokens)) )
-    ; "last_input_tokens", int_opt t.growth.last_input
-    ; "turn_opened_at", int_opt t.growth.opened_at
-    ; "largest_turn_growth", int_opt (larger t.growth.largest (finished_growth t.growth))
+      , Json_encode.int_opt (Option.bind t.last_usage (fun u -> u.cache_read_input_tokens)) )
+    ; "last_input_tokens", Json_encode.int_opt t.growth.last_input
+    ; "turn_opened_at", Json_encode.int_opt t.growth.opened_at
+    ; "largest_turn_growth", Json_encode.int_opt (larger t.growth.largest (finished_growth t.growth))
     ]
 ;;
 
 let observation_to_json o =
   `Assoc
     [ "event", `String (event_to_string o.event)
-    ; "delta_tokens", int_opt o.delta_tokens
+    ; "delta_tokens", Json_encode.int_opt o.delta_tokens
     ; "tail_delta_bytes", `Int o.tail_delta_bytes
     ; "ledger", to_json o.ledger
     ]

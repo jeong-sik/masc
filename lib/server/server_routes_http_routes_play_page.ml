@@ -1734,8 +1734,6 @@ let serve_page _request reqd =
     (page ~nonce) reqd
 
 
-let nullable_json = function None -> `Null | Some value -> `String value
-
 let turn_name : Machine_pad_laws.whose -> string = function
   | Nobodys -> "nobody"
   | Yours -> "you"
@@ -1785,10 +1783,10 @@ let seat_response ~config ~name =
                  [can_move] still follows the named actor's participation. *)
               ; "connected", `Bool (match standing with Named_only -> true | Checked_seat -> here)
               ; "machine", `Bool (Option.is_some game)
-              ; "controller", nullable_json (Option.join game)
-              ; "turn", nullable_json (Option.map turn_name turn_now)
+              ; "controller", Json_encode.string_opt (Option.join game)
+              ; "turn", Json_encode.string_opt (Option.map turn_name turn_now)
               ; "can_move", `Bool can_move
-              ; "saves_name", nullable_json saves_name ]))
+              ; "saves_name", Json_encode.string_opt saves_name ]))
 
 let participants_response ~config =
   match Play_seat.hand_to config with

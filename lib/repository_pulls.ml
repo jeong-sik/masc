@@ -166,16 +166,12 @@ let mergeable_to_string = function
   | Conflicting -> "conflicting"
   | Mergeable_unknown -> "unknown"
 
-let string_or_null = function
-  | Some value -> `String value
-  | None -> `Null
-
 let actor_to_yojson = function
   | Actor_user login -> `Assoc [ "kind", `String "user"; "login", `String login ]
   | Actor_bot login -> `Assoc [ "kind", `String "bot"; "login", `String login ]
   | Actor_other { typename; login } ->
     `Assoc
-      [ "kind", `String "other"; "typename", string_or_null typename; "login", string_or_null login ]
+      [ "kind", `String "other"; "typename", Json_encode.string_opt typename; "login", Json_encode.string_opt login ]
   | Actor_absent -> `Assoc [ "kind", `String "absent" ]
 
 let verdict_to_string = function

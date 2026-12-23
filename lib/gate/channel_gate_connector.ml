@@ -294,8 +294,6 @@ let bindings rows =
               })
             targets))
 
-let strings values = `List (List.map (fun value -> `String value) values)
-
 let directory_fields (directory : directory) =
   [ "bot_user_name", `String (Option.value ~default:"" directory.bot_user_name)
   ; "guild_count", `Int directory.guild_count
@@ -303,9 +301,9 @@ let directory_fields (directory : directory) =
   ; "directory_server_count", `Int directory.server_count
   ; "directory_channel_count", `Int directory.channel_count
   ; "directory_person_count", `Int directory.person_count
-  ; "directory_authentication_failed", strings directory.authentication_failed
-  ; "directory_permission_denied", strings directory.permission_denied
-  ; "directory_errors", strings directory.errors
+  ; "directory_authentication_failed", Json_encode.string_list directory.authentication_failed
+  ; "directory_permission_denied", Json_encode.string_list directory.permission_denied
+  ; "directory_errors", Json_encode.string_list directory.errors
   ; "directory_updated_at", `String (Option.value ~default:"" directory.updated_at)
   ]
 
@@ -335,14 +333,14 @@ let slack_app_row_json (row : slack_app_row) =
     ; ( "granted_scopes"
       , match row.granted_scopes with
         | None -> `Null
-        | Some scopes -> strings scopes )
+        | Some scopes -> Json_encode.string_list scopes )
     ]
 
 let slack_apps_fields (status : slack_apps_status) =
   [ ( "slack_apps"
     , `Assoc
         [ "apps", `List (List.map slack_app_row_json status.apps)
-        ; "stray_files", strings status.stray_files
+        ; "stray_files", Json_encode.string_list status.stray_files
         ; "folder_error", opt_string_json status.folder_error
         ] )
   ]
@@ -375,7 +373,7 @@ let imessage_reply_mode_label = function
 let imessage_config_json (cfg : imessage_config) =
   `Assoc
     [ "reply_mode", `String cfg.reply_mode
-    ; "poll_interval_sec", Json_util.float_opt_to_json (cfg.poll_interval_sec :> float option)
+    ; "poll_interval_sec", Json_encode.float_opt (cfg.poll_interval_sec :> float option)
     ; "chat_db_path", `String cfg.chat_db_path
     ; "self_chat_guid", `String cfg.self_chat_guid
     ; "self_chat_guid_configured", `Bool cfg.self_chat_guid_configured

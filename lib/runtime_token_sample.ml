@@ -17,8 +17,6 @@ let parse_scenario = function
        | _ -> Error "scenario requires system_prompt:string and nonempty prompts:string[]")
   | _ -> Error "scenario must be a JSON object"
 
-let nullable encode = function None -> `Null | Some x -> encode x
-
 let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue_revision =
   let report status fields =
     emit (`Assoc (("run_id", `String run_id) :: ("sample_index", `Int sample_index) :: ("runtime_id", `String runtime_id)
@@ -28,7 +26,7 @@ let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue
     let observation_id, attempts = Runtime_agent.execution_progress capture in
     [ "observation_id", `String observation_id;
       "transport_attempt_count", `Int attempts;
-      "native_http", nullable Runtime_observation.http_counts_to_json (Runtime_agent.sample_http_counts capture) ] in
+      "native_http", Json_encode.option Runtime_observation.http_counts_to_json (Runtime_agent.sample_http_counts capture) ] in
   let failure ?turn ?capture kind detail =
     report "failed"
       ([ "failure_kind", `String kind; "detail", `String detail ]
@@ -85,8 +83,8 @@ let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue
                           ; "response_id", `String response.id
                           ; "model", `String response.model
                           ; "stop_reason", `String (T.stop_reason_to_string response.stop_reason)
-                          ; "usage", nullable T.api_usage_to_yojson response.usage
-                          ; "telemetry", nullable T.inference_telemetry_to_yojson response.telemetry
+                          ; "usage", Json_encode.option T.api_usage_to_yojson response.usage
+                          ; "telemetry", Json_encode.option T.inference_telemetry_to_yojson response.telemetry
                           ; "output", `String (T.text_of_response response)
                           ] @ execution_fields capture);
                         (match result.stop_reason, response.stop_reason with
@@ -205,10 +203,10 @@ let run ~sw ~net ~emit { request; catalogue_revision; owner } =
   emit (`Assoc
     [ "kind", `String "manifest"
     ; "run_id", `String run_id
-    ; "binary_commit", nullable (fun s -> `String s) identity.binary_commit
-    ; "executable_sha256", nullable (fun s -> `String s) identity.executable_sha256
+    ; "binary_commit", Json_encode.option (fun s -> `String s) identity.binary_commit
+    ; "executable_sha256", Json_encode.option (fun s -> `String s) identity.executable_sha256
     ; "provenance_source", `String identity.provenance_source
-    ; "source_fingerprint", nullable (fun s -> `String s) identity.source_fingerprint
+    ; "source_fingerprint", Json_encode.option (fun s -> `String s) identity.source_fingerprint
     ; "started_at", `String started_at
     ; "scenario_source_sha256", `String Agent_core_sha256.(to_hex (digest_string scenario_source))
     ; "schema_version", `Int 1

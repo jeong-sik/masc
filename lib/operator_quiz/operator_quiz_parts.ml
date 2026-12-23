@@ -5,7 +5,6 @@ type log_error = Addon_records.Errors.log_error
 
 open Result.Syntax
 let refuse text = Error (`Log_error text)
-let strings items = `List (List.map (fun item -> `String item) items)
 
 (* The string under [key] of an object, the tag a reader dispatches on, and
    the value itself for the refusal's repr. Not an object: [label] refuses. *)
@@ -27,7 +26,7 @@ module Response = struct
   type t = Chose of string list | Wrote of string | Skipped
 
   let to_json = function
-    | Chose ids -> `Assoc [ "kind", `String "chose"; "choice_ids", strings ids ]
+    | Chose ids -> `Assoc [ "kind", `String "chose"; "choice_ids", Json_encode.string_list ids ]
     | Wrote text -> `Assoc [ "kind", `String "wrote"; "text", `String text ]
     | Skipped -> `Assoc [ "kind", `String "skipped" ]
 
@@ -65,8 +64,8 @@ module Key = struct
   type t = Choices of string list | Rubric of string list
 
   let to_json = function
-    | Choices ids -> `Assoc [ "kind", `String "choices"; "choice_ids", strings ids ]
-    | Rubric points -> `Assoc [ "kind", `String "rubric"; "points", strings points ]
+    | Choices ids -> `Assoc [ "kind", `String "choices"; "choice_ids", Json_encode.string_list ids ]
+    | Rubric points -> `Assoc [ "kind", `String "rubric"; "points", Json_encode.string_list points ]
 
   let of_json value =
     let* kind, named = tag value ~key:"kind" ~label:"key" in

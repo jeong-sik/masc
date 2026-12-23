@@ -12,4 +12,5 @@
   masc_core
   masc_types
   yojson
+  masc.json_encode
   masc.string_util))

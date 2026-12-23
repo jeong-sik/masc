@@ -194,16 +194,15 @@ let accept batch ~text =
    Completed raw prose is represented by the model's semantic summary. *)
 let keys_json keys = `List (List.map (fun (id, digest) ->
   `Assoc ["id", `String id; "sha256", `String digest]) keys)
-let option_json encode = function None -> `Null | Some value -> encode value
 let publication_json (p : publication) = `Assoc
   ["sources", keys_json p.keys; "text", `String p.text; "contract", `String p.contract]
 let building_json (b : building) = `Assoc
   ["target", keys_json b.target; "remaining", `List (List.map source_json b.remaining);
-   "text", option_json (fun text -> `String text) b.text; "contract", `String b.contract]
+   "text", Json_encode.option (fun text -> `String text) b.text; "contract", `String b.contract]
 let to_json t = `Assoc
   ["schema", `String "workspace.memory.briefing.v1";
-   "published", option_json publication_json t.published;
-   "building", option_json building_json t.building]
+   "published", Json_encode.option publication_json t.published;
+   "building", Json_encode.option building_json t.building]
 
 let array decode = function
   | `List values -> Masc_result_list.map decode values

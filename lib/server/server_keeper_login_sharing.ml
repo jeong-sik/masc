@@ -85,7 +85,7 @@ let share ?transports ~clock ~(config : Workspace.config) ~source ~provider_id ~
     Sharing.share ~base_path ~may_use:(Oauth.may_use ~config) ~source ~provider ~account ~keepers
   in
   Oauth.forget_drive_quota ~base_path ~provider ~account joined.came;
-  let names = Json_util.json_string_list in
+  let names = Json_encode.string_list in
   let tools =
     match tools_for ~transports ~config ~source ~provider ~account ~now joined with
     | Error problem -> [ "tools_problem", `String problem ]
@@ -155,10 +155,10 @@ let delete ?transports ~clock ~(config : Workspace.config) ~provider_id ~account
     match deleted.outcome with
     | Sharing.Deleted _ -> []
     | Sharing.Still_there { why; users } ->
-      [ "stopped", `String why; "still_used_by", Json_util.json_string_list users ]
+      [ "stopped", `String why; "still_used_by", Json_encode.string_list users ]
   in
   `Assoc
-    (("keepers", Json_util.json_string_list deleted.former_users)
+    (("keepers", Json_encode.string_list deleted.former_users)
      :: about
      @ left
      @ match receipt_problems with

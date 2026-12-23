@@ -174,11 +174,6 @@ let sandbox_kind_of_meta (meta : Keeper_meta_contract.keeper_meta) : Keeper_type
   meta.sandbox_profile
 ;;
 
-let list_json values = `List (List.map (fun value -> `String value) values)
-
-let string_opt_json = function
-  | Some value -> `String value
-  | None -> `Null
 ;;
 
 (* One object per lane so a reader cannot pick up a runtime without the reason

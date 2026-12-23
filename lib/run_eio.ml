@@ -45,7 +45,7 @@ let validate_task_id task_id : (string, error) result =
 let run_record_to_json (r : run_record) : Yojson.Safe.t =
   `Assoc [
     ("task_id", `String r.task_id);
-    ("agent_name", Json_util.string_opt_to_json r.agent_name);
+    ("agent_name", Json_encode.string_opt r.agent_name);
     ("plan", `String r.plan);
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);
@@ -63,7 +63,7 @@ type run_listing = {
 let run_row_to_json (r : run_record) : Yojson.Safe.t =
   `Assoc [
     ("task_id", `String r.task_id);
-    ("agent_name", Json_util.string_opt_to_json r.agent_name);
+    ("agent_name", Json_encode.string_opt r.agent_name);
     ("plan_bytes", `Int (String.length r.plan));
     ("created_at", `String r.created_at);
     ("updated_at", `String r.updated_at);

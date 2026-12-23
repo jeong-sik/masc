@@ -445,7 +445,7 @@ let summaries_for ~memory_ids ~(revisions : W.revision list) ~retracted_count
 let summary_fields (s : summary) : (string * Yojson.Safe.t) list =
   [ "retrieved_count", `Int s.retrieved_count
   ; "retrieved_distinct_days", `Int s.retrieved_distinct_days
-  ; "last_retrieved_at", Json_util.float_opt_to_json s.last_retrieved_at
+  ; "last_retrieved_at", Json_encode.float_opt s.last_retrieved_at
   ; "retracted_count", `Int s.retracted_count
   ; "revised_from", `List (List.map (fun id -> `String id) s.revised_from)
   ]

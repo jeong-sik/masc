@@ -779,11 +779,6 @@ let cursors_to_json name pairs =
          pairs) )
 ;;
 
-let int_opt_to_json = function
-  | Some v -> `Int v
-  | None -> `Null
-;;
-
 let gateway_row_to_json (row : Gateway_spend.row) =
   let open Gateway_spend in
   `Assoc
@@ -817,8 +812,8 @@ let section_to_json section =
                   ; ("turns", `Int k.turns)
                   ; ("input_tokens", `Int k.input_tokens)
                   ; ("output_tokens", `Int k.output_tokens)
-                  ; ("cache_read_tokens", int_opt_to_json k.cache_read_tokens)
-                  ; ("cache_creation_tokens", int_opt_to_json k.cache_creation_tokens)
+                  ; ("cache_read_tokens", Json_encode.int_opt k.cache_read_tokens)
+                  ; ("cache_creation_tokens", Json_encode.int_opt k.cache_creation_tokens)
                   ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
                   ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
                   ; ("cost_usd", `Float k.cost_usd)

@@ -57,17 +57,14 @@ let equal left right =
   | Person _, Host_prompt _ | Host_prompt _, Person _ -> false
 ;;
 
-let string_option_to_json = function
-  | None -> `Null
-  | Some value -> `String value
 ;;
 
 let external_speaker_to_json ~kind { channel; user_id; user_name } =
   `Assoc
     [ "kind", `String kind
     ; "channel", `String channel
-    ; "user_id", string_option_to_json user_id
-    ; "user_name", string_option_to_json user_name
+    ; "user_id", Json_encode.string_opt user_id
+    ; "user_name", Json_encode.string_opt user_name
     ]
 ;;
 

@@ -13,16 +13,6 @@ let read config (meta : Keeper_meta_contract.keeper_meta) =
     Read (Option.value latest ~default:Keeper_status_metrics.empty_tool_audit_snapshot)
 ;;
 
-let json_of_string_opt = function
-  | Some value -> `String value
-  | None -> `Null
-;;
-
-let json_of_int_opt = function
-  | Some value -> `Int value
-  | None -> `Null
-;;
-
 let row_fields read =
   let latest, state, read_error =
     match read with
@@ -32,10 +22,10 @@ let row_fields read =
       , Tool_audit_unreadable
       , `String detail )
   in
-  [ "latest_tool_call_count", json_of_int_opt latest.latest_tool_call_count
-  ; "latest_action_source", json_of_string_opt latest.latest_action_source
-  ; "tool_audit_source", json_of_string_opt latest.tool_audit_source
-  ; "tool_audit_at", json_of_string_opt latest.tool_audit_at
+  [ "latest_tool_call_count", Json_encode.int_opt latest.latest_tool_call_count
+  ; "latest_action_source", Json_encode.string_opt latest.latest_action_source
+  ; "tool_audit_source", Json_encode.string_opt latest.tool_audit_source
+  ; "tool_audit_at", Json_encode.string_opt latest.tool_audit_at
   ; ( Keeper_status_metrics.tool_audit_read_field
     , `String (Keeper_status_metrics.tool_audit_read_state_to_wire state) )
   ; Keeper_status_metrics.tool_audit_read_error_field, read_error

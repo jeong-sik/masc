@@ -61,7 +61,8 @@
   masc.config
   masc.activity_graph
   masc.prompt_registry
-  masc.runtime_concurrency_laws)
+  masc.runtime_concurrency_laws
+  masc.json_encode)
  (preprocess
   (pps ppx_deriving.eq))
  (instrumentation

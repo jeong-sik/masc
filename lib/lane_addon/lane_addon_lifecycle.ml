@@ -163,10 +163,9 @@ let observed_to_json = function
   | Other_engine engine -> `Assoc ["kind", `String "other"; "engine", engine_to_json engine]
   | Unreadable_engine detail -> `Assoc ["kind", `String "unreadable"; "detail", `String detail]
 
-let optional_string = function None -> `Null | Some value -> `String value
 let holder_to_json { container_id; instance; state_owner } =
-  `Assoc ["container_id", `String container_id; "instance", optional_string instance;
-          "state_owner", optional_string state_owner]
+  `Assoc ["container_id", `String container_id; "instance", Json_encode.string_opt instance;
+          "state_owner", Json_encode.string_opt state_owner]
 
 let failure_to_json = function
   | Engine_unreachable detail -> `Assoc ["kind", `String "engine_unreachable"; "detail", `String detail]

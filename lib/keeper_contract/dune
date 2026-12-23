@@ -34,4 +34,5 @@
   masc.masc_types
   masc.masc_turn
   yojson
+  masc.json_encode
   masc.string_util))

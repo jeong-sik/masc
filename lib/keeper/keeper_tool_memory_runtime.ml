@@ -432,9 +432,9 @@ let history_read_error_fields history =
   else
     [ ( "history_read_errors"
       , `Assoc
-          [ "conversation_start", Json_util.string_opt_to_json history.conversation_unread
+          [ "conversation_start", Json_encode.string_opt history.conversation_unread
           ; ( "saved_history"
-            , Json_util.string_opt_to_json
+            , Json_encode.string_opt
                 (Option.map Keeper_checkpoint_store.checkpoint_ref_load_error_to_string
                    history.saved_history_unread) )
           ; "unreadable_rows", `Int history.unreadable_rows
@@ -1305,7 +1305,7 @@ let keeper_context_status_with_outcome
                 (`Assoc
                     ([ "name", `String meta.name
                      ; "trace_id", `String (Keeper_id.Trace_id.to_string meta.runtime.trace_id)
-                     ; "checkpoint_bytes", Json_util.int_opt_to_json checkpoint_bytes
+                     ; "checkpoint_bytes", Json_encode.int_opt checkpoint_bytes
                      ; "message_count", `Int (message_count ctx_work)
                      ]
                      @ Keeper_sandbox.context_status_fields sandbox

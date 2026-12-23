@@ -230,29 +230,29 @@ let clock_edge_json ~idx (row : manifest_row) =
            | Some value -> value
            | None -> event_source_clock event) );
       ( "started_at",
-        Json_util.string_opt_to_json
+        Json_encode.string_opt
           (first_string_opt [ clock_string row "started_at"; event_started_at row ]) );
       ( "finished_at",
-        Json_util.string_opt_to_json
+        Json_encode.string_opt
           (first_string_opt [ clock_string row "finished_at"; event_finished_at row ]) );
       ("trace_id", `String row.Keeper_runtime_manifest.trace_id);
-      ("keeper_turn_id", Json_util.int_opt_to_json row.Keeper_runtime_manifest.keeper_turn_id);
-      ("agent_core_turn_count", Json_util.int_opt_to_json row.Keeper_runtime_manifest.agent_core_turn_count);
-      ("tool_batch_id", Json_util.string_opt_to_json tool_batch_id);
-      ("checkpoint_id", Json_util.string_opt_to_json checkpoint_id);
-      ("event_bus_correlation_id", Json_util.string_opt_to_json event_bus_correlation_id);
-      ("event_bus_run_id", Json_util.string_opt_to_json event_bus_run_id);
-      ("event_bus_event_count", Json_util.int_opt_to_json event_bus_event_count);
-      ("event_bus_payload_kinds", Json_util.json_string_list event_bus_payload_kinds);
-      ("parent_event_id", Json_util.string_opt_to_json (clock_string row "parent_event_id"));
-      ("caused_by", Json_util.string_opt_to_json (clock_string row "caused_by"));
+      ("keeper_turn_id", Json_encode.int_opt row.Keeper_runtime_manifest.keeper_turn_id);
+      ("agent_core_turn_count", Json_encode.int_opt row.Keeper_runtime_manifest.agent_core_turn_count);
+      ("tool_batch_id", Json_encode.string_opt tool_batch_id);
+      ("checkpoint_id", Json_encode.string_opt checkpoint_id);
+      ("event_bus_correlation_id", Json_encode.string_opt event_bus_correlation_id);
+      ("event_bus_run_id", Json_encode.string_opt event_bus_run_id);
+      ("event_bus_event_count", Json_encode.int_opt event_bus_event_count);
+      ("event_bus_payload_kinds", Json_encode.string_list event_bus_payload_kinds);
+      ("parent_event_id", Json_encode.string_opt (clock_string row "parent_event_id"));
+      ("caused_by", Json_encode.string_opt (clock_string row "caused_by"));
       ( "links",
         `Assoc
           [
-            ("receipt_path", Json_util.string_opt_to_json row.Keeper_runtime_manifest.links.receipt_path);
-            ("checkpoint_path", Json_util.string_opt_to_json row.Keeper_runtime_manifest.links.checkpoint_path);
+            ("receipt_path", Json_encode.string_opt row.Keeper_runtime_manifest.links.receipt_path);
+            ("checkpoint_path", Json_encode.string_opt row.Keeper_runtime_manifest.links.checkpoint_path);
             ( "tool_call_log_path",
-              Json_util.string_opt_to_json row.Keeper_runtime_manifest.links.tool_call_log_path );
+              Json_encode.string_opt row.Keeper_runtime_manifest.links.tool_call_log_path );
       ] );
     ]
 

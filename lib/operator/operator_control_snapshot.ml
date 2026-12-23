@@ -324,9 +324,9 @@ let keepers_json ~profile_snapshot ~keeper_names (config : Workspace.config) =
                          , `Float keeper_keepalive_interval_s )
                        ; ( "keeper_snapshot_interval_s"
                          , `Float keeper_snapshot_interval_s )
-                       ; "last_turn_ago_s", Json_util.float_opt_to_json last_turn_ago_s
-                       ; "last_proactive_ago_s", Json_util.float_opt_to_json last_proactive_ago_s
-                       ; "last_activity_ago_s", Json_util.float_opt_to_json last_activity_ago_s
+                         ; "last_turn_ago_s", Json_encode.float_opt last_turn_ago_s
+                         ; "last_proactive_ago_s", Json_encode.float_opt last_proactive_ago_s
+                         ; "last_activity_ago_s", Json_encode.float_opt last_activity_ago_s
                        ]
                        @ keeper_runtime_identity_fields meta
                        @ [ keeper_current_task_field meta ]

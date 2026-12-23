@@ -288,6 +288,6 @@ let product_to_json state =
      | Lazy_task_queue.Pending tasks ->
        `Assoc [("pending", `List (List.map (fun t -> `String t) tasks))]);
     ("readiness", `String (Readiness.phase_to_string state.readiness));
-    ("last_error", Json_util.string_opt_to_json state.last_error);
+    ("last_error", Json_encode.string_opt state.last_error);
     ("flat_phase", `String (phase_to_string (derive_phase state)));
   ]

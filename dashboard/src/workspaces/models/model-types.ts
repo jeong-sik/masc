@@ -58,8 +58,9 @@ export function canServe(offer: ModelOffer, use: StepUse): boolean {
   switch (use) {
     case 'order':
       return offer.takesTools
+    // One that makes images and takes no tools writes no answer.
     case 'job':
-      return true
+      return offer.takesTools || offer.makesImages !== true
     case 'reads_images':
       return offer.takesImages !== false
     case 'makes_images':

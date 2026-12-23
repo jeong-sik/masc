@@ -45,6 +45,30 @@ export function credentialIn(settings: ModelSettings, serviceName: string, accou
   return credentialOf(service?.kind, service?.accounts.find(({ name }) => name === accountName)?.billing)
 }
 
+/** Where a refused account gets a new one. A client that goes by a key was given that outside MASC, so no press here replaces it. */
+export type Renewal = Asked | 'elsewhere'
+
+export function renewalOf(kind: ServiceKind, billing: ModelAccount['billing'] | undefined): Renewal {
+  const credential = credentialOf(kind, billing)
+  return credential === 'key' && kind === 'CLIENT' ? 'elsewhere' : credential
+}
+
+export function renewalIn(settings: ModelSettings, serviceName: string, accountName: string): Renewal {
+  const service = serviceNamed(settings, serviceName)
+  return renewalOf(service?.kind, service?.accounts.find(({ name }) => name === accountName)?.billing)
+}
+
+function refusedWords(renewal: Renewal): BilingualCopy {
+  switch (renewal) {
+    case 'login':
+      return { ko: '다시 로그인하세요', en: 'Sign in again' }
+    case 'key':
+      return { ko: '키를 바꾸세요', en: 'Replace its key' }
+    case 'elsewhere':
+      return { ko: '이 계정이 거절됐습니다', en: 'This account was refused' }
+  }
+}
+
 export function askedOf(
   kind: ServiceKind, { enabled, billing, standing }: Pick<ModelAccount, 'enabled' | 'billing' | 'standing'>,
 ): Asked | null {
@@ -70,7 +94,7 @@ export function outlookOf({ enabled, standing }: ModelCall): Outlook {
 }
 
 /** Why an account does not answer, or what a person has to do about it. */
-function causeWords(cause: Cause, credential: Asked): BilingualCopy {
+function causeWords(cause: Cause, renewal: Renewal): BilingualCopy {
   switch (cause) {
     case 'RATE':
       return { ko: '한꺼번에 너무 많이 불렀습니다', en: 'Called too often at once' }
@@ -79,9 +103,9 @@ function causeWords(cause: Cause, credential: Asked): BilingualCopy {
     case 'PAYMENT':
       return { ko: '결제를 확인하세요', en: 'Check the payment' }
     case 'CREDENTIAL':
-      return credential === 'key' ? { ko: '키를 바꾸세요', en: 'Replace its key' } : { ko: '다시 로그인하세요', en: 'Sign in again' }
+      return refusedWords(renewal)
     case 'KEY_MISSING':
-      return { ko: 'API 키를 넣으세요', en: 'Add an API key' }
+      return renewal === 'elsewhere' ? { ko: '키가 없습니다', en: 'It has no key' } : { ko: 'API 키를 넣으세요', en: 'Add an API key' }
     case 'REQUEST':
       return { ko: '서비스가 요청을 모두 거절합니다', en: 'The service refuses every request' }
     case 'PROVIDER':
@@ -122,12 +146,12 @@ function returnWords(until: ModelStanding['until'], now: number): BilingualCopy 
 }
 
 /** What the server says of an account that something calls. */
-export function standingWords(credential: Asked, standing: ModelStanding, now: number): BilingualCopy {
+export function standingWords(renewal: Renewal, standing: ModelStanding, now: number): BilingualCopy {
   if (standing.state === 'VERIFIED') return { ko: '쓸 수 있습니다', en: 'Ready' }
   if (standing.state === 'UNVERIFIED') return { ko: '아직 써 보지 않았습니다', en: 'Not used yet' }
   const tone = toneOf(true, standing)
   if (tone === 'off') return UNKNOWN
-  const why = causeWords(standing.cause, credential)
+  const why = causeWords(standing.cause, renewal)
   // One that failed is called again at once, and where a person has to help, waiting does not.
   if (standing.state === 'BLOCKED' || tone === 'bad') return why
   const returns = returnWords(standing.until, now)
@@ -139,7 +163,7 @@ export function standingWords(credential: Asked, standing: ModelStanding, now: n
 /** What an account says of itself, beside its name. The server judges no account that nothing calls, and calls no step it refuses. */
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }
-  if (account.standing) return standingWords(credentialOf(service.kind, account.billing), account.standing, now)
+  if (account.standing) return standingWords(renewalOf(service.kind, account.billing), account.standing, now)
   // A lane or one runtime calls accounts too. The server judges those only while it runs the settings.
   return haltOf(settings) !== null || everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === account.name))
     ? UNKNOWN
@@ -162,6 +186,17 @@ function calledSoonest(calls: readonly ModelCall[]): ModelCall | undefined {
   }
   const at = ({ standing }: ModelCall) => standing?.until?.at ?? 0
   return [...calls].sort((a, b) => rank(a) - rank(b) || at(a) - at(b))[0]
+}
+
+/** Why no account of a service can answer right now, `null` while one can. */
+export function serviceTrouble(service: ModelService, now: number): BilingualCopy | null {
+  const on = service.accounts.filter(({ enabled }) => enabled)
+  if (on.length === 0) return { ko: '켜진 계정이 없습니다', en: 'No account is on' }
+  // Nothing has called some of them yet, so that is not known of them.
+  if (on.some(({ standing }) => ['ok', 'off'].includes(toneOf(true, standing)))) return null
+  const soonest = calledSoonest(on.map(({ name, enabled, standing }) => ({ account: name, enabled, standing })))
+  const account = on.find(({ name }) => name === soonest?.account)
+  return account?.standing ? standingWords(renewalOf(service.kind, account.billing), account.standing, now) : null
 }
 
 const NO_ACCOUNT: StepState = { tone: 'bad', words: { ko: '켜진 계정이 없습니다', en: 'No account is on' } }
@@ -191,7 +226,7 @@ export function stepState(settings: ModelSettings, step: ModelStep, now: number)
   const standing = soonest?.standing
   const tone = toneOf(true, standing)
   if (!standing || tone === 'off') return { tone: 'off', words: UNKNOWN }
-  if (tone !== 'rest' || !standing.until) return { tone, words: causeWords(standing.cause, credentialIn(settings, step.service, soonest.account)) }
+  if (tone !== 'rest' || !standing.until) return { tone, words: causeWords(standing.cause, renewalIn(settings, step.service, soonest.account)) }
   const returns = returnWords(standing.until, now)
   return { tone, words: standing.until.by === 'PROVIDER' ? { ko: `쉬는 중, ${returns.ko}`, en: `Resting. ${returns.en}` } : returns }
 }

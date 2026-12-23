@@ -46,7 +46,7 @@ function NameField({ typed, isTaken, onType }: { readonly typed: string; readonl
   `
 }
 
-/** How much its models read at once. Left empty, the limit for all orders holds. */
+/** How much its models read at once. Left empty, the size that is set for every order goes for it too. */
 function WindowField({ text, isWrong, onType }: { readonly text: string; readonly isWrong: boolean; readonly onType: (text: string) => void }) {
   const { contextCap } = useModels().stored
   const areHeld = useAreHeld()

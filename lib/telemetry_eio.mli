@@ -4,8 +4,7 @@
     Public surface covers: typed events ({!event} / {!event_record})
     with their auto-derived JSON / show converters, the [track_*]
     convenience emitters, the read-side aggregations
-    ([read_all_events], [summarize_tool_usage],
-    [summarize_agent_activity]), the pure metric calculators, plus the
+    ([read_all_events], [summarize_tool_usage]), the pure metric calculators, plus the
     [rotate] maintenance entry point.
 
     Internal helpers ([empty_tool_usage_stats], [update_tool_usage],
@@ -96,15 +95,6 @@ type tool_usage_summary = {
   stats_by_tool : (string, tool_usage_stats) Hashtbl.t;
 }
 
-type agent_activity = {
-  agent_id : string;
-  tool_calls : int;
-  success_count : int;
-  failure_count : int;
-  first_seen : float;
-  last_seen : float;
-}
-
 (** {1 Read side} *)
 
 val read_all_events : ?fs:'a -> config -> event_record list
@@ -116,9 +106,6 @@ val event_to_json : event -> Yojson.Safe.t
     payload shape directly. *)
 
 val summarize_tool_usage : ?fs:'a -> config -> tool_usage_summary
-
-val summarize_agent_activity :
-  ?fs:'a -> config -> since:float -> agent_activity list
 
 val tool_usage_fields :
   tool_usage_summary -> string -> (string * Yojson.Safe.t) list

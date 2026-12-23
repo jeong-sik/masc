@@ -1484,7 +1484,7 @@ let test_serves_its_table_alone () =
         (fun (meth, path) ->
           Alcotest.(check int) (meth ^ " " ^ path) 401 (fst (request ~net ~port ~meth path)))
         [ "GET", "/api/v1/status"
-        ; "GET", "/api/v1/keepers/turns"
+        ; "GET", "/graphql"
         ];
       (* The callback of the client of config.json is found by the bytes of
          its path. A path that decodes or resolves to it is not in the table,

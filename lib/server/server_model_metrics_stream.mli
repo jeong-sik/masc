@@ -1,5 +1,5 @@
-(** Direct model-metric snapshots shared by REST and mounted native queries.
-    REST reads and open streams share a bounded [(base_path, window_minutes)]
+(** Direct model-metric snapshots of [Query.modelsMetrics] and the mounted
+    stream. Reads and open streams share a bounded [(base_path, window_minutes)]
     LRU of {!Model_inference_metrics_kept.t} cursors so subsequent queries fold
     only newly appended rows. Each stream still owns its immutable query, typed
     source subscription and semantic deadline, and retains no background fiber
@@ -53,31 +53,7 @@ val models_metrics_view :
   (Model_inference_metrics.aggregate, string) result
 (** The aggregate [Query.modelsMetrics] reads, for the bounds {!request_of_ints}
     accepts. It runs on the executor pool through the shared retained-row
-    cursor. Unlike the REST route it registers no 24h cost deadline: that
-    belongs to the response writer. *)
-
-type rest_snapshot
-
-val read_workspace_rest_snapshot :
-  scope:Masc.Mcp_server.workspace_scope -> request:request -> now:float ->
-  (rest_snapshot, string) result
-(** Read through the shared single-flight cursor. A complete 24h snapshot
-    carries its known expiry and captured workspace scope to the response
-    writer. *)
-
-val read_workspace_rest_snapshot_now :
-  scope:Masc.Mcp_server.workspace_scope -> request:request ->
-  (rest_snapshot, string) result
-(** Live-clock counterpart to {!read_workspace_rest_snapshot}. Coalesces with
-    concurrent live model-metrics and runtime-metrics readers before entering
-    the executor pool. *)
-
-val respond_workspace_rest_snapshot :
-  state:Masc.Mcp_server.server_state -> now:(unit -> float) ->
-  respond:(Yojson.Safe.t -> Http_reqd.acceptance) -> rest_snapshot -> unit
-(** Pass the snapshot to [respond]. Once the response writer accepts it,
-    register the expiry on its workspace. A response accepted after the warmer
-    sampled past its expiry gets a workspace [Model_metrics] notice. *)
+    cursor. *)
 
 type cost_24h_observation =
   { cost_usd : float option

@@ -310,9 +310,9 @@ let test_field_permissions_and_denied_callers () =
     "broadcast-only worker allowed Query.keepers" []
     (error_messages
        (exec_ok ~config ~caller:broadcast_only_worker "{ keepers { total } }"));
-  (* Query.keeperTurns requires CanReadState (matching REST /api/v1/keepers/turns):
-     broadcast-only narrowed workers and Players are refused; read-only callers
-     are admitted when reads_keeper is supplied. *)
+  (* Query.keeperTurns requires CanReadState: broadcast-only narrowed workers
+     and Players are refused; read-only callers are admitted when reads_keeper
+     is supplied. *)
   List.iter
     (fun (label, caller) ->
       check_forbidden (label ^ " denied Query.keeperTurns")

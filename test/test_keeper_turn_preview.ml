@@ -2,8 +2,8 @@ open Masc
 
 (* The live-glance plane behind the Answering overlay's preview panel.
    Pins the UTF-8 tail cut, the blank-text guard, that a tool note
-   never erases the last visible words, and that the tail the turns route
-   serves is redacted across delta boundaries. *)
+   never erases the last visible words, and that the tail readers
+   are served is redacted across delta boundaries. *)
 
 (* No server runs here, so nothing is sent for this workspace. *)
 let preview_base_path = "keeper-turn-preview-test"
@@ -359,7 +359,7 @@ let test_a_rejected_tool_never_runs_and_overlapping_tools_stay_open () =
 
 (* Two Codex [item/agentMessage/delta] chunks that each carry half of a
    secret. Neither half is an exact value, so a tail built from the raw deltas
-   served the secret to every surface that polls the turns route. *)
+   served the secret to every surface that reads the turn. *)
 let test_secret_split_across_deltas_never_reaches_the_tail () =
   let keeper_name = "split-secret-preview" in
   let secret = "preview-split-secret-9931" in
@@ -629,9 +629,13 @@ let test_preparation_error_exception_and_cancellation_keep_their_outcomes () =
         Ok ())))
       (fun () -> Eio.Promise.await entered);
     Alcotest.(check string) "cancelled operation leaves a settled cancellation" "cancelled" (state ());
-    let json = Preview.to_json ~include_preparation_timeline:true (Option.get (Preview.current ~keeper_name:name)) in
-    let outcomes = Preview.preparation_spans
-        (Option.get (Preview.current ~keeper_name:name)).preparation_timeline
+    let current = Option.get (Preview.current ~keeper_name:name) in
+    let json = Preview.to_json current in
+    let written =
+      Yojson.Safe.to_string
+        (`List [ json; Preview.preparation_timeline_to_json current.preparation_timeline ])
+    in
+    let outcomes = Preview.preparation_spans current.preparation_timeline
       |> List.map (fun (span : Preview.preparation_span) -> match span.preparation.state with
           | Preparation_active -> None | Preparation_finished {outcome;_} -> Some outcome) in
     Alcotest.(check bool) "history retains rejection, exception and cancellation separately" true
@@ -639,8 +643,7 @@ let test_preparation_error_exception_and_cancellation_keep_their_outcomes () =
     Alcotest.(check bool) "pre-context identity stays unknown" true
       (Yojson.Safe.Util.(json |> member "preparation" |> member "turn_ref") = `Null);
     Alcotest.(check bool) "exception and refusal text are not emitted as preparation metadata" false
-      (contains (Yojson.Safe.to_string json) "private preparation failure"
-       || contains (Yojson.Safe.to_string json) "original refusal"))
+      (contains written "private preparation failure" || contains written "original refusal"))
 ;;
 
 let test_parallel_preparation_lineage_and_actual_wire () =
@@ -671,13 +674,10 @@ let test_parallel_preparation_lineage_and_actual_wire () =
            && match span.preparation.state with Preparation_finished _ -> true | Preparation_active -> false)
            [parent;a;b])
      | _ -> Alcotest.fail "parallel scope history is incomplete");
-    Alcotest.(check bool) "ordinary turns polling does not serialize unselected history" true
-      (Yojson.Safe.Util.member "preparation_timeline" (Preview.to_json current) = `Null);
-    let payload = Preview.to_json ~include_preparation_timeline:true current in
-    let raw = Yojson.Safe.Util.member "preparation_timeline" payload in
+    let raw = Preview.preparation_timeline_to_json current.preparation_timeline in
     (match Preview.preparation_timeline_of_json raw with
      | Ok decoded_timeline ->
-       Alcotest.(check bool) "actual turns wire retains all exact observation records" true
+       Alcotest.(check bool) "the timeline codec retains all exact observation records" true
          (Preview.preparation_spans decoded_timeline
           = Preview.preparation_spans current.preparation_timeline)
      | Error detail -> Alcotest.fail detail);

@@ -832,7 +832,7 @@ type live_ctx = {
      [Keeper.activeTurn] read. *)
   keeper_turn_census :
     Workspace.config ->
-    (Server_keeper_waiting_inventory.turns_waiting_typed, string) result;
+    (Server_keeper_waiting_inventory.turns_waiting, string) result;
   (* The Board reader of the caller: which posts the caller may read. [None]
      when the entry point did not supply one; a field that reads the Board
      then fails instead of reading it as anyone. *)
@@ -7673,8 +7673,7 @@ let visible_keeper_tool_approval_modes (live : live_ctx) =
         }
 
 (* A hearth is a Board topic; the count is the posts of it the caller may read.
-   The REST route answered a Service or a Player with 403, so the read keeps
-   that refusal, and a caller without a Board reader gets an error instead of
+   A Service or a Player is refused, and a caller without a Board reader gets an error instead of
    the Board read as anyone. *)
 let board_hearth_typ =
   Schema.obj "BoardHearth"
@@ -13807,8 +13806,7 @@ let tui_preferences_typ =
 
 (* The month the TUI Keepers and Runtime screens total per Keeper: turns,
    spend, tool calls, and the fleet row. The month is the server's current
-   UTC month. The roster flag the REST route adds per row is not part of
-   this type; the TUI does not read it. *)
+   UTC month. *)
 let keeper_efficiency_window_kind_name = function
   | Keeper_efficiency.Month_mtd -> "MONTH_MTD"
   | Keeper_efficiency.Month_complete -> "MONTH_COMPLETE"
@@ -13965,11 +13963,9 @@ let keeper_efficiency_month_typ =
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.keepers)
       ]
 
-(* The cost window [GET /api/v1/dashboard/keeper-costs] answers: one row per
-   Keeper with the token, cache, latency and cost summaries and how many
-   samples reported, gave null, or could not be read. A sum or percentile is
-   null when no sample in the window reported it. The per-row read state and
-   reconciliation note remain REST-only. *)
+(* The cost window: one row per Keeper with the token, cache, latency and cost
+   summaries and how many samples reported, gave null, or could not be read. A
+   sum or percentile is null when no sample in the window reported it. *)
 let keeper_cost_sample_counts_typ =
   Schema.obj "KeeperCostSampleCounts"
     ~fields:
@@ -14060,10 +14056,10 @@ let keeper_cost_row_typ =
 let tool_series_types = Graphql_tool_series.make ()
 
 (* The per-model inference metrics as [Model_inference_metrics.aggregate] holds
-   them. Only the fields the TUI Models view reads are listed; the dashboard
-   reads the REST body, which carries the rest. A model is named by its public
-   runtime-lane label, as the REST body names it: the concrete model identifier
-   stays internal. The buckets and the cached-input pair are the types
+   them. Only the fields a client reads are listed; the stream
+   [GET /api/v1/models/metrics/stream] sends the whole aggregate. A model is
+   named by its public runtime-lane label, as the stream names it: the concrete
+   model identifier stays internal. The buckets and the cached-input pair are the types
    [Query.runtimeMetrics] already answers. *)
 let models_metrics_model_typ =
   Schema.obj "ModelsMetricsModel"
@@ -14251,8 +14247,7 @@ let keeper_gateway_spend_window_typ =
       ]
 
 (* The runtime reachability probe as [Runtime_probe_view] holds it. Only the
-   fields a client reads are listed here; the view carries the rest for the
-   REST body. [force] on the query asks for a new probe and never waits for it. *)
+   fields a client reads are listed here. [force] on the query asks for a new probe and never waits for it. *)
 let runtime_probe_status_name = function
   | Runtime_probe_view.Healthy -> "OK"
   | Runtime_probe_view.Idle -> "IDLE"
@@ -16448,9 +16443,9 @@ let execution =
           | Error msg -> Error msg
           | Ok _live ->
               (* Reads the runtime snapshot, the quota cells and the usage
-                 table held in memory, as the REST route does. No file is
-                 read. Each program of a client is looked for once, by its
-                 path, so this does not go to the I/O pool. *)
+                 table held in memory. No file is read. Each program of a
+                 client is looked for once, by its path, so this does not go
+                 to the I/O pool. *)
               let view = Runtime_accounts_view.load ~now:(Time_compat.now ()) in
               Ok
                 (List.map
@@ -16569,7 +16564,7 @@ let execution =
           | Ok _live ->
               (* A reading of a connector with rows reads the binding store
                  and the audit tail, so it runs on the I/O pool. The order is
-                 the registry's, as on the REST route. *)
+                 the registry's. *)
               Ok
                 (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                    (fun () ->

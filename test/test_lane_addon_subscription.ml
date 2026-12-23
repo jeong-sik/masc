@@ -430,8 +430,10 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
       (foreign.lane_updates = Ok (`List []));
     check bool "discovery does not acknowledge the pending original receipt" true
       (receipt (call config "researcher" (args "read") |> ok) = first_receipt);
-    let payload = P.to_json ~include_preparation_timeline:true (current ()) in
-    (match P.preparation_timeline_of_json (Yojson.Safe.Util.member "preparation_timeline" payload) with
+    (match
+       P.preparation_timeline_of_json
+         (P.preparation_timeline_to_json (current ()).preparation_timeline)
+     with
      | Ok decoded_timeline ->
        check bool "all source phases round-trip through preparation_timeline codec" true
          (P.preparation_spans decoded_timeline

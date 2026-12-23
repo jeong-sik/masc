@@ -752,10 +752,9 @@ type submit_mode =
     [operation_id], an operation this client submitted. The server resolves
     that id against its operation store and cuts it only while it is the one
     running. [Steer_autonomous_turn] cuts the autonomous turn the Owner
-    published with [interrupt_token] in [GET /api/v1/keepers/turns]. The
-    Owner cuts it only while that token still names its running turn, and then
-    gives the next slot to the chat queue, where this message keeps its queue
-    position. Neither form names a chat request another client sent. *)
+    published with [interrupt_token] in [Query.keeperTurns]. The Owner cuts it
+    only while that token still names its running turn, and then gives the
+    next slot to the chat queue, where this message keeps its queue position. Neither form names a chat request another client sent. *)
 
 type chat_attachment = Wire_attachment.t
 

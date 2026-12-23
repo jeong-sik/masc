@@ -73,7 +73,6 @@ let install ~state ~sw ~clock =
             with
             timeout_s = read_timeout_s
           ; change_read_spacing_s
-          ; live_deadline = Some (fun () -> Mcp_server.observe_model_metrics_24h_deadline scope)
           }
         ~compute:(read config clock)
         ~next_deadline:(fun (_, obs) -> next_deadline ~now:(Eio.Time.now clock) obs)
@@ -86,12 +85,11 @@ let install ~state ~sw ~clock =
             (* The read must have sampled the window at or past the previous
                edge. A read that finished past it may still include the old
                row. *)
-            let previous_warmer_deadline =
+            let passed_an_edge =
               Option.bind previous (fun prev -> prev.next_change_at)
+              |> Option.exists (fun edge -> edge <= observed_at)
             in
-            if Mcp_server.settle_model_metrics_24h_deadlines scope
-                 ~now:observed_at ~previous_warmer_deadline
-            then announce `Model_metrics)))
+            if passed_an_edge then announce `Model_metrics)))
 ;;
 
 module For_testing = struct

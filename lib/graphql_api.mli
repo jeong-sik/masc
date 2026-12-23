@@ -240,7 +240,7 @@ val handle_query :
   ?reads_keeper:(string -> bool) ->
   ?keeper_turn_census:
     (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
+     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -345,7 +345,7 @@ val handle_query_http :
   ?reads_keeper:(string -> bool) ->
   ?keeper_turn_census:
     (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
+     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -386,7 +386,7 @@ val handle_request_http :
   ?reads_keeper:(string -> bool) ->
   ?keeper_turn_census:
     (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
+     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->
@@ -418,7 +418,7 @@ val handle_request :
   ?reads_keeper:(string -> bool) ->
   ?keeper_turn_census:
     (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting_typed, string) result) ->
+     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
   ?authz_state:Authz_state.t ->

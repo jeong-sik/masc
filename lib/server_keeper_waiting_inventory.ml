@@ -1746,25 +1746,10 @@ let keeper_json_by_name_snapshot snapshot =
     snapshot.per_keeper
 ;;
 
-(* The turns route's waiting for one Keeper: what the TUI's Keeper list and
-   acting pane draw, and nothing a read's own clock moves. The rows collapse to
-   the first row of each (source, wake producer) pair, in inventory order, and
-   [sources] keeps every row's count. Hundreds of pending queue events are one
-   head and one count, so the body grows with the kinds of waiting, not with
-   the queue. [queue_residence] and [current_execution] count from the read's
-   own clock, so they stay on the dashboard projection. *)
-let waiting_head_json (row : waiting_row) =
-  `Assoc
-    [ "source", `String (source_to_string row.source)
-    ; "waiting_on", `String row.waiting_on
-    ; "what", `String row.what
-    ; "wake_producer", `String (wake_producer_to_string row.wake_producer)
-    ; "since", Json_util.float_opt_to_json row.since
-    ; "due_at", Json_util.float_opt_to_json row.due_at
-    ; "next_action", `String (next_action_to_string row.next_action)
-    ]
-;;
-
+(* What a Keeper list draws of one Keeper's waiting: the first row of each
+   (source, wake producer) pair, in inventory order. [sources] keeps every
+   row's count, so hundreds of pending queue events are one head and one count,
+   and the answer grows with the kinds of waiting, not with the queue. *)
 let waiting_heads rows =
   List.fold_left
     (fun heads row ->
@@ -1789,9 +1774,9 @@ type keeper_turn_waiting =
   ; waiting_heads : waiting_row list
   }
 
-type turns_waiting_typed =
-  | Typed_waiting_by_name of (string * keeper_turn_waiting) list
-  | Typed_waiting_unavailable of
+type turns_waiting =
+  | Waiting_by_name of (string * keeper_turn_waiting) list
+  | Waiting_unavailable of
       { keeper_names : string list
       ; errors : waiting_row list
       }
@@ -1808,31 +1793,7 @@ let keeper_turn_waiting_of_rows keeper_name ~busy (rows : waiting_row list) =
   }
 ;;
 
-let keeper_turns_json_of_waiting (w : keeper_turn_waiting) =
-  `Assoc
-    [ "keeper_name", `String w.keeper_name
-    ; "state", `String (keeper_state_to_string w.state)
-    ; "waiting_count", `Int w.waiting_count
-    ; "state_holding_count", `Int w.state_holding_count
-    ; "sources", `Assoc (List.map (fun (s, c) -> s, `Int c) w.sources)
-    ; "since", Json_util.float_opt_to_json w.since
-    ; "due_at", Json_util.float_opt_to_json w.due_at
-    ; "waiting_heads", `List (List.map waiting_head_json w.waiting_heads)
-    ]
-;;
-
-let keeper_turns_json keeper_name ~busy rows =
-  keeper_turns_json_of_waiting (keeper_turn_waiting_of_rows keeper_name ~busy rows)
-;;
-
-type turns_waiting =
-  | Waiting_by_name of (string * Yojson.Safe.t) list
-  | Waiting_unavailable of
-      { keeper_names : string list
-      ; errors : Yojson.Safe.t list
-      }
-
-let turns_waiting_typed_of_snapshot snapshot =
+let turns_waiting_of_snapshot snapshot =
   let fleet_read_errors =
     List.filter
       (fun row -> row.source = Read_error || row.source = Observation_unavailable)
@@ -1852,19 +1813,19 @@ let turns_waiting_typed_of_snapshot snapshot =
   in
   match fleet_read_errors @ recovery_errors with
   | [] ->
-    Typed_waiting_by_name
+    Waiting_by_name
       (List.map
          (fun (keeper_name, busy, _queue_residence, rows) ->
            keeper_name, keeper_turn_waiting_of_rows keeper_name ~busy rows)
          snapshot.per_keeper)
   | errors ->
-    Typed_waiting_unavailable { keeper_names = snapshot.keeper_names; errors }
+    Waiting_unavailable { keeper_names = snapshot.keeper_names; errors }
 ;;
 
 (* The same ordered census supplies both the membership of the response
    and every waiting row. A failed census cannot establish membership,
    even when the other sources can be read. *)
-let keeper_turns_by_name config =
+let read_keeper_turns config =
   match Keeper_meta_store.keeper_names_result config with
   | Error _ as error -> error
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -1876,20 +1837,20 @@ let keeper_turns_by_name config =
         ~read_pending:Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
         config
     in
-    Ok (turns_waiting_typed_of_snapshot snapshot)
+    Ok (turns_waiting_of_snapshot snapshot)
 ;;
 
-let keeper_turns_json_by_name config =
-  match keeper_turns_by_name config with
-  | Error _ as error -> error
-  | Ok (Typed_waiting_by_name rows) ->
-    Ok
-      (Waiting_by_name
-         (List.map (fun (name, w) -> name, keeper_turns_json_of_waiting w) rows))
-  | Ok (Typed_waiting_unavailable { keeper_names; errors }) ->
-    Ok
-      (Waiting_unavailable
-         { keeper_names; errors = List.map waiting_row_json errors })
+(* One notice makes every open screen ask again at once. Reads that overlap
+   share one scan. A read that arrives after a scan has started waits for the
+   next, so no answer is older than its question. *)
+let turn_reads : (string, (turns_waiting, string) result) Single_flight.t =
+  Single_flight.create ()
+;;
+
+let keeper_turns_by_name (config : Workspace.config) =
+  Single_flight.run turn_reads ~key:config.base_path
+    ~submit:(Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__)
+    (fun () -> read_keeper_turns config)
 ;;
 
 (* What the dashboard read and the typed read both report from one snapshot:
@@ -2183,5 +2144,5 @@ module For_testing = struct
 
   let rows_for_queue_snapshot = rows_for_queue_snapshot
 
-  let keeper_turns_json = keeper_turns_json
+  let keeper_turn_waiting = keeper_turn_waiting_of_rows
 end

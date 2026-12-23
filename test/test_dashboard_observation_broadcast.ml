@@ -45,7 +45,7 @@ let subscribe ~sw callback =
 ;;
 
 let test_actual_leaf_commit_visible_on_notice () =
-  let module Api = Server_dashboard_http_agent_api in
+  let module Api = Server_tool_series_read in
   with_workspace (fun env state ->
     let config = Mcp_server.workspace_config state in
     let tool_name = "isolated-observed-tool" in

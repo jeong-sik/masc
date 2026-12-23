@@ -1,7 +1,7 @@
 /**
  * Test helper for mocking Relay `KeepersApiRosterQuery`, `PulseDataKeepersQuery`,
- * `KeeperRosterNamesQuery`, and `KeepersApiTurnsQuery` responses from REST-shaped
- * `/api/v1/gate/keepers` and `/api/v1/keepers/turns` test fixtures.
+ * `KeeperRosterNamesQuery`, and `KeepersApiTurnsQuery` responses from snake_case
+ * roster and turns test fixtures.
  */
 import { isRecord } from '../lib/type-guards'
 import { parseGraphqlRequest } from './graphql-request'

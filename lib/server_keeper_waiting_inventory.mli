@@ -25,28 +25,6 @@ val dashboard_json_for_keeper :
 (** The same typed projection narrowed to one keeper for latency-sensitive
     detail surfaces. It does not overwrite fleet-wide waiting metrics. *)
 
-type turns_waiting =
-  | Waiting_by_name of (string * Yojson.Safe.t) list
-  | Waiting_unavailable of
-      { keeper_names : string list
-      ; errors : Yojson.Safe.t list
-      }
-
-val keeper_turns_json_by_name : Workspace.config -> (turns_waiting, string) result
-(** Use one name census for [GET /api/v1/keepers/turns]. Both cases keep
-    [String.compare] order. [Error] means membership could not be read.
-    [Waiting_by_name] carries [keeper_name], [state], [waiting_count]
-    (all rows), [state_holding_count] (rows that contribute to Keeper state),
-    [sources] (rows per source), [since], [due_at] and
-    [waiting_heads]: the first row of each (source, wake producer) pair in
-    inventory order, without [detail]. It carries no value counted from the
-    read's clock, so an unchanged inventory serializes to the same bytes.
-    [dashboard_json] keeps every row and its detail.
-    If a fleet-scoped source is unreadable, its deadline observer is
-    unavailable, or the schedule ledger is observed only through its recovery
-    mirror, [Waiting_unavailable] keeps the same names alongside public
-    error rows. Per-Keeper errors remain in the affected projection. *)
-
 type waiting_source =
   | Event_queue_pending
   | Chat_operation_queued
@@ -158,17 +136,28 @@ type keeper_turn_waiting =
   ; waiting_heads : waiting_row list
   }
 
-type turns_waiting_typed =
-  | Typed_waiting_by_name of (string * keeper_turn_waiting) list
-  | Typed_waiting_unavailable of
+(** [waiting_count] counts every row, [state_holding_count] the rows that
+    contribute to [state], [sources] the rows of each source. [waiting_heads]
+    is the first row of each (source, wake producer) pair in inventory
+    order. No field counts from the read's clock. *)
+
+type turns_waiting =
+  | Waiting_by_name of (string * keeper_turn_waiting) list
+  | Waiting_unavailable of
       { keeper_names : string list
       ; errors : waiting_row list
       }
+      (** A source every Keeper shares is unreadable, its deadline observer is
+          unavailable, or the schedule ledger is observed only through its
+          recovery mirror. Errors of one Keeper stay in that Keeper's rows. *)
 
 val keeper_turns_by_name :
-  Workspace.config -> (turns_waiting_typed, string) result
-(** Typed counterpart of {!keeper_turns_json_by_name}, sharing the exact same
-    single name census, fleet-error check, and waiting-head collapse. *)
+  Workspace.config -> (turns_waiting, string) result
+(** Every Keeper's waiting from one name census, in [String.compare] order.
+    [Error] means the census itself could not be read. The scan runs on the
+    domain pool, and calls that overlap share it: a call that arrives before
+    the scan starts takes its answer, and one that arrives later waits for the
+    next scan. Call it from the request's fiber, not from a pool worker. *)
 
 type keeper_summary =
   { keeper_count : int
@@ -223,6 +212,7 @@ module For_testing : sig
     Keeper_event_queue_state.pending_selection list ->
     waiting_row list
 
-  (** One Keeper's row of [keeper_turns_json_by_name]. *)
-  val keeper_turns_json : string -> busy:bool -> waiting_row list -> Yojson.Safe.t
+  (** One Keeper's row of [keeper_turns_by_name]. *)
+  val keeper_turn_waiting :
+    string -> busy:bool -> waiting_row list -> keeper_turn_waiting
 end

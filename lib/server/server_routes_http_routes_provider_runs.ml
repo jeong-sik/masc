@@ -1,41 +1,4 @@
-
-open Server_utils
-
 module Http = Http_server_eio
-
-exception Keeper_cost_inventory_unavailable of string
-
-let is_standard_keeper_costs_window = function
-  | 30 | 60 | 360 | 1440 -> true
-  | _ -> false
-
-let compute_keeper_costs_json ~config ~window =
-  match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:window with
-  | Ok costs -> Keeper_cost_view.to_json costs
-  | Error detail -> raise (Keeper_cost_inventory_unavailable detail)
-
-let serve_keeper_costs ~(config : Workspace.config) ~window req reqd =
-  let compute () = compute_keeper_costs_json ~config ~window in
-  try
-    if is_standard_keeper_costs_window window then
-      let key =
-        Server_keeper_cost_broadcast.cache_key ~base_path:config.base_path
-          ~window_minutes:window in
-      let payload = Dashboard_cache.get_or_compute_payload
-        ~preparation:Dashboard_cache.Http_encodings
-        key ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s
-        (Pool_work.io ~name:__FUNCTION__ compute) in
-      Server_cached_read_http.respond ~request:req reqd payload
-    else
-      let json = compute () in
-      let prepared = Executor_pool_ref.submit_or_inline ~name:__FUNCTION__
-        (fun () -> Server_cached_read_http.prepare_json json) in
-      Server_cached_read_http.respond_prepared ~request:req reqd prepared
-  with Keeper_cost_inventory_unavailable detail ->
-    Log.Keeper.warn "dashboard keeper costs: inventory unread: %s" detail;
-    Http.Response.json_value ~status:`Service_unavailable ~compress:false
-      ~extra_headers:[ "cache-control", "no-store" ] ~request:req
-      (`Assoc [ "ok", `Bool false; "error", `String "Keeper inventory is unavailable" ]) reqd
 
 module Sample = Runtime_token_sample
 module Receipt = Runtime_sample_receipt
@@ -141,34 +104,3 @@ let add_routes ~sw router =
          let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/models/metrics" (fun state req reqd ->
-         match Server_model_metrics_stream.request req with
-         | Error detail -> Http.Response.json_value ~status:`Bad_request
-             (`Assoc ["error", `String detail]) reqd
-         | Ok request ->
-         let scope = Mcp_server.workspace_scope state in
-         let result =
-           Server_model_metrics_stream.read_workspace_rest_snapshot_now ~scope ~request
-         in
-         match result with
-         | Ok snapshot ->
-           Server_model_metrics_stream.respond_workspace_rest_snapshot ~state ~now:Time_compat.now
-             ~respond:(fun json ->
-               let response, body = Http.Response.prepare_json ~compress:true ~request:req
-                   ~extra_headers:(Http.Response.scoped_headers ()) (Yojson.Safe.to_string json) in
-               Http_reqd.try_respond_with_string reqd response body)
-             snapshot
-         | Error detail -> Http.Response.json_value ~status:`Service_unavailable ~request:req
-             (`Assoc ["error", `String detail]) reqd
-       )
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-costs" (fun state req reqd ->
-         match
-           Dashboard_http_keeper_feeds.keeper_costs_window_of_query
-             (query_param req "window")
-         with
-         | Error message ->
-             Http.Response.json_value ~status:`Bad_request ~request:req
-               (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
-               reqd
-         | Ok window ->
-             serve_keeper_costs ~config:(Mcp_server.workspace_config state) ~window req reqd)

@@ -236,10 +236,10 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
   result
 ;;
 
-let read_cached_snapshot_now ~name ?fallback ~base_path ~(request : request) () =
+let read_cached_snapshot_now ~name ~fallback ~base_path ~(request : request) () =
   let shared =
     Model_inference_metrics_kept.refresh_shared_now
-      ~name ?fallback ~base_path ~window_minutes:request.window_minutes ()
+      ~name ~fallback ~base_path ~window_minutes:request.window_minutes ()
   in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let kept = shared.Model_inference_metrics_kept.kept in
@@ -252,11 +252,8 @@ let read_cached_snapshot_now ~name ?fallback ~base_path ~(request : request) () 
   observed_at, kept, result
 ;;
 
-(* The value [Query.modelsMetrics] reads: the aggregate behind
-   GET /api/v1/models/metrics, read through the same shared single-flight
-   retained-row cursor. It arms no 24 h cost deadline: that registration
-   belongs to the response writer of the REST route, and a GraphQL answer
-   has none. *)
+(* The value [Query.modelsMetrics] reads, through the shared single-flight
+   retained-row cursor. *)
 let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
   match request_of_ints ~window_minutes ~bucket_minutes with
   | Error detail -> Error detail
@@ -279,48 +276,6 @@ let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
     if request.window_minutes = cost_24h_window_minutes && succeeded
     then Cost_24h_cache.store ~base_path ~now:observed_at cost_usd;
     Result.map (fun (aggregate, _, _, _) -> aggregate) result
-;;
-
-type rest_snapshot =
-  { response_json : Yojson.Safe.t
-  ; expiry_24h : (Mcp_server.workspace_scope * float) option
-  }
-
-let rest_snapshot_of_snapshot ~(scope : Mcp_server.workspace_scope) ~(request : request) snapshot =
-  let expiry_24h =
-    match snapshot.retry_read, snapshot.next_change_at with
-    | false, Some at when request.window_minutes = cost_24h_window_minutes ->
-      Some (scope, at)
-    | false, Some _ | false, None | true, (Some _ | None) -> None
-  in
-  { response_json = snapshot.json; expiry_24h }
-;;
-
-let read_workspace_rest_snapshot ~(scope : Mcp_server.workspace_scope) ~request ~now =
-  read_cached_snapshot ~base_path:scope.config.base_path ~request ~now
-  |> Result.map (rest_snapshot_of_snapshot ~scope ~request)
-;;
-
-let read_workspace_rest_snapshot_now ~(scope : Mcp_server.workspace_scope) ~request =
-  let _observed_at, _kept, result =
-    read_cached_snapshot_now ~name:__FUNCTION__ ~base_path:scope.config.base_path ~request ()
-  in
-  Result.map (rest_snapshot_of_snapshot ~scope ~request) result
-;;
-
-let respond_workspace_rest_snapshot ~state ~now ~respond snapshot =
-  let is_current (scope : Mcp_server.workspace_scope) =
-    Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
-  in
-  match respond snapshot.response_json, snapshot.expiry_24h with
-  | Http_reqd.Accepted_by_writer, Some (scope, at) when is_current scope ->
-    let admitted_at = now () in
-    (match Mcp_server.remember_model_metrics_24h_deadline scope ~at ~admitted_at with
-     | Awaiting_warmer -> ()
-     | Warmer_sampled_past_expiry ->
-       if is_current scope then
-         Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Model_metrics)
-  | Accepted_by_writer, (None | Some _) | Rejected_by_writer, (None | Some _) -> ()
 ;;
 
 type cost_24h_observation =

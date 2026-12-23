@@ -59,12 +59,12 @@ type keeper_month = {
 (** Month totals for one Keeper. [input_tokens] is the resolved spend's
     reported input total (cache-inclusive, as the runtime reported it);
     [cache_read_tokens], [cache_creation_tokens], and [cache_hit_pct] stay
-    [None] (serialized as [null]) whenever no resolved row reported cache
-    telemetry. The JSON projection also carries the paired read/input totals
-    used by [cache_hit_pct], so consumers aggregate those totals rather than
-    averaging percentages. [cost_usd] sums reported amounts, and
-    [cost_complete] is false when any resolved row lacks an authoritative
-    cost observation; partial or unpriced spend is not a complete total. *)
+    [None] whenever no resolved row reported cache telemetry. The paired
+    read/input totals behind [cache_hit_pct] are here so readers aggregate
+    those totals rather than averaging percentages. [cost_usd] sums reported
+    amounts, and [cost_complete] is false when any resolved row lacks an
+    authoritative cost observation; partial or unpriced spend is not a
+    complete total. *)
 
 type fleet = {
   turns_total : int;
@@ -85,10 +85,7 @@ type window_kind =
   | Month_complete
 [@@deriving enumerate]
 (** Whether a month view spans the current in-progress UTC calendar month
-    ([Month_mtd], serialized as ["month_mtd"]) or a completed past month
-    ([Month_complete], serialized as ["month_complete"]). *)
-
-val window_kind_to_string : window_kind -> string
+    ([Month_mtd]) or a completed past month ([Month_complete]). *)
 
 type month_view = {
   month : string;  (** ["YYYY-MM"], as requested. *)
@@ -100,15 +97,14 @@ type month_view = {
 
 val window_kind_of_view : month_view -> window_kind
 (** Whether the view spans the in-progress month or a completed one, judged
-    at the view's own [generated_at], as [month_view_to_json] writes it. *)
+    at the view's own [generated_at]. *)
 
 val valid_month : string -> bool
 (** Whether a string has the ["YYYY-MM"] calendar month shape ([01..12]). *)
 
 val month_of_unix_time : float -> string
-(** The UTC calendar month of a Unix time, as ["YYYY-MM"]. The REST route
-    answers this month of the server's clock when no month is asked, and the
-    GraphQL field always does. *)
+(** The UTC calendar month of a Unix time, as ["YYYY-MM"].
+    [Query.keeperEfficiency] answers this month of the server's clock. *)
 
 val read_month : masc_root:string -> month:string -> (month_view, string) result
 (** Aggregate the requested month, reusing and updating the boundary cache.
@@ -118,18 +114,6 @@ val read_month : masc_root:string -> month:string -> (month_view, string) result
     Calls take turns. A call from an Eio fiber waits for its turn as a fiber,
     so the other fibers of its domain keep running; a call from outside Eio
     blocks its thread. *)
-
-val month_view_to_json :
-  ?registered_keepers:string list ->
-  ?active_only:bool ->
-  month_view ->
-  Yojson.Safe.t
-(** The wire/cache projection of a month view. The response schema is
-    ["masc.keeper-efficiency/v1"]; the TUI decoder consumes the same shape.
-    When [registered_keepers] is provided, each keeper row carries
-    [registered : bool] (whether it is in the active roster vs historical/retired);
-    when [active_only] is [true] alongside [registered_keepers], unregistered
-    rows are filtered out and [fleet] is recomputed over active rows. *)
 
 module Gateway_spend : sig
   type row =

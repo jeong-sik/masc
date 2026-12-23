@@ -102,7 +102,7 @@
   masc.rocq_registry
   masc.dashboard_rocq
   masc.run_registry_core
-;; GET /api/v1/tool-metrics/series reads the series from the store directly;
+;; Query.toolSeries and its stream read the series from the store directly;
   ;; dune does not re-export it through the masc dep.
   masc.tool_metrics_store
   masc.masc_tool_surface

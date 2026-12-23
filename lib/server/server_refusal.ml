@@ -249,9 +249,6 @@ module Code = struct
   [@@deriving enumerate]
 
   type keeper_read =
-    | Keeper_efficiency_invalid_month
-    | Keeper_efficiency_invalid_active_only
-    | Keeper_efficiency_unavailable
     | Tool_call_store_unavailable
     | Tool_call_not_found
     | Tool_call_ambiguous
@@ -575,9 +572,6 @@ module Code = struct
     | Server_unavailable -> "server_unavailable"
 
   let keeper_read_to_string = function
-    | Keeper_efficiency_invalid_month -> "keeper_efficiency_invalid_month"
-    | Keeper_efficiency_invalid_active_only -> "keeper_efficiency_invalid_active_only"
-    | Keeper_efficiency_unavailable -> "keeper_efficiency_unavailable"
     | Tool_call_store_unavailable -> "tool_call_store_unavailable"
     | Tool_call_not_found -> "tool_call_not_found"
     | Tool_call_ambiguous -> "tool_call_ambiguous"
@@ -876,8 +870,6 @@ module Code = struct
     | Silent -> `Gateway_timeout
 
   let keeper_read_default_status : keeper_read -> Httpun.Status.t = function
-    | Keeper_efficiency_invalid_month
-    | Keeper_efficiency_invalid_active_only
     | Invalid_execution_id
     | Invalid_execution_query
     | Invalid_execution_ids
@@ -885,7 +877,6 @@ module Code = struct
     | Invalid_activity_window -> `Bad_request
     | Tool_call_not_found | Turn_record_not_found -> `Not_found
     | Tool_call_ambiguous -> `Conflict
-    | Keeper_efficiency_unavailable
     | Tool_call_store_unavailable
     | Turn_record_unavailable
     | Keeper_event_queue_audit_unavailable

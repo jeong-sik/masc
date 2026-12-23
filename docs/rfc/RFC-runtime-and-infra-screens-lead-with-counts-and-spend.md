@@ -32,7 +32,7 @@ related: ["quotas-says-who-works-what-is-usable-and-when-limits-free"]
 | attempt 행 | 턴 읽기가 아닌 읽기. 장부의 `resolved_attempt_delta` 행 |
 | 장부 행이 없는 턴 | 턴 행이 장부에 닿지 못한 decision. 다음 실행이 그 턴의 읽기를 attempt 행으로 정산한다 |
 | 런타임별 기록 | `GET /api/v1/runtime/metrics`. Quotas 탭의 24시간 목록이 읽는다 |
-| 모델별 기록 | `GET /api/v1/models/metrics`. Efficiency 탭이 읽는다 |
+| 모델별 기록 | `Query.modelsMetrics` 와 `GET /api/v1/models/metrics/stream`. Efficiency 탭이 읽는다 |
 | 창 | 제공사가 한도를 재는 시간 구간(5시간, 7일 같은 것). 사용 % 와 리셋 시각만 알려 준다 |
 
 ## 0. 요약

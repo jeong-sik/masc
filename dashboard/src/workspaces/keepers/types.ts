@@ -193,7 +193,7 @@ export interface KeeperWaitingHead {
   readonly due_at: string | null
 }
 
-/** A Keeper's waiting (server `keeper_turns_json`). */
+/** A Keeper's waiting (`Query.keeperTurns`). */
 export interface KeeperWaitingSummary {
   readonly state: 'idle' | 'busy' | 'waiting' | 'deferred'
   readonly count: number

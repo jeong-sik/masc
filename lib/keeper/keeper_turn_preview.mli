@@ -1,6 +1,6 @@
 (** Ephemeral activity for the running Keeper turn. Created at Task entry or
-    standalone agent entry;
-    the turns route reads only the writer bound to its actual Owner slot.
+    standalone agent entry. [Query.keeperTurns] and the preview events read
+    only the writer bound to its actual Owner slot.
     Provider attempts, stream events, and tool hooks write this projection. *)
 
 type activity = Preparing | Awaiting_response | Receiving_response | Tool_observed | Failed
@@ -254,15 +254,13 @@ val note_stream : writer:writer option -> now:float -> Agent_core.Types.sse_even
     stop changes nothing but the last observed tool. *)
 val status_text : t -> string
 
-val to_json : ?include_preparation_timeline:bool -> t -> Yojson.Safe.t
-(** The actual turns-route preview payload, including released-source position
+val to_json : t -> Yojson.Safe.t
+(** The preview the observer stream carries, including released-source position
     and [open_activities]. [runtime_id] is the turn's latest candidate, [null]
     before the first: the runtime an attempt was dispatched to, or the one whose
     failure was recorded last, a candidate the walk refused before dispatch
     included. A reader that names the account and model a turn runs on reads it
-    here, not from [status_text]. The default
-    sends [null] for the unrequested timeline without traversing it; explicit
-    detail selection includes the actual start-ordered records. *)
+    here, not from [status_text]. *)
 
 val preparation_of_json : Yojson.Safe.t -> (preparation, string) result
 (** Strict inverse for the preparation object in [to_json]. Unknown states,

@@ -37,6 +37,7 @@ type connectable =
   ; billing : Accounts.billing
   ; by : by
   ; installed : bool option
+  ; signed_in : bool option
   ; page : string option
   ; connected : int
   ; takes_another : bool
@@ -78,14 +79,20 @@ let signed_in logins service source account ({ email; login; plan = _ } : Email.
     } )
 ;;
 
-(* A client that keeps its login where masc cannot read it is only known to be
-   installed. *)
+type own_login =
+  | Signed_in of (Email.login option * found)
+  | Signed_out
+  | Unread
+      (** The client is not installed, or keeps its login where or in a shape
+          masc cannot read. *)
+
 let own_login config logins (service : Services.t) =
   match Client.official_client service.service with
   | Some client when is_installed client ->
-    Option.bind (account_of config service Unstated) (fun (new_account, known) ->
+    account_of config service Unstated
+    |> Option.fold ~none:Unread ~some:(fun ((new_account : Runtime_schema.provider), known) ->
       let nameless variable =
-        Some
+        Signed_in
           ( None
           , { service
             ; source = Own_login variable
@@ -95,7 +102,7 @@ let own_login config logins (service : Services.t) =
             } )
       in
       match Accounts.logins [ new_account ] with
-      | [ (_, Ok login) ] -> Some (signed_in logins service (Own_login None) known login)
+      | [ (_, Ok login) ] -> Signed_in (signed_in logins service (Own_login None) known login)
       | [ (_, Error Environment_credential) ] ->
         nameless
           (Runtime_claude_code.environment_credential
@@ -107,9 +114,10 @@ let own_login config logins (service : Services.t) =
          | Codex -> nameless None
          (* The file of the settings, which a sign-out leaves without an
             account. *)
-         | Claude_code | Acp _ | Http _ -> None)
-      | [ (_, Error (Source_unavailable | Source_unrecognized)) ] | [] | _ :: _ :: _ -> None)
-  | Some _ | None -> None
+         | Claude_code | Acp _ | Http _ -> Signed_out)
+      | [ (_, Error Source_unavailable) ] when Email.has_no_login_file new_account -> Signed_out
+      | [ (_, Error (Source_unavailable | Source_unrecognized)) ] | [] | _ :: _ :: _ -> Unread)
+  | Some _ | None -> Unread
 ;;
 
 let service_of_home : Runtime_account_home_layout.client -> Runtime_service.t = function
@@ -224,7 +232,7 @@ let accounts_of (config : Runtime_schema.config) answers_for =
        config.providers)
 ;;
 
-let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
+let connectable (config : Runtime_schema.config) snapshot (row : Services.t) own_login =
   let client = Client.official_client row.service in
   let stated =
     List.find_opt
@@ -249,6 +257,11 @@ let connectable (config : Runtime_schema.config) snapshot (row : Services.t) =
        | Key _, (Some _ | None) -> Key
        | Open, (Some _ | None) -> Nothing)
   ; installed = Option.map is_installed client
+  ; signed_in =
+      (match own_login with
+       | Signed_in _ -> Some true
+       | Signed_out -> Some false
+       | Unread -> None)
   ; page =
       (match row.way with
        | Login -> Option.map Install.source_url client
@@ -275,6 +288,7 @@ let own_server config =
   ; billing = Local
   ; by = Address
   ; installed = None
+  ; signed_in = None
   ; page = None
   ; connected = accounts_of config (fun service -> not (Accounts.in_catalog service))
   ; takes_another = true
@@ -289,10 +303,17 @@ let load ~base_path (config : Runtime_schema.config) =
   let here, listed =
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let logins = Accounts.logins config.providers in
-      let clients = List.filter_map (own_login config logins) services in
+      let own_logins = List.map (own_login config logins) services in
+      let clients =
+        List.filter_map
+          (function
+            | Signed_in client -> Some client
+            | Signed_out | Unread -> None)
+          own_logins
+      in
       ( each_login_once (clients @ kept_logins ~base_path config logins)
         @ keys ~clients:(List.map snd clients) config services
-      , List.map (connectable config snapshot) services ))
+      , List.map2 (connectable config snapshot) services own_logins ))
   in
   { found = here @ List.filter_map (local_server config) services
   ; services = listed @ [ own_server config ]

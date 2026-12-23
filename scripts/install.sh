@@ -81,7 +81,7 @@ WIZARD_PROVIDER=""
 SHELL_PATH_MODE=auto
 # What is left to do about models once the bundle is committed: `screens` opens
 # setup in the terminal, `connect` connects one service without a screen, and
-# `connected` is said once it has.
+# `connected` leaves nothing to do.
 MODEL_STEP=none
 # Whether the config root was already here before this run. This is what makes
 # setup a first-time step rather than one that runs on every install.
@@ -159,13 +159,15 @@ plan_model_step() {
 
 # Connects the service of --provider. Without one, the only login or key of this
 # computer needs no choice; with none or several the choice is a person's. A key
-# that a client here runs on is found for its API too, and is one choice.
+# that a client here runs on is found for its API too, and is one choice. Where
+# Keepers call one of several already, as in a new workspace, nothing has to be
+# connected: one account that answers is enough.
 connect_model() {
-  local service="$WIZARD_PROVIDER" status=0 found here
+  local service="$WIZARD_PROVIDER" status=0 found called here
   if [ -z "$service" ]; then
     # A refusal is JSON as well, and says why.
     found=$("$DEST" models found --base-path "$BASE_PATH" --port "$MASC_PORT") || true
-    here=$(printf '%s' "$found" | python3 -c '
+    found=$(printf '%s' "$found" | python3 -c '
 import json, sys
 answer = json.load(sys.stdin)
 if "error" in answer:
@@ -173,11 +175,22 @@ if "error" in answer:
 rows = [row for row in answer["found"] if row["source"] != "LOCAL_SERVER"]
 accounts = {row["account"] for row in rows}
 here = [row for row in rows if not accounts.intersection(row["sameLoginAs"])]
+labels = {row["name"]: row["label"] for row in answer["accounts"]}
+calls = answer["default"]["calls"] if answer["default"] else []
+called = dict.fromkeys(step["accounts"][0] for step in calls if step["accounts"][0] in accounts)
 print(here[0]["service"] if len(here) == 1 else "")
+print(", then ".join(labels[account] for account in called))
 print(", ".join(row["label"] for row in here) or "no login and no key")') || return 1
-    log "found here: ${here#*$'\n'}"
-    service="${here%%$'\n'*}"
-    if [ -z "$service" ]; then
+    { IFS= read -r service; IFS= read -r called; IFS= read -r here; } <<<"$found"
+    log "found here: $here"
+    if [ -z "$service" ] && [ -n "$called" ]; then
+      log "Keepers already call $called; connect another with --provider, or in a terminal with masc setup"
+      if [ "${MASC_INSTALL_NO_PING:-}" != 1 ]; then
+        "$DEST" models check-default --base-path "$BASE_PATH" --port "$MASC_PORT" </dev/null || return 1
+      fi
+      MODEL_STEP=connected
+      return 0
+    elif [ -z "$service" ]; then
       log "nothing was connected: name a service with --provider, or choose in a terminal with masc setup"
       return 1
     fi

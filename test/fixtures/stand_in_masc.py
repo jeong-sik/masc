@@ -32,7 +32,10 @@ def found(workspace):
             dict(step, accounts=[account['name']]) for step in default['steps'] for account in workspace['accounts']
             if account['enabled'] and account['service'] == step['service']
             and account['name'] in step.get('accounts', [account['name']])])
-    say(dict({key: workspace[key] for key in ('accounts', 'found', 'services', 'jobs')},
+    here = {row['service'] for row in workspace['found'] if row['source'] == 'OWN_LOGIN'}
+    services = [dict(row, signedIn=row.get('signedIn', row['service'] in here if row['installed'] else None))
+                for row in workspace['services']]
+    say(dict({key: workspace[key] for key in ('accounts', 'found', 'jobs')}, services=services,
              revision=workspace['revision'], default=default))
     return 0
 
@@ -88,14 +91,15 @@ def check(workspace, request):
     return 0 if heard == len(steps) else refuse('the server stopped')
 
 
-def signed_in(workspace, service):
+def signed_in(workspace, key, value):
     for account in workspace['accounts']:
-        if account['service'] == service:
+        if account[key] == value:
             workspace['silent'].pop(account['name'], None)
 
 
 def main():
-    arguments, typed = sys.argv[1:], '' if sys.argv[1] in ('signed-in', 'prerequisite-actions') else sys.stdin.read()
+    asks_nothing = ('signed-in', 'runtime-account-login', 'prerequisite-actions')
+    arguments, typed = sys.argv[1:], '' if sys.argv[1] in asks_nothing else sys.stdin.read()
     workspace = json.loads(WORKSPACE.read_text())
     workspace['calls'].append([arguments, typed])
     command, code = arguments[:2], 0
@@ -108,7 +112,9 @@ def main():
     elif command == ['models', 'check']:
         code = check(workspace, json.loads(typed))
     elif command[0] == 'signed-in':
-        signed_in(workspace, command[1])
+        signed_in(workspace, 'service', command[1])
+    elif command[0] == 'runtime-account-login':
+        signed_in(workspace, 'home', arguments[arguments.index('--account-home') + 1])
     elif command[0] == 'runtime-client-path':
         client = arguments[arguments.index('--client') + 1]
         say({'schema': 'masc.runtime_client_path.v1', 'client': client, 'command': client,

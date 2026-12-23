@@ -51,8 +51,8 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.name', { label: 'Keeper 이름', description: '설정 파일의 식별자입니다.' }],
   ['keeper.group', { label: '그룹', description: '기존 그룹 ID를 입력하세요. 비우면 그룹에서 나옵니다.' }],
   ['keeper.activation_mode', {
-    label: '활성화 방식',
-    description: '수동 시작, 호출 시 응답, 자율 실행 중 고르세요.',
+    label: '일하는 방식',
+    description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다.',
   }],
   ['keeper.instructions', { label: '개별 지시문', description: '공통 프롬프트에 추가됩니다.' }],
   ['keeper.mention_targets', { label: '멘션 이름', description: '보드에서 부를 이름을 쉼표로 구분하세요.' }],
@@ -62,11 +62,11 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
   ['keeper.sandbox_profile', { label: '실행 환경', description: 'Docker, microVM 또는 원격 SSH에서 명령을 실행합니다.' }],
-  ['keeper.network_mode', { label: '네트워크 접근', description: '외부 통신 정책입니다. 원격 SSH는 inherit을 사용하세요.' }],
+  ['keeper.network_mode', { label: '네트워크 접근', description: '원격 SSH는 「제한 없음」만, Docker는 「허용 목록만」을 뺀 둘만 됩니다.' }],
   ['keeper.sandbox_image', { label: '샌드박스 이미지', description: 'Docker와 microVM은 등록된 이미지 이름이 필요합니다.' }],
   ['keeper.microvm_backend', {
     label: 'microVM 백엔드',
-    description: 'microVM 전용입니다. macOS 기본값은 apple_container이며 다른 서버에서는 필수입니다.',
+    description: 'microVM 전용입니다. macOS에서는 비워 두면 Apple 컨테이너를 씁니다. 다른 서버에서는 골라야 합니다.',
   }],
   ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 워크스페이스 기본값을 씁니다.' }],
   ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 워크스페이스 기본값을 씁니다.' }],
@@ -78,8 +78,8 @@ const keeperFields = new Map<string, FieldCopy>([
     label: '도구 승인 생략',
     description: '켜면 이 Keeper의 도구 호출이 승인을 기다리지 않습니다.',
   }],
-  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: 'remote_ssh에서 사용할 runtime.toml의 연결 이름입니다.' }],
-  ['keeper.tools.native', { label: 'CLI 내장 도구', description: '공식 CLI에서 끄기, 읽기 전용 또는 전체 사용을 선택하세요.' }],
+  ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '원격 SSH일 때 쓸 연결의 이름입니다. runtime.toml에 적힌 이름을 넣으세요.' }],
+  ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
   ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '워크스페이스 도구에 대한 접근을 허용합니다.' }],
   ['keeper.tools.deny', { label: '차단할 도구', description: '모델에서 숨길 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.tools.attached_allow', { label: '허용할 연동 도구', description: '연결된 서비스의 도구 이름을 쉼표로 구분하세요.' }],
@@ -95,7 +95,9 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.meter', { label: '사용량 표시줄', description: 'Keeper가 한 턴의 요청마다 자기 회차, 토큰, 비용을 봅니다.' }],
 ])
 
-export function keeperFieldCopy(field: ConfigFieldSpec): FieldCopy {
+type NamedField = Pick<ConfigFieldSpec, 'full_key' | 'label' | 'description'>
+
+export function keeperFieldCopy(field: NamedField): FieldCopy {
   const copy = currentUiLang() === 'ko' ? keeperFields.get(field.full_key) : undefined
   return {
     label: field.label ?? copy?.label ?? field.full_key,
@@ -103,7 +105,7 @@ export function keeperFieldCopy(field: ConfigFieldSpec): FieldCopy {
   }
 }
 
-function keeperFieldDescription(field: ConfigFieldSpec): string {
+function keeperFieldDescription(field: NamedField): string {
   switch (field.full_key) {
     case 'keeper.microvm_backend':
       return 'For microVM only. macOS servers default to apple_container. Other servers require a backend to start.'

@@ -245,7 +245,8 @@ export interface KeeperRosterItem {
   readonly health: string
   readonly paused: boolean
   readonly keepalive_running: boolean
-  readonly activation_mode: string
+  /** Null where the roster row does not carry it: the Keeper never started, or its record could not be read. */
+  readonly activation_mode: string | null
   /** The order an operator's Keeper goes by, or the runtime a person's Keeper was given. `null` when it has neither. */
   readonly runtime_id: string | null
   readonly sandbox_profile: string | null

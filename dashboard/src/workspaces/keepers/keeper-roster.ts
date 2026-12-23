@@ -71,7 +71,7 @@ import {
   loadKeeperIdentityConnections,
   readKeeperIdentityConnections,
 } from './keeper-identity-connections'
-import { keeperHealthLabel } from './keeper-health'
+import { keeperHealthLabel, NOT_STARTED_LABEL } from './keeper-health'
 import { COMMON_COPY } from '../../lib/copy'
 import type {
   KeeperDeclaration,
@@ -119,7 +119,6 @@ const ROSTER_MARK_SLOTS = 4
 const ROSTER_ADDON_SLOTS = 1
 
 // A Keeper declared in config that has never started (#55725).
-const NOT_STARTED_LABEL = '시작 안 함'
 const PREPARATION_WORDS: Readonly<Record<KeeperPreparationRequirement, string>> = {
   declaration_invalid: '선언 수정 필요',
   runtime_check_required: '모델 연결 확인',

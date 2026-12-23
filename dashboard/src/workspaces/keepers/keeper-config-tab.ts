@@ -173,6 +173,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
+  const [showKeys, setShowKeys] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, KeeperFieldDraft>>({})
   const [patchOutcome, setPatchOutcome] = useState<PatchOutcome | null>(null)
   const [failure, setFailure] = useState<ConfigFailure | null>(null)
@@ -470,7 +471,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
   const canSubmit = activity === null && pendingChanges.length > 0 && problems.length === 0
 
-  // A dry-run diff shows only while "설정 적용" would send the same changes
+  // A dry-run diff shows only while 「저장」 would send the same changes
   // it was computed for. An edit or a schema reload makes a new
   // `pendingChanges` array, so the diff goes away even when its reply lands
   // after that change. An applied result records what was written and stays.
@@ -569,9 +570,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           </h3>
           ${!adminLocked && html`
             <fieldset className="kp-pill-row" disabled=${activity === 'apply' || activity === 'preview'}>
-              <span className="kp-pill" data-tone=${editedCount > 0 ? 'brass' : 'default'}>
-                변경 ${editedCount}건
-              </span>
+              ${editedCount > 0 && html`<span className="kp-pill" data-tone="brass">저장하지 않은 변경 ${editedCount}개</span>`}
+              <button type="button" className="btn-ghost btn-compact" aria-pressed=${showKeys ? 'true' : 'false'}
+                title="각 설정의 키를 함께 보여 줍니다." onClick=${() => setShowKeys((on) => !on)}>키 보기</button>
               <${KeeperSchemaRefresh}
                 hasEdits=${editedCount > 0 || allFields.some(field => hasHiddenListEdit(field, drafts[field.full_key]))}
                 reading=${reading}
@@ -589,7 +590,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
 
         ${!adminLocked && casConflict && html`
           <div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1} data-cas-conflict="true">
-            CAS 충돌 (409 conflict_cas): 다른 변경이 먼저 적용되었습니다. 스키마를 다시 불러온 뒤 적용하세요.
+            그 사이 설정 파일이 바뀌었습니다. 설정을 다시 읽은 뒤 저장하세요.
           </div>
         `}
         ${!adminLocked && configError && !casConflict && html`<div className="ap-error" role="alert" ref=${errorRef} tabIndex=${-1}>${configError}</div>`}
@@ -601,6 +602,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             onSelect=${setActiveCategoryId}
             drafts=${drafts}
             problems=${problems}
+            showKeys=${showKeys}
             disabled=${editLocked}
             onEdit=${(key: string, value: KeeperFieldDraft) => {
               if (!editLocked) setDrafts((cur) => ({ ...cur, [key]: value }))
@@ -619,7 +621,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               disabled=${!canSubmit}
               onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(true, event)}
             >
-              변경 미리보기
+              바뀌는 것 보기
             </button>
             <button
               type="button"
@@ -627,7 +629,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               disabled=${!canSubmit}
               onClick=${(event: MouseEvent<HTMLButtonElement>) => void runPatch(false, event)}
             >
-              설정 적용
+              저장
             </button>
           </div>
         `}
@@ -641,7 +643,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 data-snapshot-id=${patchResult.snapshot_id ?? undefined}
                 title=${patchResult.snapshot_id ? `snapshot: ${patchResult.snapshot_id}` : undefined}
               >
-                ${patchResult.applied ? '적용 완료' : '변경 내용'}
+                ${patchResult.applied ? '저장했습니다' : '저장하면 바뀌는 것'}
               </span>
               ${(() => {
                 const notice = reloadScopeNotice(patchResult.reload_scope)
@@ -651,7 +653,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
             ${patchResult.validation_warnings.map((w, i) => html`
               <div key=${i} className="ap-error sev-warn">⚠ ${w}</div>
             `)}
-            <pre className="kp-diff" tabIndex=${0} role="region" aria-label="설정 변경 내역">${renderDiffLines(patchResult.unified_diff)}</pre>
+            <pre className="kp-diff" tabIndex=${0} role="region" aria-label="파일에서 바뀌는 줄">${renderDiffLines(patchResult.unified_diff)}</pre>
           </div>
         `}
       </section>

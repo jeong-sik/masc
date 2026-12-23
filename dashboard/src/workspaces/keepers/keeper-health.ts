@@ -30,3 +30,18 @@ export function keeperHealthLabel(raw: string): string {
   const health = parseKeeperHealth(raw)
   return health === null ? raw : keeperHealthWord(health)
 }
+
+/** Only a Keeper known to be well is green. */
+export function keeperHealthTone(raw: string): 'ok' | 'bad' | 'default' {
+  switch (parseKeeperHealth(raw)) {
+    case 'healthy':
+    case 'idle': return 'ok'
+    case 'failing': return 'bad'
+    case 'offline':
+    case 'unknown':
+    case null: return 'default'
+  }
+}
+
+/** A Keeper that is written down and was never started. */
+export const NOT_STARTED_LABEL = '시작 안 함'

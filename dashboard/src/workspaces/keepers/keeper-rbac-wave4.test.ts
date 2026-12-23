@@ -836,7 +836,7 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     await flushUi()
     expect((within(container).getByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement).value).toBe('unsaved-config-draft')
     const reopenedDryRunBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('변경 미리보기'),
+      b.textContent?.includes('바뀌는 것 보기'),
     )
     expect(reopenedDryRunBtn?.disabled).toBe(false)
     expect(schemaFetchCount).toBe(1)

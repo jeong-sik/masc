@@ -1,6 +1,6 @@
 /**
  * Which models answer a Keeper, among its settings. A press is saved at once, on the line the Models screen saves on, so
- * it stands apart from the fields that are written together with 「설정 적용」.
+ * it stands apart from the fields that are written together with 「저장」.
  */
 
 import { html } from '../../lib/html'

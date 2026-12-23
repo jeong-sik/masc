@@ -18,7 +18,7 @@ val route_access_of_keymap_action_in_model :
     [Edit_or_export], [Find_or_show_facts], [Probe_sandbox], [Create_new],
     [Context_primary_action], [Entity_approve_or_assign],
     [Entity_reject_or_cancel], [Cycle_hearth_or_overrule], [Dismiss_errors],
-    [Toggle_unreported], [Account_login], [Unbind_connector], [Delete_selected],
+    [Upvote_board_target], [Account_login], [Unbind_connector], [Delete_selected],
     and [Open_external_editor]. *)
 
 val can_run_keymap_action : Rbac.auth_session -> Keymap.action -> bool

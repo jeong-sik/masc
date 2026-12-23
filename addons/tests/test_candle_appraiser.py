@@ -14,6 +14,8 @@ from unittest.mock import patch
 from stdio_fixture import run_stdio
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exact_worker
+from lane_worker_wire import WIDEST_HOST_ID
+from protocol import reply
 
 ADDONS = Path(__file__).resolve().parents[1]
 SERVER = ADDONS / "candle-appraiser" / "server.py"
@@ -270,6 +272,31 @@ class CandleWorker(unittest.TestCase):
             with self.assertRaises(module.InvalidInput):
                 worker.host_requests({})
 
+    def test_listing_at_the_widest_host_id_decides_admission(self):
+        spec = importlib.util.spec_from_file_location("candle", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        item = request("edge")
+        page = {"requests": [module.host_request(item)]}
+        capacity = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(page)))
+        for limit in (capacity - 1, capacity):
+            with self.subTest(limit=limit), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                [submitted] = self.framed(root, limit, [{"jsonrpc": "2.0", "id": 1, **submit(item)}])
+                listing_reply, retained = self.framed(root, limit, [
+                    {"jsonrpc": "2.0", "id": WIDEST_HOST_ID, **listing()},
+                    {"jsonrpc": "2.0", "id": 3, **read("edge")},
+                ])
+                status = submitted["result"]["structuredContent"]
+                self.assertEqual(status, retained["result"]["structuredContent"])
+                expected = page if limit == capacity else {"requests": []}
+                self.assertFalse(listing_reply["result"]["isError"])
+                self.assertEqual(listing_reply["result"]["structuredContent"], expected)
+                if limit == capacity:
+                    self.assertEqual(status["state"], "pending")
+                else:
+                    self.assertEqual(status["result"], exact_worker.REQUEST_BODY_REFUSED)
+
     def test_a_frame_one_intent_fills_admits_the_next_and_lists_each_on_its_own_page(self):
         spec = importlib.util.spec_from_file_location("candle_appraiser_paged", SERVER)
         module = importlib.util.module_from_spec(spec)
@@ -278,9 +305,8 @@ class CandleWorker(unittest.TestCase):
             worker = exact_worker.Worker(Path(directory), 4194304, module.CONTRACT)
             first, second = sorted((request("one"), request("two")), key=lambda x: x["request_id"])
             page = lambda *originals: {"requests": [worker.host_request(x) for x in originals]}
-            envelope = {"jsonrpc": "2.0", "id": 2 ** 53, "result": exact_worker.tool_result(page(first))}
             # Both ids have one length, so this frame holds either intent alone and never both.
-            worker.max_reply_bytes = len((exact_worker.encode_output(envelope) + "\n").encode("utf-8"))
+            worker.max_reply_bytes = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(page(first))))
             self.assertFalse(worker.fits(page(first, second)))
             for original in (second, first):
                 admitted = worker.invoke({"kind": "submit", "request": original}, {"kind": "operator"})

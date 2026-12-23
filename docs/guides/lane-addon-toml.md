@@ -82,9 +82,9 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 등록 파일을 두지 않은 워크스페이스는 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`로 만든다. package 자기 파일은 이미지에
+- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`와 호스트가 생성한 `lane_worker_wire.py`로 만든다. package 자기 파일은 이미지에
   넣지 않고 worker가 폴더를 `/addon`으로 마운트해 읽는다.
-- 이미지에 위 세 파일의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
+- 이미지에 빌드 입력 전체의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
   다시 만들지 않는다.
 - Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX

@@ -31,8 +31,10 @@ class InstallCase(unittest.TestCase):
         self.repo = self.root / "repo"
         shutil.copytree(ADDONS / "trpg-table", self.repo / "addons" / "trpg-table",
                         ignore=shutil.ignore_patterns("__pycache__"))
-        for shared in ("protocol.py", "records.py"):
-            shutil.copyfile(ADDONS / shared, self.repo / "addons" / shared)
+        # Mirror the source directory. The installer's import walk decides
+        # which of the shared modules reach the published package.
+        for shared in ADDONS.glob("*.py"):
+            shutil.copyfile(shared, self.repo / "addons" / shared.name)
         (self.repo / "scripts" / "lib").mkdir(parents=True)
         shutil.copyfile(SCRIPT, self.repo / "scripts" / SCRIPT.name)
         for module in ("trpg_table_package.py", "trpg_table_patch.py"):

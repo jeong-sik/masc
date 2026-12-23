@@ -26,8 +26,8 @@
 (** The line a planned change needs. *)
 type line =
   | No_line
-  (** The change leaves nothing the log has to name: there was no head, or
-      nothing changes. The change runs at once. *)
+  (** The change leaves nothing the log has to name. The change runs at
+      once. *)
   | Announce of
       { cause : Keeper_turn_log.announced
       ; after : Keeper_turn_log.mark -> Keeper_turn_log.mark
@@ -37,7 +37,12 @@ type line =
   (** The change shrinks a head the log can read. The line names what was
       closed since the last unit, the open messages included once the
       closing save has closed them. *)
-  | Drop of { after : Keeper_turn_log.mark -> Keeper_turn_log.mark }
+  | Drop of
+      { after : Keeper_turn_log.mark -> Keeper_turn_log.mark
+      ; ends_conversation : bool
+      (** A history clear: the log says that too, after the line that says
+          what went is not known. *)
+      }
   (** The change drops the head without the log reading it: a head this
       build cannot decode, or a session the stop deletes
       ({!Keeper_turn_log_writer.drop}). Nothing is closed first. *)

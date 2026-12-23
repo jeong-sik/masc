@@ -5,6 +5,7 @@ type reach =
   ; within : Librarian_log.within
   ; covered : Keeper_turn_log.mark
   ; turn_log_offset : int
+  ; conversation : Librarian_delivery_laws.conversation
   }
 
 type asked =

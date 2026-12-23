@@ -67,14 +67,15 @@ val record
   -> Keeper_turn_log_writer.event
   -> (recorded, not_recorded) result
 
-(** Appends {!Keeper_turn_log_writer.drop}'s line, the same way as
+(** Appends what {!Keeper_turn_log_writer.drop} gives, the same way as
     {!record}. The head is not read, so a head this build cannot decode does
-    not stop the line; the other stores are read for a first line. *)
+    not stop it; the other stores are read for a first line. *)
 val record_drop
   :  at:float
   -> new_log_id:Keeper_turn_log.Log_id.t
   -> place
   -> after:(Keeper_turn_log.mark -> Keeper_turn_log.mark)
+  -> ends_conversation:bool
   -> (recorded, not_recorded) result
 
 (** Which of the head's messages the Keeper's Memory writer will still read

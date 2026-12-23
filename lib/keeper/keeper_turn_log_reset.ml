@@ -9,7 +9,10 @@ type line =
       { cause : Keeper_turn_log.announced
       ; after : Keeper_turn_log.mark -> Keeper_turn_log.mark
       }
-  | Drop of { after : Keeper_turn_log.mark -> Keeper_turn_log.mark }
+  | Drop of
+      { after : Keeper_turn_log.mark -> Keeper_turn_log.mark
+      ; ends_conversation : bool
+      }
 
 type 'refused refusal =
   | Path_refused of 'refused
@@ -30,8 +33,8 @@ let run ~at ~new_log_id place ~prepare ~line ~change =
   let requirement plan =
     match line plan with
     | No_line -> Laws.Unchanged
-    | Drop { after } ->
-      Remove (fun () -> Recorder.record_drop ~at ~new_log_id place ~after)
+    | Drop { after; ends_conversation } ->
+      Remove (fun () -> Recorder.record_drop ~at ~new_log_id place ~after ~ends_conversation)
     | Announce { cause; after } ->
       Shrink (fun () -> Recorder.record ~at ~new_log_id place (Writer.Reset { cause; after }))
   in

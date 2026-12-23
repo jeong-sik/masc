@@ -220,7 +220,8 @@ let test_formation_uses_only_the_captured_generation () =
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; reach = { line = last.line; within = Whole
               ; covered = Masc_test_deps.turn_log_mark ~trace_id:trace ~closed_messages:last.closed_messages
-              ; turn_log_offset = last.line_end }
+              ; turn_log_offset = last.line_end
+              ; conversation = Goes_on }
     ; trace
     ; missing = []
     ; offered = { units = 2; head_items = 1 }
@@ -317,7 +318,8 @@ let test_formation_uses_only_the_captured_generation () =
     ; basis = Masc.Librarian_log.snapshot_after (Store.tail store)
     ; reach = { line = next.line; within = Whole
               ; covered = Masc_test_deps.turn_log_mark ~trace_id:trace ~closed_messages:next.closed_messages
-              ; turn_log_offset = next.line_end }
+              ; turn_log_offset = next.line_end
+              ; conversation = Goes_on }
     ; offered = { units = 1; head_items = 1 }
     }
   in

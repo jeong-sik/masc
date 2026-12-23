@@ -52,6 +52,7 @@ It does not require a bundle of that size to exist.
 | `file-replaced` | `undelivered_readable`, `Collector.positive_start`, `cut_or_replaced_found`, `replacement_accounts_for_debt` |
 | `named-once` | `Ledger.no_double_name`, `Coverage.no_double_read`, `deliveries_bounded` and `no_unexplained_repetition` |
 | `store-start` | `store_start_safe`, `finish_same_file`, `Example.rolling_files`, `joint_invariant` and `quiet_covers_closed` |
+| `history-clear` | `a_question_stops_at_the_clear`, `the_work_is_of_what_follows_the_clear`, `no_cleared_work_is_handed_on`, `only_cleared_text_is_dropped`, `skip_past_a_clear_drops_the_work` |
 
 For all read paths, `Coverage.passed_accounted` partitions the ordered
 input into recorded occurrences and outstanding duties. `items_recorded`,
@@ -79,6 +80,8 @@ line needs repair. Exhaustion of the sequence counter also prevents progress.
 | `sweep-head-only` | `Collector.head_only_loses_unread` loses the retired head's bundle |
 | `sweep-offset-unchecked` | `Collector.unchecked_offset_loses_unread` applies another file's cursor |
 | `withdrawn-by-count` | `Cases.withdrawn_by_count` confuses regrowth with failed replacement |
+| `work-outlives-clear` | `kept_work_outlives_its_clear` hands the next request text of the conversation the operator cleared |
+| `work-outlives-restart` | `work_kept_over_a_restart_is_of_the_last_reading` keeps what an earlier reading made, though the log may have lost the clear that ended it |
 
 ## Reachable executions
 

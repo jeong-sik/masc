@@ -111,11 +111,14 @@ let rec read_memory unread ~tail ~snapshot_path =
 (* --- The units and the question (§7.1 step 3) --- *)
 
 (* Where reading stopped, when no unit before it holds an item. *)
-let nothing_before : Librarian_question_units.no_head -> Read_result.t = function
+let nothing_before ~conversation : Librarian_question_units.no_head -> Read_result.t = function
   | Exhausted -> Nothing_to_ask
   | Unknown (line, past_line, before, after) ->
     Span_unknown
-      { before; reach = { line; within = Whole; covered = after; turn_log_offset = past_line } }
+      { before
+      ; reach =
+          { line; within = Whole; covered = after; turn_log_offset = past_line; conversation }
+      }
   | Bad (offset, _, _, _) -> Input_fault (Line_unreadable { offset })
 ;;
 
@@ -128,7 +131,7 @@ let read_units (input : input) ~(width : Librarian_width.width) tail =
   in
   match Librarian_question_units.units ~turns_path ~width tail with
   | Ok range -> Ok range
-  | Error (No_head stop) -> Error (Ended (nothing_before stop))
+  | Error (No_head { stop; conversation }) -> Error (Ended (nothing_before ~conversation stop))
   | Error (Turn_log_fault fault) -> Error (Ended (Read_result.Input_fault fault))
   | Error (Turn_log_unread { detail }) -> Error (Failed (Read_failed, "turn log: " ^ detail))
 ;;

@@ -1448,6 +1448,7 @@ let commit_memory_read
         ; within = Masc.Librarian_log.Whole
         ; covered = turn_log_mark ~trace_id ~closed_messages:closing.closed_messages
         ; turn_log_offset = closing.line_end
+        ; conversation = Masc.Librarian_delivery_laws.Goes_on
         }
     ; trace = trace_id
     ; missing = []

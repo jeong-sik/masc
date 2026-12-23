@@ -329,18 +329,19 @@ End Pipeline.
     boundary. A reset advances to its AFTER mark, even if the
     following head change fails. *)
 Definition position := @D.position nat nat unit unit.
-Definition pass (c : position) line past before after :=
+Definition pass range (c : position) line past before after :=
   let '(next,mark) := R.advance line past before after true in
-  D.move c (D.Move line tt next mark D.Complete None).
+  D.move c (D.Move line tt next mark D.Complete range None).
 
-Theorem whole_unit c line past before after :
+Theorem whole_unit range c line past before after :
   0 < line < past -> D.offset c <= line ->
-  exists t, pass c line past before after = Some t /\
+  exists t, pass range c line past before after = Some t /\
     D.offset t = past /\ D.covered t = after /\ D.identity t = D.identity c /\
     R.usable (@R.Entire unit line) (D.offset t) false = true.
 Proof.
   intros L O. unfold pass. cbn [R.advance].
-  exists (D.Cursor (D.identity c) past (Some (line,tt)) after (D.working c)).
+  exists (D.Cursor (D.identity c) past (Some (line,tt)) after
+    (D.left_work range (D.working c) None)).
   split.
   - rewrite D.read_exact, D.whole_progress. intuition.
   - cbn. rewrite R.exact_cursor. tauto.
@@ -399,7 +400,7 @@ Qed.
 Theorem covered_rests_at_after :
   @W.schedule nat nat nat nat (fun n => n) 9 10 (W.Written None) false (W.Finish None 1) = [] /\
   both E.failed_clear announced [] /\
-  pass boot 2 3 (length (L.closed E.one)) (length (L.prefix E.failed_clear)) = Some after_reset /\
+  pass D.Ended boot 2 3 (length (L.closed E.one)) (length (L.prefix E.failed_clear)) = Some after_reset /\
   both E.failed_clear read_reset [] /\ both next_save read_reset [] /\
   W.advance W.Between (W.Admission 3) = inl (W.In_turn 3 false) /\
   D.pending (C.holds (fun x : list nat => x)) false [[]] = false /\
@@ -428,7 +429,7 @@ Theorem second_reading :
   W.advance (W.In_turn 3 false) (W.End_turn 3 true) = inl W.Between /\
   W.split_at false (D.covered after_reset) (length (L.closed E.one))
     (length (L.closed next_save)) = 1 /\
-  pass after_reset 4 5 (D.covered after_reset) (length (L.closed next_save)) = Some after_close /\
+  pass D.Goes_on after_reset 4 5 (D.covered after_reset) (length (L.closed next_save)) = Some after_close /\
   D.identity after_close = D.identity after_reset /\ D.offset after_close = 5 /\
   D.covered after_close = 2 /\ C.pending complete = false /\
   C.file complete = C.Current /\ L.lines writer = [7;7;8] /\
@@ -444,7 +445,7 @@ Theorem stop_line_skip :
   let passed := C.write seen [C.Recorded_gap 2 0 0] [] in
   L.gaps stop = [7] /\ both stop passed [] /\
   D.dispatch (fun _ : unit => false) [] (@D.Unknown nat nat 2 3 0 0) = D.Record_gap 2 3 0 0 /\
-  pass boot 2 3 0 0 = Some after_reset /\
+  pass D.Goes_on boot 2 3 0 0 = Some after_reset /\
   C.pending passed = false /\ C.history passed = [C.Recorded_gap 2 0 0].
 Proof.
   cbn zeta. split; [reflexivity|]. split; [|repeat split].
@@ -513,8 +514,8 @@ End Example.
 
 (** A completed read authorizes the collector to start at the byte
     after this line. A partial read must replay the same unit. *)
-Theorem collector_after_commit c line past before after t :
-  0 < line < past -> pass c line past before after = Some t ->
+Theorem collector_after_commit range c line past before after t :
+  0 < line < past -> pass range c line past before after = Some t ->
   R.Collector.start Nat.eqb (D.identity c)
     (Some (D.identity t,D.offset t,@R.Entire unit line)) false = (past,false).
 Proof.
@@ -524,10 +525,10 @@ Proof.
   rewrite R.exact_cursor. exact L.
 Qed.
 
-Theorem collector_inside (c : position) line past before after tag t :
+Theorem collector_inside range (c : position) line past before after tag t :
   0 < line < past ->
   let '(next,mark) := R.advance line past (before : nat) after false in
-  D.move c (D.Move line tt next mark (D.Partial true) None) = Some t ->
+  D.move c (D.Move line tt next mark (D.Partial true) range None) = Some t ->
   D.covered t = before /\ D.offset t = line /\
   forall intact,
     R.Collector.start Nat.eqb (D.identity c)

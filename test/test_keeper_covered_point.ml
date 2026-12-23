@@ -378,7 +378,7 @@ let test_partial_unit_requires_the_original_partition () =
                                     ; snapshot = Agent_core.Checkpoint_objects.digest_of_bytes "s" } in
   let within =
     match Librarian_unread.read ~turns_path:path ~until:To_end tail with
-    | Ok { spans = [span]; _ } -> (Librarian_unread.reach span (Item name)).within
+    | Ok { spans = [span]; _ } -> (Librarian_unread.reach ~passed:[] span (Item name)).within
     | _ -> fail "a single replayable span"
   in
   let scan within = scanned ~after:0 ~within path at in

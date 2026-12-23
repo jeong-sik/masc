@@ -194,6 +194,58 @@ let progression saved line after ending =
      | Complete -> (<) line after
      | Partial different -> (&&) ((=) line after) different)
 
+type conversation =
+| Goes_on
+| Starts_over
+| Ended
+
+(** val update : 'a1 option -> 'a1 option -> 'a1 option **)
+
+let update previous replacement = match replacement with
+| Some _ -> replacement
+| None -> previous
+
+(** val shown_work : conversation -> 'a1 option -> 'a1 option **)
+
+let shown_work range previous =
+  match range with
+  | Goes_on -> previous
+  | Starts_over -> None
+  | Ended -> previous
+
+(** val left_work : conversation -> 'a1 option -> 'a1 option -> 'a1 option **)
+
+let left_work range previous own =
+  match range with
+  | Goes_on -> update previous own
+  | Starts_over -> own
+  | Ended -> None
+
+(** val ends_range : bool -> bool -> bool **)
+
+let ends_range =
+  (&&)
+
+(** val follow :
+    ('a1 -> bool) -> ('a1 -> bool) -> bool -> conversation -> 'a1 list ->
+    conversation **)
+
+let follow holds clears =
+  let rec follow0 read_some so_far = function
+  | [] -> so_far
+  | x :: rest ->
+    let read_some0 = (||) read_some (holds x) in
+    if clears x
+    then if read_some0 then Ended else follow0 read_some0 Starts_over rest
+    else follow0 read_some0 so_far rest
+  in follow0
+
+(** val conversation_of :
+    ('a1 -> bool) -> ('a1 -> bool) -> 'a1 list -> conversation **)
+
+let conversation_of holds clears rows =
+  follow holds clears false Goes_on rows
+
 type ('file, 'mark, 'within, 'text) position = { identity : 'file;
                                                  offset : int;
                                                  through : (int * 'within)
@@ -203,14 +255,8 @@ type ('file, 'mark, 'within, 'text) position = { identity : 'file;
 
 type ('file, 'mark, 'within, 'text) movement =
 | Keep of 'text option
-| Move of int * 'within * int * 'mark * boundary * 'text option
+| Move of int * 'within * int * 'mark * boundary * conversation * 'text option
 | Restart of 'file * 'mark
-
-(** val update : 'a1 option -> 'a1 option -> 'a1 option **)
-
-let update previous replacement = match replacement with
-| Some _ -> replacement
-| None -> previous
 
 (** val move :
     ('a1, 'a2, 'a3, 'a4) position -> ('a1, 'a2, 'a3, 'a4) movement -> ('a1,
@@ -220,14 +266,14 @@ let move c = function
 | Keep work ->
   Some { identity = c.identity; offset = c.offset; through = c.through;
     covered = c.covered; working = (update c.working work) }
-| Move (line, w, next, mark, ending, work) ->
+| Move (line, w, next, mark, ending, range, work) ->
   if progression c.offset line next ending
   then Some { identity = c.identity; offset = next; through = (Some (line,
-         w)); covered = mark; working = (update c.working work) }
+         w)); covered = mark; working = (left_work range c.working work) }
   else None
 | Restart (file, first) ->
   Some { identity = file; offset = 0; through = None; covered = first;
-    working = c.working }
+    working = None }
 
 type ('f, 'm) cause =
 | Content

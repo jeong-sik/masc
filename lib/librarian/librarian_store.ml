@@ -351,7 +351,7 @@ let movement c = function
   | Starts_over start -> Restart (start.id, start.mark)
   | Moves { reach; working_state } ->
     Move (reach.line, reach.within, reach.turn_log_offset, reach.covered,
-          boundary c reach, replacement working_state)
+          boundary c reach, reach.conversation, replacement working_state)
 ;;
 
 (* Prepare the sequence and reading state before any durable effects,
@@ -651,7 +651,8 @@ let compact_log t ~at =
       Ok ({ t with log_end = new_end; row_sha; tail }, compacted_lines))
 ;;
 
-(* The working state of the tail, as a reading question shows it. *)
+(* The working state of the tail. A reading question shows it, unless its
+   range starts over after a history clear. *)
 let tail_working_state t =
   match t.tail with
   | Started _ -> None

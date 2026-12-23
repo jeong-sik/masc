@@ -316,13 +316,12 @@ head 를 줄이거나 없애는 제품 경로는 셋이다. 이력 지우기, �
 
   | 갈래 | 쓰는 줄 |
   |---|---|
-  | head 가 있다 | `Reset {Announced Cleared; after = 지우기가 넣을 head 의 끝자리}`. 남기는 메시지를 처음부터 다시 읽도록 기록의 기준을 0에 둔다. 앞에서 재사용된 묶음은 닫힌 채로 남을 수 있다 |
-  | head 가 없고 넣을 것이 있다 | 따로 쓰지 않는다. head 가 마지막 끝자리보다 아래면 위 표의 `Unannounced` 가 쓰인다. 넣은 것은 다음 줄이 싣는다 |
-  | 해석 못 하는 head 를 치우고 새로 넣는다 | `Reset {Unannounced; before = 마지막 끝자리; after = 그 trace 의 빈 끝자리}`. 넣는 메시지는 열린 채 들어가서 새 head 의 끝자리가 빈 끝자리다. 그 head 에서 무엇이 닫혔는지 셀 수 없다. 지금은 줄을 쓰지 않는다 |
-  | 해석 못 하는 head 를 치우기만 한다 | 위와 같은 줄 |
-  | 바꿀 것이 없다 | 쓰지 않는다 |
+  | head 가 있다 | `Reset {Announced Cleared; after = 그 trace 의 빈 끝자리}`. 남기는 메시지를 처음부터 다시 읽도록 기록의 기준을 0에 둔다. 앞에서 재사용된 묶음은 닫힌 채로 남을 수 있다 |
+  | head 가 없다. 넣을 것이 있든 없든 같다 | 위와 같은 줄. 앞 대화의 턴은 턴 기록에 남아 있다. 그 턴을 읽는 쪽은 이 줄에서 멈춘다 |
+  | 해석 못 하는 head 를 치우고 새로 넣는다 | `Reset {Unannounced; before = 마지막 끝자리; after = 그 trace 의 빈 끝자리}`. 넣는 메시지는 열린 채 들어가서 새 head 의 끝자리가 빈 끝자리다. 그 head 에서 무엇이 닫혔는지 셀 수 없다. 바로 뒤에 `Reset {Announced Cleared; before = after = 그 빈 끝자리}` 를 한 번에 덧붙인다. 지우기는 어느 갈래에서나 대화의 끝이다 |
+  | 해석 못 하는 head 를 치우기만 한다 | 위와 같은 두 줄 |
 
-  - 해석 못 하는 head 를 치우는 두 갈래의 줄은 session 을 지우는 정지의 줄과 같다. 줄 쓰는 쪽의 사건 하나를 셋이 쓴다.
+  - 해석 못 하는 head 를 치우는 두 갈래의 첫 줄은 session 을 지우는 정지의 줄과 같다. 줄 쓰는 쪽의 사건 하나를 셋이 쓴다. 정지는 둘째 줄을 쓰지 않는다. 다시 띄운 Keeper 는 앞의 대화를 이어 간다.
   - 그 사건은 head 를 읽지 않는다. `before` 는 꼬리의 끝자리다. `after` 는 거기서 그 경로가 없애는 저장소의 값만 0 으로 바꾼 값이다. `closed_before` 는 비어 있다.
   - 지우기는 닫힌 메시지 수만 0 으로 바꾼다. official-client 파일 둘은 그대로 두기 때문이다(§5.6).
   - 매번 쓴다. 마지막 줄이 이미 같은 줄이어도 쓴다. 까닭은 정지와 같다(아래).
@@ -518,6 +517,13 @@ type purge_error = … | Purge_turn_log_unreadable of string
 - sweep 은 턴 기록이 있는 Keeper 디렉터리를 모두 읽는다. Keeper 가 켜져 있든 꺼져 있든 같다.
 - Keeper 를 멈추면서 session 을 지우면(`remove_session`) head 와 그 trace 의 bundle 이 함께 없어지고 턴 기록은 남는다. 정지가 지우기 전에 `Unannounced` 줄을 쓴다(§5.2). 그 앞의 안 읽은 단위는 `Content_missing` 으로 적힌다.
 - 이력 지우기는 그 trace 의 옛 object 와 `covered` 뒤의 fragment 바이트를 그대로 둔다.
+- 이력 지우기는 하던 일도 끝낸다. 하던 일은 대화 하나에 대한 글이고, 지우기 줄(`Announced Cleared`)이 그 대화의 끝이다.
+  - 질문 하나는 지우기 줄에서 멈춘다. 그래서 한 질문이 두 대화를 싣지 않는다.
+  - 지우기 줄까지 읽은 답이 적은 하던 일은 반영 줄에 넣지 않는다. 다음 질문은 하던 일 없이 시작한다. 읽을 것이 없는 채로 지우기 줄을 지난 질문도 그렇다.
+  - 읽지 못하는 줄을 건너뛸 때(`Skip`)도 하던 일을 버린다. 그 줄이 지우기였는지 아무도 모르기 때문이다. 읽을 수 있는 다른 까닭의 `Skip` 은 하던 일을 그대로 둔다.
+  - `Restart_reading` 도 하던 일을 버린다. 파일이 바뀌었거나 옛 사본이면, 앞의 읽기가 아직 만나지 못한 지우기 줄이 없어졌을 수 있다. 하던 일은 처음부터 다시 읽으면서 새로 적는다.
+  - Memory 는 그대로다. fact 는 대화가 아니라 Keeper 의 것이다.
+  - 증명: `TurnDeliveryLaws.no_cleared_work_is_handed_on`. 답, 건너뛰기, 다시 읽기가 어떤 순서로 와도, 다시 읽는 파일이 다른 기록이어도, 읽은 자리보다 앞에서 끝난 대화의 글은 어느 반영 줄의 하던 일에도 없다.
 - 지우기는 원본의 모든 위치에서 System 메시지를 순서대로 남긴다. 기존의 닫힌 묶음과 일치하는 앞부분은 닫힌 채 남을 수 있다. 나머지는 열린 채 들어가며 다음 닫는 저장이 닫는다. 두 부분 모두 처음부터 다시 읽힌다.
 
 이 규칙의 값은 디스크다. 안 읽은 줄이 가리키는 bundle 은 읽힌 뒤 첫 프로세스 시작까지 남는다. Librarian 이 많이 밀린 Keeper 는 purge 를 해도 그만큼의 옛 bundle 을 그대로 갖고 있다. purge 가 바꿔 놓은 object 는 지금처럼 다음 시작 때 지워진다.
@@ -546,7 +552,7 @@ type ask =
 | 1 | Librarian 프롬프트 | ○ | ○ | ○ |
 | 2 | 첫 줄 `question: <앞 절반>` | ○ | ○ | ○ |
 | 3 | 지금 Memory. fact 마다 `m1 … mN` 이름, claim, category, basis, `first_seen`, `last_seen` | ○ | – | ○ |
-| 4 | 하던 일(working state). 마지막 반영 줄의 글 | ○ | – | ○ |
+| 4 | 하던 일(working state). 마지막 반영 줄의 글. 지우기 줄을 지났으면 비운다(§5.6) | ○ | – | ○ |
 | 5 | 단위들. §5.5 대로 싣는다 | ○ | 항목 하나 | `make_room:` 줄. 「방금 읽은 항목이 Memory 와 함께는 들어가지 않았다」는 문장 하나 |
 | 6 | 끝 줄 `question-end: <뒤 절반>` | ○ | ○ | ○ |
 
@@ -1776,7 +1782,7 @@ pulse 가 잠깐 만드는 `Asking` 은 답을 바꾸지 않는다. 함수가 �
 | | `Resting`, `Refused_at_bottom` | 바닥에서 받은 크기 사실을 지우고 바로 다시 묻는다 |
 | `Skip_item i` | i 가 지금 읽는 쪽의 맨 앞이다 | `Skip (Operator_skipped)` 줄을 쓰고 맨 앞을 지나간다 |
 | `Skip_line { offset }` | 읽는 쪽을 지금 다시 돌리면 그 offset 의 줄에서 멈춘다고 답한다. 해석되지 않거나 줄 순서에 맞지 않는 줄이다. 턴 기록이 그 줄에서 멈춰 있지 않다 | `Skip (Line_unreadable)` 줄을 쓰고 그 줄을 지나간다 |
-| `Restart_reading { observed }` | 디스크의 턴 기록 id 가 `observed` 다. 그 id 가 마지막 반영 줄의 것과 다르거나, 같은데 저장한 offset 이 파일 끝을 넘거나 줄 시작이 아니다 | `Skip (Turn_log_replaced)` 나 `Skip (Position_lost)` 줄을 쓰고 그 파일을 처음부터 읽는다 |
+| `Restart_reading { observed }` | 디스크의 턴 기록 id 가 `observed` 다. 그 id 가 마지막 반영 줄의 것과 다르거나, 같은데 저장한 offset 이 파일 끝을 넘거나 줄 시작이 아니다 | `Skip (Turn_log_replaced)` 나 `Skip (Position_lost)` 줄을 쓰고 그 파일을 처음부터 읽는다. 그 줄의 하던 일은 비어 있다(§5.6) |
 | `Adopt { observed }` | `Stopped (Log_diverged _)` 나 `Stopped Log_unreadable` 이고, 스냅샷 파일의 sha 가 `observed` 이며 codec 으로 해석된다 | §8.7 |
 
 - 건너뛰기 셋(`Skip_item`, `Skip_line`, `Restart_reading`)은 `Idle`, `Asking`, `Resting`, `Refused_at_bottom` 에서 받는다. `Booting` 에서는 boot 가 끝날 때까지 기다린다. `Stopped` 와 `Retired` 에서는 거절한다.

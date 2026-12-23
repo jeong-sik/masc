@@ -463,9 +463,9 @@ let commit_partial ~changed root ~second_at:_ ~log_end:_ =
       ; revision = 0; turn_log_offset = 0; covered = mark ~trace:"trace-reader" 0 }
   in
   match Input.read ~turns_path:(turn_log_path root) ~until:To_end started with
-  | Ok { spans = [ _; span ]; _ } ->
+  | Ok { spans = [ earlier; span ]; _ } ->
     let name : Masc.Librarian_unit.item_name = { store = Agent_core; at = 2 } in
-    let reach = Input.reach span (Item name) in
+    let reach = Input.reach ~passed:[ earlier ] span (Item name) in
     let within : Masc.Librarian_log.within =
       if changed then Bound_item (name, O.digest_of_bytes "different layout")
       else reach.within

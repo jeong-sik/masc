@@ -213,7 +213,12 @@ let pass_lines fixture count =
   | Ok store ->
     (match
        Store.commit_skip store ~at:61.0 ~hole:(Content_missing [])
-         { line = passed.last_at; within = Whole; covered = still; turn_log_offset = passed.new_end }
+         { line = passed.last_at
+         ; within = Whole
+         ; covered = still
+         ; turn_log_offset = passed.new_end
+         ; conversation = Starts_over
+         }
      with
      | Ok { store = (_ : Store.t); line = (_ : Log_line.commit) } -> ()
      | Error (_ : Store.stop) -> fail "the fixture's lines were not passed")

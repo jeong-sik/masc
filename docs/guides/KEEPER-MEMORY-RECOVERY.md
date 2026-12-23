@@ -51,8 +51,9 @@ Librarian이 `position_lost`를 보고하면 턴 파일과 반영 기록을 함�
   `POST /api/v1/keepers/:name/memory/act`에
   `{"action":"restart_reading","observed":"<현재 턴 로그 ID>"}`를 보낸다.
   같은 파일에서 자리를 잃은 경우 `observed`는 읽기 위치의 `turn_log`다.
-  성공하면 반영 기록에 `Skip (Position_lost)`가 남는다. 기존 Memory와 작업
-  상태는 유지되며 이미 읽은 항목이 다시 질문에 들어갈 수 있다.
+  성공하면 반영 기록에 `Skip (Position_lost)`가 남는다. 기존 Memory는
+  유지되고, 하던 일(`working_state`)은 비운 뒤 다시 읽으면서 새로 적는다.
+  이미 읽은 항목이 다시 질문에 들어갈 수 있다.
 
 기존 `item` 기록도 읽는다. 구간 해시가 없는 부분 반영 턴은 저장 위치가 해당
 범위 안에 있고, 턴 안의 초기화가 확인되거나 출처가 하나일 때만 자동 재개한다.

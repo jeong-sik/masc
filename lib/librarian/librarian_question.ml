@@ -471,9 +471,9 @@ let front ~lane ~schema memory_lines =
   digest (Yojson.Safe.to_string (declaration ~schema lane) :: newline :: memory_lines)
 ;;
 
-(* Memory as [from] holds it, each fact under its short name, and the
-   working state of [from]. *)
-let memory_and_working_state ~from (memory : Current.t) =
+(* Memory with each fact under its short name, and the working state the
+   question goes on from. *)
+let memory_and_working_state ~work (memory : Current.t) =
   let facts = List.filter Types.is_ordinary memory.facts in
   let table = List.mapi (fun index fact -> memory_name index, Types.memory_id fact) facts in
   (* The first name of each id: [fold_right] adds the earlier names last. *)
@@ -482,7 +482,7 @@ let memory_and_working_state ~from (memory : Current.t) =
   in
   ( table
   , [ json_line label_memory (`List (List.mapi (fact_json names) facts))
-    ; json_line label_working_state (text_or_null (working_state from))
+    ; json_line label_working_state (text_or_null work)
     ]
   , ({ snapshot_revision = memory.revision; facts } : Librarian_read_result.shown_memory) )
 ;;
@@ -520,7 +520,12 @@ let make ?world_index ~(lane : Librarian_memory_lane.question_side) ~from ~shows
       match shows with
       | Item_alone -> lane.answer_schemas.item_alone, [], Item_alone { units = names }, None
       | With_memory memory ->
-        let table, lines, witness = memory_and_working_state ~from memory in
+        let work =
+          Librarian_delivery_laws.shown_work
+            (reach : Librarian_read_result.reach).conversation
+            (working_state from)
+        in
+        let table, lines, witness = memory_and_working_state ~work memory in
         lane.answer_schemas.range, lines @ world_lines,
         Range { memory = table; units = names }, Some witness
     in
@@ -568,7 +573,9 @@ let make_room
             memory.Current.facts
       }
   in
-  let table, base_memory_lines, shown_memory = memory_and_working_state ~from filtered_memory in
+  let table, base_memory_lines, shown_memory =
+    memory_and_working_state ~work:(working_state from) filtered_memory
+  in
   let world_lines = world_index_lines world_index in
   let memory_lines = base_memory_lines @ world_lines in
   let directive_line =

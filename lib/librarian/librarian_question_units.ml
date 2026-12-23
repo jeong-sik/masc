@@ -20,7 +20,10 @@ let barrier : Librarian_unread.stop -> no_head = function
 ;;
 
 type units_error =
-  | No_head of no_head
+  | No_head of
+      { stop : no_head
+      ; conversation : Laws.conversation
+      }
   | Turn_log_fault of Librarian_unit.input_fault
   | Turn_log_unread of { detail : string }
 
@@ -35,11 +38,14 @@ let units ~turns_path ~(width : Librarian_width.width) tail =
   | Error (Fault fault) -> Error (Turn_log_fault fault)
   | Error (Unread { detail }) -> Error (Turn_log_unread { detail })
   | Ok { spans; stop; bytes = (_ : int) } ->
+    let no_head stop =
+      Error (No_head { stop; conversation = Librarian_unread.conversation_of spans })
+    in
     (match Laws.dispatch Librarian_unread.has_items spans (barrier stop) with
      | Question (before, head, after) -> Ok { before; head; after }
-     | Finished -> Error (No_head Exhausted)
-     | Record_gap (line, past, before, after) -> Error (No_head (Unknown (line, past, before, after)))
-     | Require_operator (line, past, from, sha) -> Error (No_head (Bad (line, past, from, sha))))
+     | Finished -> no_head Exhausted
+     | Record_gap (line, past, before, after) -> no_head (Unknown (line, past, before, after))
+     | Require_operator (line, past, from, sha) -> no_head (Bad (line, past, from, sha)))
 ;;
 
 type line =
@@ -70,7 +76,7 @@ let writer_tail path : Laws.tail_read =
 let probe_line ~turns_path ~offset cursor =
   match units ~turns_path ~width:Librarian_width.head_item cursor with
   | Error (Turn_log_unread _) -> Error Read_failed
-  | Error (No_head (Bad (at, past, from, sha))) when Laws.same_line offset at past ->
+  | Error (No_head { stop = Bad (at, past, from, sha); _ }) when Laws.same_line offset at past ->
     let id =
       match cursor with
       | Started { turn_log; _ } | Committed { turn_log; _ } -> turn_log
@@ -81,7 +87,7 @@ let probe_line ~turns_path ~offset cursor =
      | Repair -> Error Writer_blocked
      | Wrong_line -> Error Wrong_line
      | Retry -> Error Read_failed)
-  | Error (No_head (Exhausted | Unknown _ | Bad _) | Turn_log_fault _) | Ok _ ->
+  | Error (No_head { stop = Exhausted | Unknown _ | Bad _; _ } | Turn_log_fault _) | Ok _ ->
     Error Wrong_line
 ;;
 
@@ -101,7 +107,8 @@ let confirm_line { path; id; at; past; from; sha; tail } =
     if Laws.confirm_window tail same_id rows_end
     then
       let reach : Librarian_read_result.reach =
-        { line = at; within = Whole; covered = from; turn_log_offset = past }
+        (* Nobody can read whether the line was a history clear's. *)
+        { line = at; within = Whole; covered = from; turn_log_offset = past; conversation = Ended }
       in
       Ok (Librarian_log.Line_unreadable { offset = at; sha }, reach)
     else Error Wrong_line
@@ -158,10 +165,10 @@ let contents stores ~(width : Librarian_width.width) { before; head; after } =
          | Error (Unreadable _ | Unread _) -> None)
       after
   in
-  let (last : Librarian_unread.span), (ended : Librarian_unit_content.read) =
+  let ((last : Librarian_unread.span), (ended : Librarian_unit_content.read)), passed =
     match List.rev after with
-    | last :: (_ : (Librarian_unread.span * Librarian_unit_content.read) list) -> last
-    | [] -> head_read
+    | last :: earlier -> last, before @ (head_read :: List.rev earlier)
+    | [] -> head_read, before
   in
   let with_items =
     List.filter
@@ -178,7 +185,7 @@ let contents stores ~(width : Librarian_width.width) { before; head; after } =
         List.map
           (fun ((_ : Librarian_unread.span), (read : Librarian_unit_content.read)) -> read.unit)
           reads
-    ; reach = Librarian_unread.reach last ended.ends
+    ; reach = Librarian_unread.reach ~passed:(List.map fst passed) last ended.ends
     ; trace = last.through.trace
     ; offered
     }

@@ -106,6 +106,16 @@ let has_items span =
   | Announced_reset { segment; _ } -> segment_has_items segment
 ;;
 
+(* What a history clear closes is the end of its conversation. A recovering
+   purge drops what follows a break and the conversation goes on. *)
+let clears span =
+  match span.source with
+  | Announced_reset { cause = Cleared; _ } -> true
+  | Announced_reset { cause = Recovered; _ } | Turn _ -> false
+;;
+
+let conversation_of spans = Librarian_delivery_laws.conversation_of has_items clears spans
+
 (* A partial position orders an item within one specific partition of
    the stores. If replay can no longer split the turn, a later store's
    items can move ahead of the position and silently disappear. Bind
@@ -140,7 +150,7 @@ let partition (span : span) (name : Librarian_unit.item_name) =
   |> Digest.digest_of_bytes
 ;;
 
-let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
+let reach ~passed span (within : Librarian_log.within) : Librarian_read_result.reach =
   let whole, within =
     match within with
     | Whole -> true, Librarian_log.Whole
@@ -149,7 +159,14 @@ let reach span (within : Librarian_log.within) : Librarian_read_result.reach =
   let turn_log_offset, covered =
     Laws.advance span.line span.past_line span.from span.next whole
   in
-  { line = span.line; within; covered; turn_log_offset }
+  let conversation =
+    (* A unit read partway has not reached the clear that closed it. *)
+    Librarian_delivery_laws.conversation_of
+      (fun (unit_, (_ : bool)) -> has_items unit_)
+      (fun (unit_, read_whole) -> read_whole && clears unit_)
+      (List.map (fun unit_ -> unit_, true) passed @ [ span, whole ])
+  in
+  { line = span.line; within; covered; turn_log_offset; conversation }
 ;;
 
 let has_unread = function
@@ -478,9 +495,14 @@ let add_span ~until ~intact walk span =
     let items = has_items span in
     let with_items = if items then walk.with_items + 1 else walk.with_items in
     let walk = { walk with spans = span :: walk.spans; from = span.next; with_items } in
-    match until with
-    | First_with_items count when items && with_items >= count -> stopped walk Limit_reached
-    | To_end | First_with_items _ -> Scan.Continue walk)
+    (* A question shows one conversation: the units after a clear are the
+       next question's. *)
+    if Librarian_delivery_laws.ends_range (with_items > 0) (clears span)
+    then stopped walk Limit_reached
+    else (
+      match until with
+      | First_with_items count when items && with_items >= count -> stopped walk Limit_reached
+      | To_end | First_with_items _ -> Scan.Continue walk))
 ;;
 
 let on_reset ~until walk ~at ~past ~written ~(cause : Log.reset_cause) ~before ~after ~closed_before =

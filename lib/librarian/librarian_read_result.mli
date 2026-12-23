@@ -8,8 +8,8 @@
 module Digest := Agent_core.Checkpoint_objects
 
 (** Where reading stands once a result is committed, and what the commit
-    line records of it. A [Read] and a [Skip] commit both write these three
-    values as they are; the writer does not read the turn log again. *)
+    line records of it. A [Read] and a [Skip] commit both write the first
+    four values as they are; the writer does not read the turn log again. *)
 type reach =
   { line : int (** Byte offset of the last unit's line that was read. *)
   ; within : Librarian_log.within
@@ -19,6 +19,10 @@ type reach =
   ; turn_log_offset : int
   (** [Whole]: the byte offset just past [line]. [Item _]: [line] itself,
       since the unit is not finished. *)
+  ; conversation : Librarian_delivery_laws.conversation
+  (** Whether a history clear stands among the units read. The working state
+      is about one conversation: the question shows none past a clear, and
+      the commit line keeps none of the conversation the clear ended (§5.6). *)
   }
 
 (** What the writer asks an ask for. *)

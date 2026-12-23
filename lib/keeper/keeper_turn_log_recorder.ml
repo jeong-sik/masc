@@ -148,10 +148,10 @@ let record ~at ~new_log_id place event =
          Writer.plan ~at ~log_id ~tail ~now:mark ~covered event)))
 ;;
 
-let record_drop ~at ~new_log_id place ~after =
+let record_drop ~at ~new_log_id place ~after ~ends_conversation =
   append_planned ~new_log_id place (fun ~log_id tail ->
     let* now = mark_at place ~closed_messages:0 in
-    Ok [ Writer.drop ~at ~new_log_id:log_id ~tail ~now ~after ])
+    Ok (Writer.drop ~at ~new_log_id:log_id ~tail ~now ~after ~ends_conversation))
 ;;
 
 let named place =

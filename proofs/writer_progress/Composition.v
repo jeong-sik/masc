@@ -865,14 +865,15 @@ Definition well_formed s :=
   P.Head.position (head s) = D.offset (cursor s).
 
 Inductive act :=
-  | Skip_item (line next mark : nat) (ending : D.boundary)
+  | Skip_item (line next mark : nat) (ending : D.boundary) (range : D.conversation)
   | Skip_line (line next mark : nat)
   | Restart_reading (file first : nat).
 
 Definition act_movement a : @D.movement nat nat unit unit :=
   match a with
-  | Skip_item line next mark ending => D.Move line tt next mark ending None
-  | Skip_line line next mark => D.Move line tt next mark D.Complete None
+  | Skip_item line next mark ending range => D.Move line tt next mark ending range None
+  (* A line that cannot be read may have been a history clear. *)
+  | Skip_line line next mark => D.Move line tt next mark D.Complete D.Ended None
   | Restart_reading file first => D.Restart file first
   end.
 
@@ -922,7 +923,7 @@ Theorem accepted_act_rotates_and_advances limit has_more a s s' :
      ~ In P.E4 (P.Head.row e4 (head s') m l mode room d u b al)) /\
   (forall m l, P.Head.verdict (head s') m l = P.Fresh) /\
   match a with
-  | Skip_item line next _ ending =>
+  | Skip_item line next _ ending _ =>
       D.progression (D.offset (cursor s)) line next ending = true /\
       D.offset (cursor s') = next /\ D.offset (cursor s) <= D.offset (cursor s')
   | Skip_line line next _ =>
@@ -967,7 +968,7 @@ Proof.
   - intros e4 m l mode room d u b al.
     exact (P.Head.no_stale_head (Report := unit) e4 (head s) (D.offset nc) P.Head.Reset m l mode room d u b al).
   - intros m l. exact (P.Head.explicit_reset (Report := unit) (head s) (D.offset nc) m l).
-  - destruct a as [line next mark ending|line next mark|file first]; cbn [act_movement] in Dm.
+  - destruct a as [line next mark ending range|line next mark|file first]; cbn [act_movement] in Dm.
     + apply D.read_exact in Dm as [Pr ->]. cbn.
       split; [exact Pr|split; [reflexivity|exact (D.no_backwards _ _ _ _ Pr)]].
     + apply D.read_exact in Dm as [Pr ->]. cbn.
@@ -992,7 +993,7 @@ Definition buggy_refused_act (s : state) : state :=
 Theorem refused_act_cancels_mutant :
   well_formed active_sample /\
   asking_has_an_ask active_sample /\
-  apply_act 10 false true (Skip_item 1 2 1 D.Complete) active_sample = Some active_sample /\
+  apply_act 10 false true (Skip_item 1 2 1 D.Complete D.Goes_on) active_sample = Some active_sample /\
   follow_ticket (Q.Session.active (session active_sample))
                 (Q.Session.active (session active_sample)) = Q.Keep /\
   ~ asking_has_an_ask (buggy_refused_act active_sample).
@@ -1015,11 +1016,11 @@ Definition buggy_skip_keeps_ask (s : state) (next_cursor : @D.position nat nat u
 
 Theorem skip_keeps_ask_mutant :
   let skipped_cursor := D.Cursor 1 2 (Some (1, tt)) 1 None in
-  let pre_skip_move := D.Move 1 tt 2 1 D.Complete None in
+  let pre_skip_move := D.Move 1 tt 2 1 D.Complete D.Goes_on None in
   well_formed active_sample /\
   D.move (cursor active_sample) pre_skip_move = Some skipped_cursor /\
   (exists s_good,
-     apply_act 10 true true (Skip_item 1 2 1 D.Complete) active_sample = Some s_good /\
+     apply_act 10 true true (Skip_item 1 2 1 D.Complete D.Goes_on) active_sample = Some s_good /\
      Q.Session.accepts (session s_good) 1 = false) /\
   let s_bad := buggy_skip_keeps_ask active_sample skipped_cursor in
   Q.Session.accepts (session s_bad) 1 = true /\

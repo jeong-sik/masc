@@ -1,0 +1,1021 @@
+{
+ "effects": {
+  "trpg_design": "may_change",
+  "trpg_design_note": "may_change",
+  "trpg_open": "may_change",
+  "trpg_resolve": "may_change",
+  "trpg_table": "reads_only",
+  "trpg_turn": "may_change"
+ },
+ "tools": [
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "Publish the table: its scenes, its characters and every declaration.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "binding": {
+      "additionalProperties": false,
+      "properties": {
+       "sources": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {},
+         "type": "object"
+        },
+        "maxItems": 0,
+        "type": "array"
+       }
+      },
+      "required": [
+       "sources"
+      ],
+      "type": "object"
+     },
+     "context": {
+      "additionalProperties": false,
+      "properties": {
+       "incarnation": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "instance_id": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "instance_id",
+       "incarnation"
+      ],
+      "type": "object"
+     },
+     "sources": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {},
+       "type": "object"
+      },
+      "maxItems": 0,
+      "type": "array"
+     }
+    },
+    "required": [
+     "context",
+     "binding",
+     "sources"
+    ],
+    "type": "object"
+   },
+   "name": "lane_observe",
+   "outputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "coverage": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "complete": {
+         "type": "boolean"
+        },
+        "cursor": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "detail": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "incarnation": {
+         "type": "string"
+        },
+        "source_id": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "source_id",
+        "incarnation",
+        "cursor",
+        "complete",
+        "detail"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "rows": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "actor": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "clock": {
+         "anyOf": [
+          {
+           "type": "null"
+          },
+          {
+           "additionalProperties": false,
+           "properties": {
+            "domain": {
+             "type": "string"
+            },
+            "value": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "domain",
+            "value"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        "evidence": {
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "sha256": {
+            "type": [
+             "string",
+             "null"
+            ]
+           },
+           "uri": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "uri",
+           "sha256"
+          ],
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "fields": {
+         "type": "object"
+        },
+        "id": {
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "event",
+          "value",
+          "relation"
+         ]
+        },
+        "lane_id": {
+         "type": "string"
+        },
+        "observed_at": {
+         "type": "number"
+        },
+        "related_ids": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "subject_id": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "lane_id",
+        "kind",
+        "title",
+        "observed_at",
+        "subject_id",
+        "clock",
+        "actor",
+        "fields",
+        "evidence",
+        "related_ids"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "rows",
+     "coverage"
+    ],
+    "type": "object"
+   }
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "open: open a campaign and ask for the first scene; declare: one seat takes one of the scene's options, the table rolls the dice; resolve: close the round; sit: the operator takes a seat; export: return the whole log.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "action": {
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "description": "Open the next campaign and ask for its first scene, once none is being played: directly with a premise and a goal, or from a scenario designer's proposal by its id, which holds them and the ruleset. A party that names no character leaves the seats to whoever declares first. One operator's seat at most",
+        "properties": {
+         "design": {
+          "description": "A proposal's id as trpg_table lists it under design, such as 4-2",
+          "type": "string"
+         },
+         "goal": {
+          "description": "What the party sets out to achieve, in one line",
+          "minLength": 1,
+          "type": "string"
+         },
+         "kind": {
+          "const": "open",
+          "type": "string"
+         },
+         "language": {
+          "description": "The language every scene is written in, such as ko",
+          "minLength": 1,
+          "type": "string"
+         },
+         "party": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "abilities": {
+             "description": "A score for each ability of the table's ruleset, each once",
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "ability": {
+                "description": "The id of one ability of the table's ruleset, as trpg_table names them",
+                "minLength": 1,
+                "type": "string"
+               },
+               "score": {
+                "type": "integer"
+               }
+              },
+              "required": [
+               "ability",
+               "score"
+              ],
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "name": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "operator": {
+             "type": "boolean"
+            },
+            "seat": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "seat",
+            "name",
+            "operator",
+            "abilities"
+           ],
+           "title": "Party member",
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "pictures": {
+          "description": "true draws a picture of each scene and of the epilogue beside its text, with the model the operator set for pictures. false when left out",
+          "type": "boolean"
+         },
+         "premise": {
+          "description": "The campaign in a paragraph",
+          "minLength": 1,
+          "type": "string"
+         },
+         "ruleset": {
+          "description": "The rules the campaign is played by. basic when left out",
+          "enum": [
+           "basic"
+          ],
+          "type": "string"
+         },
+         "theme": {
+          "description": "The look the screen takes. classic when left out",
+          "enum": [
+           "classic",
+           "dungeon",
+           "sea",
+           "space"
+          ],
+          "type": "string"
+         },
+         "then": {
+          "description": "What follows the campaign once it ends: next opens the next one, design opens the next one from a scenario designer's proposal, stop stops. stop when left out",
+          "enum": [
+           "next",
+           "design",
+           "stop"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind",
+         "language",
+         "party"
+        ],
+        "title": "Open",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "One seat takes one of the scene's options this round; the table rolls the dice",
+        "properties": {
+         "intent": {
+          "description": "How the character goes about that option, in your own words",
+          "minLength": 1,
+          "type": "string"
+         },
+         "kind": {
+          "const": "declare",
+          "type": "string"
+         },
+         "option": {
+          "description": "The number of one of the scene's options, from 1, as trpg_table lists them",
+          "minimum": 1,
+          "type": "integer"
+         },
+         "seat": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind",
+         "seat",
+         "option",
+         "intent"
+        ],
+        "title": "Declare",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "Close the round and ask for the next scene. A round named is the round closed",
+        "properties": {
+         "kind": {
+          "const": "resolve",
+          "type": "string"
+         },
+         "round": {
+          "description": "The round the caller means to close: refused once the table has moved on",
+          "minimum": 0,
+          "type": "integer"
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "title": "Resolve",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "The operator takes a seat at a table opened without one",
+        "properties": {
+         "abilities": {
+          "description": "A score for each ability of the table's ruleset, each once",
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "ability": {
+             "description": "The id of one ability of the table's ruleset, as trpg_table names them",
+             "minLength": 1,
+             "type": "string"
+            },
+            "score": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "ability",
+            "score"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "kind": {
+          "const": "sit",
+          "type": "string"
+         },
+         "name": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "seat": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind",
+         "seat",
+         "name",
+         "abilities"
+        ],
+        "title": "Sit",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "Change what follows the campaign being played once it ends",
+        "properties": {
+         "kind": {
+          "const": "then",
+          "type": "string"
+         },
+         "then": {
+          "description": "next opens the next campaign once this one ends, design opens it from a scenario designer's proposal, stop stops",
+          "enum": [
+           "next",
+           "design",
+           "stop"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind",
+         "then"
+        ],
+        "title": "Then",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "End the campaign being played, once no question of the table is open",
+        "properties": {
+         "kind": {
+          "const": "end",
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "title": "End",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "Return the whole log of a campaign: the one opened last unless campaign names another",
+        "properties": {
+         "campaign": {
+          "description": "The number of the campaign whose log is returned",
+          "minimum": 1,
+          "type": "integer"
+         },
+         "kind": {
+          "const": "export",
+          "type": "string"
+         }
+        },
+        "required": [
+         "kind"
+        ],
+        "title": "Export",
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "description": "What a cable into in.act:resolve sends: the action by its id, and pointers, never words",
+        "properties": {
+         "action_id": {
+          "const": "resolve",
+          "type": "string"
+         },
+         "cable_id": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "patch_id": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "refs": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "id": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "kind": {
+             "minLength": 1,
+             "type": "string"
+            },
+            "revision_digest": {
+             "minLength": 1,
+             "type": "string"
+            }
+           },
+           "required": [
+            "kind",
+            "id",
+            "revision_digest"
+           ],
+           "type": "object"
+          },
+          "type": "array"
+         },
+         "source_event_id": {
+          "minLength": 1,
+          "type": "string"
+         },
+         "subject_key": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "action_id",
+         "refs",
+         "subject_key",
+         "source_event_id",
+         "patch_id",
+         "cable_id"
+        ],
+        "title": "Cabled close",
+        "type": "object"
+       }
+      ],
+      "type": "object"
+     },
+     "context": {
+      "additionalProperties": false,
+      "properties": {
+       "incarnation": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "instance_id": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "instance_id",
+       "incarnation"
+      ],
+      "type": "object"
+     },
+     "request_id": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "context",
+     "request_id",
+     "action"
+    ],
+    "type": "object"
+   },
+   "name": "lane_act"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+   },
+   "description": "The host requests this package waits for.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "name": "lane_host_requests"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "Consume one delivered host request result.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "request_id": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "result": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "request_id",
+     "result"
+    ],
+    "type": "object"
+   },
+   "name": "lane_host_result"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": false
+   },
+   "description": "One of the table's tools, called by a Keeper.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "arguments": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "caller": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "tool": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "webhook_event_id": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "tool",
+     "arguments",
+     "caller"
+    ],
+    "type": "object"
+   },
+   "name": "lane_call"
+  },
+  {
+   "annotations": {
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false,
+    "readOnlyHint": true
+   },
+   "description": "What each exported tool leaves in the worker's last observation.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object",
+    "x-io.github.jeong-sik/masc.observation-effects": {
+     "version": 1
+    }
+   },
+   "name": "lane_tool_effects"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": true
+   },
+   "description": "Read the TRPG table as your character sees it: the scene being played, your character, the party and what each declared this round. `your_turn` says whether the table waits for your trpg_turn.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "name": "trpg_table"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": false
+   },
+   "description": "Take one of the scene's options for your character this round, and say how. The table rolls the option's ability against its difficulty and the reply carries the dice: do not describe an outcome the reply does not show. What a success gains and a failure costs is the option's, and the table counts it once the round closes. Once a round. At a table that takes seats as they declare, your first call seats you.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "intent": {
+      "description": "How the character goes about that option, in your own words",
+      "minLength": 1,
+      "type": "string"
+     },
+     "option": {
+      "description": "The number of one of the scene's options, from 1, as trpg_table lists them",
+      "minimum": 1,
+      "type": "integer"
+     },
+     "round": {
+      "description": "The round you just read from trpg_table",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "round",
+     "option",
+     "intent"
+    ],
+    "type": "object"
+   },
+   "name": "trpg_turn"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": false
+   },
+   "description": "Close the round and ask for the next scene. The game master calls it once every character that will act has declared. If the operator has a seat, the scene waits for their turn.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "round": {
+      "description": "The round you just read from trpg_table",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "round"
+    ],
+    "type": "object"
+   },
+   "name": "trpg_resolve"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": false
+   },
+   "description": "Open the next campaign and ask for its first scene. One campaign is played at a time: a call while one is being played is refused. Seats are taken by declaring; the operator takes a seat from the Add-ons screen. Open it one of two ways. Directly: give `premise` and `goal`, what the party sets out to achieve, and `ruleset`, the rules, if not the default. From a scenario designer's proposal: give `design`, its id, and none of those three, which come from the proposal. Either way `then` is what follows once the campaign ends and `theme` the look of the screen.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "design": {
+      "description": "A proposal's id as trpg_table lists it under design, such as 4-2",
+      "type": "string"
+     },
+     "goal": {
+      "description": "What the party sets out to achieve, in one line",
+      "minLength": 1,
+      "type": "string"
+     },
+     "language": {
+      "description": "The language every scene is written in, such as ko",
+      "minLength": 1,
+      "type": "string"
+     },
+     "pictures": {
+      "description": "true draws a picture of each scene and of the epilogue beside its text, with the model the operator set for pictures. false when left out",
+      "type": "boolean"
+     },
+     "premise": {
+      "description": "The campaign in a paragraph",
+      "minLength": 1,
+      "type": "string"
+     },
+     "ruleset": {
+      "description": "The rules the campaign is played by. basic when left out",
+      "enum": [
+       "basic"
+      ],
+      "type": "string"
+     },
+     "theme": {
+      "description": "The look the screen takes. classic when left out",
+      "enum": [
+       "classic",
+       "dungeon",
+       "sea",
+       "space"
+      ],
+      "type": "string"
+     },
+     "then": {
+      "description": "What follows the campaign once it ends: next opens the next one, design opens the next one from a scenario designer's proposal, stop stops. stop when left out",
+      "enum": [
+       "next",
+       "design",
+       "stop"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "language"
+    ],
+    "type": "object"
+   },
+   "name": "trpg_open"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": false
+   },
+   "description": "Propose the premise, goal and difficulty of the campaign that opens next. The difficulty narrows a ruleset of the package: each track no longer and each range no wider than the ruleset's, as trpg_table lists them under design.rulesets. Read the campaigns trpg_table lists and the notes on your last proposal first. The reply is the proposal's id; the game master opens the campaign from it or notes what is at odds with it.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "difficulty": {
+      "additionalProperties": false,
+      "description": "How long each track is, and the ranges of a check's difficulty, of an option's gain and danger, and of a failure's hit point change: each within the ruleset's, as trpg_table lists them under design.rulesets",
+      "properties": {
+       "dc": {
+        "additionalProperties": false,
+        "properties": {
+         "high": {
+          "type": "integer"
+         },
+         "low": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "low",
+         "high"
+        ],
+        "type": "object"
+       },
+       "option": {
+        "additionalProperties": false,
+        "properties": {
+         "danger": {
+          "additionalProperties": false,
+          "properties": {
+           "high": {
+            "type": "integer"
+           },
+           "low": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "low",
+           "high"
+          ],
+          "type": "object"
+         },
+         "gain": {
+          "additionalProperties": false,
+          "properties": {
+           "high": {
+            "type": "integer"
+           },
+           "low": {
+            "type": "integer"
+           }
+          },
+          "required": [
+           "low",
+           "high"
+          ],
+          "type": "object"
+         }
+        },
+        "required": [
+         "gain",
+         "danger"
+        ],
+        "type": "object"
+       },
+       "scene_hp": {
+        "additionalProperties": false,
+        "properties": {
+         "high": {
+          "type": "integer"
+         },
+         "low": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "low",
+         "high"
+        ],
+        "type": "object"
+       },
+       "tracks": {
+        "additionalProperties": false,
+        "properties": {
+         "danger": {
+          "minimum": 1,
+          "type": "integer"
+         },
+         "goal": {
+          "minimum": 1,
+          "type": "integer"
+         },
+         "idle": {
+          "minimum": 1,
+          "type": "integer"
+         }
+        },
+        "required": [
+         "goal",
+         "danger",
+         "idle"
+        ],
+        "type": "object"
+       }
+      },
+      "required": [
+       "tracks",
+       "dc",
+       "option",
+       "scene_hp"
+      ],
+      "type": "object"
+     },
+     "goal": {
+      "description": "What the party sets out to achieve, in one line",
+      "minLength": 1,
+      "type": "string"
+     },
+     "premise": {
+      "description": "The campaign in a paragraph",
+      "minLength": 1,
+      "type": "string"
+     },
+     "reason": {
+      "description": "Why this difficulty, in one line",
+      "minLength": 1,
+      "type": "string"
+     },
+     "ruleset": {
+      "description": "The ruleset the difficulty narrows. The ended campaign's, unless the proposal changes the rules",
+      "enum": [
+       "basic"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "premise",
+     "goal",
+     "ruleset",
+     "difficulty",
+     "reason"
+    ],
+    "type": "object"
+   },
+   "name": "trpg_design"
+  },
+  {
+   "annotations": {
+    "readOnlyHint": false
+   },
+   "description": "Note what a proposal for the campaign that opens next is at odds with: the ended campaign's tally, or its own premise and goal. Note only what you can point at; a proposal with nothing to point at is one to open with trpg_open.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "note": {
+      "description": "What the proposal is at odds with",
+      "minLength": 1,
+      "type": "string"
+     },
+     "proposal": {
+      "description": "A proposal's id as trpg_table lists it under design, such as 4-2",
+      "type": "string"
+     }
+    },
+    "required": [
+     "proposal",
+     "note"
+    ],
+    "type": "object"
+   },
+   "name": "trpg_design_note"
+  }
+ ]
+}

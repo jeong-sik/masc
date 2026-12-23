@@ -40,11 +40,14 @@ let scene (one : Event.scene) : Yojson.Safe.t =
   `Assoc [ "round", number one.round; "narration", text one.narration; "situation", text one.situation;
            "options", `List (List.mapi (fun at choice -> choice_to_json (at + 1) choice) one.choices) ]
 
-let declaration (one : State.declaration) : Yojson.Safe.t =
+let declaration (one : State.declaration) =
   let choice, check = match one.act with
     | State.Rolled { choice; roll; outcome } -> number choice, check_to_json roll outcome
     | State.Held_back -> `Null, `Null in
-  `Assoc [ "seat", text one.seat; "intent", text one.intent; "option", choice; "check", check ]
+  [ "seat", text one.seat; "intent", text one.intent; "option", choice; "check", check ]
+
+let declaration_to_json (one : State.declaration) : Yojson.Safe.t =
+  `Assoc (("round", number one.in_round) :: declaration one)
 
 let result (one : State.result) : Yojson.Safe.t =
   `Assoc [ "round", number one.of_round; "goal", number one.goal; "danger", number one.danger;
@@ -72,7 +75,7 @@ let table (table : State.t option) caller : Yojson.Safe.t = match table with
       "last_result", maybe result (List.nth_opt (last 1 table.results) 0);
       "decided", maybe (fun how -> text (Trpg_ending.name (Trpg_ending.of_decision how))) turns.decided;
       "party", list (member table) table.party;
-      "declarations", list declaration (State.declared_in table turns.round);
+      "declarations", list (fun one -> `Assoc (declaration one)) (State.declared_in table turns.round);
       "waiting_for", list text (Turns.waiting String.equal turns); "round_closed", flag turns.closed;
       "narration_pending", flag (Option.is_some table.pending); "stalled", flag (Option.is_some table.decision);
       "operator_question_open", flag (Option.is_some table.question) ]

@@ -13,6 +13,9 @@ val proposal_to_json : Trpg_design.proposed -> Yojson.Safe.t
 val choice_to_json : int -> Trpg_event.choice -> Yojson.Safe.t
 (** A choice of a scene and its number, from 1. *)
 
+val declaration_to_json : Trpg_state.declaration -> Yojson.Safe.t
+(** With its round, and what its dice came to. *)
+
 val check_to_json : Trpg_event.roll -> Trpg_ruleset.outcome -> Yojson.Safe.t
 
 val waits_for_a_design : Trpg_flow.shown -> Trpg_design.t -> bool

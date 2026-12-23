@@ -487,46 +487,30 @@ type sniff_result =
 
 let sniff_non_document_magic bytes =
   let len = String.length bytes in
-  if len = 0 then None
-  else if len >= 8 && starts_with_at ~offset:0 ~prefix:"\137PNG\r\n\026\n" bytes then
-    Some "image/png"
-  else if
-    len >= 3
-    && Char.code bytes.[0] = 0xFF
-    && Char.code bytes.[1] = 0xD8
-    && Char.code bytes.[2] = 0xFF
-  then Some "image/jpeg"
-  else if
-    len >= 6
-    && (starts_with_at ~offset:0 ~prefix:"GIF87a" bytes
-       || starts_with_at ~offset:0 ~prefix:"GIF89a" bytes)
-  then Some "image/gif"
-  else if
-    len >= 12
-    && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
-    && starts_with_at ~offset:8 ~prefix:"WEBP" bytes
-  then Some "image/webp"
-  else if
-    len >= 12
-    && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
-    && starts_with_at ~offset:8 ~prefix:"WAVE" bytes
-  then Some "audio/wav"
-  else if len >= 4 && starts_with_at ~offset:0 ~prefix:"OggS" bytes then
-    Some "audio/ogg"
-  else if len >= 4 && starts_with_at ~offset:0 ~prefix:"MThd" bytes then
-    Some "audio/midi"
-  else
-    match sniff_ftyp_mime bytes with
-    | Some _ as m -> m
-    | None -> (
-        match sniff_webm_mime bytes with
+  match Image_format.of_bytes bytes with
+  | Some format -> Some (Image_format.wire_mime format)
+  | None ->
+      if
+        len >= 12
+        && starts_with_at ~offset:0 ~prefix:"RIFF" bytes
+        && starts_with_at ~offset:8 ~prefix:"WAVE" bytes
+      then Some "audio/wav"
+      else if len >= 4 && starts_with_at ~offset:0 ~prefix:"OggS" bytes then
+        Some "audio/ogg"
+      else if len >= 4 && starts_with_at ~offset:0 ~prefix:"MThd" bytes then
+        Some "audio/midi"
+      else
+        match sniff_ftyp_mime bytes with
         | Some _ as m -> m
-        | None ->
-            if
-              (len >= 3 && starts_with_at ~offset:0 ~prefix:"ID3" bytes)
-              || is_mpeg_audio_frame_sync bytes
-            then Some "audio/mpeg"
-            else None)
+        | None -> (
+            match sniff_webm_mime bytes with
+            | Some _ as m -> m
+            | None ->
+                if
+                  (len >= 3 && starts_with_at ~offset:0 ~prefix:"ID3" bytes)
+                  || is_mpeg_audio_frame_sync bytes
+                then Some "audio/mpeg"
+                else None)
 
 let sniff_attachment bytes =
   if String.length bytes = 0 then Sniff_unsupported

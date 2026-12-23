@@ -13,11 +13,10 @@ type saved_history =
           remains on disk until this fresh turn's first accepted save.
           Other load failures return [Error] before a run context exists. *)
 
-(** Resolved inference and session context needed before prompt construction. *)
+(** Session context needed before prompt construction. *)
 type run_context =
   { meta : keeper_meta
   ; task_evidence : Keeper_turn_log.task_evidence
-  ; temperature : float
   ; context_injector : Agent_core.Hooks.context_injector
   ; shared_context : Agent_core.Context.t
   ; session_dir : string
@@ -85,19 +84,17 @@ val prepare_run_context :
   -> base_dir:string
   -> runtime_id:string
   -> ?model_choice:Keeper_model_choice.t
-  -> ?temperature:float
   -> ?shared_context:Agent_core.Context.t
   -> ?checkpoint:Agent_core.Checkpoint.t
   -> ?recorded_system:recorded_system
   -> unit
   -> (run_context, prepare_error) result
-(** Resolve [temperature] as the caller fallback; a temperature declared by the
-    selected runtime model always wins. [profile_defaults] is the immutable
-    pre-dispatch snapshot. [checkpoint] is an already admitted direct
-    continuation; when supplied it is the history source instead of a second
-    disk read. A missing or superseded checkpoint starts fresh; every other
-    load failure returns its typed error before prompt construction. An
-    unreadable constitution ledger returns [Base_prompt_unavailable].
+(** [profile_defaults] is the immutable pre-dispatch snapshot. [checkpoint] is
+    an already admitted direct continuation; when supplied it is the history
+    source instead of a second disk read. A missing or superseded checkpoint
+    starts fresh; every other load failure returns its typed error before prompt
+    construction. An unreadable constitution ledger returns
+    [Base_prompt_unavailable].
 
     [runtime_id] is the turn's assignment. The head of its fresh walk says
     whether the System may keep its last articles: for an Agent Core head

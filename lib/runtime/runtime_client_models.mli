@@ -37,6 +37,11 @@ val efforts_in_snapshot :
 (** The efforts the same rows accept. [None] when they disagree or do not
     say. *)
 
+val recommended_temperature_in_snapshot :
+  provider:string -> Llm_provider.Catalog_snapshot.t -> string -> float option
+(** The temperature the same rows recommend. [None] when they disagree or do
+    not say. *)
+
 val models_for_snapshot :
   client -> Llm_provider.Catalog_snapshot.t -> (model list, string) result
 (** Read only the selected model catalog. Missing declarations are an error. *)

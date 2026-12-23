@@ -2147,16 +2147,8 @@ let entry_runtime_id_of_route ?keeper_name (route : string) : string option =
   | `Unavailable _ | `Missing -> None
 ;;
 
-(* The per-model [temperature] override declared in runtime.toml
-   ([models.<id>.temperature]), or [None] when the runtime is unknown or the
-   model leaves it unset. Projects the runtime.toml [model] record (per-binding
-   config SSOT). Consumed by
-   [Runtime_inference.resolve_temperature]: a keeper turn uses this value when
-   set and its caller fallback otherwise. *)
 let temperature_of_runtime_id (id : string) : float option =
-  match get_runtime_by_id id with
-  | Some rt -> rt.model.temperature
-  | None -> None
+  Option.bind (get_runtime_by_id id) temperature_of_runtime
 ;;
 
 let top_p_of_runtime_id (id : string) : float option =

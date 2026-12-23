@@ -104,6 +104,11 @@ let call json : (Edit.call, string) result =
   { Edit.order; model; effort }
 ;;
 
+let service_named name =
+  Services.find (Runtime_service.of_name name)
+  |> Option.to_result ~none:(Printf.sprintf "service: masc connects no %S" name)
+;;
+
 let request_of_body body =
   let* body = Server_json_object_body.fields body in
   let json = `Assoc body in
@@ -120,9 +125,7 @@ let request_of_body body =
   let* target =
     match service, way with
     | Some name, Into_a_service way_in ->
-      Services.find (Runtime_service.of_name name)
-      |> Option.map (fun row -> Service { row; way_in; label })
-      |> Option.to_result ~none:(Printf.sprintf "service: masc connects no %S" name)
+      Result.map (fun row -> Service { row; way_in; label }) (service_named name)
     | None, By_address { address; key } ->
       Option.map (fun label -> Own_server { address; key; label }) label
       |> Option.to_result ~none:"label: say what to call the server"
@@ -136,6 +139,24 @@ let request_of_body body =
     | Ok (Some said) -> Result.map Option.some (call said)
   in
   { expected_revision; target; call }
+;;
+
+(* The client whose logins masc keeps, each in a folder of its own. *)
+let client_of_logins (row : Services.t) =
+  match row.service with
+  | Claude_code -> Ok Layout.Claude_home
+  | Codex -> Ok Layout.Codex_home
+  | Acp _ | Http _ -> Error ("masc keeps no logins of " ^ row.label ^ ".")
+;;
+
+let kept_login_of_body body =
+  let* body = Server_json_object_body.fields body in
+  let json = `Assoc body in
+  let* _ = fields ~context:"the request" [ "service"; "kept_login" ] json in
+  let* row = Result.bind (nonempty json "service") service_named in
+  let* client = client_of_logins row in
+  let+ account_id = nonempty json "kept_login" in
+  client, account_id
 ;;
 
 let name_of_target = function
@@ -174,12 +195,7 @@ let settings ~base_path = Setup.config ~base_path |> Result.map_error setup_fail
 (* A folder an account already runs on comes back too: that account is what
    the save then names. *)
 let kept_home ~base_path (row : Services.t) account_id =
-  let* client =
-    match row.service with
-    | Claude_code -> Ok Layout.Claude_home
-    | Codex -> Ok Layout.Codex_home
-    | Acp _ | Http _ -> Error (Unfit (row.label ^ " keeps one login for this computer."))
-  in
+  let* client = Result.map_error (fun detail -> Unfit detail) (client_of_logins row) in
   let* config = settings ~base_path in
   let runtime_root = Common.masc_dir_from_base_path ~base_path in
   let declared = Homes.declared config in

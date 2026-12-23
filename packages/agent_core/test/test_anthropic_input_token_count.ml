@@ -716,7 +716,7 @@ let check_pre_dispatch_serialization ~label ~body observations =
     check
       string
       (label ^ " body digest")
-      Agent_core_sha256.(to_hex (digest_string body))
+      (Agent_core_sha256.hex body)
       observation.body_sha256
   | observations -> failf "%s observer called %d times" label (List.length observations)
 ;;
@@ -1106,7 +1106,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
            string
            "frozen admission digest"
            admitted_evidence.body_sha256
-           Agent_core_sha256.(to_hex (digest_string body));
+           (Agent_core_sha256.hex body);
          check_pre_dispatch_serialization
            ~label:"frozen admitted body"
            ~body
@@ -2857,7 +2857,7 @@ let test_the_one_provider_attempt_records_the_request_sent () =
   function
   | Completion_outcome.Serialized request ->
     check string "the attempt records the request it sent"
-      Agent_core_sha256.(to_hex (digest_string body)) request.body_sha256
+      (Agent_core_sha256.hex body) request.body_sha256
   | (Completion_outcome.Not_serialized | Cache_reused _ | External_unobserved
     | Interrupted_unobserved) as provenance ->
     failf "unexpected request evidence %a" Completion_outcome.pp_request_provenance provenance

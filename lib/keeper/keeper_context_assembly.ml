@@ -104,8 +104,6 @@ let with_memory_block memory_block assembly =
   { assembly with memory_block }
 ;;
 
-let sha256 text = Agent_core_sha256.(digest_string text |> to_hex)
-
 let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
   let buffer = Buffer.create 128 in
   let spans = ref [] in
@@ -132,7 +130,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
       { kind
       ; offset = Buffer.length buffer
       ; bytes = String.length text
-      ; sha256 = sha256 text
+      ; sha256 = Agent_core_sha256.hex text
       ; subpartition
       } :: !spans;
     Buffer.add_string buffer text
@@ -174,7 +172,7 @@ let assemble ~dynamic_context_partition ~existing_extra_system_context ~blocks =
     { extra_system_context = Some text
     ; blocks
     ; receipt =
-        Some { bytes = String.length text; sha256 = sha256 text; spans = List.rev !spans }
+        Some { bytes = String.length text; sha256 = Agent_core_sha256.hex text; spans = List.rev !spans }
     ; dynamic_context_partition
     ; memory_block = None
     ; system_prompt = None

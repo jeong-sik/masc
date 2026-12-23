@@ -8805,7 +8805,7 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "other Keeper's outgoing directory is independent" false
       (Sys.file_exists (Filename.concat (Filename.concat (room sender.name) "from-keeper") "answer.bin"));
     check bool "private file absent from peer blob store" true
-      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
     (* The same transfer tool reaches an operator-selected folder on the
        host. The Docker fixture above knows only the two sandbox trees. *)
     let shared = Filename.concat config.base_path "Shared" in
@@ -8844,7 +8844,7 @@ let test_peer_artifact_materializes_exact_binary () =
     check bool "reader cannot publish" true
       (Result.is_error (by_reader ["action", `String "to_storage"; "path", `String "shared.bin"]));
     check bool "no peer blob from shared folder" true
-      (Tool_blob_store.fetch store ~sha256:Agent_core_sha256.(to_hex (digest_string secret)) = Ok None);
+      (Tool_blob_store.fetch store ~sha256:(Agent_core_sha256.hex secret) = Ok None);
     let sha256 = (reference :> string) in
     let blob = Filename.concat (Filename.concat (Tool_blob_store.root_dir store) (String.sub sha256 0 2)) sha256 in
     Fs_compat.save_file blob "corrupted";

@@ -1,13 +1,11 @@
 module State = Keeper_event_queue_state
 open Result.Syntax
 
-let digest text = Agent_core_sha256.(digest_string text |> to_hex)
-
 let paused_directory ~root ~keeper_name =
-  Filename.concat root ("keeper-" ^ digest keeper_name)
+  Filename.concat root ("keeper-" ^ Agent_core_sha256.hex keeper_name)
 
 let paused_path ~directory ~operator_operation_id =
-  Filename.concat directory ("operation-" ^ digest operator_operation_id ^ ".json")
+  Filename.concat directory ("operation-" ^ Agent_core_sha256.hex operator_operation_id ^ ".json")
 
 (* Older writers could append the runtime directory to a base that
    already included it. The resolver strips a final .masc both before
@@ -25,7 +23,7 @@ let schedule_directory ~base_path ~keeper_name =
 
 let schedule_path ~base_path ~keeper_name ~occurrence_id =
   Filename.concat (schedule_directory ~base_path ~keeper_name)
-    ("occurrence-" ^ digest occurrence_id ^ ".json")
+    ("occurrence-" ^ Agent_core_sha256.hex occurrence_id ^ ".json")
 
 let read_schedule ~base_path ~keeper_name ~path ~matches =
   let ownership_root = Common.masc_dir_from_base_path ~base_path in

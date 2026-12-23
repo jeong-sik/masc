@@ -792,7 +792,7 @@ type serialized_http_request =
 let seal_serialized ~http_codec ~body ~output_token_receipt ~message_rows =
   { http_codec
   ; body
-  ; body_sha256 = Agent_core_sha256.(to_hex (digest_string body))
+  ; body_sha256 = Agent_core_sha256.hex body
   ; output_token_receipt
   ; message_rows
   }
@@ -1057,7 +1057,7 @@ let%test "the final request carries the digest of the bytes it sends" =
          Bool.equal streams stream
          && String.equal
               serialized.body_sha256
-              Agent_core_sha256.(to_hex (digest_string serialized.body))
+              (Agent_core_sha256.hex serialized.body)
          && (serialization_observation ~capture_id:None ~config ~stream serialized)
             = Request_wire_observer.observation
                 ~capture_id:None

@@ -1229,7 +1229,7 @@ let test_a_restored_direct_retry_keeps_its_spare_candidate () =
     let checkpoint =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "spare-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects")
+        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects")
       |> Result.get_ok
     in
     let retry =
@@ -1255,7 +1255,7 @@ let test_a_gate_retry_follows_the_keepers_current_assignment () =
     let checkpoint =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "gate-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects")
+        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects")
       |> Result.get_ok in
     let retry =
       Keeper_semantic_execution.runtime_retry ~not_before:None ~checkpoint ~assignment_id:"mine"
@@ -7887,7 +7887,7 @@ let test_direct_retry_owner_revalidates_recovery_and_reassignment () =
       let operation_id = Operation.Operation_id.of_string "direct-wait-owned-operation" |> string_ok in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "direct-wait-trace" |> string_ok)
-        ~turn_count:3 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "original input and completed effects")
+        ~turn_count:3 ~sha256:(Agent_core_sha256.hex "original input and completed effects")
         |> Result.get_ok in
       let runner : Owner.operation_runner =
         { ready=(fun ~keeper_name:_ -> !ready)
@@ -8087,7 +8087,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
       let snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
       let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "inflight-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects") |> Result.get_ok in
+        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
       let lane = Driver.restore_deferred_runtime_lane ~assignment_id:"quota_lane"
         ~failed_runtime_id:"shared_a.test_model" ~next_runtime_id:"shared_a.test_model"
         ~later_runtime_ids:["other.test_model"] ~failure:(Agent_core.Error.Internal "refused") in
@@ -8114,7 +8114,7 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
   with_runtime_config (config ["shared_a.test_model"; "other.test_model"]) (fun () ->
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "restart-retry-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects") |> Result.get_ok in
     let retry = Semantic.runtime_retry ~not_before:(Some 100.) ~checkpoint
       ~assignment_id:"quota_lane" ~failed_runtime_id:"shared_a.test_model"
       ~next_runtime_id:"other.test_model" ~later_runtime_ids:["shared_a.test_model"] |> Result.get_ok in
@@ -10313,7 +10313,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
         Keeper_checkpoint_ref.of_persisted
           ~trace_id:(Keeper_id.Trace_id.of_string "k3-narrowed-retry-trace" |> Result.get_ok)
           ~turn_count:1
-          ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "k3 narrowed effects")
+          ~sha256:(Agent_core_sha256.hex "k3 narrowed effects")
         |> Result.get_ok
       in
       let observed =

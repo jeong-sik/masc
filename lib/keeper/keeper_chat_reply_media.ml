@@ -133,7 +133,7 @@ let collect batch ~token resolution =
     let token = String.trim token in
     match Attachment_store.parse_id_or_sha256 token with
     | Ok sha -> sha
-    | Error _ -> "local:" ^ Agent_core_sha256.(to_hex (digest_string token))
+    | Error _ -> "local:" ^ Agent_core_sha256.hex token
   in
   match resolution with
   | Excluded ->
@@ -410,7 +410,7 @@ let load_local_audio_clip ~batch ~base_path ~keeper_name ~message_text token =
         | Some bytes ->
           (* The voice tool can also emit the same recording as an
              attachment. Use the store's content identity for both forms. *)
-          let dedup_key = Agent_core_sha256.(to_hex (digest_string bytes)) in
+          let dedup_key = Agent_core_sha256.hex bytes in
           Ready
             { dedup_key
             ; filename = Some (Voice_bridge_core.clip_attachment_filename format)

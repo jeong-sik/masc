@@ -1445,7 +1445,7 @@ let test_a_granted_board_is_read_oldest_first_and_retained () =
     check (list string) "granted records, oldest first" [ "first"; "comment:reply"; "second" ] (record_titles result);
     check bool "the whole board was read" true (member "complete" result = `Bool true);
     let bytes = Yojson.Safe.to_string (member "records" result) in
-    check string "the result names the retained page" (Lane_addon_store.digest bytes) (text "sha256" result);
+    check string "the result names the retained page" (Agent_core_sha256.hex bytes) (text "sha256" result);
     let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
     check bool "and the page is retained" true
       (Lane_addon_store.read_blob store (Lane_addon_store.blob_reference bytes) = Ok bytes))
@@ -1583,7 +1583,7 @@ let capture_retained_result worker ~id ~source_id =
         Buffer.add_string bytes (Base64.decode_exn (text "content" result));
         if member "eof" result = `Bool true then (
           check string "reconstructed result matches its advertised digest"
-            (text "sha256" result) (Lane_addon_store.digest (Buffer.contents bytes));
+            (text "sha256" result) (Agent_core_sha256.hex (Buffer.contents bytes));
           completed := Some (Yojson.Safe.from_string (Buffer.contents bytes)))
         else queue_chunk id (text "sha256" result) Yojson.Safe.Util.(result |> member "next_offset" |> to_int)
     | _ -> ());
@@ -1630,7 +1630,7 @@ let test_large_text_and_binary_files_reconstruct_the_original_bytes () =
         | encoding -> failf "unexpected file encoding %s" encoding in
       check string "every original file byte survived delivery" content original;
       check string "the file digest is still the raw source digest"
-        (Lane_addon_store.digest content) (text "sha256" result))
+        (Agent_core_sha256.hex content) (text "sha256" result))
       ["large-text", String.make 15000 't';
        "large-binary", String.init 15000 (fun i -> Char.chr (i mod 256))])
 
@@ -1722,7 +1722,7 @@ let test_a_repository_is_read_by_first_parent_commits () =
        check string "the first commit" first (text "sha" record);
        check bool "with its changed paths" true (member "paths" record = `List [ `String "changelog.d/1.md" ])
      | [] -> fail "no commits");
-    check string "the page is retained" (Lane_addon_store.digest (Yojson.Safe.to_string (member "records" result)))
+    check string "the page is retained" (Agent_core_sha256.hex (Yojson.Safe.to_string (member "records" result)))
       (text "sha256" result);
     worker.listing := [ read ~after:first "g2" "masc-repo" ];
     publish_lane_change ();
@@ -1863,7 +1863,7 @@ let test_a_file_under_the_grant_is_read_at_a_commit () =
     check string "the file" "file" (text "status" file);
     check string "its bytes" "first fragment\n" (text "content" file);
     check string "as text" "utf-8" (text "encoding" file);
-    check string "retained" (Lane_addon_store.digest "first fragment\n") (text "sha256" file);
+    check string "retained" (Agent_core_sha256.hex "first fragment\n") (text "sha256" file);
     check string "a path outside the grant" "not_allowed" (text "status" (result_of "h2" worker));
     check string "a commit the branch does not reach" "not_allowed" (text "status" (result_of "h3" worker));
     check string "a file that did not exist then" "not_allowed" (text "status" (result_of "h4" worker));
@@ -1935,7 +1935,7 @@ let test_a_granted_wiki_is_read_by_each_pages_latest_log_line () =
       [ {|beta r1 "beta body\n"|}; {|alpha r2 "second body\n"|} ] (page_versions result);
     check bool "the whole wiki was read" true (member "complete" result = `Bool true);
     let bytes = Yojson.Safe.to_string (member "records" result) in
-    check string "the result names the retained page" (Lane_addon_store.digest bytes) (text "sha256" result);
+    check string "the result names the retained page" (Agent_core_sha256.hex bytes) (text "sha256" result);
     let store = Lane_addon_store.create ~root:(Filename.concat root ".masc/lane-addons") in
     check bool "and the page is retained" true
       (Lane_addon_store.read_blob store (Lane_addon_store.blob_reference bytes) = Ok bytes))
@@ -2146,7 +2146,7 @@ let test_merged_pulls_come_in_commit_order_with_every_review_page () =
      | _ -> fail "two records");
     check string "the cursor is the last commit read" third (text "next_cursor" result);
     check bool "and the history was read to its head" true (member "complete" result = `Bool true);
-    check string "the page is retained" (Lane_addon_store.digest (Yojson.Safe.to_string (member "records" result)))
+    check string "the page is retained" (Agent_core_sha256.hex (Yojson.Safe.to_string (member "records" result)))
       (text "sha256" result))
 
 let test_a_commit_no_pull_request_merged_moves_the_cursor_without_a_record () =
@@ -2580,7 +2580,7 @@ let test_shared_storage_host_cycle () =
            `List [`Assoc ["name", `String "a.bin"; "bytes", `Int (String.length input)]]);
       let received = read "r1" "a.bin" in
       check string "binary content" (Base64.encode_string input) (text "content_base64" received);
-      check string "digest" (Lane_addon_store.digest input) (text "sha256" received);
+      check string "digest" (Agent_core_sha256.hex input) (text "sha256" received);
       status "read only" "not_allowed" (add "w0" input);
       let output = Filename.concat path "drafts/b.bin" in
       check bool "no file created" false (Sys.file_exists output);

@@ -22,13 +22,12 @@ let has_shared_output t =
   not t.mask_only && List.exists (fun span ->
     match span.kind with Structured | Resource | Resource_link | Media -> true | Text | Omitted -> false) t.spans
 let has_declaration t = t.schema_check <> Undeclared || Option.is_some t.app_resource
-let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let summary ~sha256 view =
   let schema_check = Option.fold ~none:Undeclared ~some:(fun v -> v.schema_check) view in
   {schema_check; app_resource=None; digest=sha256; spans=[]; has_omissions=true; mask_only=false}
 
 let stored ~marker t =
-  {t with digest=digest marker; spans=[]; has_omissions=false; mask_only=false}
+  {t with digest=Agent_core_sha256.hex marker; spans=[]; has_omissions=false; mask_only=false}
 
 let kind_name = function
   | Text -> "text" | Resource -> "resource" | Resource_link -> "resource_link"
@@ -80,7 +79,7 @@ let of_json json =
 
 let for_result ~recorded ~redacted t =
   let size = String.length recorded in
-  if not (String.equal (digest recorded) t.digest)
+  if not (String.equal (Agent_core_sha256.hex recorded) t.digest)
      || List.exists (fun s -> s.start > size || s.bytes > size - s.start) t.spans
   then None
   else if String.equal recorded redacted then Some t
@@ -89,7 +88,7 @@ let for_result ~recorded ~redacted t =
       | [({start=0; bytes; _} as only)] when bytes = size ->
           [{only with bytes=String.length redacted}]
       | _ -> [] in
-    Some {t with digest=digest redacted; spans}
+    Some {t with digest=Agent_core_sha256.hex redacted; spans}
 
 (* How deeply the brackets of a text nest outside its strings, read as JSON
    reads them. [None] when a [/] stands outside a string: JSON has none
@@ -185,7 +184,7 @@ let redact ~recorded view =
       else Buffer.add_substring out recorded stop (String.length recorded - stop);
       let combined = Buffer.contents out in
       let redacted = whole combined in
-      let layout = {t with digest=digest combined; spans=List.rev spans} in
+      let layout = {t with digest=Agent_core_sha256.hex combined; spans=List.rev spans} in
       redacted, (if t.mask_only then None else for_result ~recorded:combined ~redacted layout)
 
 let observed_text ~recorded = function
@@ -218,7 +217,7 @@ let bounded content t =
 let failure_mask ~content t =
   let message = warn content in
   let tail = {kind=Text; start=String.length content + 1; bytes=String.length failure_warning} in
-  let mask = {schema_check=Undeclared; app_resource=None; digest=digest message;
+  let mask = {schema_check=Undeclared; app_resource=None; digest=Agent_core_sha256.hex message;
               spans=t.spans @ [tail]; has_omissions=t.has_omissions; mask_only=true} in
   bounded message mask
 
@@ -230,5 +229,5 @@ let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
       start + bytes + 1, kept) (0,[]) pieces in
   let has_omissions = List.exists (fun (kind,_) -> kind = Omitted) pieces in
   let t = {schema_check; app_resource=contract.app_resource; has_omissions; mask_only=false;
-           digest=digest content; spans=List.rev spans} in
+           digest=Agent_core_sha256.hex content; spans=List.rev spans} in
   content, bounded content t

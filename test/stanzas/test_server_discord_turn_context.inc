@@ -19,4 +19,5 @@
   masc.server
   sqlite3
   unix
-  yojson))
+  yojson
+  masc.agent_core.digest))

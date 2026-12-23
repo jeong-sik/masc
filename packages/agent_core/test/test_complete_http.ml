@@ -566,7 +566,7 @@ let test_complete_request_wire_observer_sees_exact_sync_body () =
        check
          string
          "exact digest"
-         Agent_core_sha256.(to_hex (digest_string body))
+         (Agent_core_sha256.hex body)
          observation.body_sha256
      | None, _ -> fail "mock server did not capture the request body"
      | Some _, _ -> fail "request observer was not invoked exactly once");
@@ -2538,7 +2538,7 @@ let test_complete_request_wire_observer_sees_exact_stream_body () =
        check
          string
          "exact digest"
-         Agent_core_sha256.(to_hex (digest_string body))
+         (Agent_core_sha256.hex body)
          observation.body_sha256
      | None, _ -> fail "SSE server did not capture the request body"
      | Some _, _ -> fail "stream request observer was not invoked exactly once");

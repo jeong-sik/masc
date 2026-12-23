@@ -914,8 +914,6 @@ let sha256_channel ic =
   loop Agent_core_sha256.empty
 ;;
 
-let sha256_string value = Agent_core_sha256.(digest_string value |> to_hex)
-
 (* The hash of the binary that is running, read from its own path.
 
    Not the same claim as the launcher's. run-local.sh rebuilds, hashes the
@@ -1017,7 +1015,7 @@ let validate_executable_provenance_binding
                  && st_dev = expected_sidecar_device
                  && st_ino = expected_sidecar_inode ->
             let raw = really_input_string ic (in_channel_length ic) in
-            if not (String.equal (sha256_string raw) expected_sidecar_sha256)
+            if not (String.equal (Agent_core_sha256.hex raw) expected_sidecar_sha256)
             then Error "executable provenance sidecar digest differs"
             else
               Result.bind

@@ -357,7 +357,7 @@ let test_lane_addon_wire_protocol () =
    | AC.Worker_confirmed { result_revision_digest; _ } ->
      Alcotest.(check string)
        "result digest matches sha256"
-       (AC.sha256_hex (Yojson.Safe.to_string res_obj))
+       (Agent_core_sha256.hex (Yojson.Safe.to_string res_obj))
        result_revision_digest
    | AC.Worker_queued
    | AC.Worker_running
@@ -982,7 +982,7 @@ let test_driver_dispatch_to_completion () =
     check_phase "still with the worker" AC.Dispatched_to_worker still.phase;
     (* The worker confirms. *)
     let result = `Assoc [ ("verdict", `String "pass") ] in
-    let digest = AC.sha256_hex (Yojson.Safe.to_string result) in
+    let digest = Agent_core_sha256.hex (Yojson.Safe.to_string result) in
     script.status_answer
     <- (fun () -> Ok (AC.Holds (worker_answer ~request_id ~result "confirmed")));
     (match advanced "confirmed" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id) with

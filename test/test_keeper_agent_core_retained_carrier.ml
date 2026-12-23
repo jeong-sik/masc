@@ -102,7 +102,7 @@ let with_carrier_run ?(accept = fun (_ : Agent_core.Types.api_response) -> true)
   let loaded_ids = Outbox.receipt_ids (pending ()) in
   (* The text an Inline request carries, and the address the switch names. *)
   let inline = String.concat "\n\n" (Outbox.developer_context (pending ())) in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   let requests = ref [] and fitting_left = ref fitting in
   let server = Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
       (Exact_output_fixture.Reply_with (fun _ body ->

@@ -15,7 +15,7 @@ type grant_status =
   | Grant_invalid_key
   | Grant_identity_unavailable
   | Grant_storage_unavailable
-let digest json = Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (Yojson.Safe.sort json))))
+let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string (Yojson.Safe.sort json))
 let decode_key = Webhook_protocol.decode_key
 let approval_revision (d:Lane_addon_config.declaration) connection =
   digest (`Assoc ["installation_id",`String d.id;"run_id",`String d.run_id;
@@ -24,7 +24,7 @@ let secrets_root ~base_path =
   Filename.concat (Common.masc_dir_from_base_path ~base_path) Keeper_secret_projection.secrets_dirname
 let root ~base_path = Filename.concat (secrets_root ~base_path) "webhook-keepers"
 let path ~base_path ~subject (d:Lane_addon_config.declaration) (connection:C.t) =
-  let installation = Agent_core_sha256.(to_hex (digest_string d.id)) in
+  let installation = Agent_core_sha256.hex d.id in
   Filename.concat (root ~base_path) (Filename.concat subject (Filename.concat installation (connection.id ^ ".json")))
 let exact_key ~subject ~declaration ~connection body =
   try match Yojson.Safe.from_string body with

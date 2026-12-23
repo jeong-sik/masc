@@ -7,7 +7,7 @@ open Result.Syntax
 
 let digest fields =
   let bytes = Yojson.Safe.to_string (`List (List.map (fun s -> `String s) fields)) in
-  Agent_core_sha256.(to_hex (digest_string bytes))
+  Agent_core_sha256.hex bytes
 ;;
 
 let key ~owner ~id =

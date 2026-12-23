@@ -44,8 +44,6 @@ val output_event_id : t -> string
 (** 64 lowercase hex characters, the form {!hex} has. *)
 val is_hex : string -> bool
 
-val sha256_hex : string -> string
-
 (** The sha256 of the fields, each after its length, so no two lists of
     fields share one. *)
 val digest_fields : string list -> string

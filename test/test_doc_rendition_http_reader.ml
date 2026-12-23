@@ -19,7 +19,7 @@ module Reading = Keeper_media_reading
 
 let () = Server_startup_state.mark_state_ready () |> Result.get_ok
 
-let sha256_hex s = Agent_core_sha256.(to_hex (digest_string s))
+let sha256_hex s = Agent_core_sha256.hex s
 
 let ok_or_fail ~context = function
   | Ok v -> v

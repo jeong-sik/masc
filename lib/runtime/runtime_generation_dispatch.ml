@@ -26,7 +26,6 @@ let config ~origin ~authority_id ~token_file ~state_dir ~timeout_s =
 
 type operation = Claim | Settle
 type post = operation -> Yojson.Safe.t -> (int * Yojson.Safe.t, string) result
-let digest s = Agent_core_sha256.(to_hex (digest_string s))
 let fields pairs = `Assoc (List.map (fun (k,v) -> k,`String v) pairs)
 let same a b = Yojson.Safe.equal (Yojson.Safe.sort a) (Yojson.Safe.sort b)
 let proof (scope : Journal.scope) (call : Journal.call) =
@@ -52,7 +51,7 @@ let bind_with ~post config ~account =
   let scope : Journal.scope = {
     origin=config.origin; authority=config.authority_id; account=Account.to_string account } in
   let dir = config.state_dir in
-  let identity = digest (Yojson.Safe.to_string (`List (List.map (fun s -> `String s)
+  let identity = Agent_core_sha256.hex (Yojson.Safe.to_string (`List (List.map (fun s -> `String s)
     [scope.origin;scope.authority;scope.account;dir;config.token_file;Float.to_string config.timeout_s]))) in
   let unavailable result = Result.map_error (fun detail -> Gate.Unavailable detail) result in
   Gate.authority ~identity ~claim:(fun ~request_sha256 ->
@@ -83,10 +82,10 @@ let bind_with ~post config ~account =
         let bt = Printexc.get_raw_backtrace () in
         Eio.Cancel.protect (fun () -> ignore (decline (Gate.Denied "admission interrupted")));
         Printexc.raise_with_backtrace exn bt in
-    match post Claim (fields (("key_sha256",digest call.key) :: binding)) with
+    match post Claim (fields (("key_sha256",Agent_core_sha256.hex call.key) :: binding)) with
     | Ok (201, body) when same body fresh ->
       Ok (fun ~evidence ->
-        let terminal = digest evidence in
+        let terminal = Agent_core_sha256.hex evidence in
         let* () = Journal.record_terminal ~dir call ~digest:terminal ~evidence in
         settle ~post ~dir scope call terminal)
     | Ok (429, body) when same body (fields ["error","at_capacity"]) -> decline Gate.At_capacity

@@ -23,7 +23,6 @@ val snapshot : t -> snapshot
 val latest : t -> receipt option
 val valid_operation_id : string -> bool
 val valid_version : int -> bool
-val valid_sha256 : string -> bool
 val receipt_snapshot : receipt -> snapshot
 val apply : t -> publication_matches:bool -> request -> (transition, error) result
 (** This checks the latest identity only; the store owns earlier receipts. *)

@@ -11,7 +11,7 @@ type t =
 
 let schema = "verifier_review_authority_change/v1"
 
-let answer_format_digest = Lane_addon_store.digest
+let answer_format_digest = Agent_core_sha256.hex
 
 let moved pair = not (String.equal pair.before pair.after)
 

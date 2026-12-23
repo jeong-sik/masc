@@ -118,7 +118,7 @@ let test_settled_evidence_roundtrip () =
       (String.length stored.ES.revision_digest);
     Alcotest.(check string)
       "digest matches canonical_json"
-      (ES.sha256_hex stored.ES.canonical_json)
+      (Agent_core_sha256.hex stored.ES.canonical_json)
       stored.ES.revision_digest;
     let (loaded : ES.stored_evidence) =
       expect_ok

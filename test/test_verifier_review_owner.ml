@@ -215,7 +215,7 @@ let next_refused what = function
 
 let stored_file store directory name =
   Filename.concat (Store.root store)
-    (Filename.concat directory (Filename.concat (Store.digest fixture_scope) (name ^ ".json")))
+    (Filename.concat directory (Filename.concat (Agent_core_sha256.hex fixture_scope) (name ^ ".json")))
 let write path text =
   let oc = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc text)
@@ -251,7 +251,7 @@ let damaged_records = [
     write (stored_file store "tool-request-bodies" digest) "{}");
   "a record that is not JSON", (fun store ->
     let request_id,_ = routing_fixture ~supported:true store ~key_id:"damaged" ~summary_id:"damaged" ~body_id:"damaged" () in
-    write (stored_file store "tool-request-owners" (Store.digest request_id)) "{")
+    write (stored_file store "tool-request-owners" (Agent_core_sha256.hex request_id)) "{")
 ]
 
 (* A record that cannot be read stops the review it belongs to and no other. *)
@@ -445,7 +445,7 @@ let test_retained_commits_check_each_record_they_read () =
   let body =
     fixture_get (Masc.Lane_addon_action.canonical (V.to_json (make_original ~verification_id:"vrf-read" ~attempt:1)))
     |> Yojson.Safe.to_string in
-  let request_digest = Store.digest body in
+  let request_digest = Agent_core_sha256.hex body in
   ignore (fixture_get (Store.save_tool_request_body store ~scope:O.scope ~request_digest body));
   (match Store.save_tool_request_owner store ~scope:O.scope ~request_id
     (replace_field "request_digest" (`String request_digest) record) with
@@ -719,7 +719,7 @@ let test_a_sweep_recovers_what_any_record_left () =
   judged ~store ~verification_id:"vrf-retried" ~attempt:1 child;
   expect_sweep store ["vrf-judged"; "vrf-retried"] 0;
   let captured = fixture_get (O.attempt_request_id ~verification_id:"vrf-captured" ~attempt:0) in
-  write (stored_file store "tool-request-owners" (Store.digest captured)) "{";
+  write (stored_file store "tool-request-owners" (Agent_core_sha256.hex captured)) "{";
   expect_sweep store ["vrf-judged"; "vrf-retried"] 1
 
 (* Nothing in this tree removes the record of an attempt. Were one taken out by
@@ -736,7 +736,7 @@ let test_a_review_starts_again_at_a_missing_record () =
   judged ~store ~verification_id ~attempt:1 stayed;
   expect_pending store [verification_id] [] [verification_id];
   let first = fixture_get (O.attempt_request_id ~verification_id ~attempt:0) in
-  Sys.remove (stored_file store "tool-request-owners" (Store.digest first));
+  Sys.remove (stored_file store "tool-request-owners" (Agent_core_sha256.hex first));
   expect_pending store [] [] [verification_id];
   expect_sweep store [verification_id] 0;
   assert (selected_next store verification_id = Ok 0);

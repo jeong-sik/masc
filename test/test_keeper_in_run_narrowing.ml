@@ -188,7 +188,7 @@ let with_turn ?(receipts = []) ?(reader = false) ?(counting = Per_byte) ~window 
     receipts;
   let pending () = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt) in
   let inline = String.concat "\n\n" (Outbox.developer_context (pending ())) in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let sha256 = Agent_core_sha256.hex inline in
   let loaded = List.length (Outbox.receipt_ids (pending ())) in
   let base_url, seen = start_provider ~sw ~net:env#net ~counting ~window answers in
   let catalog = get (Llm_provider.Model_catalog.of_toml_string ~source:"in-run-narrowing-fixture"

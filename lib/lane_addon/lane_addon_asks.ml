@@ -120,7 +120,7 @@ let event_of_json : Yojson.Safe.t -> (event, string) result = function
 let dirname = "asks"
 let directory store = Filename.concat (Lane_addon_store.root store) dirname
 let log_path store ~declaration_id =
-  Filename.concat (directory store) (Lane_addon_store.digest declaration_id ^ ".jsonl")
+  Filename.concat (directory store) (Agent_core_sha256.hex declaration_id ^ ".jsonl")
 
 (* As the Keeper question log: only newline-complete lines count, and only the
    last of them may be cut short by a crash. *)

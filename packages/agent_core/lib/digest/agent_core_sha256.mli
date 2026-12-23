@@ -38,5 +38,9 @@ val digest_string : ?off:int -> ?len:int -> string -> t
 val digesti_string : ((string -> unit) -> unit) -> t
 val equal : t -> t -> bool
 val to_hex : t -> string
+
+val hex : string -> string
+(** The lowercase hex digest of a whole string. *)
+
 val consistent_of_hex_opt : string -> t option
 val to_raw_string : t -> string

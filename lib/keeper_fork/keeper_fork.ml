@@ -66,7 +66,7 @@ let same_resource a b =
 ;;
 
 let digest json =
-  Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
+  Agent_core_sha256.hex (Yojson.Safe.to_string json)
 ;;
 
 let thought_id ~keeper ~trace ~turn ~call =

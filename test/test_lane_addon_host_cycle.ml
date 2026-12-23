@@ -936,6 +936,37 @@ let test_a_request_listed_again_after_delivery_ends_the_cycle () =
       check string "for that request" "r3" (text "request_id" issue)
     | _ -> fail "a relisted delivered request must end the cycle with an issue")
 
+(* A refused listing sends no request to a model and is refused again on every
+   cycle. One warning says so, and one line says when it is over. *)
+let test_a_refused_listing_is_logged_once_and_when_it_is_over () =
+  let unknown_key = match exact "r4" with
+    | `Assoc fields -> `Assoc (("not_a_key", `String "private worker input") :: fields)
+    | _ -> fail "an exact request is an object" in
+  with_installation ~listing:[ unknown_key ] (fun clock config worker state _root ->
+    await clock (fun () -> cycles config >= 1);
+    let instance = match snapshot config |> member "instances" |> Yojson.Safe.Util.to_list with
+      | [ live ] -> text "instance_id" live
+      | [] | _ :: _ :: _ -> fail "one live instance was expected" in
+    let lines () =
+      Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+      |> List.filter (fun (entry : Log.Ring.entry) ->
+        member "event" entry.details = `String "host_requests"
+        && member "instance_id" entry.details = `String instance)
+      |> List.map (fun (entry : Log.Ring.entry) -> entry.level = Log.Warn, entry.message) in
+    let named text = Printf.sprintf "quiz-package instance %s: %s" instance text in
+    let refused = true, named "its requests to MASC are not all handled: listing_refused" in
+    check string "the instance shows it" "listing_refused" (text "kind" (member "issue" (host_requests config)));
+    check (list (pair bool string)) "one warning, without the worker's input" [ refused ] (lines ());
+    publish_lane_change ();
+    await clock (fun () -> cycles config >= 2);
+    check (list (pair bool string)) "the next refused cycle adds no line" [ refused ] (lines ());
+    check int "no request reached a model" 0 !(state.resolutions);
+    worker.listing := [];
+    publish_lane_change ();
+    await clock (fun () -> member "issue" (host_requests config) = `Null);
+    check (list (pair bool string)) "a line says when it is over"
+      [ refused; false, named "its requests to MASC are handled again after listing_refused" ] (lines ()))
+
 (* One pass walks every page of the listing. *)
 let paged_manifest = manifest_with_world "host_request_pages=true\n"
 
@@ -2680,6 +2711,8 @@ let () =
             test_export_reading_retains_typed_provider_wait_without_dispatch
         ; test_case "a request listed again after delivery ends the cycle" `Quick
             test_a_request_listed_again_after_delivery_ends_the_cycle
+        ; test_case "a refused listing is logged once and when it is over" `Quick
+            test_a_refused_listing_is_logged_once_and_when_it_is_over
         ; test_case "a paged listing is read to an empty page" `Quick
             test_a_paged_listing_is_read_to_an_empty_page
         ; test_case "a one-answer worker is asked without a cursor" `Quick

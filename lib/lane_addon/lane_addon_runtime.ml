@@ -1591,19 +1591,46 @@ let storage_identity (e : entry) =
       Some Keeper_storage.{installation_id=owner.id; worker_revision=owner.revision}
   | Some _ | None -> None
 
-let host_issue_to_json = function
-  | Listing_failed detail -> `Assoc ["kind", `String "listing_failed"; "detail", `String detail]
-  | Listing_refused detail -> `Assoc ["kind", `String "listing_refused"; "detail", `String detail]
-  | Relisted_delivered_request request_id ->
-      `Assoc ["kind", `String "relisted_delivered_request"; "request_id", `String request_id]
-  | Result_delivery_failed {request_id; detail} ->
-      `Assoc ["kind", `String "result_delivery_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Exact_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "exact_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | Ask_record_failed {request_id; detail} ->
-      `Assoc ["kind", `String "ask_record_failed"; "request_id", `String request_id; "detail", `String detail]
-  | No_exact_runner -> `Assoc ["kind", `String "no_exact_runner"]
-  | No_web_search_runner -> `Assoc ["kind", `String "no_web_search_runner"]
+let host_issue_kind = function
+  | Listing_failed _ -> "listing_failed"
+  | Listing_refused _ -> "listing_refused"
+  | Relisted_delivered_request _ -> "relisted_delivered_request"
+  | Result_delivery_failed _ -> "result_delivery_failed"
+  | Exact_record_failed _ -> "exact_record_failed"
+  | Ask_record_failed _ -> "ask_record_failed"
+  | No_exact_runner -> "no_exact_runner"
+  | No_web_search_runner -> "no_web_search_runner"
+
+let host_issue_to_json issue =
+  let fields = match issue with
+    | Listing_failed detail | Listing_refused detail -> ["detail", `String detail]
+    | Relisted_delivered_request request_id -> ["request_id", `String request_id]
+    | Result_delivery_failed {request_id; detail}
+    | Exact_record_failed {request_id; detail}
+    | Ask_record_failed {request_id; detail} -> ["request_id", `String request_id; "detail", `String detail]
+    | No_exact_runner | No_web_search_runner -> [] in
+  `Assoc (("kind", `String (host_issue_kind issue)) :: fields)
+
+(* A refused listing repeats on every cycle, so a line is written when the kind
+   of issue changes, not once a cycle. The detail can quote what the worker
+   sent, so the line names only the kind; Inspect shows the detail. *)
+let log_host_issue_change (e : entry) ~previous ~current =
+  let emit level ~outcome text =
+    Log.LaneAddon.emit level
+      ~details:(`Assoc [
+        "event", `String "host_requests";
+        "outcome", `String outcome;
+        "installation_id", installation_field e.configuration;
+        "instance_id", `String e.instance_id;
+        "package_id", `String e.package.id;
+        "run_id", `String e.run_id ])
+      (Printf.sprintf "%s instance %s: %s" e.package.id e.instance_id text) in
+  match Option.map host_issue_kind previous, Option.map host_issue_kind current with
+  | None, None -> ()
+  | Some before, Some kind when String.equal before kind -> ()
+  | (None | Some _), Some kind ->
+      emit Log.Warn ~outcome:kind ("its requests to MASC are not all handled: " ^ kind)
+  | Some before, None -> emit Log.Info ~outcome:"handled" ("its requests to MASC are handled again after " ^ before)
 
 let host_wait_reason_json = function
   | Awaiting_operator -> `Assoc ["reason", `String "awaiting_operator"]
@@ -1965,9 +1992,11 @@ let run_host_cycle m e (port : host_port) =
   let request_issue = List.find_map (function
     | Request_failed issue -> Some issue
     | Request_delivered | Request_waiting _ -> None) in_order in
+  let previous = e.host_status.issue in
+  let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.host_status <- { cycles = e.host_status.cycles + 1; waiting; exact_waiting;
-    observed_at = Some (Time_compat.now ());
-    issue = (match outcome with Ok () -> request_issue | Error issue -> Some issue) }
+    observed_at = Some (Time_compat.now ()); issue = current };
+  log_host_issue_change e ~previous ~current
 
 let observing m e =
   let recovering = match e.state with Lifecycle.Failed _ -> true

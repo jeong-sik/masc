@@ -594,11 +594,8 @@ let test_earlier_task_outbox_hash () =
   check bool "an earlier source never invents a captured record" true (Input.evidence restored.input = Ok None);
   let changed = `Assoc ["from_status", `String "todo"; "to_status", `String "done"] in
   check bool "details of another transition cannot satisfy the committed revision" true
-    (Result.is_error (Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details:changed));
-  let captured = Input.capture ~occurrence:input.event_id ~task:task_id ~action ~revision:revision_digest ~details
-      |> Result.get_ok |> Input.evidence_to_yojson |> Yojson.Safe.Util.to_assoc in
-  check bool "a repeated field cannot replace a private occurrence" true
-    (Result.is_error (Input.evidence_of_yojson (`Assoc (("occurrence", `String "other") :: captured))))
+    (Result.is_error (Input.evidence {restored.input with Input.canonical_details=Some
+       (Yojson.Safe.to_string (Input.Revision.canonicalize_json_for_digest changed))}))
 
 let test_invalid_patch_does_not_hold_readable_goal () = with_workspace (fun _ config ->
   let goal_id = create config in

@@ -38,7 +38,6 @@ val bind : selected -> browser -> selected
     live lane without a client ID becomes the client the snapshot named. *)
 val backend_of_browser : browser -> Browser_capabilities.backend
 val reason_to_wire : reason -> string
-val reason_of_wire : string -> reason option
 val to_json : selected -> Yojson.Safe.t
 val error_to_json : error -> Yojson.Safe.t
 val error_message : error -> string

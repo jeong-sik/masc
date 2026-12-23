@@ -62,11 +62,7 @@ type intent = {
   turn_ref : string option;
 }
 type evidence = private { occurrence : string; task : string; work : work; revision : string; details : string }
-val capture : occurrence:string -> task:string -> action:Action.t -> revision:string ->
-  details:Yojson.Safe.t -> (evidence, string) result
 val evidence : intent -> (evidence option, string) result
-val evidence_to_yojson : evidence -> Yojson.Safe.t
-val evidence_of_yojson : Yojson.Safe.t -> (evidence, string) result
 
 type committed = private { sequence : int; input : intent; changed : bool }
 type t

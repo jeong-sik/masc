@@ -111,8 +111,7 @@ val judge_skip_reason :
 
 (** {1 심판 구조화 출력}
 
-    [Structured.extract]의 provider-native JSON schema로 강제 파싱되는 닫힌 타입.
-    surface-string 분류기가 아니다 (CLAUDE.md 워크어라운드 시그니처 #2 회피). *)
+    심판의 JSON 답을 [Fusion_judge_parse]가 읽어 만드는 닫힌 타입. *)
 
 (** 패널 다수가 동의한 지점 — 높은 확신으로 취급. *)
 type claim =
@@ -191,15 +190,11 @@ type judge_role =
 type judge_role_kind =
   | Judge_single
   | Judge_first
-[@@deriving show, eq]
 
 val judge_role_kind : judge_role -> judge_role_kind
 
 val judge_role_kind_label : judge_role_kind -> string
-(** 와이어에 쓰는 철자. [judge_role_kind_of_label] 의 역. *)
-
-val judge_role_kind_of_label : string -> (judge_role_kind, string) result
-(** 와이어 철자를 되읽는다. 모르는 철자는 [Error] 다. *)
+(** 와이어에 쓰는 철자. *)
 
 (** {1 Actual Fusion tool execution trace}
 

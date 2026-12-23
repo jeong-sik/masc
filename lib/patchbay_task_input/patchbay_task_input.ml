@@ -61,27 +61,12 @@ type intent = {
   revision_digest : string; canonical_details : string option [@default None];
   causes : causal_root list; turn_ref : string option;
 } [@@deriving yojson, show]
-(* Transition evidence uses the public Task action tag. A creation or a
-   decision has its own closed form and is never an agent action. *)
-type event_kind = work
-let event_kind_to_yojson work = match action work with
-  | Some action -> Action.to_yojson action
-  | None -> work_to_yojson work
-
-let event_kind_of_yojson = function
-  | `String _ as raw -> Action.of_yojson raw |> Result.map move
-  | raw ->
-      Result.bind (work_of_yojson raw) (function
-        | (Created | Approved _ | Rejected _ | Rejected_with_flaws _) as work -> Ok work
-        | Submitted | Completed | Claimed | Started | Cancelled | Released ->
-            Error "Task transition evidence requires its action tag")
-
 (* The key a rejection that named flaws writes its progress under, in the
    source the outbox row is checked against. *)
 let flaw_progress_key = "flaw_progress"
 
-type evidence = { occurrence : string; task : string; work : event_kind [@key "action"];
-                  revision : string; details : string } [@@deriving yojson]
+type evidence = { occurrence : string; task : string; work : work;
+                  revision : string; details : string }
 
 (* The public routing fields and private source are committed together.
    Creation has one optional Goal and no assignee. The verdict authority
@@ -106,7 +91,7 @@ let matches_routing (input:intent) fields =
        | None -> false)
   | Submitted | Completed | Claimed | Started | Cancelled | Released -> true
 
-let check_evidence ?input (row : evidence) =
+let check_evidence ~input (row : evidence) =
   match Yojson.Safe.from_string row.details with
   | `Assoc fields as details ->
       let names = List.map fst fields in
@@ -153,20 +138,10 @@ let check_evidence ?input (row : evidence) =
                 Revision.task_transition_revision_digest ~task_id:row.task
                   ~action_tag:(Action.to_string a) ~details = row.revision) (action row.work) in
       if text row.occurrence && text row.task && unique names && matches
-         && Option.fold ~none:true ~some:(fun input -> matches_routing input fields) input
+         && matches_routing input fields
       then Ok row else Error "Task evidence does not match its committed source"
   | _ -> Error "Task evidence requires an object"
   | exception Yojson.Json_error detail -> Error detail
-
-let decode_evidence = evidence_of_yojson
-let evidence_of_yojson = function
-  | `Assoc fields as raw when List.sort String.compare (List.map fst fields)
-                              = ["action"; "details"; "occurrence"; "revision"; "task"] ->
-      Result.bind (decode_evidence raw) (fun row -> check_evidence row)
-  | _ -> Error "frozen Task input has unknown, repeated or missing fields"
-let capture ~occurrence ~task ~action ~revision ~details =
-  let details = Yojson.Safe.to_string (Revision.canonicalize_json_for_digest details) in
-  check_evidence {occurrence; task; work=move action; revision; details}
 
 let evidence (input : intent) = match input.canonical_details with
   | None when is_progress input.work -> Ok None

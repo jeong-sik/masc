@@ -154,6 +154,47 @@ export function seatKindWords(kind: ModelMediaSeat['seat']): Named {
   return seat === null ? { name: same(kind), about: null } : seatWords(seat)
 }
 
+/** A seat of Fusion by its key in the settings. */
+function fusionSeatWords(key: string): BilingualCopy | null {
+  switch (key) {
+    case 'panel':
+      return { ko: '패널', en: 'panel' }
+    case 'judges':
+      return { ko: '1차 심판', en: 'first judges' }
+    case 'judge':
+      return { ko: '심판', en: 'judge' }
+    default:
+      return null
+  }
+}
+
+/** Seats of Fusion, by the preset they are in. The server names one `trio.panel`, and one this build does not know is shown as that. */
+export function fusionWords(seats: readonly string[]): BilingualCopy {
+  const inPresets = new Map<string, BilingualCopy[]>()
+  const unknown: BilingualCopy[] = []
+  for (const seat of seats) {
+    const dot = seat.lastIndexOf('.')
+    const words = fusionSeatWords(seat.slice(dot + 1))
+    const preset = seat.slice(0, Math.max(dot, 0))
+    if (words === null || preset === '') unknown.push(same(`Fusion ${seat}`))
+    else inPresets.set(preset, [...(inPresets.get(preset) ?? []), words])
+  }
+  const all: readonly BilingualCopy[] = [
+    ...[...inPresets].map(([preset, words]) => ({
+      ko: `Fusion 「${preset}」의 ${words.map(({ ko }) => ko).join('과 ')}`,
+      en: `the ${words.map(({ en }) => en).join(' and ')} of Fusion “${preset}”`,
+    })),
+    ...unknown,
+  ]
+  return { ko: all.map(({ ko }) => ko).join(', '), en: all.map(({ en }) => en).join(', ') }
+}
+
+/** Said of the order they go by. */
+export function fusionUses(seats: readonly string[]): BilingualCopy {
+  const { ko, en } = fusionWords(seats)
+  return { ko: `${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}.` }
+}
+
 /** An account by its service and the name a person gave it: several services can have one of the same name. */
 export function accountName(settings: ModelSettings, name: string): BilingualCopy {
   for (const service of settings.services) {

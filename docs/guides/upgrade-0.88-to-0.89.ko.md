@@ -41,6 +41,22 @@ find "$M/" -name playground -prune -o -type l -exec ls -ld {} +
 마운트할 수 있을 때만 진행합니다. 그럴 수 없으면 0.88.0에 머뭅니다. `.masc`가 아니라
 작업 공간 폴더(`BASE`)가 링크인 것은 괜찮습니다.
 
+**`.masc`의 실제 경로가 바뀌면 Candle 감정, DOS, MSX Add-on은 빈 상태로 시작합니다.**
+이 Add-on들은 상태를 컨테이너 볼륨에 두고, 서버는 `.masc/lane-addons`의 실제 경로로 그
+볼륨을 찾습니다. 링크인 `.masc`를 실제 폴더나 마운트로 바꾸거나 작업 공간을 옮기면 이
+경로가 달라집니다. 옛 볼륨은 지워지지 않지만 서버가 찾지 못합니다. 경로를 바꿔야 한다면
+Docker에서는 먼저 볼륨의 주인을 봅니다.
+
+```sh
+# [준비-볼륨]
+docker volume ls -q --filter name=masc-lane-state- | while IFS= read -r v; do
+  docker volume inspect --format '{{index .Labels "masc.lane.state.owner"}}' "$v"
+done
+```
+
+한 줄에 실제 경로, 설치 `id`, 패키지 이름이 차례로 나옵니다. 이 작업 공간의 줄이 있고
+그 상태가 필요하면 경로를 바꾸지 말고 0.88.0에 머뭅니다.
+
 새 검사 도구는 설치하지 않고 따로 받습니다. 지금 설치된 0.88.0 도구는 옛 기록을
 정상으로 읽으므로 이 검사에 쓸 수 없습니다. `PLATFORM`은 `linux-x64`,
 `linux-arm64`, `macos-arm64` 가운데 하나입니다.
@@ -67,7 +83,8 @@ GATE="$TOOLS/masc-check-runtime-deployment-preflight-$PLATFORM"
 
 ## 1. 옛 서버가 도는 동안
 
-**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다.
+**서버: 0.88.0이 도는 중.** 이 단계의 명령은 읽기만 합니다. [찾기-4]만 임시 폴더를
+만들었다가 지웁니다.
 
 ### 설치 전에 운영자가 확인할 것
 
@@ -223,6 +240,8 @@ def lock_record(f):
         fcntl.fcntl(f, 37, struct.pack("hhqqi4x", fcntl.F_WRLCK, 0, 0, 0, 0))
 
 
+if not sys.argv[1]:
+    sys.exit("확인하지 못했습니다: CHECK가 비어 있습니다. [준비-1]부터 실행하세요")
 top = tempfile.mkdtemp(prefix="masc-fs-check-", dir=sys.argv[1])
 try:
     one, two, new = (os.path.join(top, name) for name in ("one", "two", "new"))
@@ -255,6 +274,9 @@ PY
 컴퓨터의 디스크로 옮긴 뒤 올립니다. `쓸 수 없습니다`가 나오면 `.masc`나 그 폴더를 이
 컴퓨터의 디스크로 옮길 수 있을 때만 올립니다. 그럴 수 없으면 0.88.0에 머뭅니다. 다른
 오류가 나오면 확인하지 못한 것이니, 되는 것으로 보지 않습니다.
+
+옮기기 전에 [준비-볼륨]을 확인하고, 2단계에서 서버를 멈춘 뒤에 옮깁니다. `.masc`를 옮긴
+자리에 링크를 남기면 0.89.0으로 올릴 수 없습니다.
 
 ### 1-1. 새로 시작하지 않을 일
 
@@ -914,7 +936,11 @@ Candle 감정 애드온을 쓴다면 서버를 시작하기 전에 `masc-lane-ca
   `--prefix`를 줬다면 `PATH`의 `masc`가 옛 버전일 수 있습니다.
 - `manifest_path`로 패키지를 지정했으면 그 `lane.toml`의 `image`를 봅니다. `0.1.9`이면
   서버를 시작하기 전에 아래처럼 직접 만듭니다. 다른 버전이면 서버가 그 이미지를 쓰므로
-  `0.1.9`를 만들어도 쓰이지 않습니다.
+  `0.1.9`를 만들어도 쓰이지 않습니다. 옛 버전이 0.89.0에서 도는지는 확인하지 못했습니다.
+  `0.1.9`로 바꾸려면 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꾸고 바로 위의
+  `carried-addon-setup`을 실행합니다. 설치 `id`는 바꾸지 않습니다. 바꾸면 빈 상태로
+  시작합니다. `0.1.8`보다 옛 버전이면 바꾸기 전에
+  [옛 기록을 다루는 방법](EXACT-WORKER-STATE-HARD-CUT.md)을 먼저 봅니다.
 
   ```sh
   # [설치-2]

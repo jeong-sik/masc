@@ -242,7 +242,7 @@ let test_every_stimulus () =
             | _ -> fail "a stimulus that is not an object")
          every_stimulus)
   in
-  check int "kinds on the wire" 19 (List.length kinds)
+  check int "kinds on the wire" 18 (List.length kinds)
 ;;
 
 let replace_once ~old ~by source =

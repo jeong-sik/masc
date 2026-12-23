@@ -39,8 +39,8 @@ let config_category_to_string = function
 ;;
 
 let config_category_title = function
-  | Cat_runtime_providers -> "Providers & Models"
-  | Cat_routing_failover -> "Routing & Failover Lanes"
+  | Cat_runtime_providers -> "Accounts & Models"
+  | Cat_routing_failover -> "Model Orders & Fusion"
   | Cat_keepers_autonomy -> "Keepers & Autonomy"
   | Cat_sandbox_infra -> "Sandbox, microVM & SSH"
   | Cat_memory_knowledge -> "Board, Memory & Candle"
@@ -661,8 +661,7 @@ let human_leaf_label_en ~table ~key : string =
     "Max Context"
   | _, ("max-output-tokens" | "max_output_tokens") -> "Max Output Tokens"
   | _, "temperature" -> "Temperature"
-  | "runtime", "default" -> "Default Runtime"
-  | _, ("candidates" | "order" | "members") -> "Failover Order"
+  | "runtime", "default" -> "Default Order"
   | _, "host" -> "Host"
   | _, "port" -> "Port"
   | _, ("user" | "unix_user") -> "User"
@@ -736,7 +735,7 @@ let classify_entity_metadata ~provider_display_names ~table ~key =
       Addon_lane lid, "Addon: " ^ lid, None
     | "runtime" :: "assignments" :: _ ->
       Section "runtime:assignments", "Keeper Assignments", None
-    | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
+    | "runtime" :: _ -> Section "runtime:default", "Model Orders", None
     | "fusion" :: _ -> Section "fusion", "Fusion", None
     | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
       when not (String.equal pool "") ->

@@ -265,7 +265,7 @@ let ollama_only_refusals ~path (provider : Runtime_schema.provider) (binding : R
         (Printf.sprintf
            "%s is an Ollama /api/chat option and provider %S speaks %s, whose \
             request has no field for it -- the value would be dropped without a \
-            trace. Remove it, or bind this model to a provider declared with \
+            trace. Remove it, or give the step an account with \
             protocol = \"ollama-http\"."
            key
            provider.id

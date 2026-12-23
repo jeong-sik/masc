@@ -165,7 +165,7 @@ let test_multiline_array_close_ignores_bracket_in_comment () =
     {|[runtime.exact_output_lanes.verifier_exact]
 slots = [
   "provider.a",
-  # the same id lives in [runtime.lanes] too
+  # the same id lives in [runtime.orders] too
   "provider.b",
 ]
 next_key = 1
@@ -179,7 +179,7 @@ next_key = 1
   Alcotest.(check bool) "old element after the comment is gone" false
     (has_line out {|  "provider.b",|});
   Alcotest.(check bool) "the comment inside the block is dropped with the block" false
-    (has_line out "  # the same id lives in [runtime.lanes] too");
+    (has_line out "  # the same id lives in [runtime.orders] too");
   Alcotest.(check int) "exactly one close bracket remains" 1
     (List.length
        (List.filter (String.equal "]") (fst (Toml_line_editor.split_lines out))));
@@ -320,7 +320,7 @@ let test_is_table_reads_both_sides_by_path () =
     (Toml_line_editor.is_table ~path:"fusion.presets.trio"
        {|[ fusion . presets . "trio" ]  # operator note|});
   Alcotest.(check bool) "a quoted path names the same table as a bare one" true
-    (Toml_line_editor.is_table ~path:{|runtime.lanes."fast"|} "[runtime.lanes.fast]");
+    (Toml_line_editor.is_table ~path:{|runtime.orders."fast"|} "[runtime.orders.fast]");
   Alcotest.(check bool) "a longer path is another table" false
     (Toml_line_editor.is_table ~path:"fusion.presets.trio" "[fusion.presets.trio.extra]");
   Alcotest.(check bool) "a name that extends the last segment is another table" false
@@ -555,25 +555,25 @@ let test_removing_an_absent_id_changes_nothing () =
     (Toml_line_editor.table_array_entry_ids out ~path:endpoints ~id_key:"id");
   check_comments_unchanged endpoints_fixture out
 
-let lanes_fixture =
+let orders_fixture =
   {|[runtime]
 default = "a.one"
 
 # polisher.
-[runtime.lanes."a.one"]
-candidates = [
+[runtime.orders."a.one"]
+steps = [
   "a.one",
   "b.two",
 ]
 
-# kept: this documents the lane below it.
-[runtime.lanes.coding]
-candidates = ["b.two"]
+# kept: this documents the order below it.
+[runtime.orders.coding]
+steps = ["b.two"]
 |}
 
-(* Removing a lane takes its header and its candidates. The note above its
+(* Removing an order takes its header and its steps. The note above its
    header stays, as it does for an array-of-tables entry, and so does the note
-   documenting the next lane. *)
+   documenting the next order. *)
 let removed content ~path =
   match Toml_line_editor.remove_table content ~path with
   | Toml_line_editor.Table_removed out -> out
@@ -581,13 +581,13 @@ let removed content ~path =
   | Toml_line_editor.Table_removal_refused refusal ->
     Alcotest.fail (Toml_line_editor.refusal_message refusal)
 
-let test_remove_table_drops_one_lane () =
-  let out = removed lanes_fixture ~path:{|runtime.lanes."a.one"|} in
-  Alcotest.(check bool) "the header is gone" false (has_line out {|[runtime.lanes."a.one"]|});
-  Alcotest.(check bool) "its candidates went with it" false (has_line out {|  "a.one",|});
-  Alcotest.(check bool) "the next lane stays" true (has_line out "[runtime.lanes.coding]");
-  Alcotest.(check bool) "the next lane's note stays" true
-    (has_line out "# kept: this documents the lane below it.");
+let test_remove_table_drops_one_order () =
+  let out = removed orders_fixture ~path:{|runtime.orders."a.one"|} in
+  Alcotest.(check bool) "the header is gone" false (has_line out {|[runtime.orders."a.one"]|});
+  Alcotest.(check bool) "its steps went with it" false (has_line out {|  "a.one",|});
+  Alcotest.(check bool) "the next order stays" true (has_line out "[runtime.orders.coding]");
+  Alcotest.(check bool) "the next order's note stays" true
+    (has_line out "# kept: this documents the order below it.");
   Alcotest.(check bool) "the note above the removed header stays" true
     (has_line out "# polisher.")
 
@@ -596,8 +596,8 @@ let test_remove_table_drops_one_lane () =
    name is refused rather than left declaring it twice, which fails the load. *)
 let test_rename_table_moves_only_the_header () =
   match
-    Toml_line_editor.rename_table lanes_fixture
-      ~path:{|runtime.lanes."a.one"|} ~to_path:"pairing"
+    Toml_line_editor.rename_table orders_fixture
+      ~path:{|runtime.orders."a.one"|} ~to_path:"pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
   | Toml_line_editor.Table_rename_refused refusal ->
@@ -605,22 +605,22 @@ let test_rename_table_moves_only_the_header () =
   | Toml_line_editor.Table_rename_conflict -> Alcotest.fail "the new name is free"
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "the old header is gone" false
-      (has_line out {|[runtime.lanes."a.one"]|});
+      (has_line out {|[runtime.orders."a.one"]|});
     Alcotest.(check bool) "the new header is there" true (has_line out "[pairing]");
-    Alcotest.(check bool) "the candidates stayed" true (has_line out {|  "a.one",|});
+    Alcotest.(check bool) "the steps stayed" true (has_line out {|  "a.one",|});
     Alcotest.(check bool) "the note above the header stayed" true
       (has_line out "# polisher.");
-    Alcotest.(check bool) "the next lane is untouched" true
-      (has_line out "[runtime.lanes.coding]")
+    Alcotest.(check bool) "the next order is untouched" true
+      (has_line out "[runtime.orders.coding]")
 
 let test_a_renamed_table_keeps_the_comment_behind_its_name () =
   match
-    Toml_line_editor.rename_table "[lanes.main] # until Monday\nkey = 1\n"
-      ~path:"lanes.main" ~to_path:"lanes.daily"
+    Toml_line_editor.rename_table "[orders.main] # until Monday\nkey = 1\n"
+      ~path:"orders.main" ~to_path:"orders.daily"
   with
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check string) "only the path changed"
-      "[lanes.daily] # until Monday\nkey = 1\n" out
+      "[orders.daily] # until Monday\nkey = 1\n" out
   | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict
   | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "the table was not renamed"
@@ -644,8 +644,8 @@ text = """
 
 let test_rename_table_refuses_a_name_the_file_declares () =
   match
-    Toml_line_editor.rename_table lanes_fixture
-      ~path:{|runtime.lanes."a.one"|} ~to_path:"runtime.lanes.coding"
+    Toml_line_editor.rename_table orders_fixture
+      ~path:{|runtime.orders."a.one"|} ~to_path:"runtime.orders.coding"
   with
   | Toml_line_editor.Table_rename_conflict -> ()
   | Toml_line_editor.Table_renamed _ ->
@@ -656,8 +656,8 @@ let test_rename_table_refuses_a_name_the_file_declares () =
 
 let test_rename_table_of_an_absent_path_is_absent () =
   match
-    Toml_line_editor.rename_table lanes_fixture ~path:"runtime.lanes.absent"
-      ~to_path:"runtime.lanes.present"
+    Toml_line_editor.rename_table orders_fixture ~path:"runtime.orders.absent"
+      ~to_path:"runtime.orders.present"
   with
   | Toml_line_editor.Table_rename_absent -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
@@ -668,14 +668,14 @@ let test_rename_table_ignores_target_header_inside_multiline_string () =
   let source =
     {|[autonomous]
 wake_prompt = """
-[runtime.lanes.pairing]
+[runtime.orders.pairing]
 """
 
-|} ^ lanes_fixture
+|} ^ orders_fixture
   in
   match
     Toml_line_editor.rename_table source
-      ~path:{|runtime.lanes."a.one"|} ~to_path:"runtime.lanes.pairing"
+      ~path:{|runtime.orders."a.one"|} ~to_path:"runtime.orders.pairing"
   with
   | Toml_line_editor.Table_rename_absent -> Alcotest.fail "the header was not found"
   | Toml_line_editor.Table_rename_refused refusal ->
@@ -684,12 +684,12 @@ wake_prompt = """
     Alcotest.fail "a non-structural line inside a multiline string was treated as a conflict"
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "the old header is gone" false
-      (has_line out {|[runtime.lanes."a.one"]|})
+      (has_line out {|[runtime.orders."a.one"]|})
 
 let test_rename_table_absent_source_precedes_existing_target () =
   match
-    Toml_line_editor.rename_table lanes_fixture ~path:"runtime.lanes.absent"
-      ~to_path:"runtime.lanes.coding"
+    Toml_line_editor.rename_table orders_fixture ~path:"runtime.orders.absent"
+      ~to_path:"runtime.orders.coding"
   with
   | Toml_line_editor.Table_rename_absent -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_conflict
@@ -697,36 +697,36 @@ let test_rename_table_absent_source_precedes_existing_target () =
     Alcotest.fail "an absent source path should report Table_rename_absent"
 
 let test_rename_table_allows_canonicalizing_same_path () =
-  let source = "[ \"runtime\" . lanes . coding ]\ncandidates = [\"b.two\"]\n" in
+  let source = "[ \"runtime\" . orders . coding ]\nsteps = [\"b.two\"]\n" in
   match
     Toml_line_editor.rename_table source
-      ~path:"runtime.lanes.coding" ~to_path:"runtime.lanes.coding"
+      ~path:"runtime.orders.coding" ~to_path:"runtime.orders.coding"
   with
   | Toml_line_editor.Table_renamed out ->
     Alcotest.(check bool) "canonical header written" true
-      (has_line out "[runtime.lanes.coding]")
+      (has_line out "[runtime.orders.coding]")
   | Toml_line_editor.Table_rename_absent | Toml_line_editor.Table_rename_conflict
   | Toml_line_editor.Table_rename_refused _ ->
     Alcotest.fail "canonicalizing a single table to its own path should succeed"
 
 let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
   let with_array =
-    "[runtime.lanes.old]\ncandidates = [\"a.one\"]\n\n[[runtime.lanes.taken]]\nid = \"x\"\n"
+    "[runtime.orders.old]\nsteps = [\"a.one\"]\n\n[[runtime.orders.taken]]\nid = \"x\"\n"
   in
   (match
      Toml_line_editor.rename_table with_array
-       ~path:"runtime.lanes.old" ~to_path:"runtime.lanes.taken"
+       ~path:"runtime.orders.old" ~to_path:"runtime.orders.taken"
    with
    | Toml_line_editor.Table_rename_conflict -> ()
    | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
    | Toml_line_editor.Table_rename_refused _ ->
      Alcotest.fail "renaming onto a table array must report Table_rename_conflict");
   let with_inline =
-    "[runtime.lanes]\ntaken = { candidates = [\"b.two\"] }\n\n[runtime.lanes.old]\ncandidates = [\"a.one\"]\n"
+    "[runtime.orders]\ntaken = { steps = [\"b.two\"] }\n\n[runtime.orders.old]\nsteps = [\"a.one\"]\n"
   in
   match
     Toml_line_editor.rename_table with_inline
-      ~path:"runtime.lanes.old" ~to_path:"runtime.lanes.taken"
+      ~path:"runtime.orders.old" ~to_path:"runtime.orders.taken"
   with
   | Toml_line_editor.Table_rename_conflict -> ()
   | Toml_line_editor.Table_renamed _ | Toml_line_editor.Table_rename_absent
@@ -737,11 +737,11 @@ let test_rename_table_refuses_table_array_and_inline_key_conflicts () =
    file the grammar does not read, before any header is renamed. *)
 let test_rename_table_refuses_duplicate_source_tables () =
   let duplicate =
-    "[runtime.lanes.dup]\ncandidates = [\"a.one\"]\n\n[runtime.lanes.dup]\ncandidates = [\"b.two\"]\n"
+    "[runtime.orders.dup]\nsteps = [\"a.one\"]\n\n[runtime.orders.dup]\nsteps = [\"b.two\"]\n"
   in
   match
     Toml_line_editor.rename_table duplicate
-      ~path:"runtime.lanes.dup" ~to_path:"runtime.lanes.fresh"
+      ~path:"runtime.orders.dup" ~to_path:"runtime.orders.fresh"
   with
   | Toml_line_editor.Table_rename_refused (Toml_line_editor.Unparsable _) -> ()
   | Toml_line_editor.Table_rename_refused
@@ -756,21 +756,21 @@ let is_absent content ~path =
   | Toml_line_editor.Table_removed _ | Toml_line_editor.Table_removal_refused _ -> false
 
 let test_remove_table_of_an_absent_path_is_absent () =
-  Alcotest.(check bool) "absent" true (is_absent lanes_fixture ~path:"runtime.lanes.absent")
+  Alcotest.(check bool) "absent" true (is_absent orders_fixture ~path:"runtime.orders.absent")
 
-(* A lane written inline has no header of its own. With no final newline the
+(* An order written inline has no header of its own. With no final newline the
    rejoined text differs from the input, which is how comparing the two used
    to report a removal that never happened. *)
 let test_an_inline_table_without_a_final_newline_is_absent () =
-  let inline = {|[runtime.lanes]
-coding = { candidates = ["b.two"] }|} in
-  Alcotest.(check bool) "absent" true (is_absent inline ~path:"runtime.lanes.coding")
+  let inline = {|[runtime.orders]
+coding = { steps = ["b.two"] }|} in
+  Alcotest.(check bool) "absent" true (is_absent inline ~path:"runtime.orders.coding")
 
 let test_a_table_without_a_final_newline_is_removed () =
-  let source = {|[runtime.lanes.coding]
-candidates = ["b.two"]|} in
+  let source = {|[runtime.orders.coding]
+steps = ["b.two"]|} in
   Alcotest.(check bool) "the header is gone" false
-    (has_line (removed source ~path:"runtime.lanes.coding") "[runtime.lanes.coding]")
+    (has_line (removed source ~path:"runtime.orders.coding") "[runtime.orders.coding]")
 
 (* [a.b] and [[a.b]] carry the same path and mean different things to a loader,
    so an editor that confused them would write a field into the wrong shape. *)
@@ -1306,7 +1306,7 @@ let test_bool_edits_preserve_inline_comments () =
      "enabled#note", "'enabled#note'"]
 
 let test_inline_assignment_keeps_the_other_members_source () =
-  let sibling = {|lanes = { fast = { candidates = [
+  let sibling = {|orders = { fast = { steps = [
   "p.m", # primary slot
   "p.n",
 ] } } } # runtime settings
@@ -1425,8 +1425,8 @@ let test_a_header_under_an_inline_table_is_reported () =
     [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Header [ "runtime"; "assignments" ]) ]
     "runtime = { default = \"a.b\" }\n[runtime.assignments]\n\"k\" = \"a.b\"\n";
   check_redefinitions_unless_refused "an array of tables under it is the same"
-    [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Header [ "runtime"; "lanes" ]) ]
-    "runtime = { default = \"a.b\" }\n[[runtime.lanes]]\nid = \"x\"\n";
+    [ 2, inline_extended ~inline_table:[ "runtime" ] (Redefinition.Header [ "runtime"; "orders" ]) ]
+    "runtime = { default = \"a.b\" }\n[[runtime.orders]]\nid = \"x\"\n";
   check_redefinitions_unless_refused "an inline table inside a section is addressed from its header"
     [ 4, inline_extended ~inline_table:[ "egress"; "keepers" ]
            (Redefinition.Header [ "egress"; "keepers"; "alder" ]) ]
@@ -1468,7 +1468,7 @@ let test_the_same_declaration_is_recognised_after_its_line_moves () =
   let moved =
     located "# a note\n\nruntime = { default = \"a.b\" }\n[runtime.assignments]\nk = \"c.d\"\n"
   in
-  let other = located "runtime = { default = \"a.b\" }\n[runtime.lanes.x]\ncandidates = []\n" in
+  let other = located "runtime = { default = \"a.b\" }\n[runtime.orders.x]\nsteps = []\n" in
   Alcotest.(check bool) "the same header two lines down" true
     (Redefinition.same_violation before moved);
   Alcotest.(check bool) "another header under the same inline table" false
@@ -1946,8 +1946,8 @@ let () =
             test_a_new_entry_lands_above_a_comment_documenting_the_next_table
         ; Alcotest.test_case "a duplicated id addresses every match" `Quick
             test_a_duplicated_id_addresses_every_match
-        ; Alcotest.test_case "remove_table drops one lane" `Quick
-            test_remove_table_drops_one_lane
+        ; Alcotest.test_case "remove_table drops one order" `Quick
+            test_remove_table_drops_one_order
         ; Alcotest.test_case "remove_table of an absent path is absent" `Quick
             test_remove_table_of_an_absent_path_is_absent
         ; Alcotest.test_case "an inline table without a final newline is absent" `Quick

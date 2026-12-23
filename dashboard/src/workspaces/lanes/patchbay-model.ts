@@ -225,10 +225,10 @@ export interface PatchbayCable {
    */
   readonly waiting?: PatchbayCableWaiting | null
   /**
-   * The running turns that took a row this cable added. Empty when no turn did, and when the server could not
-   * tell (`waiting` is null then). Absent on a cable not saved yet.
+   * The running turns that took a row this cable added. Empty when no turn did, null when the server
+   * could not tell, and absent on a cable not saved yet.
    */
-  readonly turns?: readonly PatchbayCableTurn[]
+  readonly turns?: readonly PatchbayCableTurn[] | null
   /**
    * The deliveries the cable did not make, as the passage record has them: one entry for each reason that has a
    * line. Null when the server could not read the record. Absent on a cable not saved yet.

@@ -8718,6 +8718,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       gate: null,
                       lastSubjectKey: 'task-42',
                       lastFiredAt: 1700000123.5,
+                      passage: { waiting: null, undelivered: [] },
                     },
                   ],
                 },
@@ -8755,6 +8756,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       gate: null,
                       lastSubjectKey: null,
                       lastFiredAt: null,
+                      passage: { waiting: { rowCount: 0, oldestAt: null, turns: [] }, undelivered: [] },
                     },
                   ],
                 },
@@ -8874,6 +8876,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     })
     const [protectedPatch] = res.value.patches
     expect(protectedPatch!.revision).toBe('relay-document')
+    expect(res.value.patches.map((patch) => patch.cables[0]?.turns)).toEqual([null, []])
     expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])
     expect(renderPatchToml({ ...protectedPatch!, name: 'Renamed' }))
       .toContain('[[outside_text]]\nkeeper = "b-1"\nwriters = ["guest", "web"]\nask = ["runs_code"]')

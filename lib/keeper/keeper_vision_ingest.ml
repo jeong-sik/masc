@@ -99,14 +99,12 @@ let error_reason_to_string = function
 ;;
 
 type ok_reason =
-  | Reference_passthrough
   | Stored
   | Eager_read
   | Stored_unread
   | Eager_budget_exhausted
 
 let ok_reason_to_string = function
-  | Reference_passthrough -> "reference_passthrough"
   | Stored -> "stored"
   | Eager_read -> "eager_read"
   | Stored_unread -> "stored_unread"
@@ -239,167 +237,92 @@ let eager_read ~base_path ~exclude_runtime_ids ~media_type ~bytes
   | _ -> None
 ;;
 
-(* Transform one block. An [Image] is evicted to a text placeholder; everything
-   else — including an already-evicted [Text] placeholder — passes through
-   unchanged, so re-running on a rehydrated message is a no-op (idempotent: no
-   double-store, no double-extract). *)
-let evict_block ?base_path ~media_store ~read ~mode ~keeper_name ~eager_budget (block : Agent_core.Types.content_block) =
-  match block with
-  | Agent_core.Types.Image { media_type; source } ->
-    (match source with
-     | Agent_core.Types.Url _ | Agent_core.Types.File_id _ ->
-       (* #33682: a reference carrier is not an eviction target.
-          Evict exists to trade the heavy inline payload for a local artifact
-          handle; a URL or Files-API id costs a few dozen bytes of context,
-          and the serializers put both on the wire in their native forms
-          (#33669). Passing the block through unchanged keeps the reference
-          requestable instead of replacing it with a store-failure
-          placeholder the reader cannot act on. *)
-       record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Reference_passthrough ();
-       block
-     | Agent_core.Types.Stored stored ->
-       match media_store.Agent_core.History.get stored with
-      | Error
-          ( Agent_core.History.Store_failed _ | Missing_bytes _ | Digest_mismatch _
-          | Invalid_base64 _ ) ->
-        record_error_eviction ?base_path ~keeper_name ~mode ~reason:Media_unavailable ();
-        (match mode with
-         | Store_only ->
-           (* A persisted message keeps the reference: bytes the store cannot
-              read now are still the bytes it names, and a placeholder written
-              here would replace the image in the checkpoint for good. *)
-           block
-         | Eager ->
-           Agent_core.Types.Text
-             (image_store_failed_placeholder ~reason:"image bytes unavailable"))
-      | Ok bytes ->
-        (match Keeper_vision_tool.validate_image_size bytes with
-         | Error _ ->
-           record_error_eviction ?base_path ~keeper_name ~mode ~reason:Image_too_large ();
-           Agent_core.Types.Text
-             (image_store_failed_placeholder ~reason:"image too large")
-         | Ok () ->
-           (match Keeper_vision_tool.validate_media_type media_type with
-            | Error _ ->
-              record_error_eviction ?base_path ~keeper_name ~mode ~reason:Invalid_media_type ();
-              Agent_core.Types.Text
-                (image_store_failed_placeholder ~reason:"unsupported image media type")
-            | Ok media_type ->
-              (match
-                 Keeper_vision_tool.store_kept ?base_path ~keeper_name bytes
-               with
-               | Error _ ->
-                 record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
-                 Agent_core.Types.Text
-                   (image_store_failed_placeholder ~reason:"artifact store failed")
-               | Ok { Keeper_vision_tool.handle; attachment = _ } ->
-                 (match mode with
-                  | Store_only ->
-                    record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
-                    Agent_core.Types.Text
-                      (image_unread_placeholder ~handle ~media_type ~reason:"not read")
-                  | Eager when !eager_budget > 0 ->
-                    (* An interrupted provider read has no result to cache or
-                       charge. Leave the allowance available for its retry. *)
-                    let outcome = read ~media_type ~bytes in
-                    decr eager_budget;
-                    (match outcome with
-                     | Some (Ok read_text) ->
-                       record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_read ();
-                       Agent_core.Types.Text
-                         (image_read_placeholder ~handle ~media_type ~read_text)
-                     | Some (Error reason) ->
-                       record_eviction ?base_path ~keeper_name ~mode ~result:Eviction_error ~reason ();
-                       Agent_core.Types.Text
-                         (image_unread_placeholder
-                            ~handle
-                            ~media_type
-                            ~reason:"vision read failed")
-                     | None ->
-                       record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored_unread ();
-                       Agent_core.Types.Text
-                         (image_unread_placeholder
-                            ~handle
-                            ~media_type
-                            ~reason:"not yet read"))
-                  | Eager ->
-                    record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_budget_exhausted ();
-                    Agent_core.Types.Text
-                      (image_unread_placeholder
-                         ~handle
-                         ~media_type
-                         ~reason:"not read"))))))
-  | (Agent_core.Types.Text _ | Agent_core.Types.Thinking _ | Agent_core.Types.ReasoningDetails _ | Agent_core.Types.RedactedThinking _ | Agent_core.Types.ToolUse _ | Agent_core.Types.ToolReference _ | Agent_core.Types.ToolResult _ | Agent_core.Types.Document _ | Agent_core.Types.Audio _) as other -> other
+(* Replace one stored image with a text placeholder: its bytes go to the
+   per-Keeper artifact store and the placeholder names their handle. *)
+let evict_stored_image ?base_path ~media_store ~read ~mode ~keeper_name ~eager_budget ~media_type stored =
+  match media_store.Agent_core.History.get stored with
+  | Error
+      ( Agent_core.History.Store_failed _ | Missing_bytes _ | Digest_mismatch _
+      | Invalid_base64 _ ) ->
+    record_error_eviction ?base_path ~keeper_name ~mode ~reason:Media_unavailable ();
+    (match mode with
+     | Store_only ->
+       (* Earlier input keeps the reference: bytes the store cannot read now
+          are still the bytes it names. *)
+       Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored }
+     | Eager ->
+       Agent_core.Types.Text
+         (image_store_failed_placeholder ~reason:"image bytes unavailable"))
+  | Ok bytes ->
+    (match Keeper_vision_tool.validate_image_size bytes with
+     | Error _ ->
+       record_error_eviction ?base_path ~keeper_name ~mode ~reason:Image_too_large ();
+       Agent_core.Types.Text
+         (image_store_failed_placeholder ~reason:"image too large")
+     | Ok () ->
+       (match Keeper_vision_tool.validate_media_type media_type with
+        | Error _ ->
+          record_error_eviction ?base_path ~keeper_name ~mode ~reason:Invalid_media_type ();
+          Agent_core.Types.Text
+            (image_store_failed_placeholder ~reason:"unsupported image media type")
+        | Ok media_type ->
+          (match
+             Keeper_vision_tool.store_kept ?base_path ~keeper_name bytes
+           with
+           | Error _ ->
+             record_error_eviction ?base_path ~keeper_name ~mode ~reason:Store_failed ();
+             Agent_core.Types.Text
+               (image_store_failed_placeholder ~reason:"artifact store failed")
+           | Ok { Keeper_vision_tool.handle; attachment = _ } ->
+             (match mode with
+              | Store_only ->
+                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored ();
+                Agent_core.Types.Text
+                  (image_unread_placeholder ~handle ~media_type ~reason:"not read")
+              | Eager when !eager_budget > 0 ->
+                (* An interrupted provider read has no result to cache or
+                   charge. Leave the allowance available for its retry. *)
+                let outcome = read ~media_type ~bytes in
+                decr eager_budget;
+                (match outcome with
+                 | Some (Ok read_text) ->
+                   record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_read ();
+                   Agent_core.Types.Text
+                     (image_read_placeholder ~handle ~media_type ~read_text)
+                 | Some (Error reason) ->
+                   record_eviction ?base_path ~keeper_name ~mode ~result:Eviction_error ~reason ();
+                   Agent_core.Types.Text
+                     (image_unread_placeholder
+                        ~handle
+                        ~media_type
+                        ~reason:"vision read failed")
+                 | None ->
+                   record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Stored_unread ();
+                   Agent_core.Types.Text
+                     (image_unread_placeholder
+                        ~handle
+                        ~media_type
+                        ~reason:"not yet read"))
+              | Eager ->
+                record_ok_eviction ?base_path ~keeper_name ~mode ~reason:Eager_budget_exhausted ();
+                Agent_core.Types.Text
+                  (image_unread_placeholder
+                     ~handle
+                     ~media_type
+                     ~reason:"not read")))))
 ;;
 
-(* Routing and delegation share the transport-plus-model capability view. *)
-let runtime_takes_images_itself id =
-  match Runtime.get_runtime_by_id id with
-  | None -> false
-  | Some (rt : Runtime_instance.t) ->
-    Runtime_agent.caps_admit_required_modalities
-         (Runtime_agent.input_capabilities_of_runtime rt)
-         [ "image" ]
-;;
-
-(* The whole lane is asked, not just the head. When any candidate takes the
-   image, RFC-0265 reroutes the turn there and the answering model sees the
-   pixels — better than any reading, and the reason RFC-keeper-vision-delegation
-   §2.4 did not want delegation to swallow the reroute case. Delegation is for
-   the case where no candidate takes it, which is where RFC-0265 reaches
-   [No_capable_runtime] and drops the image instead. An id that resolves to no
-   lane delegates for the same reason: reading the image keeps it, dropping it
-   does not. *)
-let delegates_media ~runtime_id =
-  match Runtime.resolve_assignment runtime_id with
-  | `Unavailable _ -> false
-  | `Missing -> true
-  | `Lane lane ->
-    not
-      (List.exists
-         runtime_takes_images_itself
-         (Runtime_lane.ordered_candidates lane))
-;;
-
-let evict_blocks ?base_path ~media_store ~mode ~delegate ~keeper_name blocks =
-  if delegate
-  then (
-    let eager_budget =
-      ref
-        (match mode with
-         | Eager -> max_eager_reads_per_turn
-         | Store_only -> 0)
-    in
-    (* This path has no lane walk behind it, so nothing is spent yet. *)
-    List.map
-      (evict_block ?base_path ~media_store
-         ~read:(eager_read ~base_path ~exclude_runtime_ids:[])
-         ~mode ~keeper_name ~eager_budget)
-      blocks)
-  else blocks
-;;
-
-let evict_message ?base_path ~media_store ~mode ~delegate ~keeper_name (message : Agent_core.Types.message) =
-  if delegate
-  then
-    { message with
-      Agent_core.Types.content =
-        evict_blocks ?base_path ~media_store ~mode ~delegate ~keeper_name message.Agent_core.Types.content
-    }
-  else message
-;;
-
-(* Third ingestion site (masc Board p-67dd816b): an official-client tool
+(* Masc Board p-67dd816b: an official-client tool
    result whose answering model cannot take images. Inline [Base64] pixels are
    stored in the per-Keeper Vision Artifact Store and replaced by the same
-   unread placeholder the checkpoint write uses, so the model receives a
+   unread placeholder a projected request carries, so the model receives a
    64-hex [artifact] handle and [keeper_analyze_image] reads the pixels
    instead of the whole result failing delivery after the tool's effect has
    already applied. Url and file-id carriers pass through unchanged — the
    artifact-only analyze_image tool cannot fetch them, so the caller's
    capability gate still refuses those fail-closed. Store failures surface the
    visible placeholder rather than re-admitting pixels, and both outcomes
-   count in the same eviction metrics as the other two sites. *)
+   count in the same eviction metrics as request projection. *)
 let evict_tool_result_images ?base_path ~keeper_name blocks =
   List.map
     (fun (block : Llm_provider.Types.content_block) ->
@@ -476,13 +399,14 @@ let fallback_projector_with_read ?base_path ?(exclude_runtime_ids = []) ~media_s
           Agent_core.Types.Text
             (Printf.sprintf
                "[unread image file ID: %s; this request carries a text reference]" data)
-        | Agent_core.Types.Image { source = Agent_core.Types.Stored _;_}
+        | Agent_core.Types.Image { media_type; source = Agent_core.Types.Stored stored } ->
+          evict_stored_image ?base_path ~media_store
+            ~read:(read ~exclude_runtime_ids)
+            ~mode ~keeper_name ~eager_budget ~media_type stored
         | Agent_core.Types.Text _ | Agent_core.Types.Thinking _
         | Agent_core.Types.ReasoningDetails _ | Agent_core.Types.RedactedThinking _
         | Agent_core.Types.ToolUse _ | Agent_core.Types.ToolReference _ | Agent_core.Types.ToolResult _
-        | Agent_core.Types.Document _ | Agent_core.Types.Audio _ -> evict_block ?base_path ~media_store
-            ~read:(read ~exclude_runtime_ids)
-            ~mode ~keeper_name ~eager_budget block
+        | Agent_core.Types.Document _ | Agent_core.Types.Audio _ -> block
       in
       Hashtbl.add cached (mode, block) projected;
       projected

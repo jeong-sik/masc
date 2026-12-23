@@ -1,33 +1,18 @@
-(** write-boundary image eviction.
+(** Images for a runtime that cannot take them.
 
-    Replaces an [Agent_core.Types.Image] content block with a text placeholder
-    whose handle keys the raw bytes in the per-keeper
-    {!Multimodal.Vision_artifact_store}. Enforced at all THREE ingestion entry sites
-    for lanes that cannot carry inline images:
+    A stored image becomes a text placeholder whose handle keys the raw bytes
+    in the per-keeper {!Multimodal.Vision_artifact_store}, so the Keeper can
+    read the pixels later with [keeper_analyze_image].
 
-    - Site 1 (fresh input, [Eager]): the turn caller validates and stores every
-      image, then runs at most one bounded [analyze_image] vision sub-call for
-      the first valid image and embeds the reading in the placeholder.
-    - Site 2 (checkpoint write, [Store_only]): the persistence boundary evicts
-      with a handle-only placeholder (no provider call on the turn fiber); also
-      migrates images already persisted in pre-existing checkpoints.
-    - Site 3 (tool result delivery, [Store_only]): an official-client result
-      bound for a runtime whose model cannot take images keeps its evidence by
-      storing every inline [Base64] image under a handle and delivering the
-      unread placeholder instead of failing delivery.
-
-    Gated by {!delegates_media} on the assigned lane, not by a stored setting:
-    a lane with a candidate that takes provider content blocks and declares
-    image input keeps its images (dispatch reroutes there, and seeing the pixels
-    beats any reading); a lane with no such candidate evicts instead of letting
-    the reroute drop the image. Claude Code and Codex carry images; Antigravity
-    carries text only. Per-candidate fallback projection handles a later
-    text-only candidate after a native image candidate fails. Idempotent: a [Text]
-    placeholder is not an [Image], so re-running is a no-op. *)
+    - {!fallback_projector} projects the content of one request while a lane is
+      walked. [Eager] input runs at most one bounded [analyze_image] vision
+      sub-call per walk and embeds the reading in the placeholder.
+    - {!evict_tool_result_images} does the same for an official-client tool
+      result, without a provider call. *)
 
 type mode =
-  | Eager  (** site 1: run the vision sub-call now, embed the reading *)
-  | Store_only  (** site 2: store + handle-only placeholder, no provider call *)
+  | Eager  (** run the vision sub-call now, embed the reading *)
+  | Store_only  (** store + handle-only placeholder, no provider call *)
 
 val eager_read_eviction_reason_of_outcome
   :  Keeper_vision_tool.vision_outcome
@@ -37,64 +22,21 @@ val eager_read_eviction_reason_of_outcome
     provider failures, timeouts, invalid requests, and invalid structured
     responses do not collapse into one counter bucket. *)
 
-val delegates_media : runtime_id:string -> bool
-(** Whether the lane [runtime_id] resolves to needs its images read for it.
-    [false] as soon as one candidate takes an [Image] itself — dispatch then
-    reroutes the turn to that candidate and the answering model sees the pixels.
-    A candidate takes one when its transport carries images (Agent Core content
-    blocks, the Claude Code stream-json array, or the Codex turn/start input
-    list) AND its model declares image input; Antigravity sends prompt text
-    only, so an [Image] cannot reach it whatever the model declares. [true] when no candidate qualifies,
-    and for an id that resolves to no lane — evicting keeps the image, and the
-    alternative (a [No_capable_runtime] reroute decision) drops it. *)
-
-val evict_blocks
-  :  ?base_path:string
-  -> media_store:Agent_core.History.media_store
-  -> mode:mode
-  -> delegate:bool
-  -> keeper_name:string
-  -> Agent_core.Types.content_block list
-  -> Agent_core.Types.content_block list
-(** Site 1. Evict every [Image] in the list when [delegate]; return the list
-    unchanged otherwise. A [Stored] image is read from [media_store]; images
-    are fail-closed before the kept store on unavailable bytes, size, and
-    media type. An [Image] whose source is a
-    {!Agent_core.Types.media_source} [Url] or [File_id] is a reference,
-    not a payload: it passes through unchanged (counted [ok] under reason
-    [reference_passthrough]), because the serializers put the reference on the
-    wire natively and there are no inline pixels to trade for a handle.
-    [Eager] consults the
-    fiber-local Eio context for one bounded sub-call; with none present (tests)
-    it falls back to an unread placeholder, so eviction still holds. *)
-
-val evict_message
-  :  ?base_path:string
-  -> media_store:Agent_core.History.media_store
-  -> mode:mode
-  -> delegate:bool
-  -> keeper_name:string
-  -> Agent_core.Types.message
-  -> Agent_core.Types.message
-(** Site 2. Same transform applied to a message's content blocks at the
-    checkpoint write boundary. Use [Store_only] here — checkpoint writes must
-    not block the turn fiber on a provider call. *)
-
 val evict_tool_result_images
   :  ?base_path:string
   -> keeper_name:string
   -> Llm_provider.Types.content_block list
   -> Llm_provider.Types.content_block list
-(** Site 3 (official-client tool result, [Store_only]). A result bound for a
+(** Official-client tool result, [Store_only]. A result bound for a
     runtime whose model cannot take images keeps its evidence: every inline
     [Base64] image is stored in the per-Keeper {!Multimodal.Vision_artifact_store}
-    and the block is replaced by the same unread placeholder the checkpoint
-    write emits, so the model receives a 64-hex [artifact] handle that
+    and the block is replaced by the same unread placeholder a projected
+    request carries, so the model receives a 64-hex [artifact] handle that
     [keeper_analyze_image] reads. Url and file-id carriers pass through
     unchanged — the artifact-only tool cannot fetch them, so the caller's
     capability gate still refuses those fail-closed. Store failures surface
     the store-failed placeholder instead of re-admitting pixels, and both
-    outcomes count in the same eviction metrics as the other two sites. *)
+    outcomes count in the same eviction metrics as request projection. *)
 
 type image_projection =
   { blocks : Agent_core.Types.content_block list

@@ -1689,11 +1689,7 @@ let test_delegate_eager_eviction_stores_image_and_removes_inline_block () =
       ]
     in
     match
-      Vi.evict_blocks ~media_store
-        ~mode:Vi.Eager
-        ~delegate:true
-        ~keeper_name
-        blocks
+      (Vi.fallback_projector ~media_store ~keeper_name () ~mode:Vi.Eager blocks).blocks
     with
     | [ Agent_core.Types.Text "before"
       ; Agent_core.Types.Text placeholder
@@ -2081,15 +2077,13 @@ let test_delegate_eviction_rejects_invalid_media_type_before_store () =
       metric_value Keeper_metrics.VisionIngestEvictions ~labels:metric_labels
     in
     match
-      Vi.evict_blocks ~media_store:test_media_store
-        ~mode:Vi.Store_only
-        ~delegate:true
-        ~keeper_name
-        [ Agent_core.Types.Image
-            { media_type = "text/plain"
-            ; source = (stored_source ~media_type:"text/plain" bytes)
-            }
-        ]
+      (Vi.fallback_projector ~media_store:test_media_store ~keeper_name ()
+         ~mode:Vi.Store_only
+         [ Agent_core.Types.Image
+             { media_type = "text/plain"
+             ; source = (stored_source ~media_type:"text/plain" bytes)
+             }
+         ]).blocks
     with
     | [ Agent_core.Types.Text placeholder ] ->
       assert (String_util.contains_substring placeholder "unsupported image media type");
@@ -2105,125 +2099,38 @@ let test_delegate_eviction_rejects_oversize_before_store () =
       let keeper_name = "vision-ingest-oversize" in
       let bytes = "\x89PNG\r\n\x1a\ninline-image" in
       match
-        Vi.evict_blocks ~media_store:test_media_store
-          ~mode:Vi.Store_only
-          ~delegate:true
-          ~keeper_name
-          [ Agent_core.Types.Image
-              { media_type = "image/png"
-              ; source = (stored_source ~media_type:"image/png" bytes)
-              }
-          ]
+        (Vi.fallback_projector ~media_store:test_media_store ~keeper_name ()
+           ~mode:Vi.Store_only
+           [ Agent_core.Types.Image
+               { media_type = "image/png"
+               ; source = (stored_source ~media_type:"image/png" bytes)
+               }
+           ]).blocks
       with
       | [ Agent_core.Types.Text placeholder ] ->
         assert (String_util.contains_substring placeholder "image too large")
       | _ -> failwith "oversize image must surface as a text placeholder"))
 
-(* #33682: a URL or Files-API id is a reference, not a payload. The
-   serializers put both on the wire natively (#33669), so eviction — which
-   exists to trade heavy inline pixels for a local artifact handle — must hand
-   the block through unchanged instead of swapping it for a store-failure
-   placeholder the reader cannot act on. *)
-let test_delegate_eviction_passes_reference_source_through () =
-  List.iter
-    (fun source ->
-      let source_name =
-        match source with
-        | Agent_core.Types.Url _ -> "url"
-        | Agent_core.Types.File_id _ -> "file_id"
-        | Agent_core.Types.Stored _ -> "stored"
-      in
-      let metric_labels =
-        [ "mode", "store_only"; "result", "ok"; "reason", "reference_passthrough" ]
-      in
-      let before =
-        metric_value Keeper_metrics.VisionIngestEvictions ~labels:metric_labels
-      in
-      match
-        Vi.evict_blocks ~media_store:test_media_store
-          ~mode:Vi.Store_only
-          ~delegate:true
-          ~keeper_name:("vision-ingest-source-" ^ source_name)
-          [ Agent_core.Types.Image { media_type = "image/png"; source } ]
-      with
-      | [ Agent_core.Types.Image img ] ->
-        assert (img.source = source);
-        assert (String.equal img.media_type "image/png");
-        assert_metric_increment
-          ("vision_ingest reference_passthrough " ^ source_name)
-          before
-          (metric_value Keeper_metrics.VisionIngestEvictions ~labels:metric_labels)
-      | _ -> failwith "a reference-carrying image block must pass through unchanged")
-    [ Agent_core.Types.Url "https://example.invalid/image.png"
-    ; Agent_core.Types.File_id "https://example.invalid/image.png" ]
-
-let test_non_delegate_eviction_preserves_inline_image () =
-  let bytes = "raw-image" in
-  let blocks =
-    [ Agent_core.Types.Image
-        { media_type = "image/png"
-        ; source = (stored_source ~media_type:"image/png" bytes)
-        }
-    ]
-  in
-  match
-    Vi.evict_blocks ~media_store:test_media_store
-      ~mode:Vi.Eager
-      ~delegate:false
-      ~keeper_name:"vision-ingest-native"
-      blocks
-  with
-  | [ Agent_core.Types.Image img ] ->
-    assert (img.source = Agent_core.Types.Stored (Agent_core.History.stored_of_raw bytes))
-  | _ -> failwith "a runtime that takes images itself should keep the image block"
-
-let test_delegates_media_follows_lane_capability () =
-  with_temp_runtime_toml no_image_runtime_toml (fun () ->
-    if not (Vi.delegates_media ~runtime_id:"p0.text")
-    then failwith "a lane whose every candidate is text-only must delegate";
-    if not (Vi.delegates_media ~runtime_id:"p9.absent")
-    then failwith "an id naming no lane must delegate rather than drop");
-  with_temp_runtime_toml single_vision_runtime_toml (fun () ->
-    if Vi.delegates_media ~runtime_id:"p3.vision-c-temperature-1"
-    then
-      failwith
-        "a candidate that takes images itself must keep them for the RFC-0265 \
-         reroute")
-
-let test_evicted_history_has_no_image_modality () =
+let test_projected_blocks_have_no_image_modality () =
   with_temp_base (fun _ ->
-    let keeper_name = "vision-ingest-modality" in
     let bytes = "\x89PNG\r\n\x1a\nmodality-test" in
-    let msg =
-      Agent_core.Types.make_message
-        ~role:Agent_core.Types.User
-        [ Agent_core.Types.Text "look at this"
-        ; Agent_core.Types.Image
-            { media_type = "image/png"
-            ; source = (stored_source ~media_type:"image/png" bytes)
-            }
-        ]
+    let original =
+      [ Agent_core.Types.Text "look at this"
+      ; Agent_core.Types.Image
+          { media_type = "image/png"
+          ; source = (stored_source ~media_type:"image/png" bytes)
+          }
+      ]
     in
-    let modalities ms =
-      Runtime_agent.For_testing.required_modalities_of_messages ms
+    let modalities = Runtime_agent.For_testing.required_modalities_of_content_blocks in
+    let project blocks =
+      (Vi.fallback_projector ~media_store:test_media_store
+         ~keeper_name:"vision-ingest-modality" () ~mode:Vi.Store_only blocks).blocks
     in
-    assert (List.mem "image" (modalities [ msg ]));
-    let evicted =
-      Vi.evict_message ~media_store:test_media_store
-        ~mode:Vi.Store_only
-        ~delegate:true
-        ~keeper_name
-        msg
-    in
-    assert (not (List.mem "image" (modalities [ evicted ])));
-    let evicted2 =
-      Vi.evict_message ~media_store:test_media_store
-        ~mode:Vi.Store_only
-        ~delegate:true
-        ~keeper_name
-        evicted
-    in
-    assert (evicted2 = evicted))
+    assert (List.mem "image" (modalities original));
+    let projected = project original in
+    assert (not (List.mem "image" (modalities projected)));
+    assert (project projected = projected))
 
 let truncated_json_response ~stop_reason : Agent_core.Types.api_response =
   (* A reply cut off mid-JSON: the closing quote and brace never arrive, so the
@@ -3366,10 +3273,7 @@ let run_all () =
   test_cancelled_candidate_leaves_start_and_cancelled_rows ();
   test_delegate_eviction_rejects_invalid_media_type_before_store ();
   test_delegate_eviction_rejects_oversize_before_store ();
-  test_delegate_eviction_passes_reference_source_through ();
-  test_non_delegate_eviction_preserves_inline_image ();
-  test_evicted_history_has_no_image_modality ();
-  test_delegates_media_follows_lane_capability ();
+  test_projected_blocks_have_no_image_modality ();
   test_vision_candidates_follow_quota_window ();
   test_vision_402_marks_the_account_exhausted_and_moves_on ();
   run_candidate_standing ();

@@ -2394,6 +2394,8 @@ let test_model_catalog_rejects_unknown_policy_strings () =
     ; "reasoning_output_format", "split_thoughts"
     ; "reasoning_streaming_format", "delta:"
     ; "modality_priority", "image_only"
+    ; "json_schema_dialect", "yaml_schema"
+    ; "json_schema_dialect", ""
     ]
   in
   List.iter
@@ -2412,8 +2414,8 @@ model_id = "bad-%s"
             match Model_catalog.load_file path with
             | Error msg ->
               check_contains (field ^ " mentions field") msg field;
-              check_contains (field ^ " mentions value") msg value
-            | Ok _ -> Alcotest.failf "unknown model catalog %s should reject" field))
+              check_contains (field ^ " mentions value") msg (Printf.sprintf "%S" value)
+            | Ok _ -> Alcotest.failf "model catalog %s = %S should reject" field value))
     cases
 ;;
 

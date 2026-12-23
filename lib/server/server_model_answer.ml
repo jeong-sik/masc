@@ -9,7 +9,8 @@ let texts values : Yojson.Safe.t = `List (List.map (fun value -> `String value) 
 (* --- A save that landed --- *)
 
 (* The folder of the key files serves every workspace of the computer, and
-   another one may use the key: its file stays, and the answer says so. *)
+   another one may use the key: its file stays, and the answer names the
+   account. Each screen says it in its own language. *)
 let keys_left ~before ~after =
   let files (config : Runtime_schema.config) =
     List.filter_map
@@ -25,7 +26,7 @@ let keys_left ~before ~after =
 
 (* What the save left behind the file. The write itself has landed. *)
 let left_behind
-      ({ receipt; unapplied; comments_lost; before; after; undo = _ } : Runtime.models_edit)
+      ({ receipt; unapplied; comments_lost; before = _; after = _; undo = _ } : Runtime.models_edit)
   =
   let comments =
     if comments_lost
@@ -34,15 +35,6 @@ let left_behind
          change back does not bring them back."
       ]
     else []
-  in
-  let keys =
-    List.map
-      (fun label ->
-         Printf.sprintf
-           "The key of %s is still on this computer. If nothing else uses it, revoke it where \
-            it was made."
-           label)
-      (keys_left ~before ~after)
   in
   let disk =
     match receipt.durability with
@@ -56,7 +48,7 @@ let left_behind
           "The lock on the file may still be held: " ^ detail)
       receipt.lock_warnings
   in
-  comments @ keys @ disk @ locks @ unapplied
+  comments @ disk @ locks @ unapplied
 ;;
 
 let saved ~warnings (edit : Runtime.models_edit) =
@@ -69,6 +61,7 @@ let saved ~warnings (edit : Runtime.models_edit) =
         ~none:`Null
         ~some:(fun changes -> `List (List.map Wire.change_to_yojson changes))
         edit.undo )
+  ; "keys_left", texts (keys_left ~before:edit.before ~after:edit.after)
   ; "warnings", texts (left_behind edit @ warnings)
   ]
 ;;
